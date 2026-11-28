@@ -1,0 +1,32 @@
+# Maintainer: Feedback Loop AI <oss@feedbackloop.ai>
+# Arch Linux AUR binary package template (`handfest-bin`).
+# Updated deterministically from release SHA256SUMS by `packaging/bump-from-sums.sh`
+# (wired at the bench — ready for first tagged release).
+
+pkgname=handfest-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Executable Ricardian mandates for humans, organizations, and AI agents"
+arch=('x86_64' 'aarch64')
+url="https://github.com/feedback-loop-ai/handfest"
+license=('MIT' 'Apache-2.0')
+provides=('handfest')
+conflicts=('handfest')
+# Preserve attested release binaries unmodified by makepkg.
+options=('!strip' '!debug')
+
+source_x86_64=("${pkgname}-${pkgver}-x86_64.tar.gz::https://github.com/feedback-loop-ai/handfest/releases/download/v${pkgver}/handfest-linux-x86_64.tar.gz")
+source_aarch64=("${pkgname}-${pkgver}-aarch64.tar.gz::https://github.com/feedback-loop-ai/handfest/releases/download/v${pkgver}/handfest-linux-aarch64.tar.gz")
+
+sha256sums_x86_64=('0000000000000000000000000000000000000000000000000000000000000000')
+sha256sums_aarch64=('0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+  install -Dm755 "${srcdir}/handfest" "${pkgdir}/usr/bin/handfest"
+  install -Dm755 "${srcdir}/handfest-approver" "${pkgdir}/usr/bin/handfest-approver"
+  install -Dm755 "${srcdir}/handfest-mcp" "${pkgdir}/usr/bin/handfest-mcp"
+  install -Dm755 "${srcdir}/handfest-exec" "${pkgdir}/usr/bin/handfest-exec"
+  install -Dm755 "${srcdir}/handfest-http" "${pkgdir}/usr/bin/handfest-http"
+  install -Dm644 "${srcdir}/LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
+  install -Dm644 "${srcdir}/LICENSE-APACHE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
+}

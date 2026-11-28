@@ -1,0 +1,428 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify cold tree and tag version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      is_stable: ${{ steps.tag_check.outputs.is_stable }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verify tag matches Cargo.toml workspace version
+        id: tag_check
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${TAG_NAME#v}"
+          if [[ "$TAG_VERSION" == "$TAG_NAME" ]]; then
+            echo "ERROR: release tag must start with 'v', got: $TAG_NAME" >&2
+            exit 1
+          fi
+          if ! [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: release tag version must be X.Y.Z or X.Y.Z-prerelease (no +build metadata): $TAG_NAME" >&2
+            exit 1
+          fi
+          CARGO_VERSION="$(awk '
+            /^\[workspace\.package\]/ { in_ws = 1; next }
+            /^\[/ { in_ws = 0 }
+            in_ws && /^version[[:space:]]*=/ {
+              gsub(/^[^"]*"|".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)"
+          if [[ -z "$CARGO_VERSION" ]]; then
+            echo "ERROR: could not read [workspace.package] version from Cargo.toml" >&2
+            exit 1
+          fi
+          if [[ "$TAG_VERSION" != "$CARGO_VERSION" ]]; then
+            echo "ERROR: tag version ($TAG_VERSION) does not match Cargo.toml workspace version ($CARGO_VERSION)" >&2
+            exit 1
+          fi
+          if [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "is_stable=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "is_stable=false" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "Verified tag $TAG_NAME matches Cargo.toml version $CARGO_VERSION"
+
+      - name: Activate pinned Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (all targets and features)
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Run workspace tests (all features)
+        run: cargo test --workspace --all-features --locked
+
+      - name: Run plugin hook tests
+        run: ./plugins/tests/test-hooks.sh
+
+      - name: Run packaging and 60s bootstrap tests
+        run: ./scripts/test-packaging.sh
+
+  build:
+    name: Build & attest (${{ matrix.platform }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            platform: linux-x86_64
+            pkg_arch: amd64
+            rpm_arch: x86_64
+            nfpm_arch: x86_64
+            build_pkgs: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            platform: linux-aarch64
+            pkg_arch: arm64
+            rpm_arch: aarch64
+            nfpm_arch: arm64
+            build_pkgs: true
+          - target: aarch64-apple-darwin
+            os: macos-14
+            platform: macos-arm64
+            pkg_arch: ""
+            rpm_arch: ""
+            nfpm_arch: ""
+            build_pkgs: false
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            platform: macos-x86_64
+            pkg_arch: ""
+            rpm_arch: ""
+            nfpm_arch: ""
+            build_pkgs: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Activate pinned Rust toolchain and target
+        run: |
+          rustup show active-toolchain
+          rustup target add "${{ matrix.target }}"
+
+      - name: Build all 5 release binaries (cold tree, locked)
+        run: cargo build --release --locked --all-features --bins --target "${{ matrix.target }}"
+
+      - name: Package release tarball and SHA-256
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="target/${TARGET}/release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+          mkdir -p dist
+
+          for bin in handfest handfest-approver handfest-mcp handfest-exec handfest-http; do
+            if [[ ! -x "${BIN_DIR}/${bin}" ]]; then
+              echo "ERROR: expected release binary missing: ${BIN_DIR}/${bin}" >&2
+              exit 1
+            fi
+            cp -- "${BIN_DIR}/${bin}" "${STAGE_DIR}/${bin}"
+            chmod 0755 "${STAGE_DIR}/${bin}"
+          done
+          cp -- LICENSE-MIT LICENSE-APACHE "${STAGE_DIR}/"
+
+          ARCHIVE="handfest-${PLATFORM}.tar.gz"
+          tar -C "$STAGE_DIR" -czf "dist/${ARCHIVE}" \
+            handfest handfest-approver handfest-mcp handfest-exec handfest-http \
+            LICENSE-MIT LICENSE-APACHE
+
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+            else
+              shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+            fi
+          )
+
+      - name: Build .deb and .rpm via pinned nfpm (same compiled binaries)
+        if: matrix.build_pkgs
+        env:
+          TARGET: ${{ matrix.target }}
+          PKG_ARCH: ${{ matrix.pkg_arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
+          NFPM_ARCH: ${{ matrix.nfpm_arch }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          NFPM_VERSION="$(tr -d '[:space:]' < packaging/nfpm-version.txt)"
+          if ! [[ "$NFPM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: invalid pinned nfpm version: $NFPM_VERSION" >&2
+            exit 1
+          fi
+
+          NFPM_TMP="$(mktemp -d)"
+          trap 'rm -rf "$NFPM_TMP"' EXIT
+          NFPM_TARBALL="nfpm_${NFPM_VERSION}_Linux_${NFPM_ARCH}.tar.gz"
+          NFPM_BASE="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+
+          curl -fsSL "${NFPM_BASE}/checksums.txt" -o "${NFPM_TMP}/checksums.txt"
+          curl -fsSL "${NFPM_BASE}/${NFPM_TARBALL}" -o "${NFPM_TMP}/${NFPM_TARBALL}"
+          (
+            cd "$NFPM_TMP"
+            grep -E "^[0-9a-f]{64}  ${NFPM_TARBALL}$" checksums.txt | sha256sum -c -
+          )
+          tar -xzf "${NFPM_TMP}/${NFPM_TARBALL}" -C "$NFPM_TMP" nfpm
+          chmod 0755 "${NFPM_TMP}/nfpm"
+
+          export HANDFEST_PKG_VERSION="${TAG_NAME#v}"
+          export HANDFEST_PKG_ARCH="${PKG_ARCH}"
+          export HANDFEST_PKG_BIN_DIR="target/${TARGET}/release"
+
+          envsubst '${HANDFEST_PKG_VERSION} ${HANDFEST_PKG_ARCH} ${HANDFEST_PKG_BIN_DIR}' \
+            < packaging/nfpm.yaml > "${NFPM_TMP}/nfpm.rendered.yaml"
+
+          DEB_FILE="handfest_${HANDFEST_PKG_VERSION}_${PKG_ARCH}.deb"
+          RPM_FILE="handfest-${HANDFEST_PKG_VERSION}-1.${RPM_ARCH}.rpm"
+
+          "${NFPM_TMP}/nfpm" package --config "${NFPM_TMP}/nfpm.rendered.yaml" --packager deb --target "dist/${DEB_FILE}"
+          "${NFPM_TMP}/nfpm" package --config "${NFPM_TMP}/nfpm.rendered.yaml" --packager rpm --target "dist/${RPM_FILE}"
+
+          (
+            cd dist
+            sha256sum "${DEB_FILE}" > "${DEB_FILE}.sha256"
+            sha256sum "${RPM_FILE}" > "${RPM_FILE}.sha256"
+          )
+
+      - name: Attest tarball build provenance
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        with:
+          subject-path: "dist/handfest-${{ matrix.platform }}.tar.gz"
+
+      - name: Attest Linux .deb and .rpm build provenance
+        if: matrix.build_pkgs
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        with:
+          subject-path: |
+            dist/*.deb
+            dist/*.rpm
+
+      - name: Upload platform release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release and SHA256SUMS
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Aggregate deterministic SHA256SUMS
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          SUM_FILES=(dist/*.sha256)
+          shopt -u nullglob
+          if [[ "${#SUM_FILES[@]}" -eq 0 ]]; then
+            echo "ERROR: no .sha256 files found in dist/" >&2
+            exit 1
+          fi
+          LC_ALL=C cat "${SUM_FILES[@]}" | LC_ALL=C sort -k2,2 > dist/SHA256SUMS
+          (
+            cd dist
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Upload aggregated SHA256SUMS artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-sums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXTRA_FLAGS=()
+          if [[ "${GITHUB_REF_NAME}" == *-* || "${GITHUB_REF_NAME}" == *+* ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+          gh release create "${TAG_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "Handfest ${TAG_NAME}" \
+            --generate-notes \
+            "${EXTRA_FLAGS[@]}"
+
+  pages:
+    name: Build & deploy signed APT/DNF Pages repo
+    needs: [verify, publish]
+    if: ${{ success() && needs.verify.outputs.is_stable == 'true' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Download Linux release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Install repository builder tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev createrepo-c
+
+      - name: Build signed APT and DNF repositories
+        env:
+          HANDFEST_APT_SIGNING_KEY: ${{ secrets.HANDFEST_APT_SIGNING_KEY }}
+          HANDFEST_APT_SIGNING_KEY_PASSPHRASE: ${{ secrets.HANDFEST_APT_SIGNING_KEY_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${HANDFEST_APT_SIGNING_KEY:-}" ]]; then
+            echo "ERROR: HANDFEST_APT_SIGNING_KEY secret is unset; refusing to publish unsigned repositories." >&2
+            exit 1
+          fi
+
+          GNUPG_TMP="$(mktemp -d)"
+          chmod 0700 "$GNUPG_TMP"
+          trap 'rm -rf "$GNUPG_TMP"' EXIT
+          export GNUPGHOME="$GNUPG_TMP"
+
+          printf '%s\n' "$HANDFEST_APT_SIGNING_KEY" | gpg --batch --import
+          GPG_KEY_FPR="$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr:/ { print $10; exit }')"
+          if [[ -z "$GPG_KEY_FPR" ]]; then
+            echo "ERROR: failed to resolve imported GPG secret key fingerprint" >&2
+            exit 1
+          fi
+
+          mkdir -p site
+          ./packaging/apt/build-repo.sh \
+            --deb-dir dist \
+            --out-dir site/apt \
+            --gpg-key "$GPG_KEY_FPR" \
+            --passphrase-env HANDFEST_APT_SIGNING_KEY_PASSPHRASE \
+            --keyring-out site/handfest-archive-keyring.asc
+
+          ./packaging/rpm/build-repo.sh \
+            --rpm-dir dist \
+            --out-dir site/rpm \
+            --gpg-key "$GPG_KEY_FPR" \
+            --passphrase-env HANDFEST_APT_SIGNING_KEY_PASSPHRASE
+
+          gpg --batch --show-keys --with-fingerprint site/handfest-archive-keyring.asc > site/handfest-archive-keyring.fingerprint.txt
+          if [[ ! -s site/handfest-archive-keyring.fingerprint.txt ]]; then
+            echo "ERROR: failed to write site/handfest-archive-keyring.fingerprint.txt" >&2
+            exit 1
+          fi
+
+          cp packaging/pages/index.html site/index.html
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@983d7736d9b0ae72be0817094c2b85003203d2dd # v5.0.0
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: site
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
+  tap:
+    name: Open Homebrew tap PR
+    needs: [verify, publish]
+    if: ${{ success() && needs.verify.outputs.is_stable == 'true' && !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Download aggregated SHA256SUMS
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-sums
+          path: dist
+
+      - name: Render packaging manifests from SHA256SUMS
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ./packaging/bump-from-sums.sh \
+            --version "${TAG_NAME#v}" \
+            --sums dist/SHA256SUMS
+
+      - name: Open Homebrew tap PR (when HANDFEST_TAP_TOKEN is configured)
+        env:
+          HANDFEST_TAP_TOKEN: ${{ secrets.HANDFEST_TAP_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          if [[ -z "${HANDFEST_TAP_TOKEN:-}" ]]; then
+            echo "::warning::HANDFEST_TAP_TOKEN is not configured; skipping automated PR to feedback-loop-ai/homebrew-tap."
+            exit 0
+          fi
+          ./packaging/open-channel-pr.sh \
+            --repo feedback-loop-ai/homebrew-tap \
+            --base main \
+            --branch "bump-handfest-${VERSION}" \
+            --source packaging/homebrew/handfest.rb \
+            --dest Formula/handfest.rb \
+            --title "handfest ${VERSION}" \
+            --body "Automated Homebrew formula update for Handfest v${VERSION} from attested release SHA256SUMS." \
+            --token-env HANDFEST_TAP_TOKEN

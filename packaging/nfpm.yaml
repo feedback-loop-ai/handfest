@@ -1,0 +1,60 @@
+# Rendered via `envsubst '${HANDFEST_PKG_VERSION} ${HANDFEST_PKG_ARCH} ${HANDFEST_PKG_BIN_DIR}'`
+# from pre-built attested release binaries (single-build attestation invariant).
+name: "handfest"
+arch: "${HANDFEST_PKG_ARCH}"
+platform: "linux"
+version: "${HANDFEST_PKG_VERSION}"
+version_schema: "semver"
+release: "1"
+section: "utils"
+priority: "optional"
+maintainer: "Feedback Loop AI <oss@feedbackloop.ai>"
+description: |
+  Executable Ricardian mandates for humans, organizations, and AI agents.
+  Includes the handfest CLI, handfest-approver WYSIWYS signing daemon,
+  and deterministic PEPs (handfest-mcp, handfest-exec, handfest-http).
+vendor: "Feedback Loop AI"
+homepage: "https://github.com/feedback-loop-ai/handfest"
+license: "MIT OR Apache-2.0"
+
+contents:
+  - src: "${HANDFEST_PKG_BIN_DIR}/handfest"
+    dst: "/usr/bin/handfest"
+    file_info:
+      mode: 0755
+  - src: "${HANDFEST_PKG_BIN_DIR}/handfest-approver"
+    dst: "/usr/bin/handfest-approver"
+    file_info:
+      mode: 0755
+  - src: "${HANDFEST_PKG_BIN_DIR}/handfest-mcp"
+    dst: "/usr/bin/handfest-mcp"
+    file_info:
+      mode: 0755
+  - src: "${HANDFEST_PKG_BIN_DIR}/handfest-exec"
+    dst: "/usr/bin/handfest-exec"
+    file_info:
+      mode: 0755
+  - src: "${HANDFEST_PKG_BIN_DIR}/handfest-http"
+    dst: "/usr/bin/handfest-http"
+    file_info:
+      mode: 0755
+  - src: "plugins/systemd/handfest-approver.service.example"
+    dst: "/usr/share/doc/handfest/examples/handfest-approver.service"
+    file_info:
+      mode: 0644
+  - src: "LICENSE-MIT"
+    dst: "/usr/share/doc/handfest/LICENSE-MIT"
+    file_info:
+      mode: 0644
+  - src: "LICENSE-APACHE"
+    dst: "/usr/share/doc/handfest/LICENSE-APACHE"
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - "libc6 (>= 2.39)"
+  rpm:
+    depends:
+      - "glibc >= 2.39"

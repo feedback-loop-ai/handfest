@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Handfest Package Repositories (APT &amp; DNF)</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 52rem;
+      margin: 2.5rem auto;
+      padding: 0 1.25rem;
+      line-height: 1.6;
+    }
+    h1, h2 { line-height: 1.25; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.92rem;
+    }
+    pre {
+      padding: 0.9rem 1rem;
+      border-radius: 6px;
+      border: 1px solid rgba(128, 128, 128, 0.35);
+      overflow-x: auto;
+    }
+    .note {
+      padding: 0.75rem 1rem;
+      border-left: 4px solid #6b7280;
+      background: rgba(128, 128, 128, 0.1);
+      margin: 1rem 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>Handfest Package Repositories</h1>
+  <p>
+    Signed <strong>APT</strong> (Debian / Ubuntu, <code>libc6 &gt;= 2.39</code>) and
+    <strong>DNF / RPM</strong> (Fedora / RHEL / openSUSE, <code>glibc &gt;= 2.39</code>)
+    repositories for <a href="https://github.com/feedback-loop-ai/handfest">Handfest</a>.
+    Every package contains the exact five pre-built binaries
+    (<code>handfest</code>, <code>handfest-approver</code>, <code>handfest-mcp</code>,
+    <code>handfest-exec</code>, <code>handfest-http</code>) attested with GitHub Build Provenance.
+  </p>
+
+  <div class="note">
+    <strong>Published Artifacts:</strong>
+    <a href="handfest-archive-keyring.asc">handfest-archive-keyring.asc</a>
+    &middot;
+    <a href="handfest-archive-keyring.fingerprint.txt">handfest-archive-keyring.fingerprint.txt</a>
+    &middot;
+    <a href="apt/dists/stable/Release">APT Release</a>
+    &middot;
+    <a href="rpm/handfest.repo">DNF repo config</a>
+    &middot;
+    <a href="https://github.com/feedback-loop-ai/handfest/releases">GitHub Releases</a>
+  </div>
+
+  <h2>Debian / Ubuntu (APT)</h2>
+  <pre><code>tmp=$(mktemp) \
+  &amp;&amp; curl -fsSL https://feedback-loop-ai.github.io/handfest/handfest-archive-keyring.asc -o "$tmp" \
+  &amp;&amp; sudo install -d -m 0755 /usr/share/keyrings \
+  &amp;&amp; sudo install -m 0644 "$tmp" /usr/share/keyrings/handfest-archive-keyring.asc \
+  &amp;&amp; rm -f "$tmp" \
+  &amp;&amp; echo "deb [signed-by=/usr/share/keyrings/handfest-archive-keyring.asc] https://feedback-loop-ai.github.io/handfest/apt stable main" \
+    | sudo tee /etc/apt/sources.list.d/handfest.list &gt;/dev/null \
+  &amp;&amp; sudo chmod 0644 /etc/apt/sources.list.d/handfest.list \
+  &amp;&amp; sudo apt-get update \
+  &amp;&amp; sudo apt-get install -y handfest</code></pre>
+
+  <h2>Fedora / RHEL / openSUSE (DNF)</h2>
+  <pre><code>tmp=$(mktemp) \
+  &amp;&amp; curl -fsSL https://feedback-loop-ai.github.io/handfest/rpm/handfest.repo -o "$tmp" \
+  &amp;&amp; sudo install -m 0644 "$tmp" /etc/yum.repos.d/handfest.repo \
+  &amp;&amp; rm -f "$tmp" \
+  &amp;&amp; sudo dnf install -y handfest</code></pre>
+
+  <h2>Verification</h2>
+  <p>
+    Inspect the published signing key fingerprint in
+    <a href="handfest-archive-keyring.fingerprint.txt">handfest-archive-keyring.fingerprint.txt</a>
+    and verify your downloaded keyring locally before trusting it:
+  </p>
+  <pre><code>gpg --show-keys --with-fingerprint /usr/share/keyrings/handfest-archive-keyring.asc</code></pre>
+  <p>
+    You can also verify individual release artifacts with
+    <code>gh attestation verify &lt;artifact&gt; -R feedback-loop-ai/handfest</code>.
+  </p>
+</body>
+</html>
