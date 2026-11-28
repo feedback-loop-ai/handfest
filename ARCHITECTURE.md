@@ -1,0 +1,174 @@
+# Handfest Engineering Architecture
+
+Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
+
+---
+
+## Workspace Overview (9 Crates, 5 Binaries)
+
+| Crate | Type | Binary | Responsibility |
+| --- | --- | --- | --- |
+| [`crates/handfest-core`](crates/handfest-core) | `#![no_std]` lib | — | Mandate & revocation AST, 1:1 CNL parser/renderer, lossless `ExactJson` & `Decimal`, meet-semilattice narrowing (`subsumes`), pure `authorize()` gate, `ToolPolicyMap` schema |
+| [`crates/handfest-anchors`](crates/handfest-anchors) | lib | — | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, domain-separated envelope & revocation signing/verification across 6 schemes |
+| [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
+| [`crates/handfest-pep`](crates/handfest-pep) | lib | — | Shared transport-agnostic PEP runtime: `GateEngine`, `Clock` (`SystemClock`/`FixedClock`/`RuntimeClock`), chain/revocation loaders, `CredentialSource` & `SecretString` |
+| [`crates/handfest-mcp`](crates/handfest-mcp) | lib + bin | `handfest-mcp` | Drop-in MCP stdio JSON-RPC 2.0 proxy with `tools/list` filtering, wire hardening, and fail-closed fd-bound `ChainReloader` hot-reload |
+| [`crates/handfest-exec`](crates/handfest-exec) | lib + bin | `handfest-exec` | Shell-free CLI wrapper (spawns executable directly with `.env_clear()`, buffers output until exit) with allowlisted `--flag` parsing (`CliPolicyMap`) and `Permit`-only credential injection |
+| [`crates/handfest-http`](crates/handfest-http) | lib + bin | `handfest-http` | Loopback-only HTTP/1.1 REST proxy (`HttpPolicyMap`), lossless fact extraction, `UpstreamAuth` injection, and TCP/`curl` TLS transport |
+| [`crates/handfest-approver`](crates/handfest-approver) | lib + bin | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`), `WysiwysPromptView`, and verifying client |
+| [`crates/handfest-cli`](crates/handfest-cli) | bin | `handfest` | Reference CLI (`fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit`) |
+
+Workspace invariants enforced by [`Cargo.toml`](Cargo.toml), [`clippy.toml`](clippy.toml), and [`deny.toml`](deny.toml): `#![forbid(unsafe_code)]`, function length `<= 100` lines, nesting `<= 5`, parameters `<= 7`, permissive-only dependencies, and `[bans]` wrappers in `deny.toml` on the 3 core internal crates (`handfest-core`, `handfest-anchors`, `handfest-ledger`).
+
+---
+
+## Current Workspace Dependency Graph
+
+Current 9-crate workspace dependency graph flowing toward `#![no_std]` `handfest-core`; `deny.toml` enforces `[bans]` wrappers on the 3 core internal crates (`handfest-core`, `handfest-anchors`, `handfest-ledger`).
+
+```mermaid
+flowchart TD
+    subgraph FRONT["Front-Ends & PEPs"]
+        CLI["handfest-cli"]
+        MCP["handfest-mcp"]
+        EXEC["handfest-exec"]
+        HTTP["handfest-http"]
+    end
+
+    subgraph RUNTIME["Shared PEP & Out-of-Band Approval"]
+        PEP["handfest-pep"]
+        APP["handfest-approver"]
+    end
+
+    subgraph ADAPTERS["I/O & Cryptographic Seams"]
+        ANC["handfest-anchors"]
+        LED["handfest-ledger"]
+    end
+
+    subgraph PURE["Pure Functional Core (no_std)"]
+        CORE["handfest-core"]
+    end
+
+    CLI --> APP
+    CLI --> ANC
+    CLI --> LED
+    CLI --> CORE
+
+    MCP --> PEP
+    MCP --> ANC
+    MCP --> LED
+    MCP --> CORE
+
+    EXEC --> PEP
+    EXEC --> ANC
+    EXEC --> LED
+    EXEC --> CORE
+
+    HTTP --> PEP
+    HTTP --> ANC
+    HTTP --> LED
+    HTTP --> CORE
+
+    PEP --> ANC
+    PEP --> LED
+    PEP --> CORE
+
+    APP --> ANC
+    APP --> CORE
+
+    ANC --> CORE
+    LED --> CORE
+```
+
+---
+
+## 1. Pure Functional Core (`handfest-core`)
+
+`handfest-core` is strictly `#![no_std]` + `alloc` (only `sha2` and `serde`), with zero I/O, zero wall clock, zero RNG, and zero network access. Every authorization ruling replays byte-for-byte offline.
+
+* **Canonical WYSIWYS bijection (`src/ast/`, `src/cnl.rs`, `src/revocation.rs`):** `HandfestAst` and `RevocationAst` encapsulate all fields behind validating constructors that forbid control characters, invalid identifiers, duplicate attributes, out-of-range timestamps, and negative quotas. Strict parsing (`parse_canonical`) accepts text iff `try_render_canonical(&ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` locks both human and machine readings with zero second-preimage injection paths.
+* **Exact numbers & JSON (`src/ast/decimal.rs`, `src/json_num.rs`, `src/exact_json.rs`):** Fixed-scale 28-fractional-digit decimal arithmetic prevents IEEE 754 float rounding bypasses. `ExactJson` preserves raw number tokens, rejects duplicate object keys at every depth, and caps nesting at `DEFAULT_MAX_JSON_DEPTH = 128`.
+* **Solver-free lattice narrowing (`src/lattice/`):** `subsumes(parent, child)` proves $[\![\text{child}]\!] \subseteq [\![\text{parent}]\!]$ in $O((n_P + n_C)^2)$ pure Rust without an SMT solver (where $n_P$ and $n_C$ are the parent and child canonical text lengths, covering child predicate normalization as well as parent comparisons per Proposition 3): parent digest & `child.from.key == parent.to.key`, strict hop decrement (`child.max_hops <= parent.max_hops - 1`), action pattern coverage, `*`-only resource glob coverage, per-field predicate domain implication, and equal-or-tighter quotas.
+* **Pure gate & cascading revocations (`src/gate.rs`):** `authorize()` validates every anchor proof window (`valid_from <= now < valid_until`; proofs expire at `valid_until`), `subsumes` on every hop, cascading `RevocationSnapshot` checks (`MandateRevoked` / `KeyRevoked` where `effective_at <= now` and `rev.proof.valid_from <= now` by an authorized revoker for the affected hop), conjunction of all chain policies, and chain-wide quota room across every ancestor.
+
+---
+
+## 2. Trust Anchor Normalization (`handfest-anchors`)
+
+`handfest-anchors` separates cryptography and hardware-token I/O behind `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, and `CommandRunner`. Every verifier produces the same normalized `VerifiedAnchorProof { anchor_id, assurance, actor_kind, signer_key, valid_from, valid_until }`.
+
+Signatures cover length-prefixed envelope metadata plus canonical text under strictly disjoint domain separators (`#[serde(deny_unknown_fields)]` on envelopes):
+* Mandates: `SIGNING_DOMAIN_PREFIX = b"handfest-v1-envelope\0"`
+* Revocations: `REVOCATION_SIGNING_DOMAIN_PREFIX = b"handfest-v1-revoke\0"`
+
+| `KeyId` Scheme | Default `anchor_id` | `AssuranceLevel` | Mechanism |
+| --- | --- | --- | --- |
+| `ed25519` | `local-ed25519` | `LocalKey` | Pure-Rust `ed25519-dalek` (`RFC 8032`) |
+| `ssh-sk-ed25519` | `yubikey-ssh-sk` | `Passkey` | OpenSSH `SSHSIG` (`sk-ssh-ed25519@openssh.com`), checks `UP` flag |
+| `ssh-sk-p256` | `yubikey-ssh-sk` | `Passkey` | Pure-Rust P-256 ECDSA (`p256.rs`) over `SSHSIG` (`sk-ecdsa-sha2-nistp256@openssh.com`), checks `UP` flag |
+| `fido2-ed25519` | `yubikey-fido2` | `Passkey` | Direct FIDO2/CTAP2 Ed25519 (`COSE alg = -8`), checks `UP` flag |
+| `openpgp-ed25519` | `yubikey-openpgp` | `Passkey` | OpenPGP smartcard (`gpg`) signing + pure-Rust Ed25519 verification |
+| `piv-ed25519` | `yubikey-piv` | `Passkey` | PKCS#11 PIV slot (default `02` / slot 9c) Ed25519 SPKI PEM signing + pure-Rust verification |
+
+---
+
+## 3. Atomic SQLite Ledger & Optional Witnessing (`handfest-ledger`)
+
+* **`SqliteLedger` (`BEGIN IMMEDIATE`):** Loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize()`, appends the hash-chained `DecisionReceipt`, and strictly on `Permit` increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). Pre-gate denials record a receipt without touching quotas.
+* **Hardening (`src/preflight.rs`, `src/audit.rs`):** Enforces `DELETE` rollback-journal mode via pre-open header inspection (with a per-process `(dev, ino)` registry so closing duplicate Unix fds never drops SQLite POSIX locks), compares whitespace-normalized `sqlite_master` DDL against the expected schema to block planted triggers or altered collations, runs full `PRAGMA integrity_check`, checks `sqlite_sequence` against receipt count (catching tail truncation), verifies receipt and revocation hash chains, reconciles `quota_calls` against persisted `Permit` rows, and returns an `AuditSnapshot` containing `stored_revocations`. The CLI audit layer (`handfest-cli`, which depends on `handfest-anchors`) then cryptographically re-verifies every stored revocation signature.
+* **External checkpoint witnessing (`src/witness.rs`, `src/anchored.rs`, `src/ots.rs`):**
+  * `LedgerCheckpoint` contains strictly public digest/sequence metadata (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`), hashed under `b"handfest-v1-checkpoint\0"` — zero private receipt or mandate fields leave the host.
+  * `AnchoredLedger<L, W>` wraps any `TransactionalLedger` and a `CheckpointWitness`. Under `WitnessPolicy::Disabled` (default), zero witness calls or sidecar I/O happen. When enabled, checkpoints append to `<canonical_ledger_path>.checkpoints.jsonl`.
+  * Feature `--features witness-ots` compiles `OtsWitness` (OpenTimestamps CLI) and registers it in `WitnessRegistry::with_defaults()`. An unpinned `handfest audit --verify-witness` verifies all sidecar proofs and checks consistency between the SQLite ledger and its `.checkpoints.jsonl` sidecar (catching ledger-only rollback or truncation); defending against joint rollback or replacement of **both** the database and sidecar requires passing an independently retained `--expected-checkpoint <sha256:...>` pin.
+
+---
+
+## 4. Shared PEP Runtime (`handfest-pep`)
+
+`handfest-pep` provides one audited enforcement kernel shared by all three PEPs:
+* **`GateEngine<C, L>`:** Owns verified chain, revocations, `Clock`, and `ReceiptLedger`; supports atomic `authorize` / `authorize_at`, `record_pre_gate_denial`, `record_chain_unavailable_denial`, and `replace_verified_chain`.
+* **`Clock` (`SystemClock`, `FixedClock`, `RuntimeClock`):** Supplies host UTC `context.time` that model inputs cannot spoof.
+* **`CredentialSource` & `SecretString`:** Fail-closed secret loading from environment variables or restricted absolute regular files (`O_NONBLOCK`, redacted `Debug`), resolved strictly on `Permit`.
+
+---
+
+## 5. The Three Policy Enforcement Points
+
+* **`handfest-mcp` (MCP stdio JSON-RPC 2.0 proxy):**
+  * Filters `tools/list` candidates using policy information available before a call (active/unrevoked chain, mapped action, resource kind / optional `static_resource_id`, and `WHERE` predicates decidable from `static_facts` and current time; a listed tool can still be denied at `tools/call` time based on call-time arguments, dynamic facts, or exhausted call/sum quotas). Intercepts `tools/call` via `ToolPolicyMap` (operator `static_facts` override `arg_facts`), commits receipts before forwarding to the prestarted upstream, and denies with `-32001` (`receipt_hash`) without touching upstream.
+  * **Fail-closed hot-reload (`ChainReloader`, `src/reloader.rs`):** Checks fd-bound fingerprints (`dev/ino/mode/uid/gid/len/mtime/ctime` on Unix; SHA-256 content digest on non-Unix) before `tools/list` and `tools/call`. Zero reads on unchanged files; on change, opens with `O_NONBLOCK`, verifies regular file `<= 4 MiB`, checks against symlink swaps before and after cryptographic verification, and checks leaf `TO == actor_key`. Any failure clears `last_fingerprint` and fails closed — never falling back to a stale chain.
+  * **Wire hardening:** Rejects stray `\r`, frames `> 1 MiB`, duplicate JSON keys, non-ASCII or case-colliding tool argument keys, responses with both/neither `result`/`error`, and floods beyond 1,024 queued/canceled/interleaved messages.
+* **`handfest-exec` (Shell-free CLI PEP):**
+  * Parses allowlisted caller flags after `--` via `CliPolicyMap`, evaluates through `GateEngine`, injects `CredentialSource` env vars strictly on `Permit`, and spawns an absolute executable directly via `std::process::Command` with `.env_clear()` (zero shell), buffering `stdout`/`stderr` until child exit and relaying them verbatim with the child's exit code (`0..=255` directly, Unix signal termination as `128 + signal` such as `SIGTERM` → `143`, or fallback exit code `1` if the child exit status is unavailable or unrepresentable).
+* **`handfest-http` (Loopback HTTP/1.1 REST PEP):**
+  * Enforces loopback-only `--bind`, maps routes via `HttpPolicyMap` (path, query, and lossless JSON body extraction), injects `UpstreamAuth` only after `Permit` commits, forwards over `AutoUpstreamTransport` (TCP HTTP/1.1 or `curl` TLS with bounded timeout), and returns HTTP `403` JSON with `receipt_hash` on `Deny`.
+
+---
+
+## 6. Out-of-Band Approver Daemon (`handfest-approver`)
+
+`handfest-approver` runs outside the agent harness on a restricted Unix domain socket (`0600` owner-only default, or `0660` group-controlled):
+
+```mermaid
+sequenceDiagram
+    participant Client as handfest request
+    participant Daemon as handfest-approver (Unix socket)
+    participant Prompt as Prompt (Auto: desktop / tmux, or explicit tty)
+    participant Signer as Hardware / Local Signer
+
+    Client->>Daemon: SignRequest (draft text, valid_from, valid_until)
+    Daemon->>Daemon: Parse + render canonical text + MandateId, reject control & Bidi chars
+    Daemon->>Prompt: WysiwysPromptView
+    Prompt-->>Daemon: ApprovalOutcome
+    alt Approved
+        Daemon->>Signer: Sign domain-separated envelope
+        Signer-->>Daemon: SignedMandate
+        Daemon-->>Client: SignedMandate JSON
+        Client->>Client: Independently re-verify signature & text
+    else Denied / Timeout
+        Daemon-->>Client: Typed error (fail closed)
+    end
+```
+
+* **`WysiwysPromptView`:** Recomputed inside the daemon; blocks control characters and Unicode Bidi overrides.
+* **Prompt modes (`--prompt`):** `auto` (default: on Linux checks `DISPLAY`/`WAYLAND_DISPLAY` per request -> `zenity --question --no-markup`, else finds an attached `tmux` client -> `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` with a private `0700` temp directory and `0600` display/result files, else fails closed; on macOS `auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS), plus explicit `desktop`, `tmux`, and `tty` (`/dev/tty`).

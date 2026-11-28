@@ -1,0 +1,125 @@
+# Handfest Security Model
+
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`38cb248`).
+
+---
+
+## 1. Threat Model & Trust Boundaries
+
+Handfest assumes an adversary who:
+* **Controls the LLM and agent harness** (e.g., via indirect prompt injection), including all drafted mandate text, tool arguments, and JSON-RPC / CLI / HTTP bytes sent to a Policy Enforcement Point.
+* **May control an intermediate delegate** attempting to widen authority, spoof an `ActorKind` or `AssuranceLevel`, forge a revocation, or split a budget across multiple child mandates.
+* **May run a hostile or buggy upstream tool server** attempting to confuse the proxy with malformed JSON-RPC frames, case-folded keys, or unsolicited server requests.
+* **Can inspect or tamper with the SQLite ledger file between runs** (deleting recent receipts, planting triggers, altering collations, corrupting indexes, or restoring an older copy of the database).
+
+What Handfest trusts:
+* **The principal's signing device and out-of-band confirmation path** (`handfest-approver` prompt + hardware token / local key).
+* **The compiled gate binaries** (`handfest`, `handfest-approver`, `handfest-mcp`, `handfest-exec`, `handfest-http`) and the **operator/launcher** that supplies `--chain`, `--actor-key`, `--policy-map`, `--ledger`, upstream target, and host clock.
+* **OS process and filesystem isolation** keeping the untrusted agent and upstream subprocess away from private keys, `0600` approver sockets, outside-workspace `~/.handfest` config/mandates/ledgers, and operator-held `CredentialSource` secrets.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    box rgba(255,235,235,0.5) Untrusted (Inside Harness / Model)
+        participant Agent as LLM / Agent Harness
+    end
+    box rgba(235,245,255,0.5) Out-of-Band Principal TCB
+        participant Approver as handfest-approver (0600 socket)
+        participant Key as Hardware Key / Trust Anchor
+    end
+    box rgba(235,255,235,0.5) Deterministic Gate TCB (Outside Model)
+        participant PEP as PEP (mcp / exec / http)
+        participant Core as handfest-core (no_std)
+        participant Ledger as SqliteLedger (local SQLite)
+    end
+    box rgba(250,245,230,0.5) Protected Resources
+        participant Upstream as Upstream Tool / Binary / API
+    end
+
+    Agent->>Approver: Draft HANDFEST v1 text + window (via handfest request)
+    Approver->>Approver: Re-parse, render canonical text, reject Bidi/control chars
+    Approver->>Key: Explicit human confirmation (desktop / tmux / tty)
+    Key-->>Approver: Domain-separated SignedMandate
+    Approver-->>Agent: SignedMandate (independently re-verified by client)
+
+    Agent->>PEP: Tool call / CLI args / HTTP request (untrusted input)
+    PEP->>PEP: Policy map + host Clock (MCP also runs fail-closed ChainReloader)
+    alt Pre-gate mapping failure or MCP chain reload failure
+        PEP->>Ledger: record_pre_gate_denial / record_chain_unavailable_denial (quotas unchanged)
+        Ledger-->>PEP: Committed pre-gate Deny (receipt_hash)
+        PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
+    else Core authorization
+        PEP->>Ledger: BEGIN IMMEDIATE (load quotas + revocations)
+        Ledger->>Core: authorize(chain, revocations, request, facts, now, usage)
+        alt Verdict::Permit
+            Core-->>Ledger: Permit + DecisionReceipt
+            Ledger->>Ledger: Append hash-chained receipt + increment ALL ancestor quotas
+            Ledger-->>PEP: Committed Permit
+            PEP->>Upstream: Forward to prestarted upstream (MCP) or inject CredentialSource secret & dispatch (exec / http)
+            Upstream-->>PEP: Upstream response (not secret-scrubbed)
+            PEP-->>Agent: Relay response (EXEC buffers & relays verbatim)
+        else Verdict::Deny
+            Core-->>Ledger: Deny { reason } + DecisionReceipt
+            Ledger->>Ledger: Append hash-chained denial receipt (quotas unchanged)
+            Ledger-->>PEP: Committed Deny (receipt_hash)
+            PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
+        end
+    end
+```
+
+> [!NOTE]
+> **Per-PEP scope boundaries:** Only `handfest-mcp` runs `ChainReloader` (while `handfest-exec` and `handfest-http` load their chain at startup). `handfest-mcp` forwards permitted `tools/call` requests to its prestarted upstream without injecting `CredentialSource` secrets (`CredentialSource` injection is scoped to `handfest-exec` and `handfest-http`), and filters `tools/list` separately during discovery using pre-call policy metadata (listed tools can still be denied at `tools/call` time, including on call-time arguments or exhausted quotas). Shipped PEPs write directly to `SqliteLedger` and do not attach OpenTimestamps (`CheckpointWitness`) proofs — external witnessing is invoked today via `handfest check --witness ots` and `handfest revoke --witness ots`. Upstream responses are not secret-scrubbed (for example, `handfest-exec` buffers and relays child `stdout`/`stderr` verbatim, and an upstream API or tool response can still return sensitive data).
+
+### Deployment Topology Trust Boundaries
+
+The strength of the out-of-band approval boundary depends on how the agent, prompt surface, and signing key are isolated at the OS layer:
+
+* **Same-UID `tmux` + software `human.key.json` (convenience guardrail, NOT a hard adversarial boundary):** Running an unsandboxed AI agent under the *same* Linux UID as your `tmux` server and a local `0600` `human.key.json` prevents accidental or prompt-injected tool misuse, but is **not** a hard boundary against a compromised agent shell — any same-UID process can reach the `tmux` server socket (or read `0600` files owned by that UID).
+* **Physical YubiKey touch (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`):** Hardware touch / PIN enforcement raises the bar substantially because software on the host cannot physically press the YubiKey touch sensor, **but cryptographic proof of touch differs by anchor**:
+  * **FIDO2 / SSH-SK (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`):** Handfest's offline verifiers explicitly require the signed CTAP2/FIDO2 User Presence (`UP`, bit `0x01`) flag inside `authenticatorData` / SSHSIG.
+  * **OpenPGP & PIV (`openpgp-ed25519`, `piv-ed25519`):** Both emit plain detached Ed25519 signatures — **neither signature proves a fresh physical touch on its own** to an offline verifier. Touch enforcement depends strictly on configuring the YubiKey's **on-card touch policy**: set OpenPGP `sig` touch policy to `on` or `fixed` (e.g. `ykman openpgp keys set-touch sig on`), and generate/configure PIV slot `9c` with `--touch-policy always` (especially when exporting `HANDFEST_PIV_PIN` for unattended login so a cached or environment-supplied PIN never permits touchless signing). Note that `openpgp-ed25519` currently supports Ed25519 OpenPGP keys only (not RSA-4096).
+* **SSH `RemoteForward` to a local laptop YubiKey:** Running `handfest-approver --prompt desktop` on a local laptop and forwarding `approver.sock` over SSH to a remote Linux dev box keeps both the **principal's signing key material** and the WYSIWYS approval GUI off the remote host entirely — a compromised remote agent cannot tamper with the local modal or press the laptop's YubiKey. (Remote `handfest init` still creates the local `0600` delegate `~/.handfest/agent.key.json` on the dev box, which cannot sign root mandates or revocations for the principal.)
+* **OS UID / container isolation:** For a hard local boundary against a compromised agent shell, run the agent harness under a separate OS user or container and mount **only** a group-controlled `0660` `approver.sock` (`handfest-approver --socket-mode 0660` inside a `0750` parent directory) into the agent container, keeping private keys, ledger write permissions, and the `tmux`/desktop session outside the agent's namespace.
+* **Windows via WSL2 (`usbipd-win`):** Attaching a physical YubiKey into WSL2 via `usbipd-win` exposes the USB device inside the WSL2 VM; combine physical touch with separate OS UID / container isolation when defending against a compromised agent inside WSL2.
+
+---
+
+## 2. Core Security Guarantees
+
+1. **WYSIWYS 1:1 Bijection (Theorem 1):** Every valid `HandfestAst` has one canonical Controlled-English string, and `parse_canonical` accepts input iff `render(ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` commits to both the human text and the machine AST, and the signed envelope guarantees cryptographic integrity of the exact canonical `HANDFEST v1` text that was signed. Private AST fields and validating constructors block renderer-injection second preimages. **Human presentation assurance** comes from the approval path itself — either `handfest-approver` displaying `WysiwysPromptView` (which rejects control characters and Unicode Bidi overrides before popup/TTY confirmation) or human review of `handfest fmt` output before `handfest sign`; invoking `handfest sign` directly on an unreviewed file proves integrity of what was signed, not that a human read it.
+2. **Sound Monotonic Attenuation Without an SMT Solver (Theorem 2 & Proposition 3):** `subsumes(parent, child)` proves $[\![\text{child}]\!] \subseteq [\![\text{parent}]\!]$ in $O((n_P + n_C)^2)$ pure Rust (where $n_P$ and $n_C$ are the parent and child canonical text lengths, accounting for child predicate normalization as well as parent comparisons). Every hop verifies `child.from.key == parent.to.key`, strict hop decrement, action/resource coverage, per-field predicate implication, and equal-or-tighter quotas.
+3. **Anti-Splitting Chain-Wide Quotas (Proposition 4):** Every `Permit` increments `quota_calls` for **every** `MandateId` in the chain and increments `quota_sums` for each chain mandate's declared `sum(...)` limits inside a single `BEGIN IMMEDIATE` SQLite transaction. Minting 100 children under a `LIMIT 5 calls` root still allows at most 5 calls total. Lossless 28-decimal-place arithmetic blocks IEEE 754 float-rounding attacks, and negative bounds, amounts, or recorded totals are rejected at every layer.
+4. **Authenticated Envelopes & Domain-Separated Revocations:** Signatures authenticate all envelope metadata (anchor ID, assurance level, actor kind, signer key, `valid_from`, `valid_until`) alongside the canonical text under disjoint prefixes (`handfest-v1-envelope\0` vs `handfest-v1-revoke\0`), with `#[serde(deny_unknown_fields)]`. Revocations (`HANDFEST REVOKE v1`) cascade across any affected hop once `effective_at <= now` and `rev.proof.valid_from <= now`, provided the revoker is authorized for that hop: for a mandate digest (`TARGET mandate sha256:...`) at hop `i`, the signer must be an issuer or upstream ancestor (`m_j.from` with `j <= i`) or the hop's grantee (`m_i.to`, self-renunciation); for a key (`TARGET key ...`) at hop `i`, the signer must be that key itself (self-revocation) or an upstream principal (`m_j.from` with `j <= i`). Unauthorized third-party revocations are ignored.
+5. **Fail-Closed Chain Hot-Reload (`handfest-mcp`):** `ChainReloader` binds file fingerprints to open descriptors (`O_NONBLOCK`, regular-file check, `<= 4 MiB`, pre- and post-verification symlink-swap checks, leaf `TO == actor_key`). Any error clears cached state and fails closed — the proxy never falls back to a stale chain.
+6. **Zero Plaintext Credentials in LLM Context:** `handfest init` writes only public `KeyId`s into `profile.json`; private keys stay in `0600` files or hardware tokens behind `handfest-approver`. `handfest-exec` and `handfest-http` load operator-held `CredentialSource` secrets into redacted `SecretString`s and inject them strictly after `Verdict::Permit` commits.
+
+---
+
+## 3. Attack Families & Hardening Matrix
+
+Adapted from Table 1 of the paper and expanded for `main` (`38cb248`):
+
+| Attack Surface | Layer | Failure Mode Prevented | Implemented Defense | Regression Tests |
+| --- | --- | --- | --- | --- |
+| **Renderer second preimage** | `handfest-core` | Injecting `\nWHERE ...` into a field to collide two ASTs under one digest | Private fields, validating constructors, control characters forbidden in all strings | [`crates/handfest-core/tests/core_tests.rs`](../crates/handfest-core/tests/core_tests.rs) |
+| **Negative usage & float rounding** | `handfest-core`, `handfest-cli`, PEPs | Negative total widens budget; `100.000000000000001` rounds to `100.0` in `f64` | Negative bounds/amounts/totals refused; `ExactJson` preserves raw number tokens for exact 28-decimal conversion | [`crates/handfest-core/tests/gate_tests.rs`](../crates/handfest-core/tests/gate_tests.rs), [`crates/handfest-cli/tests/cli_tests.rs`](../crates/handfest-cli/tests/cli_tests.rs) |
+| **Unsigned envelope & cross-type replay** | `handfest-anchors` | Extending `valid_until`, spoofing `AssuranceLevel`, replaying revocation as mandate | Length-prefixed domain-separated payloads (`handfest-v1-envelope\0` vs `handfest-v1-revoke\0`); `deny_unknown_fields` | [`crates/handfest-anchors/tests/anchors_tests.rs`](../crates/handfest-anchors/tests/anchors_tests.rs), [`crates/handfest-anchors/tests/revocation_tests.rs`](../crates/handfest-anchors/tests/revocation_tests.rs) |
+| **Visual spoofing in approval prompt** | `handfest-approver` | Bidi overrides or ANSI control bytes hiding mandate clauses | Daemon re-parses & re-renders canonical text into `WysiwysPromptView`; rejects control & Unicode Bidi chars | [`crates/handfest-approver/tests/prompt_and_signer_tests.rs`](../crates/handfest-approver/tests/prompt_and_signer_tests.rs) |
+| **Wire framing & parser differentials** | `handfest-mcp`, `handfest-exec`, `handfest-http` | Stray `\r` smuggling, duplicate/case-folded keys (Go `encoding/json`), `result`+`error`, queue flooding, shell injection | Strict LF/CRLF without stray CR; duplicate/non-ASCII/case-colliding keys refused; `result` XOR `error`; 1,024-entry fail-closed bounds; zero-shell direct child spawn (`.env_clear()`); loopback-only HTTP | [`crates/handfest-mcp/tests/case_collision_tests.rs`](../crates/handfest-mcp/tests/case_collision_tests.rs), [`crates/handfest-mcp/tests/session_transport_tests.rs`](../crates/handfest-mcp/tests/session_transport_tests.rs), [`crates/handfest-exec/tests/policy_and_argv_tests.rs`](../crates/handfest-exec/tests/policy_and_argv_tests.rs), [`crates/handfest-http/tests/policy_and_http1_tests.rs`](../crates/handfest-http/tests/policy_and_http1_tests.rs) |
+| **Hot-reload TOCTOU / stale fallback** | `handfest-mcp` | Symlink swap during reload or continuing with revoked/stale chain after corruption | `O_NONBLOCK` regular-file open, pre/post `stat`/`fstat` fingerprint checks, `last_fingerprint` cleared on failure | [`crates/handfest-mcp/tests/hot_reload_tests.rs`](../crates/handfest-mcp/tests/hot_reload_tests.rs) |
+| **Ledger file tampering & rollback** | `handfest-ledger` | Tail deletion, planted triggers, altered collation, corrupt index, whole-file rollback | `sqlite_sequence` count check, normalized DDL comparison, `PRAGMA integrity_check`, `quota_calls` reconciliation, optional `CheckpointWitness` / `witness-ots` + `--expected-checkpoint` | [`crates/handfest-ledger/tests/hardening_and_denial_tests.rs`](../crates/handfest-ledger/tests/hardening_and_denial_tests.rs), [`crates/handfest-ledger/tests/witness_rollback_tests.rs`](../crates/handfest-ledger/tests/witness_rollback_tests.rs) |
+
+---
+
+## 4. Explicit Non-Goals & Remaining Assumptions
+
+Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`38cb248`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+
+The following boundaries remain **explicit non-goals or open assumptions**:
+* **Single-file ledger scope:** Chain-wide quota soundness holds for one SQLite ledger file. Distributed multi-host quota counters are not implemented.
+* **Sum-counter receipts:** `handfest audit` reconciles `quota_calls` against persisted `Permit` receipts and validates structural/canonical `quota_sums` rows, but individual charged sum deltas are not yet embedded inside each `DecisionReceipt` payload, and the shipped witness `LedgerCheckpoint` commits only to the receipt and revocation tips (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`). Consequently, even with `--verify-witness` and an independently pinned `--expected-checkpoint` head, canonical `quota_sums` totals sit outside the checkpoint commitment: an adversary with offline write access between audits can alter a valid canonical sum counter without breaking either the receipt hash chain or the witness checkpoint.
+* **No OS sandboxing of upstream tools:** PEPs launch or forward to upstream servers/binaries without OS containerization; OS permissions must keep upstream processes away from the ledger file and private keys.
+* **Lexical `ON` glob matching (no filesystem canonicalization):** Because `handfest-core` is `#![no_std]` with zero I/O, `ON` resource globs (`glob_matches`) are evaluated purely lexically without `..` path normalization or symlink `realpath` / `O_NOFOLLOW` confinement. A wildcard such as `ON path "/dir/*"` matches lexical traversal strings (e.g. `/dir/../etc/passwd`) and symlinks unless the enforcement layer below it confines filesystem access. Even an **exact literal** path grant without `*` (such as `ON path "/home/you/handfest-staging/notes.txt"` in Claude Code's `PreToolUse` `Write` hook) relies on a **trusted-filesystem assumption**: a symlink at `notes.txt` itself or in any of its parent directories can still redirect the permitted write outside the intended directory if an untrusted process or unsandboxed agent tool (e.g. same-UID `Bash`) can plant or swap symlinks along that path. For untrusted filesystems or directory-wide write grants, enforce the boundary below Handfest using a confined MCP server (such as `@modelcontextprotocol/server-filesystem` confined to the target directory) or an OS sandbox/container.
+* **Root-key pinning & minimum assurance policy:** Operators currently supply trusted `--chain` files; multi-tenant root allowlists and minimum `AssuranceLevel` policy requirements inside mandates are not yet enforced by the gate.
+* **Dynamic runtime fact brokers:** `static_facts` are operator-pinned constants and `arg_facts` come from the request itself. Dynamic external facts (such as live CI status) must be fetched and attested by a trusted broker outside the model.
+* **Legal weight & presentation provenance:** A signed `HANDFEST v1` envelope provides deterministic cryptographic evidence of the exact canonical text that was signed; WYSIWYS human presentation assurance relies on the approval path (`handfest-approver` popup/TTY confirmation or human-reviewed `handfest fmt` prior to `handfest sign`, rather than direct `handfest sign` on an unreviewed file). Handfest makes no jurisdiction-specific legal claim that a mandate constitutes a binding Power of Attorney; legal weight depends on the trust anchor (e.g., future eIDAS QES) and forum.

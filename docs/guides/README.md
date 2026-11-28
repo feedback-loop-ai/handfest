@@ -1,0 +1,34 @@
+# Handfest Guides
+
+Task-oriented guides for setting up Handfest, signing mandates with hardware keys, running the out-of-band approver daemon, and wiring AI harnesses.
+
+## Start Here
+
+* **[60-Second Quickstart](quickstart.md)** — end-to-end walkthrough from source build and `handfest init` to out-of-band approval, enforcement, revocation, and witnessed audit.
+
+## By Task
+
+| Goal | Where to go |
+| --- | --- |
+| Bootstrap `~/.handfest` with local Ed25519 or YubiKey (SSH-SK, FIDO2, OpenPGP, PIV) | [Quickstart § 1–2](quickstart.md#1-install-binaries) |
+| Run `handfest-approver` as a `systemd --user` daemon (`--prompt auto` for desktop & SSH/`tmux`) | [Quickstart § 3](quickstart.md#3-start-handfest-approver-manual-or-systemd---user) & [`plugins/systemd/handfest-approver.service.example`](../../plugins/systemd/handfest-approver.service.example) |
+| Deploy with a physical YubiKey on macOS, Linux desktop, SSH (`tmux` / `RemoteForward`), or Windows WSL2 (`usbipd-win`) | [Quickstart § 6](quickstart.md#6-yubikey--deployment-topologies) & [Security Model](../security-model.md#deployment-topology-trust-boundaries) |
+| Request, sign, verify, check, revoke, and audit mandates | [Quickstart § 4](quickstart.md#4-request-verify-enforce-revoke-and-audit) |
+| Enable external OpenTimestamps checkpoint witnessing (`--features witness-ots`) | [Quickstart § 4.5](quickstart.md#45-audit-and-optional-external-witnessing) |
+| Wire `handfest-mcp` into `agy`, Claude Code, Codex, `dsh`, or Qoder | [Quickstart § 5](quickstart.md#5-wire-handfest-mcp-across-ai-harnesses) & [`plugins/README.md`](../../plugins/README.md) |
+| Configure Claude Code non-MCP `PreToolUse` hook | [`plugins/README.md`](../../plugins/README.md) & [`plugins/claude-code/settings.example.json`](../../plugins/claude-code/settings.example.json) |
+| Wrap raw CLI commands (`handfest-exec`) or REST APIs (`handfest-http`) | [CLI Reference](../reference/cli.md) & [Architecture](../../ARCHITECTURE.md#5-the-three-policy-enforcement-points) |
+
+## Harness-Specific Plugin Docs
+
+* Antigravity (`agy`): [`plugins/agy/SKILL.md`](../../plugins/agy/SKILL.md), [`plugins/agy/mcp.example.json`](../../plugins/agy/mcp.example.json)
+* Claude Code: [`plugins/claude-code/SKILL.md`](../../plugins/claude-code/SKILL.md), [`plugins/claude-code/mcp.example.json`](../../plugins/claude-code/mcp.example.json)
+* Codex: [`plugins/codex/README.md`](../../plugins/codex/README.md), [`plugins/codex/config.example.toml`](../../plugins/codex/config.example.toml)
+* `dsh`: [`plugins/dsh/README.md`](../../plugins/dsh/README.md), [`plugins/dsh/mcp.example.json`](../../plugins/dsh/mcp.example.json)
+
+## Reference & Background
+
+* [CLI Reference](../reference/cli.md) — every binary, subcommand, flag, and exit code
+* [Security Model](../security-model.md) — threat model, trust boundaries, and hardening
+* [Status Matrix](../status.md) — what works today vs. planned items
+* [Research & Prior Art](../research/README.md) — paper v2 and bibliography
