@@ -73,6 +73,33 @@ pub fn sign_mandate_with<S: MandateSigner + ?Sized>(
     Ok(signed)
 }
 
+/// Closed set of reasons a hardware or platform signer refuses to sign, carried by
+/// [`AnchorError::SignerRefused`] so callers can branch without scraping prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignerRefusal {
+    /// The signer backend cannot run on this host operating system.
+    UnsupportedHost,
+    /// The platform bridge or its helper program could not be started.
+    BridgeUnavailable,
+    /// The user cancelled or dismissed the verification prompt.
+    UserCancelled,
+    /// Biometric verification is unavailable (none enrolled, or the sensor is locked out).
+    BiometryUnavailable,
+}
+
+impl SignerRefusal {
+    /// Returns the stable machine-readable code of this refusal.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::UnsupportedHost => "unsupported_host",
+            Self::BridgeUnavailable => "bridge_unavailable",
+            Self::UserCancelled => "user_cancelled",
+            Self::BiometryUnavailable => "biometry_unavailable",
+        }
+    }
+}
+
 /// Captured stdout and stderr from a successfully completed external command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {

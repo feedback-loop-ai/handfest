@@ -31,8 +31,8 @@ pub const FIDO2_FLAG_UP: u8 = 0x01;
 /// 32-byte `rpIdHash` + 1-byte `flags` + 4-byte `signCount`.
 pub const MIN_AUTH_DATA_LEN: usize = 37;
 
-const MAX_RP_ID_LEN: usize = 255;
-const MAX_AUTH_DATA_LEN: usize = 16_384;
+pub(crate) const MAX_RP_ID_LEN: usize = 255;
+pub(crate) const MAX_AUTH_DATA_LEN: usize = 16_384;
 const MAX_CREDENTIAL_ID_LEN: usize = 1_024;
 const ED25519_SIG_LEN: usize = 64;
 const MAX_ENVELOPE_BYTES: usize = 1 + 2 + MAX_RP_ID_LEN + 4 + MAX_AUTH_DATA_LEN + ED25519_SIG_LEN;
@@ -545,7 +545,7 @@ fn verify_assertion_signature(
         .map_err(|err| AnchorError::InvalidSignature(err.to_string()))
 }
 
-fn validate_rp_id(rp_id: &str) -> Result<(), String> {
+pub(crate) fn validate_rp_id(rp_id: &str) -> Result<(), String> {
     if rp_id.is_empty() {
         return Err("FIDO2 rp_id must not be empty".to_string());
     }
@@ -580,7 +580,7 @@ fn validate_auth_data_len(len: u64) -> Result<usize, String> {
     Ok(usize::try_from(len).expect("validated auth_data length <= 16384 fits in usize"))
 }
 
-fn validate_credential_id_b64(credential_id_b64: &str) -> Result<(), AnchorError> {
+pub(crate) fn validate_credential_id_b64(credential_id_b64: &str) -> Result<(), AnchorError> {
     let decoded = decode_standard(credential_id_b64).map_err(|err| {
         AnchorError::InvalidCredential(format!("invalid credential_id_b64: {err}"))
     })?;
@@ -617,14 +617,14 @@ fn validate_device_path(path: &str) -> Result<(), AnchorError> {
     Ok(())
 }
 
-fn sha256_bytes(input: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     let digest = Sha256::digest(input);
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
     out
 }
 
-fn take_u8(cursor: &mut &[u8]) -> Result<u8, AnchorError> {
+pub(crate) fn take_u8(cursor: &mut &[u8]) -> Result<u8, AnchorError> {
     let (&byte, rest) = cursor.split_first().ok_or_else(|| {
         AnchorError::InvalidSignature("truncated FIDO2 assertion envelope version".to_string())
     })?;
@@ -642,7 +642,11 @@ fn take_u32_be(cursor: &mut &[u8]) -> Result<u32, AnchorError> {
     Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn take_slice<'a>(cursor: &mut &'a [u8], len: usize, field: &str) -> Result<&'a [u8], AnchorError> {
+pub(crate) fn take_slice<'a>(
+    cursor: &mut &'a [u8],
+    len: usize,
+    field: &str,
+) -> Result<&'a [u8], AnchorError> {
     if cursor.len() < len {
         return Err(AnchorError::InvalidSignature(format!(
             "truncated FIDO2 assertion envelope while reading {field}: need {len} bytes, have {}",

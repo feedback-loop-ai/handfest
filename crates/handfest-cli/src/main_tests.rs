@@ -635,6 +635,7 @@ fn run_sign_rejects_missing_or_both_key_sources_defensively() {
                 piv_pubkey: None,
                 piv_module: None,
                 piv_id: None,
+                webauthn_p256: None,
                 valid_from: "2026-11-24T17:00:00Z".to_string(),
                 valid_until: "2026-11-25T01:00:00Z".to_string(),
                 anchor_id: None,

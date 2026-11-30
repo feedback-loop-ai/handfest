@@ -26,7 +26,7 @@ cargo install --path crates/handfest-http --locked
 
 `handfest init` bootstraps an outside-workspace `0700` directory (`~/.handfest` by default, or `$HANDFEST_HOME`), initializes `~/.handfest/state/handfest-ledger.sqlite` without resetting existing quotas, generates or reuses a `0600` agent key (`~/.handfest/agent.key.json`), and writes a **public-only** `0644` `~/.handfest/profile.json` (`schema: "handfest.profile/v1"`).
 
-First derive your public `KeyId` with `handfest keyid` (optional sanity check — never reads private hardware material), then run `handfest init` using one of the 5 signer interfaces:
+First derive your public `KeyId` with `handfest keyid` (optional sanity check — never reads private hardware material), then run `handfest init` using one of the 6 signer interfaces:
 
 ### Option A: Local Software Ed25519 Key (`ed25519:...`)
 Guard `handfest keygen --out` so rerunning setup never overwrites an existing principal key (overwriting `human.key.json` would prevent revoking existing grants):
@@ -80,6 +80,37 @@ handfest keyid --piv-pubkey ~/.handfest/yk-9c.pem
 handfest init --principal-name "Valentin" --piv-pubkey ~/.handfest/yk-9c.pem
 ```
 
+### Option F: Biometric Platform Authenticator (`webauthn-p256:...`)
+Touch ID / Secure Enclave on macOS, or Windows Hello on Windows and WSL2, through a WebAuthn P-256 credential. Handfest refuses any assertion that lacks user verification (`UV`): a touch without a biometric or PIN check never signs a mandate or a revocation.
+
+> **Status — read before choosing this option.** Verification of `webauthn-p256` signatures is pure Rust and works on every platform. Signing needs a platform **helper program that Handfest does not ship**: you supply one that implements the [helper protocol](../reference/cli.md#biometric-platform-authenticators---webauthn-p256----biometric-key). The signer bridges are tested offline against a mocked helper only; **no live Touch ID, Face ID, Windows Hello, or YubiKey Bio run has been performed.**
+
+Describe the enrolled credential in a public-only JSON file. `key_id` is the credential's uncompressed P-256 public key (`04 || X || Y`, 130 lowercase hex digits):
+
+```bash
+# macOS (Touch ID / Secure Enclave): runs `handfest-touchid-helper` from PATH,
+# or the program named by an optional "helper" field.
+cat > ~/.handfest/biometric.json <<'EOF'
+{
+  "bridge": "macos-secure-enclave",
+  "rp_id": "handfest.local",
+  "credential_id_b64": "<base64 credential ID or key reference from your helper>",
+  "key_id": "webauthn-p256:04<128 more lowercase hex digits>"
+}
+EOF
+
+# Windows or WSL2 (Windows Hello): runs
+# `powershell.exe -NoProfile -NonInteractive -File <helper>`; "helper" is required
+# and is the script path as powershell.exe sees it.
+#   "bridge": "windows-hello",
+#   "helper": "C:\\handfest\\webauthn-helper.ps1"
+
+handfest keyid --webauthn-p256 ~/.handfest/biometric.json
+handfest init --principal-name "Valentin" --webauthn-p256 ~/.handfest/biometric.json
+```
+
+`--biometric-key` is an alias for `--webauthn-p256`. `handfest keyid` and `handfest init` read only this file and work on any host; `handfest sign`, `handfest revoke`, and `handfest-approver` run the helper, and the `macos-secure-enclave` bridge fails closed on a non-macOS host. Face ID and other passkey assertions verify under the same scheme, but there is no signer bridge for iOS.
+
 Inspect the public-only profile created by `handfest init`:
 
 ```bash
@@ -99,7 +130,7 @@ cat ~/.handfest/profile.json
 * **`tty`:** Prompts directly on `/dev/tty`.
 
 ### Run in the Foreground
-`handfest init` sets `~/.handfest` to `0700`, but with a typical umask (`022`) creates `~/.handfest/state` as `0755`. Set `~/.handfest/state` to `0700` before starting `handfest-approver` (its default `--socket-mode 0600` refuses to bind inside a group/world-accessible directory), and match the signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, or `--piv-pubkey`) to your chosen anchor:
+`handfest init` sets `~/.handfest` to `0700`, but with a typical umask (`022`) creates `~/.handfest/state` as `0755`. Set `~/.handfest/state` to `0700` before starting `handfest-approver` (its default `--socket-mode 0600` refuses to bind inside a group/world-accessible directory), and match the signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`) to your chosen anchor:
 
 ```bash
 # Carry SSH_SK_HANDLE into each signer terminal (defaults from ~/.handfest/profile.json if unset):
@@ -123,7 +154,7 @@ handfest-approver \
 ```
 
 ### Run as a `systemd --user` Background Service (Linux)
-A reference unit template ships in [`plugins/systemd/handfest-approver.service.example`](../../plugins/systemd/handfest-approver.service.example). First run `./plugins/install.sh` to render the localized template into `~/.handfest/templates/handfest-approver.service`, then copy and edit `ExecStart` to point at `%h/.cargo/bin/handfest-approver` (matching Section 1's `cargo install` path instead of the template's default `%h/.local/bin/handfest-approver`) and match your chosen signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, or `--piv-pubkey`):
+A reference unit template ships in [`plugins/systemd/handfest-approver.service.example`](../../plugins/systemd/handfest-approver.service.example). First run `./plugins/install.sh` to render the localized template into `~/.handfest/templates/handfest-approver.service`, then copy and edit `ExecStart` to point at `%h/.cargo/bin/handfest-approver` (matching Section 1's `cargo install` path instead of the template's default `%h/.local/bin/handfest-approver`) and match your chosen signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`):
 
 ```bash
 chmod 700 ~/.handfest/state
@@ -132,7 +163,7 @@ mkdir -p ~/.config/systemd/user
 cp ~/.handfest/templates/handfest-approver.service ~/.config/systemd/user/handfest-approver.service
 # Edit ExecStart in ~/.config/systemd/user/handfest-approver.service:
 #   - change %h/.local/bin/handfest-approver to %h/.cargo/bin/handfest-approver
-#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey) to Section 2
+#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey / --webauthn-p256) to Section 2
 systemctl --user daemon-reload
 # On a Linux desktop session, import display variables BEFORE starting the service
 # so handfest-approver inherits DISPLAY / WAYLAND_DISPLAY (skip on headless SSH-only hosts
@@ -193,7 +224,7 @@ handfest request \
   --out ~/.handfest/mandates/demo-root.signed.json
 ```
 
-Or sign directly in your own out-of-band terminal with `handfest sign` (substitute `--key ~/.handfest/human.key.json`, `--fido2-cred`, `--gpg-key "$GPG_FPR"`, or `--piv-pubkey` if you selected another anchor in Section 2):
+Or sign directly in your own out-of-band terminal with `handfest sign` (substitute `--key ~/.handfest/human.key.json`, `--fido2-cred`, `--gpg-key "$GPG_FPR"`, `--piv-pubkey`, or `--webauthn-p256` if you selected another anchor in Section 2):
 
 ```bash
 case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
@@ -631,7 +662,7 @@ mkdir -p ~/.config/systemd/user
 cp ~/.handfest/templates/handfest-approver.service ~/.config/systemd/user/handfest-approver.service
 # Edit ExecStart in ~/.config/systemd/user/handfest-approver.service:
 #   - point to your installed handfest-approver binary (e.g. %h/.cargo/bin/handfest-approver)
-#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey) to `handfest init`
+#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey / --webauthn-p256) to `handfest init`
 #   - keep --prompt auto (do NOT import DISPLAY/WAYLAND_DISPLAY on a headless host)
 #   - if using a passphrase-encrypted SSH-SK handle, import SSH_AUTH_SOCK (see Section 3)
 

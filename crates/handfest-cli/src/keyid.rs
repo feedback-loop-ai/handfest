@@ -9,7 +9,8 @@ use clap::Args;
 use handfest_anchors::{
     parse_ed25519_spki_pem, piv_ed25519_key_id, AnchorError, CommandOutput, CommandRunner,
     Ed25519KeyFile, Ed25519Keypair, Fido2CredentialFile, Fido2Ed25519Signer, MandateSigner,
-    OpenPgpEd25519Signer, SshSkAnyPublicKey, SystemCommandRunner,
+    OpenPgpEd25519Signer, SshSkAnyPublicKey, SystemCommandRunner, WebauthnP256Credential,
+    WebauthnP256CredentialFile,
 };
 use handfest_core::ast::KeyId;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub(crate) enum SignerKind {
     OpenPgp,
     #[serde(rename = "piv")]
     Piv,
+    #[serde(rename = "webauthn-p256")]
+    WebauthnP256,
 }
 
 impl SignerKind {
@@ -38,6 +41,7 @@ impl SignerKind {
             Self::Fido2 => "--fido2-cred",
             Self::OpenPgp => "--gpg-key",
             Self::Piv => "--piv-pubkey",
+            Self::WebauthnP256 => "--webauthn-p256",
         }
     }
 }
@@ -48,38 +52,47 @@ pub(crate) struct PrincipalKeyArgs {
     /// Path to a local Ed25519 key JSON file created by `handfest keygen`.
     #[arg(
         long,
-        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"]
+        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"]
     )]
     pub(crate) key: Option<PathBuf>,
     /// Path to an OpenSSH FIDO2 key handle or `.pub` file (`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "fido2_cred", "gpg_key", "piv_pubkey"]
+        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"]
     )]
     pub(crate) ssh_key: Option<PathBuf>,
     /// Path to a FIDO2 Ed25519 credential metadata JSON file (`rp_id`, `credential_id_b64`, `key_id`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey"]
+        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "webauthn_p256"]
     )]
     pub(crate) fido2_cred: Option<PathBuf>,
     /// OpenPGP / GPG smartcard Ed25519 key fingerprint (16-hex or 40-hex, optional trailing `!`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "piv_pubkey"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "piv_pubkey", "webauthn_p256"]
     )]
     pub(crate) gpg_key: Option<String>,
     /// Path to a PEM-encoded RFC 8410 Ed25519 SubjectPublicKeyInfo file exported from a YubiKey PIV slot.
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "gpg_key"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "gpg_key", "webauthn_p256"]
     )]
     pub(crate) piv_pubkey: Option<PathBuf>,
+    /// Path to a WebAuthn P-256 biometric credential JSON file (`bridge`, `rp_id`,
+    /// `credential_id_b64`, `key_id`, optional `helper`) for Touch ID or Windows Hello.
+    #[arg(
+        long,
+        visible_alias = "biometric-key",
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"]
+    )]
+    pub(crate) webauthn_p256: Option<PathBuf>,
 }
 
 /// Validated principal key source selection (exactly one interface).
@@ -90,6 +103,7 @@ pub(crate) enum PrincipalKeySource {
     Fido2(PathBuf),
     OpenPgp(String),
     Piv(PathBuf),
+    WebauthnP256(PathBuf),
 }
 
 impl PrincipalKeyArgs {
@@ -102,14 +116,20 @@ impl PrincipalKeyArgs {
             self.fido2_cred,
             self.gpg_key,
             self.piv_pubkey,
+            self.webauthn_p256,
         ) {
-            (Some(path), None, None, None, None) => Ok(PrincipalKeySource::LocalEd25519(path)),
-            (None, Some(path), None, None, None) => Ok(PrincipalKeySource::SshSk(path)),
-            (None, None, Some(path), None, None) => Ok(PrincipalKeySource::Fido2(path)),
-            (None, None, None, Some(fpr), None) => Ok(PrincipalKeySource::OpenPgp(fpr)),
-            (None, None, None, None, Some(path)) => Ok(PrincipalKeySource::Piv(path)),
+            (Some(path), None, None, None, None, None) => {
+                Ok(PrincipalKeySource::LocalEd25519(path))
+            }
+            (None, Some(path), None, None, None, None) => Ok(PrincipalKeySource::SshSk(path)),
+            (None, None, Some(path), None, None, None) => Ok(PrincipalKeySource::Fido2(path)),
+            (None, None, None, Some(fpr), None, None) => Ok(PrincipalKeySource::OpenPgp(fpr)),
+            (None, None, None, None, Some(path), None) => Ok(PrincipalKeySource::Piv(path)),
+            (None, None, None, None, None, Some(path)) => {
+                Ok(PrincipalKeySource::WebauthnP256(path))
+            }
             _ => Err(
-                "exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey must be supplied"
+                "exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, --piv-pubkey, or --webauthn-p256 must be supplied"
                     .to_string(),
             ),
         }
@@ -145,7 +165,7 @@ impl CommandRunner for NoopCommandRunner {
 /// Resolves the canonical public [`KeyId`], [`SignerKind`], and public signer hint for `source`.
 ///
 /// Never reads private key material for hardware-backed interfaces (`--ssh-key`, `--fido2-cred`,
-/// `--gpg-key`, `--piv-pubkey`).
+/// `--gpg-key`, `--piv-pubkey`, `--webauthn-p256`).
 pub(crate) fn resolve_principal_key(
     source: &PrincipalKeySource,
 ) -> Result<ResolvedPrincipalKey, String> {
@@ -162,6 +182,7 @@ pub(crate) fn resolve_principal_key_with_runner<R: CommandRunner>(
         PrincipalKeySource::Fido2(path) => resolve_fido2(path),
         PrincipalKeySource::OpenPgp(fingerprint) => resolve_openpgp(runner, fingerprint),
         PrincipalKeySource::Piv(path) => resolve_piv(path),
+        PrincipalKeySource::WebauthnP256(path) => resolve_webauthn_p256(path),
     }
 }
 
@@ -241,6 +262,21 @@ fn resolve_piv(path: &Path) -> Result<ResolvedPrincipalKey, String> {
     Ok(ResolvedPrincipalKey {
         key_id: piv_ed25519_key_id(&public_key),
         signer_kind: SignerKind::Piv,
+        signer_hint: hint,
+    })
+}
+
+fn resolve_webauthn_p256(path: &Path) -> Result<ResolvedPrincipalKey, String> {
+    let hint = path_to_utf8_string(path, "--webauthn-p256")?;
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("failed to read '{}': {err}", path.display()))?;
+    let cred_file: WebauthnP256CredentialFile = serde_json::from_str(&raw)
+        .map_err(|err| format!("invalid WebAuthn P-256 credential file JSON: {err}"))?;
+    let credential = WebauthnP256Credential::from_file(&cred_file)
+        .map_err(|err| format!("failed to load WebAuthn P-256 credential: {err}"))?;
+    Ok(ResolvedPrincipalKey {
+        key_id: credential.key_id(),
+        signer_kind: SignerKind::WebauthnP256,
         signer_hint: hint,
     })
 }

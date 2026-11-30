@@ -1,5 +1,6 @@
 //! Single-source-of-truth signer configuration and resolution for all supported trust-anchor
-//! signing backends (local Ed25519, SSH security keys, FIDO2, OpenPGP, and PIV smartcards).
+//! signing backends (local Ed25519, SSH security keys, FIDO2, OpenPGP, PIV smartcards, and
+//! WebAuthn P-256 biometric platform authenticators).
 
 use std::fmt;
 use std::fs;
@@ -7,8 +8,9 @@ use std::path::PathBuf;
 
 use handfest_anchors::{
     parse_ed25519_spki_pem, AnchorError, AssuranceLevel, CommandRunner, Ed25519KeyFile,
-    Ed25519Keypair, Fido2CredentialFile, Fido2Ed25519Signer, MandateSigner, OpenPgpEd25519Signer,
-    PivEd25519Signer, PivPinSource, PivSignerConfig, SshSkAnySigner, SystemCommandRunner,
+    Ed25519Keypair, Fido2CredentialFile, Fido2Ed25519Signer, HostPlatform, MandateSigner,
+    OpenPgpEd25519Signer, PivEd25519Signer, PivPinSource, PivSignerConfig, SshSkAnySigner,
+    SystemCommandRunner, WebauthnP256Credential, WebauthnP256CredentialFile, WebauthnP256Signer,
     DEFAULT_PIV_KEY_ID, DEFAULT_PIV_PIN_ENV, DEFAULT_PKCS11_MODULE,
 };
 use handfest_core::ast::KeyId;
@@ -23,6 +25,8 @@ pub const DEFAULT_FIDO2_ANCHOR_ID: &str = "yubikey-fido2";
 pub const DEFAULT_OPENPGP_ANCHOR_ID: &str = "yubikey-openpgp";
 /// Default `anchor_id` for PIV smartcard Ed25519 keys.
 pub const DEFAULT_PIV_ANCHOR_ID: &str = "yubikey-piv";
+/// Default `anchor_id` for WebAuthn P-256 biometric platform authenticators.
+pub const DEFAULT_WEBAUTHN_P256_ANCHOR_ID: &str = "biometric-webauthn";
 
 /// Typed error returned while resolving a configured [`MandateSigner`].
 #[derive(Debug)]
@@ -33,6 +37,7 @@ pub enum SignerLoadError {
     },
     InvalidKeyFileJson(String),
     InvalidFido2CredentialJson(String),
+    InvalidWebauthnCredentialJson(String),
     InvalidEnvVar(String),
     Anchor {
         context: &'static str,
@@ -49,6 +54,9 @@ impl fmt::Display for SignerLoadError {
             Self::InvalidKeyFileJson(detail) => write!(f, "invalid key file JSON: {detail}"),
             Self::InvalidFido2CredentialJson(detail) => {
                 write!(f, "invalid FIDO2 credential file JSON: {detail}")
+            }
+            Self::InvalidWebauthnCredentialJson(detail) => {
+                write!(f, "invalid WebAuthn P-256 credential file JSON: {detail}")
             }
             Self::InvalidEnvVar(detail) => f.write_str(detail),
             Self::Anchor { context, source } => write!(f, "{context}: {source}"),
@@ -85,6 +93,9 @@ pub enum SignerConfig {
         pubkey_path: PathBuf,
         config: PivSignerConfig,
     },
+    WebauthnP256 {
+        cred_path: PathBuf,
+    },
 }
 
 impl SignerConfig {
@@ -97,6 +108,7 @@ impl SignerConfig {
             Self::Fido2Ed25519 { .. } => DEFAULT_FIDO2_ANCHOR_ID,
             Self::OpenPgpEd25519 { .. } => DEFAULT_OPENPGP_ANCHOR_ID,
             Self::PivEd25519 { .. } => DEFAULT_PIV_ANCHOR_ID,
+            Self::WebauthnP256 { .. } => DEFAULT_WEBAUTHN_P256_ANCHOR_ID,
         }
     }
 }
@@ -236,8 +248,28 @@ pub fn resolve_signer_with_runner<R: CommandRunner + 'static>(
                 })?;
             Box::new(signer)
         }
+        SignerConfig::WebauthnP256 { cred_path } => {
+            Box::new(load_webauthn_p256_signer(cred_path, runner)?)
+        }
     };
     Ok(BoxedSigner::new(inner))
+}
+
+/// Loads a public-only WebAuthn P-256 credential file and binds it to the platform bridge it
+/// names, failing closed when that bridge cannot run on this host.
+fn load_webauthn_p256_signer<R: CommandRunner>(
+    cred_path: &PathBuf,
+    runner: R,
+) -> Result<WebauthnP256Signer<R>, SignerLoadError> {
+    let anchor = |source| SignerLoadError::Anchor {
+        context: "failed to load WebAuthn P-256 credential",
+        source,
+    };
+    let cred_file: WebauthnP256CredentialFile =
+        serde_json::from_str(&read_utf8_file(cred_path)?)
+            .map_err(|err| SignerLoadError::InvalidWebauthnCredentialJson(err.to_string()))?;
+    let credential = WebauthnP256Credential::from_file(&cred_file).map_err(anchor)?;
+    WebauthnP256Signer::new(runner, credential, HostPlatform::current()).map_err(anchor)
 }
 
 fn read_utf8_file(path: &PathBuf) -> Result<String, SignerLoadError> {

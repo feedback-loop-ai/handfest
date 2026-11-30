@@ -54,59 +54,68 @@ struct SignerFlags {
     /// Path to the Ed25519 secret key JSON file created by `handfest keygen`.
     #[arg(
         long,
-        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     key: Option<PathBuf>,
     /// Path to an OpenSSH FIDO2 key handle or `.pub` file (`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     ssh_key: Option<PathBuf>,
     /// Path to a FIDO2 Ed25519 credential metadata JSON file (`rp_id`, `credential_id_b64`, `key_id`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     fido2_cred: Option<PathBuf>,
     /// Optional FIDO2 HID device path (e.g. `/dev/hidraw0`); auto-discovered when omitted.
     #[arg(
         long,
         requires = "fido2_cred",
-        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     fido2_device: Option<String>,
     /// OpenPGP / GPG smartcard Ed25519 key fingerprint (40-hex or 64-hex).
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     gpg_key: Option<String>,
     /// Path to a PEM-encoded RFC 8410 Ed25519 SubjectPublicKeyInfo file exported from a YubiKey PIV slot.
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     piv_pubkey: Option<PathBuf>,
     /// Path to the PKCS#11 shared library (used with --piv-pubkey).
     #[arg(
         long,
         requires = "piv_pubkey",
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     piv_module: Option<String>,
     /// PKCS#11 object ID hex string for the PIV slot (default `02` for slot 9c).
     #[arg(
         long,
         requires = "piv_pubkey",
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     piv_id: Option<String>,
+    /// Path to a WebAuthn P-256 biometric credential JSON file (`bridge`, `rp_id`,
+    /// `credential_id_b64`, `key_id`, optional `helper`) for Touch ID or Windows Hello.
+    #[arg(
+        long,
+        visible_alias = "biometric-key",
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+    )]
+    webauthn_p256: Option<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -118,23 +127,29 @@ impl SignerFlags {
             self.fido2_cred,
             self.gpg_key,
             self.piv_pubkey,
+            self.webauthn_p256,
         ) {
-            (Some(key_path), None, None, None, None) => Ok(SignerConfig::LocalEd25519 { key_path }),
-            (None, Some(key_path), None, None, None) => Ok(SignerConfig::SshSk { key_path }),
-            (None, None, Some(cred_path), None, None) => Ok(SignerConfig::Fido2Ed25519 {
+            (Some(key_path), None, None, None, None, None) => {
+                Ok(SignerConfig::LocalEd25519 { key_path })
+            }
+            (None, Some(key_path), None, None, None, None) => Ok(SignerConfig::SshSk { key_path }),
+            (None, None, Some(cred_path), None, None, None) => Ok(SignerConfig::Fido2Ed25519 {
                 cred_path,
                 device_path: self.fido2_device,
             }),
-            (None, None, None, Some(fingerprint), None) => {
+            (None, None, None, Some(fingerprint), None, None) => {
                 Ok(SignerConfig::OpenPgpEd25519 { fingerprint })
             }
-            (None, None, None, None, Some(pubkey_path)) => Ok(SignerConfig::PivEd25519 {
+            (None, None, None, None, Some(pubkey_path), None) => Ok(SignerConfig::PivEd25519 {
                 pubkey_path,
                 config: build_piv_signer_config(self.piv_module, self.piv_id)
                     .map_err(|err| err.to_string())?,
             }),
+            (None, None, None, None, None, Some(cred_path)) => {
+                Ok(SignerConfig::WebauthnP256 { cred_path })
+            }
             _ => Err(
-                "specify exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey"
+                "specify exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, --piv-pubkey, or --webauthn-p256"
                     .to_string(),
             ),
         }
@@ -268,7 +283,7 @@ struct InternalPopupCli {
 #[cfg(unix)]
 #[derive(Debug)]
 enum Invocation {
-    Daemon(Cli),
+    Daemon(Box<Cli>),
     InternalPopup(InternalPopupCli),
 }
 
@@ -285,7 +300,7 @@ where
     {
         InternalPopupCli::try_parse_from(collected).map(Invocation::InternalPopup)
     } else {
-        Cli::try_parse_from(collected).map(Invocation::Daemon)
+        Cli::try_parse_from(collected).map(|cli| Invocation::Daemon(Box::new(cli)))
     }
 }
 
@@ -307,7 +322,7 @@ fn main() -> ExitCode {
         Err(err) => err.exit(),
     };
     let result = match invocation {
-        Invocation::Daemon(cli) => run(cli),
+        Invocation::Daemon(cli) => run(*cli),
         Invocation::InternalPopup(popup_cli) => run_internal_popup(popup_cli),
     };
     match result {
@@ -517,6 +532,66 @@ mod tests {
             let err = run(huge_cli).unwrap_err();
             assert!(err.contains("--timeout-secs must not exceed"));
         }
+    }
+
+    #[test]
+    fn cli_parses_webauthn_p256_and_its_biometric_key_alias() {
+        for flag in ["--webauthn-p256", "--biometric-key"] {
+            let cli = Cli::try_parse_from([
+                "handfest-approver",
+                "--socket",
+                "/tmp/approver.sock",
+                flag,
+                "/tmp/touchid.json",
+            ])
+            .expect("parse biometric CLI args");
+            let config = cli.signer.into_config().unwrap();
+            assert_eq!(
+                config,
+                SignerConfig::WebauthnP256 {
+                    cred_path: PathBuf::from("/tmp/touchid.json"),
+                }
+            );
+            assert_eq!(config.default_anchor_id(), "biometric-webauthn");
+        }
+
+        for other in [
+            ["--key", "/tmp/a.json"],
+            ["--fido2-device", "/dev/hidraw0"],
+            ["--piv-id", "02"],
+            ["--biometric-key", "/tmp/b.json"],
+        ] {
+            let mut args = vec![
+                "handfest-approver",
+                "--socket",
+                "/tmp/approver.sock",
+                "--webauthn-p256",
+                "/tmp/touchid.json",
+            ];
+            args.extend(other);
+            assert_eq!(
+                Cli::try_parse_from(args).map(|_| ()).unwrap_err().kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{other:?} must conflict"
+            );
+        }
+
+        // The defensive guard behind clap's own conflict rules names every signer flag.
+        let none = SignerFlags {
+            key: None,
+            ssh_key: None,
+            fido2_cred: None,
+            fido2_device: None,
+            gpg_key: None,
+            piv_pubkey: None,
+            piv_module: None,
+            piv_id: None,
+            webauthn_p256: None,
+        };
+        assert_eq!(
+            none.into_config(),
+            Err("specify exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, --piv-pubkey, or --webauthn-p256".to_string())
+        );
     }
 
     #[test]

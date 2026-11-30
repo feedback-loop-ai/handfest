@@ -9,7 +9,7 @@ Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv
 | Component | Status | Notes |
 | --- | --- | --- |
 | `handfest-core` (`#![no_std]`) | **Working today** | Mandate & revocation AST, 1:1 CNL bijection, `ExactJson`, 28-decimal `Decimal`, $O((n_P + n_C)^2)$ `subsumes`, pure `authorize()`, `ToolPolicyMap` |
-| `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 6 verified schemes |
+| `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
 | `handfest-ledger` | **Working today** | `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
 | `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
 | `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit` |
@@ -30,7 +30,8 @@ Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv
 | `fido2-ed25519` (Direct FIDO2 / CTAP2) | `--fido2-cred` | `Passkey` | **Working today** |
 | `openpgp-ed25519` (OpenPGP smartcard / GPG, **Ed25519 only**; RSA-4096 not yet supported) | `--gpg-key` | `Passkey` | **Working today** |
 | `piv-ed25519` (PIV slot 9c PKCS#11) | `--piv-pubkey` | `Passkey` | **Working today** |
-| Browser WebAuthn Passkeys | — | `Passkey` | Planned (trait seam ready) |
+| `webauthn-p256` (biometric platform authenticators: Touch ID / Secure Enclave, Windows Hello) | `--webauthn-p256` (alias `--biometric-key`) | `Passkey` | **Verifier working today** (pure Rust, every platform; requires `UP` + `UV`). Signer bridges run an operator-supplied helper program (none ships) and are tested against a mocked helper only — **no live Touch ID, Face ID, Windows Hello, or YubiKey Bio run yet** |
+| Browser-mediated WebAuthn passkeys (no signer bridge; assertions verify under `webauthn-p256`) | — | `Passkey` | Planned (trait seam ready) |
 | EIP-191 / EIP-712 crypto wallets | — | `CryptoWallet` | Planned (trait seam ready) |
 | EUDI Wallet `SD-JWT VC` / `mdoc` | — | `SubstantialEidas` | Planned (trait seam ready) |
 | eIDAS QES / QSeal (ETSI TS 119 612 EU LOTL) | — | `QualifiedQes` | Planned (trait seam ready) |

@@ -8,7 +8,7 @@ use handfest_core::ast::KeyId;
 use handfest_core::gate::{VerifiedAnchorProof, VerifiedMandate, VerifiedRevocation};
 use sha2::{Digest, Sha256};
 
-use crate::p256::{P256PublicKey, P256_UNCOMPRESSED_KEY_LEN};
+use crate::p256::{decode_minimal_positive_be_u256, P256PublicKey, P256_UNCOMPRESSED_KEY_LEN};
 use crate::revocation::{
     revocation_signing_payload, validate_revocation_metadata, REVOCATION_SIGNING_DOMAIN_PREFIX,
 };
@@ -280,7 +280,7 @@ pub fn verify_revocation_ssh_sk_p256(
     })
 }
 
-fn parse_p256_key_from_key_id(key_id: &KeyId) -> Result<P256PublicKey, AnchorError> {
+pub(crate) fn parse_p256_key_from_key_id(key_id: &KeyId) -> Result<P256PublicKey, AnchorError> {
     let raw = decode_lower_hex_fixed::<P256_UNCOMPRESSED_KEY_LEN>(key_id.value())
         .map_err(AnchorError::InvalidPublicKey)?;
     P256PublicKey::from_sec1_uncompressed(&raw)
@@ -374,44 +374,12 @@ fn parse_ssh_sk_p256_signature_blob(blob: &[u8]) -> Result<([u8; 32], [u8; 32], 
 
     let mut inner = SshWireReader::new(inner_sig);
     let r_raw = inner.read_bytes("ECDSA r mpint")?;
-    let r = decode_ssh_mpint_u256(r_raw, "r")?;
+    let r = decode_minimal_positive_be_u256(r_raw, "r mpint")?;
     let s_raw = inner.read_bytes("ECDSA s mpint")?;
-    let s = decode_ssh_mpint_u256(s_raw, "s")?;
+    let s = decode_minimal_positive_be_u256(s_raw, "s mpint")?;
     inner.finish("ECDSA signature blob")?;
 
     Ok((r, s, flags, counter))
-}
-
-/// Strictly decodes an RFC 4251 positive canonical OpenSSH `mpint` into a 32-byte big-endian
-/// unsigned integer, rejecting zero, negative two's-complement values, non-canonical leading
-/// zero bytes, and values exceeding 256 bits.
-fn decode_ssh_mpint_u256(raw: &[u8], label: &str) -> Result<[u8; 32], String> {
-    if raw.is_empty() {
-        return Err(format!("ECDSA {label} mpint must be positive (got zero)"));
-    }
-    if (raw[0] & 0x80) != 0 {
-        return Err(format!("ECDSA {label} mpint must not be negative"));
-    }
-    let magnitude = if raw[0] == 0x00 {
-        if raw.len() == 1 || (raw[1] & 0x80) == 0 {
-            return Err(format!(
-                "non-canonical leading zero byte in ECDSA {label} mpint"
-            ));
-        }
-        &raw[1..]
-    } else {
-        raw
-    };
-    if magnitude.len() > 32 {
-        return Err(format!(
-            "ECDSA {label} mpint exceeds 32 bytes (got {})",
-            magnitude.len()
-        ));
-    }
-    let mut out = [0u8; 32];
-    let offset = 32 - magnitude.len();
-    out[offset..].copy_from_slice(magnitude);
-    Ok(out)
 }
 
 /// Unified parsed OpenSSH FIDO2 hardware public key (`sk-ssh-ed25519@openssh.com` or

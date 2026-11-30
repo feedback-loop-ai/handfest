@@ -21,11 +21,12 @@ Use this skill to help a human principal draft, canonicalize, verify, and audit 
 If `~/.handfest/profile.json` does not exist yet, instruct the principal to inspect their public `KeyId` and bootstrap `~/.handfest` out-of-band:
 
 ```bash
-# Derive public KeyId for any of the 4 YubiKey interfaces (or local Ed25519 key):
+# Derive public KeyId for any of the 4 YubiKey interfaces, a biometric platform authenticator, or a local Ed25519 key:
 handfest keyid --ssh-key ~/.ssh/id_ed25519_sk.pub
 handfest keyid --fido2-cred ~/.handfest/yubikey.fido2.json
 handfest keyid --gpg-key <40-hex-fingerprint>
 handfest keyid --piv-pubkey ~/.handfest/yubikey-9c.pem
+handfest keyid --webauthn-p256 ~/.handfest/biometric.json
 handfest keyid --key ~/.handfest/human.key.json
 
 # Bootstrap ~/.handfest (creates 0700 dir, initialized ledger, 0600 agent.key.json, public-only 0644 profile.json):
@@ -51,7 +52,7 @@ WHERE context.time >= 2026-11-24T17:00:00Z
 LIMIT 5 calls
 ```
 
-> Replace `ed25519:<principal-pub-hex>` with the principal's actual `principal_key_id` from `~/.handfest/profile.json` (`ssh-sk-ed25519:<hex>`, `fido2-ed25519:<hex>`, `openpgp-ed25519:<hex>`, `piv-ed25519:<hex>`, or `ed25519:<hex>`).
+> Replace `ed25519:<principal-pub-hex>` with the principal's actual `principal_key_id` from `~/.handfest/profile.json` (`ssh-sk-ed25519:<hex>`, `fido2-ed25519:<hex>`, `openpgp-ed25519:<hex>`, `piv-ed25519:<hex>`, `webauthn-p256:<hex>`, or `ed25519:<hex>`).
 > Dynamic predicates (such as `resource.ci_status`) must be queried and injected by a trusted broker outside the model — never hardcode dynamic runtime state in `static_facts`.
 
 ### 2. Canonicalize for WYSIWYS Review
@@ -64,7 +65,7 @@ Show the formatted text verbatim to the principal. Because `render(parse(text)) 
 
 ### 3. Out-of-Band Human Signing Handoff
 
-Instruct the principal to sign out-of-band in their own terminal using the flag matching `signer_kind` and `signer_hint` in `~/.handfest/profile.json` (one of the 4 YubiKey interfaces or local key):
+Instruct the principal to sign out-of-band in their own terminal using the flag matching `signer_kind` and `signer_hint` in `~/.handfest/profile.json` (one of the 4 YubiKey interfaces, a biometric platform authenticator, or local key):
 
 ```bash
 # YubiKey OpenSSH FIDO2 (`ssh-sk`):
@@ -84,6 +85,11 @@ handfest sign --mandate draft.hf --gpg-key <40-hex-fingerprint> \
 
 # YubiKey PIV slot 9c (`piv`):
 handfest sign --mandate draft.hf --piv-pubkey ~/.handfest/yubikey-9c.pem \
+  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
+  --out ~/.handfest/mandates/root.signed.json
+
+# Biometric platform authenticator — Touch ID / Windows Hello (`webauthn-p256`):
+handfest sign --mandate draft.hf --webauthn-p256 ~/.handfest/biometric.json \
   --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
   --out ~/.handfest/mandates/root.signed.json
 

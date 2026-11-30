@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use handfest_core::ast::{HandfestAst, KeyId, MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP};
+use handfest_core::ast::{HandfestAst, KeyId};
 use handfest_core::cnl::{parse_canonical, try_render_canonical, ParseError};
 use handfest_core::gate::{
     validate_proof_shape, ProofShapeError, VerifiedAnchorProof, VerifiedMandate, VerifiedRevocation,
@@ -13,7 +13,9 @@ use handfest_core::ActorKind;
 use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 
+mod error;
 mod fido2;
+mod lower_hex;
 mod openpgp;
 mod p256;
 mod piv;
@@ -21,7 +23,10 @@ mod revocation;
 mod signer;
 mod ssh_sk;
 mod ssh_sk_p256;
+mod webauthn_p256;
+mod webauthn_p256_signer;
 
+pub use error::{AnchorError, ProofIdentitySource};
 pub use fido2::{
     discover_fido2_device, format_fido2_ed25519_key_id, verify_fido2_ed25519,
     verify_revocation_fido2_ed25519, Fido2AssertionEnvelope, Fido2CredentialFile,
@@ -29,6 +34,7 @@ pub use fido2::{
     FIDO2_ENVELOPE_VERSION, FIDO2_FLAG_UP, MIN_AUTH_DATA_LEN,
 };
 pub use handfest_core::AssuranceLevel;
+pub(crate) use lower_hex::{decode_lower_hex_fixed, decode_lower_hex_var, decode_lower_hex_vec};
 pub use openpgp::{
     extract_ed25519_public_key, extract_ed25519_public_key_for_fingerprint, openpgp_ed25519_key_id,
     verify_openpgp_ed25519, OpenPgpEd25519Signer, OpenPgpEd25519Verifier, OPENPGP_ED25519_SCHEME,
@@ -47,7 +53,8 @@ pub use revocation::{
     REVOCATION_SIGNING_DOMAIN_PREFIX,
 };
 pub use signer::{
-    sign_mandate_with, CommandOutput, CommandRunner, MandateSigner, SystemCommandRunner,
+    sign_mandate_with, CommandOutput, CommandRunner, MandateSigner, SignerRefusal,
+    SystemCommandRunner,
 };
 pub use ssh_sk::{
     verify_revocation_ssh_sk_ed25519, verify_ssh_sk_ed25519, SshSkEd25519Verifier, SshSkPublicKey,
@@ -58,193 +65,22 @@ pub use ssh_sk_p256::{
     SshSkP256PublicKey, SshSkP256Signer, SshSkP256Verifier, SSHSIG_REVOCATION_NAMESPACE,
     SSH_SK_P256_CURVE_NAME, SSH_SK_P256_SCHEME, SSH_SK_P256_SSH_TYPE,
 };
+pub use webauthn_p256::{
+    verify_revocation_webauthn_p256, verify_webauthn_p256, webauthn_p256_key_id,
+    WebauthnAssertionEnvelope, WebauthnP256Verifier, WebauthnRelyingParty,
+    WEBAUTHN_ENVELOPE_VERSION, WEBAUTHN_FLAG_UV, WEBAUTHN_MANDATE_CHALLENGE_PREFIX,
+    WEBAUTHN_P256_SCHEME, WEBAUTHN_REVOCATION_CHALLENGE_PREFIX,
+};
+pub use webauthn_p256_signer::{
+    HostPlatform, WebauthnBridge, WebauthnP256Credential, WebauthnP256CredentialFile,
+    WebauthnP256Signer, DEFAULT_MACOS_BIOMETRIC_HELPER, WEBAUTHN_HELPER_EXIT_BIOMETRY_UNAVAILABLE,
+    WEBAUTHN_HELPER_EXIT_USER_CANCELLED, WEBAUTHN_HELPER_PROTOCOL_VERSION,
+    WINDOWS_HELLO_INTERPRETER,
+};
 
 /// Domain-separation prefix prepended to length-prefixed envelope metadata and canonical
 /// `HANDFEST v1` text before Ed25519 signing.
 pub const SIGNING_DOMAIN_PREFIX: &[u8] = b"handfest-v1-envelope\0";
-
-/// Source of the expected identity value when a verifier proof disagrees with its input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProofIdentitySource {
-    Envelope,
-    Mandate,
-    Revocation,
-}
-
-impl ProofIdentitySource {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Envelope => "envelope",
-            Self::Mandate => "mandate FROM",
-            Self::Revocation => "revocation BY",
-        }
-    }
-}
-
-/// Errors returned while loading keys, signing, or verifying trust-anchor envelopes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AnchorError {
-    InvalidSecretKey(String),
-    InvalidPublicKey(String),
-    InvalidSignature(String),
-    InvalidConfig(String),
-    NonCanonicalMandate(ParseError),
-    NonCanonicalRevocation(ParseError),
-    SignerMismatch {
-        expected: String,
-        actual: String,
-    },
-    ProofSignerMismatch {
-        source: ProofIdentitySource,
-        expected: String,
-        actual: String,
-    },
-    ActorKindMismatch {
-        expected: ActorKind,
-        actual: ActorKind,
-    },
-    ProofActorKindMismatch {
-        source: ProofIdentitySource,
-        expected: ActorKind,
-        actual: ActorKind,
-    },
-    InvalidActorKind(String),
-    InvalidAssurance(String),
-    UnsupportedAssurance {
-        expected: AssuranceLevel,
-        actual: AssuranceLevel,
-    },
-    InvalidAnchorId(String),
-    InvalidTimestamp(i64),
-    InvalidValidityWindow {
-        valid_from: i64,
-        valid_until: i64,
-    },
-    ValidityWindowMismatch {
-        expected_from: i64,
-        expected_until: i64,
-        actual_from: i64,
-        actual_until: i64,
-    },
-    KeyIdMismatch {
-        expected: String,
-        actual: String,
-    },
-    UnsupportedKeyScheme(String),
-    EmptyChain,
-    ChainHop {
-        hop: usize,
-        source: Box<AnchorError>,
-    },
-    CommandIo {
-        program: String,
-        detail: String,
-    },
-    CommandFailed {
-        program: String,
-        status: Option<i32>,
-        stderr: String,
-    },
-    InvalidCredential(String),
-}
-
-impl fmt::Display for AnchorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidSecretKey(msg) => write!(f, "invalid anchor secret key: {msg}"),
-            Self::InvalidPublicKey(msg) => write!(f, "invalid anchor public key: {msg}"),
-            Self::InvalidSignature(msg) => write!(f, "invalid anchor signature: {msg}"),
-            Self::InvalidConfig(msg) => write!(f, "invalid anchor configuration: {msg}"),
-            Self::NonCanonicalMandate(err) => write!(f, "invalid or non-canonical mandate: {err}"),
-            Self::NonCanonicalRevocation(err) => {
-                write!(f, "invalid or non-canonical revocation: {err}")
-            }
-            Self::SignerMismatch { expected, actual } => {
-                write!(f, "signer key mismatch: mandate FROM is '{expected}', envelope has '{actual}'")
-            }
-            Self::ProofSignerMismatch {
-                source,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "signer key mismatch: {} is '{expected}', proof has '{actual}'",
-                source.label()
-            ),
-            Self::ActorKindMismatch { expected, actual } => {
-                write!(f, "actor kind mismatch: mandate FROM is {expected:?}, envelope has {actual:?}")
-            }
-            Self::ProofActorKindMismatch {
-                source,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "actor kind mismatch: {} is {expected:?}, proof has {actual:?}",
-                source.label()
-            ),
-            Self::InvalidActorKind(raw) => write!(f, "unknown actor kind '{raw}'"),
-            Self::InvalidAssurance(raw) => write!(f, "unknown assurance level '{raw}'"),
-            Self::UnsupportedAssurance { expected, actual } => write!(
-                f,
-                "unsupported assurance level: expected {expected:?}, got {actual:?}"
-            ),
-            Self::InvalidAnchorId(msg) => write!(f, "invalid anchor_id: {msg}"),
-            Self::InvalidTimestamp(ts) => write!(
-                f,
-                "timestamp {ts} outside {MIN_RFC3339_TIMESTAMP}..={MAX_RFC3339_TIMESTAMP}"
-            ),
-            Self::InvalidValidityWindow {
-                valid_from,
-                valid_until,
-            } => write!(
-                f,
-                "invalid validity window [{valid_from}..{valid_until}): valid_from must be less than or equal to valid_until"
-            ),
-            Self::ValidityWindowMismatch {
-                expected_from,
-                expected_until,
-                actual_from,
-                actual_until,
-            } => write!(
-                f,
-                "validity window mismatch: envelope has [{expected_from}..{expected_until}), proof has [{actual_from}..{actual_until})"
-            ),
-            Self::KeyIdMismatch { expected, actual } => {
-                write!(f, "key_id mismatch in key file: derived '{expected}', file has '{actual}'")
-            }
-            Self::UnsupportedKeyScheme(scheme) => {
-                write!(f, "unsupported anchor key scheme '{scheme}'")
-            }
-            Self::EmptyChain => f.write_str("mandate chain must contain at least one mandate"),
-            Self::ChainHop { hop, source } => write!(f, "chain hop {hop}: {source}"),
-            Self::CommandIo { program, detail } => {
-                write!(f, "failed to run '{program}': {detail}")
-            }
-            Self::CommandFailed {
-                program,
-                status,
-                stderr,
-            } => match (status, stderr.is_empty()) {
-                (Some(code), true) => write!(f, "'{program}' exited with status {code}"),
-                (Some(code), false) => write!(f, "'{program}' exited with status {code}: {stderr}"),
-                (None, true) => write!(f, "'{program}' terminated by signal"),
-                (None, false) => write!(f, "'{program}' terminated by signal: {stderr}"),
-            },
-            Self::InvalidCredential(msg) => write!(f, "invalid anchor credential: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for AnchorError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::NonCanonicalMandate(err) | Self::NonCanonicalRevocation(err) => Some(err),
-            Self::ChainHop { source, .. } => Some(source.as_ref()),
-            _ => None,
-        }
-    }
-}
 
 /// JSON envelope carrying canonical `HANDFEST v1` text and a trust-anchor signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,7 +290,8 @@ impl AnchorRegistry {
     }
 
     /// Creates a registry pre-populated with the built-in trust-anchor verifiers
-    /// (`ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`).
+    /// (`ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`,
+    /// `piv-ed25519`, `webauthn-p256`).
     #[must_use]
     pub fn default_registry() -> Self {
         let mut registry = Self::new();
@@ -464,6 +301,7 @@ impl AnchorRegistry {
         registry.register(FIDO2_ED25519_SCHEME, Fido2Ed25519Verifier);
         registry.register(OPENPGP_ED25519_SCHEME, OpenPgpEd25519Verifier);
         registry.register(PIV_ED25519_SCHEME, PivEd25519Verifier);
+        registry.register(WEBAUTHN_P256_SCHEME, WebauthnP256Verifier::default());
         registry
     }
 
@@ -913,62 +751,4 @@ pub(crate) fn parse_hex32_key_id(
     let pub_bytes =
         decode_lower_hex_fixed::<32>(key_id.value()).map_err(AnchorError::InvalidPublicKey)?;
     Ok((key_id, pub_bytes))
-}
-
-fn ensure_lower_hex_digits(input: &str) -> Result<(), String> {
-    if !input
-        .bytes()
-        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err("expected lowercase hexadecimal digits only".to_string());
-    }
-    Ok(())
-}
-
-pub(crate) fn decode_lower_hex_fixed<const N: usize>(input: &str) -> Result<[u8; N], String> {
-    let expected_len = N * 2;
-    if input.len() != expected_len {
-        return Err(format!(
-            "expected {expected_len} lowercase hex chars, got {}",
-            input.len()
-        ));
-    }
-    ensure_lower_hex_digits(input)?;
-    let mut out = [0u8; N];
-    hex::decode_to_slice(input, &mut out).map_err(|err| err.to_string())?;
-    Ok(out)
-}
-
-pub(crate) fn decode_lower_hex_vec(input: &str) -> Result<Vec<u8>, String> {
-    if input.is_empty() {
-        return Err("expected non-empty lowercase hex string".to_string());
-    }
-    if !input.len().is_multiple_of(2) {
-        return Err(format!(
-            "expected even-length lowercase hex string, got {} chars",
-            input.len()
-        ));
-    }
-    ensure_lower_hex_digits(input)?;
-    hex::decode(input).map_err(|err| err.to_string())
-}
-
-pub(crate) fn decode_lower_hex_var(input: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    if input.is_empty() {
-        return Err("expected non-empty lowercase hex string".to_string());
-    }
-    if !input.len().is_multiple_of(2) {
-        return Err(format!(
-            "expected even-length lowercase hex string, got {} chars",
-            input.len()
-        ));
-    }
-    let byte_len = input.len() / 2;
-    if byte_len > max_bytes {
-        return Err(format!(
-            "hex payload length {byte_len} bytes exceeds maximum {max_bytes} bytes"
-        ));
-    }
-    ensure_lower_hex_digits(input)?;
-    hex::decode(input).map_err(|err| err.to_string())
 }

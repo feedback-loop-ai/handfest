@@ -245,3 +245,30 @@ fn affine_x_greater_than_n_reduces_modulo_n() {
         Err(P256Error::SignatureMismatch)
     );
 }
+
+#[test]
+fn normalize_low_s_maps_both_twins_to_the_lower_and_refuses_non_scalars() {
+    let n = SCALAR_N.limbs;
+    let be = u256_to_be_bytes;
+    let half_floor = [
+        (n[0] >> 1) | (n[1] << 63),
+        (n[1] >> 1) | (n[2] << 63),
+        (n[2] >> 1) | (n[3] << 63),
+        n[3] >> 1,
+    ];
+    let (half_ceil, _) = u256_add(half_floor, U256_ONE);
+    let (n_minus_1, _) = u256_sub(n, U256_ONE);
+
+    assert_eq!(normalize_low_s(&be(U256_ONE)), Ok(be(U256_ONE)));
+    assert_eq!(normalize_low_s(&be(n_minus_1)), Ok(be(U256_ONE)));
+    // n is odd: floor(n/2) is the largest low-S value and its twin is floor(n/2) + 1.
+    assert_eq!(normalize_low_s(&be(half_floor)), Ok(be(half_floor)));
+    assert_eq!(normalize_low_s(&be(half_ceil)), Ok(be(half_floor)));
+
+    for not_a_scalar in [U256_ZERO, n, [u64::MAX; 4]] {
+        assert_eq!(
+            normalize_low_s(&be(not_a_scalar)),
+            Err(P256Error::InvalidSignatureScalar)
+        );
+    }
+}

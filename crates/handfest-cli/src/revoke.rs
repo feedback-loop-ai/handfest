@@ -304,59 +304,68 @@ pub(crate) struct RevokeCliArgs {
     /// Path to the Ed25519 secret key JSON file created by `handfest keygen`.
     #[arg(
         long,
-        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     pub(crate) key: Option<PathBuf>,
     /// Path to an OpenSSH FIDO2 key handle or `.pub` file (`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`).
     #[arg(
         long,
-        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     pub(crate) ssh_key: Option<PathBuf>,
     /// Path to a FIDO2 Ed25519 credential metadata JSON file.
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     pub(crate) fido2_cred: Option<PathBuf>,
     /// Optional FIDO2 HID device path (used with --fido2-cred).
     #[arg(
         long,
         requires = "fido2_cred",
-        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     pub(crate) fido2_device: Option<String>,
     /// OpenPGP / GPG smartcard Ed25519 key fingerprint (40-hex or 64-hex).
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
     )]
     pub(crate) gpg_key: Option<String>,
     /// Path to a PEM-encoded RFC 8410 Ed25519 SubjectPublicKeyInfo file for a PIV slot.
     #[arg(
         long,
-        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key"],
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "webauthn_p256"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     pub(crate) piv_pubkey: Option<PathBuf>,
     /// Path to the PKCS#11 shared library (used with --piv-pubkey).
     #[arg(
         long,
         requires = "piv_pubkey",
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     pub(crate) piv_module: Option<String>,
     /// PKCS#11 hex key ID for the PIV slot (default: "02" for slot 9c).
     #[arg(
         long,
         requires = "piv_pubkey",
-        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
     )]
     pub(crate) piv_id: Option<String>,
+    /// Path to a WebAuthn P-256 biometric credential JSON file (`bridge`, `rp_id`,
+    /// `credential_id_b64`, `key_id`, optional `helper`) for Touch ID or Windows Hello.
+    #[arg(
+        long,
+        visible_alias = "biometric-key",
+        required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
+        conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+    )]
+    pub(crate) webauthn_p256: Option<PathBuf>,
     /// Optional anchor validity start timestamp (defaults to --effective).
     #[arg(long)]
     pub(crate) valid_from: Option<String>,
@@ -398,6 +407,7 @@ pub(crate) fn run_revoke_cli(cli: RevokeCliArgs) -> Result<ExitCode, String> {
         cli.piv_pubkey,
         cli.piv_module,
         cli.piv_id,
+        cli.webauthn_p256,
     )?;
     let anchor_id = cli
         .anchor_id

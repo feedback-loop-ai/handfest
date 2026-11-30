@@ -30,6 +30,55 @@ Specify **exactly one** signer interface (mutually exclusive):
 | `--fido2-cred <PATH>` | `fido2-ed25519` | `yubikey-fido2` | FIDO2 Ed25519 credential JSON (`rp_id`, `credential_id_b64`, `key_id`); optional `--fido2-device <DEV>` (auto-discovered via `fido2-token -L` if omitted) |
 | `--gpg-key <FPR>` | `openpgp-ed25519` | `yubikey-openpgp` | OpenPGP / GPG smartcard **Ed25519** fingerprint (16 or 40 hex digits with optional trailing `!`, accepted by the shared parser across all signer commands; 64-hex strings are rejected; RSA-4096 OpenPGP keys are not supported yet) |
 | `--piv-pubkey <PATH>` | `piv-ed25519` | `yubikey-piv` | PEM-encoded RFC 8410 Ed25519 SPKI exported from a PIV slot; optional `--piv-module <PATH>` (default Debian/Ubuntu x86_64 `/usr/lib/x86_64-linux-gnu/libykcs11.so`; override on macOS/other Linux distros) and `--piv-id <HEX>` (default `02` for slot 9c); optional non-empty UTF-8 `HANDFEST_PIV_PIN` env var for unattended `--pin env:HANDFEST_PIV_PIN` login |
+| `--webauthn-p256 <PATH>` (alias `--biometric-key`) | `webauthn-p256` | `biometric-webauthn` | WebAuthn P-256 biometric credential JSON (`bridge`, `rp_id`, `credential_id_b64`, `key_id`, optional `helper`) for Touch ID / Secure Enclave or Windows Hello. `handfest keyid` and `handfest init` read only this public file on any host; `handfest sign`, `handfest revoke`, and `handfest-approver` run the platform helper it names and refuse any assertion without both `UP` and `UV`. See [Biometric Platform Authenticators](#biometric-platform-authenticators---webauthn-p256----biometric-key) |
+
+### Biometric Platform Authenticators (`--webauthn-p256` / `--biometric-key`)
+
+`webauthn-p256:<130-lowercase-hex>` identifies a WebAuthn NIST P-256 (`ES256`) credential by its uncompressed SEC1 public key (`04 || X || Y`, the same encoding as `ssh-sk-p256`). Compressed, uppercase, or off-curve keys are rejected. Its assurance level is `passkey`.
+
+**Verification (pure Rust, every platform).** `handfest verify`, `handfest check`, `handfest-mcp`, `handfest-http`, and `handfest-exec` (which all use the default anchor registry) accept a `webauthn-p256` signature only if all of the following hold:
+
+* `authenticatorData` is at least 37 bytes, its `rpIdHash` equals `SHA-256(rp_id)`, and **both** the `UP` (`0x01`, user present) and `UV` (`0x04`, user verified by biometric or PIN) flags are set. A touch-only assertion (`UP` without `UV`) is refused.
+* `clientDataJSON` parses as strict RFC 8259 JSON with no duplicate keys, has `"type": "webauthn.get"`, `"origin": "https://<rp_id>"`, no `"crossOrigin": true`, and a `"challenge"` equal to unpadded base64url of `SHA-256(prefix || signing payload)`. The prefix is `handfest-mandate-v1:` for mandates and `handfest-revoke-v1:` for revocations, so neither can be replayed as the other, and the signing payload binds `anchor_id`, assurance, actor kind, signer key, validity window, and canonical text.
+* The signature is a canonical ASN.1 DER ECDSA P-256 signature (short-form lengths, minimal positive integers, no trailing bytes, non-zero `r` and `s`) in low-S form over `authenticatorData || SHA-256(clientDataJSON)`.
+
+Library consumers whose origin is not `https://<rp_id>` can pin one relying party and its exact origin with `WebauthnP256Verifier::pinned`; the CLI uses the default rule above.
+
+**Credential file.** Public data only, closed schema (unknown fields are rejected):
+
+```json
+{
+  "bridge": "macos-secure-enclave",
+  "rp_id": "handfest.local",
+  "credential_id_b64": "<standard base64 credential ID or key reference>",
+  "key_id": "webauthn-p256:04...",
+  "helper": "/usr/local/bin/handfest-touchid-helper"
+}
+```
+
+| `bridge` | Host | How the helper is run | `helper` |
+| --- | --- | --- | --- |
+| `macos-secure-enclave` | macOS only; any other host fails closed with `signer refused (unsupported_host)` before a helper runs | `<helper>` with no arguments | Optional; defaults to `handfest-touchid-helper` on `PATH` |
+| `windows-hello` | Windows, or Linux under WSL2 with Windows interop; macOS fails closed with `unsupported_host`, and a missing `powershell.exe` fails closed with `signer refused (bridge_unavailable)` | `powershell.exe -NoProfile -NonInteractive -File <helper>` | Required: path of the helper script as `powershell.exe` sees it (a Windows path under WSL2) |
+
+**Helper protocol (version 1).** Handfest writes one JSON object to the helper's stdin and reads one from its stdout:
+
+```json
+{"version":1,"rp_id":"handfest.local","credential_id_b64":"...","challenge_b64url":"...","origin":"https://handfest.local","user_verification":"required"}
+```
+```json
+{"version":1,"authenticator_data_b64":"...","client_data_json_b64":"...","signature_b64":"..."}
+```
+
+The helper must obtain an assertion with user verification required, return the exact `clientDataJSON` that was signed, and return the authenticator's DER signature (standard base64). It exits `0` on success, `2` when the user cancels the prompt (`signer refused (user_cancelled)`), `3` when biometric verification is unavailable (`signer refused (biometry_unavailable)`), and any other status on failure. Handfest trusts nothing the helper returns: it re-runs the full verification above against the enrolled public key, converts a high-S signature to its low-S form, and releases nothing if any check fails. The helper never receives the mandate text and Handfest never handles private key material.
+
+**What is and is not tested.**
+
+* The verifier and both signer bridges are covered by deterministic offline tests on Linux, using a software P-256 test key and a mocked helper (including `handfest sign` / `revoke` / `handfest-approver` end to end against a fake `powershell.exe`).
+* **No helper program ships with Handfest.** You must supply a helper that implements the protocol above (for example a Swift `Security.framework` / `LocalAuthentication` tool on macOS, or a PowerShell script calling the Windows WebAuthn API).
+* **No live hardware run has been performed** with Touch ID, Face ID, Windows Hello, or a YubiKey Bio, on macOS, Windows, or WSL2.
+* A WebAuthn authenticator (Windows Hello, a YubiKey Bio, an iPhone or Mac passkey) sets `UV` itself and signs over it. A helper that signs with a raw Secure Enclave key assembles `authenticatorData` itself, so there the `UV` flag is the helper's claim, and the biometric requirement rests on the access-control policy the key was created with. Handfest cannot tell the two apart from the signature.
+* Face ID and other passkey assertions verify like any other `webauthn-p256` signature, but Handfest has no signer bridge for iOS or for browser-mediated passkeys. A YubiKey Bio P-256 credential can sign only through a helper (for example via the Windows bridge); `--fido2-cred` remains Ed25519-only.
 
 ---
 
@@ -52,7 +101,7 @@ Generates a fresh local Ed25519 keypair.
 
 ### `handfest keyid <SIGNER_FLAG>`
 Derives and prints the canonical `KeyId` (`<scheme>:<hex>`) for an existing key or YubiKey interface without reading private hardware material.
-* Accepts exactly one of `--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, or `--piv-pubkey`.
+* Accepts exactly one of `--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256` (alias `--biometric-key`).
 * **Exit codes:** `0` on success; `1` on invalid key or missing backend tool.
 
 ### `handfest init --principal-name <NAME> <SIGNER_FLAG> [OPTIONS]`
@@ -62,13 +111,13 @@ Bootstraps an outside-workspace `0700` config directory (`~/.handfest` or `$HAND
 * `--agent-name <NAME>` — agent display name (default: `"agent"`).
 * `--agent-key <PATH>` — reuse an existing agent Ed25519 key JSON file instead of `<dir>/agent.key.json`.
 * `--allow-in-repo` — allow initializing inside a git working tree (default: `false`; unsafe for production agent workspaces).
-* Exactly one principal key flag: `--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, or `--piv-pubkey`.
+* Exactly one principal key flag: `--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256` (alias `--biometric-key`).
 * **Exit codes:** `0` on success; `1` on error (including refusal to initialize inside a git repository without `--allow-in-repo`).
 
 ### `handfest sign --mandate <FILE> <SIGNER_FLAG> --valid-from <TS> --valid-until <TS> [OPTIONS]`
 Canonicalizes and signs a `HANDFEST v1` mandate into a `SignedMandate` JSON envelope.
 * `--mandate <PATH>` — input mandate text file.
-* `<SIGNER_FLAG>` — one of `--key`, `--ssh-key`, `--fido2-cred` (+ optional `--fido2-device`), `--gpg-key`, or `--piv-pubkey` (+ optional `--piv-module`, `--piv-id`).
+* `<SIGNER_FLAG>` — one of `--key`, `--ssh-key`, `--fido2-cred` (+ optional `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ optional `--piv-module`, `--piv-id`), or `--webauthn-p256` (alias `--biometric-key`).
 * `--valid-from <TS>` / `--valid-until <TS>` — RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`) or Unix seconds.
 * `--anchor-id <ID>` — override default trust anchor identifier.
 * `--out <PATH>` — write `SignedMandate` JSON to `<PATH>` and print `MandateId` (`sha256:...`) to `stdout`; prints full JSON to `stdout` if omitted.
@@ -94,7 +143,7 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `--reason <TEXT>` — optional non-empty revocation reason.
 * `--by-kind <KIND>` — `human`, `org`, `agent`, or `service` (inferred from `--mandate` or defaults to `human`).
 * `--by-name <NAME>` — revoking actor display name (inferred or defaults to signer `KeyId`).
-* `<SIGNER_FLAG>` — one of the 5 shared signer interfaces.
+* `<SIGNER_FLAG>` — one of the 6 shared signer interfaces.
 * `--valid-from <TS>` (default: `--effective`), `--valid-until <TS>` (default: `9999-12-31T23:59:59Z`), `--anchor-id <ID>`.
 * `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger.
 * `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>` (refuses to overwrite ledger or sidecar files).
@@ -144,7 +193,7 @@ handfest-approver --socket <PATH> <SIGNER_FLAG> [OPTIONS]
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--socket <PATH>` | *(required)* | Restricted Unix domain socket path |
-| `<SIGNER_FLAG>` | *(required)* | Exactly one of `--key`, `--ssh-key`, `--fido2-cred` (+ `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ `--piv-module`, `--piv-id`) |
+| `<SIGNER_FLAG>` | *(required)* | Exactly one of `--key`, `--ssh-key`, `--fido2-cred` (+ `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ `--piv-module`, `--piv-id`), `--webauthn-p256` (alias `--biometric-key`) |
 | `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS) |
 | `--timeout-secs <N>` | `60` | Per-request socket and approval timeout in seconds |
 | `--anchor-id <ID>` | *(signer default)* | Override default `anchor_id` |

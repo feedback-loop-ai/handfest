@@ -244,6 +244,55 @@ fn is_on_curve(x: Fe, y: Fe) -> bool {
     lhs == rhs
 }
 
+/// Returns the canonical low-S representative `min(s, n - s)` of an ECDSA scalar `s`.
+///
+/// `(r, s)` and `(r, n - s)` verify identically, so a verifier that accepts both lets anyone
+/// re-encode a signature without the key. Fails with [`P256Error::InvalidSignatureScalar`] when
+/// `s` is not in `1..n`.
+pub(crate) fn normalize_low_s(s_bytes: &[u8; 32]) -> Result<[u8; 32], P256Error> {
+    let s = u256_from_be_slice(s_bytes);
+    if u256_is_zero(s) || u256_gte(s, SCALAR_N.limbs) {
+        return Err(P256Error::InvalidSignatureScalar);
+    }
+    let (complement, _) = u256_sub(SCALAR_N.limbs, s);
+    Ok(u256_to_be_bytes(u256_ct_select(
+        u256_gte(complement, s),
+        s,
+        complement,
+    )))
+}
+
+/// Strictly decodes a minimal big-endian two's-complement positive integer (an RFC 4251 `mpint`
+/// or the contents of an ASN.1 DER `INTEGER`) into a 32-byte big-endian unsigned integer,
+/// rejecting zero-length input, negative values, non-canonical leading zero bytes, and values
+/// exceeding 256 bits. `label` names the value in diagnostics (e.g. `"r mpint"`).
+pub(crate) fn decode_minimal_positive_be_u256(raw: &[u8], label: &str) -> Result<[u8; 32], String> {
+    if raw.is_empty() {
+        return Err(format!("ECDSA {label} must be positive (got zero)"));
+    }
+    if (raw[0] & 0x80) != 0 {
+        return Err(format!("ECDSA {label} must not be negative"));
+    }
+    let magnitude = if raw[0] == 0x00 {
+        if raw.len() == 1 || (raw[1] & 0x80) == 0 {
+            return Err(format!("non-canonical leading zero byte in ECDSA {label}"));
+        }
+        &raw[1..]
+    } else {
+        raw
+    };
+    if magnitude.len() > 32 {
+        return Err(format!(
+            "ECDSA {label} exceeds 32 bytes (got {})",
+            magnitude.len()
+        ));
+    }
+    let mut out = [0u8; 32];
+    let offset = 32 - magnitude.len();
+    out[offset..].copy_from_slice(magnitude);
+    Ok(out)
+}
+
 // ============================================================================
 // Fixed-width 256-bit unsigned integer primitives (little-endian `[u64; 4]`)
 // ============================================================================
@@ -263,7 +312,6 @@ fn u256_from_be_slice(bytes: &[u8]) -> U256 {
     ]
 }
 
-#[cfg(test)]
 fn u256_to_be_bytes(v: U256) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[0..8].copy_from_slice(&v[3].to_be_bytes());

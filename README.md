@@ -64,7 +64,8 @@ Prerequisites: Rust 1.88+ (to build from source), `jq` and `python3` on `PATH`, 
 
 ```bash
 # Create ~/.handfest and a dedicated staging-only directory first, then generate a local key
-# (or pass --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey for YubiKey)
+# (or pass --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey for YubiKey,
+#  or --webauthn-p256 for a biometric platform authenticator)
 STAGING_DIR="$HOME/handfest-staging"
 mkdir -p ~/.handfest "${STAGING_DIR}" && chmod 700 ~/.handfest "${STAGING_DIR}"
 # Preserve existing fixture contents on reruns
@@ -310,7 +311,7 @@ See [docs/guides/quickstart.md](docs/guides/quickstart.md) for all 4 YubiKey int
 
 ## YubiKey & Deployment Topologies
 
-Handfest supports hardware-backed YubiKey signing across **4 interfaces** (`ssh-sk-ed25519` via `ssh-keygen -t ed25519-sk` and `ssh-sk-p256` via `ssh-keygen -t ecdsa-sk` — on macOS, use a FIDO2-capable OpenSSH such as Homebrew `openssh` ahead of `/usr/bin` on `PATH` because Apple's stock `/usr/bin/ssh-keygen` lacks FIDO2 security-key support; `fido2-ed25519`; `openpgp-ed25519` *(Ed25519 keys only; RSA-4096 OpenPGP is not yet supported)*; and `piv-ed25519`) in four real-world operator setups:
+Handfest supports hardware-backed YubiKey signing across **4 interfaces** (`ssh-sk-ed25519` via `ssh-keygen -t ed25519-sk` and `ssh-sk-p256` via `ssh-keygen -t ecdsa-sk` — on macOS, use a FIDO2-capable OpenSSH such as Homebrew `openssh` ahead of `/usr/bin` on `PATH` because Apple's stock `/usr/bin/ssh-keygen` lacks FIDO2 security-key support; `fido2-ed25519`; `openpgp-ed25519` *(Ed25519 keys only; RSA-4096 OpenPGP is not yet supported)*; and `piv-ed25519`) in four real-world operator setups. A further hardware anchor, `webauthn-p256` (`--webauthn-p256`, alias `--biometric-key`), covers biometric platform authenticators (Touch ID / Secure Enclave on macOS, Windows Hello on Windows and WSL2): its verifier is pure Rust and refuses any assertion without both user presence (`UP`) and user verification (`UV`), and its signer bridges are tested against a mocked helper only — **no helper program ships and no live biometric hardware run has been performed yet**:
 
 | Topology | Approver & Prompt Path | Hardware Anchor / Transport | Notes |
 | --- | --- | --- | --- |
@@ -319,6 +320,7 @@ Handfest supports hardware-backed YubiKey signing across **4 interfaces** (`ssh-
 | **Remote Linux over SSH — Mode 3a (`tmux` popup)** | `handfest-approver --prompt auto` via `systemd --user` on the remote host → `tmux display-popup` on the most recently active eligible attached `tmux` client | Remote software key or attached hardware token | Harness-agnostic across `agy`, Claude Code, Codex, Qoder, `dsh`; with multiple attached clients the popup targets the most recently active eligible client (which can differ from the requester's pane); same-UID `tmux` + software key is a guardrail, not a hard boundary |
 | **Remote Linux over SSH — Mode 3b (`RemoteForward` to laptop YubiKey)** | `handfest-approver --prompt desktop --ssh-key ...` on your **local laptop** → native laptop modal + physical YubiKey touch | SSH `RemoteForward /home/<user>/.handfest/state/approver.sock /Users/<user>/.handfest/state/approver.sock` | **Zero principal signing-key material on the remote host** (remote `handfest init` creates only the local delegate `agent.key.json`); compromised remote agents cannot spoof the laptop prompt or touch the YubiKey |
 | **Windows via WSL2** | Linux binaries/packages inside WSL2 with `--prompt auto` (WSLg `zenity`, when installed) or explicit `--prompt tmux` | Attach physical YubiKey via `usbipd-win` (`usbipd bind` + `usbipd attach --wsl`) | Full SSH-SK, FIDO2, OpenPGP (Ed25519), and PIV access inside WSL2; stock Windows 11 WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even without `zenity`, so pass `--prompt tmux` inside `tmux` or install `zenity` |
+| **Biometric platform authenticator (macOS, Windows, WSL2)** | `handfest-approver --webauthn-p256 ~/.handfest/biometric.json` with any prompt path above, followed by the platform's own biometric prompt | `webauthn-p256` credential (Touch ID / Secure Enclave, or Windows Hello) driven through an operator-supplied helper program | Pure-Rust verifier works on every platform; the signer bridges are tested against a mocked helper only — **no helper ships and no live Touch ID, Face ID, Windows Hello, or YubiKey Bio run has been performed yet** (see [CLI Reference](docs/reference/cli.md#biometric-platform-authenticators---webauthn-p256----biometric-key)) |
 
 See [Quickstart § 6 (YubiKey & Deployment Topologies)](docs/guides/quickstart.md#6-yubikey--deployment-topologies) for complete copy-paste commands and [Security Model (Deployment Topology Trust Boundaries)](docs/security-model.md#deployment-topology-trust-boundaries) for the honest same-UID vs. YubiKey/container boundary analysis.
 
@@ -343,7 +345,7 @@ flowchart LR
 
     subgraph SIGN["2. Out-of-Band Signing & Attenuation"]
         APP["handfest-approver (auto: desktop / tmux, explicit: tty)"]
-        ANC["handfest-anchors (6 schemes to VerifiedAnchorProof)"]
+        ANC["handfest-anchors (7 schemes to VerifiedAnchorProof)"]
         LAT["Monotonic Narrowing (subsumes M0 >= M1, O((n_P + n_C)^2), no SMT)"]
         APP --> ANC --> LAT
     end
@@ -375,7 +377,7 @@ flowchart TD
     HTTP["handfest-http (binary: handfest-http)"]
     APP["handfest-approver (binary: handfest-approver)"]
     PEP["handfest-pep (GateEngine, Clock, Secrets)"]
-    ANC["handfest-anchors (6 trust-anchor schemes)"]
+    ANC["handfest-anchors (7 trust-anchor schemes)"]
     LED["handfest-ledger (SQLite + CheckpointWitness)"]
     CORE["handfest-core (no_std, zero I/O, zero unsafe)"]
 
@@ -446,7 +448,7 @@ REASON "Agent session ended early"
 
 * **One document, two readings (WYSIWYS):** `render(parse(text)) == text` byte-for-byte. No hidden bytecode or policy template exists beside the signed words.
 * **Pure monotonic attenuation:** A delegate can narrow an 8-hour root mandate into a 3-minute, single-PR, `DELEGATION max 0 hops` child mandate (`PARENT sha256:...`). Containment is decided in $O((n_P + n_C)^2)$ pure Rust without an SMT solver, and quotas are charged atomically to every ancestor in the chain.
-* **Pluggable trust anchors:** 6 schemes ship today (`ed25519` / `local-ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), all normalizing into one `VerifiedAnchorProof` before reaching `handfest-core`.
+* **Pluggable trust anchors:** 7 schemes ship today (`ed25519` / `local-ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`, and `webauthn-p256` — pure-Rust verifier, with signer bridges tested against a mocked helper only and no live biometric hardware run yet), all normalizing into one `VerifiedAnchorProof` before reaching `handfest-core`.
 * **Fail-closed PEPs & zero credentials in LLM context:** `handfest-mcp` (with fd-bound fail-closed chain hot-reload, forwarding permitted calls to its prestarted upstream), `handfest-exec` (no shell), and `handfest-http` (loopback REST proxy) run outside the model; `handfest-exec` and `handfest-http` inject operator-held `CredentialSource` secrets strictly on `Permit`.
 
 ---

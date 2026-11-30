@@ -74,23 +74,23 @@ enum Commands {
         /// Path to the Ed25519 secret key JSON file created by `handfest keygen`.
         #[arg(
             long,
-            required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
-            conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+            required_unless_present_any = ["ssh_key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+            conflicts_with_all = ["ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
         )]
         key: Option<PathBuf>,
         /// Path to an OpenSSH FIDO2 key handle or `.pub` file (`sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`).
         #[arg(
             long,
-            required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey"],
-            conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+            required_unless_present_any = ["key", "fido2_cred", "gpg_key", "piv_pubkey", "webauthn_p256"],
+            conflicts_with_all = ["key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
         )]
         ssh_key: Option<PathBuf>,
         /// Path to a FIDO2 Ed25519 credential metadata JSON file
         /// (`rp_id`, `credential_id_b64`, `key_id`).
         #[arg(
             long,
-            required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey"],
-            conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+            required_unless_present_any = ["key", "ssh_key", "gpg_key", "piv_pubkey", "webauthn_p256"],
+            conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
         )]
         fido2_cred: Option<PathBuf>,
         /// Optional FIDO2 HID device path (e.g. `/dev/hidraw0`); auto-discovered via
@@ -98,38 +98,47 @@ enum Commands {
         #[arg(
             long,
             requires = "fido2_cred",
-            conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+            conflicts_with_all = ["key", "ssh_key", "gpg_key", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
         )]
         fido2_device: Option<String>,
         /// OpenPGP / GPG smartcard Ed25519 key fingerprint (40-hex or 64-hex).
         #[arg(
             long,
-            required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey"],
-            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id"]
+            required_unless_present_any = ["key", "ssh_key", "fido2_cred", "piv_pubkey", "webauthn_p256"],
+            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "piv_pubkey", "piv_module", "piv_id", "webauthn_p256"]
         )]
         gpg_key: Option<String>,
         /// Path to a PEM-encoded RFC 8410 Ed25519 SubjectPublicKeyInfo file exported from a
         /// YubiKey PIV slot (e.g. slot 9c).
         #[arg(
             long,
-            required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key"],
-            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+            required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "webauthn_p256"],
+            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
         )]
         piv_pubkey: Option<PathBuf>,
         /// Path to the PKCS#11 shared library (used with --piv-pubkey).
         #[arg(
             long,
             requires = "piv_pubkey",
-            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
         )]
         piv_module: Option<String>,
         /// PKCS#11 hex key ID for the PIV slot (default: "02" for slot 9c).
         #[arg(
             long,
             requires = "piv_pubkey",
-            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key"]
+            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "webauthn_p256"]
         )]
         piv_id: Option<String>,
+        /// Path to a WebAuthn P-256 biometric credential JSON file (`bridge`, `rp_id`,
+        /// `credential_id_b64`, `key_id`, optional `helper`) for Touch ID or Windows Hello.
+        #[arg(
+            long,
+            visible_alias = "biometric-key",
+            required_unless_present_any = ["key", "ssh_key", "fido2_cred", "gpg_key", "piv_pubkey"],
+            conflicts_with_all = ["key", "ssh_key", "fido2_cred", "fido2_device", "gpg_key", "piv_pubkey", "piv_module", "piv_id"]
+        )]
+        webauthn_p256: Option<PathBuf>,
         /// Anchor validity start timestamp (RFC 3339 UTC or Unix seconds).
         #[arg(long)]
         valid_from: String,
@@ -137,7 +146,8 @@ enum Commands {
         #[arg(long)]
         valid_until: String,
         /// Trust anchor identifier recorded in the SignedMandate envelope
-        /// (defaults to `local-ed25519`, `yubikey-ssh-sk`, `yubikey-fido2`, `yubikey-openpgp`, or `yubikey-piv`).
+        /// (defaults to `local-ed25519`, `yubikey-ssh-sk`, `yubikey-fido2`, `yubikey-openpgp`,
+        /// `yubikey-piv`, or `biometric-webauthn`).
         #[arg(long)]
         anchor_id: Option<String>,
         /// Optional path to write the SignedMandate JSON (prints JSON to stdout if omitted).
@@ -265,6 +275,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             piv_pubkey,
             piv_module,
             piv_id,
+            webauthn_p256,
             valid_from,
             valid_until,
             anchor_id,
@@ -279,6 +290,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 piv_pubkey,
                 piv_module,
                 piv_id,
+                webauthn_p256,
             )?;
             let anchor_id = anchor_id.unwrap_or_else(|| signer.default_anchor_id().to_string());
             cmd_sign(&SignArgs {
@@ -411,23 +423,29 @@ pub(crate) fn build_signer_config(
     piv_pubkey: Option<PathBuf>,
     piv_module: Option<String>,
     piv_id: Option<String>,
+    webauthn_p256: Option<PathBuf>,
 ) -> Result<SignerConfig, String> {
-    match (key, ssh_key, fido2_cred, gpg_key, piv_pubkey) {
-        (Some(key_path), None, None, None, None) => Ok(SignerConfig::LocalEd25519 { key_path }),
-        (None, Some(key_path), None, None, None) => Ok(SignerConfig::SshSk { key_path }),
-        (None, None, Some(cred_path), None, None) => Ok(SignerConfig::Fido2Ed25519 {
+    match (key, ssh_key, fido2_cred, gpg_key, piv_pubkey, webauthn_p256) {
+        (Some(key_path), None, None, None, None, None) => {
+            Ok(SignerConfig::LocalEd25519 { key_path })
+        }
+        (None, Some(key_path), None, None, None, None) => Ok(SignerConfig::SshSk { key_path }),
+        (None, None, Some(cred_path), None, None, None) => Ok(SignerConfig::Fido2Ed25519 {
             cred_path,
             device_path: fido2_device,
         }),
-        (None, None, None, Some(fingerprint), None) => {
+        (None, None, None, Some(fingerprint), None, None) => {
             Ok(SignerConfig::OpenPgpEd25519 { fingerprint })
         }
-        (None, None, None, None, Some(pubkey_path)) => Ok(SignerConfig::PivEd25519 {
+        (None, None, None, None, Some(pubkey_path), None) => Ok(SignerConfig::PivEd25519 {
             pubkey_path,
             config: build_piv_signer_config(piv_module, piv_id)?,
         }),
+        (None, None, None, None, None, Some(cred_path)) => {
+            Ok(SignerConfig::WebauthnP256 { cred_path })
+        }
         _ => Err(
-            "exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey must be supplied"
+            "exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, --piv-pubkey, or --webauthn-p256 must be supplied"
                 .to_string(),
         ),
     }

@@ -144,6 +144,7 @@ fn principal_key_args_into_source_and_signer_kind_flags() {
         fido2_cred: None,
         gpg_key: None,
         piv_pubkey: None,
+        webauthn_p256: None,
     };
     assert!(empty.into_source().unwrap_err().contains("exactly one of"));
 
@@ -153,6 +154,7 @@ fn principal_key_args_into_source_and_signer_kind_flags() {
         fido2_cred: None,
         gpg_key: None,
         piv_pubkey: None,
+        webauthn_p256: None,
     };
     assert!(two.into_source().unwrap_err().contains("exactly one of"));
 
@@ -345,4 +347,61 @@ fn resolve_principal_key_supports_ssh_sk_p256() {
     );
     assert_eq!(resolved.signer_kind, SignerKind::SshSk);
     assert_eq!(resolved.signer_hint, handle.to_str().unwrap());
+}
+
+#[test]
+fn resolve_principal_key_supports_webauthn_p256_and_rejects_malformed_credentials() {
+    const KEY_ID: &str = "webauthn-p256:040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794";
+    let dir = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, content: String| {
+        let path = dir.path().join(name);
+        fs::write(&path, content).unwrap();
+        path
+    };
+    let credential = |bridge: &str| {
+        format!(
+            r#"{{"bridge":"{bridge}","rp_id":"handfest.local","credential_id_b64":"AQIDBA==","key_id":"{KEY_ID}"}}"#
+        )
+    };
+
+    assert_eq!(SignerKind::WebauthnP256.sign_flag(), "--webauthn-p256");
+    let cred_path = write("touchid.json", credential("macos-secure-enclave"));
+    let args = PrincipalKeyArgs {
+        key: None,
+        ssh_key: None,
+        fido2_cred: None,
+        gpg_key: None,
+        piv_pubkey: None,
+        webauthn_p256: Some(cred_path.clone()),
+    };
+    let source = args.into_source().expect("single webauthn source");
+    assert_eq!(source, PrincipalKeySource::WebauthnP256(cred_path.clone()));
+
+    // Resolution reads public metadata only: no helper runs, on any host.
+    let resolved = resolve_principal_key_with_runner(&source, NoopCommandRunner).unwrap();
+    assert_eq!(resolved.key_id.to_string(), KEY_ID);
+    assert_eq!(resolved.signer_kind, SignerKind::WebauthnP256);
+    assert_eq!(resolved.signer_hint, cred_path.to_str().unwrap());
+
+    let resolve_err =
+        |path: PathBuf| resolve_principal_key(&PrincipalKeySource::WebauthnP256(path)).unwrap_err();
+    assert!(resolve_err(dir.path().join("missing.json")).contains("failed to read"));
+    assert!(resolve_err(write("bad.json", "{".to_string()))
+        .starts_with("invalid WebAuthn P-256 credential file JSON: "));
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let non_utf8 = PathBuf::from(std::ffi::OsStr::from_bytes(b"cred-\xff.json"));
+        assert_eq!(
+            resolve_err(non_utf8.clone()),
+            format!(
+                "--webauthn-p256 path '{}' is not valid UTF-8",
+                non_utf8.display()
+            )
+        );
+    }
+    assert_eq!(
+        resolve_err(write("hello.json", credential("windows-hello"))),
+        "failed to load WebAuthn P-256 credential: invalid anchor credential: the windows-hello bridge requires 'helper': the WebAuthn helper script passed to 'powershell.exe -File'"
+    );
 }

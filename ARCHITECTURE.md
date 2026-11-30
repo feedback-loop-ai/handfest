@@ -9,7 +9,7 @@ Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`
 | Crate | Type | Binary | Responsibility |
 | --- | --- | --- | --- |
 | [`crates/handfest-core`](crates/handfest-core) | `#![no_std]` lib | — | Mandate & revocation AST, 1:1 CNL parser/renderer, lossless `ExactJson` & `Decimal`, meet-semilattice narrowing (`subsumes`), pure `authorize()` gate, `ToolPolicyMap` schema |
-| [`crates/handfest-anchors`](crates/handfest-anchors) | lib | — | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, domain-separated envelope & revocation signing/verification across 6 schemes |
+| [`crates/handfest-anchors`](crates/handfest-anchors) | lib | — | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, domain-separated envelope & revocation signing/verification across 7 schemes |
 | [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
 | [`crates/handfest-pep`](crates/handfest-pep) | lib | — | Shared transport-agnostic PEP runtime: `GateEngine`, `Clock` (`SystemClock`/`FixedClock`/`RuntimeClock`), chain/revocation loaders, `CredentialSource` & `SecretString` |
 | [`crates/handfest-mcp`](crates/handfest-mcp) | lib + bin | `handfest-mcp` | Drop-in MCP stdio JSON-RPC 2.0 proxy with `tools/list` filtering, wire hardening, and fail-closed fd-bound `ChainReloader` hot-reload |
@@ -109,6 +109,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 | `fido2-ed25519` | `yubikey-fido2` | `Passkey` | Direct FIDO2/CTAP2 Ed25519 (`COSE alg = -8`), checks `UP` flag |
 | `openpgp-ed25519` | `yubikey-openpgp` | `Passkey` | OpenPGP smartcard (`gpg`) signing + pure-Rust Ed25519 verification |
 | `piv-ed25519` | `yubikey-piv` | `Passkey` | PKCS#11 PIV slot (default `02` / slot 9c) Ed25519 SPKI PEM signing + pure-Rust verification |
+| `webauthn-p256` | `webauthn-p256` | `Passkey` | Pure-Rust WebAuthn NIST P-256 (`p256.rs`) with `UP` + `UV` biometric check, strict `clientDataJSON` binding, and macOS Secure Enclave / Windows Hello helper bridges |
 
 ---
 
