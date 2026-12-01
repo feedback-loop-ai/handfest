@@ -29,16 +29,27 @@ report_path = pathlib.Path(".brokkr/state/paper-audit/links-report.json")
 UA = "handfest-arxiv-verifier/1.1 (mailto:valentin.yanakiev@gmail.com)"
 
 def fetch_raw(url: str, timeout: int = 25, max_bytes: int = 512 * 1024):
+    import time
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            ctype = (resp.headers.get("Content-Type") or "").lower()
-            data = resp.read(max_bytes)
-            return resp.status, resp.geturl(), ctype, data
-    except urllib.error.HTTPError as e:
-        return e.code, url, "", b""
-    except Exception as e:
-        return 0, url, "", str(e).encode("utf-8", errors="replace")
+    last_code, last_url, last_data = 0, url, b""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                data = resp.read(max_bytes)
+                return resp.status, resp.geturl(), ctype, data
+        except urllib.error.HTTPError as e:
+            last_code, last_url, last_data = e.code, url, b""
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                time.sleep(3 * (attempt + 1))
+                continue
+            return e.code, url, "", b""
+        except Exception as e:
+            last_code, last_url, last_data = 0, url, str(e).encode("utf-8", errors="replace")
+            if attempt < 3:
+                time.sleep(3 * (attempt + 1))
+                continue
+    return last_code, last_url, "", last_data
 
 def fetch(url: str, timeout: int = 25):
     code, final_url, _, data = fetch_raw(url, timeout=timeout)
