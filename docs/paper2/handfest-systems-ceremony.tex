@@ -26,7 +26,7 @@
 
 \widowpenalty=10000
 \clubpenalty=10000
-\hyphenation{white-space}
+\hyphenation{white-space veri-fi-ca-tion}
 \setlength{\emergencystretch}{2em}
 
 \definecolor{codebg}{RGB}{248,249,250}
@@ -63,105 +63,120 @@
 \maketitle
 
 \begin{abstract}
-Our companion paper introduced \emph{executable Ricardian mandates}---canonical controlled-English grants in bijection with their typed syntax trees, checked for monotonic narrowing in quadratic time and enforced against a local hash-chained SQLite ledger~\cite{yanakiev2026mandates}. That foundational prototype left five practical gaps between a verifiable document and a deployable authorization system: software key files as the only trust anchor, command-line signing without a pre-sign human display ceremony, no cryptographic revocation, no external commitment to defend against whole-file ledger replacement, and enforcement limited to a CLI checker and an MCP proxy. This paper presents the complete nine-crate Handfest system, closing all five gaps in a Rust workspace enforcing \texttt{unsafe\_code = "forbid"}. First, we introduce pure-Rust verification across six non-exportable hardware and biometric trust anchors---YubiKey FIDO2, OpenPGP, PIV, SSH-SK Ed25519, SSH-SK NIST P-256, and platform WebAuthn P-256 (Touch~ID, Face~ID, Windows Hello)---behind a single \texttt{AnchorVerifier} trait. Second, we build \texttt{handfest-approver}, an out-of-band What-You-See-Is-What-You-Sign (WYSIWYS) signing daemon that isolates human inspection from the untrusted agent harness and rejects control and bidirectional Unicode spoofing characters. Third, we formalize and implement \texttt{HANDFEST REVOKE v1}, a bijective canonical revocation language enforced transactionally across every Policy Enforcement Point (PEP). Fourth, we add privacy-preserving external checkpoint witnessing (\texttt{CheckpointWitness}, \texttt{AnchoredLedger}, and an OpenTimestamps adapter) that commits receipt and revocation chain tips without leaking private payloads. Fifth, we extract a shared transport-agnostic PEP kernel (\texttt{handfest-pep}) powering shell-free process execution (\texttt{handfest-exec}), loopback HTTP proxying (\texttt{handfest-http}), stdio MCP proxying (\texttt{handfest-mcp}), and four agent-harness integrations. Release-mode benchmarks show 3.26--22.25~$\mu$s core evaluation (1--5 hops), 57--204~$\mu$s pure-Rust hardware/biometric verification, 0.31~ms transactional SQLite permits, and +0.41~ms end-to-end HTTP proxy overhead.
+Our companion paper introduced \emph{executable Ricardian mandates}---canonical controlled-English grants in bijection with their typed syntax trees, checked for monotonic narrowing in quadratic time and enforced against a local hash-chained SQLite ledger~\cite{yanakiev2026mandates}. Turning that document prototype into an operational authorization boundary required solving five systems problems: replacing software-only keys with hardware- and platform-backed authenticators, moving human review out of the agent harness into a sanitized What-You-See-Is-What-You-Sign (WYSIWYS) signing ceremony, adding cryptographic kill switches, externally committing ledger tips against whole-file replacement, and unifying enforcement across shell, HTTP, MCP, and CLI boundaries. This paper presents the complete nine-crate Handfest architecture, implemented under workspace-wide \texttt{unsafe\_code = "forbid"} with a pure \texttt{\#![no\_std]} core evaluator. We integrate six pure-Rust hardware and platform verifiers behind \texttt{AnchorVerifier}, build an out-of-band signing daemon (\texttt{handfest-approver}), formalize \texttt{HANDFEST REVOKE v1} for transactional mandate and key revocation, add privacy-preserving external checkpoint witnessing (\texttt{AnchoredLedger} and OpenTimestamps), and extract a shared Policy Enforcement Point kernel (\texttt{handfest-pep}) powering shell-free process dispatch, loopback HTTP proxying, and MCP enforcement. Release-mode benchmarks on tmpfs show 3.26--22.25~$\mu$s core evaluation (1--5 hops), 57--204~$\mu$s pure-Rust signature checks, 0.31~ms transactional SQLite permits, and +0.41~ms persistent HTTP proxy overhead.
 \end{abstract}
 
 % ============================================================================
 \section{Introduction}
 \label{sec:intro}
 
-An executable Ricardian mandate solves the \emph{document} half of human-to-agent delegation~\cite{yanakiev2026mandates}. By placing the canonical controlled-English text in strict bijection with the typed tree that an enforcement gate evaluates, it removes the gap between a human-readable summary and a compiled policy~\cite{grigg2004ricardian,landrock1998wysiwys}. A signed mandate establishes what the words authorize without requiring a court or auditor to reason about a policy compiler.
+An executable Ricardian mandate addresses the \emph{document} half of human-to-agent delegation. Building on Grigg's Ricardian Contract thesis~\cite{grigg2004ricardian} and the WYSIWYS principle of Landrock and Pedersen~\cite{landrock1998wysiwys}, our companion paper places the canonical controlled-English text in strict bijection with the typed syntax tree evaluated at runtime~\cite{yanakiev2026mandates}. That bijection removes the translation gap between a human-readable summary and a compiled policy, so an auditor can inspect the signed words without reasoning about a policy compiler.
 
 A sound document format, however, is not yet a deployable authorization boundary. In our earlier prototype, five operational weaknesses remained explicit limitations:
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=3pt]
-  \item \textbf{Software keys only.} Only local Ed25519 key files were implemented, leaving hardware-backed and biometric user presence unverified.
+  \item \textbf{Software keys only.} Only local Ed25519 key files were implemented, leaving hardware-backed keys and user-presence or user-verification assertions unverified.
   \item \textbf{No signing ceremony.} The reference signer canonicalized and signed a file from the command line without presenting the words to a human out of band, and without defending against Unicode bidirectional override attacks~\cite{boucher2021trojan}.
   \item \textbf{No revocation.} Once a mandate was signed, its authority persisted until validity-window expiry or quota exhaustion, with no cryptographic kill switch.
   \item \textbf{Local-only ledger integrity.} Hash chaining detected in-place receipt edits, but a writer with filesystem control could replace the entire SQLite file without external detection.
-  \item \textbf{Narrow enforcement surface.} Only a CLI checker and an MCP stdio proxy existed; real agent workflows also invoke shell commands, REST APIs, and harness-specific hooks.
+  \item \textbf{Narrow enforcement surface.} Only a CLI checker and an MCP stdio proxy existed; real agent workflows also invoke local binaries, REST APIs, and harness-specific hooks.
 \end{enumerate}
 
-Regulatory frameworks such as the EU Artificial Intelligence Act (Arts.~12 and~14)~\cite{aiact2024} and the revised eIDAS framework~\cite{eidas2014,eidas2024} presuppose not just a legible record, but verifiable human oversight, interruptibility, and tamper-evident logging across operational boundaries.
+Regulatory frameworks reinforce these operational requirements from distinct angles: for high-risk AI systems, the EU Artificial Intelligence Act specifies automatic event logging (Art.~12) and human oversight including intervention and interruption capabilities (Art.~14)~\cite{aiact2024}, while the EU eIDAS framework defines statutory assurance tiers for electronic signatures and trust services~\cite{eidas2014,eidas2024}.
 
 This paper describes the complete nine-crate Handfest architecture that closes all five gaps while preserving a pure \texttt{\#![no\_std]} (with \texttt{alloc}) core evaluator (depending only on \texttt{sha2} and \texttt{serde}, with zero I/O, clock, or RNG) and workspace-wide \texttt{unsafe\_code = "forbid"}. We make five contributions:
 \begin{itemize}[leftmargin=*,itemsep=2pt,topsep=3pt]
-  \item \textbf{Six pure-Rust hardware and biometric trust anchors} (Section~\ref{sec:anchors}): uniform verification for YubiKey FIDO2, OpenPGP, PIV, SSH-SK Ed25519, pure-Rust NIST P-256 SSH-SK, and platform WebAuthn P-256 (Touch~ID, Face~ID, Windows Hello), with strict user-presence/user-verification enforcement and zero C cryptographic dependencies.
-  \item \textbf{Out-of-band WYSIWYS signing ceremony} (Section~\ref{sec:approver}): \texttt{handfest-approver}, a user-scoped Unix-socket daemon that independently parses, canonicalizes, sanitizes against control/Bidi spoofing, displays, and signs mandates strictly outside the agent harness.
-  \item \textbf{Canonical cryptographic revocation} (Section~\ref{sec:revocation}): \texttt{HANDFEST REVOKE v1}, a bijective controlled-English revocation grammar supporting both mandate-digest and key-level kill switches, enforced transactionally in SQLite and across all PEPs.
-  \item \textbf{Privacy-preserving external witnessing} (Section~\ref{sec:witness}): \texttt{CheckpointWitness}, \texttt{AnchoredLedger}, and an OpenTimestamps adapter that externally commit receipt and revocation tips without exposing private receipt contents.
-  \item \textbf{Universal PEPs and empirical evaluation} (Sections~\ref{sec:peps} and~\ref{sec:eval}): a shared \texttt{handfest-pep} kernel driving \texttt{handfest-exec}, \texttt{handfest-http}, \texttt{handfest-mcp}, and four agent-harness integrations, backed by reproducible release-mode microbenchmarks and end-to-end latency measurements.
+  \item \textbf{Six pure-Rust hardware and platform trust anchors} (Section~\ref{sec:anchors}): uniform verification for YubiKey FIDO2, v4 OpenPGP EdDSA, PIV, SSH-SK Ed25519, pure-Rust NIST P-256 SSH-SK, and platform WebAuthn P-256 (Touch~ID, Face~ID, Windows Hello), with zero C cryptographic dependencies in verification.
+  \item \textbf{Out-of-band WYSIWYS signing ceremony} (Section~\ref{sec:approver}): \texttt{handfest-approver}, a user-scoped Unix-socket daemon that independently parses, canonicalizes, rejects control and Unicode Bidi override characters, displays, and signs mandates outside the agent harness.
+  \item \textbf{Canonical cryptographic revocation} (Section~\ref{sec:revocation}): \texttt{HANDFEST REVOKE v1}, a controlled-English revocation grammar whose canonical form is bijective with its validated syntax tree, supporting mandate-digest and key-level kill switches enforced transactionally in SQLite and across all PEPs.
+  \item \textbf{Privacy-preserving external witnessing} (Section~\ref{sec:witness}): \texttt{CheckpointWitness}, \texttt{AnchoredLedger}, and an optional OpenTimestamps adapter that externally commit receipt and revocation tips without exposing private receipt contents.
+  \item \textbf{Universal PEPs and empirical evaluation} (Sections~\ref{sec:peps} and~\ref{sec:eval}): a shared \texttt{handfest-pep} kernel driving \texttt{handfest-exec}, \texttt{handfest-http}, and \texttt{handfest-mcp}, alongside \texttt{handfest check} and four agent-harness integrations, backed by reproducible release-mode benchmarks.
 \end{itemize}
 
 % ============================================================================
 \section{Threat Model and System Architecture}
 \label{sec:arch}
 
-We retain the least-privilege threat model of Saltzer and Schroeder~\cite{saltzer1975protection} and extend it from a single gate to a multi-boundary host.
+We apply the least-privilege design principle of Saltzer and Schroeder~\cite{saltzer1975protection} across a multi-boundary host.
 
 \paragraph{Untrusted components.}
 The language model, the agent harness, tool arguments, and draft mandate requests submitted by an agent are untrusted. An agent may suffer indirect prompt injection, attempt to forge or widen delegations, submit Unicode bidirectional overrides to disguise a draft mandate, pass shell metacharacters or type-confused JSON arguments, attempt to spoof \texttt{context.time}, or try to read credentials from its workspace.
 
-\paragraph{Trusted computing base (TCB).}
-The TCB comprises: (i)~the human principal's hardware or biometric authenticator; (ii)~the out-of-band \texttt{handfest-approver} daemon and its human-facing display channel; (iii)~the operator-configured Policy Enforcement Point (\texttt{handfest-exec}, \texttt{handfest-http}, \texttt{handfest-mcp}, or \texttt{handfest check}) together with its policy map and credential store outside agent-writable directories; and (iv)~the SQLite ledger and optional external checkpoint witness.
+\paragraph{Trusted computing base (TCB) and OS isolation.}
+The TCB comprises: (i)~the human principal's hardware or platform authenticator; (ii)~the out-of-band \texttt{handfest-approver} daemon and its human-facing display channel; (iii)~the operator-configured Policy Enforcement Point (\texttt{handfest-exec}, \texttt{handfest-http}, \texttt{handfest-mcp}, or \texttt{handfest check}) together with its policy map and credential store; and (iv)~the SQLite ledger and optional external checkpoint witness. Crucially, a mode-\texttt{0600} Unix socket or tmux session alone does \emph{not} isolate an agent running under the same OS UID as the operator: protecting approval prompts, mandate chain files, ledger files, and credential stores from a compromised agent requires OS-level user or namespace isolation.
 
 \paragraph{Nine-crate architecture.}
-Figure~\ref{fig:arch} illustrates the complete workspace layout and trust boundaries. \texttt{handfest-core} remains pure \texttt{\#![no\_std]} (with \texttt{alloc}) and now houses the mandate parser/renderer, narrowing lattice, pure evaluator, canonical \texttt{HANDFEST REVOKE v1} parser/validator, shared exact-JSON parser, and pure policy-map validation. \texttt{handfest-anchors} implements all seven trust-anchor verifiers and pluggable \texttt{MandateSigner} adapters. \texttt{handfest-ledger} provides transactional SQLite persistence for receipts, quotas, and revocations plus \texttt{AnchoredLedger} checkpoint witnessing. \texttt{handfest-pep} extracts the transport-agnostic \texttt{GateEngine}, clock, chain/revocation loader, and fail-closed \texttt{CredentialSource} secret loader shared by \texttt{handfest-exec}, \texttt{handfest-http}, and \texttt{handfest-mcp}. Finally, \texttt{handfest-approver} implements the isolated signing daemon and \texttt{handfest-cli} exposes the operator CLI.
+Figure~\ref{fig:arch} illustrates the workspace layout and trust boundaries at frozen commit \texttt{33e9605}. \texttt{handfest-core} remains pure \texttt{\#![no\_std]} (with \texttt{alloc}) and houses the mandate parser/renderer, narrowing lattice, pure evaluator, canonical \texttt{HANDFEST REVOKE v1} parser/validator, shared exact-JSON parser, and pure policy-map validation. \texttt{handfest-anchors} implements all seven trust-anchor verifiers and pluggable \texttt{MandateSigner} adapters. \texttt{handfest-ledger} provides transactional SQLite persistence (\texttt{SqliteLedger}) for receipts, quotas, and revocations plus the composable \texttt{AnchoredLedger} wrapper for any \texttt{TransactionalLedger}. \texttt{handfest-pep} extracts the transport-agnostic \texttt{GateEngine}, clock, chain/revocation loader, and fail-closed \texttt{CredentialSource} shared by the three transport PEPs (\texttt{handfest-exec}, \texttt{handfest-http}, and \texttt{handfest-mcp}): \texttt{handfest-exec} and \texttt{handfest-http} inject operator credentials on \texttt{Permit}, whereas \texttt{handfest-mcp} forwards tool calls without secret injection and is the sole shipped PEP supporting operator-managed chain hot-reload. Shipped \texttt{handfest-mcp}, \texttt{handfest-exec}, and \texttt{handfest-http} open plain \texttt{SqliteLedger}. Finally, \texttt{handfest-approver} implements the signing daemon, and \texttt{handfest-cli} exposes the operator CLI: \texttt{handfest check} calls \texttt{SqliteLedger} directly without depending on \texttt{handfest-pep}, returns a verdict without dispatching a tool or command, and---together with \texttt{handfest revoke}---exposes optional \texttt{-{}-witness} OpenTimestamps anchoring via \texttt{AnchoredLedger}.
 
 \begin{figure*}[t]
 \centering
 \begin{tikzpicture}[
-  scale=0.90, transform shape,
+  scale=0.73, transform shape,
   font=\footnotesize,
-  node distance=0.6cm and 0.8cm,
-  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.88cm, inner sep=4pt},
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=1.10cm, inner sep=4pt},
   untrust/.style={box, fill=untrustred, draw=untruststroke, thick},
   tcb/.style={box, fill=tcbblue, draw=tcbstroke, thick},
   hw/.style={box, fill=hwgreen, draw=hwstroke, thick},
   ext/.style={box, fill=extamber, draw=extstroke, thick},
-  flow/.style={-{Stealth[length=2.4mm]}, thick, draw=black!80},
-  dashflow/.style={-{Stealth[length=2.2mm]}, thick, dashed, draw=tcbstroke}
+  flow/.style={-{Stealth[length=2.2mm]}, thick, draw=black!80},
+  dashflow/.style={-{Stealth[length=2.1mm]}, thick, dashed, draw=tcbstroke}
 ]
 
-% Untrusted zone
-\node[untrust, minimum width=3.4cm] (agent) {\textbf{Untrusted AI Agent}\\Model + Harness\\(Claude Code / Codex / dsh / AGY)};
-\node[untrust, below=0.8cm of agent, minimum width=3.4cm] (draft) {\textbf{Draft Mandate / Action}\\Untrusted JSON-RPC, argv,\\HTTP, or \texttt{handfest request}};
+% Column 1: Untrusted Zone (x = 0) & Protected Resources below
+\node[untrust, minimum width=3.35cm] (agent) at (0,0) {\textbf{Untrusted AI Agent}\\{\scriptsize Model + Harness}\\{\scriptsize (Claude Code / Codex / dsh / AGY)}};
+\node[untrust, minimum width=3.35cm] (draft) at (0,-2.15) {\textbf{Draft / Action Request}\\{\scriptsize Untrusted JSON-RPC, argv,}\\{\scriptsize HTTP, or \texttt{handfest request}}};
+\node[ext, minimum width=3.35cm] (res) at (0,-4.55) {\textbf{Protected Resources}\\{\scriptsize Local Executables (\texttt{execve})}\\{\scriptsize HTTP APIs {\scriptsize$\cdot$} MCP Servers}};
 
-% Human & Approver zone
-\node[hw, right=1.9cm of agent, minimum width=3.8cm] (approver) {\textbf{\texttt{handfest-approver}}\\Unix socket (0600) {\scriptsize$\cdot$} Canonicalize\\Bidi/Control-char Reject {\scriptsize$\cdot$} WYSIWYS};
-\node[hw, right=1.85cm of approver, minimum width=3.3cm] (human) {\textbf{Human Principal}\\YubiKey (FIDO2/PIV/PGP/SSH)\\or Touch~ID / Windows Hello};
+% Column 2 & 3: Host TCB (x = 6.75 and x = 13.20)
+\node[hw, minimum width=3.85cm] (approver) at (6.75,0) {\textbf{\texttt{handfest-approver}}\\{\scriptsize Unix socket (0600) {\scriptsize$\cdot$} Canonicalize}\\{\scriptsize Control/Bidi Reject {\scriptsize$\cdot$} WYSIWYS}};
+\node[tcb, minimum width=3.85cm] (peps) at (6.75,-2.15) {\textbf{Transport PEPs}\\{\scriptsize\texttt{handfest-mcp} (hot-reload, no secrets)}\\{\scriptsize\texttt{-exec} \& \texttt{-http} (+secrets on Permit)}};
+\node[tcb, minimum width=3.85cm] (kernel) at (6.75,-4.55) {\textbf{Enforcement Kernel}\\{\scriptsize\texttt{handfest-pep} (\texttt{GateEngine}, Secrets)}\\{\scriptsize\texttt{handfest-core} (\texttt{no\_std}) {\scriptsize$\cdot$} \texttt{anchors}}};
 
-% PEP zone
-\node[tcb, below=1.0cm of approver, minimum width=3.8cm] (peps) {\textbf{Universal PEPs}\\{\scriptsize\texttt{handfest-mcp} {\scriptsize$\cdot$} \texttt{handfest-exec}}\\ {\scriptsize\texttt{handfest-http} {\scriptsize$\cdot$} \texttt{handfest check}}};
-\node[tcb, below=0.7cm of peps, minimum width=3.8cm] (kernel) {\textbf{Shared Enforcement Kernel}\\{\scriptsize\texttt{handfest-pep} (\texttt{GateEngine}, Secrets)}\\ {\scriptsize\texttt{handfest-core} (\texttt{no\_std}) {\scriptsize$\cdot$} \texttt{handfest-anchors}}};
+\node[tcb, minimum width=3.55cm] (cli) at (13.20,-2.15) {\textbf{CLI Gate \& Revoke}\\{\scriptsize\texttt{handfest check} (no \texttt{pep})}\\{\scriptsize\texttt{handfest revoke} (\texttt{-{}-witness})}};
+\node[tcb, minimum width=3.55cm] (ledger) at (13.20,-4.55) {\textbf{\texttt{handfest-ledger}}\\{\scriptsize Plain \texttt{SqliteLedger} (PEPs/CLI)}\\{\scriptsize opt.\ \texttt{AnchoredLedger} wrapper}};
 
-% Ledger & External Witness zone
-\node[tcb, right=1.85cm of peps, minimum width=3.3cm] (ledger) {\textbf{\texttt{handfest-ledger}}\\Transactional SQLite\\Receipts {\scriptsize$\cdot$} Quotas {\scriptsize$\cdot$} Revocations};
-\node[ext, below=0.7cm of ledger, minimum width=3.3cm] (witness) {\textbf{External Witness}\\{\scriptsize\texttt{AnchoredLedger} + \texttt{CheckpointWitness}}\\ {\scriptsize Sidecar JSONL + OpenTimestamps}};
+% Column 4: Outside Host TCB (x = 19.35)
+\node[hw, minimum width=3.45cm] (human) at (19.35,0) {\textbf{Human Principal}\\{\scriptsize YubiKey (FIDO2/PIV/PGP/SSH)}\\{\scriptsize or Touch~ID / Windows Hello}};
+\node[ext, minimum width=3.45cm] (witness) at (19.35,-4.55) {\textbf{External Witness}\\{\scriptsize\texttt{CheckpointWitness} {\scriptsize$\cdot$} JSONL sidecar}\\{\scriptsize OpenTimestamps (\texttt{ots})}};
 
-% Protected resources
-\node[ext, below=1.05cm of draft, minimum width=3.4cm] (res) {\textbf{Protected Resources}\\Local Executables (\texttt{execve})\\HTTP APIs {\scriptsize$\cdot$} MCP Tool Servers};
-
-% Group boxes
+% Background trust-boundary boxes (strictly disjoint from human, witness, res, and labels)
 \begin{scope}[on background layer]
-  \node[fit=(agent)(draft), draw=untruststroke, dashed, rounded corners=4pt, inner sep=7pt, label={[text=untruststroke,font=\scriptsize\bfseries]above:Untrusted Zone}] {};
-  \node[fit=(approver)(peps)(kernel)(ledger), draw=tcbstroke, dashed, rounded corners=4pt, inner sep=8pt, label={[text=tcbstroke,font=\scriptsize\bfseries]above:Host Trusted Computing Base (TCB)}] {};
+  \node[fit=(agent)(draft), draw=untruststroke, dashed, rounded corners=4pt, inner sep=6pt, label={[text=untruststroke,font=\scriptsize\bfseries]above:Untrusted Zone}] (ubox) {};
+  \node[fit=(approver)(peps)(kernel)(cli)(ledger), draw=tcbstroke, dashed, rounded corners=4pt, inner sep=7pt, label={[text=tcbstroke,font=\scriptsize\bfseries]above:Host Trusted Computing Base (TCB)}] (tcbbox) {};
 \end{scope}
 
-% Arrows
+% Arrows: Untrusted <-> Host TCB (channel centered at x = 3.22, wide air from both dashed borders)
 \draw[flow] (agent) -- (draft);
-\draw[flow] ([yshift=5pt]draft.east) -- ++(0.65,0) |- node[pos=0.75, above, font=\scriptsize] {draft} (approver.west);
-\draw[flow] ([yshift=-2pt]draft.east) -- ++(0.65,0) |- node[pos=0.75, above, font=\scriptsize] {action} ([yshift=6pt]peps.west);
-\draw[flow] ([yshift=6pt]approver.east) -- node[above, font=\scriptsize] {WYSIWYS} ([yshift=6pt]human.west);
-\draw[flow] ([yshift=-6pt]human.west) -- node[below, font=\scriptsize] {signed mandate} ([yshift=-6pt]approver.east);
-\draw[flow] (human.south) -- node[right, font=\scriptsize] {signed revoke} (ledger.north);
-\draw[dashflow] (approver.south) -- node[right, font=\scriptsize] {hot-reload / chain} (peps.north);
-\draw[flow] (peps) -- (kernel);
-\draw[flow] (peps) -- node[above, font=\scriptsize] {atomic eval} (ledger);
-\draw[flow] (ledger) -- node[right, font=\scriptsize] {public tip} (witness);
-\draw[flow] ([yshift=-8pt]peps.west) -- ++(-0.35,0) |- node[pos=0.78, below, font=\scriptsize] {permit + secret} (res.east);
+\draw[flow] ([yshift=7pt]draft.east) -| (3.22,0) -- (approver.west);
+\node[font=\scriptsize, fill=white, inner sep=1pt] at (3.22,-0.65) {draft};
+
+\draw[flow] ([yshift=-1pt]draft.east) -- ([yshift=-1pt]peps.west);
+\node[font=\scriptsize, above] at (3.22,-2.17) {action};
+
+\draw[flow] ([yshift=-11pt]peps.west) -| (3.22,-4.55) -- (res.east);
+\node[font=\scriptsize, align=center, fill=white, inner sep=1pt] at (3.22,-3.52) {Permit\\{\tiny(+secret:}\\{\tiny exec/http)}};
+
+% Arrows: Approver <-> Human Principal (unobstructed across top row above CLI)
+\draw[flow] ([yshift=6pt]approver.east) -- ([yshift=6pt]human.west);
+\node[font=\scriptsize, above] at (13.20,0.22) {WYSIWYS};
+\draw[flow] ([yshift=-6pt]human.west) -- ([yshift=-6pt]approver.east);
+\node[font=\scriptsize, below] at (13.20,-0.22) {signed mandate};
+
+% Arrows: Inside Host TCB
+\draw[dashflow] (approver.south) -- node[right, font=\scriptsize] {chain / MCP hot-reload} (peps.north);
+\draw[flow] (peps.south) -- node[right, font=\scriptsize] {\texttt{handfest-pep}} (kernel.north);
+\draw[flow] (kernel.east) -- node[above, font=\scriptsize] {\texttt{SqliteLedger}} (ledger.west);
+\draw[flow] (cli.south) -- node[right, font=\scriptsize] {direct SQLite} (ledger.north);
+
+% Arrows: Human -> CLI (revoke) & Ledger -> External Witness (labels strictly outside TCB right border)
+\draw[flow] (human.south) |- (cli.east);
+\node[font=\scriptsize, align=center, fill=white, inner sep=1pt] at (18.10,-1.25) {signed\\revoke};
+
+\draw[flow] (ledger.east) -- (witness.west);
+\node[font=\scriptsize, above] at (16.45,-4.55) {public tip};
+\node[font=\tiny, below] at (16.45,-4.55) {opt.\ \texttt{-{}-witness}};
 
 \end{tikzpicture}
-\caption{Nine-crate Handfest architecture and trust boundaries at commit \texttt{33e9605}. Untrusted agent requests enter either the out-of-band WYSIWYS approval daemon (\texttt{handfest-approver}) or one of four Policy Enforcement Points sharing \texttt{handfest-pep}, \texttt{handfest-core}, and \texttt{handfest-anchors}. Human principals sign mandates through \texttt{handfest-approver} and sign revocations directly into \texttt{handfest-ledger}, where all verdicts, quotas, and kill switches commit atomically and optional public-digest checkpoints anchor via \texttt{CheckpointWitness}.}
+\caption{Nine-crate Handfest architecture and trust boundaries at commit \texttt{33e9605}. The dashed Host TCB box encloses only host enforcement and signing components, leaving the Human Principal, External Witness, Untrusted Zone, and Protected Resources outside it. Shipped \texttt{handfest-mcp}, \texttt{handfest-exec}, and \texttt{handfest-http} share \texttt{handfest-pep} and open plain \texttt{SqliteLedger} (\texttt{handfest-mcp} forwards without secret injection and supports chain hot-reload; \texttt{handfest-exec}/\texttt{handfest-http} inject secrets on \texttt{Permit}). \texttt{handfest check} (invoked directly or by harness hooks) evaluates against \texttt{SqliteLedger} without \texttt{handfest-pep} or tool dispatch, and together with \texttt{handfest revoke} exposes optional \texttt{-{}-witness} anchoring via \texttt{AnchoredLedger}.}
 \label{fig:arch}
 \end{figure*}
 
@@ -171,19 +186,19 @@ Figure~\ref{fig:arch} illustrates the complete workspace layout and trust bounda
 
 Paper~1 defined a single \texttt{AnchorVerifier} trait and \texttt{AnchorRegistry} abstraction, but shipped only software Ed25519 key files~\cite{yanakiev2026mandates}. Software key files are convenient for automated agent hops, yet they provide weak evidence of human intent: any process able to read the file can mint a root mandate silently.
 
-To bind root mandates and revocations to non-exportable hardware and biometric user presence without introducing C cryptographic libraries (OpenSSL, libfido2, or libgcrypt) into the verification path, \texttt{handfest-anchors} implements pure-Rust verifiers for six hardware/biometric schemes alongside local Ed25519, all dispatched through \texttt{AnchorRegistry::default\_registry()}:
+To bind root mandates and revocations to hardware- and platform-backed keys without introducing C cryptographic libraries (OpenSSL, libfido2, or libgcrypt) into the verification path, \texttt{handfest-anchors} implements pure-Rust verifiers for six hardware and platform schemes alongside local Ed25519, all dispatched through \texttt{AnchorRegistry::\-default\_\-registry()}:
 
 \begin{itemize}[leftmargin=*,itemsep=2pt,topsep=3pt]
   \item \textbf{Local Ed25519 (\texttt{ed25519:})}~\cite{rfc8032}: software keypair for agent sub-delegation (\texttt{AssuranceLevel::LocalKey}).
-  \item \textbf{YubiKey PIV Ed25519 (\texttt{piv-ed25519:})}: PKCS\#11 hardware signing with RFC~8410 SPKI public-key parsing and pure-Rust Ed25519 verification (\texttt{AssuranceLevel::Passkey}).
+  \item \textbf{YubiKey PIV Ed25519 (\texttt{piv-ed25519:})}: PKCS\#11 hardware signing with RFC~8410 SPKI public-key parsing and pure-Rust Ed25519 verification (\texttt{AssuranceLevel::Passkey}). The verifier validates the cryptographic Ed25519 signature; fresh physical touch depends on the card's slot touch policy, and key non-exportability depends on trusted hardware enrollment.
   \item \textbf{YubiKey FIDO2 Ed25519 (\texttt{fido2-ed25519:})}: CTAP2 assertion envelope encoding \texttt{rp\_id}, \texttt{auth\_data}, and Ed25519 signature; the verifier enforces the User Present (\texttt{UP}) bit and exact \texttt{SHA-256(rp\_id)} binding.
-  \item \textbf{YubiKey OpenPGP Ed25519 (\texttt{openpgp-ed25519:})}~\cite{rfc4880,rfc9580}: pure-Rust RFC~4880/9580 binary signature packet parser (tag~2, v4, EdDSA algorithm~22) verifying signatures produced by OpenPGP smartcards and extracting Ed25519 subkeys by fingerprint.
+  \item \textbf{YubiKey OpenPGP Ed25519 (\texttt{openpgp-ed25519:})}~\cite{rfc4880,rfc9580}: pure-Rust verifier for v4 OpenPGP binary signature packets (tag~2, EdDSA algorithm~22---\texttt{EdDSALegacy} in RFC~9580), extracting Ed25519 subkeys by fingerprint. As with PIV, the verifier checks the signature itself; physical touch depends on card policy and non-exportability depends on trusted hardware enrollment.
   \item \textbf{YubiKey SSH-SK Ed25519 \& NIST P-256 (\texttt{ssh-sk-ed25519:}, \texttt{ssh-sk-p256:})}: pure-Rust OpenSSH \texttt{SSHSIG} binary envelope parsers enforcing the dedicated \texttt{handfest-v1-envelope} namespace (and \texttt{handfest-v1-revoke} for P-256 revocations), application string binding, and hardware user-presence flags.
-  \item \textbf{Platform Biometric WebAuthn P-256 (\texttt{webauthn-p256:})}~\cite{w3c2021webauthn,fips186_5}: ships out-of-process signer bridges for macOS Touch~ID (Secure Enclave) and Windows Hello (native or WSL2), while verifying assertions from any conforming WebAuthn P-256 authenticator (including Face~ID). The verifier parses the canonical assertion envelope, checks \texttt{clientDataJSON} type (\texttt{webauthn.get}), challenge binding to the domain-separated Handfest signing payload, origin/RP-ID match, and enforces \emph{both} User Present (\texttt{UP}) and User Verified (\texttt{UV}) flags.
+  \item \textbf{Platform WebAuthn P-256 (\texttt{webauthn-p256:})}~\cite{w3c2021webauthn,fips186_5}: ships out-of-process signer bridges for macOS Touch~ID (Secure Enclave) and Windows Hello (native or WSL2), invoking operator-supplied helper programs or scripts (verified in CI using recorded mock helpers), while verifying assertions from any conforming WebAuthn P-256 authenticator (including Face~ID). The verifier parses the canonical assertion envelope, checks \texttt{clientDataJSON} type (\texttt{webauthn.get}), challenge binding to the domain-separated Handfest signing payload, and origin/RP-ID match. It accepts backed-up credentials, and---stricter than WebAuthn Level~2, which permits non-UV assertions and high-$S$ signatures---requires \emph{both} User Present (\texttt{UP}) and User Verified (\texttt{UV}, satisfied by biometric or PIN verification) flags plus low-$S$ canonical ECDSA (the signer bridge normalizes high-$S$ signatures before encoding).
 \end{itemize}
 
 \paragraph{Pure-Rust NIST P-256 verification.}
-Rather than pulling in an external elliptic-curve crate or C library, \texttt{handfest-anchors::p256} implements SEC~1 uncompressed point validation (on-curve check, field-range check, point-at-infinity rejection), minimal big-endian positive integer decoding, low-$S$ canonicalization (\texttt{normalize\_low\_s}), and ECDSA verification over NIST P-256~\cite{fips186_5} under \texttt{unsafe\_code = "forbid"}. Both \texttt{ssh-sk-p256} (decoding SSH \texttt{mpint} pairs) and \texttt{webauthn-p256} (parsing strict minimal ASN.1 DER signatures and rejecting malleable high-$S$ encodings) share this verifier.
+Rather than pulling in an external elliptic-curve crate or C library, the internal \texttt{p256} module of \texttt{handfest\_anchors} implements SEC~1 uncompressed point validation (on-curve check, field-range check, point-at-infinity rejection), minimal big-endian positive integer decoding, low-$S$ canonicalization (\texttt{normalize\_low\_s}), and ECDSA verification over NIST P-256~\cite{fips186_5} under \texttt{unsafe\_code = "forbid"}. Both \texttt{ssh-sk-p256} (decoding SSH \texttt{mpint} pairs) and \texttt{webauthn-p256} (parsing strict minimal ASN.1 DER signatures and rejecting malleable high-$S$ encodings) share this verifier.
 
 \paragraph{Domain separation and fail-closed dispatch.}
 Mandate envelopes sign under \texttt{"handfest-v1-envelope\textbackslash 0"} while revocation envelopes sign under \texttt{"handfest-v1-revoke\textbackslash 0"}, preventing cross-domain signature replay between grants and kill switches. Each verifier enforces the Liskov postconditions on \texttt{VerifiedMandate} and \texttt{VerifiedRevocation} (matching \texttt{KeyId} scheme, canonical text round-trip, and expected \texttt{AssuranceLevel}).
@@ -192,77 +207,78 @@ Mandate envelopes sign under \texttt{"handfest-v1-envelope\textbackslash 0"} whi
 \section{Out-of-Band WYSIWYS Signing Ceremony}
 \label{sec:approver}
 
-Signing the SHA-256 digest of an unseen intermediate representation, JSON policy, or bytecode bundle proves only key possession; it offers weak evidence of human intent, because a signatory can credibly repudiate an opaque artifact they never directly read. By contrast, Grigg's Ricardian Contract thesis~\cite{grigg2004ricardian} and the WYSIWYS principle of Landrock and Pedersen~\cite{landrock1998wysiwys} tie legal and evidentiary accountability to signing the exact human-readable words that govern execution. Modern e-signature frameworks such as eIDAS~\cite{eidas2014,eidas2024} rest on the same premise: strong non-repudiation requires both sole control over a hardware signing device and verified presentation of the signed terms.
+Signing the SHA-256 digest of an unseen intermediate representation, JSON policy, or bytecode bundle proves only key possession; it offers weak evidence of human intent, because a signatory can credibly repudiate an opaque artifact they never directly read. By contrast, Grigg's Ricardian Contract thesis~\cite{grigg2004ricardian} and the WYSIWYS principle of Landrock and Pedersen~\cite{landrock1998wysiwys} tie legal and evidentiary accountability to signing the exact human-readable words that govern execution. Statutory frameworks such as eIDAS~\cite{eidas2014,eidas2024} address related technical prerequisites---Article~26(c) requires signature-creation data to be used under the signatory's sole control with a high level of confidence, and Annex~II(2) requires qualified signature creation devices not to prevent the data to be signed from being presented prior to signing---yet neither provision by itself establishes that the signer actually viewed the terms; proof of review remains a ceremony and deployment property~\cite{yanakiev2026mandates}.
 
-Paper~1 solved the \emph{lying template} problem in the document by placing canonical controlled English in bijection with its typed AST, but left the \emph{ceremony} open: signing a file on the command line does not guarantee out-of-band presentation~\cite{yanakiev2026mandates}. Worse, Unicode control characters and bidirectional (Bidi) override code points can make a mandate render differently from what the parser reads~\cite{boucher2021trojan}.
+Paper~1 addressed the \emph{lying template} problem in the document by placing canonical controlled English in bijection with its typed AST, but left the \emph{ceremony} open: signing a file on the command line does not guarantee out-of-band presentation~\cite{yanakiev2026mandates}. Worse, Unicode control characters and bidirectional (Bidi) override code points can make a mandate render differently from what the parser reads~\cite{boucher2021trojan}.
 
-\texttt{handfest-approver} closes this ceremony gap by isolating human inspection and hardware signing inside a dedicated, user-scoped daemon listening on a mode-\texttt{0600} Unix domain socket outside the agent's control. Figure~\ref{fig:ceremony} traces the end-to-end flow from human signing through enforcement, protected resource access, revocation, and offline audit.
+\texttt{handfest-approver} closes this ceremony gap by isolating human inspection and signing inside a dedicated, user-scoped daemon listening on a mode-\texttt{0600} Unix domain socket. As noted in Section~\ref{sec:arch}, a mode-\texttt{0600} socket or tmux session alone does not isolate a same-UID agent from the operator; strong host separation requires running the agent under a distinct OS user or namespace. Figure~\ref{fig:ceremony} traces the end-to-end flow from human signing through enforcement, protected resource access, revocation, and offline audit.
 
 \paragraph{Daemon-side canonicalization and sanitization.}
 An untrusted agent submits a draft via \texttt{handfest request}. The daemon never trusts the client's formatting, digest, or metadata summary. Across \texttt{ApproverDaemon} and \texttt{WysiwysPromptView::new}, it independently:
 \begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
-  \item Rejects any forbidden control character, line/paragraph separator, or Unicode Bidi override character in the mandate text or \texttt{anchor\_id} (preventing Trojan Source visual spoofing~\cite{boucher2021trojan}).
-  \item Parses the draft with \texttt{handfest-core::cnl}, renders its canonical form, computes its SHA-256 \texttt{MandateId}, and re-verifies canonical round-trip integrity inside \texttt{WysiwysPromptView::new}.
+  \item Rejects any forbidden control character, line/paragraph separator, or Unicode Bidi override character in the mandate text or \texttt{anchor\_id} (addressing bidirectional visual spoofing~\cite{boucher2021trojan}; homoglyph spoofing remains outside the filter).
+  \item Parses the draft with \texttt{handfest\_\-core::\-cnl}, renders its canonical form, computes its SHA-256 \texttt{MandateId}, and re-verifies canonical round-trip integrity inside \texttt{WysiwysPromptView::new}.
   \item Verifies that \texttt{FROM} matches the daemon's configured \texttt{MandateSigner} key and that the validity window timestamps are well-formed (\texttt{valid\_from <= valid\_until}, enforced as \texttt{[valid\_from, valid\_until)} at the gate).
 \end{enumerate}
 
 \paragraph{Pluggable human-facing prompts.}
-The validated \texttt{WysiwysPromptView} is rendered verbatim---canonical words, computed \texttt{MandateId}, UTC validity window, and anchor identifier---through an \texttt{ApprovalPrompt} backend: \texttt{TtyPrompt} (reading directly from \texttt{/dev/tty} with bounded line length and explicit \texttt{yes} confirmation), \texttt{TmuxPrompt} (opening an isolated tmux popup), \texttt{DesktopPrompt} (bounded native dialog with a 60~s default timeout), or \texttt{AutoPrompt} (selecting the available interactive channel and failing closed if none exists). Timeouts are strictly bounded to $(0, 86\,400]$ seconds (\texttt{MAX\_TIMEOUT}).
+The validated \texttt{WysiwysPromptView} is rendered verbatim---canonical words, computed \texttt{MandateId}, UTC validity window, and anchor identifier---through an \texttt{ApprovalPrompt} backend: \texttt{TtyPrompt} (reading directly from \texttt{/dev/tty} with bounded line length and explicit \texttt{yes} confirmation), \texttt{TmuxPrompt} (opening an isolated tmux popup), \texttt{DesktopPrompt} (bounded native dialog with a 60~s default timeout), or \texttt{AutoPrompt} (selecting the available interactive channel and failing closed if none exists). Configured request and prompt timeouts are bounded to $(0, 86\,400]$ seconds (\texttt{MAX\_TIMEOUT}), though a blocking \texttt{/dev/tty} read in \texttt{TtyPrompt} can outlast that bound until the operator responds or the terminal closes.
 
 \paragraph{Fail-closed hot-reload.}
-Only on explicit human approval does the daemon invoke the configured hardware or biometric signer (triggering a YubiKey touch or Touch~ID/Windows~Hello prompt) and return the \texttt{SignedMandate}. Long-running \texttt{handfest-mcp} sessions can hot-reload updated mandate chains atomically via \texttt{GateEngine::replace\_verified\_chain}, rejecting empty or invalid chains without weakening the active boundary.
+Only on explicit human approval does the daemon invoke the configured hardware or platform signer (triggering a YubiKey touch or Touch~ID/Windows~Hello prompt) and return the \texttt{SignedMandate}. Long-running \texttt{handfest-mcp} sessions---alone among the shipped PEPs---can hot-reload updated mandate chains atomically via \texttt{GateEngine::\-replace\_\-verified\_\-chain}, rejecting empty or invalid chains without weakening the active boundary.
 
 \begin{figure*}[t]
 \centering
 \begin{tikzpicture}[
-  scale=0.88, transform shape,
+  scale=0.87, transform shape,
   font=\footnotesize,
-  actor/.style={draw=tcbstroke, fill=tcbblue, rounded corners=2pt, minimum width=2.45cm, minimum height=0.75cm, align=center, thick},
-  untrust/.style={draw=untruststroke, fill=untrustred, rounded corners=2pt, minimum width=2.45cm, minimum height=0.75cm, align=center, thick},
-  hw/.style={draw=hwstroke, fill=hwgreen, rounded corners=2pt, minimum width=2.45cm, minimum height=0.75cm, align=center, thick},
-  ext/.style={draw=extstroke, fill=extamber, rounded corners=2pt, minimum width=2.45cm, minimum height=0.75cm, align=center, thick},
+  actor/.style={draw=tcbstroke, fill=tcbblue, rounded corners=2pt, minimum width=2.45cm, minimum height=0.78cm, align=center, thick},
+  untrust/.style={draw=untruststroke, fill=untrustred, rounded corners=2pt, minimum width=2.45cm, minimum height=0.78cm, align=center, thick},
+  hw/.style={draw=hwstroke, fill=hwgreen, rounded corners=2pt, minimum width=2.45cm, minimum height=0.78cm, align=center, thick},
+  ext/.style={draw=extstroke, fill=extamber, rounded corners=2pt, minimum width=2.45cm, minimum height=0.78cm, align=center, thick},
   msg/.style={-{Stealth[length=2.2mm]}, thick, draw=black!85},
   ret/.style={-{Stealth[length=2.2mm]}, thick, dashed, draw=tcbstroke},
   note/.style={draw=black!45, fill=codebg, rounded corners=2pt, inner sep=3pt, font=\scriptsize, align=left}
 ]
 
-% Lifelines (x = 0, 3.1, 6.2, 9.3, 12.4, 15.5)
-\node[hw]      (H) at (0,0)    {\textbf{Human Principal}\\YubiKey / Touch~ID};
-\node[hw]      (D) at (3.1,0)  {\textbf{\texttt{handfest-approver}}\\Unix Socket (0600)};
-\node[untrust] (A) at (6.2,0)  {\textbf{Agent / Harness}\\(Untrusted)};
-\node[actor]   (P) at (9.3,0)  {\textbf{PEP (\texttt{GateEngine})}\\MCP / Exec / HTTP};
-\node[ext]     (L) at (12.4,0) {\textbf{Ledger + Witness}\\SQLite + OTS};
-\node[ext]     (R) at (15.5,0) {\textbf{Protected Resource}\\Exec / API / MCP};
+% Lifelines (x = 0, 3.15, 6.3, 9.45, 12.6, 15.75)
+\node[hw]      (H) at (0,0)     {\textbf{Human Principal}\\YubiKey / WebAuthn};
+\node[hw]      (D) at (3.15,0)  {\textbf{\texttt{handfest-approver}}\\Unix Socket (0600)};
+\node[untrust] (A) at (6.3,0)   {\textbf{Agent / Harness}\\(Untrusted)};
+\node[actor]   (P) at (9.45,0)  {\textbf{PEP / CLI Gate}\\MCP / Exec / HTTP / CLI};
+\node[ext]     (L) at (12.6,0)  {\textbf{Ledger (+ Witness)}\\SQLite / opt.\ OTS};
+\node[ext]     (R) at (15.75,0) {\textbf{Protected Resource}\\Exec / API / MCP};
 
-\foreach \x in {0,3.1,6.2,9.3,12.4} {
-  \draw[gray!65, dashed] (\x,-0.45) -- (\x,-10.8);
+\foreach \x in {0,3.15,6.3,9.45,12.6} {
+  \draw[gray!65, dashed] (\x,-0.45) -- (\x,-11.2);
 }
-\draw[gray!65, dashed] (15.5,-0.45) -- (15.5,-8.5);
+\draw[gray!65, dashed] (15.75,-0.45) -- (15.75,-8.5);
 
 % Phase 1: WYSIWYS Signing Ceremony
 \node[note, anchor=west] at (-1.2,-1.0) {\textbf{1. Out-of-Band WYSIWYS Ceremony}};
-\draw[msg] (6.2,-1.65) -- node[above, font=\scriptsize] {\texttt{handfest request} (draft)} (3.1,-1.65);
-\node[note] at (3.1,-2.35) {Parse CNL {\scriptsize$\cdot$} Canonicalize\\Reject Bidi/Control {\scriptsize$\cdot$} Check \texttt{FROM}};
-\draw[msg] (3.1,-3.15) -- node[above, font=\scriptsize] {\texttt{WysiwysPromptView}} (0,-3.15);
-\draw[ret] (0,-3.8) -- node[above, font=\scriptsize] {\texttt{yes} + HW touch / UV} (3.1,-3.8);
-\draw[ret] (3.1,-4.45) -- node[above, font=\scriptsize] {signed \texttt{HANDFEST v1}} (6.2,-4.45);
+\draw[msg] (6.3,-1.65) -- node[above, font=\scriptsize] {\texttt{handfest request} (draft)} (3.15,-1.65);
+\node[note] at (3.15,-2.35) {Parse CNL {\scriptsize$\cdot$} Canonicalize\\Reject Control/Bidi {\scriptsize$\cdot$} Check \texttt{FROM}};
+\draw[msg] (3.15,-3.15) -- node[above, font=\scriptsize] {\texttt{WysiwysPromptView}} (0,-3.15);
+\draw[ret] (0,-3.8) -- node[above, font=\scriptsize] {\texttt{yes} + HW touch / UV} (3.15,-3.8);
+\draw[ret] (3.15,-4.45) -- node[above, font=\scriptsize] {signed \texttt{HANDFEST v1}} (6.3,-4.45);
 
-% Phase 2: Enforcement, Witnessing & Resource Access
-\node[note, anchor=west] at (-1.2,-5.15) {\textbf{2. Fail-Closed Enforcement, Witnessing \& Resource Access}};
-\draw[msg] (6.2,-5.8) -- node[above, font=\scriptsize] {tool / exec / HTTP call} (9.3,-5.8);
-\draw[msg] (9.3,-6.4) -- node[above, font=\scriptsize] {atomic eval + revocations} (12.4,-6.4);
-\draw[ret] (12.4,-7.0) -- node[above, font=\scriptsize] {verdict + receipt + proof} (9.3,-7.0);
-\draw[msg] (9.3,-7.6) -- node[above, font=\scriptsize] {on Permit: forward + secret} (15.5,-7.6);
-\draw[ret] (9.3,-8.2) -- node[above, font=\scriptsize] {result or deny + receipt hash} (6.2,-8.2);
+% Phase 2: Enforcement & Resource Access
+\node[note, anchor=west] at (-1.2,-5.15) {\textbf{2. Fail-Closed Enforcement \& Resource Access}};
+\draw[msg] (6.3,-5.8) -- node[above, font=\scriptsize] {tool / exec / HTTP call} (9.45,-5.8);
+\draw[msg] (9.45,-6.4) -- node[above, font=\scriptsize] {atomic eval + revocations} (12.6,-6.4);
+\node[note, anchor=west] at (12.75,-6.4) {opt.\ sidecar\\witness tip};
+\draw[ret] (12.6,-7.05) -- node[above, font=\scriptsize] {\texttt{(Verdict, DecisionReceipt)}} (9.45,-7.05);
+\draw[msg] (9.45,-7.65) -- node[above, font=\scriptsize] {on Permit: forward (+secret: exec/http)} (15.75,-7.65);
+\draw[ret] (9.45,-8.25) -- node[above, font=\scriptsize] {result or deny + receipt hash} (6.3,-8.25);
 
-% Phase 3: Cryptographic Revocation & Offline Audit
-\node[note, anchor=west] at (-1.2,-8.9) {\textbf{3. Cryptographic Revocation \& Offline Audit}};
-\draw[msg] (0,-9.55) -- node[above, font=\scriptsize] {signed \texttt{HANDFEST REVOKE v1} (\texttt{TARGET mandate|key})} (12.4,-9.55);
-\node[actor] (O) at (15.5,-10.25) {\textbf{Offline Auditor}\\\texttt{handfest audit}};
-\draw[ret] (12.4,-10.25) -- node[above, font=\scriptsize, align=center] {chain +\\proofs} (O.west);
+% Phase 3: Cryptographic Revocation (separate tx) & Offline Audit
+\node[note, anchor=west] at (-1.2,-8.95) {\textbf{3. Cryptographic Revocation (Separate Transaction) \& Offline Audit}};
+\draw[msg] (0,-9.65) -- node[above, font=\scriptsize] {\texttt{handfest revoke} (\texttt{record\_revocation}, opt.\ \texttt{-{}-witness})} (12.6,-9.65);
+\node[actor] (O) at (15.75,-10.55) {\textbf{Offline Auditor}\\\texttt{handfest audit}};
+\draw[ret] (12.6,-10.55) -- node[above, font=\scriptsize, align=center] {chain +\\sidecar proofs} (O.west);
 
 \end{tikzpicture}
-\caption{End-to-end sequence spanning the out-of-band WYSIWYS signing ceremony (\texttt{handfest-approver}), fail-closed enforcement and checkpoint witnessing (\texttt{GateEngine} + \texttt{AnchoredLedger}), secret-injected invocation of protected resources, cryptographic grant revocation (\texttt{HANDFEST REVOKE v1}), and independent offline audit.}
+\caption{End-to-end sequence spanning the out-of-band WYSIWYS signing ceremony (\texttt{handfest-approver}), fail-closed enforcement (returning \texttt{(Verdict, DecisionReceipt)} to the PEP and optional public-tip witnessing into a sidecar by \texttt{AnchoredLedger}), protected-resource invocation, separate transactional recording of \texttt{HANDFEST REVOKE v1} (\texttt{handfest revoke} / \texttt{record\_revocation}, with optional \texttt{-{}-witness}), and independent offline audit.}
 \label{fig:ceremony}
 \end{figure*}
 
@@ -270,9 +286,9 @@ Only on explicit human approval does the daemon invoke the configured hardware o
 \section{Cryptographic Grant Revocation}
 \label{sec:revocation}
 
-Validity windows and quotas bound exposure, but an operator who detects a compromised delegate needs an immediate kill switch. Classic PKI revocation relies on X.509 Certificate Revocation Lists or OCSP responders~\cite{rfc5280}, which are coupled to certificate hierarchies rather than individual Ricardian grants.
+Validity windows and quotas bound exposure, but an operator who detects a compromised delegate needs an immediate kill switch. Classic PKI revocation relies on X.509 Certificate Revocation Lists (CRLs)~\cite{rfc5280}, which are coupled to certificate hierarchies rather than individual Ricardian grants.
 
-Handfest introduces \texttt{HANDFEST REVOKE v1}, a second canonical controlled-English grammar in \texttt{handfest-core::revocation} that mirrors the bijection and human readability of mandates:
+Handfest introduces \texttt{HANDFEST REVOKE v1}, a second controlled-English grammar in \texttt{handfest\_\-core::\-revocation} whose canonical rendering is in bijection with validated \texttt{RevocationAst} values via \texttt{parse\_\-canonical\_\-revocation} on the renderer's image (while the permissive parser \texttt{parse\_revocation} accepts alternative whitespace). Below is an example revocation with the public key and 64-hex-digit mandate SHA-256 digest abbreviated for display:
 \begin{lstlisting}
 HANDFEST REVOKE v1
 BY human "Valentin" (key: webauthn-p256:04...)
@@ -289,7 +305,7 @@ During chain evaluation, \texttt{authorize\_\-with\_\-revocations} checks every 
   \item A \texttt{mandate} revocation invalidates any chain containing the targeted \texttt{MandateId} when signed by that mandate's \texttt{FROM} grantor, any upstream ancestor grantor in the chain, or the mandate's \texttt{TO} grantee (self-renunciation).
   \item A \texttt{key} revocation invalidates any chain in which the targeted \texttt{KeyId} appears as a grantor or grantee, when signed by the key itself or an ancestor grantor in the chain.
 \end{itemize}
-Because revocations are persisted in SQLite (\texttt{SqliteLedger::record\_revocation}) and can also be supplied as CLI/PEP flags (\texttt{--revocation}), every PEP enforces both persisted and out-of-band revocations inside the same atomic evaluation transaction.
+Revocations are persisted in SQLite in their own transaction (\texttt{SqliteLedger::\-record\_\-revocation}) and can also be supplied out of band via CLI/PEP flags (\texttt{-{}-revocation}). Inside the evaluation transaction, both sets merge into a \texttt{RevocationSnapshot} keyed by canonical \texttt{RevocationId}. Because insertion overwrites any prior entry with the same \texttt{RevocationId}, supplying a duplicate out-of-band \texttt{-{}-revocation} envelope with a later \texttt{valid\_from} can overwrite a persisted proof window for that ID; the combined enforcement guarantee therefore holds for distinct \texttt{RevocationId}s (or duplicate envelopes carrying consistent proof windows), an edge case we revisit in Section~\ref{sec:conclusion}.
 
 % ============================================================================
 \section{Privacy-Preserving External Witnessing}
@@ -300,38 +316,38 @@ A local hash-chained audit log~\cite{schneier1999audit} detects edits to individ
 \texttt{handfest-ledger} implements this defense through three composable abstractions:
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
   \item \textbf{\texttt{LedgerCheckpoint}:} A compact public snapshot containing strictly five fields: \texttt{receipt\_seq}, 32-byte \texttt{receipt\_hash}, \texttt{revocation\_seq}, optional 32-byte \texttt{revocation\_tip\_hash}, and UTC \texttt{timestamp}. No private fields (\texttt{actor\_key}, \texttt{action}, \texttt{resource\_id}, \texttt{deny\_reason}, or mandate prose) ever leave the host. Its canonical digest hashes under \texttt{"handfest-v1-checkpoint\textbackslash 0"}.
-  \item \textbf{\texttt{CheckpointWitness} \& \texttt{AnchoredLedger}:} A pluggable trait (\texttt{witness\_kind}, \texttt{anchor}, \texttt{verify}) wrapped around any \texttt{ReceiptLedger} under a configurable \texttt{WitnessPolicy}: \texttt{Disabled} (zero overhead), \texttt{SyncStrict} (fail closed if anchoring fails on any \texttt{Permit} or \texttt{record\_revocation}), or \texttt{BatchEvery \{ every\_n\_receipts, sync\_revocations \}}. Verified proofs are appended to a hash-chained JSONL sidecar file and checked offline by \texttt{verify\_ledger\_witness\_checkpoints}.
-  \item \textbf{OpenTimestamps adapter (\texttt{witness-ots}):} An optional feature-gated backend (\texttt{OtsWitness}) that anchors \texttt{checkpoint\_digest} into Bitcoin block headers via OpenTimestamps~\cite{opentimestamps} with strict proof-size bounds (\texttt{MAX\_OTS\_PROOF\_BYTES}) and magic-header validation.
+  \item \textbf{\texttt{CheckpointWitness} \& \texttt{AnchoredLedger}:} A pluggable trait (\texttt{witness\_kind}, \texttt{anchor}, \texttt{verify}) wrapped around any \texttt{TransactionalLedger} under a configurable \texttt{WitnessPolicy}: \texttt{Disabled} (skips witness calls and sidecar I/O entirely), \texttt{SyncStrict} (anchors on every \texttt{Permit} and \texttt{record\_revocation}, validating proof-wrapper structure and digest binding at commit time and failing closed on error), or \texttt{BatchEvery \{ every\_n\_receipts, sync\_revocations \}}. Proofs are appended to a hash-chained JSONL sidecar file and checked offline by \texttt{verify\_\-ledger\_\-witness\_\-checkpoints}. In the shipped binaries, \texttt{handfest check} and \texttt{handfest revoke} expose \texttt{-{}-witness} anchoring, whereas \texttt{handfest-mcp}, \texttt{handfest-exec}, and \texttt{handfest-http} open plain \texttt{SqliteLedger}.
+  \item \textbf{OpenTimestamps adapter (\texttt{witness-ots}):} An optional feature-gated backend (\texttt{OtsWitness}) that anchors \texttt{checkpoint\_digest} via OpenTimestamps~\cite{opentimestamps} with magic-header validation and a 1~MiB \texttt{MAX\_OTS\_PROOF\_BYTES} cap enforced after base64 decoding. Because \texttt{ots stamp} may return a pending calendar stamp prior to Bitcoin block confirmation, full cryptographic \texttt{ots verify} runs offline during \texttt{handfest audit -{}-verify-witness}.
 \end{enumerate}
 
-By committing both \texttt{receipt\_hash} and \texttt{revocation\_tip\_hash}, an external checkpoint detects both silent receipt truncation and silent deletion of a recorded kill switch.
+A verified checkpoint authenticates the \texttt{receipt\_hash} and \texttt{revocation\_tip\_hash} prefixes it covers. It does not cover trailing \texttt{Deny} receipts under \texttt{SyncStrict}, unbatched revocations, or \texttt{quota\_sums} totals (since receipts omit charged amounts). Detecting joint rollback of both SQLite and the JSONL sidecar requires comparing against an independently retained \texttt{-{}-expected-checkpoint} head.
 
 % ============================================================================
 \section{Universal Policy Enforcement Points}
 \label{sec:peps}
 
-Autonomous agents rarely act through a single protocol. To avoid duplicating authorization logic across transports, we extracted a shared enforcement kernel, \texttt{handfest-pep}, and built four PEPs plus four harness integrations on top of it:
+Autonomous agents rarely act through a single protocol. To avoid duplicating authorization logic across transports, we extracted a shared enforcement kernel, \texttt{handfest-pep}, powering three transport PEPs alongside the CLI verdict gate and four harness integrations:
 
 \begin{itemize}[leftmargin=*,itemsep=2pt,topsep=3pt]
-  \item \textbf{\texttt{handfest-pep} (\texttt{GateEngine}):} Centralizes mandate-chain verification, revocation loading, deterministic UTC clock injection (\texttt{Clock}), atomic ledger evaluation, pre-gate denial receipts, and \texttt{CredentialSource} secret loading. Secrets are loaded from operator-controlled files or environment variables strictly outside agent-writable directories and redacted in debug output (\texttt{SecretString}).
-  \item \textbf{\texttt{handfest-exec}:} A fail-closed, shell-free process wrapper. Operators declare a \texttt{CliPolicyMap} pinning each logical command to an absolute executable path, fixed arguments, typed flag allowlists (\texttt{str}, \texttt{int}, \texttt{decimal}, \texttt{bool}, \texttt{timestamp}, \texttt{bool\_switch}), static facts, and permitted environment variables. Arguments are passed directly via OS \texttt{execve} without a shell, eliminating command-injection vectors while injecting secrets only on \texttt{Permit}.
+  \item \textbf{\texttt{handfest-pep} (\texttt{GateEngine}):} Centralizes mandate-chain verification, revocation loading, deterministic UTC clock injection (\texttt{Clock}), atomic ledger evaluation, pre-gate denial receipts, and \texttt{CredentialSource} secret loading. Secrets are read from operator-controlled files or environment variables and redacted in debug output (\texttt{SecretString}); preventing a same-UID agent from reading those secret sources requires OS user/namespace isolation.
+  \item \textbf{\texttt{handfest-exec}:} A fail-closed, shell-free process wrapper. Operators declare a \texttt{CliPolicyMap} pinning each logical command to an absolute executable path, fixed arguments, typed flag allowlists (\texttt{str}, \texttt{int}, \texttt{decimal}, \texttt{bool}, \texttt{timestamp}, \texttt{bool\_switch}), static facts, and permitted environment variables. Arguments pass directly via OS \texttt{execve} without shell parsing by the wrapper (the configured target executable still determines argument semantics), and operator credentials are injected only on \texttt{Permit}.
   \item \textbf{\texttt{handfest-http}:} A loopback HTTP/1.1 reverse proxy~\cite{rfc9110} built directly on \texttt{std::net} (zero external HTTP crates) and driven by an \texttt{HttpPolicyMap}. Routes bind HTTP method and path templates to Handfest actions, resource IDs, typed path/query/JSON-body facts, and body-size caps; operator \texttt{static\_facts} override client-supplied values, and upstream credentials are injected only after a committed \texttt{Permit}.
-  \item \textbf{\texttt{handfest-mcp}:} The stdio JSON-RPC proxy for the Model Context Protocol~\cite{mcp2025spec}, now sharing \texttt{GateEngine}, supporting persisted and CLI revocations, and supporting fail-closed chain hot-reload.
-  \item \textbf{Agent harness integrations (\texttt{plugins/}) \& \texttt{core::policy}:} Ready-to-install skills, MCP configs, and a hardened Claude Code \texttt{PreToolUse} hook backed by pure \texttt{\#![no\_std]} \texttt{handfest-core::policy} (\texttt{handfest check --policy-map --require-existing-ledger}) covering Claude Code, Codex, \texttt{dsh}, and Antigravity.
+  \item \textbf{\texttt{handfest-mcp}:} The stdio JSON-RPC proxy for the Model Context Protocol~\cite{mcp2025spec}, sharing \texttt{GateEngine}, supporting persisted and CLI revocations, forwarding tool calls without secret injection, and supporting operator-managed fail-closed chain hot-reload.
+  \item \textbf{Agent harness integrations (\texttt{plugins/}) \& \texttt{handfest\_\-core::\-policy}:} Ready-to-install skills, MCP configs, and a hardened Claude Code \texttt{PreToolUse} hook backed by pure \texttt{\#![no\_std]} \texttt{handfest\_\-core::\-policy} (\texttt{handfest check -{}-policy-map -{}-require-existing-ledger}, calling \texttt{SqliteLedger} directly without \texttt{handfest-pep}) covering Claude Code, Codex, \texttt{dsh}, and Antigravity.
 \end{itemize}
 
 % ============================================================================
 \section{Empirical Evaluation and Implementation}
 \label{sec:eval}
 
-All measurements and code metrics below are taken at frozen commit \texttt{33e9605} on an AMD Ryzen Threadripper PRO 3995WX (64-core, Linux~7.0, \texttt{rustc 1.98.0}, \texttt{--release} profile, \texttt{CARGO\_NET\_OFFLINE=true --locked}). Every number is reproducible via \texttt{bash scripts/run-paper2-benchmarks.sh}.
+All latency measurements below were collected at frozen commit \texttt{33e9605} on an AMD Ryzen Threadripper PRO 3995WX (64-core, Linux~7.0, \texttt{rustc 1.98.0}, \texttt{-{}-release} profile, \texttt{CARGO\_NET\_OFFLINE=true} \texttt{-{}-locked}) via \texttt{bash scripts/run-paper2-benchmarks.sh}, which stores temporary SQLite and sidecar files under \texttt{/tmp} (\texttt{tmpfs} on the test host; disk-backed filesystems increase SQLite \texttt{fsync} latency). Both \texttt{paper2\_bench} and the PEP driver compute quantiles via the zero-based index $\lfloor (N-1)p \rfloor$ for $p \in \{0.50, 0.99\}$. Source and test line counts in Table~\ref{tab:crates} were measured directly from \texttt{crates/} at commit \texttt{33e9605} separately from the benchmark script.
 
 \paragraph{Implementation footprint.}
-Table~\ref{tab:crates} summarizes the nine-crate workspace. The entire workspace compiles under \texttt{unsafe\_code = "forbid"} with zero Clippy warnings and passes 790 default-feature Rust tests (802 with \texttt{witness-ots} enabled) plus 34 hook and plugin integration tests (\texttt{plugins/tests/test-hooks.sh}).
+Table~\ref{tab:crates} summarizes the nine-crate workspace. The workspace compiles under \texttt{unsafe\_code = "forbid"} with zero Clippy warnings and passes 790 default-feature Rust tests (802 with \texttt{-{}-features witness-ots}) plus 33 hook and policy-map checks alongside an installer check (34 total in \texttt{plugins/tests/test-hooks.sh}).
 
 \begin{table}[t]
 \centering
-\caption{Nine-crate Handfest workspace at commit \texttt{33e9605} (lines of Rust under \texttt{src/} and \texttt{tests/}; \texttt{handfest-cli} also includes 748 lines in \texttt{examples/paper2\_bench.rs}).}
+\caption{Nine-crate workspace at \texttt{33e9605} (Rust lines in \texttt{src/} and \texttt{tests/}; \texttt{handfest-cli} adds 748 lines in \texttt{paper2\_bench.rs}).}
 \label{tab:crates}
 \footnotesize
 \begin{tabular}{@{}lrr@{}}
@@ -354,11 +370,11 @@ Table~\ref{tab:crates} summarizes the nine-crate workspace. The entire workspace
 \end{table}
 
 \paragraph{Microbenchmarks.}
-Table~\ref{tab:micro} reports release-mode median and p99 latencies from \texttt{paper2\_bench}. Pure \texttt{handfest-core} evaluation scales linearly with chain depth at $\approx 4.7~\mu\text{s}$ per hop (3.26~$\mu$s for 1~hop, 13.13~$\mu$s for 3~hops, 22.25~$\mu$s for 5~hops), and revocation parsing/hashing takes 4.22~$\mu$s. Across trust anchors, all five Ed25519 verifiers---including full RFC~4880/9580 OpenPGP, CTAP2 FIDO2, and OpenSSH \texttt{SSHSIG} envelope parsing---complete in 57--66~$\mu$s, while pure-Rust NIST P-256 WebAuthn verification completes in 203.99~$\mu$s (\texttt{ssh-sk-p256} shares this same pure-Rust P-256 verifier). Transactional SQLite \texttt{evaluate\_and\_record} takes 309~$\mu$s for a permit and 432~$\mu$s with 10 persisted revocations; offline audit verifies 1,000 hash-chained receipts in 3.96~ms. Enabling synchronous checkpoint witnessing (\texttt{SyncStrict} with a local SHA-256 witness writing the JSONL sidecar) adds $\approx 334~\mu$s per permit.
+Table~\ref{tab:micro} reports release-mode median and p99 latencies from \texttt{paper2\_bench}. Pure \texttt{handfest-core} evaluation scales at $\approx 4.75~\mu\text{s}$ per hop across depths 1, 3, and 5 (3.26, 13.13, and 22.25~$\mu$s) with fixed clause widths and empty quota/revocation snapshots (worst-case revocation matching with repeated keys can perform $O(R h^2)$ ancestor comparisons for $R$ revocations and depth $h$), and revocation parsing/hashing takes 4.22~$\mu$s. Across trust anchors, all five Ed25519 verifiers---including v4 OpenPGP EdDSA (\texttt{EdDSALegacy}, alg.~22), CTAP2 FIDO2, and OpenSSH \texttt{SSHSIG} envelope parsing---complete in 57--66~$\mu$s, while pure-Rust NIST P-256 WebAuthn verification completes in 203.99~$\mu$s (\texttt{paper2\_bench} omits \texttt{ssh-sk-p256}, which shares the same internal P-256 verifier, and omits persistent MCP latency). Transactional SQLite \texttt{evaluate\_and\_record} takes 309~$\mu$s for a permit and 432~$\mu$s with 10 persisted revocations; offline audit verifies 1,000 hash-chained receipts in 3.96~ms. Enabling synchronous checkpoint witnessing (\texttt{SyncStrict} with a local SHA-256 witness writing the JSONL sidecar) adds $\approx 334~\mu$s per permit on this benchmark's growing ledger.
 
 \begin{table}[t]
 \centering
-\caption{Release-mode microbenchmarks (\texttt{paper2\_bench}, commit \texttt{33e9605}, AMD Threadripper PRO 3995WX, \texttt{rustc 1.98.0}). All times in microseconds ($\mu$s).}
+\caption{Release microbenchmarks (\texttt{paper2\_bench}, \texttt{33e9605}, Threadripper PRO 3995WX, \texttt{rustc 1.98.0}, \texttt{/tmp} tmpfs; $\mu$s).}
 \label{tab:micro}
 \footnotesize
 \setlength{\tabcolsep}{4.5pt}
@@ -378,9 +394,9 @@ Revocation parse + \texttt{RevocationId} & 2,000 & 4.22 & 5.23 \\
 \texttt{verify\_ed25519} (local) & 1,000 & 57.40 & 67.26 \\
 \texttt{verify\_piv\_ed25519} (PIV) & 1,000 & 57.40 & 90.02 \\
 \texttt{verify\_fido2\_ed25519} (FIDO2) & 1,000 & 57.94 & 68.09 \\
-\texttt{verify\_openpgp\_ed25519} (PGP) & 1,000 & 58.18 & 78.84 \\
+\texttt{verify\_openpgp\_ed25519} (PGP v4) & 1,000 & 58.18 & 78.84 \\
 \texttt{verify\_ssh\_sk\_ed25519} (SSHSIG) & 1,000 & 66.14 & 76.36 \\
-\texttt{verify\_webauthn\_p256} (Biometric) & 300 & 203.99 & 214.17 \\
+\texttt{verify\_webauthn\_p256} (WebAuthn) & 300 & 203.99 & 214.17 \\
 \midrule
 \multicolumn{4}{@{}l}{\emph{SQLite \texttt{handfest-ledger}, Revocations \& Witnessing}} \\
 \texttt{evaluate\_and\_record} (Permit) & 100 & 309.11 & 381.75 \\
@@ -396,11 +412,11 @@ Offline \texttt{verify\_integrity} (1,000) & 20 & 3,960.15 & 3,985.51 \\
 \end{table}
 
 \paragraph{End-to-end PEP latency and bootstrap.}
-Table~\ref{tab:pep} measures wall-clock latency across full process and loopback HTTP boundaries. For a persistent \texttt{handfest-http} proxy, enforcing a mandate and recording a durable SQLite receipt adds only \textbf{+0.406~ms} median overhead over a direct loopback HTTP call (0.744~ms vs.\ 0.338~ms). Cold-process invocations (\texttt{handfest check} and \texttt{handfest-exec} wrapping \texttt{/bin/true}) complete in 2.30--2.70~ms, dominated by OS process startup and SQLite open/close rather than mandate evaluation. Finally, a complete six-step fresh-directory bootstrap (\texttt{scripts/bootstrap-bench.sh}: keygen/\texttt{init}, \texttt{fmt}, \texttt{sign}, \texttt{verify}, permit/deny \texttt{check}, and \texttt{audit}) completes in \textbf{328~ms}---over $180\times$ under its 60-second operator budget.
+Table~\ref{tab:pep} measures wall-clock latency across full process and loopback HTTP boundaries on \texttt{/tmp} (\texttt{tmpfs}); persistent MCP latency is not included in this suite. For a persistent \texttt{handfest-http} proxy, enforcing a mandate and recording a SQLite receipt yields a \textbf{+0.406~ms} difference of sample medians over a direct loopback HTTP call (0.744~ms vs.\ 0.338~ms). Cold-process invocations (\texttt{handfest check} and \texttt{handfest-exec} wrapping \texttt{/bin/true}) complete in 2.30--2.70~ms, compared with 0.660~ms for a bare \texttt{/bin/true} subprocess (without separate instrumentation breaking down process startup versus SQLite I/O). Finally, a complete six-step fresh-directory bootstrap (\texttt{scripts/bootstrap-bench.sh}: keygen/\texttt{init}, \texttt{fmt}, \texttt{sign}, \texttt{verify}, permit/deny \texttt{check}, and \texttt{audit}) completes in \textbf{328~ms}---over $180\times$ under its 60-second operator budget.
 
 \begin{table}[t]
 \centering
-\caption{End-to-end PEP wall-clock latency (\texttt{run-paper2-benchmarks.sh}, commit \texttt{33e9605}). All times in milliseconds (ms).}
+\caption{End-to-end PEP latency (\texttt{33e9605}, \texttt{/tmp} tmpfs; ms).}
 \label{tab:pep}
 \footnotesize
 \begin{tabular}{@{}lrrr@{}}
@@ -422,15 +438,15 @@ Full 6-step fresh bootstrap & 1 & 328 & --- \\
 \section{Limitations and Conclusion}
 \label{sec:conclusion}
 
-Three boundaries remain outside the current system and define natural directions for future work. First, while \texttt{handfest-approver} isolates WYSIWYS display from the agent harness and blocks control/Bidi spoofing, it still trusts the host OS terminal or window compositor; hardware displays on dedicated signing devices (or eIDAS qualified signature creation devices~\cite{eidas2014}) remain stronger against a compromised OS kernel. Second, OpenTimestamps confirmation latency is governed by Bitcoin block intervals (minutes to hours), so \texttt{SyncStrict} is best paired with a fast calendar/transparency witness for low-latency external durability and asynchronous OTS upgrades. Third, quota accounting and revocation storage are scoped to a single host's SQLite ledger; multi-host fleet enforcement requires replicated quota consensus.
+Three boundaries remain outside the current system and define natural directions for future work. First, while \texttt{handfest-approver} isolates WYSIWYS display from the agent harness and rejects control and Unicode Bidi override characters, homoglyph spoofing remains outside the filter, a mode-\texttt{0600} socket or tmux popup does not isolate a same-UID agent without OS user/namespace separation, and presentation still trusts the host OS terminal or compositor; dedicated hardware signing devices with trusted on-device displays remain stronger against a compromised host kernel (whereas eIDAS QSCD qualification under Annex~II(2)~\cite{eidas2014} requires only not preventing prior presentation, not a tamper-proof display). Second, OpenTimestamps confirmation latency is governed by Bitcoin block intervals (minutes to hours), so \texttt{SyncStrict} is best paired with a fast calendar or transparency witness alongside asynchronous OTS upgrades; moreover, checkpoint verification excludes trailing \texttt{Deny} receipts under \texttt{SyncStrict}, unbatched revocations, and \texttt{quota\_sums} totals, and detecting joint rollback of SQLite and its sidecar requires pinning \texttt{-{}-expected-checkpoint}. Third, quota accounting and revocation storage are scoped to a single host's SQLite ledger (multi-host enforcement requires replicated consensus), and because \texttt{RevocationSnapshot} keys entries by \texttt{RevocationId}, supplying a duplicate out-of-band \texttt{-{}-revocation} envelope with a later \texttt{valid\_from} can overwrite a persisted proof window for that ID unless operators maintain distinct IDs or consistent proof windows.
 
-With those boundaries stated plainly, Handfest now spans the full stack from a canonical controlled-English grant to hardware- and biometric-signed out-of-band human approval, cryptographic kill switches, privacy-preserving external witnessing, and sub-millisecond persistent PEP enforcement across MCP, CLI, and HTTP boundaries.
+Handfest now spans the full stack from a canonical controlled-English grant to hardware- and platform-signed out-of-band human approval, cryptographic kill switches, privacy-preserving external witnessing, universal enforcement across MCP, CLI, and HTTP boundaries, and sub-millisecond persistent HTTP proxying (\texttt{handfest-http}).
 
 \paragraph{AI Assistance Disclosure.}
 Large language model (LLM) coding and review tools were used during software implementation, test generation, benchmark scaffolding, and manuscript editing. The sole human author, Valentin Yanakiev, designed the architecture, reviewed every claim, measurement, citation, and figure, and bears full scholarly and technical responsibility for the work.
 
 \paragraph{Artifact Availability.}
-The complete nine-crate Rust workspace, benchmark harness (\texttt{scripts/run-paper2-benchmarks.sh}), and harness plugins are publicly available at \url{https://github.com/feedback-loop-ai/handfest} (frozen code revision \texttt{33e9605}).
+The nine-crate Rust workspace, benchmark driver (\texttt{run-paper2-benchmarks.sh}), and harness plugins are at \url{https://github.com/feedback-loop-ai/handfest} (commit \texttt{33e9605}).
 
 \begingroup
 \raggedright
