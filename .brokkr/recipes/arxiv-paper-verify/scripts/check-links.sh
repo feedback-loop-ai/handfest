@@ -189,10 +189,8 @@ for key, info in sorted(entries.items()):
     if eprint and (f.get("archiveprefix", "").lower() == "arxiv" or re.match(r"^\d{4}\.\d{4,5}", eprint)):
         api = f"https://export.arxiv.org/api/query?id_list={urllib.parse.quote(eprint, safe='')}"
         code, _, body = fetch(api)
-        if code != 200:
-            errors.append(f"{key}: arXiv {eprint} failed API lookup (HTTP {code})")
-            entry_check["verifications"].append({"kind": "arxiv", "eprint": eprint, "status": code})
-        else:
+        ax_title, ax_authors, ax_year = "", [], None
+        if code == 200:
             root = ET.fromstring(body)
             ns = {"a": "http://www.w3.org/2005/Atom"}
             titles = [re.sub(r"\s+", " ", el.text).strip() for el in root.findall("a:entry/a:title", ns) if el.text]
@@ -200,6 +198,20 @@ for key, info in sorted(entries.items()):
             ax_authors = [el.text.strip() for el in root.findall("a:entry/a:author/a:name", ns) if el.text]
             pub = [el.text.strip() for el in root.findall("a:entry/a:published", ns) if el.text]
             ax_year = pub[0][:4] if pub else None
+        else:
+            # Fallback to canonical arXiv /abs/<eprint> citation_* meta tags when export.arxiv.org rate-limits
+            abs_url = f"https://arxiv.org/abs/{urllib.parse.quote(eprint, safe='')}"
+            code, _, abs_body = fetch(abs_url)
+            if code == 200:
+                tm = re.search(r'<meta\s+name="citation_title"\s+content="([^"]+)"', abs_body, re.I)
+                ax_title = html.unescape(tm.group(1)).strip() if tm else ""
+                ax_authors = [html.unescape(m).strip() for m in re.findall(r'<meta\s+name="citation_author"\s+content="([^"]+)"', abs_body, re.I)]
+                dm = re.search(r'<meta\s+name="citation_date"\s+content="(\d{4})', abs_body, re.I)
+                ax_year = dm.group(1) if dm else None
+        if code != 200:
+            errors.append(f"{key}: arXiv {eprint} failed API and /abs lookup (HTTP {code})")
+            entry_check["verifications"].append({"kind": "arxiv", "eprint": eprint, "status": code})
+        else:
             overlap = len(norm_words(f.get("title", "")) & norm_words(ax_title)) / max(1, len(norm_words(f.get("title", ""))))
             entry_check["verifications"].append({
                 "kind": "arxiv",
