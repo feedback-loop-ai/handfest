@@ -208,8 +208,10 @@ for key, info in sorted(entries.items()):
             rel = eli_m.group(1).strip("/")
             q = (
                 "PREFIX cdm: <http://publications.europa.eu/ontology/cdm#> "
-                "SELECT ?title WHERE { ?work cdm:resource_legal_eli ?eli . "
-                f'FILTER(STR(?eli) = "{rel}" || STR(?eli) = "http://data.europa.eu/eli/{rel}") '
+                "PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> "
+                "SELECT ?title WHERE { "
+                f'VALUES ?eli {{ "http://data.europa.eu/eli/{rel}"^^xsd:anyURI "{rel}"^^xsd:anyURI }} '
+                "?work cdm:resource_legal_eli ?eli . "
                 "?expr cdm:expression_belongs_to_work ?work ; "
                 "cdm:expression_uses_language <http://publications.europa.eu/resource/authority/language/ENG> ; "
                 "cdm:expression_title ?title . } LIMIT 1"
