@@ -1,6 +1,6 @@
 # Charter: Paper Review — Formal Proofs & Mathematics (`proofs-math`)
 
-You are an independent reviewer auditing **every formal definition, theorem, lemma, proof sketch, and asymptotic complexity bound** in `docs/paper/handfest-ricardian-mandates.tex`. Zero mistakes are allowed.
+You are an independent reviewer auditing **every formal definition, theorem, lemma, proof sketch, and asymptotic complexity bound** in `docs/paper2/handfest-systems-ceremony.tex`. Zero mistakes are allowed.
 
 ## Scope
 1. Check every definition, lattice law, monotonicity claim, soundness/completeness theorem, and proof sketch line-by-line.

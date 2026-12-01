@@ -15,12 +15,15 @@ while IFS= read -r line; do
 done < "$prompt_file"
 [ -n "$result_path" ] || { echo "build-pdf: result path missing" >&2; exit 2; }
 mkdir -p "$(dirname "$result_path")" ".brokkr/state/paper-audit"
+[ -f ".brokkr/recipes/arxiv-paper-verify/paper-target.env" ] && source ".brokkr/recipes/arxiv-paper-verify/paper-target.env"
+PAPER_TEX="${PAPER_TEX:-docs/paper/handfest-ricardian-mandates.tex}"
+PAPER_STEM="$(basename "$PAPER_TEX" .tex)"
 
 tmp_out="$(mktemp -d)"
 trap 'rm -rf "$tmp_out"' EXIT
 
 log_out="${result_path%.json}.tectonic.log"
-if ! tectonic -X compile docs/paper/handfest-ricardian-mandates.tex --outdir "$tmp_out" --keep-logs >"$log_out" 2>&1; then
+if ! tectonic -X compile "$PAPER_TEX" --outdir "$tmp_out" --keep-logs >"$log_out" 2>&1; then
     python3 - "$result_path" "$log_out" <<'PY'
 import json, pathlib, sys
 tail = pathlib.Path(sys.argv[2]).read_text(errors="replace").splitlines()[-30:]
@@ -29,7 +32,7 @@ PY
     exit 0
 fi
 
-python3 - "$result_path" "$tmp_out/handfest-ricardian-mandates.log" "$tmp_out/handfest-ricardian-mandates.pdf" <<'PY'
+python3 - "$result_path" "$tmp_out/${PAPER_STEM}.log" "$tmp_out/${PAPER_STEM}.pdf" <<'PY'
 import json, pathlib, re, sys
 
 result_path = pathlib.Path(sys.argv[1])

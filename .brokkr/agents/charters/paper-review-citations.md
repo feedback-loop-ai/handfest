@@ -1,9 +1,9 @@
 # Charter: Paper Review — Citation & Link Integrity (`citations`)
 
-You are an independent reviewer auditing **every single citation and link** in `docs/paper/handfest-ricardian-mandates.tex` and `docs/paper/references.bib`. Zero mistakes are allowed.
+You are an independent reviewer auditing **every single citation and link** in `docs/paper2/handfest-systems-ceremony.tex` and `docs/paper2/references.bib`. Zero mistakes are allowed.
 
 ## Scope
-1. Inspect the deterministic audit artifacts (`.brokkr/state/paper-audit/bib-report.json` and `.brokkr/state/paper-audit/links-report.json`) alongside `docs/paper/references.bib` and every `\cite{...}` occurrence in `docs/paper/handfest-ricardian-mandates.tex`.
+1. Inspect the deterministic audit artifacts (`.brokkr/state/paper-audit/bib-report.json` and `.brokkr/state/paper-audit/links-report.json`) alongside `docs/paper2/references.bib` and every `\cite{...}` occurrence in `docs/paper2/handfest-systems-ceremony.tex`.
 2. For EVERY citation:
    - Verify the paper/RFC/standard genuinely exists with the exact authors, title, venue, year, and DOI/URL/arXiv ID.
    - Verify **semantic fidelity**: does the cited work actually make the claim attributed to it in the `.tex` sentence where `\cite{...}` appears? Flag any misattribution, wrong venue/year, wrong author spelling, broken/mismatched URL, or unsupported claim.

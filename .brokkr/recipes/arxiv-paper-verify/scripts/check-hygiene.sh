@@ -18,12 +18,14 @@ while IFS= read -r line; do
 done < "$prompt_file"
 [ -n "$result_path" ] || { echo "check-hygiene: result path missing" >&2; exit 2; }
 mkdir -p "$(dirname "$result_path")" ".brokkr/state/paper-audit"
+[ -f ".brokkr/recipes/arxiv-paper-verify/paper-target.env" ] && source ".brokkr/recipes/arxiv-paper-verify/paper-target.env"
+export PAPER_TEX="${PAPER_TEX:-docs/paper/handfest-ricardian-mandates.tex}"
 
 python3 - "$result_path" <<'PY'
-import json, pathlib, re, sys
+import json, os, pathlib, re, sys
 
 result_path = pathlib.Path(sys.argv[1])
-tex_path = pathlib.Path("docs/paper/handfest-ricardian-mandates.tex")
+tex_path = pathlib.Path(os.environ["PAPER_TEX"])
 report_path = pathlib.Path(".brokkr/state/paper-audit/hygiene-report.json")
 tex = tex_path.read_text(encoding="utf-8")
 tex_nc = re.sub(r"(?<!\\)%.*", "", tex)

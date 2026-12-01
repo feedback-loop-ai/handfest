@@ -15,13 +15,15 @@ while IFS= read -r line; do
 done < "$prompt_file"
 [ -n "$result_path" ] || { echo "check-links: result path missing" >&2; exit 2; }
 mkdir -p "$(dirname "$result_path")" ".brokkr/state/paper-audit"
+[ -f ".brokkr/recipes/arxiv-paper-verify/paper-target.env" ] && source ".brokkr/recipes/arxiv-paper-verify/paper-target.env"
+export PAPER_TEX="${PAPER_TEX:-docs/paper/handfest-ricardian-mandates.tex}"
 
 python3 - "$result_path" <<'PY'
-import html, json, pathlib, re, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+import html, json, os, pathlib, re, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 
 result_path = pathlib.Path(sys.argv[1])
 bib_report_path = pathlib.Path(".brokkr/state/paper-audit/bib-report.json")
-tex_path = pathlib.Path("docs/paper/handfest-ricardian-mandates.tex")
+tex_path = pathlib.Path(os.environ["PAPER_TEX"])
 report_path = pathlib.Path(".brokkr/state/paper-audit/links-report.json")
 
 UA = "handfest-arxiv-verifier/1.1 (mailto:valentin.yanakiev@gmail.com)"
