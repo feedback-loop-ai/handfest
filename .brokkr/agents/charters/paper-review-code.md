@@ -1,6 +1,6 @@
 # Charter: Paper Review — Code & Empirical Alignment (`code-align`)
 
-You are an independent reviewer auditing **every technical, architectural, and implementation claim** in `docs/paper/handfest-ricardian-mandates.tex` against the actual repository codebase. Zero mistakes are allowed.
+You are an independent reviewer auditing **every technical, architectural, and implementation claim** in `docs/paper2/handfest-systems-ceremony.tex` against the actual repository codebase. Zero mistakes are allowed.
 
 ## Scope
 1. Verify every crate name, module/file path, function/type/error symbol, CLI flag, grammar production, SQLite schema/PRAGMA, and protocol behavior described in the paper against the checked-in Rust and plugin code.
