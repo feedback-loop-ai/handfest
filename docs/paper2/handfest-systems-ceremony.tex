@@ -233,9 +233,9 @@ Paper~1 addressed the \emph{lying template} problem in the document by placing c
 \paragraph{Daemon-side canonicalization and sanitization.}
 An untrusted agent submits a draft via \texttt{handfest request}. The daemon never trusts the client's formatting, digest, or metadata summary. Across \texttt{Approver\allowbreak Daemon} and \texttt{Wysiwys\allowbreak Prompt\allowbreak View::\allowbreak new}, it independently:
 \begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
-  \item Rejects every control character except \texttt{U+000A} (the line delimiter) in the decoded mandate text, every control character including \texttt{U+000A} in the single-line \texttt{anchor\_id}, and all Unicode line/paragraph separators and Bidi override characters in both (addressing bidirectional visual spoofing~\cite{boucher2021trojan}; homoglyph spoofing remains outside the filter).
-  \item Parses the draft with \texttt{handfest\_\allowbreak core::\allowbreak cnl}, renders its canonical form, computes its SHA-256 \texttt{MandateId}, and re-verifies canonical round-trip integrity inside \texttt{WysiwysPromptView::new}.
-  \item Verifies that \texttt{FROM} matches the daemon's configured \texttt{MandateSigner} key and that the validity window is well-formed (\mbox{\texttt{valid\_from}} $\le$ \mbox{\texttt{valid\_until}}, enforced as the half-open interval \texttt{[}\mbox{\texttt{valid\_from}}, \mbox{\texttt{valid\_until}}\texttt{)} at the gate).
+  \item Rejects every control character except \texttt{U+000A} (LF) in the decoded mandate text, validates the validity window (\mbox{\texttt{valid\_from}} $\le$ \mbox{\texttt{valid\_until}}, enforced as \texttt{[}\mbox{\texttt{valid\_from}}, \mbox{\texttt{valid\_until}}\texttt{)} at the gate), and rejects every control character including \texttt{U+000A} in \texttt{anchor\_id} plus Unicode line/paragraph separators and Bidi overrides in both (blocking Bidi spoofing~\cite{boucher2021trojan}; homoglyphs remain outside the filter).
+  \item Parses the draft with \texttt{handfest\_\allowbreak core::\allowbreak cnl}, renders its canonical form, computes its SHA-256 \texttt{MandateId}, and checks that \texttt{FROM} matches the daemon's \texttt{MandateSigner} key.
+  \item Builds the prompt view via \texttt{Wysiwys\allowbreak Prompt\allowbreak View::\allowbreak new} to re-validate \texttt{anchor\_id}, the validity window, and control/Bidi filtering on the canonical text, re-parse it, re-check \texttt{FROM} against the signer key, and verify canonical round-trip equality and \texttt{MandateId} before display.
 \end{enumerate}
 
 \paragraph{Pluggable human-facing prompts.}
@@ -265,42 +265,42 @@ Only on explicit prompt approval does the daemon invoke its configured signer (a
 \node[actor]   (L) at (13.25,0) {\textbf{Ledger\\(+Sidecar)}\\{\scriptsize SQLite / opt.\ Witness}};
 \node[ext]     (R) at (16.25,0) {\textbf{Protected\\Resource}\\{\scriptsize Exec / API / MCP}};
 
-\draw[gray!65, dashed] (H.south) -- (1.25,-13.84);
-\draw[gray!65, dashed] (D.south) -- (4.25,-13.84);
-\draw[gray!65, dashed] (A.south) -- (7.25,-13.84);
-\draw[gray!65, dashed] (P.south) -- (10.25,-13.84);
-\draw[gray!65, dashed] (L.south) -- (13.25,-13.84);
-\draw[gray!65, dashed] (R.south) -- (16.25,-9.98);
+\draw[gray!65, dashed] (H.south) -- (1.25,-13.04);
+\draw[gray!65, dashed] (D.south) -- (4.25,-13.04);
+\draw[gray!65, dashed] (A.south) -- (7.25,-13.04);
+\draw[gray!65, dashed] (P.south) -- (10.25,-13.04);
+\draw[gray!65, dashed] (L.south) -- (13.25,-13.04);
+\draw[gray!65, dashed] (R.south) -- (16.25,-9.61);
 
 % Phase 1: WYSIWYS Signing Ceremony
 \node[note, anchor=west] at (-0.05,-0.95) {\textbf{1. Out-of-Band WYSIWYS Ceremony}};
-\draw[msg] (7.25,-2.12) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {\texttt{handfest request}\\(draft)} (4.25,-2.12);
-\node[note] at (4.25,-2.60) {Reject Control/Bidi $\cdot$ Parse CNL\\Canonicalize $\cdot$ Check \texttt{FROM} $\cdot$ Re-check};
-\draw[msg] (4.25,-3.34) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {\texttt{WysiwysPromptView}} (1.25,-3.34);
-\draw[ret] (1.25,-4.02) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {operator approves;\\daemon runs signer} (4.25,-4.02);
-\draw[ret] (4.25,-4.48) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {signed \texttt{HANDFEST v1}} (7.25,-4.48);
-\node[note, anchor=west, text width=17.45cm] at (-0.05,-4.98) {\textbf{Chain-file installation:} Operator installs returned \texttt{SignedMandate} into operator-managed chain files on disk (loaded at startup by PEPs; hot-reloaded by \texttt{handfest-mcp}).};
+\draw[msg] (7.25,-1.87) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {\texttt{handfest request}\\(draft)} (4.25,-1.87);
+\node[note] at (4.25,-2.35) {Reject Control/Bidi $\cdot$ Parse CNL\\Canonicalize $\cdot$ Check \texttt{FROM} $\cdot$ Re-check};
+\draw[msg] (4.25,-3.09) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {\texttt{WysiwysPromptView}} (1.25,-3.09);
+\draw[ret] (1.25,-3.77) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {operator approves;\\daemon runs signer} (4.25,-3.77);
+\draw[ret] (4.25,-4.23) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {signed \texttt{HANDFEST v1}} (7.25,-4.23);
+\node[note, anchor=west, text width=17.45cm] at (-0.05,-4.73) {\textbf{Chain-file installation:} Operator installs returned \texttt{SignedMandate} into operator-managed chain files on disk (loaded at startup by PEPs; hot-reloaded by \texttt{handfest-mcp}).};
 
 % Phase 2: Enforcement & Resource Access
-\node[note, anchor=west] at (-0.05,-5.58) {\textbf{2. Fail-Closed Enforcement \& Resource Access}};
-\draw[msg] (7.25,-6.30) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {tool / exec /\\HTTP call} (10.25,-6.30);
-\node[note] at (10.25,-7.02) {MCP \texttt{tools/call} (post-reload/extract/map):\\liveness check (writer err takes precedence;\\clean EOF: proxy tries \texttt{-32603}; 0 receipts/quota)};
-\draw[msg] (10.25,-8.38) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {eval + revocations\\(plain \texttt{SqliteLedger})} (13.25,-8.38);
-\draw[ret] (13.25,-9.06) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {\texttt{(Verdict,}\\\texttt{DecisionReceipt)}} (10.25,-9.06);
-\draw[msg] (10.25,-9.78) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {on Permit: forward (if 2nd check passes:\\MCP live/writer; Exec/HTTP opt.\ creds)} (16.25,-9.78);
-\draw[ret] (10.25,-10.48) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {result / deny+hash /\\EOF (try \texttt{-32603}) /\\cred.\ err} (7.25,-10.48);
-\node[note, anchor=west, text width=17.45cm] at (-0.05,-11.00) {\textbf{Separate CLI verdict path:} \texttt{handfest check} evaluates directly against \texttt{SqliteLedger}, emitting structured verdict/hash output (unmapped tools fail before SQLite opens) without dispatch (keeping \texttt{DecisionReceipt} internal), with opt.\ \texttt{-{}-witness} via \texttt{AnchoredLedger}.};
+\node[note, anchor=west] at (-0.05,-5.33) {\textbf{2. Fail-Closed Enforcement \& Resource Access}};
+\draw[msg] (7.25,-6.05) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {tool / exec /\\HTTP call} (10.25,-6.05);
+\node[note] at (10.25,-6.77) {MCP \texttt{tools/call} (post-reload/extract/map):\\liveness check (writer err takes precedence;\\clean EOF: proxy tries \texttt{-32603}; 0 receipts/quota)};
+\draw[msg] (10.25,-8.01) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {eval + revocations\\(plain \texttt{SqliteLedger})} (13.25,-8.01);
+\draw[ret] (13.25,-8.69) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {\texttt{(Verdict,}\\\texttt{DecisionReceipt)}} (10.25,-8.69);
+\draw[msg] (10.25,-9.41) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {on Permit: forward (if 2nd check passes:\\MCP live/writer; Exec/HTTP opt.\ creds)} (16.25,-9.41);
+\draw[ret] (10.25,-10.11) -- node[above=1pt, font=\scriptsize, align=center, fill=white, inner sep=1pt] {result / deny+hash /\\cred.\ err / MCP EOF:\\dispatch: try \texttt{-32603}\\unless writer err\\(keeps receipt/quota);\\active-req EOF:\\try \texttt{-32603} directly} (7.25,-10.11);
+\node[note, anchor=west, text width=17.45cm] at (-0.05,-10.63) {\textbf{Separate CLI verdict path:} \texttt{handfest check} evaluates directly against \texttt{SqliteLedger}, emitting structured verdict/hash output (unmapped tools fail before SQLite opens) without dispatch (keeping \texttt{DecisionReceipt} internal), with opt.\ \texttt{-{}-witness} via \texttt{AnchoredLedger}.};
 
 % Phase 3: Cryptographic Revocation (separate tx) & Offline Audit
-\node[note, anchor=west] (p3hdr) at (-0.05,-11.66) {\textbf{3. Cryptographic Revocation (Separate Transaction) \& Offline Audit}};
-\draw[msg] (1.25,-12.50) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {\texttt{handfest revoke}: sign envelope; with \texttt{-{}-ledger}, \texttt{record\_revocation} (opt.\ \texttt{-{}-witness})} (13.25,-12.50);
-\node[note, anchor=west, text width=11.50cm] at (-0.05,-13.32) {\textbf{Audit scope:} Plain \texttt{handfest audit} verifies unwitnessed SQLite ledgers (e.g., transport PEPs); strict \texttt{-{}-verify-witness} authenticates supplied sidecar proofs and refuses uncovered \texttt{Permit}s or revocations.};
-\node[actor, minimum height=1.08cm] (O) at (16.25,-13.32) {\textbf{Offline Auditor}\\{\scriptsize \texttt{handfest audit}}\\{\scriptsize (\texttt{-{}-verify-witness})}};
-\draw[ret] (13.25,-13.00) -- node[above, font=\scriptsize] {plain chain} ([yshift=9pt]O.west);
-\draw[ret] (13.25,-13.64) -- node[below, font=\scriptsize, align=center] {witnessed\\(+sidecar)} ([yshift=-9pt]O.west);
+\node[note, anchor=west] (p3hdr) at (-0.05,-11.22) {\textbf{3. Cryptographic Revocation (Separate Transaction) \& Offline Audit}};
+\draw[msg] (1.25,-11.93) -- node[above=1pt, font=\scriptsize, fill=white, inner sep=1pt] {\texttt{handfest revoke}: sign envelope; with \texttt{-{}-ledger}, \texttt{record\_revocation} (opt.\ \texttt{-{}-witness})} (13.25,-11.93);
+\node[note, anchor=west, text width=11.50cm] at (-0.05,-12.52) {\textbf{Audit scope:} Plain \texttt{handfest audit} verifies unwitnessed SQLite ledgers (e.g., transport PEPs); strict \texttt{-{}-verify-witness} authenticates supplied sidecar proofs and refuses uncovered \texttt{Permit}s or revocations.};
+\node[actor, minimum height=1.08cm] (O) at (16.25,-12.52) {\textbf{Offline Auditor}\\{\scriptsize \texttt{handfest audit}}\\{\scriptsize (\texttt{-{}-verify-witness})}};
+\draw[ret] (13.25,-12.20) -- node[above, font=\scriptsize] {plain chain} ([yshift=9pt]O.west);
+\draw[ret] (13.25,-12.84) -- node[below, font=\scriptsize, align=center] {witnessed\\(+sidecar)} ([yshift=-9pt]O.west);
 
 \end{tikzpicture}
-\caption{End-to-end ceremony, enforcement, revocation, and audit sequence. Phase~1 (\texttt{handfest-approver}) obtains operator approval, runs its signer, and returns \texttt{SignedMandate}. In Phase~2, after admission (refusing duplicate in-flight IDs with \texttt{-32600}, no receipt), the \texttt{handfest-mcp} \texttt{tools/call} handler checks liveness only after chain reload, parameter extraction, and tool mapping succeed; if any of those three handler pre-checks fail, it attempts a \texttt{Deny} receipt (zero quota) and, if committed, attempts \texttt{-32001} with \texttt{receipt\_\allowbreak hash}, or leaves zero receipts/quota and attempts \texttt{-32603} without \texttt{receipt\_\allowbreak hash} on SQLite failure (delivery depends on client write). At that liveness check, a pending writer error takes precedence over clean EOF (exiting \texttt{runtime\_\allowbreak error} on stderr, no JSON-RPC reply), whereas on clean EOF the proxy attempts to send \texttt{-32603} and returns \texttt{UpstreamEof} even if the client write fails (zero receipts/quota). Transport PEPs then commit plain \texttt{SqliteLedger} receipts (and quota on \texttt{Permit}) before dispatch and post-\texttt{Permit} checks (second MCP check, or optional credentials in \texttt{handfest-exec}/\texttt{handfest-http}; Section~\ref{sec:peps}). In Phase~3, \texttt{handfest revoke -{}-ledger} records revocations (blocked under \texttt{SyncStrict} if a sidecar lags unwitnessed \texttt{Permit}s), and \texttt{handfest audit -{}-verify-witness} verifies sidecar proofs (Section~\ref{sec:witness}).}
+\caption{End-to-end ceremony, enforcement, revocation, and audit sequence. Phase~1 (\texttt{handfest-approver}) obtains operator approval, runs its signer, and returns \texttt{SignedMandate}. In Phase~2, after admission (refusing duplicate in-flight IDs with \texttt{-32600}, no receipt), the \texttt{handfest-mcp} \texttt{tools/call} handler checks liveness only after chain reload, parameter extraction, and tool mapping succeed; if any of those three handler pre-checks fail, it attempts a \texttt{Deny} receipt (zero quota) and, if committed, attempts \texttt{-32001} with \texttt{receipt\_\allowbreak hash}, or leaves zero receipts/quota and attempts \texttt{-32603} without \texttt{receipt\_\allowbreak hash} on SQLite failure (delivery depends on client write). At that liveness check, a pending writer error takes precedence over clean EOF (exiting \texttt{runtime\_\allowbreak error} on stderr, no JSON-RPC reply), whereas on clean EOF the proxy attempts to send \texttt{-32603} and returns \texttt{UpstreamEof} even if the client write fails (zero receipts/quota). Transport PEPs then commit plain \texttt{SqliteLedger} receipts (and any applicable quota on \texttt{Permit}) before dispatch and post-\texttt{Permit} checks (second MCP check---where a pending writer error can exit before any \texttt{-32603} attempt, keeping committed receipts/quota---or optional credentials in \texttt{handfest-exec}/\texttt{handfest-http}; once active, an upstream EOF event tries \texttt{-32603} directly; Section~\ref{sec:peps}). In Phase~3, \texttt{handfest revoke -{}-ledger} records revocations (blocked under \texttt{SyncStrict} if a sidecar lags unwitnessed \texttt{Permit}s), and \texttt{handfest audit -{}-verify-witness} verifies sidecar proofs (Section~\ref{sec:witness}).}
 \label{fig:ceremony}
 \end{figure*}
 
