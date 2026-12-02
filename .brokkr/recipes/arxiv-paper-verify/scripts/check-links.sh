@@ -20,6 +20,7 @@ export PAPER_TEX="${PAPER_TEX:-docs/paper/handfest-ricardian-mandates.tex}"
 
 python3 - "$result_path" <<'PY'
 import html, json, os, pathlib, re, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 
 result_path = pathlib.Path(sys.argv[1])
 bib_report_path = pathlib.Path(".brokkr/state/paper-audit/bib-report.json")
@@ -80,51 +81,319 @@ def extract_pdf_front_matter(data: bytes) -> str:
         pass
     return ""
 
-def extract_html_meta(body: str) -> dict:
+class _HtmlMetaParser(HTMLParser):
+    """HTML5-aware metadata extractor handling optional </dt>/</dd> tags and truncated <body>."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._in_title = False
+        self._title_parts = []
+        self._heading_tag = None
+        self._heading_parts = []
+        self.headings = []
+        self.meta_authors = []
+        self.meta_dates = []
+        self._in_tr = False
+        self._cell_tag = None
+        self._cell_parts = []
+        self._tr_th = None
+        self.header_table = {}
+        self._dl_depth = 0
+        self._in_dt = False
+        self._dt_parts = []
+        self._current_dt = ""
+        self._in_dd = False
+        self._dd_class = ""
+        self._dd_parts = []
+        self.editors = []
+        self.former_editors = []
+        self._in_body = False
+        self.body_parts = []
+        self.all_parts = []
+
+    def _flush_dt(self):
+        if self._in_dt:
+            self._current_dt = re.sub(r"\s+", " ", "".join(self._dt_parts)).strip()
+            self._dt_parts = []
+            self._in_dt = False
+
+    def _flush_dd(self):
+        if self._in_dd:
+            txt = re.sub(r"\s+", " ", "".join(self._dd_parts)).strip()
+            self._dd_parts = []
+            cls = self._dd_class.lower()
+            dt_low = self._current_dt.lower()
+            if txt and (
+                any(tok in cls for tok in ("editor", "p-author", "author"))
+                or any(tok in dt_low for tok in ("editor", "author"))
+            ):
+                if "former" in dt_low or "former" in cls:
+                    if len(self.former_editors) < 10:
+                        self.former_editors.append(txt[:160])
+                elif len(self.editors) < 12:
+                    self.editors.append(txt[:160])
+            self._in_dd = False
+            self._dd_class = ""
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t in ("script", "style", "noscript"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        if t in ("p", "div", "li", "br", "tr", "td", "th", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "header", "footer", "nav"):
+            if self._in_body:
+                self.body_parts.append(" ")
+            self.all_parts.append(" ")
+        if t == "body":
+            self._in_body = True
+        elif t == "title":
+            self._in_title = True
+        elif t in ("h1", "h2"):
+            self._heading_tag = t
+            self._heading_parts = []
+        elif t == "meta":
+            k = (attr_map.get("name") or attr_map.get("property") or "").lower()
+            v = attr_map.get("content", "").strip()
+            if k and v:
+                if any(x in k for x in ("author", "creator")):
+                    if len(self.meta_authors) < 8:
+                        self.meta_authors.append(v)
+                elif any(x in k for x in ("date", "published")):
+                    if len(self.meta_dates) < 4:
+                        self.meta_dates.append(v)
+        elif t == "tr":
+            self._in_tr = True
+            self._tr_th = None
+        elif t in ("th", "td") and self._in_tr:
+            self._cell_tag = t
+            self._cell_parts = []
+        elif t == "dl":
+            self._dl_depth += 1
+            self._current_dt = ""
+        elif t == "dt" and self._dl_depth:
+            self._flush_dd()
+            self._flush_dt()
+            self._in_dt = True
+            self._dt_parts = []
+        elif t == "dd" and self._dl_depth:
+            self._flush_dt()
+            self._flush_dd()
+            self._in_dd = True
+            self._dd_class = attr_map.get("class", "")
+            self._dd_parts = []
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("script", "style", "noscript"):
+            if self._skip_depth:
+                self._skip_depth -= 1
+            return
+        if self._skip_depth:
+            return
+        if t == "title":
+            self._in_title = False
+        elif t == self._heading_tag:
+            h = re.sub(r"\s+", " ", "".join(self._heading_parts)).strip()
+            if h and len(self.headings) < 6:
+                self.headings.append(h)
+            self._heading_tag = None
+            self._heading_parts = []
+        elif t == self._cell_tag and self._in_tr:
+            val = re.sub(r"\s+", " ", "".join(self._cell_parts)).strip()
+            if t == "th":
+                self._tr_th = val
+            elif t == "td" and self._tr_th is not None:
+                kk = self._tr_th.lower()
+                if any(x in kk for x in ("author", "editor", "created", "date", "status")):
+                    self.header_table[self._tr_th] = val[:240]
+                self._tr_th = None
+            self._cell_tag = None
+            self._cell_parts = []
+        elif t == "tr":
+            self._in_tr = False
+            self._cell_tag = None
+            self._tr_th = None
+        elif t == "dt":
+            self._flush_dt()
+        elif t == "dd":
+            self._flush_dd()
+        elif t == "dl":
+            self._flush_dt()
+            self._flush_dd()
+            if self._dl_depth:
+                self._dl_depth -= 1
+            self._current_dt = ""
+        elif t == "body":
+            self._in_body = False
+
+    def handle_data(self, data):
+        if self._skip_depth or not data:
+            return
+        if self._in_title:
+            self._title_parts.append(data)
+        if self._heading_tag:
+            self._heading_parts.append(data)
+        if self._cell_tag:
+            self._cell_parts.append(data)
+        if self._in_dt:
+            self._dt_parts.append(data)
+        if self._in_dd:
+            self._dd_parts.append(data)
+        if self._in_body:
+            self.body_parts.append(data)
+        self.all_parts.append(data)
+
+    def finish(self):
+        self._flush_dt()
+        self._flush_dd()
+
+def extract_html_meta(body: str) -> tuple[dict, str]:
+    parser = _HtmlMetaParser()
+    try:
+        parser.feed(body)
+        parser.close()
+    except Exception:
+        pass
+    parser.finish()
     info = {}
-    tm = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
-    if tm:
-        info["page_title"] = strip_tags(tm.group(1))[:200]
-    headings = [strip_tags(m) for m in re.findall(r"<h[12][^>]*>(.*?)</h[12]>", body, re.I | re.S)]
-    headings = [h for h in headings if h][:6]
-    if headings:
-        info["headings"] = headings
-    authors = []
-    dates = []
-    for tag in re.findall(r"<meta\s+[^>]+>", body, re.I):
-        nm = re.search(r'(?:name|property)=["\']([^"\']+)["\']', tag, re.I)
-        cm = re.search(r'content=["\']([^"\']+)["\']', tag, re.I)
-        if not (nm and cm):
+    title = re.sub(r"\s+", " ", "".join(parser._title_parts)).strip()
+    if title:
+        info["page_title"] = title[:200]
+    if parser.headings:
+        info["headings"] = parser.headings
+    if parser.meta_authors:
+        info["meta_authors"] = parser.meta_authors
+    if parser.meta_dates:
+        info["meta_dates"] = parser.meta_dates
+    if parser.header_table:
+        info["header_table"] = parser.header_table
+    if parser.editors:
+        info["editors"] = parser.editors
+    if parser.former_editors:
+        info["former_editors"] = parser.former_editors
+    visible = re.sub(r"\s+", " ", "".join(parser.body_parts or parser.all_parts)).strip()
+    if visible:
+        info["body_excerpt"] = visible[:500]
+    return info, visible
+
+def parse_bib_authors(raw_author: str) -> list[tuple[str, bool]]:
+    s = raw_author.strip()
+    if not s:
+        return []
+    parts = []
+    depth = 0
+    start = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif depth == 0 and s[i:i + 5].lower() == " and ":
+            parts.append(s[start:i].strip())
+            start = i + 5
+            i += 5
             continue
-        k = nm.group(1).lower()
-        v = html.unescape(cm.group(1)).strip()
-        if any(x in k for x in ("author", "creator")):
-            authors.append(v)
-        elif any(x in k for x in ("date", "published")):
-            dates.append(v)
-    if authors:
-        info["meta_authors"] = authors[:8]
-    if dates:
-        info["meta_dates"] = dates[:4]
-    # Capture EIP / spec header tables (Authors, Created, etc.)
-    kv = {}
-    for k, v in re.findall(r"<tr[^>]*>\s*<th[^>]*>(.*?)</th>\s*<td[^>]*>(.*?)</td>\s*</tr>", body, re.I | re.S):
-        kk = strip_tags(k).lower()
-        if any(x in kk for x in ("author", "created", "date", "status")):
-            kv[strip_tags(k)] = strip_tags(v)[:240]
-    if kv:
-        info["header_table"] = kv
-    # Capture W3C editor lists (<dd class="editor..."> or <dd class="p-author...">)
-    eds = [strip_tags(m)[:120] for m in re.findall(r"<dd[^>]*class=[\"'][^\"']*(?:editor|p-author)[^\"']*[\"'][^>]*>(.*?)</dd>", body, re.I | re.S)]
-    if eds:
-        info["editors"] = eds[:10]
-    # Capture visible body header excerpt (dates/origin/etc.)
-    bm = re.search(r"<body[^>]*>(.*?)</body>", body, re.I | re.S)
-    if bm:
-        vis = strip_tags(bm.group(1))
-        if vis:
-            info["body_excerpt"] = vis[:500]
-    return info
+        i += 1
+    parts.append(s[start:].strip())
+    result = []
+    for seg in parts:
+        if not seg:
+            continue
+        is_collective = False
+        if seg.startswith("{") and seg.endswith("}"):
+            d = 0
+            wraps_all = True
+            for idx, ch in enumerate(seg):
+                if ch == "{":
+                    d += 1
+                elif ch == "}":
+                    d -= 1
+                if d == 0 and idx < len(seg) - 1:
+                    wraps_all = False
+                    break
+            if wraps_all and d == 0:
+                is_collective = True
+                seg = seg[1:-1].strip()
+        clean = re.sub(r"\\[a-zA-Z]+\{([^}]*)\}", r"\1", seg)
+        clean = re.sub(r"[{}]", "", clean).strip()
+        if clean:
+            result.append((clean, is_collective))
+    return result
+
+def norm_name_tokens(s: str) -> list[str]:
+    s = re.sub(r"\\[a-zA-Z]+\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"[{}]", "", s)
+    return re.findall(r"[a-z0-9]+", s.lower())
+
+def tokens_subseq(needle: list[str], haystack: list[str]) -> bool:
+    if not needle or len(needle) > len(haystack):
+        return False
+    m = len(needle)
+    first = needle[0]
+    for i in range(len(haystack) - m + 1):
+        if haystack[i] == first and haystack[i:i + m] == needle:
+            return True
+    return False
+
+_GENERIC_COLLECTIVE_TOKENS = {
+    "contributors", "contributor", "authors", "author", "editors", "editor",
+    "working", "group", "team", "project", "community",
+}
+
+def verify_url_attribution(raw_author: str, ver: dict, visible_text: str, readme_text: str) -> dict:
+    authors = parse_bib_authors(raw_author)
+    if not authors:
+        return {"status": "verified", "matched": [], "unmatched": []}
+    buckets = [
+        ("editors", " | ".join(ver.get("editors", []))),
+        ("meta_authors", " | ".join(ver.get("meta_authors", []))),
+        ("header_table", " | ".join(f"{k}: {v}" for k, v in ver.get("header_table", {}).items())),
+        ("ietf_header", ver.get("ietf_header", "")),
+        ("pdf_front_matter", ver.get("pdf_front_matter", "")),
+        ("github_readme", readme_text),
+        ("page_metadata", " | ".join([ver.get("page_title", "")] + ver.get("headings", []))),
+        ("body_text", visible_text),
+    ]
+    tok_buckets = [(name, norm_name_tokens(text)) for name, text in buckets if text.strip()]
+    matched = []
+    unmatched = []
+    for name, is_collective in authors:
+        found_source = None
+        if is_collective:
+            stripped = re.sub(r"\([^)]*\)", " ", name)
+            core = [t for t in norm_name_tokens(stripped) if t not in _GENERIC_COLLECTIVE_TOKENS]
+            if not core:
+                core = norm_name_tokens(name)
+            for bname, btoks in tok_buckets:
+                if tokens_subseq(core, btoks):
+                    found_source = bname
+                    break
+        else:
+            toks = norm_name_tokens(name)
+            rev_toks = ([toks[-1]] + toks[:-1]) if len(toks) >= 2 else toks
+            for bname, btoks in tok_buckets:
+                if tokens_subseq(toks, btoks):
+                    found_source = bname
+                    break
+                if bname in ("meta_authors", "editors", "header_table") and tokens_subseq(rev_toks, btoks):
+                    found_source = bname
+                    break
+        if found_source:
+            matched.append({"author": name, "source": found_source})
+        else:
+            unmatched.append(name)
+    return {
+        "status": "verified" if not unmatched else "unresolved",
+        "matched": matched,
+        "unmatched": unmatched,
+    }
 
 bib_report = json.loads(bib_report_path.read_text(encoding="utf-8"))
 entries = bib_report.get("entries", {})
@@ -266,6 +535,8 @@ for key, info in sorted(entries.items()):
             is_pdf_hint = url.lower().endswith(".pdf")
             code, final_url, ctype, raw = fetch_raw(url, max_bytes=(4 * 1024 * 1024 if is_pdf_hint else 512 * 1024))
             ver = {"kind": "url", "url": url, "status": code, "final_url": final_url}
+            visible_text = ""
+            readme_text = ""
             if code == 200 and ("application/pdf" in ctype or is_pdf_hint or raw.startswith(b"%PDF")):
                 front = extract_pdf_front_matter(raw)
                 if front:
@@ -273,28 +544,42 @@ for key, info in sorted(entries.items()):
                     ver["title_overlap"] = round(len(norm_words(f.get("title", "")) & norm_words(front)) / max(1, len(norm_words(f.get("title", "")))), 2)
             elif code == 200:
                 body = raw.decode("utf-8", errors="replace")
-                meta = extract_html_meta(body)
+                meta, visible_text = extract_html_meta(body)
                 ver.update(meta)
-                title_corpus = " ".join([meta.get("page_title", "")] + meta.get("headings", []))
+                # For GitHub directory /tree/<ref>/<path> links, fetch README.md at the same ref as primary-source evidence
+                gh_m = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/tree/([^/]+)(?:/(.*))?$", final_url)
+                if gh_m:
+                    gh_owner, gh_repo, gh_ref, gh_sub = gh_m.group(1), gh_m.group(2), gh_m.group(3), (gh_m.group(4) or "").strip("/")
+                    readme_url = f"https://raw.githubusercontent.com/{gh_owner}/{gh_repo}/{gh_ref}/" + (f"{gh_sub}/README.md" if gh_sub else "README.md")
+                    r_code, _, r_body = fetch(readme_url)
+                    if r_code == 200 and r_body.strip():
+                        readme_text = r_body
+                        ver["github_readme_url"] = readme_url
+                        ver["github_readme_excerpt"] = re.sub(r"\s+", " ", r_body).strip()[:400]
+                title_corpus = " ".join([meta.get("page_title", "")] + meta.get("headings", []) + ([readme_text[:800]] if readme_text else []))
                 if title_corpus.strip():
                     ver["title_overlap"] = round(len(norm_words(f.get("title", "")) & norm_words(title_corpus)) / max(1, len(norm_words(f.get("title", "")))), 2)
                 # For IETF Datatracker HTML drafts, also capture header author/date block
                 if "datatracker.ietf.org/doc/html/" in final_url:
-                    pm = re.search(r"<pre[^>]*class=[\"'][^\"']*newpage[^\"']*[\"'][^>]*>(.*?)</pre>", body, re.I | re.S)
+                    pm = re.search(r"<pre[^>]*class=[\"\'][^\"\']*newpage[^\"\']*[\"\'][^>]*>(.*?)</pre>", body, re.I | re.S)
                     if not pm:
-                        pm = re.search(r"<table[^>]*class=[\"'][^\"']*ears[^\"']*[\"'][^>]*>(.*?)</table>", body, re.I | re.S)
+                        pm = re.search(r"<table[^>]*class=[\"\'][^\"\']*ears[^\"\']*[\"\'][^>]*>(.*?)</table>", body, re.I | re.S)
                     if pm:
                         ver["ietf_header"] = strip_tags(pm.group(1))[:500]
-                    else:
-                        # Capture first 600 chars of visible text inside <body
-                        bm = re.search(r"<body[^>]*>(.*?)</body>", body, re.I | re.S)
-                        if bm:
-                            ver["body_excerpt"] = strip_tags(bm.group(1))[:600]
+                    elif visible_text:
+                        ver["body_excerpt"] = visible_text[:600]
+            if code == 200 and f.get("author", "").strip():
+                attr = verify_url_attribution(f.get("author", ""), ver, visible_text, readme_text)
+                ver["attribution"] = attr
             entry_check["verifications"].append(ver)
             if code not in (200, 301, 302, 303, 307, 308, 403):
                 errors.append(f"{key}: URL {url} unreachable (HTTP {code})")
             elif code == 403 and not (doi or eprint):
                 errors.append(f"{key}: URL {url} returned HTTP 403 with no DOI/arXiv verification")
+            elif code == 200 and not (doi or eprint):
+                attr = ver.get("attribution")
+                if attr and attr.get("status") != "verified":
+                    errors.append(f"{key}: unresolved primary-source attribution for {attr['unmatched']} at {final_url}")
 
     checks.append(entry_check)
 
