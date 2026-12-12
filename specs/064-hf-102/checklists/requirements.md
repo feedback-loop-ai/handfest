@@ -14,7 +14,7 @@
 - [X] SC-002 defines the single-statement controls for ties and replay. It names unrelated, unauthorized and competing applicable evidence with observable outcomes in T003.
 - [X] SC-003 names three invalid duplicate file cases in both orders and corrupt stored history with a valid file. The required failures, zero successful decisions and zero charges can be checked at the relevant admission boundaries in T004, T006 and T008.
 - [X] SC-004 fixes the clock between cutoffs, specifies both assignments with and without the transient file after reopen, and requires audit of the original history. T009 and T010 cover verification and both enforcement paths.
-- [X] SC-005 specifies one receipt per completed denial, exact reason precedence and zero per-hop deltas for both quota counters. T011 specifies the persisted proof and T012 specifies the mapped and unmapped wire proof.
+- [X] SC-005 specifies one receipt per completed denial, exact reason precedence and zero per-hop deltas for both quota counters. T011 specifies the persisted proof and T012 specifies the mapped and unmapped wire proof and separate read-only discovery coverage for each file and ledger assignment.
 
 ## Scope and dependencies
 
