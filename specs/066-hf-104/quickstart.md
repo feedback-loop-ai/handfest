@@ -28,7 +28,9 @@ After planning approval and implementation, run the focused tests and normal wor
 )
 ```
 
-In a disposable local checkout of the implementation, bypass only the integer `count > max_len` guard and run the `interval_probe_counts` filter again. Keep the billion-wide and full-width inputs as separately reported cases. Record the failing probe assertions, discard the mutation, and rerun the clean tests. Likewise, in separate mutations let an unavailable decimal count take the walk with an admitted count, and bypass only the decimal oversized-count comparison. The decimal zero-probe assertions must fail in the corresponding cases. Run the set length and endpoint-only mutations from the [supplemental verification table](plan.md#supplemental-verification-fixtures) in separate disposable runs. Restore the original code and rerun the clean tests. Keep mutation and build output outside the delivery commits and record the commands and observations in the delivery notes.
+In a disposable local checkout of the implementation, bypass only the integer `count > max_len` guard and run the `interval_probe_counts` filter again. Keep the billion-wide and full-width inputs as separately reported cases. Record the failing probe assertions, discard the mutation, and rerun the clean tests. Likewise, in separate mutations let an unavailable decimal count take the walk with an admitted count, and bypass only the decimal oversized-count comparison. The decimal zero-probe assertions must fail in the corresponding cases.
+
+Run each mutation in the [supplemental verification table](plan.md#supplemental-verification-fixtures) separately. Use the `interval_probe_counts` filter for membership probes, `discrete_count_contract` for exact counts and `lattice_bounded_` for the larger decimal parent at `subsumes`. Require the clean and mutated outcomes specified in the table. Restore the original code and rerun the clean tests. Keep mutation and build output outside the delivery commits and record the commands and observations in the delivery notes.
 
 ## Expected results
 
