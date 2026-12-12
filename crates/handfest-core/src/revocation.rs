@@ -539,9 +539,9 @@ impl core::error::Error for DenyReason {}
 /// - **Mandate revocation authority:** revoking hop `m_i` is authoritative iff `rev.by.key`
 ///   equals `m_j.from.key` for some `j <= i` (issuer or upstream ancestor) OR `m_i.to.key`
 ///   (self-renunciation by the grantee).
-/// - **Key revocation authority:** revoking `target_key` (first appearing at hop `i`) is
-///   authoritative iff `rev.by.key == target_key` (self-revocation) OR `rev.by.key == m_j.from.key`
-///   for some `j <= i` (upstream principal in the delegation chain).
+/// - **Key revocation authority:** check each occurrence of the target key at hop `i`.
+///   The key itself or any grantor through that hop can revoke it. In a cycle a revoker
+///   may acquire authority at a later occurrence, so an earlier non-match must not skip it.
 /// - **Eligibility cutoff:** a revocation applies iff
 ///   `now >= max(rev.ast.effective_at(), rev.proof.valid_from)` (inclusive). `proof.valid_until`
 ///   constrains admission only and passing it does not reinstate authority.
