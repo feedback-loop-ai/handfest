@@ -730,21 +730,19 @@ fn assert_interval_implies_in(
     expect_ok: bool,
 ) {
     let mut pb = parent.clone().into_builder();
-    pb.where_clauses
-        .push(Predicate::in_set(field, parent_set.iter().cloned().collect()).unwrap());
+    let predicate = Predicate::in_set(field, parent_set.iter().cloned().collect()).unwrap();
+    pb.where_clauses.push(predicate.clone());
     let p_ast = pb.build().unwrap();
     let mut cb = child.clone().into_builder();
     cb.parent = Some(p_ast.mandate_id());
     cb.where_clauses.extend(child_preds);
     let res = subsumes(&p_ast, &cb.build().unwrap());
-    if expect_ok {
-        assert!(res.is_ok(), "expected subsumes ok on {field}, got {res:?}");
+    let expected = if expect_ok {
+        Ok(())
     } else {
-        assert!(
-            matches!(res, Err(NarrowError::PredicateNotImplied { .. })),
-            "expected PredicateNotImplied on {field}, got {res:?}"
-        );
-    }
+        Err(NarrowError::PredicateNotImplied { predicate })
+    };
+    assert_eq!(res, expected, "field {field}, parent set {parent_set:?}");
 }
 
 #[test]
@@ -882,4 +880,74 @@ fn lattice_bounded_decimal_interval_implies_in_set() {
         vec![gte(&zero), lte(&one)],
         false,
     );
+}
+
+#[test]
+fn lattice_bounded_integer_cardinality_and_contradiction() {
+    let (parent, child) = base_parent_child();
+    let bounds = |lo, hi| {
+        vec![
+            Predicate::gte("n", Scalar::Int(lo)).unwrap(),
+            Predicate::lte("n", Scalar::Int(hi)).unwrap(),
+        ]
+    };
+    let members = [0, 1, 2].map(Scalar::Int);
+    for (lo, hi, allowed) in [
+        (0, 2, true),
+        (0, 1_000_000_000, false),
+        (i64::MIN, i64::MAX, false),
+    ] {
+        assert_interval_implies_in(&parent, &child, "n", &members, bounds(lo, hi), allowed);
+    }
+    assert_interval_implies_in(
+        &parent,
+        &child,
+        "n",
+        &[0, 2, 3].map(Scalar::Int),
+        bounds(0, 2),
+        false,
+    );
+
+    let mut pb = parent.into_builder();
+    pb.where_clauses
+        .push(Predicate::in_set("n", members.into()).unwrap());
+    let p = pb.build().unwrap();
+    let mut cb = child.into_builder();
+    cb.parent = Some(p.mandate_id());
+    cb.where_clauses.extend(bounds(2, 0));
+    assert_eq!(
+        subsumes(&p, &cb.build().unwrap()),
+        Err(NarrowError::ContradictoryPredicates {
+            field_path: "n".into(),
+            detail: "empty numeric/timestamp interval".into(),
+        })
+    );
+}
+
+#[test]
+fn lattice_bounded_decimal_transitions_and_interior_gap() {
+    let (parent, child) = base_parent_child();
+    let d = |mantissa, scale| Scalar::Decimal(Decimal::new(mantissa, scale).unwrap());
+    let check = |members: &[Scalar], lo: &Scalar, hi: &Scalar, allowed| {
+        assert_interval_implies_in(
+            &parent,
+            &child,
+            "tx.amount",
+            members,
+            vec![
+                Predicate::gte("tx.amount", lo.clone()).unwrap(),
+                Predicate::lte("tx.amount", hi.clone()).unwrap(),
+            ],
+            allowed,
+        );
+    };
+    let lo = d(i128::MAX, 28);
+    let hi = d(i128::MAX / 10 + 1, 27);
+    let skipped = d(i128::MAX / 10 + 1, 26);
+    let zero = d(0, 28);
+    check(&[zero.clone(), lo.clone(), hi.clone()], &lo, &hi, true);
+    check(&[zero.clone(), hi.clone()], &lo, &hi, false);
+    check(&[zero.clone(), lo.clone()], &lo, &hi, false);
+    check(&[lo.clone(), skipped.clone()], &lo, &skipped, false);
+    check(&[zero.clone(), d(2, 28), d(3, 28)], &zero, &d(2, 28), false);
 }

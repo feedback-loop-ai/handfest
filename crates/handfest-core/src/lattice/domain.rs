@@ -293,6 +293,14 @@ impl FieldDomain {
     }
 
     fn implies_in(&self, parent_set: &BTreeSet<Scalar>) -> bool {
+        self.implies_in_with(parent_set, BTreeSet::contains)
+    }
+
+    fn implies_in_with(
+        &self,
+        parent_set: &BTreeSet<Scalar>,
+        mut contains: impl FnMut(&BTreeSet<Scalar>, &Scalar) -> bool,
+    ) -> bool {
         if parent_set.is_empty() {
             return false;
         }
@@ -309,7 +317,7 @@ impl FieldDomain {
                 if count > max_len {
                     return false;
                 }
-                (*lo_n..=*hi_n).all(|n| parent_set.contains(&Scalar::Int(n)))
+                (*lo_n..=*hi_n).all(|n| contains(parent_set, &Scalar::Int(n)))
             }
             (Scalar::Timestamp(lo_ts), Scalar::Timestamp(hi_ts)) => {
                 if lo_ts > hi_ts {
@@ -330,7 +338,7 @@ impl FieldDomain {
                 }
                 let mut cur = *lo_d;
                 loop {
-                    if !parent_set.contains(&Scalar::Decimal(cur)) {
+                    if !contains(parent_set, &Scalar::Decimal(cur)) {
                         return false;
                     }
                     if cur == *hi_d {
@@ -557,5 +565,120 @@ pub(crate) fn scalar_satisfies(val: &Scalar, op: &PredicateOp) -> bool {
         }
         PredicateOp::In(set) => set.contains(val),
         PredicateOp::Prefix(pfx) => matches!(val, Scalar::Str(s) if s.starts_with(pfx.as_str())),
+    }
+}
+
+#[cfg(test)]
+mod interval_probe_counts {
+    use super::{BTreeSet, Decimal, FieldDomain, PredicateOp, Scalar};
+    use alloc::vec::Vec;
+    use Scalar::Int;
+
+    fn check(lo: Scalar, hi: Scalar, members: &[Scalar], implied: bool, expected: &[Scalar]) {
+        let set: BTreeSet<_> = members.iter().cloned().collect();
+        let domain =
+            FieldDomain::from_ops("n", &[&PredicateOp::Gte(lo), &PredicateOp::Lte(hi)]).unwrap();
+        let mut probes = Vec::new();
+        let result = domain.implies_in_with(&set, |parent, value| {
+            assert!(core::ptr::eq(parent, &set));
+            probes.push(value.clone());
+            parent.contains(value)
+        });
+        assert_eq!(result, implied, "probes {probes:?}");
+        assert_eq!(
+            probes,
+            expected,
+            "implied {result}, {} probes",
+            probes.len()
+        );
+    }
+
+    #[test]
+    fn integer_billion() {
+        check(
+            Int(0),
+            Int(1_000_000_000),
+            &[Int(0), Int(1), Int(2)],
+            false,
+            &[],
+        );
+    }
+
+    #[test]
+    fn integer_full_width() {
+        check(
+            Int(i64::MIN),
+            Int(i64::MAX),
+            &[Int(0), Int(1), Int(2)],
+            false,
+            &[],
+        );
+    }
+
+    #[test]
+    fn integer_one_over_capacity() {
+        check(Int(0), Int(3), &[Int(0), Int(1), Int(2)], false, &[]);
+    }
+
+    #[test]
+    fn integer_coverage_and_gap() {
+        let all = [Int(0), Int(1), Int(2)];
+        check(Int(0), Int(2), &all, true, &all);
+        check(Int(0), Int(2), &[Int(0), Int(2), Int(3)], false, &all[..2]);
+    }
+
+    fn d(m: i128, scale: u8) -> Scalar {
+        Scalar::Decimal(Decimal::new(m, scale).unwrap())
+    }
+
+    #[test]
+    fn decimal_adjacent_pair() {
+        let lo = d(i128::MAX, 28);
+        let hi = d(i128::MAX / 10 + 1, 27);
+        let pair = [lo.clone(), hi.clone()];
+        check(lo.clone(), hi.clone(), &pair, true, &pair);
+        check(
+            lo.clone(),
+            hi.clone(),
+            &[lo.clone(), hi.clone(), d(0, 28)],
+            true,
+            &pair,
+        );
+        check(lo.clone(), hi, &[lo, d(0, 28)], false, &pair);
+    }
+
+    #[test]
+    fn decimal_undersized() {
+        let lo = d(i128::MAX, 28);
+        check(lo.clone(), d(i128::MAX / 10 + 1, 27), &[lo], false, &[]);
+    }
+
+    #[test]
+    fn decimal_nonadjacent() {
+        let lo = d(i128::MAX, 28);
+        let hi = d(i128::MAX / 10 + 1, 26);
+        check(lo.clone(), hi.clone(), &[lo, hi], false, &[]);
+    }
+
+    #[test]
+    fn decimal_width() {
+        check(
+            d(0, 28),
+            d(1_i128 << 64, 28),
+            &[d(0, 28), d(1, 28)],
+            false,
+            &[],
+        );
+    }
+
+    #[test]
+    fn decimal_interior_gap() {
+        check(
+            d(0, 28),
+            d(2, 28),
+            &[d(0, 28), d(2, 28), d(3, 28)],
+            false,
+            &[d(0, 28), d(1, 28)],
+        );
     }
 }
