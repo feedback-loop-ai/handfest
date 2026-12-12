@@ -1,0 +1,15 @@
+{
+  "description": "Draft one testable Handfest outcome and record the selected change.",
+  "charter": "charters/specify.md",
+  "models": [
+    "sol"
+  ],
+  "efforts": {
+    "sol": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": []
+  }
+}

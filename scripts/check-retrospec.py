@@ -179,12 +179,18 @@ def main():
             match = re.fullmatch(r"(\d{3})-[a-z0-9]+(?:-[a-z0-9]+)*", folder.name)
             require(match and match[1] not in numbers, "invalid or repeated spec number")
             numbers.add(match[1])
+            manifest = json.loads((folder / "repos.yaml").read_text(encoding="utf-8"))
+            if manifest["route"] == "delivery":
+                # Prospective work is validated at its own planning and verification gates.
+                # The historical coverage map below still requires all of its original IDs.
+                require(manifest["feature"] == folder.name, "wrong prospective feature")
+                continue
             require(f"]({folder.name}/spec.md)" in catalog, "absent from catalog")
             docs = {p: (folder / p).read_text(encoding="utf-8") for p in ARTIFACTS}
             for p, text in docs.items():
                 require(text.strip() and not re.search(r"\b(TODO|TBD|FIXME)\b", text),
                         f"empty or unfinished {p}")
-            revision, paths, evidence = repository(folder.name, json.loads(docs["repos.yaml"]))
+            revision, paths, evidence = repository(folder.name, manifest)
             check_links(folder, docs, paths)
             check_symbols(docs, revision, paths)
             stories += traceability(docs, revision, evidence)

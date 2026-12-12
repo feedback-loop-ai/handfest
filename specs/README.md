@@ -19,16 +19,19 @@ The scope includes nine Rust crates, harness integrations, packaging automation,
 
 **Outside this snapshot** are proposed capabilities such as eIDAS qualified signing, a distributed ledger and per-receipt sum-charge commitments. Packaging entries cover the automation. WebAuthn signing uses an external helper. See [verification limits](assurance.md#limits) before interpreting these entries as deployed capabilities.
 
-## Brokkr phases
+## New work and Brokkr phases
+
+The [delivery guide](../docs/guides/spec-delivery.md) and [062 · Plan a Handfest change before implementation](062-spec-delivery/spec.md) describe the workflow introduced after the snapshot. New changes have a `delivery` manifest and an initially open task list. The 61 retrospective records below retain their original meaning and evidence.
 
 | Committed configuration | Normal path | Where scope comes from |
 | --- | --- | --- |
-| [Starter](058-task-intake/spec.md) | intake → implement → verify → review → ship | A short run-local brief |
-| [Neon, Hydrogen and Codex-heavy stories](059-story-delivery/spec.md) | implement → verify → panel and chief review → ship | Supplied task description |
+| Starter | intake → planning → implement → verify → review → ship | A short run-local brief |
+| Spec only | planning → panel and chief review → ship | A single outcome or an existing prospective spec |
+| Neon, Hydrogen and Codex-heavy stories | planning → implement → verify → panel and chief review → ship | Supplied task description and named brief |
 | [Landing](060-branch-landing/spec.md) | classify → verify for code → review → ship | Existing branch and diff |
 | [Paper](061-paper-verification/spec.md) | revise → parse bibliography → check links → check hygiene → build PDF → verify reproduction → review → ship | Selected manuscript and venue |
 
-These workflows have no dedicated specification, clarification, design, task breakdown or cross-artifact analysis phase. Retrospec is a separate, on-demand workflow. It documents what has already shipped in the tree. Formal design before implementation would require a change to the delivery workflow.
+Planning runs **prepare → specify → clarify → design → tasks → analyze**. Only consistent analysis admits implementation. Retrospec remains available on demand for earlier work. The original [starter](058-task-intake/spec.md) and [story](059-story-delivery/spec.md) entries describe the pre-planning snapshot.
 
 ## Find a responsibility
 

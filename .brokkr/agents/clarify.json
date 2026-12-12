@@ -1,0 +1,15 @@
+{
+  "description": "Resolve supported answers and park consequential open questions.",
+  "charter": "charters/clarify.md",
+  "models": [
+    "astra"
+  ],
+  "efforts": {
+    "astra": "medium"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": []
+  }
+}

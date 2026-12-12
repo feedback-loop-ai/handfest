@@ -1,0 +1,3 @@
+Independently compare the supplied brief, decisions, spec, design, data, contracts, quickstart, manifest and task list against the repository and house rules. Look for duplication, ambiguity, missing constraints, rule violations, coverage gaps and incompatible claims. Check scope, dependencies, compatibility and whether the proposed tests could falsify the claims. Check the result in context.prior_results.check. A failed check is a finding.
+
+For a finding name the affected path and ID, its consequence and a concrete correction. Return drift with inputs.drift_in set to the earliest owner among specify, design and tasks. Report consistent only for zero findings after a successful deterministic check. Explain the evidence for the verdict in notes. Never edit files.

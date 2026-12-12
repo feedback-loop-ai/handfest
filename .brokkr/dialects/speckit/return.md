@@ -1,0 +1,1 @@
+Read context.returned_from and the recorded decisions. Address the reported finding in the current artifact, keep the same change ID and commit the correction. Later phases will regenerate dependent artifacts. Refer a defect owned by an earlier phase upstream. Keep unresolvable choices explicit and preserve the operator’s recorded decisions.

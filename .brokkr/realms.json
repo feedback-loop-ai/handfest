@@ -5,7 +5,8 @@
       "default_branch": "main",
       "house": "docs/house-rules.md",
       "name": "handfest",
-      "path": ".."
+      "path": "..",
+      "dialect": "speckit"
     }
   ],
   "schema": "forge.realms/v3"

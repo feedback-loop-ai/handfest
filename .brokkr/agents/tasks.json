@@ -1,0 +1,15 @@
+{
+  "description": "Break the plan into ordered implementation and proof tasks.",
+  "charter": "charters/tasks.md",
+  "models": [
+    "sol"
+  ],
+  "efforts": {
+    "sol": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": []
+  }
+}

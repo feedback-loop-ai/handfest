@@ -1,0 +1,138 @@
+{
+  "schema": "brokkr.dialect/v3",
+  "name": "speckit",
+  "tool": {
+    "binary": "specify",
+    "version": "0.8.7",
+    "install": {
+      "manager": "uv",
+      "package": "specify-cli",
+      "source": "git+https://github.com/github/spec-kit.git@v0.8.7"
+    }
+  },
+  "requires": [
+    "docs/house-rules.md",
+    ".brokkr/recipes/spec/scripts/spec-gate.py"
+  ],
+  "change": "specs/{change}",
+  "truth": {
+    "unsupported": "Each numbered directory records one change."
+  },
+  "phases": {
+    "specify": {
+      "steps": [
+        {
+          "name": "specify",
+          "artifacts": [
+            "spec"
+          ],
+          "office": "chief",
+          "optional": false,
+          "instructions": "speckit/specify.md",
+          "return_instructions": "speckit/return.md"
+        }
+      ],
+      "validate": {
+        "argv": [
+          "python3",
+          ".brokkr/recipes/spec/scripts/spec-gate.py",
+          "specify",
+          "{change}"
+        ]
+      }
+    },
+    "design": {
+      "steps": [
+        {
+          "name": "design",
+          "artifacts": [
+            "plan"
+          ],
+          "office": "council",
+          "optional": false,
+          "instructions": "speckit/design.md",
+          "return_instructions": "speckit/return.md"
+        }
+      ],
+      "validate": {
+        "argv": [
+          "python3",
+          ".brokkr/recipes/spec/scripts/spec-gate.py",
+          "design",
+          "{change}"
+        ]
+      }
+    },
+    "tasks": {
+      "steps": [
+        {
+          "name": "tasks",
+          "artifacts": [
+            "tasks"
+          ],
+          "office": "smith",
+          "optional": false,
+          "instructions": "speckit/tasks.md",
+          "return_instructions": "speckit/return.md"
+        }
+      ],
+      "validate": {
+        "argv": [
+          "python3",
+          ".brokkr/recipes/spec/scripts/spec-gate.py",
+          "tasks",
+          "{change}"
+        ]
+      }
+    },
+    "clarify": {
+      "taxonomy": "speckit/clarify.md",
+      "check": {
+        "argv": [
+          "python3",
+          ".brokkr/recipes/spec/scripts/spec-gate.py",
+          "clarify",
+          "{change}"
+        ]
+      }
+    },
+    "analyze": {
+      "taxonomy": "speckit/analyze.md",
+      "check": {
+        "argv": [
+          "python3",
+          ".brokkr/recipes/spec/scripts/spec-gate.py",
+          "analyze",
+          "{change}"
+        ]
+      }
+    }
+  },
+  "decisions": {
+    "clarify": {
+      "artifact": "spec",
+      "section": "## Clarifications"
+    },
+    "analyze": {
+      "artifact": "spec",
+      "section": "## Clarifications"
+    }
+  },
+  "order": [
+    {
+      "before": "spec",
+      "after": "plan"
+    },
+    {
+      "before": "plan",
+      "after": "tasks"
+    }
+  ],
+  "verify": {
+    "unsupported": "The Handfest verification seat checks completed tasks against the approved commit."
+  },
+  "archive": {
+    "unsupported": "The committed change is the record."
+  },
+  "house": "docs/house-rules.md"
+}

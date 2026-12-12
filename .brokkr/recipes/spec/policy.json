@@ -1,0 +1,60 @@
+{
+  "schema": "forge.phase-machine/v2",
+  "description": "Specification only. Resolve scope before design and require a clean review.",
+  "phases": [
+    "prepare",
+    "specify",
+    "clarify",
+    "design",
+    "tasks",
+    "analyze",
+    "review",
+    "ship",
+    "done",
+    "stop"
+  ],
+  "initial": "prepare",
+  "terminal": [
+    "done",
+    "stop"
+  ],
+  "shippable_from": [
+    "review"
+  ],
+  "rules": [
+    {"id": "PREPARE-PIN", "from": "prepare", "result": "pinned", "next": "specify", "reason": "Record the clean base before any author edits."},
+    {"id": "PREPARE-BLOCK", "from": "prepare", "result": "blocked", "park": true, "reason": "Resolve the working tree discrepancy first."},
+    {"id": "SPECIFY-EXHAUSTED", "from": "specify", "result": "fail", "when": {"consecutive_failures_gte": 2}, "park": true, "reason": "Repeated validation failure needs an operator."},
+    {"id": "SPECIFY-RETRY", "from": "specify", "result": "fail", "next": "specify", "severity": "flagged", "reason": "Repair the reported artifact once."},
+    {"id": "SPECIFY-UPSTREAM", "from": "specify", "result": "upstream", "park": true, "reason": "The preceding artifact or an operator must settle the finding."},
+    {"id": "SPECIFY-DRAFTED", "from": "specify", "result": "drafted", "next": "clarify", "reason": "The committed artifact passed validation."},
+    {"id": "CLARIFY-AMBIGUOUS", "from": "clarify", "result": "ambiguous", "park": true, "reason": "Record an explicit decision before design."},
+    {"id": "CLARIFY-CLEAR", "from": "clarify", "result": "clear", "next": "design", "reason": "Questions resolved and decisions recorded."},
+    {"id": "DESIGN-EXHAUSTED", "from": "design", "result": "fail", "when": {"consecutive_failures_gte": 2}, "park": true, "reason": "Repeated validation failure needs an operator."},
+    {"id": "DESIGN-RETRY", "from": "design", "result": "fail", "next": "design", "severity": "flagged", "reason": "Repair the reported artifact once."},
+    {"id": "DESIGN-UPSTREAM-LIMIT", "from": "design", "result": "upstream", "when": {"visits_specify_gte": 3}, "park": true, "reason": "The earlier artifact has already had three visits."},
+    {"id": "DESIGN-UPSTREAM", "from": "design", "result": "upstream", "next": "specify", "severity": "flagged", "reason": "The preceding artifact or an operator must settle the finding."},
+    {"id": "DESIGN-DRAFTED", "from": "design", "result": "drafted", "next": "tasks", "reason": "The committed artifact passed validation."},
+    {"id": "TASKS-EXHAUSTED", "from": "tasks", "result": "fail", "when": {"consecutive_failures_gte": 2}, "park": true, "reason": "Repeated validation failure needs an operator."},
+    {"id": "TASKS-RETRY", "from": "tasks", "result": "fail", "next": "tasks", "severity": "flagged", "reason": "Repair the reported artifact once."},
+    {"id": "TASKS-UPSTREAM-LIMIT", "from": "tasks", "result": "upstream", "when": {"visits_design_gte": 3}, "park": true, "reason": "The earlier artifact has already had three visits."},
+    {"id": "TASKS-UPSTREAM", "from": "tasks", "result": "upstream", "next": "design", "severity": "flagged", "reason": "The preceding artifact or an operator must settle the finding."},
+    {"id": "TASKS-DRAFTED", "from": "tasks", "result": "drafted", "next": "analyze", "reason": "The committed artifact passed validation."},
+    {"id": "ANALYZE-EXHAUSTED", "from": "analyze", "result": "drift", "when": {"visits_analyze_gte": 3}, "park": true, "reason": "Three analyses still leave open findings."},
+    {"id": "ANALYZE-SPECIFY", "from": "analyze", "result": "drift", "when": {"drift_in": ["specify"]}, "next": "specify", "severity": "flagged", "reason": "Correct the earliest responsible artifact and rerun downstream checks."},
+    {"id": "ANALYZE-DESIGN", "from": "analyze", "result": "drift", "when": {"drift_in": ["design"]}, "next": "design", "severity": "flagged", "reason": "Correct the earliest responsible artifact and rerun downstream checks."},
+    {"id": "ANALYZE-TASKS", "from": "analyze", "result": "drift", "when": {"drift_in": ["tasks"]}, "next": "tasks", "severity": "flagged", "reason": "Correct the earliest responsible artifact and rerun downstream checks."},
+    {"id": "ANALYZE-CONSISTENT", "from": "analyze", "result": "consistent", "next": "review", "reason": "The independent judge and the artifact checks agree."},
+    {"id": "REVIEW-SECURITY-HOLD", "from": "review", "result": "security-hold", "next": "stop", "severity": "hard", "reason": "Unresolved high-severity security findings. NEVER ship. Risk acceptance is the operator's, never an agent's."},
+    {"id": "REVIEW-SPEC-LIMIT", "from": "review", "result": "residual", "when": {"visits_review_gte": 2}, "park": true, "reason": "Two spec reviews still leave findings."},
+    {"id": "REVIEW-SPEC-REVISE", "from": "review", "result": "residual", "next": "specify", "reason": "Repair the reviewed artifacts before closing."},
+    {"id": "REVIEW-SPEC-DEFECT", "from": "review", "result": "clean", "when": {"spec_defect": true}, "park": true, "reason": "A specification defect prevents close-out."},
+    {"id": "REVIEW-CLEAN", "from": "review", "result": "clean", "next": "ship", "reason": "Reviewed prospective artifacts are ready."},
+    {"id": "SHIP-DRIFT", "from": "ship", "result": "ready", "when": {"drift_detected": true}, "next": "review", "severity": "flagged", "reason": "HEAD moved after the review verdict; re-arm a scoped review (security rides along) before shipping."},
+    {"id": "SHIP-DIRTY", "from": "ship", "result": "ready", "when": {"dirty_worktrees": true}, "next": "stop", "severity": "hard", "reason": "A dirty worktree at ship time is a defect: seats commit their work."},
+    {"id": "SHIP-READY", "from": "ship", "result": "ready", "next": "ship", "reason": "Gates passed and ledger written; confirm close-out and report shipped."},
+    {"id": "SHIPPED-DRIFT", "from": "ship", "result": "shipped", "when": {"drift_detected": true}, "next": "review", "severity": "flagged", "reason": "HEAD moved between ready and close-out; re-arm a scoped review (security rides along) before shipping."},
+    {"id": "SHIPPED-DIRTY", "from": "ship", "result": "shipped", "when": {"dirty_worktrees": true}, "next": "stop", "severity": "hard", "reason": "A dirty worktree at close-out is a defect: seats commit their work."},
+    {"id": "SHIP-COMPLETE", "from": "ship", "result": "shipped", "next": "done", "reason": "Close-out confirmed: clean tree, review concluded, verification green, no drift. The operator pushes and merges."}
+  ]
+}

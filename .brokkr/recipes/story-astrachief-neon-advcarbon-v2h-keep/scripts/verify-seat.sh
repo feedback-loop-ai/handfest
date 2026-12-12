@@ -59,6 +59,10 @@ failure_notes() {
 }
 
 export CARGO_NET_OFFLINE=true
+output="${result_path%.json}.spec.log"
+if ! python3 .brokkr/recipes/spec/scripts/spec-gate.py verify "$prompt_file" > "$output" 2>&1; then
+    failure_notes "check approved scope and completed tasks"
+fi
 output="${result_path%.json}.cargo-test.log"
 if ! cargo test --workspace --locked > "$output" 2>&1 </dev/null; then
     failure_notes "cargo test --workspace --locked"

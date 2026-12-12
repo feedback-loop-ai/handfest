@@ -24,6 +24,10 @@ run() {
     write_result fail; exit 0
   fi
 }
+if ! python3 .brokkr/recipes/spec/scripts/spec-gate.py verify "$prompt_file" > "$notes" 2>&1; then
+    write_result fail
+    exit 0
+fi
 test_command='cargo test --workspace --locked'
 lint_command='cargo clippy --workspace --all-targets --locked -- -D warnings'
 if [ -z "$test_command" ] || [ -z "$lint_command" ]; then

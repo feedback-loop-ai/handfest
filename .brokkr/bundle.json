@@ -3,6 +3,231 @@
   "policy": "policy.json",
   "protected_phase": "review",
   "seats": {
+    "prepare": {
+      "results": [
+        "pinned",
+        "blocked"
+      ],
+      "limits": {
+        "max_attempts": 1,
+        "timeout_seconds": 90
+      },
+      "class": "gate",
+      "hands": {
+        "kind": "workspace",
+        "network": false,
+        "binds": []
+      },
+      "driver": {
+        "command": [
+          "{brokkr}",
+          "driver",
+          "exec",
+          "--",
+          "python3",
+          "./recipes/spec/scripts/spec-gate.py",
+          "prepare",
+          "{prompt_file}"
+        ]
+      },
+      "inputs": [
+        "change"
+      ]
+    },
+    "specify": {
+      "results": [
+        "drafted",
+        "fail",
+        "upstream"
+      ],
+      "inputs": [
+        "change"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 3700
+      },
+      "sequence": [
+        {
+          "name": "author",
+          "class": "work",
+          "agent": "specify",
+          "results": [
+            "drafted",
+            "upstream"
+          ]
+        },
+        {
+          "name": "validate",
+          "dialect": "validate"
+        }
+      ]
+    },
+    "clarify": {
+      "results": [
+        "clear",
+        "ambiguous"
+      ],
+      "inputs": [
+        "change"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 3700
+      },
+      "sequence": [
+        {
+          "name": "author",
+          "class": "work",
+          "agent": "clarify",
+          "results": [
+            "clear",
+            "ambiguous"
+          ]
+        },
+        {
+          "name": "validate",
+          "dialect": "check",
+          "results": [
+            "clear",
+            "ambiguous"
+          ]
+        },
+        {
+          "name": "resolve",
+          "class": "gate",
+          "hands": {
+            "kind": "workspace",
+            "network": false,
+            "binds": []
+          },
+          "driver": {
+            "command": [
+              "{brokkr}",
+              "driver",
+              "exec",
+              "--",
+              "python3",
+              "./recipes/spec/scripts/spec-gate.py",
+              "resolve",
+              "{prompt_file}"
+            ]
+          }
+        }
+      ]
+    },
+    "design": {
+      "results": [
+        "drafted",
+        "fail",
+        "upstream"
+      ],
+      "inputs": [
+        "change"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 3700
+      },
+      "sequence": [
+        {
+          "name": "author",
+          "class": "work",
+          "agent": "design",
+          "results": [
+            "drafted",
+            "upstream"
+          ]
+        },
+        {
+          "name": "validate",
+          "dialect": "validate"
+        }
+      ]
+    },
+    "tasks": {
+      "results": [
+        "drafted",
+        "fail",
+        "upstream"
+      ],
+      "inputs": [
+        "change"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 3700
+      },
+      "sequence": [
+        {
+          "name": "author",
+          "class": "work",
+          "agent": "tasks",
+          "results": [
+            "drafted",
+            "upstream"
+          ]
+        },
+        {
+          "name": "validate",
+          "dialect": "validate"
+        }
+      ]
+    },
+    "analyze": {
+      "results": [
+        "consistent",
+        "drift"
+      ],
+      "inputs": [
+        "change",
+        "drift_in"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 3700
+      },
+      "sequence": [
+        {
+          "name": "check",
+          "dialect": "check",
+          "results": [
+            "consistent",
+            "drift"
+          ]
+        },
+        {
+          "name": "judge",
+          "class": "gate",
+          "agent": "analyze",
+          "results": [
+            "consistent",
+            "drift"
+          ]
+        },
+        {
+          "name": "validate",
+          "class": "gate",
+          "hands": {
+            "kind": "workspace",
+            "network": false,
+            "binds": []
+          },
+          "driver": {
+            "command": [
+              "{brokkr}",
+              "driver",
+              "exec",
+              "--",
+              "python3",
+              "./recipes/spec/scripts/spec-gate.py",
+              "judge",
+              "{prompt_file}"
+            ]
+          }
+        }
+      ]
+    },
     "implement": {
       "agent": "implementer",
       "class": "work",

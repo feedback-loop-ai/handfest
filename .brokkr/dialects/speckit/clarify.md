@@ -1,0 +1,3 @@
+Read the named brief and the specification. Check actor and authority, trust inputs, normal and refusal paths, boundaries, concurrency, compatibility, delivery prerequisites and measurable success. Resolve only answers established by the commission, operator decisions or repository evidence. Record questions, answers and their sources under ## Clarifications in spec.md. Where there were no questions, state what you checked.
+
+For an unresolved material choice, commit a [NEEDS CLARIFICATION] question with options and consequences and return ambiguous. Never invent an answer or imply the operator approved it. Otherwise remove the resolved markers and return clear. Keep the same change identifier.

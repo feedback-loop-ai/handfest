@@ -1,16 +1,25 @@
 {
   "name": "story-codex-heavy",
-  "description": "Codex Sol implements at high effort. A separate Sol session checks correctness alongside Carbon's independent review. Codex Astra judges the panel. The parent supplies verification, shipping and the review policy.",
+  "description": "Codex Sol implements after specification, clarification, design, task breakdown and independent analysis. Sol and Carbon review. Astra 6.3 judges.",
   "extends": "story-astrachief-neon-advcarbon-v2h-keep",
   "override": {
-    "bundle": ["description"],
-    "seats": ["implement"]
+    "bundle": [
+      "description"
+    ],
+    "seats": [
+      "implement"
+    ]
   },
   "seats": {
     "implement": {
       "class": "work",
       "agent": "story-implementer-sol",
-      "results": ["complete", "broken", "blocked", "oversized"]
+      "results": [
+        "complete",
+        "broken",
+        "blocked",
+        "oversized"
+      ]
     }
   }
 }
