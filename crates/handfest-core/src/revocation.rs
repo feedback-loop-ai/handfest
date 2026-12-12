@@ -1,5 +1,6 @@
 //! Canonical WYSIWYS `HANDFEST REVOKE v1` AST, parser/renderer, and pure chain revocation evaluator.
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -399,7 +400,23 @@ pub fn validate_verified_revocation(
     Ok(revocation_id)
 }
 
+/// Computes the inclusive eligibility cutoff for an admitted revocation envelope.
+///
+/// Both the statement's `EFFECTIVE` timestamp and the proof's `valid_from` start must have
+/// arrived (`now >= max(effective_at, valid_from)`). `proof.valid_until` constrains admission
+/// only and never expires an active revocation.
+fn eligibility_cutoff(revocation: &VerifiedRevocation) -> i64 {
+    revocation
+        .ast
+        .effective_at()
+        .max(revocation.proof.valid_from)
+}
+
 /// Pure snapshot of validated [`VerifiedRevocation`] statements indexed deterministically by [`RevocationId`].
+///
+/// Retains one admitted representative per canonical [`RevocationId`]: when multiple admitted
+/// envelopes share an ID, the envelope with the strictly earlier eligibility cutoff
+/// (`max(ast.effective_at(), proof.valid_from)`) wins, and equal cutoffs retain the incumbent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RevocationSnapshot {
     entries: BTreeMap<RevocationId, VerifiedRevocation>,
@@ -414,20 +431,45 @@ impl RevocationSnapshot {
         }
     }
 
+    fn select_admitted(&mut self, revocation_id: RevocationId, revocation: VerifiedRevocation) {
+        match self.entries.entry(revocation_id) {
+            Entry::Vacant(slot) => {
+                slot.insert(revocation);
+            }
+            Entry::Occupied(mut slot) => {
+                if eligibility_cutoff(&revocation) < eligibility_cutoff(slot.get()) {
+                    slot.insert(revocation);
+                }
+            }
+        }
+    }
+
     /// Validates and inserts a [`VerifiedRevocation`] into this snapshot, returning its [`RevocationId`].
+    ///
+    /// Validation always runs before consulting any existing entry for the same ID; a failed
+    /// insertion leaves the snapshot unchanged. When an admitted entry already exists for the
+    /// same [`RevocationId`], the incoming envelope replaces the incumbent only if its
+    /// eligibility cutoff `max(ast.effective_at(), proof.valid_from)` is strictly earlier; equal
+    /// cutoffs retain the incumbent. `proof.valid_until` constrains admission (strictly positive
+    /// window) and does not expire an active revocation.
     pub fn insert(
         &mut self,
         revocation: VerifiedRevocation,
     ) -> Result<RevocationId, RevocationProofError> {
         let revocation_id = validate_verified_revocation(&revocation)?;
-        self.entries.insert(revocation_id, revocation);
+        self.select_admitted(revocation_id, revocation);
         Ok(revocation_id)
     }
 
     /// Merges all already-validated revocations from `other` into `self`.
+    ///
+    /// Uses the same per-ID selection rule as [`Self::insert`]: an already-admitted envelope from
+    /// `other` replaces an incumbent with the same [`RevocationId`] only when its eligibility
+    /// cutoff `max(ast.effective_at(), proof.valid_from)` is strictly earlier, retaining the
+    /// incumbent on equal cutoffs.
     pub fn extend_from(&mut self, other: &Self) {
-        for (id, rev) in &other.entries {
-            self.entries.insert(*id, rev.clone());
+        for (&id, rev) in &other.entries {
+            self.select_admitted(id, rev.clone());
         }
     }
 
@@ -500,7 +542,13 @@ impl core::error::Error for DenyReason {}
 /// - **Key revocation authority:** revoking `target_key` (first appearing at hop `i`) is
 ///   authoritative iff `rev.by.key == target_key` (self-revocation) OR `rev.by.key == m_j.from.key`
 ///   for some `j <= i` (upstream principal in the delegation chain).
-/// - **Effective timestamp:** a revocation applies iff `now >= rev.ast.effective_at()`.
+/// - **Eligibility cutoff:** a revocation applies iff
+///   `now >= max(rev.ast.effective_at(), rev.proof.valid_from)` (inclusive). `proof.valid_until`
+///   constrains admission only and passing it does not reinstate authority.
+/// - **Match ordering:** hops are evaluated root-first (`0..chain.len()`). At each hop, mandate
+///   target revocations are checked first, then `FROM` key revocations, then `TO` key
+///   revocations. Within each check, candidate revocations are scanned in ascending
+///   [`RevocationId`] order.
 /// - **Cascade:** revoking any hop `m_i` denies the entire chain `[m_0, ..., m_k]`.
 /// - **Unauthorized third-party revocations** are ignored (cannot DoS unrelated mandates).
 pub fn check_chain_revocations(
@@ -548,7 +596,7 @@ fn check_hop_mandate_revocations(
     now: i64,
 ) -> Result<(), DenyReason> {
     for (&revocation_id, rev) in revocations.iter() {
-        if now < rev.ast.effective_at() || now < rev.proof.valid_from {
+        if now < eligibility_cutoff(rev) {
             continue;
         }
         let RevocationTarget::Mandate(target_id) = rev.ast.target() else {
@@ -581,7 +629,7 @@ fn check_hop_key_revocations(
     now: i64,
 ) -> Result<(), DenyReason> {
     for (&revocation_id, rev) in revocations.iter() {
-        if now < rev.ast.effective_at() || now < rev.proof.valid_from {
+        if now < eligibility_cutoff(rev) {
             continue;
         }
         let RevocationTarget::Key(target_key) = rev.ast.target() else {
