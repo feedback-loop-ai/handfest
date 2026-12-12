@@ -1,0 +1,8 @@
+# HF-901 planning quality checklist
+
+- [X] FR-001 and SC-001 name both resolver entry points, isolate lookup from signing, and define observable companion content access and unchanged handles. A deliberately discarded read calibrates the observer, with an untouched control and an explicit inconclusive outcome if calibration fails.
+- [X] FR-002 and SC-001 cover both accepted path forms with an independently derived KeyId and specify refusal for a present readable handle with no companion. The contract identifies the typed anchor error and the diagnostic at the CLI boundary.
+- [X] FR-003 and SC-002 identify the three affected fixture builders, require direct shared encoder calls and absence of the local copies, and pin the three padding cases to literal values already asserted in core.
+- [X] FR-004 and SC-003 separate the valid-key runtime signature proof from the strict-call proof. They specify signed UP+UV acceptance, a signed-data-only refusal, and sensitivity to ordinary-call substitution or discarded errors in the scoped source check.
+- [X] FR-005, SC-004 and SC-005 account for the archived inventory of eight correctness and five adversarial findings with original member and severity. The required entry fields cover provenance, exact replay, observed assertion, sensitivity and disposition. The two bare-CR reports retain separate attribution.
+- [X] FR-006 and SC-006 identify the regression cases, locked workspace commands, CLI feature configurations, platform limits, permitted paths and closure criteria. The plan routes product discrepancies upstream and keeps HF-105 close-out contingent on HF-901.
