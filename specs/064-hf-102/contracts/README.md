@@ -1,0 +1,20 @@
+# HF-102 · Revocation interfaces
+
+## Interface
+
+| Boundary | Inputs and outputs |
+| --- | --- |
+| Core snapshot | `RevocationSnapshot::insert(VerifiedRevocation)` returns the canonical ID or `RevocationProofError`. A failed insertion leaves the snapshot intact. `extend_from(&Self)` merges admitted snapshots infallibly using the same selection operation. `iter` yields one retained admitted envelope per ID in ascending order. |
+| Chain check | `check_chain_revocations(chain, snapshot, now)` returns `Ok(())`, `DenyReason::InvalidTimestamp` or the first authorized `MandateRevoked` / `KeyRevoked` with exact hop, target and ID. `authorize_with_revocations` runs runtime chain checks first and returns its existing verdict and receipt. |
+| CLI | `handfest verify` accepts repeatable `--revocation`, optional `--ledger` and explicit `--now`. It keeps its structural verification and verified JSON success shape, reporting revocation through the existing nonzero exit and diagnostic. `handfest check` accepts repeatable `--revocation` with the ledger and clock, using the existing request verdict JSON and reason fields. |
+| Ledger and PEP | `ReceiptLedger::evaluate_and_record_with_revocations` and `record_denial_with_revocations` combine the integrity-checked stored history and supplied snapshot within each SQLite exclusive transaction. Early denial returns the runtime failure, active revocation or mapping fallback as its receipt reason in that order. `GateEngine::check_revocation_status` benefits from the same merge on read-only status checks. |
+
+[Core interfaces](../../../crates/handfest-core/src/revocation.rs#L365) · [CLI commands](../../../crates/handfest-cli/src/main.rs#L161) · [Ledger trait](../../../crates/handfest-ledger/src/lib.rs#L186) · [PEP runtime](../../../crates/handfest-pep/src/engine.rs#L155)
+
+Admission errors retain their existing boundary types and formatting. Core reports `InvalidAst`, `ProofShape` (including `InvertedValidityWindow` at equal endpoints), `SignerMismatch` or `ActorKindMismatch`. File signatures and metadata can fail earlier with existing anchor errors such as `AnchorError::InvalidSignature` or `AnchorError::SignerMismatch`. SQLite tamper and conflicting explicit recording use `LedgerError::Integrity`. A boundary rejection prevents a successful verify or request permit, with zero quota writes. A successfully admitted but unauthorized statement is ignored by the chain authority check. [Core errors](../../../crates/handfest-core/src/revocation.rs#L319) · [Anchor validation](../../../crates/handfest-anchors/src/revocation.rs#L207) · [Ledger validation](../../../crates/handfest-ledger/src/revocations.rs#L254)
+
+## Compatibility
+
+The deliberate behavioral change is for duplicate admitted envelopes with differing cutoffs. The earlier cutoff applies on all paths. An equal cutoff preserves the ruling and match fields, with the receiving snapshot's representative retained on a tie. `iter` and snapshot equality expose representative metadata, so those observations are allowed to depend on order. Compare cutoff and match when checking ruling consistency.
+
+All public signatures, file and receipt formats, canonical IDs, ledger tables, history and hash formats carry forward. Existing histories require zero migration or backfill. Old receipts remain auditable as recorded, and new evaluations use the unified rule. Exact durable replay remains idempotent and conflicting durable metadata continues to fail. CLI verify retains its chain signature and attenuation checks, while enforcement evaluates the runtime chain, actor and request. Compare revocation matches for the same valid chain, evidence and clock. Proxy files retain startup snapshot behavior. The witness adapter continues to wrap the existing transaction hooks and stored history. [CLI verify](../../../crates/handfest-cli/src/main.rs#L483) · [Runtime gate](../../../crates/handfest-core/src/gate.rs#L405) · [Witnessed ledger](../../../crates/handfest-ledger/src/anchored.rs#L310)
