@@ -10,7 +10,18 @@ The decision covers repeated files and file evidence combined with a persistent 
 
 ### US1 Recognize a withdrawal at its earliest valid time (P1)
 
-Given an authorized statement effective at 10:00 UTC and two verified envelopes for it whose proof windows start at 10:05 and 10:15 on the same day, when the operator checks an otherwise valid chain at 10:05, then verify reports the chain revoked and the gate denies an otherwise permitted request at the same hop. Swapping which envelope is in the ledger produces the same result. At 10:04:59 neither envelope revokes the chain.
+Given one authorized statement effective at 10:00 UTC and two verified envelopes for it with proof windows [10:05, 10:08) and [10:15, 10:25) on the same day, when the operator checks the chain at 10:10, then verification reports the same revocation that enforcement records. The earlier proof establishes the 10:05 cutoff even in the gap between windows. Swapping which envelope is in the ledger gives the same result.
+
+The following outcomes assume an otherwise permitted request. The last column uses the same chain with an unmapped tool.
+
+| Evaluation time (UTC) | Chain verification | Ordinary gate | Early-denial reason |
+| --- | --- | --- | --- |
+| 10:04:59 | Verified | Permit | Unmapped tool |
+| 10:05:00 (first proof starts) | Revoked | Deny | Revocation |
+| 10:08:00 (first proof ends) | Revoked | Deny | Revocation |
+| 10:10:00 (between windows) | Revoked | Deny | Revocation |
+| 10:15:00 (second proof starts) | Revoked | Deny | Revocation |
+| 10:25:00 and later, while the chain is valid | Revoked | Deny | Revocation |
 
 ### US2 Attribute a denied request after restart (P1)
 
@@ -26,10 +37,10 @@ Given the same envelopes and a request with an unmapped tool, when enforcement r
 
 ## Success criteria
 
-- **SC-001** (US1) For both target kinds, use the two starts in US1. Exercise both file orders and both assignments of early and late envelopes to file and ledger. At one second before 10:05, at 10:05, between starts, at 10:15 and after both windows end, verify and normal enforcement must agree in every case on whether revocation applies and, when it does, on the matching hop, target and ID.
+- **SC-001** (US1) For mandate and key targets, every row of the US1 table must hold for both file orders and both assignments of envelopes to file and ledger. Each revocation denial must identify the expected hop, target and statement ID. Replaying 10:04:59 after 10:25 with the same evidence and initial quotas must reproduce the first row.
 - **SC-002** (US1) Replaying an identical envelope, using equal windows, and using different windows with starts before a common EFFECTIVE time must each give the single-statement outcome immediately before and at the cutoff. Adding an unrelated ID or an unauthorized statement changes zero rulings. A separate applicable ID still revokes a chain when the duplicated ID is ineligible.
 - **SC-003** (US1) Pair valid evidence with a same-ID file containing an invalid signature, an empty proof window or a signer inconsistent with BY. In either file order each case must return its validation failure. A valid file paired with a corrupt ledger history must produce an integrity failure. These cases produce zero verified successes, permits or quota charges.
-- **SC-004** (US2) For both file/ledger assignments, reopen the ledger and repeat verification, normal evaluation and early denial with the same file and clock between cutoffs. The matched revocation must agree before and after restart. With the file omitted, only the persisted cutoff applies. Audit must still accept the original stored history.
+- **SC-004** (US2) For both file/ledger assignments, reopen the ledger and repeat verification, normal evaluation and early denial with the same file and clock between cutoffs. The matched revocation must agree before and after restart. At 10:10 after restart with the file omitted, the stored 10:05 envelope alone must yield revocation on all three paths. With only the stored 10:15 envelope, verification must succeed, ordinary evaluation must permit the eligible request and early denial must record the fallback. Audit must still accept the original stored history.
 - **SC-005** (US2) Compare receipts and per-hop call and amount totals against pre-request values. A runtime-valid chain between cutoffs must yield the revocation reason in both denial paths. The early-denial controls must yield the fallback reason before activation and the runtime reason for a runtime-invalid chain. Every completed denial adds one denial receipt with the expected reason and zero quota delta.
 
 ## Assumptions
