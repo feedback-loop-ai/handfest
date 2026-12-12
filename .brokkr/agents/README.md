@@ -2,11 +2,11 @@
 
 The [delivery guide](../../docs/guides/spec-delivery.md) describes the starter, spec-only and story paths, validation commands and return rules.
 
-- `specify`, `design` and `tasks` use Sol at high effort in separate authoring sessions.
-- `clarify` uses Astra 6.3 at medium effort to record supported answers and leave unresolved questions to the operator.
+- `specify` and `clarify` use Astra 6.3 at high effort in separate sessions to draft the requirements and resolve open questions.
+- `design` and `tasks` use Sol at high effort in separate authoring sessions.
 - `analyze` uses Astra 6.3 at high effort in a read-only gate. The final script combines the judge's verdict with deterministic evidence.
-- `implementer` serves the starter. Neon, Hydrogen or Sol implements in the corresponding story variant.
-- The named story and spec recipes use the existing independent Carbon and Sol positions and Astra chief. The starter retains its own reviewer.
+- `implementer` serves the starter. Neon, Hydrogen, Sol or Fable implements in the corresponding story variant.
+- The spec recipe and most stories use independent Carbon and Sol reviewers with Astra as chief. The Claude variant uses Fable and Opus reviewers with Qwen 4.0-max as chief. The starter retains its own reviewer.
 - Paper review and prepared-branch landing keep their dedicated entry conditions.
 
 Agent files bind model aliases and charters. The [SpecKit dialect](../dialects/speckit.json) supplies phase instructions. Brokkr owns the transitions. The validators operate offline and read committed files from the current workspace.

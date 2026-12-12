@@ -20,7 +20,9 @@ DIR = Path("specs") / CHANGE
 TASKS = DIR / "tasks/handfest.md"
 FRONT = ["prepare", "specify", "clarify", "design", "tasks", "analyze"]
 NEON = "story-astrachief-neon-advcarbon-v2h-keep"
-STORIES = (NEON, NEON.replace("neon", "hydrogen"), "story-codex-heavy")
+QWEN = "story-claude-dsh-qwen4chief"
+STORIES = (NEON, NEON.replace("neon", "hydrogen"), "story-codex-heavy", QWEN)
+LANDINGS = ("landing-story-astrachief-advcarbon-v2h-keep", QWEN.replace("story-", "landing-"))
 
 
 def load(root, name="bundle.json"):
@@ -176,7 +178,26 @@ class RecipeTests(unittest.TestCase):
         for name in STORIES:
             leaf = load(BROKKR / "recipes" / name)
             self.assertEqual(leaf["extends"], "spec" if name == NEON else NEON)
-            self.assertTrue(set(leaf["seats"]) <= {"implement", "verify"})
+            allowed = {"implement", "review"} if name == QWEN else {"implement", "verify"}
+            self.assertTrue(set(leaf["seats"]) <= allowed)
+            if name == QWEN:
+                self.assertEqual(leaf["seats"]["review"]["inputs"], spec["seats"]["review"]["inputs"])
+
+    def test_planning_model_and_effort(self):
+        adapters = BROKKR / "adapters"
+        self.assertEqual(load(adapters, "codex.json")["models"]["astra"], "gpt-6.3-astra")
+        for phase in ("specify", "clarify"):
+            agent = load(BROKKR / "agents", phase + ".json")
+            self.assertEqual(agent["models"], ["astra"])
+            self.assertEqual(agent["efforts"], {"astra": "high"})
+
+    def test_residuals_must_be_below_medium_to_ship(self):
+        for source in (BROKKR, SPEC, BROKKR / "recipes" / NEON):
+            for rule in load(source, "policy.json")["rules"]:
+                if rule["result"] == "residual" and rule.get("next") == "ship":
+                    self.assertEqual(rule["when"]["max_residual_severity_at_most"], "low")
+                    self.assertEqual(rule["severity"], "flagged")
+
 
     def test_first_implementation_needs_consistency(self):
         for source in (BROKKR, BROKKR / "recipes" / NEON):
@@ -190,15 +211,21 @@ class RecipeTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("brokkr"), "Brokkr CLI unavailable")
     def test_resolved_recipes_compile(self):
-        landing = "landing-story-astrachief-advcarbon-v2h-keep"
-        for name in ("", "spec", *STORIES, landing, "arxiv-paper-verify"):
+        for name in ("", "spec", *STORIES, *LANDINGS, "arxiv-paper-verify"):
             directory = BROKKR / "recipes" / name if name else BROKKR
             with self.subTest(recipe=name):
                 result = subprocess.run(["brokkr", "library", "compile", "--bundle", str(directory)],
                                         cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                compiled = json.loads(result.stdout)
+                if name != "arxiv-paper-verify":
+                    for phase in ("specify", "clarify"):
+                        seat = compiled["manifest"]["agents"][phase + ":author"]
+                        self.assertEqual(seat["model"], "astra")
+                if name in LANDINGS:
+                    self.assertEqual(compiled["phases"][:7], ["classify", *FRONT])
                 if name in STORIES:
-                    self.assertEqual(json.loads(result.stdout)["phases"],
+                    self.assertEqual(compiled["phases"],
                                      [*FRONT, "implement", "verify", "review", "ship", "done", "stop"])
 
 

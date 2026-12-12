@@ -11,6 +11,8 @@ Use the same brief for planning, implementation and review. A change lives in `s
 | `story-codex-heavy` | Plan, implement with Codex Sol at high effort, verify, review and close locally. |
 | `story-astrachief-neon-advcarbon-v2h-keep` | Same flow with Neon implementing. This is the existing roadmap recipe name. |
 | `story-astrachief-hydrogen-advcarbon-v2h-keep` | Same flow with Hydrogen implementing. |
+| `story-claude-dsh-qwen4chief` | Same flow with Fable implementing, Fable and Opus reviewing and Qwen 4.0-max judging via dsh. |
+| `landing-claude-dsh-qwen4chief` | Classify a prepared branch and use the Claude and Qwen review panel. |
 | `landing-story-astrachief-advcarbon-v2h-keep` | Classify a prepared branch. Code goes through verification and documentation goes to review. A repair that exceeds the prepared scope enters planning. |
 | `arxiv-paper-verify` | The manuscript workflow retains its own revision, tooling, panel and close-out rules. |
 
@@ -32,17 +34,19 @@ brokkr run --recipe spec --feature "Plan a single outcome described in the attac
 brokkr run --recipe story-codex-heavy --feature "Implement the agreed outcome in specs/NNN-kebab-name"
 ```
 
+For parallel roadmap runs, use a separate checkout and reserve a unique prospective directory in each brief. Copy the ignored roadmap brief and its referenced index into the checkout. Start dependent work on a revision containing all prerequisite deliveries.
+
 Replace the description or example ID with a real task. An existing prospective change named in the commission is rechecked through all phases. A new story can run straight through planning and implementation in one run. Do not select an implemented retrospective directory as an editable plan. A scope change after delivery receives a new ID and a link to the earlier behavior.
 
 ## Gates and return paths
 
 1. **Prepare** records a clean Git revision. A dirty checkout parks before authoring.
-2. **Specify** uses Sol to select a unique number, read the source story and commit its observable outcomes. A missing brief or inseparable multi-outcome commission goes to the operator.
-3. **Clarify** uses Astra to resolve supported answers. Consequential unknowns remain marked `[NEEDS CLARIFICATION]` and park. Record the decision on the branch and resume with the operator's ruling or commission the same change again.
+2. **Specify** uses Astra 6.3 at high effort to select a unique number, read the source story and commit its observable outcomes. A missing brief or inseparable multi-outcome commission goes to the operator.
+3. **Clarify** uses Astra 6.3 at high effort to resolve supported answers. Consequential unknowns remain marked `[NEEDS CLARIFICATION]` and park. Record the decision on the branch and resume with the operator's ruling or commission the same change again.
 4. **Design** uses Sol to compare alternatives, name exact affected paths and establish data, compatibility and verification contracts. The plan cites every FR and SC.
 5. **Tasks** uses Sol to order work and proof tasks. The checklist covers every requirement and success criterion. Each author receives one validation retry. An earlier defect returns to the preceding author with bounded visits.
 6. **Analyze** runs the structural check and an independent read-only Astra judgment. The final gate requires both outcomes, one consistent directory and a planning diff confined to the nine artifacts. A finding returns to specify, design or tasks. A third analysis with findings parks. A passing result records the approved commit for verification.
-7. **Deliver** sends spec-only runs to review. Stories implement the plan, commit the completed tasks and run the existing Rust gates. Verification compares the approval commit with HEAD. Only declared paths and task completion marks may change. The independent panel and chief retain the protected review. A security hold stops delivery. A defective approved plan parks the implementation. Operators own pushes and merges.
+7. **Deliver** sends spec-only runs to review. Stories implement the plan, commit the completed tasks and run the existing Rust gates. Verification compares the approval commit with HEAD. Only declared paths and task completion marks may change. The independent panel and chief retain the protected review. A security hold stops delivery. A defective approved plan parks the implementation. Medium or higher residuals block shipment. Story runs return to implementation for up to two repairs. An exhausted medium finding parks the run and a higher one stops it. Only low or informational findings can ship as flagged debt. A queued dependency on `shipped` requires a clean ending. Operators own pushes and merges.
 
 The engine supplies the role instructions, earlier results and return context. Deterministic checks establish structure, traceability and scope. The judge and panel assess the meaning, feasibility and evidence of the work.
 

@@ -2,10 +2,10 @@
   "description": "Draft one testable Handfest outcome and record the selected change.",
   "charter": "charters/specify.md",
   "models": [
-    "sol"
+    "astra"
   ],
   "efforts": {
-    "sol": "high"
+    "astra": "high"
   },
   "hands": {
     "kind": "workspace",

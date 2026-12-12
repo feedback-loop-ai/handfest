@@ -11,7 +11,8 @@
     ],
     "table": [
       "initial",
-      "description"
+      "description",
+      "phases"
     ]
   },
   "seats": {
