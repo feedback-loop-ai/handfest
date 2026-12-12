@@ -1,0 +1,23 @@
+{
+  "feature": "027-approval-display",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "044f72c001eb4d07f377858a593d7452f4572a83",
+      "sources": [
+        "crates/handfest-approver/src/prompt.rs",
+        "crates/handfest-approver/src/signer.rs",
+        "crates/handfest-approver/src/daemon.rs"
+      ],
+      "evidence": [
+        "crates/handfest-approver/tests/prompt_and_signer_tests.rs",
+        "crates/handfest-approver/tests/daemon_tests.rs",
+        "crates/handfest-approver/tests/webauthn_p256_tests.rs"
+      ]
+    }
+  ]
+}

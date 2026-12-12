@@ -1,0 +1,25 @@
+{
+  "feature": "014-opentimestamps-witness",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "a34c66595a8c600a83bb7246fed7ff5a7f551399",
+      "sources": [
+        "crates/handfest-ledger/src/ots.rs",
+        "crates/handfest-ledger/src/witness.rs",
+        "crates/handfest-ledger/src/preflight_open.rs",
+        "crates/handfest-ledger/Cargo.toml",
+        "crates/handfest-core/src/base64.rs"
+      ],
+      "evidence": [
+        "crates/handfest-ledger/tests/ots_witness_tests.rs",
+        "crates/handfest-ledger/tests/witness_tests.rs",
+        "crates/handfest-ledger/src/ots.rs"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "feature": "055-bootstrap-benchmark",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "1208316c4b8819b7595083e826864f8c9c9d04d9",
+      "sources": [
+        "scripts/bootstrap-bench.sh",
+        "docs/guides/README.md",
+        "docs/guides/quickstart.md"
+      ],
+      "evidence": [
+        "scripts/test-packaging.sh"
+      ]
+    }
+  ]
+}

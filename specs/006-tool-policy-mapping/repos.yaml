@@ -1,0 +1,20 @@
+{
+  "feature": "006-tool-policy-mapping",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "631936b602bbfc09d43761b4c4efd5d47c9da333",
+      "sources": [
+        "crates/handfest-core/src/policy.rs",
+        "crates/handfest-core/src/policy_decode.rs"
+      ],
+      "evidence": [
+        "crates/handfest-core/src/policy_tests.rs"
+      ]
+    }
+  ]
+}

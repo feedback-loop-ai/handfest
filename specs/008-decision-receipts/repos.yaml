@@ -1,0 +1,20 @@
+{
+  "feature": "008-decision-receipts",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "60f105e387da5ae0cdc52efe2317a9ddfe5a7e43",
+      "sources": [
+        "crates/handfest-core/src/gate.rs",
+        "crates/handfest-core/src/gate_format.rs"
+      ],
+      "evidence": [
+        "crates/handfest-core/tests/gate_tests.rs"
+      ]
+    }
+  ]
+}

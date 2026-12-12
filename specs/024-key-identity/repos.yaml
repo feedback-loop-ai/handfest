@@ -1,0 +1,25 @@
+{
+  "feature": "024-key-identity",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "fe3438c2a2f8a306685534ff0ddf0377ab0e0aa7",
+      "sources": [
+        "crates/handfest-cli/src/keyid.rs",
+        "crates/handfest-cli/src/main.rs",
+        "crates/handfest-cli/src/sign.rs",
+        "docs/reference/cli.md"
+      ],
+      "evidence": [
+        "crates/handfest-cli/tests/cli_tests.rs",
+        "crates/handfest-cli/tests/keyid_init_cli_tests.rs",
+        "crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs",
+        "crates/handfest-cli/tests/webauthn_p256_cli_tests.rs"
+      ]
+    }
+  ]
+}

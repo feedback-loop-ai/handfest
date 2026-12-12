@@ -1,0 +1,27 @@
+{
+  "feature": "048-mcp-client-templates",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "631936b602bbfc09d43761b4c4efd5d47c9da333",
+      "sources": [
+        "plugins/agy/mcp.example.json",
+        "plugins/claude-code/mcp.example.json",
+        "plugins/codex/config.example.toml",
+        "plugins/dsh/mcp.example.json",
+        "plugins/codex/README.md",
+        "plugins/dsh/README.md",
+        "plugins/policy-map.example.json",
+        "docs/guides/README.md",
+        "docs/guides/quickstart.md"
+      ],
+      "evidence": [
+        "plugins/tests/test-hooks.sh"
+      ]
+    }
+  ]
+}

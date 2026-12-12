@@ -1,0 +1,4 @@
+interface:
+  display_name: "Handfest Retrospec"
+  short_description: "Recover single-responsibility specs from shipped code"
+  default_prompt: "Use $speckit-retrospec to map the requested Handfest revision to implemented capabilities, tests, and complete spec artifacts."

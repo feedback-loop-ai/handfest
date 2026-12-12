@@ -1,0 +1,22 @@
+{
+  "feature": "030-verify-chain",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "ea58445fef019de6eb08a08300989b1b1f93f7e0",
+      "sources": [
+        "crates/handfest-cli/src/main.rs",
+        "crates/handfest-cli/src/revoke.rs",
+        "docs/reference/cli.md"
+      ],
+      "evidence": [
+        "crates/handfest-cli/tests/cli_tests.rs",
+        "crates/handfest-cli/tests/revocation_cli_tests.rs"
+      ]
+    }
+  ]
+}

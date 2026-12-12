@@ -1,0 +1,20 @@
+{
+  "feature": "021-piv-ed25519",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "e218fb72f7279aa902a7e2c3a56b20e707c6b075",
+      "sources": [
+        "crates/handfest-anchors/src/piv.rs"
+      ],
+      "evidence": [
+        "crates/handfest-anchors/tests/piv_tests.rs",
+        "crates/handfest-cli/tests/piv_cli_tests.rs"
+      ]
+    }
+  ]
+}

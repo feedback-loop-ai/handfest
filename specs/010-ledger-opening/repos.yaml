@@ -1,0 +1,27 @@
+{
+  "feature": "010-ledger-opening",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "631936b602bbfc09d43761b4c4efd5d47c9da333",
+      "sources": [
+        "crates/handfest-ledger/src/sqlite.rs",
+        "crates/handfest-ledger/src/preflight.rs",
+        "crates/handfest-ledger/src/preflight_open.rs",
+        "crates/handfest-ledger/src/schema.rs"
+      ],
+      "evidence": [
+        "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",
+        "crates/handfest-ledger/tests/ledger_tests.rs",
+        "crates/handfest-ledger/src/lock_probe_test_util.rs",
+        "crates/handfest-ledger/src/preflight_tests.rs",
+        "crates/handfest-ledger/src/sqlite_tests.rs",
+        "crates/handfest-ledger/src/schema.rs"
+      ]
+    }
+  ]
+}

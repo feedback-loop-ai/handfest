@@ -1,0 +1,20 @@
+{
+  "feature": "003-delegation-attenuation",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "f63caea94bfa97eb542dfc52a53b33b958e8eadc",
+      "sources": [
+        "crates/handfest-core/src/lattice/mod.rs",
+        "crates/handfest-core/src/lattice/domain.rs"
+      ],
+      "evidence": [
+        "crates/handfest-core/tests/lattice_tests.rs"
+      ]
+    }
+  ]
+}

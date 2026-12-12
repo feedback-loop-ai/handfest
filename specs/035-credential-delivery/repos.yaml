@@ -1,0 +1,23 @@
+{
+  "feature": "035-credential-delivery",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "4400ae37534c081712cb1b3771f893b0ce787864",
+      "sources": [
+        "crates/handfest-pep/src/secret.rs",
+        "crates/handfest-exec/src/executor.rs",
+        "crates/handfest-http/src/proxy.rs"
+      ],
+      "evidence": [
+        "crates/handfest-pep/tests/pep_tests.rs",
+        "crates/handfest-pep/src/secret.rs",
+        "crates/handfest-exec/tests/exec_proxy_and_cli_tests.rs"
+      ]
+    }
+  ]
+}

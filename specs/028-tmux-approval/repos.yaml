@@ -1,0 +1,22 @@
+{
+  "feature": "028-tmux-approval",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "38cb2486880ac140823b560bb64eb7e7c02f45fc",
+      "sources": [
+        "crates/handfest-approver/src/tmux.rs",
+        "crates/handfest-approver/src/tmux_popup.rs",
+        "crates/handfest-approver/src/main.rs"
+      ],
+      "evidence": [
+        "crates/handfest-approver/src/tmux_tests.rs",
+        "crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs"
+      ]
+    }
+  ]
+}

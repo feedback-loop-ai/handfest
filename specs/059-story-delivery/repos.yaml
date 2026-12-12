@@ -1,0 +1,35 @@
+{
+  "feature": "059-story-delivery",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "sources": [
+        ".brokkr/recipes/story-codex-heavy/bundle.json",
+        ".brokkr/agents/bugfix-review-adversarial-carbon.json",
+        ".brokkr/agents/bugfix-review-chief-astra.json",
+        ".brokkr/agents/bugfix-review-correctness-sol.json",
+        ".brokkr/agents/charters/review-adversarial.md",
+        ".brokkr/agents/charters/review-chief.md",
+        ".brokkr/agents/charters/review-correctness.md",
+        ".brokkr/agents/story-implementer-hydrogen.json",
+        ".brokkr/agents/story-implementer-neon.json",
+        ".brokkr/agents/story-implementer-sol.json",
+        ".brokkr/recipes/story-astrachief-hydrogen-advcarbon-v2h-keep/bundle.json",
+        ".brokkr/recipes/story-astrachief-neon-advcarbon-v2h-keep/bundle.json",
+        ".brokkr/recipes/story-astrachief-neon-advcarbon-v2h-keep/policy.json",
+        ".brokkr/recipes/story-astrachief-neon-advcarbon-v2h-keep/scripts/ship-seat.sh",
+        ".brokkr/recipes/story-astrachief-neon-advcarbon-v2h-keep/scripts/verify-seat.sh",
+        ".brokkr/adapters/codex.json"
+      ],
+      "evidence": [
+        ".brokkr/recipes/story-astrachief-neon-advcarbon-v2h-keep/policy.json",
+        ".brokkr/recipes/story-codex-heavy/bundle.json"
+      ]
+    }
+  ]
+}

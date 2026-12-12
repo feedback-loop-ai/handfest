@@ -1,0 +1,23 @@
+{
+  "feature": "036-command-mapping",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "4400ae37534c081712cb1b3771f893b0ce787864",
+      "sources": [
+        "crates/handfest-exec/src/argv.rs",
+        "crates/handfest-exec/src/policy.rs",
+        "crates/handfest-exec/src/policy_decode.rs",
+        "crates/handfest-exec/src/lib.rs",
+        "crates/handfest-exec/Cargo.toml"
+      ],
+      "evidence": [
+        "crates/handfest-exec/tests/policy_and_argv_tests.rs"
+      ]
+    }
+  ]
+}

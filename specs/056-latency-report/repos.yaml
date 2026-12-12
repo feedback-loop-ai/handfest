@@ -1,0 +1,21 @@
+{
+  "feature": "056-latency-report",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "33e96054ba23ecbce5feaf1658790f9409d031a6",
+      "sources": [
+        "scripts/run-paper2-benchmarks.sh",
+        "crates/handfest-cli/examples/paper2_bench.rs",
+        "docs/paper2/README.md"
+      ],
+      "evidence": [
+        "scripts/run-paper2-benchmarks.sh"
+      ]
+    }
+  ]
+}

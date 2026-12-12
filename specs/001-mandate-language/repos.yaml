@@ -1,0 +1,26 @@
+{
+  "feature": "001-mandate-language",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "e4737381e1b6e60e5aac75a99789756528e0cfa8",
+      "sources": [
+        "crates/handfest-core/src/cnl.rs",
+        "crates/handfest-core/src/ast/mod.rs",
+        "crates/handfest-core/src/ast/mandate.rs",
+        "crates/handfest-core/src/ast/time.rs",
+        "crates/handfest-core/src/lib.rs",
+        "crates/handfest-core/Cargo.toml",
+        "specs/grammar.ebnf",
+        "specs/architecture.md"
+      ],
+      "evidence": [
+        "crates/handfest-core/tests/core_tests.rs"
+      ]
+    }
+  ]
+}

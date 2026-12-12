@@ -1,0 +1,24 @@
+{
+  "feature": "012-ledger-audit",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "04f08b8815fd377af64281e6550fe104ab2a7696",
+      "sources": [
+        "crates/handfest-ledger/src/audit.rs",
+        "crates/handfest-ledger/src/codec.rs",
+        "crates/handfest-ledger/src/sqlite.rs",
+        "crates/handfest-ledger/src/lib.rs"
+      ],
+      "evidence": [
+        "crates/handfest-ledger/tests/ledger_tests.rs",
+        "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",
+        "crates/handfest-ledger/src/audit.rs"
+      ]
+    }
+  ]
+}

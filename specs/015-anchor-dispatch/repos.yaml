@@ -1,0 +1,26 @@
+{
+  "feature": "015-anchor-dispatch",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "a3698af27c00cef7c24b8b9333c3f81981966393",
+      "sources": [
+        "crates/handfest-anchors/src/lib.rs",
+        "crates/handfest-anchors/src/signer.rs",
+        "crates/handfest-anchors/src/error.rs",
+        "crates/handfest-anchors/src/revocation.rs",
+        "crates/handfest-anchors/Cargo.toml",
+        "docs/status.md"
+      ],
+      "evidence": [
+        "crates/handfest-anchors/tests/signer_and_chain_tests.rs",
+        "crates/handfest-anchors/tests/anchors_tests.rs",
+        "crates/handfest-anchors/tests/revocation_tests.rs"
+      ]
+    }
+  ]
+}

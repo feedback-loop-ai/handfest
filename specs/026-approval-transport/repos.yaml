@@ -1,0 +1,31 @@
+{
+  "feature": "026-approval-transport",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "044f72c001eb4d07f377858a593d7452f4572a83",
+      "sources": [
+        "crates/handfest-approver/src/daemon.rs",
+        "crates/handfest-approver/src/client.rs",
+        "crates/handfest-approver/src/protocol.rs",
+        "crates/handfest-approver/src/socket.rs",
+        "crates/handfest-approver/src/lib.rs",
+        "crates/handfest-approver/src/main.rs",
+        "crates/handfest-approver/Cargo.toml",
+        "crates/handfest-cli/src/request.rs",
+        "plugins/systemd/handfest-approver.service.example"
+      ],
+      "evidence": [
+        "crates/handfest-approver/src/socket_tests.rs",
+        "crates/handfest-approver/tests/daemon_tests.rs",
+        "crates/handfest-approver/tests/protocol_tests.rs",
+        "crates/handfest-approver/tests/socket_and_client_tests.rs",
+        "crates/handfest-cli/tests/request_cli_tests.rs"
+      ]
+    }
+  ]
+}

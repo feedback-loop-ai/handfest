@@ -1,0 +1,37 @@
+{
+  "feature": "058-task-intake",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "ccf25d5c2118ea9902e669339848612f58ed9b0a",
+      "sources": [
+        ".brokkr/bundle.json",
+        ".brokkr/policy.json",
+        ".brokkr/realms.json",
+        ".brokkr/.gitignore",
+        ".brokkr/adapters/agy.json",
+        ".brokkr/adapters/claude.json",
+        ".brokkr/adapters/codex.json",
+        ".brokkr/adapters/dsh.json",
+        ".brokkr/adapters/exec.json",
+        ".brokkr/agents/README.md",
+        ".brokkr/agents/charters/implementer.md",
+        ".brokkr/agents/charters/intake.md",
+        ".brokkr/agents/charters/reviewer.md",
+        ".brokkr/agents/implementer.json",
+        ".brokkr/agents/intake.json",
+        ".brokkr/agents/reviewer.json",
+        ".brokkr/scripts/ship-seat.sh",
+        ".brokkr/scripts/verify-seat.sh"
+      ],
+      "evidence": [
+        ".brokkr/policy.json",
+        ".brokkr/agents/charters/intake.md"
+      ]
+    }
+  ]
+}

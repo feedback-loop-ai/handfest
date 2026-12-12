@@ -1,0 +1,29 @@
+{
+  "feature": "046-mcp-upstream",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "344df89380b0e81f4cd578e7e3339dacbad5c4c9",
+      "sources": [
+        "crates/handfest-mcp/src/transport.rs",
+        "crates/handfest-mcp/src/main.rs",
+        "crates/handfest-mcp/src/session.rs"
+      ],
+      "evidence": [
+        "crates/handfest-mcp/src/transport_tests.rs",
+        "crates/handfest-mcp/src/session_tests.rs",
+        "crates/handfest-mcp/src/main.rs",
+        "crates/handfest-mcp/tests/common/mod.rs",
+        "crates/handfest-mcp/tests/mcp_tests.rs",
+        "crates/handfest-mcp/tests/session_transport_tests.rs",
+        "crates/handfest-mcp/tests/round7_tests.rs",
+        "crates/handfest-mcp/tests/round10_tests.rs",
+        "crates/handfest-mcp/tests/round12_tests.rs"
+      ]
+    }
+  ]
+}

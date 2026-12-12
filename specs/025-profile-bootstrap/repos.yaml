@@ -1,0 +1,25 @@
+{
+  "feature": "025-profile-bootstrap",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "fe3438c2a2f8a306685534ff0ddf0377ab0e0aa7",
+      "sources": [
+        "crates/handfest-cli/src/init.rs",
+        "crates/handfest-cli/src/keyid.rs",
+        "README.md"
+      ],
+      "evidence": [
+        "crates/handfest-cli/src/init_tests.rs",
+        "crates/handfest-cli/src/keyid_tests.rs",
+        "crates/handfest-cli/tests/keyid_init_cli_tests.rs",
+        "crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs",
+        "crates/handfest-cli/tests/webauthn_p256_cli_tests.rs"
+      ]
+    }
+  ]
+}

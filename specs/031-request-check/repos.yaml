@@ -1,0 +1,26 @@
+{
+  "feature": "031-request-check",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "631936b602bbfc09d43761b4c4efd5d47c9da333",
+      "sources": [
+        "crates/handfest-cli/src/main.rs",
+        "crates/handfest-cli/src/facts.rs",
+        "crates/handfest-cli/src/policy_check.rs",
+        "crates/handfest-cli/src/witness.rs",
+        "docs/reference/cli.md"
+      ],
+      "evidence": [
+        "crates/handfest-cli/tests/cli_tests.rs",
+        "crates/handfest-cli/src/facts.rs",
+        "crates/handfest-cli/src/policy_check.rs",
+        "crates/handfest-cli/src/main_tests.rs"
+      ]
+    }
+  ]
+}

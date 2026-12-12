@@ -1,0 +1,22 @@
+{
+  "feature": "023-webauthn-bridge",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "bf60f454bc13e2536c1d7988987f7632b86ff8ed",
+      "sources": [
+        "crates/handfest-anchors/src/webauthn_p256_signer.rs",
+        "crates/handfest-approver/src/signer.rs"
+      ],
+      "evidence": [
+        "crates/handfest-anchors/src/webauthn_p256_signer_tests.rs",
+        "crates/handfest-approver/tests/webauthn_p256_tests.rs",
+        "crates/handfest-cli/tests/webauthn_p256_cli_tests.rs"
+      ]
+    }
+  ]
+}

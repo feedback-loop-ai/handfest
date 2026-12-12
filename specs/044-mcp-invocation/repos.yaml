@@ -1,0 +1,29 @@
+{
+  "feature": "044-mcp-invocation",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "344df89380b0e81f4cd578e7e3339dacbad5c4c9",
+      "sources": [
+        "crates/handfest-mcp/src/proxy.rs",
+        "crates/handfest-mcp/src/mapping.rs",
+        "crates/handfest-mcp/src/adapters.rs",
+        "crates/handfest-mcp/src/framing.rs"
+      ],
+      "evidence": [
+        "crates/handfest-mcp/tests/mcp_tests.rs",
+        "crates/handfest-mcp/tests/denial_receipt_tests.rs",
+        "crates/handfest-mcp/tests/case_collision_tests.rs",
+        "crates/handfest-mcp/tests/round10_tests.rs",
+        "crates/handfest-mcp/tests/round11_tests.rs",
+        "crates/handfest-mcp/tests/round12_tests.rs",
+        "crates/handfest-mcp/tests/revocation_mcp_tests.rs",
+        "crates/handfest-mcp/src/adapters.rs"
+      ]
+    }
+  ]
+}

@@ -462,7 +462,8 @@ REASON "Agent session ended early"
 * **Status Matrix:** [`docs/status.md`](docs/status.md) — honest capability inventory of what works today on `main`
 * **Research & Prior Art:** [`docs/research/README.md`](docs/research/README.md) — scholarly literature registry and comparisons
 * **Academic Paper (v2):** [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) (source in [`docs/paper/handfest-ricardian-mandates.tex`](docs/paper/handfest-ricardian-mandates.tex))
-* **Formal Specs:** [`specs/grammar.ebnf`](specs/grammar.ebnf) and [`specs/architecture.md`](specs/architecture.md)
+* [**Capability specifications**](specs/README.md) with acceptance criteria, contracts, implementation history and [test evidence](specs/assurance.md)
+* [Formal grammar](specs/grammar.ebnf) and [architecture notes](specs/architecture.md)
 * **Harness Plugins:** [`plugins/README.md`](plugins/README.md) (`agy`, Claude Code, Codex, `dsh`, `PreToolUse` hook, `systemd --user`)
 * **Engineering Standards:** [`docs/house-rules.md`](docs/house-rules.md)
 

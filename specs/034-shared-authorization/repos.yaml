@@ -1,0 +1,26 @@
+{
+  "feature": "034-shared-authorization",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "4400ae37534c081712cb1b3771f893b0ce787864",
+      "sources": [
+        "crates/handfest-pep/src/engine.rs",
+        "crates/handfest-pep/src/chain.rs",
+        "crates/handfest-pep/src/clock.rs",
+        "crates/handfest-pep/src/error.rs",
+        "crates/handfest-pep/src/lib.rs",
+        "crates/handfest-pep/Cargo.toml",
+        "ARCHITECTURE.md"
+      ],
+      "evidence": [
+        "crates/handfest-pep/tests/pep_tests.rs",
+        "crates/handfest-pep/src/clock.rs"
+      ]
+    }
+  ]
+}

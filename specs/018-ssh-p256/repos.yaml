@@ -1,0 +1,24 @@
+{
+  "feature": "018-ssh-p256",
+  "route": "retrospec",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "branch": "main",
+      "snapshot_sha": "8c38fc6dd618f344cd368b6985a2b1b50fd7fb3c",
+      "implementation_sha": "ce157abdee317c12e06fbe463b1228a06a56f3f2",
+      "sources": [
+        "crates/handfest-anchors/src/ssh_sk_p256.rs",
+        "crates/handfest-anchors/src/p256.rs",
+        "crates/handfest-anchors/src/ssh_sk.rs",
+        "crates/handfest-cli/src/keyid.rs"
+      ],
+      "evidence": [
+        "crates/handfest-anchors/src/ssh_sk_p256_tests.rs",
+        "crates/handfest-anchors/src/p256_tests.rs",
+        "crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs"
+      ]
+    }
+  ]
+}
