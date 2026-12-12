@@ -2,7 +2,7 @@
 
 ## Approach
 
-Use the [clarified HF-104 specification](spec.md), the [roadmap brief](../../.brokkr/state/tasks/handfest-roadmap/HF-104.md), and the [review ledger](../../.brokkr/state/ledger/slice-1-core-residuals-close-the-e0a75250.md) as the decision record. The brief lists no prerequisite delivery. The journal records clarification as clear for `066-hf-104` and contains no returned finding.
+Use the [clarified HF-104 specification](spec.md), the [roadmap brief](../../.brokkr/state/tasks/handfest-roadmap/HF-104.md), and the [review ledger](../../.brokkr/state/ledger/slice-1-core-residuals-close-the-e0a75250.md) as the decision record. The brief lists no prerequisite delivery. The journal records clarification as clear for `066-hf-104`. The analysis return calls for coverage of both outer decimal boundaries, recorded execution of the named gate test, and one source for the supplemental fixtures.
 
 | Requirement | Design |
 | --- | --- |
@@ -33,16 +33,24 @@ Check the repository's function, file, nesting, argument and complexity limits. 
 | Success criterion | Evidence and measurable check |
 | --- | --- |
 | SC-001 | The private domain tests count zero membership probes against `{0, 1, 2}` for both `[0, 1_000_000_000]` and `[i64::MIN, i64::MAX]`. Their inclusive counts are `1_000_000_001` and `2^64`. Bypassing only the integer cutoff must fail the zero-probe assertion for each case even though both still reject. |
-| SC-002 | At `subsumes`, compare the exact `n` predicate on the wide and equal-cardinality gapped refusals and require `Ok(())` on covered bounds. At the gate, assert a typed hop-0 attenuation failure on the wide chain and runtime validation success on the covered chain. Call `authorize` for both with identical request inputs and assert exact verdicts, the expected chain IDs, receipt verdict equality and valid receipt hashes. |
-| SC-003 | Bind every row of the specification's decimal table directly at `discrete_count_to`, testing invalid scale in either argument. Check `(2, 27)` to `(20, 28)` for `Some(1)` and `(i128::MIN + 1, 28)` to `(q + 1, 27)` for adjacent-band checked-sum overflow. The helper documentation and [state model](data-model.md) account for each row and the skipped-band lower bound. |
-| SC-004 | At `subsumes`, accept the adjacent pair with both endpoints, reject either omission and reject the nonadjacent pair even when both endpoints are in the set. At the shared private membership path observe two probes for the covered pair, zero for undersized and nonadjacent parents, and first-missing-member termination with a gapped parent of sufficient size. Review the count's fixed scale loops and its branch placement ahead of both the first lookup and successor step. |
+| SC-002 | At `subsumes`, compare the exact `n` predicate on the wide and equal-cardinality gapped refusals and require `Ok(())` on covered bounds. At the gate, assert a typed hop-0 attenuation failure on the wide chain and runtime validation success on the covered chain. Call `authorize` for both with identical request inputs and assert exact verdicts, the expected chain IDs, receipt verdict equality and valid receipt hashes. Require the exact fixture to appear and pass in the recorded [gate test output](quickstart.md#expected-results). |
+| SC-003 | Bind every row of the specification's decimal table directly at `discrete_count_to`, testing invalid scale in either argument. Use the [supplemental verification fixtures](#supplemental-verification-fixtures) for equivalent encodings, both outer transitions, negative-to-central counting and each adjacent overflow path. The helper documentation and [state model](data-model.md) account for each row and the skipped-band lower bound. |
+| SC-004 | At `subsumes`, accept the adjacent pair with both endpoints, reject either omission and reject the nonadjacent pair even when both endpoints are in the set. At the shared private membership path observe two probes for the covered pair, zero for undersized and nonadjacent parents, and first-missing-member termination with the [interior-gap fixture](#supplemental-verification-fixtures). Review the count's fixed scale loops and its branch placement ahead of both the first lookup and successor step. |
 
 Use the [quickstart](quickstart.md) for targeted tests, mutation evidence and workspace gates. Rust results and mutation observations are delivery evidence to collect in the later implementation phase. The affected core crate declares no optional features. The authorization integration cases use the default core interface. [Core manifest](../../crates/handfest-core/Cargo.toml)
 
-## Additional interval proofs
+### Supplemental verification fixtures
 
-Let L = i128::MIN, M = i128::MAX and use Rust signed division toward zero. From (L / 10 - 2, 27) to (L + 2, 28), require Some(5) for two negative outer-band values followed by three central values. Require None for (L, 28) to (M / 10 + 1, 27) and for (L / 10 - 1, 27) to (M, 28). The complete central band has 2^128 values and overflows the left and right partial lengths respectively. Keep the separate sum overflow case where both partial counts fit.
+Decimal pairs are `(mantissa, scale)`. Let `L = i128::MIN` and `M = i128::MAX`. Use Rust signed division toward zero.
 
-For scale 28 use child mantissas [0, 2] with parent mantissas {0, 2, 3}. Require refusal on exactly two probes in order, 0 then 1. Both endpoints are members. Require the exact PredicateNotImplied with that parent at subsumes.
-
-In separate disposable runs inflate the internal length bound and replace the decimal walk with endpoint checks. Require the wide probe checks and the interior-gap test to detect their respective regressions. Restore the original code before the final test series.
+| Criterion and check | Fixture | Required evidence |
+| --- | --- | --- |
+| SC-003 equivalent encodings | `(2, 27)` to `(20, 28)` | `Some(1)` for one numeric value. |
+| SC-003 positive outer transition | `(M, 27)` to `(M / 10 + 1, 26)` | `Some(2)` across ordinals 29–30. The lower endpoint exercises the positive band's upper bound. |
+| SC-003 negative outer transition | `(L / 10 - 1, 26)` to `(L, 27)` | `Some(2)` across ordinals 26–27. The upper endpoint exercises the negative band's lower bound. |
+| SC-003 negative-to-central transition | `(L / 10 - 2, 27)` to `(L + 2, 28)` | `Some(5)` for two negative outer values and three central values. |
+| SC-003 left partial length overflow | `(L, 28)` to `(M / 10 + 1, 27)` | `None` because the left partial count spans all `2^128` central values. |
+| SC-003 right partial length overflow | `(L / 10 - 1, 27)` to `(M, 28)` | `None` because the right partial count spans all `2^128` central values. |
+| SC-003 checked sum overflow | `(L + 1, 28)` to `(M / 10 + 1, 27)` | `None` because the sum of the representable partial counts `u128::MAX` and `1` overflows. |
+| SC-004 interior gap | At scale 28 use child mantissas `[0, 2]` and parent mantissas `{0, 2, 3}`. | Refusal on exactly two probes in order, `0` then `1`. At `subsumes` require the exact `PredicateNotImplied` carrying that parent predicate. Replacing the decimal walk with endpoint checks in a disposable checkout must make the test fail. |
+| SC-001 set length mutation | Use both wide integer fixtures from SC-001 above. Inflate the measured bound to `u128::MAX` in a separate disposable run. | The zero-probe assertions fail with four probes on the billion-wide interval and one on the full `i64` interval. Both still refuse. |

@@ -15,10 +15,4 @@ Trust anchors verify signatures and bind proofs to mandate text and metadata bef
 
 Preserve the existing `HANDFEST v1` syntax, numeric representation, canonical mandate and receipt hashing, error variants, verdict payloads, and authorization results. The membership callback and decimal contract clarification are internal. No data migration or caller rollout is needed. Earlier canonical mandates and receipts continue to use their existing readers and hash verification.
 
-## Additional interval proofs
-
-Let L = i128::MIN, M = i128::MAX and use Rust signed division toward zero. From (L / 10 - 2, 27) to (L + 2, 28), require Some(5) for two negative outer-band values followed by three central values. Require None for (L, 28) to (M / 10 + 1, 27) and for (L / 10 - 1, 27) to (M, 28). The complete central band has 2^128 values and overflows the left and right partial lengths respectively. Keep the separate sum overflow case where both partial counts fit.
-
-For scale 28 use child mantissas [0, 2] with parent mantissas {0, 2, 3}. Require refusal on exactly two probes in order, 0 then 1. Both endpoints are members. Require the exact PredicateNotImplied with that parent at subsumes.
-
-In separate disposable runs inflate the internal length bound and replace the decimal walk with endpoint checks. Require the wide probe checks and the interior-gap test to detect their respective regressions. Restore the original code before the final test series.
+The [plan’s verification table](../plan.md#supplemental-verification-fixtures) defines the supplemental decimal count and implication fixtures.
