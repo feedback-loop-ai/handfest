@@ -1,0 +1,46 @@
+{
+  "name": "landing-claude-dsh-qwen4chief",
+  "description": "Landing on Claude + dsh (Qwen 4.0-max Chief): classifies an implemented branch, verifies code (7200 s, logs kept), reviews with Claude Fable 5.2 adversarial (high), Claude Opus 5.5 correctness (high), and Qwen 4.0-max via dsh as Chief (xhigh), remediates on Claude Fable 5.2 (high) if needed, and ships.",
+  "cost": "low",
+  "extends": "story-claude-dsh-qwen4chief",
+  "policy": "policy.json",
+  "override": {
+    "bundle": [
+      "description",
+      "cost"
+    ],
+    "table": [
+      "initial",
+      "description"
+    ]
+  },
+  "seats": {
+    "classify": {
+      "results": [
+        "docs",
+        "code"
+      ],
+      "class": "gate",
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 300
+      },
+      "driver": {
+        "command": [
+          "{brokkr}",
+          "driver",
+          "exec",
+          "--",
+          "bash",
+          "./scripts/classify-seat.sh",
+          "{prompt_file}"
+        ]
+      },
+      "hands": {
+        "kind": "workspace",
+        "network": false,
+        "binds": []
+      }
+    }
+  }
+}

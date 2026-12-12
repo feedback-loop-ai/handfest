@@ -1,0 +1,33 @@
+{
+  "description": "Review panel member, correctness: Claude Opus 5.5 at high effort with boxed hands.",
+  "charter": "charters/review-correctness.md",
+  "models": [
+    "opus"
+  ],
+  "efforts": {
+    "opus": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  },
+  "results": [
+    "clean",
+    "residual",
+    "security-hold"
+  ]
+}

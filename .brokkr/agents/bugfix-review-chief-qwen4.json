@@ -1,0 +1,10 @@
+{
+  "description": "Review chief (judge) on Qwen 4.0-max via dsh (dashscope/qwen4-max) at xhigh effort.",
+  "charter": "charters/review-chief.md",
+  "models": [
+    "qwen4-max"
+  ],
+  "efforts": {
+    "qwen4-max": "xhigh"
+  }
+}

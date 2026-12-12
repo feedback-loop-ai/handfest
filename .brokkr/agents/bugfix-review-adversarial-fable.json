@@ -1,0 +1,33 @@
+{
+  "description": "Review panel member, adversarial (the security position): Claude Fable 5.2 at high effort with boxed hands.",
+  "charter": "charters/review-adversarial.md",
+  "models": [
+    "fable"
+  ],
+  "efforts": {
+    "fable": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  },
+  "results": [
+    "clean",
+    "residual",
+    "security-hold"
+  ]
+}

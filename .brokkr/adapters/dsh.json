@@ -25,7 +25,7 @@
     "dsh",
     "--",
     "--patch",
-    ".brokkr/recipes/arxiv-paper-verify/drivers/dashscope-qwen4-max.yml"
+    ".brokkr/recipes/story-claude-dsh-qwen4chief/drivers/dashscope-qwen4-max.yml"
   ],
   "models": {
     "flash": "deepseek-flash",
