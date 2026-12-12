@@ -681,4 +681,45 @@ mod interval_probe_counts {
             &[d(0, 28), d(1, 28)],
         );
     }
+
+    #[test]
+    fn refuses_empty_parent_before_lookup() {
+        check(Int(0), Int(1), &[], false, &[]);
+    }
+
+    #[test]
+    fn incomplete_and_string_bounds_do_not_prove_membership() {
+        let a = Scalar::Str("a".into());
+        let b = Scalar::Str("b".into());
+        let lower = PredicateOp::Gte(a.clone());
+        let upper = PredicateOp::Lte(b.clone());
+        let parent = PredicateOp::In([a, b].into());
+        for bounds in [&[&lower][..], &[&lower, &upper][..]] {
+            let domain = FieldDomain::from_ops("name", bounds).unwrap();
+            assert!(!domain.implies(&parent));
+        }
+    }
+
+    #[test]
+    fn defensive_reversed_bounds_refuse_before_lookup() {
+        // Normalization rejects reversals. Exercise the private guards directly.
+        for members in [
+            [Int(0), Int(1), Int(2)],
+            [0, 1, 2].map(Scalar::Timestamp),
+            [0, 1, 2].map(|m| d(m, 28)),
+        ] {
+            let mut domain = FieldDomain::from_ops(
+                "n",
+                &[
+                    &PredicateOp::Gte(members[0].clone()),
+                    &PredicateOp::Lte(members[2].clone()),
+                ],
+            )
+            .unwrap();
+            core::mem::swap(&mut domain.lower, &mut domain.upper);
+            assert!(!domain.implies_in_with(&members.into(), |_, _| {
+                panic!("reversed bounds must stop before membership")
+            }));
+        }
+    }
 }
