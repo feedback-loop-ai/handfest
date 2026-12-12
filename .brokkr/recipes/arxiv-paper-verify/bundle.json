@@ -1,6 +1,6 @@
 {
   "name": "arxiv-paper-verify",
-  "description": "Zero-mistake arXiv paper verification recipe: 5 single-responsibility deterministic gates (parse-bib, check-links, check-hygiene, build-pdf, verify-repro) followed by a 4-seat x 4-model (16-envelope) panel (Fable 5.2, Qwen 4.0-max, Neon 4, Astra 6.2 \u2014 all at highest effort) adjudicated by Astra 6.2 Chief.",
+  "description": "Zero-mistake arXiv paper verification recipe: 5 single-responsibility deterministic gates (parse-bib, check-links, check-hygiene, build-pdf, verify-repro) followed by a 4-seat x 4-model (16-envelope) panel (Fable 5.2, Qwen 4.0-max, Neon 4, Astra \u2014 all at highest effort) adjudicated by Astra Chief.",
   "cost": "high",
   "policy": "policy.json",
   "protected_phase": "review",

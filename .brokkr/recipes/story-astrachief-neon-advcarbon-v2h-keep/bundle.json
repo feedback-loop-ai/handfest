@@ -1,6 +1,6 @@
 {
   "name": "story-astrachief-neon-advcarbon-v2h-keep",
-  "description": "Story delivery with agy seated (operator, 2026-11-22: 'neon as implementer', 'move the seat off qwen, I'd say put it to Carbon with Fable fallback'): Gemini 4 Neon implements at high with boxed hands; the review panel is Gemini 4 Carbon adversarial at high (the security position; Claude Fable 5.2 at medium behind it) and gpt-6.2-sol correctness at medium; the gpt-6.2-astra chief judges at medium, sol (high) its fallback. Verify's deadline is 7200 s and it keeps each command's output.",
+  "description": "Story delivery with agy seated (operator, 2026-11-22: 'neon as implementer', 'move the seat off qwen, I'd say put it to Carbon with Fable fallback'): Gemini 4 Neon implements at high with boxed hands; the review panel is Gemini 4 Carbon adversarial at high (the security position; Claude Fable 5.2 at medium behind it) and gpt-6.2-sol correctness at medium; the Astra chief judges at medium, sol (high) its fallback. Verify's deadline is 7200 s and it keeps each command's output.",
   "cost": "medium",
   "policy": "policy.json",
   "protected_phase": "review",

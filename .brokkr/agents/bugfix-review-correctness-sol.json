@@ -1,5 +1,5 @@
 {
-  "description": "Review panel member: does the fix do what the issue asks, and do its tests prove it? gpt-6-sol at high effort in decision 0043's workspace box (operator swap 2026-09-25, replacing GLM-5.3 Flash on the Spark).",
+  "description": "Sol checks the change against the story and its tests at medium effort in a separate workspace session.",
   "charter": "charters/review-correctness.md",
   "models": [
     "sol"

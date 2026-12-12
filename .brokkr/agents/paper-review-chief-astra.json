@@ -1,5 +1,5 @@
 {
-  "description": "Zero-mistake arXiv paper review chief (gpt-6.2-astra at max effort) adjudicating all 16 panel envelopes and 5 deterministic audit reports.",
+  "description": "Zero-mistake arXiv paper review chief (Astra at max effort) adjudicating all 16 panel envelopes and 5 deterministic audit reports.",
   "charter": "charters/paper-review-chief.md",
   "models": [
     "astra"

@@ -1,0 +1,27 @@
+{
+  "description": "Codex Sol implements Handfest stories at high effort using the shared implementer charter and offline workspace.",
+  "charter": "charters/implementer.md",
+  "models": ["sol"],
+  "efforts": {
+    "sol": "high"
+  },
+  "limits": {
+    "max_attempts": 2,
+    "timeout_seconds": 7200
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": ["credentials.toml", "credentials"]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  }
+}
