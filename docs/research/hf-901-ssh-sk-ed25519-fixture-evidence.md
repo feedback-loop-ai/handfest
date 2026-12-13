@@ -2,7 +2,7 @@
 
 ## Scope and disposition
 
-The [approved plan](../../specs/124-hf-901/plan.md) at `c1507e989eda08d805408f826fe90b2bda3c7270` covers three fixture files and this record. The test revision was `33d1e71489a13c8d042d35982fca093b20c0d7a9`. The historical source is Brokkr run `implement-yubikey-slice-1-ssh-sk-f4dd625f`, ruling 194, archived in `.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json` (SHA-256 `7d06fdb6bb7ef9ed06342139e3aa74e8274d0e4d056807653c65c115dd9ff38b`). Each heading gives a member and its note line. The historical file location belongs to that review. The linked implementation and test lines refer to the tested tree.
+The [approved plan](../../specs/124-hf-901/plan.md) at `c1507e989eda08d805408f826fe90b2bda3c7270` covers three fixture files and this record. The test revision was `b61c0b7b8e536a6da301aba9dadfb446f92bc156`. The historical source is Brokkr run `implement-yubikey-slice-1-ssh-sk-f4dd625f`, ruling 194, archived in `.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json` (SHA-256 `7d06fdb6bb7ef9ed06342139e3aa74e8274d0e4d056807653c65c115dd9ff38b`). Each heading gives a member and its note line. The historical file location belongs to that review. The linked implementation and test lines refer to the tested tree.
 
 All five adversarial and eight correctness items have passing local evidence. Each retains its historical severity below. The local replay identified no remaining discrepancy in this scope. Independent review and the final Brokkr decision are outstanding. HF-105 must wait for that shipment. A missed control, unavailable required test or failed independent replay reopens its item at the original severity. Closure requires zero residuals.
 
@@ -89,9 +89,9 @@ Flags 0x05 verified with the expected Passkey identity, UP alone verified and mi
 
 Correctness line 5 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:271`
 
-Implementation [ssh_sk.rs L245](../../crates/handfest-anchors/src/ssh_sk.rs#L245), [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L274). Tests [ssh_sk_tests.rs L1063](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1063), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L1201](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1201). Passed `anchor-04`, `anchor-06`.
+Implementation [ssh_sk.rs L245](../../crates/handfest-anchors/src/ssh_sk.rs#L245), [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L274). Tests [ssh_sk_tests.rs L1063](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1063), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L1203](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1203), [ssh_sk_tests.rs L1285](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1285). Passed `anchor-04`, `anchor-06`.
 
-The valid signed counter 7 passed. Changing only that counter to 8 retained the key, signature bytes, payload, framing and flags. InvalidSignature matched the diagnostic derived by verifying the changed signed data with the original key. Valid-key runtime cases can agree across verification modes. The source assertion traced the mandate call through signed data, verify_strict and propagated error mapping. Both in-memory controls failed the assertion as required, one with ordinary verification and one with propagation removed. Revisit this structural check after any refactor.
+The valid signed counter 7 passed. Changing only that counter to 8 retained the key, signature bytes, payload, framing and flags. InvalidSignature matched the diagnostic derived by verifying the changed signed data with the original key. Valid-key runtime cases can agree across verification modes. The source assertion extracts the unique `verify_ssh_sk_ed25519` and `verify_sshsig_blob` definitions with balanced-brace matching and compares both complete whitespace-normalized functions from signature to closing brace, binding the executed mandate path through signed data, `verify_strict` and propagated `InvalidSignature` mapping with no earlier return or alternate verifier branch. All four non-vacuous in-memory controls failed the assertion as required: replacing `verify_strict` with `verify`, removing `?` error propagation, inserting an early UP+UV (`(parsed.flags & 0x04) != 0`) ordinary-`verify` branch before the `verify_strict` suffix in `verify_sshsig_blob`, and inserting an early bypass before `verify_sshsig_blob` in `verify_ssh_sk_ed25519`. Revisit this structural check after any refactor.
 
 ### C6 · Public selection, reads and handle forwarding
 
@@ -177,18 +177,28 @@ rg -n 'encode_base64|encode_b64_fixture|encode_test_b64' crates/handfest-anchors
 cargo fmt --all -- --check
 # clippy  exit 0
 cargo clippy --workspace --all-targets --locked -- -D warnings
-# workspace  exit 0, 795 passed
-cargo test --workspace --locked
+# workspace-build  exit 0 (single-invocation `cargo test --workspace --locked` hit the 30s runner timeout, exit 124, in handfest-ledger witness_tests.rs)
+cargo test --workspace --locked --no-run
+# workspace-other  exit 0, 625 passed
+cargo test --workspace --locked --exclude handfest-ledger
+# workspace-ledger  exit 0, 170 passed (625 + 170 = 795 total passed)
+cargo test -p handfest-ledger --locked
+# workspace-doc  exit 0, 0 passed
+cargo test --workspace --locked --doc
 # cli-default  exit 0, 81 passed
 cargo test -p handfest-cli --locked --no-default-features
 # cli-witness  exit 0, 86 passed
 cargo test -p handfest-cli --locked --features witness-ots
 # lint-full  exit 0
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-# workspace-full  exit 0, 807 passed
-cargo test --workspace --all-features --locked
+# workspace-full-build  exit 0
+cargo test --workspace --all-features --locked --no-run
+# workspace-full-other  exit 0, 630 passed
+cargo test --workspace --all-features --locked --exclude handfest-ledger
+# workspace-full-ledger  exit 0, 177 passed (630 + 177 = 807 total passed)
+cargo test -p handfest-ledger --all-features --locked
 ```
 
 ## Delivery boundary
 
-The test revision differs from the analysis revision only in the three test paths. For delivery, compare `git diff --name-only c1507e9 HEAD` to [the four manifest paths](../../specs/124-hf-901/repos.yaml) plus [the task checklist](../../specs/124-hf-901/tasks/handfest.md). The checklist permits only completion marks. Recheck this boundary and the independent review decision on the final revision.
+The test revision `b61c0b7b8e536a6da301aba9dadfb446f92bc156` differs from the prior reviewed revision `d08bbdd` only in `crates/handfest-anchors/tests/ssh_sk_tests.rs`. From the analysis revision `c1507e9` through `HEAD`, compare `git diff --name-only c1507e9 HEAD` to [the four manifest paths](../../specs/124-hf-901/repos.yaml) plus [the task checklist](../../specs/124-hf-901/tasks/handfest.md). The checklist permits only completion marks. Recheck this boundary and the independent review decision on the final revision.
