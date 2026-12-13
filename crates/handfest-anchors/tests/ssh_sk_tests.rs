@@ -1195,44 +1195,156 @@ fn ssh_sk_signer_signs_and_verifies_revocation_via_registry() {
 }
 
 // The valid fixture exercises the verifier at runtime, but cannot distinguish
-// verify from verify_strict. Pin only the relevant statements in the live
-// function bodies. Review this guard alongside a verifier refactor.
+// verify from verify_strict. Pin the complete normalized entry and verifier
+// functions so no earlier branch (such as an UP+UV fast path using ordinary
+// verify) can bypass verify_strict. Review this guard alongside a verifier
+// refactor.
 #[test]
 fn ssh_sk_mandate_propagates_strict_verification_errors() {
-    fn body<'a>(source: &'a str, declaration: &str) -> &'a str {
-        let (_, definition) = source.split_once(declaration).expect("verifier definition");
-        let (_, statements) = definition.split_once("{\n").expect("function body");
-        statements.split_once("\n}").expect("end of function").0
-    }
-
-    fn has_strict_path(source: &str) -> bool {
-        let entry = body(source, "pub fn verify_ssh_sk_ed25519(");
-        let verifier = body(source, "\nfn verify_sshsig_blob(");
-        let compact = |text: &str| text.split_whitespace().collect::<String>();
-        let dispatch = "let payload = signing_payload(signed);
-            let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
-            let proof = VerifiedAnchorProof {";
-        let checked = "let signature = Signature::from_bytes(&parsed.signature_bytes);
-            let signed_data = build_sk_signed_data(
-                SSHSIG_NAMESPACE, &parsed.public_key.application, parsed.flags, parsed.counter, payload,
-            );
-            expected_key.verify_strict(&signed_data, &signature)
-                .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;
-            Ok(parsed)";
-        compact(entry).contains(&compact(dispatch))
-            && compact(verifier).ends_with(&compact(checked))
-    }
-
     let source = include_str!("../src/ssh_sk.rs");
-    assert!(has_strict_path(source));
+    assert!(has_strict_ssh_sk_verification_path(source));
+
     let normal = source.replace(
         ".verify_strict(&signed_data, &signature)",
         ".verify(&signed_data, &signature)",
     );
-    assert!(!has_strict_path(&normal));
+    assert_ne!(normal, source);
+    assert!(!has_strict_ssh_sk_verification_path(&normal));
+
     let suppressed = source.replace(
         "AnchorError::InvalidSignature(err.to_string()))?;",
         "AnchorError::InvalidSignature(err.to_string()));",
     );
-    assert!(!has_strict_path(&suppressed));
+    assert_ne!(suppressed, source);
+    assert!(!has_strict_ssh_sk_verification_path(&suppressed));
+
+    let uv_early_ordinary = source.replace(
+        "    let signature = Signature::from_bytes(&parsed.signature_bytes);",
+        "    if (parsed.flags & 0x04) != 0 {\n             let signature = Signature::from_bytes(&parsed.signature_bytes);\n             let signed_data = build_sk_signed_data(\n                 SSHSIG_NAMESPACE,\n                 &parsed.public_key.application,\n                 parsed.flags,\n                 parsed.counter,\n                 payload,\n             );\n             ed25519_dalek::Verifier::verify(expected_key, &signed_data, &signature)\n                 .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;\n             return Ok(parsed);\n         }\n         let signature = Signature::from_bytes(&parsed.signature_bytes);",
+    );
+    assert_ne!(uv_early_ordinary, source);
+    assert!(!has_strict_ssh_sk_verification_path(&uv_early_ordinary));
+
+    let entry_early_bypass = source.replace(
+        "    let payload = signing_payload(signed);",
+        "    if signed.anchor_id == \"yubikey-ssh-sk\" {\n             return Ok(VerifiedMandate {\n                 ast: header.ast,\n                 proof: VerifiedAnchorProof {\n                     anchor_id: signed.anchor_id.clone(),\n                     assurance: header.assurance,\n                     signer_key: header.signer_key,\n                     actor_kind: header.actor_kind,\n                     valid_from: signed.valid_from,\n                     valid_until: signed.valid_until,\n                 },\n             });\n         }\n         let payload = signing_payload(signed);",
+    );
+    assert_ne!(entry_early_bypass, source);
+    assert!(!has_strict_ssh_sk_verification_path(&entry_early_bypass));
+}
+
+fn find_matching_brace(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_unique_fn_item<'a>(source: &'a str, declaration: &str) -> Option<&'a str> {
+    let mut matches = source.match_indices(declaration);
+    let (start, _) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let rest = &source[start..];
+    let open = rest.find('{')?;
+    let close = find_matching_brace(&rest.as_bytes()[open..])?;
+    Some(&rest[..=open + close])
+}
+
+fn has_strict_ssh_sk_verification_path(source: &str) -> bool {
+    const EXPECTED_ENTRY: &str = "pub fn verify_ssh_sk_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+        let header = validate_envelope_header(signed, SSH_SK_ED25519_SCHEME, AssuranceLevel::Passkey)?;
+        let sshsig_bytes =
+            decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
+        let payload = signing_payload(signed);
+        let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
+
+        let proof = VerifiedAnchorProof {
+            anchor_id: signed.anchor_id.clone(),
+            assurance: header.assurance,
+            signer_key: header.signer_key,
+            actor_kind: header.actor_kind,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+        };
+
+        Ok(VerifiedMandate {
+            ast: header.ast,
+            proof,
+        })
+    }";
+    const EXPECTED_VERIFIER: &str = "fn verify_sshsig_blob(
+        sshsig_bytes: &[u8],
+        expected_key: &VerifyingKey,
+        payload: &[u8],
+    ) -> Result<ParsedSshSig, AnchorError> {
+        let parsed = parse_sshsig_blob(sshsig_bytes).map_err(AnchorError::InvalidSignature)?;
+        if parsed.public_key.verifying_key != *expected_key {
+            return Err(AnchorError::InvalidSignature(format!(
+                \"SSHSIG public key '{}' does not match expected signer key '{}'\",
+                hex::encode(parsed.public_key.public_key_bytes()),
+                hex::encode(expected_key.as_bytes()),
+            )));
+        }
+        if (parsed.flags & SSH_SK_USER_PRESENCE_FLAG) == 0 {
+            return Err(AnchorError::InvalidSignature(format!(
+                \"SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{:02x})\",
+                parsed.flags
+            )));
+        }
+
+        let signature = Signature::from_bytes(&parsed.signature_bytes);
+        let signed_data = build_sk_signed_data(
+            SSHSIG_NAMESPACE,
+            &parsed.public_key.application,
+            parsed.flags,
+            parsed.counter,
+            payload,
+        );
+        expected_key
+            .verify_strict(&signed_data, &signature)
+            .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;
+
+        Ok(parsed)
+    }";
+
+    let Some(entry) = extract_unique_fn_item(source, "pub fn verify_ssh_sk_ed25519(") else {
+        return false;
+    };
+    let Some(verifier) = extract_unique_fn_item(source, "fn verify_sshsig_blob(") else {
+        return false;
+    };
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    compact(entry) == compact(EXPECTED_ENTRY) && compact(verifier) == compact(EXPECTED_VERIFIER)
 }
