@@ -215,6 +215,7 @@ class RecipeTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("brokkr"), "Brokkr CLI unavailable")
     def test_resolved_recipes_compile(self):
+        checked = set()
         for name in ("", "spec", *STORIES, *LANDINGS, "arxiv-paper-verify"):
             directory = BROKKR / "recipes" / name if name else BROKKR
             with self.subTest(recipe=name):
@@ -222,6 +223,10 @@ class RecipeTests(unittest.TestCase):
                                         cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 compiled = json.loads(result.stdout)
+                if name in SHARED_REVIEW_CONSUMERS:
+                    resolved = check_compiled_chief(name, compiled["manifest"])
+                    self.assertEqual(resolved, REVIEW_CHIEF_CHARTER.resolve())
+                    checked.add(name)
                 if name != "arxiv-paper-verify":
                     for phase in ("specify", "clarify"):
                         seat = compiled["manifest"]["agents"][phase + ":author"]
@@ -231,7 +236,7 @@ class RecipeTests(unittest.TestCase):
                 if name in STORIES:
                     self.assertEqual(compiled["phases"],
                                      [*FRONT, "implement", "verify", "review", "ship", "done", "stop"])
-
+        self.assertEqual(checked, set(SHARED_REVIEW_CONSUMERS))
 
 
 REVIEW_CHIEF_CHARTER = BROKKR / "agents/charters/review-chief.md"
@@ -741,6 +746,7 @@ class CleanReviewContractTests(unittest.TestCase):
             ("missing_opener", base_with_elsewhere.replace(b"## Clean result\n\n```json\n", b"## Clean result\n\n```\n", 1), "missing_opener"),
             ("empty_body", frame.prefix + b"```\n", "empty_body"),
             ("missing_closer_eof", frame.prefix + frame.payload + b"\n", "missing_closer"),
+            ("unterminated_closer", base_with_elsewhere.removesuffix(b"\n"), "missing_closer"),
             (
                 "missing_closer_later_h2",
                 frame.prefix + frame.payload + b"\n## Later section\n\n```json\n" + frame.payload + b"\n```\n",
@@ -757,6 +763,8 @@ class CleanReviewContractTests(unittest.TestCase):
                 self.assertEqual(res.text_status, "review_required")
                 self.assertEqual(res.payload_status, expected_code)
                 self.assertIn(expected_code, res.text_detail)
+                with self.assertRaisesRegex(ValueError, f"without valid frame: {expected_code}:"):
+                    replace_clean_payload(content, frame.payload)
 
     def test_text_drift_and_review_982_controls(self):
         frame = extract_clean_result_frame(self.charter_bytes)
@@ -892,6 +900,114 @@ class CleanReviewContractTests(unittest.TestCase):
         self.assertEqual(res_corrupt.text_status, "matched")
         self.assertEqual(res_corrupt.payload_status, "missing_keys")
         self.assertEqual(res_corrupt.keys, ("has_security_residual", "max_residual_severity"))
+
+
+def check_compiled_chief(recipe: str, manifest: dict, *, brokkr_dir: Path = BROKKR) -> Path:
+    """Check the resolved seat. Brokkr 0.17 emits an agent name and a charter digest."""
+    if not isinstance(manifest, dict):
+        raise AssertionError(f"{recipe} manifest expected an object, got {manifest!r}")
+    agents = manifest.get("agents")
+    if not isinstance(agents, dict):
+        raise AssertionError(f"{recipe} manifest.agents expected an object, got {agents!r}")
+    if "review:chief" not in agents:
+        raise AssertionError(f"{recipe} manifest.agents missing review:chief")
+
+    entry = agents["review:chief"]
+    prefix = f"{recipe} review:chief"
+    if not isinstance(entry, dict):
+        raise AssertionError(f"{prefix} expected an object, got {entry!r}")
+
+    expected = SHARED_REVIEW_CONSUMERS[recipe][2]
+    if "agent" not in entry:
+        raise AssertionError(f"{prefix} missing agent")
+    if entry["agent"] != expected:
+        raise AssertionError(f"{prefix} agent expected {expected!r}, got {entry['agent']!r}")
+
+    agents_dir = brokkr_dir / "agents"
+    charter = _verify_chief_agent_charter(recipe, entry["agent"], agents_dir / "charters/review-chief.md", agents_dir)
+    digest = hashlib.sha256(charter.read_bytes()).hexdigest()
+    if "charter_digest" not in entry:
+        raise AssertionError(f"{prefix} missing charter_digest")
+    if entry["charter_digest"] != digest:
+        raise AssertionError(f"{prefix} charter_digest expected {digest!r}, got {entry['charter_digest']!r}")
+
+    # Brokkr 0.17 publishes the digest alone. Any extra evidence must agree.
+    for field in ("charter", "charter_path"):
+        if field in entry:
+            path = entry[field]
+            if not isinstance(path, str) or (agents_dir / path).resolve() != charter:
+                raise AssertionError(f"{prefix} {field} expected {str(charter)!r}, got {path!r}")
+    if "inputs" in entry:
+        inputs = entry["inputs"]
+        keys = sorted(EXPECTED_CLEAN_INPUTS)
+        if not isinstance(inputs, list) or not all(isinstance(k, str) for k in inputs) or sorted(inputs) != keys:
+            raise AssertionError(f"{prefix} inputs expected {keys!r}, got {inputs!r}")
+    return charter
+
+
+class CompiledChiefTests(unittest.TestCase):
+    def test_compiled_chief_manifest_refusals(self):
+        charter = REVIEW_CHIEF_CHARTER.resolve()
+        digest = hashlib.sha256(charter.read_bytes()).hexdigest()
+        other_digest = hashlib.sha256(charter.read_bytes() + b"\n").hexdigest()
+        keys = sorted(EXPECTED_CLEAN_INPUTS)
+        for recipe, agent, other in (("spec", ASTRA_CHIEF, QWEN_CHIEF), (QWEN, QWEN_CHIEF, ASTRA_CHIEF)):
+            with self.subTest(recipe=recipe):
+                valid = {"agent": agent, "charter_digest": digest}
+                wrapped = {"agents": {"review:chief": valid}}
+                self.assertEqual(check_compiled_chief(recipe, wrapped), charter)
+                extended = dict(valid, charter="charters/review-chief.md", charter_path=str(charter), inputs=keys[::-1])
+                self.assertEqual(check_compiled_chief(recipe, {"agents": {"review:chief": extended}}), charter)
+
+                def refuse(manifest, detail):
+                    with self.assertRaises(AssertionError) as caught:
+                        check_compiled_chief(recipe, manifest)
+                    self.assertEqual(str(caught.exception), f"{recipe} {detail}")
+
+                refuse(None, "manifest expected an object, got None")
+                refuse({"agents": []}, "manifest.agents expected an object, got []")
+                refuse({"agents": {}}, "manifest.agents missing review:chief")
+                refuse({"agents": {"review:chief": []}}, "review:chief expected an object, got []")
+                for field, value, reason in (
+                    ("agent", other, f"agent expected {agent!r}, got {other!r}"),
+                    ("charter_digest", other_digest, f"charter_digest expected {digest!r}, got {other_digest!r}"),
+                    ("charter", "other.md", f"charter expected {str(charter)!r}, got 'other.md'"),
+                    ("charter_path", "other.md", f"charter_path expected {str(charter)!r}, got 'other.md'"),
+                    ("charter", None, f"charter expected {str(charter)!r}, got None"),
+                    ("inputs", keys[:-1], f"inputs expected {keys!r}, got {keys[:-1]!r}"),
+                    ("inputs", keys + keys[:1], f"inputs expected {keys!r}, got {keys + keys[:1]!r}"),
+                    ("inputs", None, f"inputs expected {keys!r}, got None"),
+                    ("inputs", [0, "x"], f"inputs expected {keys!r}, got [0, 'x']"),
+                ):
+                    with self.subTest(field=field, value=value):
+                        amended = dict(extended, **{field: value})
+                        refuse({"agents": {"review:chief": amended}}, "review:chief " + reason)
+                for field in ("agent", "charter_digest"):
+                    amended = valid.copy()
+                    del amended[field]
+                    refuse({"agents": {"review:chief": amended}}, "review:chief missing " + field)
+                refuse({"agents": {"review:chief": {"model": "astra"}}}, "review:chief missing agent")
+                self.assertEqual(check_compiled_chief(recipe, wrapped), charter)
+
+    def test_compiled_agent_reference_must_resolve_to_the_shared_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            shutil.copytree(BROKKR / "agents", root / "agents")
+            path = root / "agents" / f"{ASTRA_CHIEF}.json"
+            definition = load(path.parent, path.name)
+            charter = root / "agents" / definition["charter"]
+            digest = hashlib.sha256(charter.read_bytes()).hexdigest()
+            manifest = {"agents": {"review:chief": {"agent": ASTRA_CHIEF, "charter_digest": digest}}}
+            self.assertEqual(check_compiled_chief("spec", manifest, brokkr_dir=root), charter.resolve())
+            sibling = charter.with_name("same-bytes.md")
+            sibling.write_bytes(charter.read_bytes())
+            definition["charter"] = str(sibling.relative_to(path.parent))
+            path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaises(SourceBindingError) as caught:
+                check_compiled_chief("spec", manifest, brokkr_dir=root)
+            self.assertEqual(caught.exception.recipe, "spec")
+            self.assertEqual(caught.exception.code, "wrong_charter_path")
+            self.assertEqual(caught.exception.detail, f"expected charter {charter.resolve()}, got {sibling.resolve()}")
 
 
 class SourceReviewBindingTests(unittest.TestCase):
@@ -1037,6 +1153,49 @@ class SourceReviewBindingTests(unittest.TestCase):
             "spec",
             "wrong_charter_path",
         )
+        run_case(
+            "missing_inputs",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].pop("inputs")),
+            "spec",
+            "missing_inputs",
+        )
+        run_case(
+            "empty_input",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].append("")),
+            "spec",
+            "invalid_inputs",
+        )
+        run_case(
+            "invalid_ancestor",
+            lambda r, a: edit_json(r / NEON / "bundle.json", lambda d: d.update(extends=7)),
+            NEON,
+            "invalid_extends",
+        )
+        run_case(
+            "unexpected_owner",
+            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"].pop("review")),
+            QWEN,
+            "unexpected_owner",
+        )
+        run_case(
+            "empty_sequence",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].update(sequence=[])),
+            "spec",
+            "wrong_final_step",
+        )
+        run_case(
+            "missing_agent",
+            lambda r, a: (a / f"{ASTRA_CHIEF}.json").unlink(),
+            "spec",
+            "missing_agent",
+        )
+        run_case(
+            "missing_charter",
+            lambda r, a: edit_json(a / f"{QWEN_CHIEF}.json", lambda d: d.pop("charter")),
+            QWEN,
+            "wrong_charter_path",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
