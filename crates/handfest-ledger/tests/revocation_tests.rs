@@ -605,7 +605,7 @@ mod duplicate_cutoffs {
     fn both_decisions_share_the_earliest_cutoff_in_either_order_and_source() {
         for case in [Case::new(false), Case::new(true)] {
             for (first, persist) in [(0, false), (1, false), (0, true), (1, true)] {
-                for time in [BEFORE, 300, 480, GAP, 900, 1500, BEFORE] {
+                for time in [BEFORE, 300, 480, GAP, 900] {
                     let mut ledger = SqliteLedger::open_in_memory().unwrap();
                     let files = case.snapshot(&mut ledger, first, persist);
                     case.assert_pair(
@@ -616,6 +616,11 @@ mod duplicate_cutoffs {
                     );
                     assert_eq!(ledger.verify_integrity().unwrap(), 2);
                 }
+                let mut ledger = SqliteLedger::open_in_memory().unwrap();
+                let files = case.snapshot(&mut ledger, first, persist);
+                case.assert_pair(&mut ledger, &files, 1500, Some(case.reason.as_str()));
+                case.assert_pair(&mut ledger, &files, BEFORE, None);
+                assert_eq!(ledger.verify_integrity().unwrap(), 4);
             }
         }
     }

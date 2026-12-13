@@ -489,12 +489,21 @@ mod duplicate_cutoffs {
                 if !persist {
                     files.insert(0, &case.paths[first]);
                 }
-                for time in [
-                    BEFORE, "10:05:00", "10:08:00", GAP, "10:15:00", "10:25:00", BEFORE,
-                ] {
+                for time in [BEFORE, "10:05:00", "10:08:00", GAP, "10:15:00"] {
                     let dir = case.db(persist.then_some(first));
                     case.assert_ruling(&dir.path().join("test.db"), time, &files, time != BEFORE);
                 }
+                let rewind_dir = case.db(persist.then_some(first));
+                let rewind_db = rewind_dir.path().join("test.db");
+                case.assert_ruling(&rewind_db, "10:25:00", &files, true);
+                case.assert_ruling(&rewind_db, BEFORE, &files, false);
+                assert_eq!(
+                    SqliteLedger::open_read_only(&rewind_db)
+                        .unwrap()
+                        .verify_integrity()
+                        .unwrap(),
+                    2
+                );
             }
         }
     }

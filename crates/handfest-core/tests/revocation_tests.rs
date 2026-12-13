@@ -981,7 +981,7 @@ fn assert_tie_control_pair(
 
 #[test]
 fn tied_cutoffs_retain_incumbent_and_match_single_statement_controls() {
-    let (alice, _bob, _carol, _agent, chain) = sample_three_hop_chain();
+    let (alice, _bob, _carol, agent, chain) = sample_three_hop_chain();
     let m0_id = chain[0].ast.mandate_id();
 
     let eff = ts("2026-11-26T10:00:00Z");
@@ -1020,7 +1020,7 @@ fn tied_cutoffs_retain_incumbent_and_match_single_statement_controls() {
     );
     early_start.proof.anchor_id = "anchor-early-start".to_string();
     let mut later_start = make_revocation(
-        alice,
+        alice.clone(),
         RevocationTarget::Mandate(m0_id),
         common_eff,
         Some("common-eff"),
@@ -1035,6 +1035,44 @@ fn tied_cutoffs_retain_incumbent_and_match_single_statement_controls() {
     };
     assert_tie_control_pair(&chain, &early_start, &later_start, common_eff, &eff_deny);
     assert_tie_control_pair(&chain, &later_start, &early_start, common_eff, &eff_deny);
+
+    let mut key_early_start = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(agent.key().clone()),
+        common_eff,
+        Some("common-eff-key"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:20:00Z"),
+    );
+    key_early_start.proof.anchor_id = "anchor-key-early-start".to_string();
+    let mut key_later_start = make_revocation(
+        alice,
+        RevocationTarget::Key(agent.key().clone()),
+        common_eff,
+        Some("common-eff-key"),
+        ts("2026-11-26T10:09:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    key_later_start.proof.anchor_id = "anchor-key-later-start".to_string();
+    let key_eff_deny = DenyReason::KeyRevoked {
+        hop: 2,
+        key_id: agent.key().clone(),
+        revocation_id: key_early_start.ast.revocation_id(),
+    };
+    assert_tie_control_pair(
+        &chain,
+        &key_early_start,
+        &key_later_start,
+        common_eff,
+        &key_eff_deny,
+    );
+    assert_tie_control_pair(
+        &chain,
+        &key_later_start,
+        &key_early_start,
+        common_eff,
+        &key_eff_deny,
+    );
 }
 
 #[test]
@@ -1124,6 +1162,29 @@ fn unrelated_unauthorized_and_separate_applicable_ids() {
     );
 }
 
+fn assert_competing_id_orders(
+    chain: &[VerifiedMandate],
+    base: &RevocationSnapshot,
+    a: &VerifiedRevocation,
+    b: &VerifiedRevocation,
+    now: i64,
+    expected: &DenyReason,
+) -> RevocationSnapshot {
+    assert_ne!(a.ast.revocation_id(), b.ast.revocation_id());
+    let mut last = base.clone();
+    for (first, second) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+        let mut s = base.clone();
+        s.insert(first).unwrap();
+        s.insert(second).unwrap();
+        assert_eq!(
+            check_chain_revocations(chain, &s, now),
+            Err(expected.clone())
+        );
+        last = s;
+    }
+    last
+}
+
 #[test]
 fn competing_applicable_distinct_ids_pin_hop_target_and_id_precedence() {
     let (alice, bob, _carol, _agent, chain) = sample_three_hop_chain();
@@ -1132,14 +1193,6 @@ fn competing_applicable_distinct_ids_pin_hop_target_and_id_precedence() {
     let t_end = ts("2026-11-26T10:10:00Z");
     let eff = ts("2026-11-26T10:00:00Z");
 
-    let from_key_rev = make_revocation(
-        alice.clone(),
-        RevocationTarget::Key(alice.key().clone()),
-        eff,
-        None,
-        t_at,
-        t_end,
-    );
     let to_key_rev = make_revocation(
         alice.clone(),
         RevocationTarget::Key(bob.key().clone()),
@@ -1148,24 +1201,48 @@ fn competing_applicable_distinct_ids_pin_hop_target_and_id_precedence() {
         t_at,
         t_end,
     );
-    let mut base = RevocationSnapshot::new();
-    let to_key_id = base.insert(to_key_rev).unwrap();
+    let mut to_base = RevocationSnapshot::new();
+    let to_key_id = to_base.insert(to_key_rev).unwrap();
     assert_eq!(
-        check_chain_revocations(&chain, &base, t_at),
+        check_chain_revocations(&chain, &to_base, t_at),
         Err(DenyReason::KeyRevoked {
             hop: 0,
             key_id: bob.key().clone(),
             revocation_id: to_key_id,
         })
     );
-    let from_key_id = base.insert(from_key_rev).unwrap();
-    assert_eq!(
-        check_chain_revocations(&chain, &base, t_at),
-        Err(DenyReason::KeyRevoked {
+
+    let from_key_a = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(alice.key().clone()),
+        eff,
+        Some("from-key-alpha"),
+        t_at,
+        t_end,
+    );
+    let from_key_b = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(alice.key().clone()),
+        eff,
+        Some("from-key-beta"),
+        t_at,
+        t_end,
+    );
+    let min_from_key_id = from_key_a
+        .ast
+        .revocation_id()
+        .min(from_key_b.ast.revocation_id());
+    let base = assert_competing_id_orders(
+        &chain,
+        &to_base,
+        &from_key_a,
+        &from_key_b,
+        t_at,
+        &DenyReason::KeyRevoked {
             hop: 0,
             key_id: alice.key().clone(),
-            revocation_id: from_key_id,
-        })
+            revocation_id: min_from_key_id,
+        },
     );
 
     let mandate_a = make_revocation(
@@ -1188,24 +1265,18 @@ fn competing_applicable_distinct_ids_pin_hop_target_and_id_precedence() {
         .ast
         .revocation_id()
         .min(mandate_b.ast.revocation_id());
-    assert_ne!(mandate_a.ast.revocation_id(), mandate_b.ast.revocation_id());
-
-    for (first, second) in [
-        (mandate_a.clone(), mandate_b.clone()),
-        (mandate_b, mandate_a),
-    ] {
-        let mut s = base.clone();
-        s.insert(first).unwrap();
-        s.insert(second).unwrap();
-        assert_eq!(
-            check_chain_revocations(&chain, &s, t_at),
-            Err(DenyReason::MandateRevoked {
-                hop: 0,
-                mandate_id: m0_id,
-                revocation_id: min_id,
-            })
-        );
-    }
+    assert_competing_id_orders(
+        &chain,
+        &base,
+        &mandate_a,
+        &mandate_b,
+        t_at,
+        &DenyReason::MandateRevoked {
+            hop: 0,
+            mandate_id: m0_id,
+            revocation_id: min_id,
+        },
+    );
 }
 
 #[test]
