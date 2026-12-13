@@ -301,9 +301,6 @@ impl FieldDomain {
         parent_set: &BTreeSet<Scalar>,
         mut contains: impl FnMut(&BTreeSet<Scalar>, &Scalar) -> bool,
     ) -> bool {
-        if parent_set.is_empty() {
-            return false;
-        }
         let (Some((lo, true)), Some((hi, true))) = (&self.lower, &self.upper) else {
             return false;
         };
@@ -685,6 +682,7 @@ mod interval_probe_counts {
     #[test]
     fn refuses_empty_parent_before_lookup() {
         check(Int(0), Int(1), &[], false, &[]);
+        check(d(0, 28), d(1, 28), &[], false, &[]);
     }
 
     #[test]
