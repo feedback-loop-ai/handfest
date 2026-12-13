@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import json
@@ -672,6 +673,29 @@ def _deeply_nested_json_payload() -> bytes:
         depth *= 4
 
 
+@contextlib.contextmanager
+def _enforced_int_max_str_digits():
+    get_limit = getattr(sys, "get_int_max_str_digits", None)
+    set_limit = getattr(sys, "set_int_max_str_digits", None)
+    if get_limit is None or set_limit is None:
+        yield None
+        return
+    default_limit = getattr(sys.int_info, "default_max_str_digits", 4300)
+    previous = get_limit()
+    if previous == 0 or previous > default_limit:
+        set_limit(default_limit)
+        try:
+            yield default_limit
+        finally:
+            set_limit(previous)
+    else:
+        yield previous
+
+
+def _oversized_int_literal(limit: int) -> bytes:
+    return b"1" + b"0" * limit
+
+
 class CleanReviewContractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -748,31 +772,34 @@ class CleanReviewContractTests(unittest.TestCase):
             ("neg_inf_constant", b'{"max_residual_severity":-Infinity,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "-Infinity"),
             ("u2028_separator", '{"max_residual_severity":"none",\u2028"has_security_residual":false,"spec_defect":false}'.encode("utf-8"), "invalid_json", None, (), None),
             ("unescaped_control_char", b'{"max_residual_severity":"no\tne","has_security_residual":false,"spec_defect":false}', "invalid_json", None, (), None),
-            (
-                "oversized_int",
-                b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":'
-                + b"1"
-                + b"0" * max(4300, getattr(sys, "get_int_max_str_digits", lambda: 4300)())
-                + b"}",
-                "invalid_json",
-                None,
-                (),
-                None,
-            ),
             ("deeply_nested", _deeply_nested_json_payload(), "invalid_json", None, (), None),
         ]
-        for base_label, base_bytes in (("compact", self.charter_bytes), ("reformatted", reformatted_base)):
-            for name, payload, expected_status, expected_field, expected_keys, detail_needle in cases:
-                with self.subTest(base=base_label, case=name):
-                    fixture = self.write_fixture(f"{base_label}_{name}", replace_clean_payload(base_bytes, payload))
-                    res = check_charter(fixture)
-                    self.assertFalse(res.passed)
-                    self.assertEqual(res.text_status, "matched")
-                    self.assertEqual(res.payload_status, expected_status)
-                    self.assertEqual(res.field, expected_field)
-                    self.assertEqual(res.keys, expected_keys)
-                    if detail_needle is not None:
-                        self.assertIn(detail_needle, res.payload_detail)
+        with _enforced_int_max_str_digits() as int_limit:
+            if int_limit is not None:
+                cases.append(
+                    (
+                        "oversized_int",
+                        b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":'
+                        + _oversized_int_literal(int_limit)
+                        + b"}",
+                        "invalid_json",
+                        None,
+                        (),
+                        None,
+                    )
+                )
+            for base_label, base_bytes in (("compact", self.charter_bytes), ("reformatted", reformatted_base)):
+                for name, payload, expected_status, expected_field, expected_keys, detail_needle in cases:
+                    with self.subTest(base=base_label, case=name):
+                        fixture = self.write_fixture(f"{base_label}_{name}", replace_clean_payload(base_bytes, payload))
+                        res = check_charter(fixture)
+                        self.assertFalse(res.passed)
+                        self.assertEqual(res.text_status, "matched")
+                        self.assertEqual(res.payload_status, expected_status)
+                        self.assertEqual(res.field, expected_field)
+                        self.assertEqual(res.keys, expected_keys)
+                        if detail_needle is not None:
+                            self.assertIn(detail_needle, res.payload_detail)
 
     def test_frame_failures_require_review_even_with_valid_json_elsewhere(self):
         elsewhere = (
@@ -916,16 +943,26 @@ class CleanReviewContractTests(unittest.TestCase):
         self.assertEqual(res_combined.payload_status, "missing_keys")
         self.assertEqual(res_combined.keys, ("has_security_residual", "max_residual_severity"))
 
-        oversized_int = b"1" + b"0" * max(4300, getattr(sys, "get_int_max_str_digits", lambda: 4300)())
-        for label, bad_payload in (
-            ("combined_drift_oversized_int", oversized_int),
-            ("combined_drift_deeply_nested", _deeply_nested_json_payload()),
-        ):
-            with self.subTest(case=label):
-                res_exc = check_charter(self.write_fixture(label, replace_clean_payload(attribution_edit, bad_payload)))
-                self.assertFalse(res_exc.passed)
-                self.assertEqual(res_exc.text_status, "changed")
-                self.assertEqual(res_exc.payload_status, "invalid_json")
+        with _enforced_int_max_str_digits() as int_limit:
+            malformed_combined = [
+                ("combined_drift_malformed_syntax", b'{"max_residual_severity":"none"'),
+                ("combined_drift_deeply_nested", _deeply_nested_json_payload()),
+            ]
+            if int_limit is not None:
+                malformed_combined.append(
+                    ("combined_drift_oversized_int", _oversized_int_literal(int_limit))
+                )
+            for label, bad_payload in malformed_combined:
+                with self.subTest(case=label):
+                    res_exc = check_charter(
+                        self.write_fixture(label, replace_clean_payload(attribution_edit, bad_payload))
+                    )
+                    self.assertFalse(res_exc.passed)
+                    self.assertEqual(res_exc.text_status, "changed")
+                    self.assertEqual(res_exc.payload_status, "invalid_json")
+                    self.assertIsNone(res_exc.payload)
+                    self.assertIsNone(res_exc.field)
+                    self.assertEqual(res_exc.keys, ())
 
         restored = self.write_fixture("restored", attribution_edit)
         self.assertEqual(check_charter(restored).text_status, "changed")
