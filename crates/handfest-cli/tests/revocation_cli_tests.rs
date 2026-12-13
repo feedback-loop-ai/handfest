@@ -358,6 +358,7 @@ mod duplicate_cutoffs {
     use handfest_anchors::{revocation_signing_payload, verify_revocation, AnchorError};
     use handfest_core::ast::parse_rfc3339_utc;
     use handfest_core::gate::{ProofShapeError, RevocationProofError, RevocationSnapshot};
+    use handfest_core::Verdict;
     use handfest_ledger::SqliteLedger;
     use std::process::Output;
 
@@ -496,6 +497,18 @@ mod duplicate_cutoffs {
                 let rewind_dir = case.db(persist.then_some(first));
                 let rewind_db = rewind_dir.path().join("test.db");
                 case.assert_ruling(&rewind_db, "10:25:00", &files, true);
+                let receipts = SqliteLedger::open_read_only(&rewind_db)
+                    .unwrap()
+                    .list_receipts()
+                    .unwrap();
+                assert_eq!(receipts.len(), 1);
+                assert_eq!(
+                    receipts[0].verdict,
+                    Verdict::Deny {
+                        reason: case.reason.clone(),
+                    }
+                );
+                assert!(receipts[0].verify_hash());
                 case.assert_ruling(&rewind_db, BEFORE, &files, false);
                 assert_eq!(
                     SqliteLedger::open_read_only(&rewind_db)

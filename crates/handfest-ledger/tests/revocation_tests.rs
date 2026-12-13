@@ -432,7 +432,7 @@ mod duplicate_cutoffs {
     use super::*;
     use handfest_core::ast::{Decimal, Scalar};
     use handfest_core::gate::DecisionReceipt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const FALLBACK: &str = "unmapped tool";
     const BEFORE: i64 = 299;
@@ -599,6 +599,31 @@ mod duplicate_cutoffs {
                 );
             }
         }
+
+        fn assert_denial_only_receipts(&self, ledger: &SqliteLedger) {
+            let expected = Verdict::Deny {
+                reason: self.reason.clone(),
+            };
+            let receipts = ledger.list_receipts().unwrap();
+            assert_eq!(receipts.len(), 2);
+            for receipt in &receipts {
+                assert_eq!(receipt.verdict, expected);
+                assert!(receipt.verify_hash());
+            }
+        }
+
+        fn denial_only_fixture(&self, file_name: &str) -> (tempfile::TempDir, PathBuf) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file_name);
+            {
+                let mut ledger = SqliteLedger::open(&path).unwrap();
+                let files = self.snapshot(&mut ledger, 0, false);
+                self.assert_pair(&mut ledger, &files, 1500, Some(self.reason.as_str()));
+            }
+            let ledger = SqliteLedger::open_read_only(&path).unwrap();
+            self.assert_denial_only_receipts(&ledger);
+            (dir, path)
+        }
     }
 
     #[test]
@@ -619,6 +644,7 @@ mod duplicate_cutoffs {
                 let mut ledger = SqliteLedger::open_in_memory().unwrap();
                 let files = case.snapshot(&mut ledger, first, persist);
                 case.assert_pair(&mut ledger, &files, 1500, Some(case.reason.as_str()));
+                case.assert_denial_only_receipts(&ledger);
                 case.assert_pair(&mut ledger, &files, BEFORE, None);
                 assert_eq!(ledger.verify_integrity().unwrap(), 4);
             }
@@ -740,5 +766,98 @@ mod duplicate_cutoffs {
             assert_eq!(rows.last(), Some(&receipt));
             case.assert_usage(&path, i64::try_from(count + 1).unwrap());
         }
+    }
+
+    #[test]
+    fn denial_only_audit_rejects_call_row_without_permit() {
+        let case = Case::new(false);
+        let (_dir, path) = case.denial_only_fixture("call-control.sqlite");
+        let root_id = case.chain[0].ast.mandate_id();
+        let root_id_str = root_id.to_string();
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let inserted = raw
+                .execute(
+                    "INSERT INTO quota_calls (mandate_id, calls) VALUES (?1, ?2)",
+                    (&root_id_str, 1_i64),
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+
+        let err = SqliteLedger::open_read_only(&path)
+            .unwrap()
+            .list_receipts()
+            .unwrap_err();
+        let expected =
+            format!("unexpected quota_calls row for {root_id} (calls=1) with no persisted permits");
+        assert!(
+            matches!(&err, LedgerError::Integrity(msg) if msg == &expected),
+            "expected Integrity({expected:?}), got {err:?}"
+        );
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let deleted = raw
+                .execute(
+                    "DELETE FROM quota_calls WHERE mandate_id = ?1",
+                    [&root_id_str],
+                )
+                .unwrap();
+            assert_eq!(deleted, 1);
+        }
+
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        case.assert_denial_only_receipts(&ledger);
+    }
+
+    #[test]
+    fn denial_only_audit_rejects_sum_row_without_permit() {
+        let case = Case::new(false);
+        let (_dir, path) = case.denial_only_fixture("sum-control.sqlite");
+        let root_id = case.chain[0].ast.mandate_id();
+        let root_id_str = root_id.to_string();
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let call_rows: i64 = raw
+                .query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(call_rows, 0);
+            let inserted = raw
+                .execute(
+                    "INSERT INTO quota_sums (mandate_id, unit, field, total) VALUES (?1, ?2, ?3, ?4)",
+                    (&root_id_str, "USD", "resource.amount", "7.5"),
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+
+        let err = SqliteLedger::open_read_only(&path)
+            .unwrap()
+            .list_receipts()
+            .unwrap_err();
+        let expected = format!(
+            "unexpected quota_sums row for {root_id} (USD, resource.amount) with no persisted permits"
+        );
+        assert!(
+            matches!(&err, LedgerError::Integrity(msg) if msg == &expected),
+            "expected Integrity({expected:?}), got {err:?}"
+        );
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let deleted = raw
+                .execute(
+                    "DELETE FROM quota_sums WHERE mandate_id = ?1 AND unit = ?2 AND field = ?3",
+                    (&root_id_str, "USD", "resource.amount"),
+                )
+                .unwrap();
+            assert_eq!(deleted, 1);
+        }
+
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        case.assert_denial_only_receipts(&ledger);
     }
 }
