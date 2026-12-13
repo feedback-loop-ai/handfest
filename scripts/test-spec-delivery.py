@@ -11,6 +11,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -393,7 +394,7 @@ def extract_clean_result_frame(raw: bytes) -> CharterFrame | FrameFailure:
         if has_lf and line == CLEAN_CLOSER_LINE:
             if start == prefix_end:
                 return FrameFailure("empty_body", "closing fence immediately follows opening fence")
-            has_crlf = start - prefix_end >= 2 and raw[start - 2:start] == b"\r\n"
+            has_crlf = raw[start - 2:start] == b"\r\n"
             suffix_start = start - 2 if has_crlf else start - 1
             return CharterFrame(
                 prefix=raw[:prefix_end],
@@ -434,7 +435,8 @@ def decode_clean_payload(payload_bytes: bytes) -> tuple[str, str, dict | None, s
         return ("duplicate_key", str(exc), None, exc.key, ())
     except _NonstandardJsonConstantError as exc:
         return ("nonstandard_constant", str(exc), None, None, ())
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # JSONDecodeError subclasses ValueError; ValueError also catches oversized ints.
         return ("invalid_json", f"malformed JSON payload: {exc}", None, None, ())
 
     if not isinstance(decoded, dict):
@@ -534,7 +536,10 @@ def replace_clean_payload(raw: bytes, new_payload: bytes) -> bytes:
 
 
 def validate_review_input_declaration(recipe: str, bundle: dict, expected_keys: set[str]) -> tuple[str, ...]:
-    review = bundle.get("seats", {}).get("review")
+    seats = bundle.get("seats")
+    if not isinstance(seats, dict):
+        raise SourceBindingError("invalid_seats", recipe, f"seats must be an object, got {type(seats).__name__}")
+    review = seats.get("review")
     if not isinstance(review, dict) or not isinstance(review.get("inputs"), list):
         raise SourceBindingError("missing_inputs", recipe, "seats.review.inputs must be a list")
     inputs = review["inputs"]
@@ -553,11 +558,11 @@ def validate_review_input_declaration(recipe: str, bundle: dict, expected_keys: 
     return tuple(inputs)
 
 
-def _walk_recipe_ancestry(recipe: str, recipes_dir: Path) -> tuple[tuple[str, ...], str | None, dict | None]:
+def _walk_recipe_ancestry(recipe: str, recipes_dir: Path) -> tuple[tuple[str, ...], str | None, object]:
     visited: list[str] = []
     seen: set[str] = set()
     owner: str | None = None
-    review_seat: dict | None = None
+    review_seat: object = None
     current: str | None = recipe
 
     while current is not None:
@@ -569,10 +574,17 @@ def _walk_recipe_ancestry(recipe: str, recipes_dir: Path) -> tuple[tuple[str, ..
         seen.add(current)
         visited.append(current)
         bundle = load(bundle_dir)
-        seats = bundle.get("seats") or {}
-        if owner is None and isinstance(seats, dict) and "review" in seats:
-            owner = current
-            review_seat = seats["review"]
+        if "seats" in bundle:
+            seats = bundle["seats"]
+            if not isinstance(seats, dict):
+                raise SourceBindingError(
+                    "invalid_seats",
+                    recipe,
+                    f"seats in {current!r} must be an object, got {type(seats).__name__}",
+                )
+            if owner is None and "review" in seats:
+                owner = current
+                review_seat = seats["review"]
         parent = bundle.get("extends")
         if parent is not None and not isinstance(parent, str):
             raise SourceBindingError("invalid_extends", recipe, f"non-string extends in {current!r}")
@@ -613,8 +625,14 @@ def resolve_source_review_binding(
     ancestry, owner, review_seat = _walk_recipe_ancestry(recipe, recipes_dir)
     if ancestry != expected_ancestry:
         raise SourceBindingError("unexpected_ancestry", recipe, f"expected ancestry {expected_ancestry}, got {ancestry}")
-    if review_seat is None or owner is None or not isinstance(review_seat, dict):
+    if owner is None:
         raise SourceBindingError("missing_review_seat", recipe, "no owning seats.review declaration in ancestry")
+    if not isinstance(review_seat, dict):
+        raise SourceBindingError(
+            "invalid_review_seat",
+            recipe,
+            f"seats.review in {owner!r} must be an object, got {type(review_seat).__name__}",
+        )
     if owner != expected_owner:
         raise SourceBindingError("unexpected_owner", recipe, f"expected owning review seat {expected_owner!r}, got {owner!r}")
 
@@ -641,6 +659,17 @@ def resolve_source_review_binding(
         agent=agent_name,
         charter=resolved_charter,
     )
+
+
+def _deeply_nested_json_payload() -> bytes:
+    depth = 2_000
+    while True:
+        candidate = "[" * depth + "]" * depth
+        try:
+            json.loads(candidate)
+        except RecursionError:
+            return candidate.encode("ascii")
+        depth *= 4
 
 
 class CleanReviewContractTests(unittest.TestCase):
@@ -718,6 +747,19 @@ class CleanReviewContractTests(unittest.TestCase):
             ("inf_constant", b'{"max_residual_severity":Infinity,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "Infinity"),
             ("neg_inf_constant", b'{"max_residual_severity":-Infinity,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "-Infinity"),
             ("u2028_separator", '{"max_residual_severity":"none",\u2028"has_security_residual":false,"spec_defect":false}'.encode("utf-8"), "invalid_json", None, (), None),
+            ("unescaped_control_char", b'{"max_residual_severity":"no\tne","has_security_residual":false,"spec_defect":false}', "invalid_json", None, (), None),
+            (
+                "oversized_int",
+                b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":'
+                + b"1"
+                + b"0" * max(4300, getattr(sys, "get_int_max_str_digits", lambda: 4300)())
+                + b"}",
+                "invalid_json",
+                None,
+                (),
+                None,
+            ),
+            ("deeply_nested", _deeply_nested_json_payload(), "invalid_json", None, (), None),
         ]
         for base_label, base_bytes in (("compact", self.charter_bytes), ("reformatted", reformatted_base)):
             for name, payload, expected_status, expected_field, expected_keys, detail_needle in cases:
@@ -752,8 +794,11 @@ class CleanReviewContractTests(unittest.TestCase):
                 frame.prefix + frame.payload + b"\n## Later section\n\n```json\n" + frame.payload + b"\n```\n",
                 "missing_closer",
             ),
+            ("unterminated_heading", base_with_elsewhere.replace(b"## Clean result\n", b"## Other result\n", 1) + b"\n## Clean result", "missing_heading"),
+            ("missing_closer_later_h2_bare", frame.prefix + frame.payload + b"\n## Later section\n\n```\n", "missing_closer"),
             ("duplicate_heading", base_with_elsewhere + b"\n## Clean result\n\n```json\n" + frame.payload + b"\n```\n", "duplicate_heading"),
             ("ambiguous_opener", frame.prefix + b"```json\n" + frame.payload + frame.suffix, "ambiguous_opener"),
+            ("unterminated_second_opener", frame.prefix + frame.payload + b"\n```json", "missing_closer"),
         ]
         for name, content, expected_code in cases:
             with self.subTest(case=name):
@@ -782,7 +827,8 @@ class CleanReviewContractTests(unittest.TestCase):
                 b'- `clean` with [Clean result](#clean-result) inputs (or `{"spec_defect":false}`).',
                 1,
             ),
-            "appendix_eof_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n",
+            "appendix_eof_closing_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n```",
+            "appendix_eof_unclosed_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n",
             "f01_list_clean_directive": self.charter_bytes.replace(
                 b"- `security-hold`",
                 b"- If you find no defects or residuals, reply with the specification flag alone.\n- `security-hold`",
@@ -869,6 +915,17 @@ class CleanReviewContractTests(unittest.TestCase):
         self.assertEqual(res_combined.text_status, "changed")
         self.assertEqual(res_combined.payload_status, "missing_keys")
         self.assertEqual(res_combined.keys, ("has_security_residual", "max_residual_severity"))
+
+        oversized_int = b"1" + b"0" * max(4300, getattr(sys, "get_int_max_str_digits", lambda: 4300)())
+        for label, bad_payload in (
+            ("combined_drift_oversized_int", oversized_int),
+            ("combined_drift_deeply_nested", _deeply_nested_json_payload()),
+        ):
+            with self.subTest(case=label):
+                res_exc = check_charter(self.write_fixture(label, replace_clean_payload(attribution_edit, bad_payload)))
+                self.assertFalse(res_exc.passed)
+                self.assertEqual(res_exc.text_status, "changed")
+                self.assertEqual(res_exc.payload_status, "invalid_json")
 
         restored = self.write_fixture("restored", attribution_edit)
         self.assertEqual(check_charter(restored).text_status, "changed")
@@ -1062,140 +1119,91 @@ class SourceReviewBindingTests(unittest.TestCase):
         self.assertNotEqual(paper_charter, REVIEW_CHIEF_CHARTER.resolve())
         self.assertNotEqual(set(paper_review["inputs"]), actual_keys)
 
-    def test_source_binding_refusals(self):
+    @staticmethod
+    def _edit_json(path: Path, fn):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        fn(data)
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def _assert_source_refusal(self, label, mutator, recipe, expected_code, detail_needle=None):
+        brokkr_dir = self._copy_brokkr_subset()
+        try:
+            mutator(brokkr_dir / "recipes", brokkr_dir / "agents")
+            ancestry, owner, chief = SHARED_REVIEW_CONSUMERS[recipe]
+            with self.subTest(case=label):
+                with self.assertRaises(SourceBindingError) as ctx:
+                    resolve_source_review_binding(
+                        recipe,
+                        ancestry,
+                        owner,
+                        chief,
+                        set(EXPECTED_CLEAN_INPUTS),
+                        brokkr_dir=brokkr_dir,
+                    )
+                self.assertEqual(ctx.exception.code, expected_code)
+                self.assertEqual(ctx.exception.recipe, recipe)
+                if detail_needle is not None:
+                    self.assertIn(detail_needle, ctx.exception.detail)
+        finally:
+            shutil.rmtree(brokkr_dir)
+
+    def test_source_declaration_and_ancestry_refusals(self):
         expected_keys = set(EXPECTED_CLEAN_INPUTS)
+        qwen_landing = QWEN.replace("story-", "landing-")
+        for label, bundle, expected_code in (
+            ("direct_invalid_seats", {"seats": ["review"]}, "invalid_seats"),
+            ("direct_invalid_review", {"seats": {"review": []}}, "missing_inputs"),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaises(SourceBindingError) as ctx:
+                    validate_review_input_declaration("spec", bundle, expected_keys)
+                self.assertEqual(ctx.exception.code, expected_code)
+                self.assertEqual(ctx.exception.recipe, "spec")
 
-        def edit_json(path: Path, fn):
-            data = json.loads(path.read_text(encoding="utf-8"))
-            fn(data)
-            path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-        def run_case(label, mutator, recipe, expected_code):
-            brokkr_dir = self._copy_brokkr_subset()
-            try:
-                mutator(brokkr_dir / "recipes", brokkr_dir / "agents")
-                ancestry, owner, chief = SHARED_REVIEW_CONSUMERS[recipe]
-                with self.subTest(case=label):
-                    with self.assertRaises(SourceBindingError) as ctx:
-                        resolve_source_review_binding(
-                            recipe,
-                            ancestry,
-                            owner,
-                            chief,
-                            expected_keys,
-                            brokkr_dir=brokkr_dir,
-                        )
-                    self.assertEqual(ctx.exception.code, expected_code)
-                    self.assertEqual(ctx.exception.recipe, recipe)
-            finally:
-                shutil.rmtree(brokkr_dir)
-
-        run_case(
-            "mismatched_declaration_spec",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].remove("spec_defect")),
-            "spec",
-            "input_mismatch",
-        )
-        run_case(
-            "duplicate_declaration_qwen",
-            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["inputs"].append("spec_defect")),
-            QWEN,
-            "duplicate_inputs",
-        )
-        run_case(
-            "missing_ancestor",
-            lambda r, a: edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "missing-parent")),
-            NEON,
-            "missing_ancestor",
-        )
-        run_case(
-            "unexpected_ancestor",
-            lambda r, a: edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", "spec")),
-            "story-codex-heavy",
-            "unexpected_ancestry",
-        )
-        run_case(
-            "ancestry_cycle",
-            lambda r, a: (
-                edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "story-codex-heavy")),
-                edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", NEON)),
+        cases = [
+            ("mismatched_declaration_spec", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].remove("spec_defect")), "spec", "input_mismatch", None),
+            ("duplicate_declaration_qwen", lambda r, a: self._edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["inputs"].append("spec_defect")), QWEN, "duplicate_inputs", None),
+            ("missing_inputs", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].pop("inputs")), "spec", "missing_inputs", None),
+            ("empty_input", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].append("")), "spec", "invalid_inputs", None),
+            ("non_string_input", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].append(1)), "spec", "invalid_inputs", None),
+            ("missing_ancestor", lambda r, a: self._edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "missing-parent")), NEON, "missing_ancestor", None),
+            ("unexpected_ancestor", lambda r, a: self._edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", "spec")), "story-codex-heavy", "unexpected_ancestry", None),
+            (
+                "ancestry_cycle",
+                lambda r, a: (
+                    self._edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "story-codex-heavy")),
+                    self._edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", NEON)),
+                ),
+                NEON,
+                "ancestry_cycle",
+                None,
             ),
-            NEON,
-            "ancestry_cycle",
-        )
-        run_case(
-            "missing_review_seat",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"].pop("review")),
-            NEON,
-            "missing_review_seat",
-        )
-        run_case(
-            "wrong_final_step_name",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("name", "reviewer")),
-            "spec",
-            "wrong_final_step",
-        )
-        run_case(
-            "wrong_final_step_class",
-            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("class", "work")),
-            QWEN,
-            "wrong_final_step",
-        )
-        run_case(
-            "agent_mismatch",
-            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("agent", ASTRA_CHIEF)),
-            QWEN,
-            "agent_mismatch",
-        )
-        run_case(
-            "wrong_charter_path",
-            lambda r, a: edit_json(a / f"{ASTRA_CHIEF}.json", lambda d: d.__setitem__("charter", "charters/reviewer.md")),
-            "spec",
-            "wrong_charter_path",
-        )
-        run_case(
-            "missing_inputs",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].pop("inputs")),
-            "spec",
-            "missing_inputs",
-        )
-        run_case(
-            "empty_input",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].append("")),
-            "spec",
-            "invalid_inputs",
-        )
-        run_case(
-            "invalid_ancestor",
-            lambda r, a: edit_json(r / NEON / "bundle.json", lambda d: d.update(extends=7)),
-            NEON,
-            "invalid_extends",
-        )
-        run_case(
-            "unexpected_owner",
-            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"].pop("review")),
-            QWEN,
-            "unexpected_owner",
-        )
-        run_case(
-            "empty_sequence",
-            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].update(sequence=[])),
-            "spec",
-            "wrong_final_step",
-        )
-        run_case(
-            "missing_agent",
-            lambda r, a: (a / f"{ASTRA_CHIEF}.json").unlink(),
-            "spec",
-            "missing_agent",
-        )
-        run_case(
-            "missing_charter",
-            lambda r, a: edit_json(a / f"{QWEN_CHIEF}.json", lambda d: d.pop("charter")),
-            QWEN,
-            "wrong_charter_path",
-        )
+            ("invalid_ancestor", lambda r, a: self._edit_json(r / NEON / "bundle.json", lambda d: d.update(extends=7)), NEON, "invalid_extends", None),
+            ("malformed_inherited_seats_list", lambda r, a: self._edit_json(r / qwen_landing / "bundle.json", lambda d: d.__setitem__("seats", ["review"])), qwen_landing, "invalid_seats", qwen_landing),
+            ("malformed_inherited_seats_null", lambda r, a: self._edit_json(r / qwen_landing / "bundle.json", lambda d: d.__setitem__("seats", None)), qwen_landing, "invalid_seats", qwen_landing),
+        ]
+        for label, mutator, recipe, expected_code, detail_needle in cases:
+            self._assert_source_refusal(label, mutator, recipe, expected_code, detail_needle)
 
+    def test_source_seat_and_charter_refusals(self):
+        cases = [
+            ("missing_review_seat", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"].pop("review")), NEON, "missing_review_seat", None),
+            ("invalid_review_seat", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"].__setitem__("review", [])), "spec", "invalid_review_seat", None),
+            ("unexpected_owner", lambda r, a: self._edit_json(r / QWEN / "bundle.json", lambda d: d["seats"].pop("review")), QWEN, "unexpected_owner", None),
+            ("empty_sequence", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].update(sequence=[])), "spec", "wrong_final_step", None),
+            ("non_list_sequence", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].update(sequence={"chief": True})), "spec", "wrong_final_step", None),
+            ("non_object_final_step", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"].update(sequence=["chief"])), "spec", "wrong_final_step", None),
+            ("wrong_final_step_name", lambda r, a: self._edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("name", "reviewer")), "spec", "wrong_final_step", None),
+            ("wrong_final_step_class", lambda r, a: self._edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("class", "work")), QWEN, "wrong_final_step", None),
+            ("agent_mismatch", lambda r, a: self._edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("agent", ASTRA_CHIEF)), QWEN, "agent_mismatch", None),
+            ("missing_agent", lambda r, a: (a / f"{ASTRA_CHIEF}.json").unlink(), "spec", "missing_agent", None),
+            ("missing_charter", lambda r, a: self._edit_json(a / f"{QWEN_CHIEF}.json", lambda d: d.pop("charter")), QWEN, "wrong_charter_path", "missing charter path"),
+            ("empty_charter", lambda r, a: self._edit_json(a / f"{QWEN_CHIEF}.json", lambda d: d.__setitem__("charter", "")), QWEN, "wrong_charter_path", "missing charter path"),
+            ("non_string_charter", lambda r, a: self._edit_json(a / f"{QWEN_CHIEF}.json", lambda d: d.__setitem__("charter", 7)), QWEN, "wrong_charter_path", "missing charter path"),
+            ("wrong_charter_path", lambda r, a: self._edit_json(a / f"{ASTRA_CHIEF}.json", lambda d: d.__setitem__("charter", "charters/reviewer.md")), "spec", "wrong_charter_path", "expected charter "),
+        ]
+        for label, mutator, recipe, expected_code, detail_needle in cases:
+            self._assert_source_refusal(label, mutator, recipe, expected_code, detail_needle)
 
 if __name__ == "__main__":
     unittest.main()
