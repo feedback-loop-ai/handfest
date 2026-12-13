@@ -1,6 +1,6 @@
 {
-  "route": "delivery",
   "feature": "129-hf-906",
+  "route": "delivery",
   "repos": [
     {
       "name": "handfest",
