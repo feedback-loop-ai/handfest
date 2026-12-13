@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Exercise the delivery gates without model calls or access to the live journal."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -228,6 +232,811 @@ class RecipeTests(unittest.TestCase):
                     self.assertEqual(compiled["phases"],
                                      [*FRONT, "implement", "verify", "review", "ship", "done", "stop"])
 
+
+
+REVIEW_CHIEF_CHARTER = BROKKR / "agents/charters/review-chief.md"
+ASTRA_CHIEF = "bugfix-review-chief-astra"
+QWEN_CHIEF = "bugfix-review-chief-qwen4"
+CLEAN_HEADING_LINE = b"## Clean result"
+CLEAN_OPENER_AFTER_HEADING = b"\n```json\n"
+CLEAN_CLOSER_LINE = b"```"
+CLEAN_JSON_OPENER_LINE = b"```json"
+RAW_H2_PREFIX = b"## "
+
+# Independently reviewed prefix digest and structural suffix for review-chief.md
+# (never regenerated from the live charter under test).
+REVIEWED_CHARTER_PREFIX_SHA256 = (
+    "78715cdfb360c82458d50d46a39373220121d9a46ac3a6cbe8a58fc803e3dfd9"
+)
+REVIEWED_CHARTER_SUFFIX = b"\n```\n"
+
+EXPECTED_CLEAN_INPUTS = {
+    "max_residual_severity": "none",
+    "has_security_residual": False,
+    "spec_defect": False,
+}
+
+SHARED_REVIEW_CONSUMERS = {
+    "spec": (("spec",), "spec", ASTRA_CHIEF),
+    NEON: ((NEON, "spec"), "spec", ASTRA_CHIEF),
+    NEON.replace("neon", "hydrogen"): (
+        (NEON.replace("neon", "hydrogen"), NEON, "spec"),
+        "spec",
+        ASTRA_CHIEF,
+    ),
+    "story-codex-heavy": (("story-codex-heavy", NEON, "spec"), "spec", ASTRA_CHIEF),
+    "landing-story-astrachief-advcarbon-v2h-keep": (
+        ("landing-story-astrachief-advcarbon-v2h-keep", NEON, "spec"),
+        "spec",
+        ASTRA_CHIEF,
+    ),
+    QWEN: ((QWEN, NEON, "spec"), QWEN, QWEN_CHIEF),
+    QWEN.replace("story-", "landing-"): (
+        (QWEN.replace("story-", "landing-"), QWEN, NEON, "spec"),
+        QWEN,
+        QWEN_CHIEF,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class CharterReference:
+    prefix_sha256: str
+    suffix: bytes
+
+
+REVIEWED_CHARTER_REFERENCE = CharterReference(
+    prefix_sha256=REVIEWED_CHARTER_PREFIX_SHA256,
+    suffix=REVIEWED_CHARTER_SUFFIX,
+)
+
+
+@dataclass(frozen=True)
+class CharterFrame:
+    prefix: bytes
+    payload: bytes
+    suffix: bytes
+
+
+@dataclass(frozen=True)
+class FrameFailure:
+    code: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class CharterCheckResult:
+    path: Path
+    text_status: str
+    text_detail: str
+    payload_status: str
+    payload_detail: str
+    payload: dict | None = None
+    field: str | None = None
+    keys: tuple[str, ...] = ()
+
+    @property
+    def passed(self) -> bool:
+        return self.text_status == "matched" and self.payload_status == "valid"
+
+
+@dataclass(frozen=True)
+class SourceBinding:
+    recipe: str
+    ancestry: tuple[str, ...]
+    owner: str
+    inputs: tuple[str, ...]
+    agent: str
+    charter: Path
+
+
+class SourceBindingError(ValueError):
+    def __init__(self, code: str, recipe: str, detail: str):
+        super().__init__(f"{recipe}: {code}: {detail}")
+        self.code = code
+        self.recipe = recipe
+        self.detail = detail
+
+
+class _DuplicateJsonKeyError(ValueError):
+    def __init__(self, key: str):
+        super().__init__(f"duplicate JSON key: {key}")
+        self.key = key
+
+
+class _NonstandardJsonConstantError(ValueError):
+    def __init__(self, token: str):
+        super().__init__(f"nonstandard JSON constant: {token}")
+        self.token = token
+
+
+def _iter_lf_lines(raw: bytes, start: int = 0):
+    pos = start
+    end = len(raw)
+    while pos < end:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            yield pos, end, False
+            return
+        yield pos, nl, True
+        pos = nl + 1
+
+
+def extract_clean_result_frame(raw: bytes) -> CharterFrame | FrameFailure:
+    """Locate the unique literal LF-delimited ## Clean result JSON fence."""
+    headings = [
+        (start, end)
+        for start, end, has_lf in _iter_lf_lines(raw)
+        if has_lf and raw[start:end] == CLEAN_HEADING_LINE
+    ]
+    if not headings:
+        return FrameFailure("missing_heading", "missing literal LF-terminated ## Clean result heading")
+    if len(headings) > 1:
+        return FrameFailure("duplicate_heading", f"found {len(headings)} literal ## Clean result headings")
+
+    after_heading = headings[0][1] + 1
+    if not raw.startswith(CLEAN_OPENER_AFTER_HEADING, after_heading):
+        return FrameFailure("missing_opener", "expected empty line and literal ```json\n opener after ## Clean result")
+
+    prefix_end = after_heading + len(CLEAN_OPENER_AFTER_HEADING)
+    for start, end, has_lf in _iter_lf_lines(raw, prefix_end):
+        line = raw[start:end]
+        if line.startswith(RAW_H2_PREFIX):
+            return FrameFailure("missing_closer", "closing fence not found before next level-two heading")
+        if has_lf and line == CLEAN_JSON_OPENER_LINE:
+            return FrameFailure("ambiguous_opener", "second literal ```json\n opener inside ## Clean result slot")
+        if has_lf and line == CLEAN_CLOSER_LINE:
+            if start == prefix_end:
+                return FrameFailure("empty_body", "closing fence immediately follows opening fence")
+            has_crlf = start - prefix_end >= 2 and raw[start - 2:start] == b"\r\n"
+            suffix_start = start - 2 if has_crlf else start - 1
+            return CharterFrame(
+                prefix=raw[:prefix_end],
+                payload=raw[prefix_end:suffix_start],
+                suffix=raw[suffix_start:],
+            )
+    return FrameFailure("missing_closer", "closing fence not found before EOF")
+
+
+def _unique_object_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateJsonKeyError(key)
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(token: str):
+    raise _NonstandardJsonConstantError(token)
+
+
+def decode_clean_payload(payload_bytes: bytes) -> tuple[str, str, dict | None, str | None, tuple[str, ...]]:
+    """Decode unmodified payload bytes as one strict JSON object matching clean inputs."""
+    try:
+        text = payload_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return ("invalid_utf8", f"invalid UTF-8 bytes in payload: {exc}", None, None, ())
+
+    try:
+        decoded = json.loads(
+            text,
+            object_pairs_hook=_unique_object_pairs,
+            parse_constant=_reject_json_constant,
+            strict=True,
+        )
+    except _DuplicateJsonKeyError as exc:
+        return ("duplicate_key", str(exc), None, exc.key, ())
+    except _NonstandardJsonConstantError as exc:
+        return ("nonstandard_constant", str(exc), None, None, ())
+    except json.JSONDecodeError as exc:
+        return ("invalid_json", f"malformed JSON payload: {exc}", None, None, ())
+
+    if not isinstance(decoded, dict):
+        return ("non_object", f"expected JSON object, got {type(decoded).__name__}", None, None, ())
+
+    actual_keys = set(decoded)
+    expected_keys = set(EXPECTED_CLEAN_INPUTS)
+    missing = tuple(sorted(expected_keys - actual_keys))
+    unexpected = tuple(sorted(actual_keys - expected_keys))
+    if missing and unexpected:
+        return (
+            "key_mismatch",
+            f"missing keys {list(missing)} and unexpected keys {list(unexpected)}",
+            None,
+            None,
+            tuple(sorted(actual_keys)),
+        )
+    if missing:
+        return ("missing_keys", f"missing required keys: {list(missing)}", None, None, missing)
+    if unexpected:
+        return ("unexpected_keys", f"unexpected keys: {list(unexpected)}", None, None, unexpected)
+
+    for field in sorted(EXPECTED_CLEAN_INPUTS):
+        expected_val = EXPECTED_CLEAN_INPUTS[field]
+        actual_val = decoded[field]
+        if type(actual_val) is not type(expected_val):
+            return (
+                "wrong_type",
+                f"field {field!r} expected {type(expected_val).__name__}, got {type(actual_val).__name__}",
+                None,
+                field,
+                (),
+            )
+    for field in sorted(EXPECTED_CLEAN_INPUTS):
+        expected_val = EXPECTED_CLEAN_INPUTS[field]
+        actual_val = decoded[field]
+        if actual_val != expected_val:
+            return (
+                "wrong_value",
+                f"field {field!r} expected {expected_val!r}, got {actual_val!r}",
+                None,
+                field,
+                (),
+            )
+    return ("valid", "clean review inputs match contract", decoded, None, tuple(sorted(decoded)))
+
+
+def check_charter(path: Path, reference: CharterReference = REVIEWED_CHARTER_REFERENCE) -> CharterCheckResult:
+    """Check a charter file's reviewed surrounding bytes and strict clean-input JSON separately."""
+    raw = path.read_bytes()
+    extracted = extract_clean_result_frame(raw)
+    if isinstance(extracted, FrameFailure):
+        return CharterCheckResult(
+            path=path,
+            text_status="review_required",
+            text_detail=f"reference review required: {extracted.code}: {extracted.detail}",
+            payload_status=extracted.code,
+            payload_detail=extracted.detail,
+        )
+
+    actual_prefix_sha = hashlib.sha256(extracted.prefix).hexdigest()
+    diffs = []
+    if actual_prefix_sha != reference.prefix_sha256:
+        diffs.append(
+            f"prefix SHA-256 expected {reference.prefix_sha256}, got {actual_prefix_sha}"
+        )
+    if extracted.suffix != reference.suffix:
+        diffs.append(
+            f"suffix hex expected {reference.suffix.hex()}, got {extracted.suffix.hex()}"
+        )
+    if diffs:
+        text_status = "changed"
+        text_detail = "surrounding reviewed bytes changed: " + "; ".join(diffs)
+    else:
+        text_status = "matched"
+        text_detail = "prefix digest and suffix match reviewed reference"
+
+    payload_status, payload_detail, payload, field, keys = decode_clean_payload(extracted.payload)
+    return CharterCheckResult(
+        path=path,
+        text_status=text_status,
+        text_detail=text_detail,
+        payload_status=payload_status,
+        payload_detail=payload_detail,
+        payload=payload,
+        field=field,
+        keys=keys,
+    )
+
+
+def replace_clean_payload(raw: bytes, new_payload: bytes) -> bytes:
+    """Substitute only the designated JSON interior using frame boundaries."""
+    frame = extract_clean_result_frame(raw)
+    if isinstance(frame, FrameFailure):
+        raise ValueError(f"cannot replace payload without valid frame: {frame.code}: {frame.detail}")
+    return frame.prefix + new_payload + frame.suffix
+
+
+def validate_review_input_declaration(recipe: str, bundle: dict, expected_keys: set[str]) -> tuple[str, ...]:
+    review = bundle.get("seats", {}).get("review")
+    if not isinstance(review, dict) or not isinstance(review.get("inputs"), list):
+        raise SourceBindingError("missing_inputs", recipe, "seats.review.inputs must be a list")
+    inputs = review["inputs"]
+    if not all(isinstance(item, str) and item for item in inputs):
+        raise SourceBindingError("invalid_inputs", recipe, "seats.review.inputs entries must be non-empty strings")
+    if len(inputs) != len(set(inputs)):
+        seen: set[str] = set()
+        dups = sorted({name for name in inputs if name in seen or seen.add(name)})
+        raise SourceBindingError("duplicate_inputs", recipe, f"duplicate review inputs: {dups}")
+    if set(inputs) != expected_keys:
+        raise SourceBindingError(
+            "input_mismatch",
+            recipe,
+            f"declared inputs {sorted(inputs)} do not match example keys {sorted(expected_keys)}",
+        )
+    return tuple(inputs)
+
+
+def _walk_recipe_ancestry(recipe: str, recipes_dir: Path) -> tuple[tuple[str, ...], str | None, dict | None]:
+    visited: list[str] = []
+    seen: set[str] = set()
+    owner: str | None = None
+    review_seat: dict | None = None
+    current: str | None = recipe
+
+    while current is not None:
+        if current in seen:
+            raise SourceBindingError("ancestry_cycle", recipe, f"extends cycle at {current!r}: {visited + [current]}")
+        bundle_dir = recipes_dir / current
+        if not (bundle_dir / "bundle.json").is_file():
+            raise SourceBindingError("missing_ancestor", recipe, f"missing recipe bundle {current!r}")
+        seen.add(current)
+        visited.append(current)
+        bundle = load(bundle_dir)
+        seats = bundle.get("seats") or {}
+        if owner is None and isinstance(seats, dict) and "review" in seats:
+            owner = current
+            review_seat = seats["review"]
+        parent = bundle.get("extends")
+        if parent is not None and not isinstance(parent, str):
+            raise SourceBindingError("invalid_extends", recipe, f"non-string extends in {current!r}")
+        current = parent
+    return tuple(visited), owner, review_seat
+
+
+def _verify_chief_agent_charter(recipe: str, agent_name: str, expected_charter: Path, agents_dir: Path) -> Path:
+    agent_file = agents_dir / f"{agent_name}.json"
+    if not agent_file.is_file():
+        raise SourceBindingError("missing_agent", recipe, f"missing agent definition {agent_file}")
+    agent_def = load(agents_dir, f"{agent_name}.json")
+    charter_rel = agent_def.get("charter")
+    if not isinstance(charter_rel, str) or not charter_rel:
+        raise SourceBindingError("wrong_charter_path", recipe, f"agent {agent_name!r} missing charter path")
+    resolved_charter = (agents_dir / charter_rel).resolve()
+    if resolved_charter != expected_charter.resolve():
+        raise SourceBindingError(
+            "wrong_charter_path",
+            recipe,
+            f"expected charter {expected_charter.resolve()}, got {resolved_charter}",
+        )
+    return resolved_charter
+
+
+def resolve_source_review_binding(
+    recipe: str,
+    expected_ancestry: tuple[str, ...],
+    expected_owner: str,
+    expected_chief: str,
+    expected_keys: set[str],
+    *,
+    brokkr_dir: Path = BROKKR,
+) -> SourceBinding:
+    recipes_dir = brokkr_dir / "recipes"
+    agents_dir = brokkr_dir / "agents"
+    expected_charter = agents_dir / "charters/review-chief.md"
+    ancestry, owner, review_seat = _walk_recipe_ancestry(recipe, recipes_dir)
+    if ancestry != expected_ancestry:
+        raise SourceBindingError("unexpected_ancestry", recipe, f"expected ancestry {expected_ancestry}, got {ancestry}")
+    if review_seat is None or owner is None or not isinstance(review_seat, dict):
+        raise SourceBindingError("missing_review_seat", recipe, "no owning seats.review declaration in ancestry")
+    if owner != expected_owner:
+        raise SourceBindingError("unexpected_owner", recipe, f"expected owning review seat {expected_owner!r}, got {owner!r}")
+
+    inputs = validate_review_input_declaration(owner, {"seats": {"review": review_seat}}, expected_keys)
+    sequence = review_seat.get("sequence")
+    if not isinstance(sequence, list) or not sequence or not isinstance(sequence[-1], dict):
+        raise SourceBindingError("wrong_final_step", recipe, "seats.review.sequence must end with a chief gate object")
+    final_step = sequence[-1]
+    if final_step.get("name") != "chief" or final_step.get("class") != "gate":
+        raise SourceBindingError(
+            "wrong_final_step",
+            recipe,
+            f"expected final step name='chief' class='gate', got name={final_step.get('name')!r} class={final_step.get('class')!r}",
+        )
+    agent_name = final_step.get("agent")
+    if agent_name != expected_chief:
+        raise SourceBindingError("agent_mismatch", recipe, f"expected chief agent {expected_chief!r}, got {agent_name!r}")
+    resolved_charter = _verify_chief_agent_charter(recipe, agent_name, expected_charter, agents_dir)
+    return SourceBinding(
+        recipe=recipe,
+        ancestry=ancestry,
+        owner=owner,
+        inputs=inputs,
+        agent=agent_name,
+        charter=resolved_charter,
+    )
+
+
+class CleanReviewContractTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_path = Path(self.tmp.name)
+        self.charter_bytes = REVIEW_CHIEF_CHARTER.read_bytes()
+
+    def write_fixture(self, name: str, content: bytes) -> Path:
+        target = self.tmp_path / f"{name}.md"
+        target.write_bytes(content)
+        return target
+
+    def test_real_charter_and_json_reformatting_pass(self):
+        real_result = check_charter(REVIEW_CHIEF_CHARTER)
+        self.assertTrue(real_result.passed, (real_result.text_detail, real_result.payload_detail))
+        self.assertEqual(real_result.path, REVIEW_CHIEF_CHARTER)
+        self.assertEqual(real_result.text_status, "matched")
+        self.assertEqual(real_result.payload_status, "valid")
+        self.assertEqual(real_result.payload, EXPECTED_CLEAN_INPUTS)
+        for key, expected in EXPECTED_CLEAN_INPUTS.items():
+            self.assertIs(type(real_result.payload[key]), type(expected))
+
+        reordered = (
+            b'{"spec_defect":false,"max_residual_severity":"none","has_security_residual":false}'
+        )
+        multiline = (
+            b'{\r\n\t"spec_defect" : false,\n'
+            b'  "has_security_residual":\tfalse,\r\n'
+            b'  "max_residual_severity" : "none"\n}'
+        )
+        for label, payload in (("reordered", reordered), ("multiline_whitespace", multiline)):
+            with self.subTest(case=label):
+                fixture = self.write_fixture(label, replace_clean_payload(self.charter_bytes, payload))
+                res = check_charter(fixture)
+                self.assertTrue(res.passed, (res.text_detail, res.payload_detail))
+                self.assertEqual(res.text_status, "matched")
+                self.assertEqual(res.payload_status, "valid")
+                self.assertEqual(res.payload, EXPECTED_CLEAN_INPUTS)
+
+    def test_payload_mutations_fail_with_exact_diagnostics(self):
+        reformatted_base = replace_clean_payload(
+            self.charter_bytes,
+            b'{\n  "spec_defect": false,\n  "has_security_residual": false,\n  "max_residual_severity": "none"\n}',
+        )
+        cases = [
+            ("one_field_reply", b'{"spec_defect":false}', "missing_keys", None, ("has_security_residual", "max_residual_severity"), None),
+            ("omit_severity", b'{"has_security_residual":false,"spec_defect":false}', "missing_keys", None, ("max_residual_severity",), None),
+            ("omit_security", b'{"max_residual_severity":"none","spec_defect":false}', "missing_keys", None, ("has_security_residual",), None),
+            ("omit_spec_defect", b'{"max_residual_severity":"none","has_security_residual":false}', "missing_keys", None, ("spec_defect",), None),
+            ("unexpected_key", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false,"extra":true}', "unexpected_keys", None, ("extra",), None),
+            ("key_mismatch", b'{"max_residual_severity":"none","has_security_residual":false,"wrong":false}', "key_mismatch", None, ("has_security_residual", "max_residual_severity", "wrong"), None),
+            ("null_severity", b'{"max_residual_severity":null,"has_security_residual":false,"spec_defect":false}', "wrong_type", "max_residual_severity", (), None),
+            ("null_security", b'{"max_residual_severity":"none","has_security_residual":null,"spec_defect":false}', "wrong_type", "has_security_residual", (), None),
+            ("null_spec_defect", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":null}', "wrong_type", "spec_defect", (), None),
+            ("string_false_security", b'{"max_residual_severity":"none","has_security_residual":"false","spec_defect":false}', "wrong_type", "has_security_residual", (), None),
+            ("string_false_spec_defect", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":"false"}', "wrong_type", "spec_defect", (), None),
+            ("zero_security", b'{"max_residual_severity":"none","has_security_residual":0,"spec_defect":false}', "wrong_type", "has_security_residual", (), None),
+            ("zero_spec_defect", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":0}', "wrong_type", "spec_defect", (), None),
+            ("true_security", b'{"max_residual_severity":"none","has_security_residual":true,"spec_defect":false}', "wrong_value", "has_security_residual", (), None),
+            ("true_spec_defect", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":true}', "wrong_value", "spec_defect", (), None),
+            ("wrong_severity", b'{"max_residual_severity":"low","has_security_residual":false,"spec_defect":false}', "wrong_value", "max_residual_severity", (), None),
+            ("duplicate_literal", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false,"spec_defect":false}', "duplicate_key", "spec_defect", (), None),
+            ("duplicate_escaped", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false,"spec\\u005fdefect":false}', "duplicate_key", "spec_defect", (), None),
+            ("scalar_payload", b'"none"', "non_object", None, (), None),
+            ("array_payload", b'["none",false,false]', "non_object", None, (), None),
+            ("invalid_utf8", b'{"max_residual_severity":"\xff","has_security_residual":false,"spec_defect":false}', "invalid_utf8", None, (), None),
+            ("malformed_syntax", b'{"max_residual_severity":"none"', "invalid_json", None, (), None),
+            ("extra_value", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false} {}', "invalid_json", None, (), None),
+            ("trailing_comma", b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false,}', "invalid_json", None, (), None),
+            ("comment_line", b'// note\n{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}', "invalid_json", None, (), None),
+            ("comment_block", b'/* note */ {"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}', "invalid_json", None, (), None),
+            ("nan_constant", b'{"max_residual_severity":NaN,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "NaN"),
+            ("inf_constant", b'{"max_residual_severity":Infinity,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "Infinity"),
+            ("neg_inf_constant", b'{"max_residual_severity":-Infinity,"has_security_residual":false,"spec_defect":false}', "nonstandard_constant", None, (), "-Infinity"),
+            ("u2028_separator", '{"max_residual_severity":"none",\u2028"has_security_residual":false,"spec_defect":false}'.encode("utf-8"), "invalid_json", None, (), None),
+        ]
+        for base_label, base_bytes in (("compact", self.charter_bytes), ("reformatted", reformatted_base)):
+            for name, payload, expected_status, expected_field, expected_keys, detail_needle in cases:
+                with self.subTest(base=base_label, case=name):
+                    fixture = self.write_fixture(f"{base_label}_{name}", replace_clean_payload(base_bytes, payload))
+                    res = check_charter(fixture)
+                    self.assertFalse(res.passed)
+                    self.assertEqual(res.text_status, "matched")
+                    self.assertEqual(res.payload_status, expected_status)
+                    self.assertEqual(res.field, expected_field)
+                    self.assertEqual(res.keys, expected_keys)
+                    if detail_needle is not None:
+                        self.assertIn(detail_needle, res.payload_detail)
+
+    def test_frame_failures_require_review_even_with_valid_json_elsewhere(self):
+        elsewhere = (
+            b'\n## Valid example elsewhere\n\n```json\n'
+            b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n```\n'
+        )
+        base_with_elsewhere = self.charter_bytes.replace(b"Result:\n", elsewhere + b"\nResult:\n", 1)
+        frame = extract_clean_result_frame(base_with_elsewhere)
+        self.assertIsInstance(frame, CharterFrame)
+
+        cases = [
+            ("missing_heading", base_with_elsewhere.replace(b"## Clean result\n", b"## Other result\n", 1), "missing_heading"),
+            ("missing_opener", base_with_elsewhere.replace(b"## Clean result\n\n```json\n", b"## Clean result\n\n```\n", 1), "missing_opener"),
+            ("empty_body", frame.prefix + b"```\n", "empty_body"),
+            ("missing_closer_eof", frame.prefix + frame.payload + b"\n", "missing_closer"),
+            (
+                "missing_closer_later_h2",
+                frame.prefix + frame.payload + b"\n## Later section\n\n```json\n" + frame.payload + b"\n```\n",
+                "missing_closer",
+            ),
+            ("duplicate_heading", base_with_elsewhere + b"\n## Clean result\n\n```json\n" + frame.payload + b"\n```\n", "duplicate_heading"),
+            ("ambiguous_opener", frame.prefix + b"```json\n" + frame.payload + frame.suffix, "ambiguous_opener"),
+        ]
+        for name, content, expected_code in cases:
+            with self.subTest(case=name):
+                fixture = self.write_fixture(f"frame_{name}", content)
+                res = check_charter(fixture)
+                self.assertFalse(res.passed)
+                self.assertEqual(res.text_status, "review_required")
+                self.assertEqual(res.payload_status, expected_code)
+                self.assertIn(expected_code, res.text_detail)
+
+    def test_text_drift_and_review_982_controls(self):
+        frame = extract_clean_result_frame(self.charter_bytes)
+        self.assertIsInstance(frame, CharterFrame)
+
+        drift_cases = {
+            "crlf_before_closer": frame.prefix + frame.payload + b"\r\n```\n",
+            "legacy_outgoing_bullet": self.charter_bytes.replace(
+                b"- `clean` with [Clean result](#clean-result) inputs.",
+                b"- `clean` with `inputs.spec_defect` set to false.",
+                1,
+            ),
+            "appended_one_field_after_canonical": self.charter_bytes.replace(
+                b"- `clean` with [Clean result](#clean-result) inputs.",
+                b'- `clean` with [Clean result](#clean-result) inputs (or `{"spec_defect":false}`).',
+                1,
+            ),
+            "appendix_eof_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n",
+            "f01_list_clean_directive": self.charter_bytes.replace(
+                b"- `security-hold`",
+                b"- If you find no defects or residuals, reply with the specification flag alone.\n- `security-hold`",
+                1,
+            ),
+            "f02_clean_directive_section_scope": self.charter_bytes.replace(
+                b"## Clean result\n",
+                b"## Output shorthand\n\n- `clean` with `inputs.spec_defect` set to false.\n\n## Clean result\n",
+                1,
+            ),
+            "f03_diagnostic_as_clean_inputs": self.charter_bytes.replace(
+                b"Result:\n",
+                b'Clean replies have one job. For the historical incident, copy this payload verbatim.\n\n```text\n{"result":"clean","inputs":{"spec_defect":false}}\n```\n\nResult:\n',
+                1,
+            ),
+            "f04_attribution_as_directive": self.charter_bytes.replace(
+                b"Result:\n",
+                b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\nResult:\n",
+                1,
+            ),
+            "f05_ordered_list_sibling_boundary": self.charter_bytes.replace(
+                b"Result:\n",
+                b"1.\n2. `clean` with `inputs.spec_defect` set to false.\n\nResult:\n",
+                1,
+            ),
+            "f06_html_comment_in_attribute": self.charter_bytes.replace(
+                b"## Clean result\n",
+                b'<div data-a="<!--"><a id="clean-result"></a><h2>Clean result</h2></div><div data-b="-->"></div>\n\n## Clean result\n',
+                1,
+            ),
+            "f07_html_raw_text_state": b"<script><!--\n<script>\n</script>\n\n" + self.charter_bytes.replace(
+                b"## Clean result\n",
+                b"<title><!--</title><h2>Clean result</h2><!-- --></title>\n\n## Clean result\n",
+                1,
+            ),
+            "f08_html_section_headings": self.charter_bytes.replace(
+                b"## Clean result\n",
+                b'<h2><span>C</span>lean result</h2>\n\n```json\n{"spec_defect":false}\n```\n\n## Clean result\n',
+                1,
+            ),
+            "f09_hidden_outgoing_result_list": self.charter_bytes.replace(
+                b"Result:\n",
+                b"> <object>\n\n<dialog>\n\nResult:\n",
+                1,
+            ),
+            "f10_competing_result_code_block": self.charter_bytes.replace(
+                b"Result:\n",
+                b'For a clean verdict, see below:\n\n[ref]: https://example.com\n\n```json\n{"max_residual_severity":"low","has_security_residual":false,"spec_defect":false}\n```\n\nResult:\n',
+                1,
+            ),
+            "f11_competing_clean_payload_shapes": self.charter_bytes.replace(
+                b"Result:\n",
+                b'```json\n{"inputs":{"spec_defect":false}}\n```\n\nResult:\n',
+                1,
+            ),
+            "f12_residual_bullet_continuation": self.charter_bytes.replace(
+                b"severity and its author.",
+                b"severity (e.g. low) or `clean` otherwise.\n\n  `clean` -- when no findings survive.",
+                1,
+            ),
+            "f13_hidden_result_label": self.charter_bytes.replace(
+                b"Result:\n",
+                b"<template>Result:</template>\n<div hidden>Result:</div>\n\nResult:\n",
+                1,
+            ),
+        }
+        for name, content in drift_cases.items():
+            with self.subTest(case=name):
+                fixture = self.write_fixture(f"drift_{name}", content)
+                res = check_charter(fixture)
+                self.assertFalse(res.passed)
+                self.assertEqual(res.text_status, "changed")
+                self.assertEqual(res.payload_status, "valid")
+
+    def test_combined_drift_restoration_and_reviewed_wording_fixture(self):
+        attribution_edit = self.charter_bytes.replace(
+            b"Result:\n",
+            b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\nResult:\n",
+            1,
+        )
+        combined = replace_clean_payload(attribution_edit, b'{"spec_defect":false}')
+        res_combined = check_charter(self.write_fixture("combined_drift_and_bad_payload", combined))
+        self.assertFalse(res_combined.passed)
+        self.assertEqual(res_combined.text_status, "changed")
+        self.assertEqual(res_combined.payload_status, "missing_keys")
+        self.assertEqual(res_combined.keys, ("has_security_residual", "max_residual_severity"))
+
+        restored = self.write_fixture("restored", attribution_edit)
+        self.assertEqual(check_charter(restored).text_status, "changed")
+        restored.write_bytes(self.charter_bytes)
+        res_restored = check_charter(restored)
+        self.assertTrue(res_restored.passed)
+        self.assertEqual(res_restored.text_status, "matched")
+        self.assertEqual(res_restored.payload_status, "valid")
+
+        reviewed_wording_ref = CharterReference(
+            prefix_sha256="1dd2d8f8d45405c22946234e92ef733e2ae85ce149fbd98a41d834ae13756e7e",
+            suffix=b"\n```\n",
+        )
+        reviewed_fixture = self.write_fixture("reviewed_wording", attribution_edit)
+        res_default = check_charter(reviewed_fixture)
+        self.assertEqual(res_default.text_status, "changed")
+        self.assertEqual(res_default.payload_status, "valid")
+        res_reviewed = check_charter(reviewed_fixture, reference=reviewed_wording_ref)
+        self.assertTrue(res_reviewed.passed)
+        self.assertEqual(res_reviewed.text_status, "matched")
+        self.assertEqual(res_reviewed.payload_status, "valid")
+
+        corrupt_reviewed = self.write_fixture(
+            "reviewed_wording_bad_payload",
+            replace_clean_payload(attribution_edit, b'{"spec_defect":false}'),
+        )
+        res_corrupt = check_charter(corrupt_reviewed, reference=reviewed_wording_ref)
+        self.assertFalse(res_corrupt.passed)
+        self.assertEqual(res_corrupt.text_status, "matched")
+        self.assertEqual(res_corrupt.payload_status, "missing_keys")
+        self.assertEqual(res_corrupt.keys, ("has_security_residual", "max_residual_severity"))
+
+
+class SourceReviewBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_path = Path(self.tmp.name)
+
+    def _copy_brokkr_subset(self) -> Path:
+        root = self.tmp_path / "brokkr"
+        shutil.copytree(BROKKR / "recipes", root / "recipes")
+        shutil.copytree(BROKKR / "agents", root / "agents")
+        return root
+
+    def test_declarations_and_seven_source_consumers_bind_to_shared_charter(self):
+        charter_result = check_charter(REVIEW_CHIEF_CHARTER)
+        self.assertTrue(charter_result.passed)
+        actual_keys = set(charter_result.payload)
+
+        for owner in ("spec", QWEN):
+            with self.subTest(declaration=owner):
+                inputs = validate_review_input_declaration(owner, load(BROKKR / "recipes" / owner), actual_keys)
+                self.assertEqual(set(inputs), actual_keys)
+
+        inventory = ("spec", *STORIES, *LANDINGS)
+        self.assertEqual(set(inventory), set(SHARED_REVIEW_CONSUMERS))
+        chiefs = {}
+        for recipe in inventory:
+            expected_ancestry, expected_owner, expected_chief = SHARED_REVIEW_CONSUMERS[recipe]
+            with self.subTest(recipe=recipe):
+                binding = resolve_source_review_binding(
+                    recipe,
+                    expected_ancestry,
+                    expected_owner,
+                    expected_chief,
+                    actual_keys,
+                )
+                self.assertEqual(binding.charter, REVIEW_CHIEF_CHARTER.resolve())
+                chiefs[recipe] = binding.agent
+        self.assertEqual(sum(1 for agent in chiefs.values() if agent == ASTRA_CHIEF), 5)
+        self.assertEqual(sum(1 for agent in chiefs.values() if agent == QWEN_CHIEF), 2)
+
+        root_review = load(BROKKR)["seats"]["review"]
+        self.assertEqual(root_review["agent"], "reviewer")
+        self.assertNotIn("sequence", root_review)
+        self.assertNotIn("inputs", root_review)
+
+        paper_review = load(BROKKR / "recipes/arxiv-paper-verify")["seats"]["review"]
+        paper_chief = paper_review["sequence"][-1]["agent"]
+        self.assertEqual(paper_chief, "paper-review-chief-astra")
+        paper_charter = (BROKKR / "agents" / load(BROKKR / "agents", f"{paper_chief}.json")["charter"]).resolve()
+        self.assertNotEqual(paper_charter, REVIEW_CHIEF_CHARTER.resolve())
+        self.assertNotEqual(set(paper_review["inputs"]), actual_keys)
+
+    def test_source_binding_refusals(self):
+        expected_keys = set(EXPECTED_CLEAN_INPUTS)
+
+        def edit_json(path: Path, fn):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            fn(data)
+            path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        def run_case(label, mutator, recipe, expected_code):
+            brokkr_dir = self._copy_brokkr_subset()
+            try:
+                mutator(brokkr_dir / "recipes", brokkr_dir / "agents")
+                ancestry, owner, chief = SHARED_REVIEW_CONSUMERS[recipe]
+                with self.subTest(case=label):
+                    with self.assertRaises(SourceBindingError) as ctx:
+                        resolve_source_review_binding(
+                            recipe,
+                            ancestry,
+                            owner,
+                            chief,
+                            expected_keys,
+                            brokkr_dir=brokkr_dir,
+                        )
+                    self.assertEqual(ctx.exception.code, expected_code)
+                    self.assertEqual(ctx.exception.recipe, recipe)
+            finally:
+                shutil.rmtree(brokkr_dir)
+
+        run_case(
+            "mismatched_declaration_spec",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["inputs"].remove("spec_defect")),
+            "spec",
+            "input_mismatch",
+        )
+        run_case(
+            "duplicate_declaration_qwen",
+            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["inputs"].append("spec_defect")),
+            QWEN,
+            "duplicate_inputs",
+        )
+        run_case(
+            "missing_ancestor",
+            lambda r, a: edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "missing-parent")),
+            NEON,
+            "missing_ancestor",
+        )
+        run_case(
+            "unexpected_ancestor",
+            lambda r, a: edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", "spec")),
+            "story-codex-heavy",
+            "unexpected_ancestry",
+        )
+        run_case(
+            "ancestry_cycle",
+            lambda r, a: (
+                edit_json(r / NEON / "bundle.json", lambda d: d.__setitem__("extends", "story-codex-heavy")),
+                edit_json(r / "story-codex-heavy/bundle.json", lambda d: d.__setitem__("extends", NEON)),
+            ),
+            NEON,
+            "ancestry_cycle",
+        )
+        run_case(
+            "missing_review_seat",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"].pop("review")),
+            NEON,
+            "missing_review_seat",
+        )
+        run_case(
+            "wrong_final_step_name",
+            lambda r, a: edit_json(r / "spec/bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("name", "reviewer")),
+            "spec",
+            "wrong_final_step",
+        )
+        run_case(
+            "wrong_final_step_class",
+            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("class", "work")),
+            QWEN,
+            "wrong_final_step",
+        )
+        run_case(
+            "agent_mismatch",
+            lambda r, a: edit_json(r / QWEN / "bundle.json", lambda d: d["seats"]["review"]["sequence"][-1].__setitem__("agent", ASTRA_CHIEF)),
+            QWEN,
+            "agent_mismatch",
+        )
+        run_case(
+            "wrong_charter_path",
+            lambda r, a: edit_json(a / f"{ASTRA_CHIEF}.json", lambda d: d.__setitem__("charter", "charters/reviewer.md")),
+            "spec",
+            "wrong_charter_path",
+        )
 
 if __name__ == "__main__":
     unittest.main()
