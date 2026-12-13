@@ -946,6 +946,8 @@ fn lattice_bounded_decimal_transitions_and_interior_gap() {
     let skipped = d(i128::MAX / 10 + 1, 26);
     let zero = d(0, 28);
     check(&[zero.clone(), lo.clone(), hi.clone()], &lo, &hi, true);
+    check(std::slice::from_ref(&hi), &lo, &hi, false);
+    check(std::slice::from_ref(&lo), &lo, &hi, false);
     check(&[zero.clone(), hi.clone()], &lo, &hi, false);
     check(&[zero.clone(), lo.clone()], &lo, &hi, false);
     check(&[lo.clone(), skipped.clone()], &lo, &skipped, false);
