@@ -2,82 +2,81 @@
 
 ## Interface
 
-The shared chief is the last step of `seats.review.sequence`. Its verdict and typed inputs go to Brokkr. The charter's clean example supplies the value of `inputs` for the chief's genuinely clean verdict.
+The shared chief is the last gate in `seats.review.sequence`. In the reviewed charter, the outgoing `clean` bullet under `What synthesis is for` reads ``- `clean` with [Clean result](#clean-result) inputs.`` The linked fenced example supplies the contents of `inputs`.
 
 ```json
 {"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}
 ```
 
-The outgoing `clean` bullet delegates its entire `inputs` value to the `## Clean result` section. In the `Result:` list under `## What synthesis is for`, require this exact single-line bullet.
+### Reviewed instructions and payload framing
 
-```markdown
-- `clean` with [Clean result](#clean-result) inputs.
-```
+Read UTF-8 charter bytes as-is. The reserved slot starts at the unique complete LF-terminated line `## Clean result`, beginning at byte zero or directly after LF. The heading is followed by one empty line and the literal opening line `\x60\x60\x60json\n`. The first bare closing fence line within this slot, before a subsequent raw level-two heading or EOF, must use exactly three backticks and end in LF. The prefix ends immediately after the LF that terminates the opening fence. The suffix starts with the line ending immediately before the closing fence. Treat CRLF there as one structural separator and compare both bytes to the reference. The reviewed separators are LF. A closing fence immediately after the opening line leaves no body and fails framing. A missing heading, opener or closer is a framing failure. Multiple literal reserved headings are ambiguous. A second opener inside the slot before its closer is an ambiguous frame. Everything after its closing fence belongs to the reviewed suffix, including any subsequently added examples. Check these literal delimiters without resolving headings, links or visibility across Markdown and HTML. The original reviewed charter has one visible clean example, and a reviewer must check that property on any candidate reference change.
 
-Require one outgoing `clean` entry in this list. Match the whole line immediately after `Result:` and require the `residual` bullet to begin on the next line. Additional text on the line or a continuation before `residual` fails the outgoing binding check even when the link and target are valid.
+Compare the prefix's SHA-256 and the exact suffix to fixed, independently derived expectations. Review 982's charter has whole-file SHA-256 `65de1c89d5ff7a18b7c5ae0570ae4ad6102ee1105d9fec833d810eede0297001`. Its prefix is 6,929 bytes with SHA-256 `78715cdfb360c82458d50d46a39373220121d9a46ac3a6cbe8a58fc803e3dfd9`, and its suffix is `0a6060600a` in hex. The whole-file digest identifies the historical positive control. The expected prefix and suffix are maintained in the test file and never derived from its live input. Directly review the complete diff, the link and its unique target, and all existing chief obligations before accepting any deliberate reference update in the same code review.
 
-Require one `## Clean result` section outside fenced content. Its only content is one fenced JSON block, bounded by that heading and the next level-two section or end of file. Ignore the incoming example under `## What you are handed`. Reject a missing or ambiguous section or block, decode exactly one object with duplicate detection, and check the field set, types and values. Report the charter or recipe path and the violated condition through `unittest`. This interface exercises the prompt contract. Brokkr handles live refusal and routing. [Shared charter](../../../.brokkr/agents/charters/review-chief.md) · [Delivery tests](../../../scripts/test-spec-delivery.py)
+Decode the unmodified interior as strict UTF-8 and exactly one JSON object. Use the standard JSON decoder with duplicate-name detection in `object_pairs_hook` and rejection of `NaN` and infinities through `parse_constant`. Reject syntax and decoding errors, including extra values, comments, trailing commas and non-JSON separators. Require the exact three decoded names and exact types and values shown above. Spaces, tabs, LF and CR inside the payload are allowed wherever JSON permits whitespace. Internal CRLF is ordinary JSON whitespace. The structural separators follow the byte reference. Key order is immaterial. Feed the original interior to the decoder without Unicode line splitting, trimming or reserialization. The incoming panel illustration under `What you are handed` is outside this slot.
+
+The check reports the charter path and two outcomes. The text outcome is matched, changed, or requires review because the frame is missing or ambiguous. The payload outcome is valid or gives the specific failure, such as a frame, UTF-8 or JSON syntax error, duplicate name, non-object, missing or unexpected names, wrong type or wrong value. An identifiable valid payload still reports valid on changed text, including when a legacy instruction accompanies the correct link and block. A payload-only mutation keeps the matching reference. Overall success requires both checks to pass. A framing failure prevents claiming either a matched reference or a valid payload.
 
 ### Recipe bindings
 
-| Recipe | Source of effective review seat | Final gate agent |
+| Consumer | Source ancestry to owning review seat | Final gate agent |
 | --- | --- | --- |
-| `spec` | Base spec recipe | `bugfix-review-chief-astra` |
-| `story-astrachief-neon-advcarbon-v2h-keep` | Inherits from `spec` | `bugfix-review-chief-astra` |
-| `story-astrachief-hydrogen-advcarbon-v2h-keep` | Inherits through Neon | `bugfix-review-chief-astra` |
-| `story-codex-heavy` | Inherits through Neon | `bugfix-review-chief-astra` |
-| `landing-story-astrachief-advcarbon-v2h-keep` | Inherits through Neon | `bugfix-review-chief-astra` |
-| `story-claude-dsh-qwen4chief` | Qwen review override | `bugfix-review-chief-qwen4` |
-| `landing-claude-dsh-qwen4chief` | Inherits the Qwen override | `bugfix-review-chief-qwen4` |
+| `spec` | Declares the base review seat | `bugfix-review-chief-astra` |
+| `story-astrachief-neon-advcarbon-v2h-keep` | Extends `spec` | `bugfix-review-chief-astra` |
+| `story-astrachief-hydrogen-advcarbon-v2h-keep` | Extends Neon, then `spec` | `bugfix-review-chief-astra` |
+| `story-codex-heavy` | Extends Neon, then `spec` | `bugfix-review-chief-astra` |
+| `landing-story-astrachief-advcarbon-v2h-keep` | Extends Neon, then `spec` | `bugfix-review-chief-astra` |
+| `story-claude-dsh-qwen4chief` | Extends Neon and declares the Qwen review override | `bugfix-review-chief-qwen4` |
+| `landing-claude-dsh-qwen4chief` | Extends the Qwen story | `bugfix-review-chief-qwen4` |
 
-Both IDs resolve to `.brokkr/agents/charters/review-chief.md`. Reuse the JSON from `brokkr library compile --bundle <directory>` already consumed by `RecipeTests.test_resolved_recipes_compile`. Inspect the effective review binding, including the compiled manifest's `review:chief` seat, and establish agent identity and the actual charter from the compiled evidence. Where the compiler yields the agent reference, resolve it through the corresponding repository agent declaration. Use the actual reference for this lookup. Compare the resolved path to the shared charter and check the effective input declarations wherever exposed by the CLI. Keep declaration checks unconditional. [Recipe sources](../../../.brokkr/recipes) · [Astra chief declaration](../../../.brokkr/agents/bugfix-review-chief-astra.json) · [Qwen chief declaration](../../../.brokkr/agents/bugfix-review-chief-qwen4.json)
+Use `load` to check actual declarations and `extends` pointers. For the seven known consumers, walk to the owning `seats.review` declaration and assert the expected source ancestry, exact required key set, last sequence step named `chief` with class `gate`, expected agent and actual `charter` path relative to the selected agent definition. Use the actual parsed JSON keys for comparison to each of the two declaration lists and reject duplicate names in the lists. Missing or cyclic ancestry, an absent review seat, incorrect final step, agent mismatch and wrong charter path fail the source check with the recipe and failed condition. Include disposable controls for the new source refusal paths. [Base bundle](../../../.brokkr/recipes/spec/bundle.json) · [Qwen override](../../../.brokkr/recipes/story-claude-dsh-qwen4chief/bundle.json) · [Astra agent](../../../.brokkr/agents/bugfix-review-chief-astra.json) · [Qwen agent](../../../.brokkr/agents/bugfix-review-chief-qwen4.json)
+
+Reuse `RecipeTests.test_resolved_recipes_compile` and the compiler's `manifest.agents["review:chief"]` entry. Require the actual compiled chief identity and charter evidence for each consumer. Compare the compiler's charter identity to the shared path or its digest to the actual shared file bytes, using the emitted charter evidence. If the manifest supplies an agent reference and a charter digest, resolve the actual reference through its agent definition and check the digest too. Assert the effective input declarations where the CLI exposes them. Decide the precise compiled field names from real output of the installed CLI. An unrecognized output shape, missing identity evidence, compiler failure or mismatched binding fails verification. Only an absent CLI skips the compiled checks. The root and paper bundles stay in the compile smoke check. [Existing compile test](../../../scripts/test-spec-delivery.py) · [Prior compiled-check evidence](../../../.brokkr/state/tasks/handfest-roadmap/HF-906-prior/positions-correctness.json)
 
 ### Acceptance and refusal checks
 
-| Test fixture | Expected observation |
+Run the real charter and disposable cases through the same byte reader, framing and decoder. Locate payload mutations by the frame, so the fixtures work against both the compact example and a reformatted positive. For duplicate tests, modify raw JSON so both occurrences reach the decoder.
+
+| Fixture | Expected observation |
 | --- | --- |
-| Real amended charter | The outgoing example passes exact key, type and value checks against both declarations. |
-| Observed `{"spec_defect":false}` and three independent single-key omissions | A field-set mismatch identifies the missing names. |
-| Set each field to null in turn | Each field fails its type check. |
-| For each flag independently use `"false"`, `0` or `true` | Strings and numbers fail type checks. Boolean true fails the value check. |
-| Change severity to another string, such as `"low"` | The severity value check fails. |
-| Duplicate an existing key with the same value | Decoding fails on the duplicate even though a last-value-wins decode would yield valid contents. |
-| Add an unexpected key | The field-set check fails. |
-| Remove the clean example, or replace it with the one-field object, while placing a valid object in another charter section | The former fails extraction and the latter fails the field-set check. |
-| Restore the one-field outgoing bullet while leaving the valid clean section in place | The clean instruction fails the binding check. |
-| Append the instruction to use `{"spec_defect":false}` to the canonical outgoing bullet on a disposable charter copy. Keep the exact link and valid section and block. | The checker rejects the T006 fixture at the outgoing binding check. The link still resolves and the example still passes the object checks. |
-| Add the same conflicting instruction on an indented continuation line between the canonical outgoing line and `residual`, with the valid section and block intact | The checker rejects the T006 fixture at the outgoing binding check even though the canonical line matches. |
-| Duplicate the clean section or block, insert malformed JSON, or substitute a valid non-object JSON value | The checker fails at the relevant extraction, decoding or object-shape check. |
+| Real amended charter, reversed member order and multiline JSON whitespace using spaces, tabs, LF and internal CRLF | Text matches and payload is valid. |
+| Add CR to the structural LF immediately before the closing fence | Text changes and the payload remains valid. |
+| Observed `{"spec_defect":false}`, each of the three single-key omissions and an unexpected key | Text matches and the payload reports the exact name mismatch. |
+| Null for each field, and a string or numeric zero in each flag independently | Text matches and the payload reports the affected field's wrong type. |
+| Boolean true in each flag independently and a severity string other than `"none"` | Text matches and the payload reports the affected field's wrong value. |
+| Duplicate name with the original value repeated | Text matches and the payload reports that duplicate. |
+| Invalid UTF-8, malformed syntax, a second value, a trailing comma, comments, `NaN`, `Infinity`, `-Infinity`, or U+2028 between members | Text matches and decoding fails. |
+| A valid JSON scalar or array in the slot | Text matches and the payload fails the object check. |
+| Missing heading, opener or closer, or duplicate target, with a valid object elsewhere | Reference review is required and the frame fails. Replacing the framed payload with the one-field reply instead leaves the reference matched and fails the name check. |
+| Legacy outgoing bullet, or canonical bullet with inline or wrapped one-field instructions and valid block | Text changes and the designated payload remains valid. |
+| Competing instructions and harmless attribution or quoted examples elsewhere, with the original slot identifiable | Text changes and the original payload retains its own outcome. |
+| Exact restoration, then a deliberately reviewed attribution fixture with its own fixed reference | The restored and reviewed text each match their respective reference and pass JSON. Corrupt the latter payload and require the specific JSON failure with the reviewed text still matched. |
+
+### Review 982 controls
+
+Run the archived cases locally and retain standalone disposable controls in the delivery test file. The 13 review findings name these case IDs. Apply the same independent expectations to all 139 indexed inputs, including the 29 mismatches shown here and the earlier observations. [Finding-to-case map](../../../.brokkr/state/tasks/handfest-roadmap/HF-906-prior/findings.json) · [Replay index](../../../.brokkr/state/tasks/handfest-roadmap/HF-906-prior/record.json) · [Earlier observations](../../../.brokkr/state/tasks/handfest-roadmap/HF-906-prior/prior.json)
+
+| Finding | Replay controls |
+| --- | --- |
+| `list-clean-directive` | `no-defects` |
+| `clean-directive-section-scope` | `shorthand` |
+| `diagnostic-as-clean-inputs` | `copy-verbatim` |
+| `attribution-as-directive` | `different-verdict` |
+| `ordered-list-sibling-boundary` | `ordered-bracket`, `empty-sibling`, `sibling-ordered`, `sibling-result` |
+| `html-comment-in-attribute` | `attribute-anchor`, `attribute-prose` |
+| `html-raw-text-state` | `title-marker`, `inline-hidden-marker`, `double-state`, `surround-noembed`, `surround-xmp` |
+| `html-section-headings` | `span-result`, `span-synthesis` |
+| `hidden-outgoing-result-list` | `dialog-closed`, `dialog-list`, `scoped-object` |
+| `competing-result-code-block` | `invisible-ref`, `invisible-comment` |
+| `competing-clean-payload-shapes` | `comma`, `nested-payload`, `string-flag` |
+| `residual-bullet-continuation` | `residual-abbreviation`, `residual-second` |
+| `hidden-result-label` | `label-hidden-template`, `label-hidden-div` |
+
+For the indexed conflicts, hidden text and harmless edits, require reference review without classifying intent. Where the designated byte frame is intact and unique, assert the JSON outcome on its actual body. Where the frame is missing or ambiguous, assert the corresponding frame error. Check both `initial` and `restored` as positive controls. Mutate the designated payload directly as well as replaying malformed objects placed elsewhere. Exercise new rejection branches by removing each guard and confirming its specific test fails.
 
 ## Compatibility
 
-The verdicts remain `clean`, `residual` and `security-hold`. The chief preserves both panel decisions and attributed findings, judges the diff independently, carries the joined specification-defect flag, and applies the same verdict and severity floors. For an unreadable position, retain the charter's instruction to identify the failure and judge the diff independently. Missing, invalid or contradictory evidence never supplies a clean vote. A typed finding with `security: true` still binds the verdict to `security-hold`. A lower-severity security residual still reports its severity and sets `has_security_residual` under `residual`. The starter single reviewer and paper review have their own contracts. [Shared charter](../../../.brokkr/agents/charters/review-chief.md) · [Default bundle](../../../.brokkr/bundle.json) · [Paper recipe](../../../.brokkr/recipes/arxiv-paper-verify/bundle.json)
+Brokkr continues to seal and validate live results with the existing `clean`, `residual` and `security-hold` vocabulary and review policy. The chief independently checks both positions and their attributed findings against the diff. The existing verdict and severity floors, security precedence, schema-invalid member procedure and specification-defect propagation continue to apply. Missing, invalid or contradictory evidence never supplies a clean vote or default.
 
-Adopt the revised charter for fresh reviews at a revision containing the correction. There is no schema or data migration. The old refused results and their pins remain historical evidence, and HF-905 and HF-901 passed separate fresh reviews. [Brief prerequisites](../../../.brokkr/state/tasks/handfest-roadmap/HF-906.md)
-
-
-### Reviewed instructions
-
-Use the exact prospective wording checked in review 982, subject to a fresh independent comparison against the brief. Before the payload, the 6,929 UTF-8 bytes through the opening JSON fence and its LF have SHA-256 `78715cdfb360c82458d50d46a39373220121d9a46ac3a6cbe8a58fc803e3dfd9`. The suffix has exactly five bytes in hex `0a6060600a`. Never compute the expected prefix from the checkout being validated. The target heading and opening fence are literal full lines. The final JSON is a single line and the closing fence ends the file. Require exactly one target. Match the fixed outgoing bullet and both neighboring boundaries explicitly. Check these independently of the reference. Compare the outer text including every separator without newline conversion. Parse the full intervening line as strict JSON. Preserve semantically equivalent object order, spaces and horizontal tabs on that line. Reject a second value, duplicate keys, nonstandard numeric values, embedded line breaks and non-JSON input. Never trust a digest of a whole document as a substitute for typed checks. Explicitly diagnose an altered instruction reference apart from any failed payload or boundary checks. On unreviewed text the overall contract cannot pass.
-
-A deliberate prose edit needs a matching change to the test reference and direct review of both changes. Reviewers independently check the wording, exact link and boundaries, unique visible example, all existing policies and the proposed reference. There is no automatic update step. Test a harmless attribution paragraph and a quoted historical diagnostic. Both must keep the original JSON result, identify only a changed reference and pass a fixture-only comparison with an independently reviewed positive reference. Use fixed expected data for those controls. Never generate an expected digest from the actual fixture being tested. A one-field reply must still fail with matching surrounding text. Report the exact structural cause for the old outgoing bullet and inline and wrapped conflicts.
-
-### Regression evidence from review 982
-
-| Observation | Representative controls |
-| --- | --- |
-| Implicit clean condition | A one-field instruction triggered by the absence of defects or residuals |
-| Second instruction in another section | A separate output shorthand section with the old one-field bullet |
-| Diagnostic interpreted as an instruction | A request to copy a historical payload verbatim |
-| Panel attribution | Two sentences recording clean votes and then spelling out a residual rule |
-| Ordered siblings | A second ordered item and a separate empty marker followed by a result label |
-| Attribute text | Comment delimiters in HTML attributes and a duplicate anchor between them |
-| Raw text | Title, script, xmp and noembed, including a literal anchor in a closed script |
-| Split heading | Inline spans inside the title of a competing section |
-| List visibility | Closed dialog, datalist and quoted object around the list |
-| Example context | Reference definition or comment between a clean instruction and a contradictory payload |
-| Payload forms | Trailing comma, wrapper without a verdict and string flag beside severity none |
-| Residual continuation | Alternative clean reply after an abbreviation or on a following paragraph |
-| Inert labels | A hidden div and a template containing a second label |
-
-For each row, exercise the change in a disposable fixture and retain the original findings. Conflicting or obscured examples must fail the overall check. Harmless prose must have a successful direct payload result and a separate change-of-reference diagnostic. The real approved wording must pass. Preserve the earlier controls on the seven recipe bindings, incoming panel example, wrong JSON fields, duplicates, explicit handling of CLI absence and compiled agent or charter mismatch. The ordinary delivery gates require the installed compiler evidence before closure.
+The shared contract applies to the seven consumers above. The default single reviewer and paper review retain their separate interfaces. There is no schema or data migration. HF-905 event 561, HF-901 event 1534 and all earlier review results remain historical evidence. New review takes place at the candidate revision holding the amended charter. [Brief](../../../.brokkr/state/tasks/handfest-roadmap/HF-906.md) · [Delivery gates](../../../docs/guides/spec-delivery.md#gates-and-return-paths)
