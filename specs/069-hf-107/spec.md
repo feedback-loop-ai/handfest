@@ -41,7 +41,7 @@ Given a previously accepted v1 grant and an authoritative stored revocation, whe
 
 ### Compatibility expectations for fresh verification on either act
 
-The v1 JSON codec accepts the existing named object and positional array. It preserves literal strings in both, including an unknown assurance or a malformed signer key. The selected verifier validates the KeyId, assertion encoding and scheme-specific contents. Document both public entry points, `AnchorVerifier::verify` and `AnchorVerifier::verify_revocation`. The WebAuthn assertion limit is 20,816 decoded bytes. [Envelope contract](contracts/README.md#matrix-for-both-grants-and-revocations) · [WebAuthn framing limit](../../crates/handfest-anchors/src/webauthn_p256.rs)
+The v1 JSON codec accepts the existing named object and positional array. It preserves literal strings in both, including an unknown assurance or a malformed signer key. The selected verifier validates the KeyId, assertion encoding and scheme-specific contents. Document both public entry points, `AnchorVerifier::verify` and `AnchorVerifier::verify_revocation`. The WebAuthn assertion limit is 20,816 decoded bytes. For [FIDO2](../../crates/handfest-anchors/src/fido2.rs) both acts cap the decoded assertion at 16,710 bytes before parsing the binary envelope. Its own RP ID supplies the expected hash input. [Envelope contract](contracts/README.md#matrix-for-both-grants-and-revocations) · [WebAuthn framing limit](../../crates/handfest-anchors/src/webauthn_p256.rs)
 
 | Scheme | Legacy assurance | New evidence established on successful verification |
 | --- | --- | --- |
