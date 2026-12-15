@@ -972,11 +972,19 @@ class CleanReviewContractTests(unittest.TestCase):
         self.assertEqual(res_restored.text_status, "matched")
         self.assertEqual(res_restored.payload_status, "valid")
 
+        # A separate, fixed example keeps this control stable when the primary
+        # charter and its reviewed reference change together.
+        reviewed_wording = (
+            b"Record both panel decisions before issuing the [clean result](#clean-result).\n\n"
+            b"## Clean result\n\n```json\n"
+            b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n'
+            b"```\n"
+        )
         reviewed_wording_ref = CharterReference(
-            prefix_sha256="1dd2d8f8d45405c22946234e92ef733e2ae85ce149fbd98a41d834ae13756e7e",
+            prefix_sha256="1568c35a5eb2e2a5293f62f202f70496f49d5604f17d38eebcd87c980334f8a5",
             suffix=b"\n```\n",
         )
-        reviewed_fixture = self.write_fixture("reviewed_wording", attribution_edit)
+        reviewed_fixture = self.write_fixture("reviewed_wording", reviewed_wording)
         res_default = check_charter(reviewed_fixture)
         self.assertEqual(res_default.text_status, "changed")
         self.assertEqual(res_default.payload_status, "valid")
@@ -987,7 +995,7 @@ class CleanReviewContractTests(unittest.TestCase):
 
         corrupt_reviewed = self.write_fixture(
             "reviewed_wording_bad_payload",
-            replace_clean_payload(attribution_edit, b'{"spec_defect":false}'),
+            replace_clean_payload(reviewed_wording, b'{"spec_defect":false}'),
         )
         res_corrupt = check_charter(corrupt_reviewed, reference=reviewed_wording_ref)
         self.assertFalse(res_corrupt.passed)
@@ -1025,7 +1033,12 @@ def check_compiled_chief(recipe: str, manifest: dict, *, brokkr_dir: Path = BROK
     if entry["charter_digest"] != digest:
         raise AssertionError(f"{prefix} charter_digest expected {digest!r}, got {entry['charter_digest']!r}")
 
-    # Brokkr 0.17 publishes the digest alone. Any extra evidence must agree.
+    _check_compiled_chief_evidence(prefix, entry, agents_dir, charter)
+    return charter
+
+
+def _check_compiled_chief_evidence(prefix: str, entry: dict, agents_dir: Path, charter: Path) -> None:
+    """Brokkr 0.17 publishes the digest alone. Any extra evidence must agree."""
     for field in ("charter", "charter_path"):
         if field in entry:
             path = entry[field]
@@ -1036,7 +1049,6 @@ def check_compiled_chief(recipe: str, manifest: dict, *, brokkr_dir: Path = BROK
         keys = sorted(EXPECTED_CLEAN_INPUTS)
         if not isinstance(inputs, list) or not all(isinstance(k, str) for k in inputs) or sorted(inputs) != keys:
             raise AssertionError(f"{prefix} inputs expected {keys!r}, got {inputs!r}")
-    return charter
 
 
 class CompiledChiefTests(unittest.TestCase):
