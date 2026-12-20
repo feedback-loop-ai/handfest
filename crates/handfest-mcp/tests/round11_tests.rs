@@ -1565,7 +1565,7 @@ mod hf107_mcp {
         assert_eq!(matched, restored);
         assert_eq!(matched.chain[0].ast, expected.ast);
         assert_eq!(matched.chain[0].proof, expected.proof);
-        eprintln!("matched proxy exchange {:?}", matched);
+        println!("HF107 forwarded {matched:?}");
         let id = EvidenceRequirement::Identity;
         let lost = &bare.chain[0];
         assert_eq!(check_g_bind(g, lost), Err(EvidenceBindingError::Unattached));

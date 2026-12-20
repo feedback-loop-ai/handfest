@@ -401,7 +401,10 @@ fn run_child(test: &str, stall: bool) {
     loop {
         if let Some(status) = child.try_wait().unwrap() {
             let text = std::fs::read_to_string(log.path()).unwrap();
-            assert!(!stall && status.success(), "child {test} {status}\n{text}");
+            for line in text.lines().filter(|x| x.starts_with("HF107 forwarded ")) {
+                eprintln!("{line}");
+            }
+            assert!(!stall && status.success(), "child {test} {status}");
             assert!(text.contains(&entered) && text.contains(&joined), "{text}");
             eprintln!("{entered}, joined and reaped ({status})");
             return;
