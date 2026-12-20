@@ -74,3 +74,7 @@ The operator-controlled Unix host and continuously retained installation assumpt
 | SC-009 | Keep separate rows for all 11 adversarial and eight correctness findings from 6398 and all 14 findings from 352, including previously corrected findings. Retain historical installer and upgrade, identity and path, effective access, publication, service/client and permission controls. Record fresh result, failing control, restoration, command and limitations by ID. Require fresh independent analysis before implementation or patch reuse and fresh independent review of the resulting revision and evidence before close-out. |
 
 [Offline commands and review matrix](quickstart.md) · [Brief](../../.brokkr/state/tasks/handfest-roadmap/HF-904.md) · [Original review register](../../.brokkr/state/tasks/handfest-roadmap/RELEASE-REVIEW.md) · [Review 352](../../.brokkr/state/tasks/handfest-roadmap/HF-904-review-624/review.json) · [Operator diagnostics](../../.brokkr/state/tasks/handfest-roadmap/HF-904-review-624/DIAGNOSTICS.md)
+
+### Review of the draft at 80f23b5
+
+Bind FR-007 and SC-005 to the [output and consent trials](quickstart.md#output-validation-and-consent). Check the expected document type and the prior contents under the original consent separately. Under FR-009 compare equivalent traversals for lookup, reconstruct canonical consumer operands under the installation binding and restrict missing inputs to the named operation. SC-004 and SC-009 retain isolated software fixtures in the existing regression gates. Operator handoff tests use inert substitutes.
