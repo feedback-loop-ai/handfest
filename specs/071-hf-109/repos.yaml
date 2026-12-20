@@ -1,0 +1,33 @@
+{
+  "feature": "071-hf-109",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-core/src/gate.rs",
+        "crates/handfest-core/src/gate_errors.rs",
+        "crates/handfest-core/src/lib.rs",
+        "crates/handfest-core/src/revocation.rs",
+        "docs/security-model.md",
+        "crates/handfest-core/src/gate/evaluation.rs",
+        "crates/handfest-core/src/gate/evaluation/predicate.rs",
+        "crates/handfest-core/src/gate/evaluation/quota.rs",
+        "crates/handfest-core/src/receipt/codec.rs",
+        "crates/handfest-core/src/receipt/codec_tests.rs",
+        "crates/handfest-core/src/receipt/evidence.rs",
+        "crates/handfest-core/src/receipt/mod.rs",
+        "crates/handfest-core/tests/common/receipt_v2_oracle.rs",
+        "crates/handfest-core/tests/receipt_v2_codec_tests.rs",
+        "crates/handfest-core/tests/receipt_v2_evidence_tests.rs",
+        "crates/handfest-core/tests/receipt_v2_gate_tests.rs",
+        "crates/handfest-core/tests/receipt_v2_refusal_tests.rs",
+        "crates/handfest-ledger/tests/fixtures/hf109_v1_receipts.json",
+        "crates/handfest-ledger/tests/fixtures/hf109_v2_reference.txt",
+        "crates/handfest-ledger/tests/receipt_version_compatibility_tests.rs",
+        "docs/reference/decision-receipts.md"
+      ]
+    }
+  ]
+}
