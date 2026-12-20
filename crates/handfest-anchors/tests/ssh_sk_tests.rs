@@ -25,29 +25,6 @@ fn push_ssh_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
     buf.extend_from_slice(bytes);
 }
 
-fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(b2 & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 fn build_sk_pubkey_blob(key_type: &str, pk_bytes: &[u8], application: &str) -> Vec<u8> {
     let mut blob = Vec::new();
     push_ssh_bytes(&mut blob, key_type.as_bytes());
@@ -66,7 +43,7 @@ fn format_openssh_pub(
         signing_key.verifying_key().as_bytes(),
         application,
     );
-    let b64 = encode_base64(&blob);
+    let b64 = handfest_core::base64::encode_standard(&blob);
     match comment {
         Some(c) => format!("{SSH_SK_ED25519_SSH_TYPE} {b64} {c}\n"),
         None => format!("{SSH_SK_ED25519_SSH_TYPE} {b64}\n"),
@@ -111,7 +88,7 @@ impl<'a> SshSigSpec<'a> {
     }
 }
 
-fn sign_sk_sshsig(signing_key: &SigningKey, payload: &[u8], spec: &SshSigSpec<'_>) -> Vec<u8> {
+fn fixture_signed_data(payload: &[u8], spec: &SshSigSpec<'_>) -> [u8; 69] {
     let payload_sha512 = Sha512::digest(payload);
     let mut preimage = Vec::new();
     preimage.extend_from_slice(b"SSHSIG");
@@ -128,7 +105,11 @@ fn sign_sk_sshsig(signing_key: &SigningKey, payload: &[u8], spec: &SshSigSpec<'_
     sk_signed[33..37].copy_from_slice(&spec.counter.to_be_bytes());
     sk_signed[37..69].copy_from_slice(&preimage_hash);
 
-    let ed_sig = signing_key.sign(&sk_signed);
+    sk_signed
+}
+
+fn sign_sk_sshsig(signing_key: &SigningKey, payload: &[u8], spec: &SshSigSpec<'_>) -> Vec<u8> {
+    let ed_sig = signing_key.sign(&fixture_signed_data(payload, spec));
 
     let mut sig_blob = Vec::new();
     push_ssh_bytes(&mut sig_blob, spec.sig_type.as_bytes());
@@ -150,7 +131,7 @@ fn sign_sk_sshsig(signing_key: &SigningKey, payload: &[u8], spec: &SshSigSpec<'_
 }
 
 fn wrap_sshsig_pem(raw: &[u8]) -> Vec<u8> {
-    let b64 = encode_base64(raw);
+    let b64 = handfest_core::base64::encode_standard(raw);
     let mut pem = String::from("-----BEGIN SSH SIGNATURE-----\n");
     for chunk in b64.as_bytes().chunks(70) {
         pem.push_str(std::str::from_utf8(chunk).expect("ascii b64"));
@@ -283,6 +264,23 @@ fn parse_openssh_pub_derives_key_id_and_handles_comments_and_apps() {
 }
 
 #[test]
+fn ssh_sk_ed25519_loads_public_file_with_opaque_comment() {
+    let sk = SigningKey::from_bytes(&[0x55; 32]);
+    let expected = format!(
+        "{SSH_SK_ED25519_SCHEME}:{}",
+        hex::encode(sk.verifying_key().as_bytes())
+    );
+    let line = format_openssh_pub(&sk, "ssh:", None);
+    let mut bytes = line.trim_end().as_bytes().to_vec();
+    bytes.extend_from_slice(b" opaque\xffcomment\n");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("opaque.pub");
+    fs::write(&file, bytes).unwrap();
+    let loaded = SshSkPublicKey::from_key_path(&file).unwrap();
+    assert_eq!(loaded.key_id().to_string(), expected);
+}
+
+#[test]
 fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
     let sk = SigningKey::from_bytes(&[0x22; 32]);
     let valid_line = format_openssh_pub(&sk, "ssh:", None);
@@ -314,7 +312,7 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
     // Missing base64 blob
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(SSH_SK_ED25519_SSH_TYPE),
-        Err(AnchorError::InvalidPublicKey(m)) if m.contains("missing base64")
+        Err(AnchorError::InvalidPublicKey(m)) if m == "missing base64 key blob in OpenSSH .pub file"
     ));
 
     // Invalid base64: bad length, bad char, mid-stream padding, non-canonical pad bits (== and =)
@@ -331,12 +329,16 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
         );
     }
 
+    assert_invalid_public_blobs(&sk);
+}
+
+fn assert_invalid_public_blobs(sk: &SigningKey) {
     // Inner key type mismatch
     let wrong_inner = build_sk_pubkey_blob("ssh-ed25519", sk.verifying_key().as_bytes(), "ssh:");
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&format!(
             "{SSH_SK_ED25519_SSH_TYPE} {}",
-            encode_base64(&wrong_inner)
+            handfest_core::base64::encode_standard(&wrong_inner)
         )),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("expected publickey type")
     ));
@@ -346,7 +348,7 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&format!(
             "{SSH_SK_ED25519_SSH_TYPE} {}",
-            encode_base64(&short_pk)
+            handfest_core::base64::encode_standard(&short_pk)
         )),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("32-byte")
     ));
@@ -362,7 +364,7 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
             matches!(
                 SshSkPublicKey::parse_openssh_pub(&format!(
                     "{SSH_SK_ED25519_SSH_TYPE} {}",
-                    encode_base64(&bad_app_blob)
+                    handfest_core::base64::encode_standard(&bad_app_blob)
                 )),
                 Err(AnchorError::InvalidPublicKey(m)) if m.contains("application")
             ),
@@ -380,7 +382,7 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&format!(
             "{SSH_SK_ED25519_SSH_TYPE} {}",
-            encode_base64(&trailing)
+            handfest_core::base64::encode_standard(&trailing)
         )),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("trailing")
     ));
@@ -391,7 +393,7 @@ fn parse_openssh_pub_rejects_malformed_inputs_and_trailing_bytes() {
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&format!(
             "{SSH_SK_ED25519_SSH_TYPE} {}",
-            encode_base64(&bad_utf8)
+            handfest_core::base64::encode_standard(&bad_utf8)
         )),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("UTF-8")
     ));
@@ -409,7 +411,7 @@ impl CommandRunner for &FakeSshKeygenRunner {
 }
 
 #[test]
-fn ssh_sk_signer_from_key_path_resolves_pub_and_companion_without_reading_private_key() {
+fn ssh_sk_signer_uses_original_handle_for_signing() {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let sk = SigningKey::from_bytes(&[0x33; 32]);
     let pub_content = format_openssh_pub(&sk, "ssh:", Some("yk5c"));
@@ -425,11 +427,10 @@ fn ssh_sk_signer_from_key_path_resolves_pub_and_companion_without_reading_privat
     assert_eq!(signer_pub.public_key().application(), "ssh:");
     assert_eq!(signer_pub.assurance(), AssuranceLevel::Passkey);
 
-    // 2. Key handle path resolves companion `.pub` without reading handle file,
-    //    and passes the handle path itself to `ssh-keygen -Y sign -f <handle>`.
+    // The companion supplies the public identity. Signing must retain the handle.
     let runner_handle = FakeSshKeygenRunner::new(sk.clone(), "ssh:");
     let signer_handle =
-        SshSkSigner::from_key_path(&handle_path, runner_handle).expect("from handle");
+        SshSkSigner::from_key_path(&handle_path, &runner_handle).expect("from handle");
     assert_eq!(signer_handle.key_id(), signer_pub.key_id());
 
     let dispatcher = Ed25519Keypair::from_secret_bytes([0x44; 32]);
@@ -446,7 +447,24 @@ fn ssh_sk_signer_from_key_path_resolves_pub_and_companion_without_reading_privat
     assert_eq!(signed.anchor_id, "yubikey-ssh-sk");
     assert_eq!(signed.signer_key, signer_handle.key_id().to_string());
 
-    // Verify exact verification via default AnchorRegistry!
+    let calls = runner_handle.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].program, "ssh-keygen");
+    assert_eq!(
+        calls[0].args,
+        [
+            "-Y",
+            "sign",
+            "-f",
+            handle_path.to_str().unwrap(),
+            "-n",
+            SSHSIG_NAMESPACE
+        ]
+    );
+    assert_ne!(calls[0].args[3], pub_path.to_str().unwrap());
+    assert_eq!(calls[0].stdin, signing_payload(&signed));
+
+    // Verify the fake runner's output through the default registry.
     let verified = verify_chain(&[signed]).expect("verify_chain via default_registry");
     assert_eq!(verified.len(), 1);
     assert_eq!(verified[0].proof.assurance, AssuranceLevel::Passkey);
@@ -460,7 +478,7 @@ fn ssh_sk_signer_from_key_path_resolves_pub_and_companion_without_reading_privat
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("failed to read")
     ));
 
-    // 4. Key handle without companion `.pub` fails closed without opening private key.
+    // 4. Selection requires a companion. The CLI unit suite measures file reads.
     let orphan = dir.path().join("orphan_sk");
     fs::write(&orphan, "-----BEGIN OPENSSH PRIVATE KEY-----\n").expect("write orphan");
     assert!(matches!(
@@ -592,29 +610,44 @@ fn ssh_sk_signer_fails_closed_on_command_error_bad_pem_or_mismatched_output() {
         Err(AnchorError::InvalidSignature(m)) if m.contains("UTF-8")
     ));
 
-    // 3. Invalid PEM armor / blank body line / bad base64 in PEM
-    for bad_pem in [
-        b"not a pem".as_slice(),
-        b"-----BEGIN SSH SIGNATURE-----\n-----END SSH SIGNATURE-----\n",
-        b"-----BEGIN SSH SIGNATURE-----\nAAAA\n\nBBBB\n-----END SSH SIGNATURE-----\n",
-        b"-----BEGIN SSH SIGNATURE-----\n!!!\n-----END SSH SIGNATURE-----\n",
-        b"junk\n-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
-        b"-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\njunk\n",
+    // Keep an absent body distinct from a blank body line.
+    let delimiters = "invalid SSHSIG PEM armor delimiters";
+    for (bad_pem, expected) in [
+        ("not a pem", Some(delimiters)),
+        (
+            "-----BEGIN SSH SIGNATURE-----\n-----END SSH SIGNATURE-----\n",
+            Some(delimiters),
+        ),
+        (
+            "-----BEGIN SSH SIGNATURE-----\nAAAA\n\nBBBB\n-----END SSH SIGNATURE-----\n",
+            Some("SSHSIG PEM body must not contain blank lines"),
+        ),
+        (
+            "-----BEGIN SSH SIGNATURE-----\n!!!\n-----END SSH SIGNATURE-----\n",
+            None,
+        ),
+        (
+            "junk\n-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
+            Some(delimiters),
+        ),
+        (
+            "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\njunk\n",
+            Some(delimiters),
+        ),
     ] {
         let mut runner = FakeSshKeygenRunner::new(sk.clone(), "ssh:app1");
         runner.override_result = Some(Ok(CommandOutput {
-            stdout: bad_pem.to_vec(),
+            stdout: bad_pem.as_bytes().to_vec(),
             stderr: vec![],
         }));
         let signer = SshSkSigner::from_pub_str("k.pub", &pub_str, runner).unwrap();
-        assert!(
-            matches!(
-                signer.sign_payload(payload),
-                Err(AnchorError::InvalidSignature(_))
-            ),
-            "expected InvalidSignature for PEM {:?}",
-            String::from_utf8_lossy(bad_pem)
-        );
+        let Err(AnchorError::InvalidSignature(detail)) = signer.sign_payload(payload) else {
+            panic!("expected invalid signature for {bad_pem:?}");
+        };
+        match expected {
+            Some(message) => assert_eq!(detail, message),
+            None => assert!(detail.starts_with("invalid SSHSIG PEM base64: ")),
+        }
     }
 
     // 4. ssh-keygen returned signature with missing UP bit (flags = 0)
@@ -963,7 +996,10 @@ fn ssh_sk_review_remediation_guards_cr_smuggling_weak_keys_dotfiles_and_up_uv() 
 
     // 3. Weak/small-order torsion, non-canonical, and non-curve Ed25519 keys are rejected.
     let weak_blob = build_sk_pubkey_blob(SSH_SK_ED25519_SSH_TYPE, &[0u8; 32], "ssh:");
-    let weak_pub = format!("{SSH_SK_ED25519_SSH_TYPE} {}\n", encode_base64(&weak_blob));
+    let weak_pub = format!(
+        "{SSH_SK_ED25519_SSH_TYPE} {}\n",
+        handfest_core::base64::encode_standard(&weak_blob)
+    );
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&weak_pub),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("weak small-order")
@@ -974,7 +1010,10 @@ fn ssh_sk_review_remediation_guards_cr_smuggling_weak_keys_dotfiles_and_up_uv() 
     non_canonical_pk[0] = 0xf0;
     non_canonical_pk[31] = 0x7f;
     let nc_blob = build_sk_pubkey_blob(SSH_SK_ED25519_SSH_TYPE, &non_canonical_pk, "ssh:");
-    let nc_pub = format!("{SSH_SK_ED25519_SSH_TYPE} {}\n", encode_base64(&nc_blob));
+    let nc_pub = format!(
+        "{SSH_SK_ED25519_SSH_TYPE} {}\n",
+        handfest_core::base64::encode_standard(&nc_blob)
+    );
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&nc_pub),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("non-canonical")
@@ -986,7 +1025,7 @@ fn ssh_sk_review_remediation_guards_cr_smuggling_weak_keys_dotfiles_and_up_uv() 
     let bad_pt_blob = build_sk_pubkey_blob(SSH_SK_ED25519_SSH_TYPE, &non_curve_pk, "ssh:");
     let bad_pt_pub = format!(
         "{SSH_SK_ED25519_SSH_TYPE} {}\n",
-        encode_base64(&bad_pt_blob)
+        handfest_core::base64::encode_standard(&bad_pt_blob)
     );
     assert!(matches!(
         SshSkPublicKey::parse_openssh_pub(&bad_pt_pub),
@@ -1019,6 +1058,35 @@ fn ssh_sk_review_remediation_guards_cr_smuggling_weak_keys_dotfiles_and_up_uv() 
     ));
 }
 
+// For this fixture the counter is the last four bytes and the signature
+// immediately precedes the flags. Only the counter changes on replay.
+fn assert_counter_is_authenticated(signed: &SignedMandate, sk: &SigningKey) {
+    let mut bytes = hex::decode(&signed.signature_hex).unwrap();
+    let end = bytes.len();
+    let flags_at = end - 5;
+    let signature = ed25519_dalek::Signature::from_slice(&bytes[flags_at - 64..flags_at]).unwrap();
+    let mut spec = SshSigSpec::valid(sk, "ssh:");
+    spec.flags = 0x05;
+    spec.counter = 7;
+    let payload = signing_payload(signed);
+    assert_eq!(bytes, sign_sk_sshsig(sk, &payload, &spec));
+    let key = sk.verifying_key();
+    key.verify_strict(&fixture_signed_data(&payload, &spec), &signature)
+        .unwrap();
+
+    spec.counter += 1;
+    bytes[end - 4..].copy_from_slice(&spec.counter.to_be_bytes());
+    let expected = key
+        .verify_strict(&fixture_signed_data(&payload, &spec), &signature)
+        .expect_err("the original signature cannot validate the new counter");
+    let mut changed = signed.clone();
+    changed.signature_hex = hex::encode(bytes);
+    assert_eq!(signing_payload(&changed), payload);
+    assert!(matches!(verify_ssh_sk_ed25519(&changed),
+        Err(AnchorError::InvalidSignature(message)) if message == expected.to_string()
+    ));
+}
+
 #[test]
 fn ssh_sk_review_remediation_up_uv_flags_and_inner_sig_blob_truncation() {
     let sk = SigningKey::from_bytes(&[0x55; 32]);
@@ -1042,7 +1110,10 @@ fn ssh_sk_review_remediation_up_uv_flags_and_inner_sig_blob_truncation() {
         ts("2026-11-25T01:00:00Z"),
     )
     .expect("sign with UP+UV flags=0x05");
-    verify_ssh_sk_ed25519(&signed_uv).expect("verify UP+UV flags=0x05");
+    let verified = verify_ssh_sk_ed25519(&signed_uv).expect("verify UP+UV flags=0x05");
+    assert_eq!(verified.proof.signer_key, parsed_pk.key_id());
+    assert_eq!(verified.proof.assurance, AssuranceLevel::Passkey);
+    assert_counter_is_authenticated(&signed_uv, &sk);
 
     // 6. Truncated inner sig_blob (missing flags byte and truncated counter) fails closed.
     let mut inner_no_flags = Vec::new();
@@ -1121,4 +1192,159 @@ fn ssh_sk_signer_signs_and_verifies_revocation_via_registry() {
         handfest_anchors::verify_revocation(&signed).expect("verify via default registry"),
         verified
     );
+}
+
+// The valid fixture exercises the verifier at runtime, but cannot distinguish
+// verify from verify_strict. Pin the complete normalized entry and verifier
+// functions so no earlier branch (such as an UP+UV fast path using ordinary
+// verify) can bypass verify_strict. Review this guard alongside a verifier
+// refactor.
+#[test]
+fn ssh_sk_mandate_propagates_strict_verification_errors() {
+    let source = include_str!("../src/ssh_sk.rs");
+    assert!(has_strict_ssh_sk_verification_path(source));
+
+    let normal = source.replace(
+        ".verify_strict(&signed_data, &signature)",
+        ".verify(&signed_data, &signature)",
+    );
+    assert_ne!(normal, source);
+    assert!(!has_strict_ssh_sk_verification_path(&normal));
+
+    let suppressed = source.replace(
+        "AnchorError::InvalidSignature(err.to_string()))?;",
+        "AnchorError::InvalidSignature(err.to_string()));",
+    );
+    assert_ne!(suppressed, source);
+    assert!(!has_strict_ssh_sk_verification_path(&suppressed));
+
+    let uv_early_ordinary = source.replace(
+        "    let signature = Signature::from_bytes(&parsed.signature_bytes);",
+        "    if (parsed.flags & 0x04) != 0 {\n             let signature = Signature::from_bytes(&parsed.signature_bytes);\n             let signed_data = build_sk_signed_data(\n                 SSHSIG_NAMESPACE,\n                 &parsed.public_key.application,\n                 parsed.flags,\n                 parsed.counter,\n                 payload,\n             );\n             ed25519_dalek::Verifier::verify(expected_key, &signed_data, &signature)\n                 .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;\n             return Ok(parsed);\n         }\n         let signature = Signature::from_bytes(&parsed.signature_bytes);",
+    );
+    assert_ne!(uv_early_ordinary, source);
+    assert!(!has_strict_ssh_sk_verification_path(&uv_early_ordinary));
+
+    let entry_early_bypass = source.replace(
+        "    let payload = signing_payload(signed);",
+        "    if signed.anchor_id == \"yubikey-ssh-sk\" {\n             return Ok(VerifiedMandate {\n                 ast: header.ast,\n                 proof: VerifiedAnchorProof {\n                     anchor_id: signed.anchor_id.clone(),\n                     assurance: header.assurance,\n                     signer_key: header.signer_key,\n                     actor_kind: header.actor_kind,\n                     valid_from: signed.valid_from,\n                     valid_until: signed.valid_until,\n                 },\n             });\n         }\n         let payload = signing_payload(signed);",
+    );
+    assert_ne!(entry_early_bypass, source);
+    assert!(!has_strict_ssh_sk_verification_path(&entry_early_bypass));
+}
+
+fn find_matching_brace(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_unique_fn_item<'a>(source: &'a str, declaration: &str) -> Option<&'a str> {
+    let mut matches = source.match_indices(declaration);
+    let (start, _) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let rest = &source[start..];
+    let open = rest.find('{')?;
+    let close = find_matching_brace(&rest.as_bytes()[open..])?;
+    Some(&rest[..=open + close])
+}
+
+fn has_strict_ssh_sk_verification_path(source: &str) -> bool {
+    const EXPECTED_ENTRY: &str = "pub fn verify_ssh_sk_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+        let header = validate_envelope_header(signed, SSH_SK_ED25519_SCHEME, AssuranceLevel::Passkey)?;
+        let sshsig_bytes =
+            decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
+        let payload = signing_payload(signed);
+        let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
+
+        let proof = VerifiedAnchorProof {
+            anchor_id: signed.anchor_id.clone(),
+            assurance: header.assurance,
+            signer_key: header.signer_key,
+            actor_kind: header.actor_kind,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+        };
+
+        Ok(VerifiedMandate {
+            ast: header.ast,
+            proof,
+        })
+    }";
+    const EXPECTED_VERIFIER: &str = "fn verify_sshsig_blob(
+        sshsig_bytes: &[u8],
+        expected_key: &VerifyingKey,
+        payload: &[u8],
+    ) -> Result<ParsedSshSig, AnchorError> {
+        let parsed = parse_sshsig_blob(sshsig_bytes).map_err(AnchorError::InvalidSignature)?;
+        if parsed.public_key.verifying_key != *expected_key {
+            return Err(AnchorError::InvalidSignature(format!(
+                \"SSHSIG public key '{}' does not match expected signer key '{}'\",
+                hex::encode(parsed.public_key.public_key_bytes()),
+                hex::encode(expected_key.as_bytes()),
+            )));
+        }
+        if (parsed.flags & SSH_SK_USER_PRESENCE_FLAG) == 0 {
+            return Err(AnchorError::InvalidSignature(format!(
+                \"SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{:02x})\",
+                parsed.flags
+            )));
+        }
+
+        let signature = Signature::from_bytes(&parsed.signature_bytes);
+        let signed_data = build_sk_signed_data(
+            SSHSIG_NAMESPACE,
+            &parsed.public_key.application,
+            parsed.flags,
+            parsed.counter,
+            payload,
+        );
+        expected_key
+            .verify_strict(&signed_data, &signature)
+            .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;
+
+        Ok(parsed)
+    }";
+
+    let Some(entry) = extract_unique_fn_item(source, "pub fn verify_ssh_sk_ed25519(") else {
+        return false;
+    };
+    let Some(verifier) = extract_unique_fn_item(source, "fn verify_sshsig_blob(") else {
+        return false;
+    };
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    compact(entry) == compact(EXPECTED_ENTRY) && compact(verifier) == compact(EXPECTED_VERIFIER)
 }

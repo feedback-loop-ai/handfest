@@ -530,9 +530,7 @@ fn cli_sign_flags_reject_conflict_or_missing_and_parse_keyid() {
     );
 }
 
-#[test]
-fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+fn ssh_sk_public_fixture() -> (String, String) {
     let sk = ed25519_dalek::SigningKey::from_bytes(&[0x44; 32]);
     let mut blob = Vec::new();
     for field in [
@@ -546,24 +544,26 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     let pub_line = format!(
         "{} {} test@yubikey\n",
         handfest_anchors::SSH_SK_ED25519_SSH_TYPE,
-        encode_test_b64(&blob)
+        handfest_core::base64::encode_standard(&blob)
     );
-
-    let key_handle = dir.path().join("id_ed25519_sk");
-    let pub_path = dir.path().join("id_ed25519_sk.pub");
-    // Write deliberately unreadable/invalid private key placeholder so we prove it is not read.
-    fs::write(
-        &key_handle,
-        "-----BEGIN OPENSSH PRIVATE KEY-----\nDO-NOT-READ\n",
-    )
-    .unwrap();
-    fs::write(&pub_path, &pub_line).unwrap();
 
     let expected_key_id = format!(
         "{}:{}",
         handfest_anchors::SSH_SK_ED25519_SCHEME,
         hex::encode(sk.verifying_key().as_bytes())
     );
+
+    (pub_line, expected_key_id)
+}
+
+#[test]
+fn resolve_signer_loads_ssh_sk_pub_and_companion_pub() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (pub_line, expected_key_id) = ssh_sk_public_fixture();
+    let key_handle = dir.path().join("id_ed25519_sk");
+    let pub_path = dir.path().join("id_ed25519_sk.pub");
+    fs::write(&key_handle, b"dummy handle").unwrap();
+    fs::write(&pub_path, pub_line).unwrap();
 
     let from_pub = resolve_signer(&SignerConfig::SshSk {
         key_path: pub_path.clone(),
@@ -585,9 +585,9 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
         handfest_anchors::AssuranceLevel::Passkey
     );
 
-    // Missing companion .pub fails closed without reading private key.
+    // This portable fixture checks selection. Read observation is a separate Unix test.
     let orphan = dir.path().join("orphan_key");
-    fs::write(&orphan, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+    fs::write(&orphan, b"dummy orphan").unwrap();
     let err = resolve_signer(&SignerConfig::SshSk { key_path: orphan })
         .err()
         .expect("missing companion .pub must fail");
@@ -595,27 +595,127 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     assert!(err.contains("never reads private key"));
 }
 
-fn encode_test_b64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
+#[cfg(unix)]
+mod ssh_sk_read_observer {
+    use super::{resolve_signer, ssh_sk_public_fixture, SignerConfig};
+    use handfest_anchors::{
+        AnchorError, AssuranceLevel, CommandOutput, CommandRunner, MandateSigner, SshSkSigner,
+    };
+    use std::{
+        fs,
+        path::Path,
+        time::{Duration, SystemTime},
+    };
+
+    struct NoCommands;
+
+    impl CommandRunner for NoCommands {
+        fn run(&self, _: &str, _: &[&str], _: &[u8]) -> Result<CommandOutput, AnchorError> {
+            panic!("resolving a public key must not launch a signing command")
+        }
+    }
+
+    fn accessed(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().accessed().unwrap()
+    }
+
+    // Reading metadata leaves atime alone. Backdate enough for relatime, and
+    // use the actual value stored by this filesystem as the comparison point.
+    fn arm(path: &Path, contents: &[u8]) -> SystemTime {
+        fs::write(path, contents).unwrap();
+        let modified = fs::metadata(path).unwrap().modified().unwrap();
+        let earlier = modified - Duration::from_secs(2 * 86_400);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_times(fs::FileTimes::new().set_accessed(earlier))
+            .unwrap();
+        drop(file);
+        let actual = accessed(path);
+        assert!(actual < modified, "could not arm {path:?}");
+        actual
+    }
+
+    fn observe(label: &str, resolve: impl Fn(&Path) -> Result<(String, AssuranceLevel), String>) {
+        let temp = tempfile::tempdir().unwrap();
+        let (public, expected) = ssh_sk_public_fixture();
+        let read = temp.path().join("discarded");
+        let idle = temp.path().join("idle");
+        let before_read = arm(&read, b"read control");
+        let before_idle = arm(&idle, b"idle control");
+        drop(fs::read(&read).unwrap());
+        assert!(
+            accessed(&read) > before_read,
+            "{label}: insensitive atime control"
+        );
+
+        let direct = temp.path().join("direct.pub");
+        let before_direct = arm(&direct, public.as_bytes());
+        let signer = resolve(&direct).unwrap();
+        assert!(
+            accessed(&direct) > before_direct,
+            "{label}: direct public file"
+        );
+        assert_eq!(signer, (expected.clone(), AssuranceLevel::Passkey));
+
+        let key = temp.path().join("fixture");
+        let companion = key.with_extension("pub");
+        let before_key = arm(&key, b"readable dummy handle");
+        let before_pub = arm(&companion, public.as_bytes());
+        let signer = resolve(&key).unwrap();
+        assert!(
+            accessed(&companion) > before_pub,
+            "{label}: companion public file"
+        );
+        assert_eq!(
+            accessed(&key),
+            before_key,
+            "{label}: unexpected handle read"
+        );
+        assert_eq!(signer, (expected, AssuranceLevel::Passkey));
+
+        let orphan = temp.path().join("orphan");
+        let before_orphan = arm(&orphan, b"readable dummy orphan");
+        let missing = orphan.with_extension("pub");
+        assert!(!missing.exists());
+        let err = resolve(&orphan).expect_err("missing companion must be refused");
+        assert_eq!(accessed(&orphan), before_orphan, "{label}: orphan was read");
+        let detail = format!(
+            "expected '.pub' file or companion '{}' alongside '{}'",
+            missing.display(),
+            orphan.display()
+        );
+        assert!(err.contains(&detail), "{label}: {err}");
+        assert_eq!(
+            accessed(&idle),
+            before_idle,
+            "{label}: idle control changed"
+        );
+    }
+
+    #[test]
+    fn ssh_sk_companion_lookup_observes_reads_at_both_entry_points() {
+        observe("anchor", |path| {
+            match SshSkSigner::from_key_path(path, NoCommands) {
+                Ok(signer) => Ok((signer.key_id().to_string(), signer.assurance())),
+                Err(AnchorError::InvalidPublicKey(detail)) => Err(detail),
+                Err(other) => panic!("unexpected anchor error: {other}"),
+            }
         });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
+        observe("CLI", |path| {
+            let config = SignerConfig::SshSk {
+                key_path: path.to_owned(),
+            };
+            match resolve_signer(&config) {
+                Ok(signer) => Ok((signer.key_id().to_string(), signer.assurance())),
+                Err(detail) => {
+                    assert!(
+                        detail.contains("failed to load SSH security key"),
+                        "{detail}"
+                    );
+                    Err(detail)
+                }
+            }
         });
     }
-    out
 }
 
 #[test]
