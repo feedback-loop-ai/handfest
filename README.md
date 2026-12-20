@@ -83,6 +83,7 @@ REASON "Agent session ended early"
 
 ## Read Next
 
+* **[Product backlog](backlog/README.md)** — v0.1 and v0.2 milestones, epics, stories and [GitHub project](https://github.com/orgs/feedback-loop-ai/projects/1)
 * **Guides:** [`docs/guides/README.md`](docs/guides/README.md) — task map, and [`docs/guides/quickstart.md`](docs/guides/quickstart.md) — full 60-second setup (YubiKey, `handfest-approver` `systemd --user` service, revocation, witnessing, and harness wiring)
 * [CLI reference](docs/reference/cli.md) · [Architecture](ARCHITECTURE.md) · [Supported features](docs/status.md)
 * [Specifications](specs/README.md) · [Test evidence](specs/assurance.md) · [Formal grammar](specs/grammar.ebnf) · [Engineering standards](docs/house-rules.md)
