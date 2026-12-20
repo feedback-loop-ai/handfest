@@ -698,6 +698,19 @@ def _oversized_int_literal(limit: int) -> bytes:
 
 
 class CleanReviewContractTests(unittest.TestCase):
+    # Fixed disposable LF charter and reference, decoupled from live charter
+    # wording and suffix updates.
+    FIXED_LF_CHARTER = (
+        b"Record both panel decisions before issuing the [clean result](#clean-result).\n\n"
+        b"## Clean result\n\n```json\n"
+        b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n'
+        b"```\n"
+    )
+    FIXED_LF_REFERENCE = CharterReference(
+        prefix_sha256="1568c35a5eb2e2a5293f62f202f70496f49d5604f17d38eebcd87c980334f8a5",
+        suffix=b"\n```\n",
+    )
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -858,12 +871,29 @@ class CleanReviewContractTests(unittest.TestCase):
                     replace_clean_payload(content, frame.payload)
 
     def test_text_drift_and_review_982_controls(self):
-        frame = extract_clean_result_frame(self.charter_bytes)
-        self.assertIsInstance(frame, CharterFrame)
-        self.assertTrue(frame.suffix.startswith(b"\n"))
+        with self.subTest(case="crlf_before_closer"):
+            lf_frame = extract_clean_result_frame(self.FIXED_LF_CHARTER)
+            self.assertIsInstance(lf_frame, CharterFrame)
+            self.assertEqual(lf_frame.suffix, b"\n```\n")
+            lf_res = check_charter(
+                self.write_fixture("fixed_lf_control", self.FIXED_LF_CHARTER),
+                reference=self.FIXED_LF_REFERENCE,
+            )
+            self.assertTrue(lf_res.passed, (lf_res.text_detail, lf_res.payload_detail))
+            self.assertEqual(lf_res.text_status, "matched")
+            self.assertEqual(lf_res.payload_status, "valid")
+
+            crlf_content = lf_frame.prefix + lf_frame.payload + b"\r" + lf_frame.suffix
+            self.assertNotEqual(crlf_content, self.FIXED_LF_CHARTER)
+            crlf_res = check_charter(
+                self.write_fixture("drift_crlf_before_closer", crlf_content),
+                reference=self.FIXED_LF_REFERENCE,
+            )
+            self.assertFalse(crlf_res.passed)
+            self.assertEqual(crlf_res.text_status, "changed")
+            self.assertEqual(crlf_res.payload_status, "valid")
 
         drift_cases = {
-            "crlf_before_closer": frame.prefix + frame.payload + b"\r" + frame.suffix,
             "legacy_outgoing_bullet": self.insert_before_clean_slot(
                 b"Result:\n- `clean` with `inputs.spec_defect` set to false.\n\n"
             ),
@@ -963,30 +993,20 @@ class CleanReviewContractTests(unittest.TestCase):
 
         # A separate, fixed example keeps this control stable when the primary
         # charter and its reviewed reference change together.
-        reviewed_wording = (
-            b"Record both panel decisions before issuing the [clean result](#clean-result).\n\n"
-            b"## Clean result\n\n```json\n"
-            b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n'
-            b"```\n"
-        )
-        reviewed_wording_ref = CharterReference(
-            prefix_sha256="1568c35a5eb2e2a5293f62f202f70496f49d5604f17d38eebcd87c980334f8a5",
-            suffix=b"\n```\n",
-        )
-        reviewed_fixture = self.write_fixture("reviewed_wording", reviewed_wording)
+        reviewed_fixture = self.write_fixture("reviewed_wording", self.FIXED_LF_CHARTER)
         res_default = check_charter(reviewed_fixture)
         self.assertEqual(res_default.text_status, "changed")
         self.assertEqual(res_default.payload_status, "valid")
-        res_reviewed = check_charter(reviewed_fixture, reference=reviewed_wording_ref)
+        res_reviewed = check_charter(reviewed_fixture, reference=self.FIXED_LF_REFERENCE)
         self.assertTrue(res_reviewed.passed)
         self.assertEqual(res_reviewed.text_status, "matched")
         self.assertEqual(res_reviewed.payload_status, "valid")
 
         corrupt_reviewed = self.write_fixture(
             "reviewed_wording_bad_payload",
-            replace_clean_payload(reviewed_wording, b'{"spec_defect":false}'),
+            replace_clean_payload(self.FIXED_LF_CHARTER, b'{"spec_defect":false}'),
         )
-        res_corrupt = check_charter(corrupt_reviewed, reference=reviewed_wording_ref)
+        res_corrupt = check_charter(corrupt_reviewed, reference=self.FIXED_LF_REFERENCE)
         self.assertFalse(res_corrupt.passed)
         self.assertEqual(res_corrupt.text_status, "matched")
         self.assertEqual(res_corrupt.payload_status, "missing_keys")
