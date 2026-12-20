@@ -1,0 +1,239 @@
+//! Single workspace-shared test fixture module for FIDO2 assertion construction and
+//! independently signed issuer-statement authentication.
+//!
+//! Test-only: included exclusively by the six declared test targets; declares zero tests.
+
+use std::collections::BTreeMap;
+
+use handfest_anchors::{
+    verify_ed25519, AnchorError, Ed25519Keypair, Fido2AssertionEnvelope, MandateSigner,
+    SignedMandate,
+};
+use handfest_core::ast::{
+    encode_lower_hex, ActionPat, ActorDecl, HandfestAstBuilder, KeyId, MandateId, ResourceSel,
+    Scalar,
+};
+use handfest_core::cnl::render_canonical;
+use handfest_core::ActorKind;
+
+/// Well-formed statement purpose for independently verified subject identity (17 ASCII bytes).
+pub(crate) const PURPOSE_IDENTITY_VERIFIED: &str = "identity.verified";
+
+/// Well-formed statement purpose for an authenticated subject identity claim (17 ASCII bytes).
+pub(crate) const PURPOSE_IDENTITY_CLAIMED: &str = "identity.claimed1";
+
+/// Distinct well-formed statement purpose of the same length for negative controls (17 ASCII bytes).
+pub(crate) const PURPOSE_OTHER_ATTESTATION: &str = "identity.other-v1";
+
+/// Decoded statement purpose carried in an issuer-statement fixture grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IssuerStatementPurpose {
+    IdentityVerified,
+    IdentityClaimed,
+    OtherAttestation,
+}
+
+impl IssuerStatementPurpose {
+    /// Returns the canonical wire string for this statement purpose.
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::IdentityVerified => PURPOSE_IDENTITY_VERIFIED,
+            Self::IdentityClaimed => PURPOSE_IDENTITY_CLAIMED,
+            Self::OtherAttestation => PURPOSE_OTHER_ATTESTATION,
+        }
+    }
+
+    /// Parses any well-formed fixture statement purpose before caller expectation comparison.
+    #[must_use]
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            PURPOSE_IDENTITY_VERIFIED => Some(Self::IdentityVerified),
+            PURPOSE_IDENTITY_CLAIMED => Some(Self::IdentityClaimed),
+            PURPOSE_OTHER_ATTESTATION => Some(Self::OtherAttestation),
+            _ => None,
+        }
+    }
+}
+
+/// Authenticated fields extracted from a verified issuer statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AuthenticatedIssuerStatement {
+    pub issuer: KeyId,
+    pub subject: ActorDecl,
+    pub purpose: IssuerStatementPurpose,
+}
+
+/// Builds and signs a canonical lowercase-hex `Fido2AssertionEnvelope` with optional extra
+/// authenticator-data trailing bytes (for exact boundary-size fixtures).
+#[must_use]
+pub(crate) fn build_fido2_assertion_hex_with_ext(
+    kp: &Ed25519Keypair,
+    rp_id: &str,
+    flags: u8,
+    counter: u32,
+    extra_auth_data: &[u8],
+    payload: &[u8],
+) -> String {
+    let rp_hash = MandateId::sha256(rp_id.as_bytes());
+    let mut auth_data = Vec::with_capacity(37 + extra_auth_data.len());
+    auth_data.extend_from_slice(rp_hash.as_bytes());
+    auth_data.push(flags);
+    auth_data.extend_from_slice(&counter.to_be_bytes());
+    auth_data.extend_from_slice(extra_auth_data);
+
+    let payload_hash = MandateId::sha256(payload);
+    let mut signed_input = Vec::with_capacity(auth_data.len() + 32);
+    signed_input.extend_from_slice(&auth_data);
+    signed_input.extend_from_slice(payload_hash.as_bytes());
+
+    let sig_vec = kp
+        .sign_payload(&signed_input)
+        .expect("software Ed25519 key signs FIDO2 assertion");
+    let signature: [u8; 64] = sig_vec
+        .try_into()
+        .expect("Ed25519 signature is exactly 64 bytes");
+    let encoded = Fido2AssertionEnvelope {
+        rp_id: rp_id.to_string(),
+        auth_data,
+        signature,
+    }
+    .encode()
+    .expect("valid FIDO2 assertion envelope encodes");
+    encode_lower_hex(&encoded)
+}
+
+/// Builds and signs a canonical 37-byte-authData lowercase-hex `Fido2AssertionEnvelope`.
+#[must_use]
+pub(crate) fn build_fido2_assertion_hex(
+    kp: &Ed25519Keypair,
+    rp_id: &str,
+    flags: u8,
+    counter: u32,
+    payload: &[u8],
+) -> String {
+    build_fido2_assertion_hex_with_ext(kp, rp_id, flags, counter, &[], payload)
+}
+
+/// Signs an independent Ed25519 v1 grant acting as a fixture issuer statement committing to
+/// the issuer, complete subject, statement purpose, primary v1 payload digest, and exact
+/// primary assertion digest.
+#[must_use]
+pub(crate) fn sign_issuer_statement(
+    issuer_kp: &Ed25519Keypair,
+    subject: &ActorDecl,
+    purpose: IssuerStatementPurpose,
+    primary_payload: &[u8],
+    primary_signature_hex: &str,
+    valid_from: i64,
+    valid_until: i64,
+) -> SignedMandate {
+    let issuer_actor = ActorDecl::new(
+        ActorKind::Human,
+        "FixtureIssuer".to_string(),
+        issuer_kp.key_id(),
+        BTreeMap::new(),
+    )
+    .expect("valid issuer actor");
+    let payload_hex = encode_lower_hex(MandateId::sha256(primary_payload).as_bytes());
+    let assertion_hex =
+        encode_lower_hex(MandateId::sha256(primary_signature_hex.as_bytes()).as_bytes());
+    let resource_id = format!("{}:{payload_hex}:{assertion_hex}", purpose.as_str());
+    let ast = HandfestAstBuilder {
+        parent: None,
+        from: issuer_actor,
+        to: subject.clone(),
+        max_hops: 0,
+        allow: vec![ActionPat::parse("evidence.attest").expect("valid action")],
+        on: vec![ResourceSel::new("statement", resource_id).expect("valid selector")],
+        where_clauses: Vec::new(),
+        limits: Vec::new(),
+    }
+    .build()
+    .expect("valid issuer statement AST");
+    let words = render_canonical(&ast);
+    issuer_kp
+        .sign_mandate(&words, "fixture-issuer", valid_from, valid_until)
+        .expect("sign issuer statement")
+}
+
+fn attrs_match(actual: &BTreeMap<String, Scalar>, expected: &BTreeMap<String, Scalar>) -> bool {
+    if actual.len() != expected.len() {
+        return false;
+    }
+    actual
+        .iter()
+        .zip(expected.iter())
+        .all(|((ak, av), (ek, ev))| ak == ek && av == ev)
+}
+
+fn subjects_match(actual: &ActorDecl, expected: &ActorDecl) -> bool {
+    actual.kind() == expected.kind()
+        && actual.name() == expected.name()
+        && actual.key() == expected.key()
+        && attrs_match(actual.attrs(), expected.attrs())
+}
+
+/// Independently authenticates a received issuer statement via public Ed25519 verification
+/// and verifies its issuer pin, complete subject, decoded purpose, primary v1 payload digest,
+/// and exact primary assertion digest against caller-owned expectations.
+pub(crate) fn authenticate_issuer_statement(
+    statement: &SignedMandate,
+    expected_issuer: &KeyId,
+    expected_subject: &ActorDecl,
+    expected_purpose: IssuerStatementPurpose,
+    primary_payload: &[u8],
+    primary_signature_hex: &str,
+) -> Result<AuthenticatedIssuerStatement, AnchorError> {
+    let verified = verify_ed25519(statement)
+        .map_err(|_| AnchorError::InvalidSignature("fixture issuer signature".to_string()))?;
+    if &verified.proof.signer_key != expected_issuer {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer mismatch".to_string(),
+        ));
+    }
+    if !subjects_match(verified.ast.to(), expected_subject) {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer subject mismatch".to_string(),
+        ));
+    }
+    let Some(sel) = verified.ast.on().first() else {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer purpose mismatch".to_string(),
+        ));
+    };
+    let mut parts = sel.pattern().splitn(3, ':');
+    let raw_purpose = parts.next().unwrap_or("");
+    let raw_payload_digest = parts.next().unwrap_or("");
+    let raw_assertion_digest = parts.next().unwrap_or("");
+
+    let decoded_purpose = IssuerStatementPurpose::parse(raw_purpose).ok_or_else(|| {
+        AnchorError::InvalidSignature("fixture issuer purpose mismatch".to_string())
+    })?;
+    if decoded_purpose != expected_purpose {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer purpose mismatch".to_string(),
+        ));
+    }
+
+    let expected_payload_hex = encode_lower_hex(MandateId::sha256(primary_payload).as_bytes());
+    if raw_payload_digest != expected_payload_hex {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer payload mismatch".to_string(),
+        ));
+    }
+
+    let expected_assertion_hex =
+        encode_lower_hex(MandateId::sha256(primary_signature_hex.as_bytes()).as_bytes());
+    if raw_assertion_digest != expected_assertion_hex {
+        return Err(AnchorError::InvalidSignature(
+            "fixture issuer assertion mismatch".to_string(),
+        ));
+    }
+
+    Ok(AuthenticatedIssuerStatement {
+        issuer: verified.proof.signer_key,
+        subject: verified.ast.to().clone(),
+        purpose: decoded_purpose,
+    })
+}

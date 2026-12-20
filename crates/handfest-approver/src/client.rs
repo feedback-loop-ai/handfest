@@ -6,9 +6,12 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use handfest_anchors::{verify_verifier_postconditions, AnchorVerifier, SignedMandate};
+use handfest_anchors::{
+    verify_verifier_postconditions, AnchorError, AnchorVerifier, SignedMandate,
+};
 use handfest_core::ast::MandateId;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
+use handfest_core::evidence::EvidenceBindingError;
 use handfest_core::gate::VerifiedMandate;
 
 use crate::protocol::{
@@ -43,6 +46,7 @@ pub enum ClientError {
     Denied { reason: String },
     DaemonError { code: String, message: String },
     VerificationFailed(String),
+    EvidenceBinding(EvidenceBindingError),
 }
 
 impl fmt::Display for ClientError {
@@ -62,6 +66,9 @@ impl fmt::Display for ClientError {
             Self::VerificationFailed(detail) => {
                 write!(f, "returned signed mandate failed verification: {detail}")
             }
+            Self::EvidenceBinding(err) => {
+                write!(f, "returned signed mandate failed verification: {err}")
+            }
         }
     }
 }
@@ -71,6 +78,7 @@ impl std::error::Error for ClientError {
         match self {
             Self::Protocol(err) => Some(err),
             Self::Connect { source, .. } => Some(source),
+            Self::EvidenceBinding(err) => Some(err),
             _ => None,
         }
     }
@@ -293,6 +301,13 @@ pub fn request_and_verify_signature<V: AnchorVerifier + ?Sized>(
     }
 }
 
+fn map_anchor_verification_error(err: AnchorError) -> ClientError {
+    match err {
+        AnchorError::EvidenceBinding(cause) => ClientError::EvidenceBinding(cause),
+        other => ClientError::VerificationFailed(other.to_string()),
+    }
+}
+
 fn verify_returned_mandate<V: AnchorVerifier + ?Sized>(
     signed_mandate: &SignedMandate,
     expected_canonical: &str,
@@ -322,9 +337,9 @@ fn verify_returned_mandate<V: AnchorVerifier + ?Sized>(
     }
     let verified_mandate = verifier
         .verify(signed_mandate)
-        .map_err(|err| ClientError::VerificationFailed(err.to_string()))?;
+        .map_err(map_anchor_verification_error)?;
     verify_verifier_postconditions(signed_mandate, &verified_mandate)
-        .map_err(|err| ClientError::VerificationFailed(err.to_string()))?;
+        .map_err(map_anchor_verification_error)?;
     Ok(VerifiedApproval {
         signed_mandate: signed_mandate.clone(),
         verified_mandate,

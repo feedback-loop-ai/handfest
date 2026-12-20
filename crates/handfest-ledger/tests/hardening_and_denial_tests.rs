@@ -38,7 +38,7 @@ fn verified(ast: HandfestAst) -> VerifiedMandate {
         valid_from: ts("2026-11-24T00:00:00Z"),
         valid_until: ts("2026-11-26T00:00:00Z"),
     };
-    VerifiedMandate { ast, proof }
+    VerifiedMandate::legacy(ast, proof)
 }
 
 fn sum_and_calls_mandate() -> (VerifiedMandate, ActionRequest, VerifiedFacts) {

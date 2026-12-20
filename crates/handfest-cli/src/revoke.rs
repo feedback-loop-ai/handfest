@@ -1,18 +1,20 @@
 //! `handfest revoke` subcommand and CLI revocation loading/verification helpers.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use handfest_anchors::{
     format_actor_kind, format_assurance, parse_actor_kind, sign_revocation_with, verify_chain,
-    verify_revocation, SignedMandate, SignedRevocation,
+    verify_revocation, AnchorError, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{is_valid_timestamp, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP};
-use handfest_core::gate::RevocationSnapshot;
+use handfest_core::gate::{RevocationProofError, RevocationSnapshot, VerifiedRevocation};
+use handfest_core::revocation::RevocationId;
 use handfest_core::revocation::{
     render_canonical_revocation, try_render_canonical_revocation, RevocationAst, RevocationTarget,
 };
@@ -214,37 +216,105 @@ pub(crate) fn current_utc_unix_seconds() -> Result<i64, String> {
     Ok(ts)
 }
 
-pub(crate) fn load_and_verify_revocations(paths: &[PathBuf]) -> Result<RevocationSnapshot, String> {
+#[derive(Debug)]
+pub(crate) enum RevocationFileError {
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    Anchor {
+        path: PathBuf,
+        source: AnchorError,
+    },
+    Proof {
+        path: PathBuf,
+        source: RevocationProofError,
+    },
+}
+
+impl fmt::Display for RevocationFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "failed to read '{}': {source}", path.display()),
+            Self::Json { path, source } => {
+                write!(
+                    f,
+                    "invalid SignedRevocation JSON in '{}': {source}",
+                    path.display()
+                )
+            }
+            Self::Anchor { path, source } => write!(
+                f,
+                "revocation signature verification failed for '{}': {source}",
+                path.display()
+            ),
+            Self::Proof { path, source } => {
+                write!(
+                    f,
+                    "invalid revocation proof in '{}': {source}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct StoredRevocationVerifyError {
+    pub(crate) revocation_id: RevocationId,
+    pub(crate) source: AnchorError,
+}
+
+impl fmt::Display for StoredRevocationVerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "stored revocation {} failed cryptographic verification: {}",
+            self.revocation_id, self.source
+        )
+    }
+}
+
+pub(crate) fn load_and_verify_revocations(
+    paths: &[PathBuf],
+) -> Result<RevocationSnapshot, RevocationFileError> {
     let mut snapshot = RevocationSnapshot::new();
     for path in paths {
         let signed = load_signed_revocation(path)?;
-        let verified = verify_revocation(&signed).map_err(|err| {
-            format!(
-                "revocation signature verification failed for '{}': {err}",
-                path.display()
-            )
-        })?;
+        let verified =
+            verify_revocation(&signed).map_err(|source| RevocationFileError::Anchor {
+                path: path.clone(),
+                source,
+            })?;
         snapshot
             .insert(verified)
-            .map_err(|err| format!("invalid revocation proof in '{}': {err}", path.display()))?;
+            .map_err(|source| RevocationFileError::Proof {
+                path: path.clone(),
+                source,
+            })?;
     }
     Ok(snapshot)
 }
 
-fn load_signed_revocation(path: &Path) -> Result<SignedRevocation, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|err| format!("failed to read '{}': {err}", path.display()))?;
-    serde_json::from_str(&raw).map_err(|err| {
-        format!(
-            "invalid SignedRevocation JSON in '{}': {err}",
-            path.display()
-        )
+fn load_signed_revocation(path: &Path) -> Result<SignedRevocation, RevocationFileError> {
+    let raw = fs::read_to_string(path).map_err(|source| RevocationFileError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    serde_json::from_str(&raw).map_err(|source| RevocationFileError::Json {
+        path: path.to_path_buf(),
+        source,
     })
 }
 
 pub(crate) fn verify_stored_revocations_signatures(
     stored: &[StoredRevocation],
-) -> Result<(), String> {
+) -> Result<Vec<(RevocationId, VerifiedRevocation)>, StoredRevocationVerifyError> {
+    let mut verified_all = Vec::with_capacity(stored.len());
     for record in stored {
         let signed = SignedRevocation {
             canonical_words: render_canonical_revocation(&record.verified.ast),
@@ -256,14 +326,14 @@ pub(crate) fn verify_stored_revocations_signatures(
             valid_until: record.verified.proof.valid_until,
             signature_hex: record.signature_hex.clone(),
         };
-        verify_revocation(&signed).map_err(|err| {
-            format!(
-                "stored revocation {} failed cryptographic verification: {err}",
-                record.revocation_id
-            )
-        })?;
+        let verified =
+            verify_revocation(&signed).map_err(|source| StoredRevocationVerifyError {
+                revocation_id: record.revocation_id,
+                source,
+            })?;
+        verified_all.push((record.revocation_id, verified));
     }
-    Ok(())
+    Ok(verified_all)
 }
 
 #[derive(Debug, clap::Args)]

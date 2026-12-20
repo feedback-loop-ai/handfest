@@ -980,3 +980,562 @@ fn audit_snapshot_with_witness_reports_storage_error_on_sidecar_path_permission_
         crate::witness::audit_snapshot_with_witness(&ro, &db_path, None, &reg, None).unwrap_err();
     assert_eq!(err.code, "storage_error", "got: {err:?}");
 }
+
+#[expect(
+    dead_code,
+    reason = "issuer-statement helpers in shared_fixtures are consumed by MCP and approver targets"
+)]
+#[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
+mod shared_fixtures;
+
+mod hf107_cli_unit {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use handfest_anchors::{
+        format_fido2_ed25519_key_id, revocation_signing_payload, verify_revocation, AnchorError,
+        Ed25519Keypair, SignedRevocation, DEFAULT_FIDO2_RP_ID,
+    };
+    use handfest_core::ast::{ActorDecl, KeyId, MandateId};
+    use handfest_core::evidence::{
+        check_revocation_binding, CheckedRevocationEnvelopeView, ClaimSource, EnvelopeProofView,
+        EvidenceBindingError, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::gate::{ProofShapeError, RevocationProofError};
+    use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+    use handfest_core::{ActorKind, AssuranceLevel};
+    use handfest_ledger::LedgerError;
+
+    use super::shared_fixtures::build_fido2_assertion_hex;
+    use crate::revoke::{
+        load_and_verify_revocations, verify_stored_revocations_signatures, RevocationFileError,
+    };
+
+    fn kp(seed: u8) -> Ed25519Keypair {
+        Ed25519Keypair::from_secret_bytes([seed; 32])
+    }
+
+    fn make_fido_rev(
+        fido: &Ed25519Keypair,
+        target: MandateId,
+        reason: &str,
+        flags: u8,
+        counter: u32,
+        vf: i64,
+        vu: i64,
+    ) -> SignedRevocation {
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let ast = RevocationAst::new(
+            ActorDecl::new(ActorKind::Human, "Alice", key.clone(), BTreeMap::new()).unwrap(),
+            RevocationTarget::Mandate(target),
+            1_795_543_200,
+            Some(reason.into()),
+        )
+        .unwrap();
+        let mut r = SignedRevocation {
+            canonical_words: render_canonical_revocation(&ast),
+            anchor_id: "fido-cli".into(),
+            assurance: "passkey".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: vf,
+            valid_until: vu,
+            signature_hex: String::new(),
+        };
+        r.signature_hex = build_fido2_assertion_hex(
+            fido,
+            DEFAULT_FIDO2_RP_ID,
+            flags,
+            counter,
+            &revocation_signing_payload(&r),
+        );
+        r
+    }
+
+    fn xor_last_byte(hex: &str) -> String {
+        let n = hex.len();
+        let last = u8::from_str_radix(&hex[n - 2..], 16).unwrap() ^ 1;
+        format!("{}{:02x}", &hex[..n - 2], last)
+    }
+
+    fn check_r_bind(
+        r: &SignedRevocation,
+        vr: &handfest_core::gate::VerifiedRevocation,
+    ) -> Result<(), EvidenceBindingError> {
+        let k = KeyId::parse(&r.signer_key).unwrap();
+        let v = CheckedRevocationEnvelopeView::new(
+            &r.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &r.anchor_id,
+                assurance: AssuranceLevel::Passkey,
+                actor_kind: ActorKind::Human,
+                signer_key: &k,
+                valid_from: r.valid_from,
+                valid_until: r.valid_until,
+            },
+            &r.signature_hex,
+        )?;
+        check_revocation_binding(&v, vr)
+    }
+
+    #[test]
+    fn hf107_stored_signature_refusal() {
+        let fido = kp(0x41);
+        let r1 = make_fido_rev(
+            &fido,
+            MandateId::sha256(b"m1"),
+            "one",
+            0x01,
+            1,
+            1_795_540_000,
+            1_795_550_000,
+        );
+        let r2 = make_fido_rev(
+            &fido,
+            MandateId::sha256(b"m2"),
+            "two",
+            0x05,
+            2,
+            1_795_540_000,
+            1_795_550_000,
+        );
+        let mut ledger = SqliteLedger::open_in_memory().unwrap();
+        let vr1 = verify_revocation(&r1).unwrap();
+        let vr2 = verify_revocation(&r2).unwrap();
+        let id1 = ledger.record_revocation(&vr1, &r1.signature_hex).unwrap();
+        let id2 = ledger.record_revocation(&vr2, &r2.signature_hex).unwrap();
+        let stored = ledger.list_stored_revocations().unwrap();
+        assert_eq!(stored.len(), 2);
+
+        // Both orders succeed and recover fresh evidence by position
+        for (a, b, exp_a, exp_b) in [
+            (&stored[0], &stored[1], &r1, &r2),
+            (&stored[1], &stored[0], &r2, &r1),
+        ] {
+            let out = verify_stored_revocations_signatures(&[a.clone(), b.clone()]).unwrap();
+            assert_eq!(out[0].0, a.revocation_id);
+            assert_eq!(out[1].0, b.revocation_id);
+            assert_eq!(check_r_bind(exp_a, &out[0].1), Ok(()));
+            assert_eq!(check_r_bind(exp_b, &out[1].1), Ok(()));
+        }
+
+        // Tamper only row 2 last signature byte by XOR 1 -> returns row 2 ID & InvalidSignature("signature error")
+        let mut bad_row2 = stored[1].clone();
+        bad_row2.signature_hex = xor_last_byte(&bad_row2.signature_hex);
+        let err2 = verify_stored_revocations_signatures(&[stored[0].clone(), bad_row2.clone()])
+            .unwrap_err();
+        assert_eq!(err2.revocation_id, id2);
+        assert_eq!(
+            err2.source,
+            AnchorError::InvalidSignature("signature error".into())
+        );
+        assert_eq!(err2.to_string(), format!("stored revocation {id2} failed cryptographic verification: invalid anchor signature: signature error"));
+
+        // Batch 2: X (bad FIDO2 sig) vs Y (unknown scheme 'hf107unknown') in BOTH orders
+        let mut x = stored[0].clone();
+        x.signature_hex = xor_last_byte(&x.signature_hex);
+        let mut y = stored[1].clone();
+        y.verified.proof.signer_key = KeyId::new("hf107unknown", "fixture").unwrap();
+        let ex_single = verify_stored_revocations_signatures(std::slice::from_ref(&x)).unwrap_err();
+        assert_eq!(ex_single.revocation_id, id1);
+        assert_eq!(
+            ex_single.source,
+            AnchorError::InvalidSignature("signature error".into())
+        );
+        let ey_single = verify_stored_revocations_signatures(std::slice::from_ref(&y)).unwrap_err();
+        assert_eq!(ey_single.revocation_id, id2);
+        assert_eq!(
+            ey_single.source,
+            AnchorError::UnsupportedKeyScheme("hf107unknown".into())
+        );
+        assert_eq!(ey_single.to_string(), format!("stored revocation {id2} failed cryptographic verification: unsupported anchor key scheme 'hf107unknown'"));
+
+        let err_xy = verify_stored_revocations_signatures(&[x.clone(), y.clone()]).unwrap_err();
+        assert_eq!(err_xy.revocation_id, id1);
+        assert_eq!(
+            err_xy.source,
+            AnchorError::InvalidSignature("signature error".into())
+        );
+        let err_yx = verify_stored_revocations_signatures(&[y, x]).unwrap_err();
+        assert_eq!(err_yx.revocation_id, id2);
+        assert_eq!(
+            err_yx.source,
+            AnchorError::UnsupportedKeyScheme("hf107unknown".into())
+        );
+
+        // Restore original rows -> both orders pass again
+        assert_eq!(
+            verify_stored_revocations_signatures(&[stored[0].clone(), stored[1].clone()])
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            verify_stored_revocations_signatures(&[stored[1].clone(), stored[0].clone()])
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn hf107_file_refusals_and_ledger_classifiers() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let alice = kp(0x11);
+        let mk_ed = |reason: &str, vf: i64, vu: i64| {
+            let ast = RevocationAst::new(
+                ActorDecl::new(ActorKind::Human, "Alice", alice.key_id(), BTreeMap::new()).unwrap(),
+                RevocationTarget::Mandate(MandateId::sha256(b"m1")),
+                1_795_543_200,
+                Some(reason.into()),
+            )
+            .unwrap();
+            alice
+                .sign_revocation(&render_canonical_revocation(&ast), "a-ed", vf, vu)
+                .unwrap()
+        };
+        let valid_p = dir.path().join("valid.json");
+        fs::write(
+            &valid_p,
+            serde_json::to_string(&mk_ed("ok", 100, 200)).unwrap(),
+        )
+        .unwrap();
+        let missing_p = dir.path().join("missing.json");
+        let bad_json_p = dir.path().join("bad.json");
+        fs::write(&bad_json_p, "{not-json").unwrap();
+        let bad_sig_p = dir.path().join("badsig.json");
+        let mut bs = mk_ed("bs", 100, 200);
+        bs.signature_hex = xor_last_byte(&bs.signature_hex);
+        fs::write(&bad_sig_p, serde_json::to_string(&bs).unwrap()).unwrap();
+        let eq_proof_p = dir.path().join("eqproof.json");
+        fs::write(
+            &eq_proof_p,
+            serde_json::to_string(&mk_ed("eq", 150, 150)).unwrap(),
+        )
+        .unwrap();
+
+        for paths in [
+            vec![missing_p.clone()],
+            vec![valid_p.clone(), missing_p.clone()],
+        ] {
+            let err = load_and_verify_revocations(&paths).unwrap_err();
+            assert!(matches!(err, RevocationFileError::Io { ref path, .. } if path == &missing_p));
+            assert!(err.to_string().contains(&missing_p.display().to_string()));
+        }
+        for paths in [
+            vec![bad_json_p.clone()],
+            vec![valid_p.clone(), bad_json_p.clone()],
+        ] {
+            let err = load_and_verify_revocations(&paths).unwrap_err();
+            assert!(
+                matches!(err, RevocationFileError::Json { ref path, .. } if path == &bad_json_p)
+            );
+            assert!(err.to_string().contains(&bad_json_p.display().to_string()));
+        }
+        for paths in [
+            vec![bad_sig_p.clone()],
+            vec![valid_p.clone(), bad_sig_p.clone()],
+        ] {
+            let err = load_and_verify_revocations(&paths).unwrap_err();
+            assert!(
+                matches!(err, RevocationFileError::Anchor { ref path, source: AnchorError::InvalidSignature(_) } if path == &bad_sig_p)
+            );
+            assert!(err.to_string().contains(&bad_sig_p.display().to_string()));
+        }
+        for paths in [
+            vec![eq_proof_p.clone()],
+            vec![valid_p.clone(), eq_proof_p.clone()],
+        ] {
+            let err = load_and_verify_revocations(&paths).unwrap_err();
+            assert!(matches!(
+                err,
+                RevocationFileError::Proof {
+                    ref path,
+                    source: RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow { valid_from: 150, valid_until: 150 })
+                } if path == &eq_proof_p
+            ));
+            assert!(err.to_string().contains(&eq_proof_p.display().to_string()));
+        }
+    }
+
+    #[test]
+    fn hf107_ledger_classifiers() {
+        // All three CLI classifiers for RevocationEvidenceBindingMismatch + original controls
+        let mm = LedgerError::RevocationEvidenceBindingMismatch;
+        let ig = LedgerError::Integrity("corrupt".into());
+        assert_eq!(
+            crate::classify_existing_ledger_open_error(&mm),
+            "invalid_ledger"
+        );
+        assert_eq!(
+            crate::classify_existing_ledger_open_error(&ig),
+            "invalid_ledger"
+        );
+        assert_eq!(
+            crate::witness::classify_witness_audit_error(&mm),
+            "integrity_or_rollback_mismatch"
+        );
+        assert_eq!(
+            crate::witness::classify_witness_audit_error(&ig),
+            "integrity_or_rollback_mismatch"
+        );
+        assert_eq!(
+            crate::witness::classify_ledger_open_audit_error(&mm),
+            "invalid_or_corrupt_ledger"
+        );
+        assert_eq!(
+            crate::witness::classify_ledger_open_audit_error(&ig),
+            "invalid_or_corrupt_ledger"
+        );
+    }
+
+    #[test]
+    fn hf107_cli_cutoffs_production_snapshot_unequal_ends_and_identical_proofs() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let fido = kp(0x41);
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let target = MandateId::sha256(b"cutoffs-m");
+        let t = 1_795_543_200i64;
+        let uv_src = ClaimSource::SignedAuthenticatorFlag {
+            signer_key: key,
+            anchor_id: "fido-cli".into(),
+        };
+
+        // 1. Unequal proof ends on same ID: file has UV (0x05) ending T+100, ledger has UP-only (0x01) ending T+95 vs T+105
+        for (tag, ledger_end) in [("earlier", t + 95), ("later", t + 105)] {
+            let f_rev = make_fido_rev(&fido, target, "unequal", 0x05, 1, t - 60, t + 100);
+            let l_rev = make_fido_rev(&fido, target, "unequal", 0x01, 2, t - 60, ledger_end);
+            let f_path = dir.path().join(format!("un_{tag}.json"));
+            let l_path = dir.path().join(format!("un_{tag}.sqlite"));
+            fs::write(&f_path, serde_json::to_string(&f_rev).unwrap()).unwrap();
+            let mut ledger = SqliteLedger::open(&l_path).unwrap();
+            let vr_l = verify_revocation(&l_rev).unwrap();
+            ledger
+                .record_revocation(&vr_l, &l_rev.signature_hex)
+                .unwrap();
+            drop(ledger);
+
+            let f_snap =
+                crate::load_verify_revocations(std::slice::from_ref(&f_path), None).unwrap();
+            let f_win = f_snap.iter().next().unwrap().1;
+            assert_eq!(f_win.proof.valid_until, t + 100);
+            assert_eq!(check_r_bind(&f_rev, f_win), Ok(()));
+            assert_eq!(
+                check_r_bind(&l_rev, f_win),
+                Err(EvidenceBindingError::InconsistentProof)
+            );
+            assert_eq!(
+                f_win.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                f_win.inspect(EvidenceRequirement::UserVerification),
+                Ok(EvidenceStatus::ClaimedOnly {
+                    source: uv_src.clone()
+                })
+            );
+
+            for snap in [
+                crate::load_verify_revocations(&[], Some(&l_path)).unwrap(),
+                crate::load_verify_revocations(std::slice::from_ref(&f_path), Some(&l_path))
+                    .unwrap(),
+            ] {
+                let win = snap.iter().next().unwrap().1;
+                assert_eq!(win.proof.valid_until, ledger_end);
+                assert_eq!(check_r_bind(&l_rev, win), Ok(()));
+                assert_eq!(
+                    check_r_bind(&f_rev, win),
+                    Err(EvidenceBindingError::InconsistentProof)
+                );
+                assert_eq!(
+                    win.inspect(EvidenceRequirement::UserPresence),
+                    Ok(EvidenceStatus::Verified)
+                );
+                assert_eq!(
+                    win.inspect(EvidenceRequirement::UserVerification),
+                    Ok(EvidenceStatus::Absent)
+                );
+                assert_eq!(
+                    win.satisfies(EvidenceRequirement::UserVerification),
+                    Ok(EvidenceDecision::Unsatisfied)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hf107_cli_cutoffs_production_snapshot_identical_proofs() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let fido = kp(0x41);
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let target = MandateId::sha256(b"cutoffs-m");
+        let t = 1_795_543_200i64;
+        let uv_src = ClaimSource::SignedAuthenticatorFlag {
+            signer_key: key,
+            anchor_id: "fido-cli".into(),
+        };
+        // 2. Identical proof fields with competing assertions (A=UP-only 0x01, B=UP+UV 0x05) in BOTH orders!
+        let rev_a = make_fido_rev(&fido, target, "ident", 0x01, 10, t - 60, t + 100);
+        let rev_b = make_fido_rev(&fido, target, "ident", 0x05, 11, t - 60, t + 100);
+        for (tag, f_rev, l_rev, ledger_has_uv) in [
+            ("fA_lB", &rev_a, &rev_b, true),
+            ("fB_lA", &rev_b, &rev_a, false),
+        ] {
+            let f_path = dir.path().join(format!("id_{tag}.json"));
+            let l_path = dir.path().join(format!("id_{tag}.sqlite"));
+            fs::write(&f_path, serde_json::to_string(f_rev).unwrap()).unwrap();
+            let mut ledger = SqliteLedger::open(&l_path).unwrap();
+            let vr_l = verify_revocation(l_rev).unwrap();
+            ledger
+                .record_revocation(&vr_l, &l_rev.signature_hex)
+                .unwrap();
+            drop(ledger);
+
+            let comb = crate::load_verify_revocations(std::slice::from_ref(&f_path), Some(&l_path))
+                .unwrap();
+            assert_eq!(comb.len(), 1);
+            let win = comb.iter().next().unwrap().1;
+            assert_eq!(check_r_bind(l_rev, win), Ok(()));
+            assert_eq!(
+                check_r_bind(f_rev, win),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            assert_eq!(
+                win.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                win.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
+            );
+            let exp_uv = if ledger_has_uv {
+                EvidenceStatus::ClaimedOnly {
+                    source: uv_src.clone(),
+                }
+            } else {
+                EvidenceStatus::Absent
+            };
+            assert_eq!(
+                win.inspect(EvidenceRequirement::UserVerification),
+                Ok(exp_uv)
+            );
+            assert_eq!(
+                win.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+}
+
+fn collect_rlib_dirs(profile_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let deps = profile_dir.join("deps");
+    if deps.is_dir() {
+        return vec![deps];
+    }
+    std::fs::read_dir(profile_dir.join("build"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|pkg| std::fs::read_dir(pkg.path()).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|h| h.path().join("out"))
+        .filter(|out| out.is_dir())
+        .collect()
+}
+
+fn find_profile_dir() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .find(|p| p.join("deps").is_dir() || p.join("build").is_dir())
+        .expect("target profile directory")
+        .to_path_buf()
+}
+
+fn find_rlib_in(dirs: &[std::path::PathBuf], crate_name: &str) -> std::path::PathBuf {
+    let prefix = format!("lib{crate_name}-");
+    let mut matches: Vec<_> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()) == Some("rlib")
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect();
+    matches.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    let rlib = matches
+        .pop()
+        .unwrap_or_else(|| panic!("missing rlib for {crate_name}"));
+    let rmeta = rlib.with_extension("rmeta");
+    if rmeta.is_file() {
+        rmeta
+    } else {
+        rlib
+    }
+}
+
+#[test]
+fn hf107_downstream_ledger_error_example() {
+    let doc = include_str!("../../../docs/reference/verified-evidence.md");
+    let after = doc
+        .split_once("<!-- hf107-example: ledger-error -->")
+        .unwrap()
+        .1;
+    let body = after
+        .split_once("<!-- /hf107-example: ledger-error -->")
+        .unwrap()
+        .0;
+    let snippet = body
+        .split_once("```rust\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+
+    let dirs = collect_rlib_dirs(&find_profile_dir());
+    let ledger_rlib = find_rlib_in(&dirs, "handfest_ledger");
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |name: &str, code: &str| {
+        let rs = tmp.path().join(format!("{name}.rs"));
+        let out = tmp.path().join(format!("lib{name}.rlib"));
+        fs::write(&rs, code).unwrap();
+        let mut cmd =
+            std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+        cmd.args(["--edition=2021", "--crate-type=lib", "--emit=metadata"]);
+        for d in &dirs {
+            cmd.arg("-L").arg(format!("dependency={}", d.display()));
+        }
+        cmd.arg("--extern")
+            .arg(format!("handfest_ledger={}", ledger_rlib.display()))
+            .arg("-o")
+            .arg(&out)
+            .arg(&rs)
+            .output()
+            .unwrap()
+    };
+    let ok = compile("ok_ledger", snippet);
+    assert!(
+        ok.status.success(),
+        "verbatim ledger-error snippet must compile:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let missing = snippet.replace(
+        "        handfest_ledger::LedgerError::RevocationEvidenceBindingMismatch => {\n            \"revocation_evidence_binding_mismatch\"\n        }\n",
+        "",
+    );
+    assert_ne!(missing, snippet);
+    let fail = compile("missing_ledger", &missing);
+    let stderr = String::from_utf8_lossy(&fail.stderr);
+    assert!(!fail.status.success());
+    assert!(
+        stderr.contains("E0004") && stderr.contains("RevocationEvidenceBindingMismatch"),
+        "got:\n{stderr}"
+    );
+}

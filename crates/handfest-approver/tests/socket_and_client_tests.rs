@@ -684,3 +684,692 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
         "expected ClientError::Connect(TimedOut) on full backlog, got {err:?}"
     );
 }
+
+#[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
+mod shared_fixtures;
+
+mod hf107_approver {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::error::Error as StdError;
+    use std::os::unix::net::UnixStream;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
+
+    use handfest_anchors::{
+        attach_mandate_evidence, authenticate_mandate_evidence, format_fido2_ed25519_key_id,
+        signing_payload, verify_fido2_ed25519, SignedRevocation, DEFAULT_FIDO2_RP_ID,
+    };
+    use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, ResourceSel, Scalar};
+    use handfest_core::cnl::render_canonical;
+    use handfest_core::evidence::{
+        check_mandate_binding, AuthenticatedClaims, CheckedMandateEnvelopeView, ClaimSource,
+        ClaimedProperty, EnvelopeProofView, EvidenceBindingError, EvidenceDecision,
+        EvidenceRequirement, EvidenceStatus, VerifiedProperties,
+    };
+    use handfest_core::gate::VerifiedRevocation;
+    use handfest_core::{ActorKind, AssuranceLevel};
+
+    use crate::shared_fixtures::{
+        authenticate_issuer_statement, build_fido2_assertion_hex, sign_issuer_statement,
+        IssuerStatementPurpose,
+    };
+
+    const FROM_TS: i64 = 1_795_540_000;
+    const UNTIL_TS: i64 = 1_795_550_000;
+
+    fn kp(seed: u8) -> Ed25519Keypair {
+        Ed25519Keypair::from_secret_bytes([seed; 32])
+    }
+
+    fn reviewed_attrs() -> BTreeMap<String, Scalar> {
+        BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))])
+    }
+
+    fn make_fido_pair(fido: &Ed25519Keypair) -> (ActorDecl, SignedMandate, SignedMandate) {
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let subj =
+            ActorDecl::new(ActorKind::Human, "Alice", key.clone(), reviewed_attrs()).unwrap();
+        let ast = HandfestAstBuilder {
+            parent: None,
+            from: subj.clone(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())
+                .unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.pr.merge").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let mk = |ctr| {
+            let mut g = SignedMandate {
+                canonical_words: render_canonical(&ast),
+                anchor_id: "fido-approver".into(),
+                assurance: "passkey".into(),
+                actor_kind: "human".into(),
+                signer_key: key.to_string(),
+                valid_from: FROM_TS,
+                valid_until: UNTIL_TS,
+                signature_hex: String::new(),
+            };
+            g.signature_hex = build_fido2_assertion_hex(
+                fido,
+                DEFAULT_FIDO2_RP_ID,
+                0x05,
+                ctr,
+                &signing_payload(&g),
+            );
+            g
+        };
+        (subj, mk(1), mk(2))
+    }
+
+    fn sign_req_for(g: &SignedMandate) -> SignRequest {
+        SignRequest {
+            mandate_text: g.canonical_words.clone(),
+            valid_from: g.valid_from,
+            valid_until: g.valid_until,
+            anchor_id: Some(g.anchor_id.clone()),
+        }
+    }
+
+    fn flip_hex(hex: &str) -> String {
+        let mut s = hex.to_string();
+        s.replace_range(0..2, if s.starts_with("00") { "01" } else { "00" });
+        s
+    }
+
+    fn check_bind(g: &SignedMandate, vm: &VerifiedMandate) -> Result<(), EvidenceBindingError> {
+        let k = KeyId::parse(&g.signer_key).unwrap();
+        let v = CheckedMandateEnvelopeView::new(
+            &g.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &g.anchor_id,
+                assurance: AssuranceLevel::Passkey,
+                actor_kind: ActorKind::Human,
+                signer_key: &k,
+                valid_from: g.valid_from,
+                valid_until: g.valid_until,
+            },
+            &g.signature_hex,
+        )?;
+        check_mandate_binding(&v, vm)
+    }
+
+    struct BoundedPeer {
+        sock: PathBuf,
+        cancel: Arc<AtomicBool>,
+        accepted_rx: mpsc::Receiver<()>,
+        handle: Option<thread::JoinHandle<Result<bool, String>>>,
+    }
+
+    fn run_bounded_peer(
+        listener: UnixListener,
+        cancel: Arc<AtomicBool>,
+        acc_tx: mpsc::Sender<()>,
+        response: SignedMandate,
+        deadline: Instant,
+    ) -> Result<bool, String> {
+        let stream = loop {
+            if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                return Ok(false);
+            }
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(format!("accept: {e}")),
+            }
+        };
+        let _ = acc_tx.send(());
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let mut reader = FrameReader::new(BufReader::new(stream.try_clone().unwrap()));
+        let req_line = loop {
+            if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                return Ok(false);
+            }
+            match reader.read_frame_line(MAX_FRAME_BYTES) {
+                Ok(Some(line)) => break line,
+                Ok(None) => return Ok(false),
+                Err(ProtocolError::Io(ref e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => return Err(format!("read_frame: {e}")),
+            }
+        };
+        let _: SignRequest = serde_json::from_str(&req_line).map_err(|e| e.to_string())?;
+        let resp = SignResponse::Approved {
+            signed_mandate: response,
+        };
+        let mut writer = stream;
+        write_frame(&mut writer, &resp, MAX_FRAME_BYTES).map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    impl BoundedPeer {
+        fn spawn(
+            dir: &std::path::Path,
+            name: &str,
+            response: SignedMandate,
+            deadline_ms: u64,
+        ) -> Self {
+            let sock = dir.join(name);
+            let listener = UnixListener::bind(&sock).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_c = Arc::clone(&cancel);
+            let (acc_tx, acc_rx) = mpsc::channel();
+            let deadline = Instant::now() + Duration::from_millis(deadline_ms);
+            let handle = thread::spawn(move || {
+                run_bounded_peer(listener, cancel_c, acc_tx, response, deadline)
+            });
+            Self {
+                sock,
+                cancel,
+                accepted_rx: acc_rx,
+                handle: Some(handle),
+            }
+        }
+
+        fn join(mut self) -> Result<bool, String> {
+            self.handle.take().unwrap().join().unwrap()
+        }
+
+        fn cancel_and_join(mut self) -> Result<bool, String> {
+            self.cancel.store(true, Ordering::SeqCst);
+            self.handle.take().unwrap().join().unwrap()
+        }
+    }
+
+    struct ApproverIssuerVerifier {
+        expected_issuer: KeyId,
+        expected_subject: ActorDecl,
+        purpose: IssuerStatementPurpose,
+        statement: SignedMandate,
+        stale_return: Option<VerifiedMandate>,
+        seals: Arc<AtomicUsize>,
+    }
+
+    impl AnchorVerifier for ApproverIssuerVerifier {
+        fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+            let vf = verify_fido2_ed25519(signed)?;
+            let auth = authenticate_issuer_statement(
+                &self.statement,
+                &self.expected_issuer,
+                &self.expected_subject,
+                self.purpose,
+                &signing_payload(signed),
+                &signed.signature_hex,
+            )?;
+            if let Some(stale) = &self.stale_return {
+                return Ok(stale.clone());
+            }
+            self.seals.fetch_add(1, Ordering::SeqCst);
+            let leg = VerifiedMandate::legacy(vf.ast, vf.proof);
+            let tok = authenticate_mandate_evidence(signed, |_| {
+                if self.purpose == IssuerStatementPurpose::IdentityVerified {
+                    Ok((
+                        leg,
+                        VerifiedProperties {
+                            identity: Some(auth.subject),
+                            ..Default::default()
+                        },
+                        Default::default(),
+                    ))
+                } else {
+                    let c = AuthenticatedClaims {
+                        identity: Some(ClaimedProperty {
+                            subject: auth.subject,
+                            source: ClaimSource::AuthenticatedStatement {
+                                issuer: auth.issuer,
+                            },
+                        }),
+                        ..Default::default()
+                    };
+                    Ok((leg, Default::default(), c))
+                }
+            })?;
+            attach_mandate_evidence(signed, tok)
+        }
+
+        fn verify_revocation(
+            &self,
+            _: &SignedRevocation,
+        ) -> Result<VerifiedRevocation, AnchorError> {
+            unreachable!("approver client only verifies mandates")
+        }
+    }
+
+    fn mk_v(
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        purpose: IssuerStatementPurpose,
+        statement: SignedMandate,
+    ) -> ApproverIssuerVerifier {
+        ApproverIssuerVerifier {
+            expected_issuer: issuer.key_id(),
+            expected_subject: subj.clone(),
+            purpose,
+            statement,
+            stale_return: None,
+            seals: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn sign_stmt(
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        purpose: IssuerStatementPurpose,
+        payload: &[u8],
+        sig_hex: &str,
+    ) -> SignedMandate {
+        sign_issuer_statement(issuer, subj, purpose, payload, sig_hex, FROM_TS, UNTIL_TS)
+    }
+
+    #[test]
+    fn hf107_approver_evidence_matched_and_swapped_both_origins() {
+        let (_dir, dir_path) = canonical_tempdir();
+        let (fido, issuer) = (kp(0x41), kp(0x55));
+        let (subj, ga, gb) = make_fido_pair(&fido);
+        let timeout = Some(Duration::from_secs(2));
+
+        for (p_idx, purpose) in [
+            IssuerStatementPurpose::IdentityVerified,
+            IssuerStatementPurpose::IdentityClaimed,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let st_a = sign_stmt(
+                &issuer,
+                &subj,
+                purpose,
+                &signing_payload(&ga),
+                &ga.signature_hex,
+            );
+            let st_b = sign_stmt(
+                &issuer,
+                &subj,
+                purpose,
+                &signing_payload(&gb),
+                &gb.signature_hex,
+            );
+            let exp_st = if purpose == IssuerStatementPurpose::IdentityVerified {
+                EvidenceStatus::Verified
+            } else {
+                EvidenceStatus::ClaimedOnly {
+                    source: ClaimSource::AuthenticatedStatement {
+                        issuer: issuer.key_id(),
+                    },
+                }
+            };
+            let exp_dec = if purpose == IssuerStatementPurpose::IdentityVerified {
+                EvidenceDecision::Satisfied
+            } else {
+                EvidenceDecision::Unsatisfied
+            };
+
+            let mut approved = Vec::new();
+            for (d_idx, (g, peer_g, st)) in [(&ga, &gb, &st_a), (&gb, &ga, &st_b)]
+                .into_iter()
+                .enumerate()
+            {
+                let peer = BoundedPeer::spawn(
+                    &dir_path,
+                    &format!("ok_{p_idx}_{d_idx}.sock"),
+                    g.clone(),
+                    2000,
+                );
+                let v = mk_v(&issuer, &subj, purpose, st.clone());
+                let res = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
+                    .unwrap();
+                assert_eq!(peer.join(), Ok(true));
+                assert_eq!(res.signed_mandate, *g);
+                assert_eq!(check_bind(g, &res.verified_mandate), Ok(()));
+                assert_eq!(
+                    check_bind(peer_g, &res.verified_mandate),
+                    Err(EvidenceBindingError::WrongEnvelope)
+                );
+                assert_eq!(
+                    res.verified_mandate.inspect(EvidenceRequirement::Identity),
+                    Ok(exp_st.clone())
+                );
+                assert_eq!(
+                    res.verified_mandate
+                        .satisfies(EvidenceRequirement::Identity),
+                    Ok(exp_dec)
+                );
+                approved.push(res.verified_mandate);
+            }
+            assert_eq!(approved[0].ast, approved[1].ast);
+            assert_eq!(approved[0].proof, approved[1].proof);
+
+            // Swapped directions: B returns A's attached result; A returns B's attached result
+            for (d_idx, (g, st, stale)) in [(&gb, &st_b, &approved[0]), (&ga, &st_a, &approved[1])]
+                .into_iter()
+                .enumerate()
+            {
+                let peer = BoundedPeer::spawn(
+                    &dir_path,
+                    &format!("sw_{p_idx}_{d_idx}.sock"),
+                    g.clone(),
+                    2000,
+                );
+                let mut v = mk_v(&issuer, &subj, purpose, st.clone());
+                v.stale_return = Some(stale.clone());
+                let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
+                    .unwrap_err();
+                assert_eq!(peer.join(), Ok(true));
+                assert!(matches!(
+                    err,
+                    ClientError::EvidenceBinding(EvidenceBindingError::WrongEnvelope)
+                ));
+                assert!(err
+                    .to_string()
+                    .starts_with("returned signed mandate failed verification: "));
+                assert!(err.source().is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn hf107_approver_evidence_issuer_and_subject_controls() {
+        let (_dir, dir_path) = canonical_tempdir();
+        let (fido, issuer, wrong_iss) = (kp(0x41), kp(0x55), kp(0x56));
+        let (subj, ga, gb) = make_fido_pair(&fido);
+        let p = IssuerStatementPurpose::IdentityVerified;
+        let timeout = Some(Duration::from_secs(2));
+        let st_a = sign_stmt(&issuer, &subj, p, &signing_payload(&ga), &ga.signature_hex);
+        let st_b = sign_stmt(&issuer, &subj, p, &signing_payload(&gb), &gb.signature_hex);
+
+        let mut bad_sig = st_a.clone();
+        bad_sig.signature_hex = flip_hex(&bad_sig.signature_hex);
+        let unpin = sign_stmt(
+            &wrong_iss,
+            &subj,
+            p,
+            &signing_payload(&ga),
+            &ga.signature_hex,
+        );
+        let bad_pl = sign_stmt(&issuer, &subj, p, b"wrong-payload", &ga.signature_hex);
+        let bad_pur = sign_stmt(
+            &issuer,
+            &subj,
+            IssuerStatementPurpose::OtherAttestation,
+            &signing_payload(&ga),
+            &ga.signature_hex,
+        );
+        for (idx, (st, msg)) in [
+            (bad_sig, "fixture issuer signature"),
+            (st_b, "fixture issuer assertion mismatch"),
+            (unpin, "fixture issuer mismatch"),
+            (bad_pl, "fixture issuer payload mismatch"),
+            (bad_pur, "fixture issuer purpose mismatch"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let peer = BoundedPeer::spawn(&dir_path, &format!("iss_{idx}.sock"), ga.clone(), 2000);
+            let err = request_and_verify_signature(
+                &peer.sock,
+                &sign_req_for(&ga),
+                &mk_v(&issuer, &subj, p, st),
+                timeout,
+            )
+            .unwrap_err();
+            assert_eq!(peer.join(), Ok(true));
+            assert!(
+                matches!(err, ClientError::VerificationFailed(ref s) if s == &format!("invalid anchor signature: {msg}")),
+                "got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hf107_approver_evidence_signed_subject_controls_both_directions() {
+        let (_dir, dir_path) = canonical_tempdir();
+        let (fido, issuer, alt) = (kp(0x41), kp(0x55), kp(0x42));
+        let (subj, ga, gb) = make_fido_pair(&fido);
+        let p = IssuerStatementPurpose::IdentityVerified;
+        let timeout = Some(Duration::from_secs(2));
+        let mk_a = |k: &str, v: Scalar| BTreeMap::from([(k.to_string(), v)]);
+        let variants = [
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alicia",
+                subj.key().clone(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Org,
+                "Alice",
+                subj.key().clone(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alice",
+                format_fido2_ed25519_key_id(&alt.public_key_bytes()).unwrap(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alice",
+                subj.key().clone(),
+                mk_a("reviewed", Scalar::Str("true".into())),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alice",
+                subj.key().clone(),
+                mk_a("reviewed", Scalar::Bool(false)),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alice",
+                subj.key().clone(),
+                mk_a("audited", Scalar::Bool(true)),
+            )
+            .unwrap(),
+        ];
+        for (dir_i, g) in [&ga, &gb].into_iter().enumerate() {
+            for (vi, var) in variants.iter().enumerate() {
+                let st = sign_stmt(&issuer, var, p, &signing_payload(g), &g.signature_hex);
+                let v = mk_v(&issuer, &subj, p, st);
+                let seals = Arc::clone(&v.seals);
+                let peer = BoundedPeer::spawn(
+                    &dir_path,
+                    &format!("sub_{dir_i}_{vi}.sock"),
+                    g.clone(),
+                    2000,
+                );
+                let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
+                    .unwrap_err();
+                assert_eq!(peer.join(), Ok(true));
+                assert_eq!(seals.load(Ordering::SeqCst), 0);
+                assert!(
+                    matches!(err, ClientError::VerificationFailed(ref s) if s == "invalid anchor signature: fixture issuer subject mismatch"),
+                    "got {err:?}"
+                );
+            }
+            let ok_st = sign_stmt(&issuer, &subj, p, &signing_payload(g), &g.signature_hex);
+            let peer =
+                BoundedPeer::spawn(&dir_path, &format!("sub_ok_{dir_i}.sock"), g.clone(), 2000);
+            assert!(request_and_verify_signature(
+                &peer.sock,
+                &sign_req_for(g),
+                &mk_v(&issuer, &subj, p, ok_st),
+                timeout
+            )
+            .is_ok());
+            assert_eq!(peer.join(), Ok(true));
+        }
+    }
+
+    #[test]
+    fn hf107_approver_evidence_bounded_peer_cancel_and_stuck_child() {
+        if std::env::var_os("HF107_APPROVER_STUCK_CHILD").is_some() {
+            thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let (_dir, dir_path) = canonical_tempdir();
+        let (_, ga, _) = make_fido_pair(&kp(0x41));
+
+        // 1. Client failure before connection -> peer exits cleanly when cancelled
+        let peer1 = BoundedPeer::spawn(&dir_path, "noconn.sock", ga.clone(), 2000);
+        assert_eq!(peer1.cancel_and_join(), Ok(false));
+
+        // 2. Stalled client after server signals successful accept -> server exits cleanly on cancel
+        let peer2 = BoundedPeer::spawn(&dir_path, "stalled.sock", ga, 2000);
+        let _stalled = UnixStream::connect(&peer2.sock).unwrap();
+        peer2
+            .accepted_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(peer2.cancel_and_join(), Ok(false));
+
+        // 3. Parent deadline kills and reaps deliberately stuck child
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .env("HF107_APPROVER_STUCK_CHILD", "1")
+            .arg("--exact")
+            .arg("hf107_approver::hf107_approver_evidence_bounded_peer_cancel_and_stuck_child")
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                panic!("stuck approver child exited before parent deadline");
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+    }
+}
+
+fn collect_rlib_dirs(profile_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let deps = profile_dir.join("deps");
+    if deps.is_dir() {
+        return vec![deps];
+    }
+    std::fs::read_dir(profile_dir.join("build"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|pkg| std::fs::read_dir(pkg.path()).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|h| h.path().join("out"))
+        .filter(|out| out.is_dir())
+        .collect()
+}
+
+fn find_profile_dir() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .find(|p| p.join("deps").is_dir() || p.join("build").is_dir())
+        .expect("target profile directory")
+        .to_path_buf()
+}
+
+fn find_rlib_in(dirs: &[std::path::PathBuf], crate_name: &str) -> std::path::PathBuf {
+    let prefix = format!("lib{crate_name}-");
+    let mut matches: Vec<_> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()) == Some("rlib")
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect();
+    matches.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    let rlib = matches
+        .pop()
+        .unwrap_or_else(|| panic!("missing rlib for {crate_name}"));
+    let rmeta = rlib.with_extension("rmeta");
+    if rmeta.is_file() {
+        rmeta
+    } else {
+        rlib
+    }
+}
+
+#[test]
+fn hf107_downstream_client_error_example() {
+    let doc = include_str!("../../../docs/reference/verified-evidence.md");
+    let after = doc
+        .split_once("<!-- hf107-example: client-error -->")
+        .unwrap()
+        .1;
+    let body = after
+        .split_once("<!-- /hf107-example: client-error -->")
+        .unwrap()
+        .0;
+    let snippet = body
+        .split_once("```rust\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+
+    let dirs = collect_rlib_dirs(&find_profile_dir());
+    let approver_rlib = find_rlib_in(&dirs, "handfest_approver");
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |name: &str, code: &str| {
+        let rs = tmp.path().join(format!("{name}.rs"));
+        let out = tmp.path().join(format!("lib{name}.rlib"));
+        fs::write(&rs, code).unwrap();
+        let mut cmd =
+            std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+        cmd.args(["--edition=2021", "--crate-type=lib", "--emit=metadata"]);
+        for d in &dirs {
+            cmd.arg("-L").arg(format!("dependency={}", d.display()));
+        }
+        cmd.arg("--extern")
+            .arg(format!("handfest_approver={}", approver_rlib.display()))
+            .arg("-o")
+            .arg(&out)
+            .arg(&rs)
+            .output()
+            .unwrap()
+    };
+    let ok = compile("ok_client", snippet);
+    assert!(
+        ok.status.success(),
+        "verbatim client-error snippet must compile:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let missing = snippet.replace(
+        "        handfest_approver::client::ClientError::EvidenceBinding(_) => \"evidence_binding\",\n",
+        "",
+    );
+    assert_ne!(missing, snippet);
+    let fail = compile("missing_client", &missing);
+    let stderr = String::from_utf8_lossy(&fail.stderr);
+    assert!(!fail.status.success());
+    assert!(
+        stderr.contains("E0004") && stderr.contains("EvidenceBinding"),
+        "got:\n{stderr}"
+    );
+}

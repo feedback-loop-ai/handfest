@@ -54,7 +54,7 @@ fn sample_chain_and_req_with_limit(
         Scalar::Str("valentin".to_string()),
     );
     let now = parse_rfc3339_utc("2026-11-24T12:00:00Z").unwrap();
-    (vec![VerifiedMandate { ast, proof }], req, facts, now)
+    (vec![VerifiedMandate::legacy(ast, proof)], req, facts, now)
 }
 
 #[test]
@@ -1079,15 +1079,15 @@ fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit
     // Initialize the database and open the worker's ledger before acquiring the write lock.
     let mut worker_ledger = SqliteLedger::open(&db_path).unwrap();
 
-    let rev = VerifiedRevocation {
-        ast: RevocationAst::new(
+    let rev = VerifiedRevocation::legacy(
+        RevocationAst::new(
             chain[0].ast.from().clone(),
             RevocationTarget::Mandate(chain_ids[0]),
             now,
             Some("concurrent kill".to_string()),
         )
         .unwrap(),
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "test-anchor".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: chain[0].ast.from().key().clone(),
@@ -1095,7 +1095,7 @@ fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit
             valid_from: now - 60,
             valid_until: now + 3600,
         },
-    };
+    );
     let rev_id = rev.ast.revocation_id();
 
     let mut raw = Connection::open(&db_path).unwrap();
@@ -1340,15 +1340,15 @@ fn sample_verified_revocation(
     use handfest_core::revocation::{RevocationAst, RevocationTarget};
 
     let root_id = chain[0].ast.mandate_id();
-    VerifiedRevocation {
-        ast: RevocationAst::new(
+    VerifiedRevocation::legacy(
+        RevocationAst::new(
             chain[0].ast.from().clone(),
             RevocationTarget::Mandate(root_id),
             now,
             Some("tamper ordering test".to_string()),
         )
         .unwrap(),
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "test-anchor".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: chain[0].ast.from().key().clone(),
@@ -1356,7 +1356,7 @@ fn sample_verified_revocation(
             valid_from: now - 60,
             valid_until: now + 3600,
         },
-    }
+    )
 }
 
 fn assert_write_path_verifies_schema_inside_begin_immediate<T, F>(

@@ -63,7 +63,7 @@ fn make_mandate(
     }
     .build()
     .expect("valid mandate");
-    VerifiedMandate { ast, proof }
+    VerifiedMandate::legacy(ast, proof)
 }
 
 fn make_revocation(
@@ -77,7 +77,7 @@ fn make_revocation(
     let proof = proof_for(&by, valid_from, valid_until);
     let ast = RevocationAst::new(by, target, effective_at, reason.map(str::to_string))
         .expect("valid revocation");
-    VerifiedRevocation { ast, proof }
+    VerifiedRevocation::legacy(ast, proof)
 }
 
 fn sample_three_hop_chain() -> (

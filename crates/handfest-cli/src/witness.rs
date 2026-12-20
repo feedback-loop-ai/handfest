@@ -59,7 +59,9 @@ impl WitnessAuditError {
 pub(crate) fn classify_witness_audit_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_sidecar",
-        LedgerError::Integrity(_) => "integrity_or_rollback_mismatch",
+        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
+            "integrity_or_rollback_mismatch"
+        }
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
         LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
             "storage_error"
@@ -70,7 +72,9 @@ pub(crate) fn classify_witness_audit_error(err: &LedgerError) -> &'static str {
 pub(crate) fn classify_ledger_open_audit_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
-        LedgerError::Integrity(_) => "invalid_or_corrupt_ledger",
+        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
+            "invalid_or_corrupt_ledger"
+        }
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
         LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
             "storage_error"

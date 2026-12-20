@@ -377,9 +377,9 @@ impl AnchorVerifier for CustomMutatingVerifier {
         let (valid_from, valid_until) = self
             .override_window
             .unwrap_or((signed.valid_from, signed.valid_until));
-        Ok(VerifiedMandate {
+        Ok(VerifiedMandate::legacy(
             ast,
-            proof: VerifiedAnchorProof {
+            VerifiedAnchorProof {
                 anchor_id: self
                     .override_anchor_id
                     .clone()
@@ -390,7 +390,7 @@ impl AnchorVerifier for CustomMutatingVerifier {
                 valid_from,
                 valid_until,
             },
-        })
+        ))
     }
 }
 
@@ -1031,4 +1031,790 @@ fn run_echo_ok_upstream(
         )
         .expect("session must stay healthy across malformed _meta denials");
     (client_out, upstream.join().unwrap())
+}
+
+#[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
+mod shared_fixtures;
+
+mod hf107_mcp {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use handfest_anchors::{
+        attach_mandate_evidence, attach_revocation_evidence, authenticate_mandate_evidence,
+        authenticate_revocation_evidence, format_fido2_ed25519_key_id, revocation_signing_payload,
+        signing_payload, verify_fido2_ed25519, verify_revocation_fido2_ed25519, SignedRevocation,
+        DEFAULT_FIDO2_RP_ID,
+    };
+    use handfest_core::ast::{
+        ActionPat, ActorDecl, HandfestAstBuilder, MandateId, ResourceSel, Scalar,
+    };
+    use handfest_core::cnl::render_canonical;
+    use handfest_core::evidence::{
+        check_mandate_binding, check_revocation_binding, AuthenticatedClaims,
+        CheckedMandateEnvelopeView, CheckedRevocationEnvelopeView, ClaimSource, ClaimedProperty,
+        EnvelopeProofView, EvidenceBindingError, EvidenceDecision, EvidenceRequirement,
+        EvidenceStatus, VerifiedProperties,
+    };
+    use handfest_core::gate::{
+        ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedRevocation,
+    };
+    use handfest_core::revocation::{
+        render_canonical_revocation, RevocationAst, RevocationId, RevocationTarget,
+    };
+    use handfest_core::Verdict;
+    use handfest_ledger::{
+        LedgerChainHashes, LedgerError, ReceiptLedger, StoredRevocation, TrackRecord,
+    };
+    use handfest_mcp::verify_revocations_with;
+
+    use crate::shared_fixtures::{
+        authenticate_issuer_statement, build_fido2_assertion_hex, sign_issuer_statement,
+        IssuerStatementPurpose,
+    };
+
+    const FROM_TS: i64 = 1_795_540_000;
+    const NOW_TS: i64 = 1_795_543_200;
+    const UNTIL_TS: i64 = 1_795_550_000;
+
+    fn kp(seed: u8) -> Ed25519Keypair {
+        Ed25519Keypair::from_secret_bytes([seed; 32])
+    }
+
+    struct RecordingLedger {
+        inner: SqliteLedger,
+        recorded: Arc<Mutex<Vec<Vec<VerifiedMandate>>>>,
+    }
+
+    impl ReceiptLedger for RecordingLedger {
+        fn evaluate_and_record_with_revocations(
+            &mut self,
+            chain: &[VerifiedMandate],
+            request: &ActionRequest,
+            facts: &VerifiedFacts,
+            extra_revocations: &RevocationSnapshot,
+            now: i64,
+        ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+            self.recorded.lock().unwrap().push(chain.to_vec());
+            self.inner.evaluate_and_record_with_revocations(
+                chain,
+                request,
+                facts,
+                extra_revocations,
+                now,
+            )
+        }
+        fn record_revocation(
+            &mut self,
+            revocation: &VerifiedRevocation,
+            signature_hex: &str,
+        ) -> Result<RevocationId, LedgerError> {
+            self.inner.record_revocation(revocation, signature_hex)
+        }
+        fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
+            self.inner.load_revocations()
+        }
+        fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError> {
+            self.inner.list_stored_revocations()
+        }
+        fn record_denial(
+            &mut self,
+            chain_ids: Vec<MandateId>,
+            request: &ActionRequest,
+            now: i64,
+            reason: String,
+        ) -> Result<DecisionReceipt, LedgerError> {
+            self.inner.record_denial(chain_ids, request, now, reason)
+        }
+        fn record_denial_with_revocations(
+            &mut self,
+            chain: &[VerifiedMandate],
+            actor_key: &KeyId,
+            request: &ActionRequest,
+            extra_revocations: &RevocationSnapshot,
+            now: i64,
+            fallback_reason: String,
+        ) -> Result<(String, DecisionReceipt), LedgerError> {
+            self.inner.record_denial_with_revocations(
+                chain,
+                actor_key,
+                request,
+                extra_revocations,
+                now,
+                fallback_reason,
+            )
+        }
+        fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
+            self.inner.track_record(actor_key)
+        }
+        fn audit_snapshot(
+            &self,
+            actor_key: Option<&KeyId>,
+        ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
+            self.inner.audit_snapshot(actor_key)
+        }
+        fn verified_chain_hashes(&self) -> Result<LedgerChainHashes, LedgerError> {
+            self.inner.verified_chain_hashes()
+        }
+    }
+
+    struct McpIssuerVerifier {
+        expected_issuer: KeyId,
+        expected_subject: ActorDecl,
+        purpose: IssuerStatementPurpose,
+        statement: SignedMandate,
+        stale_grant: Option<VerifiedMandate>,
+        stale_rev: Option<VerifiedRevocation>,
+        legacy_only_return: bool,
+        seals: Arc<AtomicUsize>,
+    }
+
+    impl AnchorVerifier for McpIssuerVerifier {
+        fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+            let vf = verify_fido2_ed25519(signed)?;
+            let auth = authenticate_issuer_statement(
+                &self.statement,
+                &self.expected_issuer,
+                &self.expected_subject,
+                self.purpose,
+                &signing_payload(signed),
+                &signed.signature_hex,
+            )?;
+            if self.legacy_only_return {
+                return Ok(VerifiedMandate::legacy(vf.ast, vf.proof));
+            }
+            if let Some(stale) = &self.stale_grant {
+                return Ok(stale.clone());
+            }
+            self.seals.fetch_add(1, Ordering::SeqCst);
+            let leg = VerifiedMandate::legacy(vf.ast, vf.proof);
+            let tok = authenticate_mandate_evidence(signed, |_| {
+                if self.purpose == IssuerStatementPurpose::IdentityVerified {
+                    Ok((
+                        leg,
+                        VerifiedProperties {
+                            identity: Some(auth.subject),
+                            ..Default::default()
+                        },
+                        Default::default(),
+                    ))
+                } else {
+                    let c = AuthenticatedClaims {
+                        identity: Some(ClaimedProperty {
+                            subject: auth.subject,
+                            source: ClaimSource::AuthenticatedStatement {
+                                issuer: auth.issuer,
+                            },
+                        }),
+                        ..Default::default()
+                    };
+                    Ok((leg, Default::default(), c))
+                }
+            })?;
+            attach_mandate_evidence(signed, tok)
+        }
+
+        fn verify_revocation(
+            &self,
+            signed: &SignedRevocation,
+        ) -> Result<VerifiedRevocation, AnchorError> {
+            let vf = verify_revocation_fido2_ed25519(signed)?;
+            let auth = authenticate_issuer_statement(
+                &self.statement,
+                &self.expected_issuer,
+                &self.expected_subject,
+                self.purpose,
+                &revocation_signing_payload(signed),
+                &signed.signature_hex,
+            )?;
+            if let Some(stale) = &self.stale_rev {
+                return Ok(stale.clone());
+            }
+            self.seals.fetch_add(1, Ordering::SeqCst);
+            let leg = VerifiedRevocation::legacy(vf.ast, vf.proof);
+            let tok = authenticate_revocation_evidence(signed, |_| {
+                if self.purpose == IssuerStatementPurpose::IdentityVerified {
+                    Ok((
+                        leg,
+                        VerifiedProperties {
+                            identity: Some(auth.subject),
+                            ..Default::default()
+                        },
+                        Default::default(),
+                    ))
+                } else {
+                    let c = AuthenticatedClaims {
+                        identity: Some(ClaimedProperty {
+                            subject: auth.subject,
+                            source: ClaimSource::AuthenticatedStatement {
+                                issuer: auth.issuer,
+                            },
+                        }),
+                        ..Default::default()
+                    };
+                    Ok((leg, Default::default(), c))
+                }
+            })?;
+            attach_revocation_evidence(signed, tok)
+        }
+    }
+
+    fn reviewed_attrs() -> BTreeMap<String, Scalar> {
+        let mut m = BTreeMap::new();
+        m.insert("reviewed".into(), Scalar::Bool(true));
+        m
+    }
+
+    fn make_fido_pair(
+        fido: &Ed25519Keypair,
+        agent: &KeyId,
+    ) -> (
+        ActorDecl,
+        SignedMandate,
+        SignedMandate,
+        SignedRevocation,
+        SignedRevocation,
+    ) {
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let subj =
+            ActorDecl::new(ActorKind::Human, "Alice", key.clone(), reviewed_attrs()).unwrap();
+        let g_ast = HandfestAstBuilder {
+            parent: None,
+            from: subj.clone(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", agent.clone(), BTreeMap::new()).unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.read").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let r_ast = RevocationAst::new(
+            subj.clone(),
+            RevocationTarget::Mandate(g_ast.mandate_id()),
+            FROM_TS + 100,
+            Some("rev".into()),
+        )
+        .unwrap();
+        let mk_g = |ctr| {
+            let mut g = SignedMandate {
+                canonical_words: render_canonical(&g_ast),
+                anchor_id: "fido-mcp".into(),
+                assurance: "passkey".into(),
+                actor_kind: "human".into(),
+                signer_key: key.to_string(),
+                valid_from: FROM_TS,
+                valid_until: UNTIL_TS,
+                signature_hex: String::new(),
+            };
+            g.signature_hex = build_fido2_assertion_hex(
+                fido,
+                DEFAULT_FIDO2_RP_ID,
+                0x05,
+                ctr,
+                &signing_payload(&g),
+            );
+            g
+        };
+        let mk_r = |ctr| {
+            let mut r = SignedRevocation {
+                canonical_words: render_canonical_revocation(&r_ast),
+                anchor_id: "fido-mcp".into(),
+                assurance: "passkey".into(),
+                actor_kind: "human".into(),
+                signer_key: key.to_string(),
+                valid_from: FROM_TS,
+                valid_until: UNTIL_TS,
+                signature_hex: String::new(),
+            };
+            r.signature_hex = build_fido2_assertion_hex(
+                fido,
+                DEFAULT_FIDO2_RP_ID,
+                0x05,
+                ctr,
+                &revocation_signing_payload(&r),
+            );
+            r
+        };
+        (subj, mk_g(1), mk_g(2), mk_r(1), mk_r(2))
+    }
+
+    fn tool_map() -> ToolPolicyMap {
+        ToolPolicyMap::from_json_str(
+            r#"{"tools":{"read_repo":{"action":"git.read","resource_kind":"repo","static_resource_id":"org/app"}}}"#,
+        )
+        .unwrap()
+    }
+
+    fn flip_hex(hex: &str) -> String {
+        let mut s = hex.to_string();
+        s.replace_range(0..2, if s.starts_with("00") { "01" } else { "00" });
+        s
+    }
+
+    fn write_grant_file(
+        dir: &tempfile::TempDir,
+        name: &str,
+        g: &SignedMandate,
+    ) -> std::path::PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, serde_json::to_string(g).unwrap()).unwrap();
+        path
+    }
+
+    fn check_g_bind(g: &SignedMandate, vm: &VerifiedMandate) -> Result<(), EvidenceBindingError> {
+        let k = KeyId::parse(&g.signer_key).unwrap();
+        let v = CheckedMandateEnvelopeView::new(
+            &g.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &g.anchor_id,
+                assurance: AssuranceLevel::Passkey,
+                actor_kind: ActorKind::Human,
+                signer_key: &k,
+                valid_from: g.valid_from,
+                valid_until: g.valid_until,
+            },
+            &g.signature_hex,
+        )?;
+        check_mandate_binding(&v, vm)
+    }
+
+    fn check_r_bind(
+        r: &SignedRevocation,
+        vr: &VerifiedRevocation,
+    ) -> Result<(), EvidenceBindingError> {
+        let k = KeyId::parse(&r.signer_key).unwrap();
+        let v = CheckedRevocationEnvelopeView::new(
+            &r.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &r.anchor_id,
+                assurance: AssuranceLevel::Passkey,
+                actor_kind: ActorKind::Human,
+                signer_key: &k,
+                valid_from: r.valid_from,
+                valid_until: r.valid_until,
+            },
+            &r.signature_hex,
+        )?;
+        check_revocation_binding(&v, vr)
+    }
+
+    fn run_single_exchange(
+        path: std::path::PathBuf,
+        verifier: McpIssuerVerifier,
+        agent: &KeyId,
+    ) -> Result<(Vec<VerifiedMandate>, usize, Value), ProxyError> {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let ledger = RecordingLedger {
+            inner: SqliteLedger::open_in_memory().unwrap(),
+            recorded: Arc::clone(&recorded),
+        };
+        let mut proxy = McpProxy::from_chain_files_with_verifier(
+            vec![path],
+            verifier,
+            agent.clone(),
+            tool_map(),
+            ledger,
+            FixedClock::new(NOW_TS),
+        )?;
+        let call = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read_repo\",\"arguments\":{}}}\n";
+        let (up_in_w, mut up_in_r) = mem_pipe();
+        let (mut up_out_w, up_out_r) = mem_pipe();
+        let upstream = thread::spawn(move || {
+            let mut n = 0usize;
+            let mut line = String::new();
+            while up_in_r.read_line(&mut line).unwrap() > 0 {
+                n += 1;
+                writeln!(
+                    up_out_w,
+                    r#"{{"jsonrpc":"2.0","id":7,"result":{{"read":true}}}}"#
+                )
+                .unwrap();
+                line.clear();
+            }
+            n
+        });
+        let mut out = Vec::new();
+        proxy
+            .run(
+                BufReader::new(Cursor::new(call.as_bytes().to_vec())),
+                &mut out,
+                up_in_w,
+                up_out_r,
+            )
+            .unwrap();
+        let up_calls = upstream.join().unwrap();
+        let resp: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
+        let chains = recorded.lock().unwrap();
+        assert_eq!(chains.len(), 1);
+        Ok((chains[0].clone(), up_calls, resp))
+    }
+
+    fn mk_verifier(
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        purpose: IssuerStatementPurpose,
+        statement: SignedMandate,
+    ) -> McpIssuerVerifier {
+        McpIssuerVerifier {
+            expected_issuer: issuer.key_id(),
+            expected_subject: subj.clone(),
+            purpose,
+            statement,
+            stale_grant: None,
+            stale_rev: None,
+            legacy_only_return: false,
+            seals: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    #[test]
+    fn hf107_forwarded_evidence_matched_and_legacy_only_grant_and_revocation() {
+        let (fido, issuer, agent) = (kp(0x41), kp(0x55), kp(0x99).key_id());
+        let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
+        let dir = tempfile::tempdir().unwrap();
+        let pa = write_grant_file(&dir, "ga.json", &ga);
+
+        for purpose in [
+            IssuerStatementPurpose::IdentityVerified,
+            IssuerStatementPurpose::IdentityClaimed,
+        ] {
+            let st_g = sign_issuer_statement(
+                &issuer,
+                &subj,
+                purpose,
+                &signing_payload(&ga),
+                &ga.signature_hex,
+                FROM_TS,
+                UNTIL_TS,
+            );
+            let v = mk_verifier(&issuer, &subj, purpose, st_g.clone());
+            let seals = Arc::clone(&v.seals);
+            let (chain, up_calls, resp) = run_single_exchange(pa.clone(), v, &agent).unwrap();
+            assert_eq!(up_calls, 1);
+            assert_eq!(resp, json!({"jsonrpc":"2.0","id":7,"result":{"read":true}}));
+            assert_eq!(seals.load(Ordering::SeqCst), 1);
+            assert_eq!(check_g_bind(&ga, &chain[0]), Ok(()));
+            assert_eq!(
+                check_g_bind(&gb, &chain[0]),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            let exp_st = if purpose == IssuerStatementPurpose::IdentityVerified {
+                EvidenceStatus::Verified
+            } else {
+                EvidenceStatus::ClaimedOnly {
+                    source: ClaimSource::AuthenticatedStatement {
+                        issuer: issuer.key_id(),
+                    },
+                }
+            };
+            let exp_dec = if purpose == IssuerStatementPurpose::IdentityVerified {
+                EvidenceDecision::Satisfied
+            } else {
+                EvidenceDecision::Unsatisfied
+            };
+            assert_eq!(
+                chain[0].inspect(EvidenceRequirement::Identity),
+                Ok(exp_st.clone())
+            );
+            assert_eq!(
+                chain[0].satisfies(EvidenceRequirement::Identity),
+                Ok(exp_dec)
+            );
+
+            let mut v_leg = mk_verifier(&issuer, &subj, purpose, st_g);
+            v_leg.legacy_only_return = true;
+            let (leg_chain, leg_up, leg_resp) =
+                run_single_exchange(pa.clone(), v_leg, &agent).unwrap();
+            assert_eq!(leg_up, 1);
+            assert_eq!(leg_resp, resp);
+            assert_eq!(
+                check_g_bind(&ga, &leg_chain[0]),
+                Err(EvidenceBindingError::Unattached)
+            );
+            assert_eq!(
+                leg_chain[0].inspect(EvidenceRequirement::Identity),
+                Ok(EvidenceStatus::Absent)
+            );
+            assert_eq!(
+                leg_chain[0].satisfies(EvidenceRequirement::Identity),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+
+            let st_r = sign_issuer_statement(
+                &issuer,
+                &subj,
+                purpose,
+                &revocation_signing_payload(&ra),
+                &ra.signature_hex,
+                FROM_TS,
+                UNTIL_TS,
+            );
+            let snap = verify_revocations_with(
+                &mk_verifier(&issuer, &subj, purpose, st_r),
+                std::slice::from_ref(&ra),
+            )
+            .unwrap();
+            let (_, entry) = snap.iter().next().unwrap();
+            assert_eq!(check_r_bind(&ra, entry), Ok(()));
+            assert_eq!(
+                check_r_bind(&rb, entry),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            assert_eq!(entry.inspect(EvidenceRequirement::Identity), Ok(exp_st));
+            assert_eq!(entry.satisfies(EvidenceRequirement::Identity), Ok(exp_dec));
+        }
+    }
+
+    fn assert_mcp_grant_hop0(err: ProxyError, expected: AnchorError) {
+        assert!(
+            matches!(err, ProxyError::Anchor(AnchorError::ChainHop { hop: 0, ref source }) if **source == expected),
+            "expected hop 0 {expected:?}, got {err:?}"
+        );
+    }
+
+    fn assert_mcp_rev_direct(err: ProxyError, expected: AnchorError) {
+        assert!(
+            matches!(err, ProxyError::Anchor(ref a) if *a == expected),
+            "expected direct {expected:?}, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn hf107_forwarded_evidence_refusals_and_issuer_variants() {
+        let (fido, issuer, agent) = (kp(0x41), kp(0x55), kp(0x99).key_id());
+        let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
+        let dir = tempfile::tempdir().unwrap();
+        let pa = write_grant_file(&dir, "ga.json", &ga);
+        let mut ga_bad = ga.clone();
+        ga_bad.signature_hex = flip_hex(&ga_bad.signature_hex);
+        let pa_bad = write_grant_file(&dir, "ga_bad.json", &ga_bad);
+        let mut ra_bad = ra.clone();
+        ra_bad.signature_hex = flip_hex(&ra_bad.signature_hex);
+
+        let p = IssuerStatementPurpose::IdentityVerified;
+        let st_ga = sign_issuer_statement(
+            &issuer,
+            &subj,
+            p,
+            &signing_payload(&ga),
+            &ga.signature_hex,
+            FROM_TS,
+            UNTIL_TS,
+        );
+
+        let st_ra = sign_issuer_statement(
+            &issuer,
+            &subj,
+            p,
+            &revocation_signing_payload(&ra),
+            &ra.signature_hex,
+            FROM_TS,
+            UNTIL_TS,
+        );
+
+        let mut v_stale = mk_verifier(&issuer, &subj, p, st_ga.clone());
+        v_stale.stale_grant = Some(verify_fido2_ed25519(&gb).unwrap());
+        assert_mcp_grant_hop0(
+            run_single_exchange(pa.clone(), v_stale, &agent).unwrap_err(),
+            AnchorError::EvidenceBinding(EvidenceBindingError::WrongEnvelope),
+        );
+        let mut vr_stale = mk_verifier(&issuer, &subj, p, st_ra.clone());
+        vr_stale.stale_rev = Some(verify_revocation_fido2_ed25519(&rb).unwrap());
+        assert_mcp_rev_direct(
+            verify_revocations_with(&vr_stale, std::slice::from_ref(&ra)).unwrap_err(),
+            AnchorError::EvidenceBinding(EvidenceBindingError::WrongEnvelope),
+        );
+
+        assert!(
+            matches!(run_single_exchange(pa_bad, mk_verifier(&issuer, &subj, p, st_ga.clone()), &agent).unwrap_err(), ProxyError::Anchor(AnchorError::ChainHop { hop: 0, source }) if matches!(*source, AnchorError::InvalidSignature(_)))
+        );
+        assert!(matches!(
+            verify_revocations_with(&mk_verifier(&issuer, &subj, p, st_ra.clone()), &[ra_bad])
+                .unwrap_err(),
+            ProxyError::Anchor(AnchorError::InvalidSignature(_))
+        ));
+    }
+
+    fn sign_stmt(
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        purpose: IssuerStatementPurpose,
+        payload: &[u8],
+        sig_hex: &str,
+    ) -> SignedMandate {
+        sign_issuer_statement(issuer, subj, purpose, payload, sig_hex, FROM_TS, UNTIL_TS)
+    }
+
+    #[test]
+    fn hf107_forwarded_evidence_issuer_statement_variants() {
+        let (fido, issuer, wrong_iss, agent) = (kp(0x41), kp(0x55), kp(0x56), kp(0x99).key_id());
+        let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
+        let dir = tempfile::tempdir().unwrap();
+        let pa = write_grant_file(&dir, "ga.json", &ga);
+        let p = IssuerStatementPurpose::IdentityVerified;
+        let st_ga = sign_stmt(&issuer, &subj, p, &signing_payload(&ga), &ga.signature_hex);
+        let st_gb = sign_stmt(&issuer, &subj, p, &signing_payload(&gb), &gb.signature_hex);
+        let st_ra = sign_stmt(
+            &issuer,
+            &subj,
+            p,
+            &revocation_signing_payload(&ra),
+            &ra.signature_hex,
+        );
+        let st_rb = sign_stmt(
+            &issuer,
+            &subj,
+            p,
+            &revocation_signing_payload(&rb),
+            &rb.signature_hex,
+        );
+        let mut bad_iss_g = st_ga;
+        bad_iss_g.signature_hex = flip_hex(&bad_iss_g.signature_hex);
+        let mut bad_iss_r = st_ra;
+        bad_iss_r.signature_hex = flip_hex(&bad_iss_r.signature_hex);
+        let unpin_g = sign_stmt(
+            &wrong_iss,
+            &subj,
+            p,
+            &signing_payload(&ga),
+            &ga.signature_hex,
+        );
+        let unpin_r = sign_stmt(
+            &wrong_iss,
+            &subj,
+            p,
+            &revocation_signing_payload(&ra),
+            &ra.signature_hex,
+        );
+        let bad_pl_g = sign_stmt(&issuer, &subj, p, b"wrong-payload", &ga.signature_hex);
+        let bad_pl_r = sign_stmt(&issuer, &subj, p, b"wrong-payload", &ra.signature_hex);
+        let bad_pur_g = sign_stmt(
+            &issuer,
+            &subj,
+            IssuerStatementPurpose::OtherAttestation,
+            &signing_payload(&ga),
+            &ga.signature_hex,
+        );
+        let bad_pur_r = sign_stmt(
+            &issuer,
+            &subj,
+            IssuerStatementPurpose::OtherAttestation,
+            &revocation_signing_payload(&ra),
+            &ra.signature_hex,
+        );
+
+        for (sg, sr, msg) in [
+            (bad_iss_g, bad_iss_r, "fixture issuer signature"),
+            (st_gb, st_rb, "fixture issuer assertion mismatch"),
+            (unpin_g, unpin_r, "fixture issuer mismatch"),
+            (bad_pl_g, bad_pl_r, "fixture issuer payload mismatch"),
+            (bad_pur_g, bad_pur_r, "fixture issuer purpose mismatch"),
+        ] {
+            let exp = AnchorError::InvalidSignature(msg.into());
+            assert_mcp_grant_hop0(
+                run_single_exchange(pa.clone(), mk_verifier(&issuer, &subj, p, sg), &agent)
+                    .unwrap_err(),
+                exp.clone(),
+            );
+            assert_mcp_rev_direct(
+                verify_revocations_with(
+                    &mk_verifier(&issuer, &subj, p, sr),
+                    std::slice::from_ref(&ra),
+                )
+                .unwrap_err(),
+                exp,
+            );
+        }
+    }
+
+    #[test]
+    fn hf107_forwarded_evidence_signed_subject_controls_both_directions() {
+        let (fido, issuer, alt, agent) = (kp(0x41), kp(0x55), kp(0x42), kp(0x99).key_id());
+        let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
+        let dir = tempfile::tempdir().unwrap();
+        let (pa, pb) = (
+            write_grant_file(&dir, "ga.json", &ga),
+            write_grant_file(&dir, "gb.json", &gb),
+        );
+        let p = IssuerStatementPurpose::IdentityVerified;
+
+        let mk_a = |k: &str, v: Scalar| BTreeMap::from([(k.to_string(), v)]);
+        let (a_type, a_val, a_name) = (
+            mk_a("reviewed", Scalar::Str("true".into())),
+            mk_a("reviewed", Scalar::Bool(false)),
+            mk_a("audited", Scalar::Bool(true)),
+        );
+        let variants = [
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alicia",
+                subj.key().clone(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Org,
+                "Alice",
+                subj.key().clone(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(
+                ActorKind::Human,
+                "Alice",
+                format_fido2_ed25519_key_id(&alt.public_key_bytes()).unwrap(),
+                reviewed_attrs(),
+            )
+            .unwrap(),
+            ActorDecl::new(ActorKind::Human, "Alice", subj.key().clone(), a_type).unwrap(),
+            ActorDecl::new(ActorKind::Human, "Alice", subj.key().clone(), a_val).unwrap(),
+            ActorDecl::new(ActorKind::Human, "Alice", subj.key().clone(), a_name).unwrap(),
+        ];
+        let exp = AnchorError::InvalidSignature("fixture issuer subject mismatch".into());
+        for (g, gp, r) in [(&ga, &pa, &ra), (&gb, &pb, &rb)] {
+            for var in &variants {
+                let sg = sign_stmt(&issuer, var, p, &signing_payload(g), &g.signature_hex);
+                let sr = sign_stmt(
+                    &issuer,
+                    var,
+                    p,
+                    &revocation_signing_payload(r),
+                    &r.signature_hex,
+                );
+                let vg = mk_verifier(&issuer, &subj, p, sg);
+                let vr = mk_verifier(&issuer, &subj, p, sr);
+                let (g_seals, r_seals) = (Arc::clone(&vg.seals), Arc::clone(&vr.seals));
+                assert_mcp_grant_hop0(
+                    run_single_exchange(gp.clone(), vg, &agent).unwrap_err(),
+                    exp.clone(),
+                );
+                assert_mcp_rev_direct(
+                    verify_revocations_with(&vr, std::slice::from_ref(r)).unwrap_err(),
+                    exp.clone(),
+                );
+                assert_eq!(g_seals.load(Ordering::SeqCst), 0);
+                assert_eq!(r_seals.load(Ordering::SeqCst), 0);
+            }
+            let ok_sg = sign_stmt(&issuer, &subj, p, &signing_payload(g), &g.signature_hex);
+            let ok_sr = sign_stmt(
+                &issuer,
+                &subj,
+                p,
+                &revocation_signing_payload(r),
+                &r.signature_hex,
+            );
+            assert!(
+                run_single_exchange(gp.clone(), mk_verifier(&issuer, &subj, p, ok_sg), &agent)
+                    .is_ok()
+            );
+            assert!(verify_revocations_with(
+                &mk_verifier(&issuer, &subj, p, ok_sr),
+                std::slice::from_ref(r)
+            )
+            .is_ok());
+        }
+    }
 }

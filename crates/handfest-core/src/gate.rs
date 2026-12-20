@@ -37,10 +37,11 @@ pub struct VerifiedAnchorProof {
 }
 
 /// A mandate paired with its verified trust-anchor signature proof.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct VerifiedMandate {
     pub ast: HandfestAst,
     pub proof: VerifiedAnchorProof,
+    pub(crate) evidence: Option<crate::evidence::MandateEvidenceAttachment>,
 }
 
 /// Concrete action request submitted to the deterministic gate.

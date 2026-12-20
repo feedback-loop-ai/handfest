@@ -12,7 +12,7 @@ use handfest_core::gate::{
 };
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
-use handfest_ledger::{LedgerError, SqliteLedger};
+use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
 
 fn ts(s: &str) -> i64 {
@@ -56,9 +56,9 @@ fn build_chain_with_quota() -> (ActorDecl, ActorDecl, Vec<VerifiedMandate>, Acti
     }
     .build()
     .unwrap();
-    let vm = VerifiedMandate {
-        proof: proof_for(&alice, vf, vu),
-        ast,
+    let vm = {
+        let proof = proof_for(&alice, vf, vu);
+        VerifiedMandate::legacy(ast, proof)
     };
     let req = ActionRequest {
         actor_key: agent.key().clone(),
@@ -77,7 +77,7 @@ fn build_verified_revocation(
 ) -> VerifiedRevocation {
     let proof = proof_for(&by, effective_at, ts("2026-11-26T23:59:59Z"));
     let ast = RevocationAst::new(by, target, effective_at, reason.map(str::to_string)).unwrap();
-    VerifiedRevocation { ast, proof }
+    VerifiedRevocation::legacy(ast, proof)
 }
 
 #[test]
@@ -297,8 +297,6 @@ fn updating_or_deleting_revocation_rows_fails_audit() {
 
 #[test]
 fn record_denial_with_revocations_enforces_precedence_and_tamper() {
-    use handfest_ledger::ReceiptLedger;
-
     let (alice, _agent, chain, req) = build_chain_with_quota();
     let expected_chain_ids: Vec<MandateId> = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
     let now = ts("2026-11-26T13:00:00Z");
@@ -426,4 +424,242 @@ fn record_denial_with_revocations_derives_chain_ids_and_validates_explicit_actor
     assert!(rec_actor.verify_hash());
     assert_eq!(ledger.track_record(&wrong_actor).unwrap().denies, 1);
     assert_eq!(ledger.track_record(&req.actor_key).unwrap().denies, 0);
+}
+
+mod hf107_ledger_compat {
+    use super::*;
+    use std::error::Error as StdError;
+
+    use handfest_core::ast::Scalar;
+    use handfest_core::cnl::parse_canonical;
+    use handfest_core::envelope::{format_actor_kind, format_assurance};
+    use handfest_core::evidence::{
+        check_revocation_binding, CheckedRevocationEnvelopeView, EnvelopeProofView,
+        EvidenceBindingError, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::revocation::{
+        parse_canonical_revocation, render_canonical_revocation, RevocationId,
+    };
+
+    const PINNED_SQL: &str = include_str!("fixtures/hf107-v1-revocation.sql");
+    const PINNED_HASH: &str =
+        "sha256:c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0";
+    const PINNED_RID: &str =
+        "sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7";
+    const PINNED_SIG: &str = "b01ffeeae887df5bc901e982fb08ea0845e4c2ea72c9b5a072e031fa3067cc60d85f511ff0689cd90960375f5842723ba001940b717bf4d5f0a58149a7710e02";
+
+    #[test]
+    fn hf107_row_compatibility_pinned_sql_duplicate_conflict_and_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("pinned.sqlite");
+        {
+            let _init = SqliteLedger::open(&db).unwrap();
+        }
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(PINNED_SQL)
+            .unwrap();
+
+        let mut ledger = SqliteLedger::open(&db).unwrap();
+        let hashes = ledger.verified_chain_hashes().unwrap();
+        assert_eq!(hashes.revocation_hashes.len(), 1);
+        assert_eq!(
+            format!(
+                "sha256:{}",
+                handfest_core::ast::encode_lower_hex(&hashes.revocation_hashes[0])
+            ),
+            PINNED_HASH
+        );
+        let stored = ledger.list_stored_revocations().unwrap();
+        assert_eq!(stored.len(), 1);
+        let row = &stored[0];
+        assert_eq!(row.revocation_id.to_string(), PINNED_RID);
+        assert_eq!(row.verified.proof.anchor_id, "hf107-anchor-é🌲");
+        assert_eq!(row.verified.proof.assurance, AssuranceLevel::LocalKey);
+        assert_eq!(row.verified.proof.actor_kind, ActorKind::Human);
+        assert_eq!(row.verified.proof.valid_from, 1_795_543_200);
+        assert_eq!(row.verified.proof.valid_until, 1_795_568_400);
+        assert_eq!(row.signature_hex, PINNED_SIG);
+        assert!(!row.verified.has_evidence_attachment());
+        let row_words = render_canonical_revocation(&row.verified.ast);
+        let rv = CheckedRevocationEnvelopeView::new(
+            &row_words,
+            EnvelopeProofView::from_proof(&row.verified.proof),
+            &row.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(
+            check_revocation_binding(&rv, &row.verified),
+            Err(EvidenceBindingError::Unattached)
+        );
+        assert_eq!(
+            row.verified.inspect(EvidenceRequirement::Identity),
+            Ok(EvidenceStatus::Absent)
+        );
+        assert_eq!(
+            row.verified.satisfies(EvidenceRequirement::Identity),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+
+        // Exact idempotent duplicate succeeds; different signature on same ID conflicts!
+        assert_eq!(
+            ledger
+                .record_revocation(&row.verified, &row.signature_hex)
+                .unwrap(),
+            row.revocation_id
+        );
+        let mut alt_sig = row.signature_hex.clone();
+        alt_sig.replace_range(0..2, "00");
+        assert!(matches!(
+            ledger.record_revocation(&row.verified, &alt_sig),
+            Err(LedgerError::Integrity(_))
+        ));
+
+        // Evaluate historical grant before (1795543199 -> Permit) and at cutoff (1795543200 -> Revoked)
+        let g_words = "HANDFEST v1\nFROM human \"Élodie🌲\" (key: ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc)\nTO agent \"brokkr:hf107-agent\" (key: ed25519:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565)\nDELEGATION max 1 hop\nALLOW git.pr.merge\nON repo \"feedback-loop-ai/*\"\nWHERE context.time >= 2026-11-24T17:00:00Z\n  AND context.time < 2026-11-25T01:00:00Z\n  AND resource.author == \"valentin\"\nLIMIT 2 calls\n";
+        let g_ast = parse_canonical(g_words).unwrap();
+        let vm = VerifiedMandate::legacy(
+            g_ast,
+            VerifiedAnchorProof {
+                anchor_id: "hf107-anchor-é🌲".into(),
+                assurance: AssuranceLevel::LocalKey,
+                signer_key: KeyId::parse(
+                    "ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
+                )
+                .unwrap(),
+                actor_kind: ActorKind::Human,
+                valid_from: 1_795_539_600,
+                valid_until: 1_795_568_400,
+            },
+        );
+        let req = ActionRequest {
+            actor_key: KeyId::parse(
+                "ed25519:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565",
+            )
+            .unwrap(),
+            action: "git.pr.merge".into(),
+            resource_kind: "repo".into(),
+            resource_id: "feedback-loop-ai/handfest".into(),
+        };
+        let mut facts = VerifiedFacts::new();
+        facts.insert("resource.author", Scalar::Str("valentin".into()));
+        let (v1, _) = ledger
+            .evaluate_and_record(std::slice::from_ref(&vm), &req, &facts, 1_795_543_199)
+            .unwrap();
+        assert_eq!(v1, Verdict::Permit);
+        let (v2, _) = ledger
+            .evaluate_and_record(std::slice::from_ref(&vm), &req, &facts, 1_795_543_200)
+            .unwrap();
+        assert!(matches!(v2, Verdict::Deny { ref reason } if reason.contains(PINNED_RID)));
+
+        // Typed refusal Display & source
+        let err = LedgerError::RevocationEvidenceBindingMismatch;
+        assert_eq!(
+            err.to_string(),
+            "ledger integrity error: revocation evidence binding mismatch"
+        );
+        assert!(err.source().is_none());
+    }
+
+    #[test]
+    fn hf107_row_compatibility_20_pairs_and_corrupt_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("pairs.sqlite");
+        let mut ledger = SqliteLedger::open(&db).unwrap();
+        let kinds = [
+            ActorKind::Human,
+            ActorKind::Org,
+            ActorKind::Agent,
+            ActorKind::Service,
+        ];
+        let levels = [
+            AssuranceLevel::LocalKey,
+            AssuranceLevel::CryptoWallet,
+            AssuranceLevel::Passkey,
+            AssuranceLevel::SubstantialEidas,
+            AssuranceLevel::QualifiedQes,
+        ];
+        let mut expected = Vec::new();
+        for (ki, kind) in kinds.into_iter().enumerate() {
+            for (li, level) in levels.into_iter().enumerate() {
+                let k = key(char::from_digit((ki * 2 + 1) as u32, 16).unwrap());
+                let words = format!(
+                    "HANDFEST REVOKE v1\nBY {} \"Actor{ki}_{li}\" (key: {k})\nTARGET mandate {}\nEFFECTIVE 2026-11-26T17:15:00Z\n",
+                    format_actor_kind(kind),
+                    MandateId::sha256(format!("m-{ki}-{li}").as_bytes())
+                );
+                let ast = parse_canonical_revocation(&words).unwrap();
+                let proof = VerifiedAnchorProof {
+                    anchor_id: format!("a-{ki}-{li}"),
+                    assurance: level,
+                    signer_key: k,
+                    actor_kind: kind,
+                    valid_from: 100,
+                    valid_until: 200,
+                };
+                let vr = VerifiedRevocation::legacy(ast, proof.clone());
+                let rid = ledger.record_revocation(&vr, &"ab".repeat(64)).unwrap();
+                expected.push((rid, kind, level, proof));
+            }
+        }
+        assert_eq!(expected.len(), 20);
+        drop(ledger);
+
+        let reopened = SqliteLedger::open(&db).unwrap();
+        let rows = reopened.list_stored_revocations().unwrap();
+        assert_eq!(rows.len(), 20);
+        for (i, (rid, kind, level, proof)) in expected.iter().enumerate() {
+            assert_eq!(&rows[i].revocation_id, rid);
+            assert_eq!(rows[i].verified.proof, *proof);
+            assert_eq!(rows[i].verified.proof.actor_kind, *kind);
+            assert_eq!(rows[i].verified.proof.assurance, *level);
+        }
+        let orig_kind = format_actor_kind(expected[0].1);
+        let orig_assur = format_assurance(expected[0].2);
+        let conn = Connection::open(&db).unwrap();
+
+        // Corrupt actor_kind only -> Integrity citing robot
+        conn.execute(
+            "UPDATE revocations SET actor_kind = 'robot' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        let e_act = reopened.list_stored_revocations().unwrap_err();
+        assert!(
+            matches!(e_act, LedgerError::Integrity(ref s) if s.contains("robot")),
+            "got {e_act:?}"
+        );
+        // Corrupt assurance only -> Integrity citing LOCAL_KEY
+        conn.execute(
+            "UPDATE revocations SET actor_kind = ?1, assurance = 'LOCAL_KEY' WHERE seq = 1",
+            [orig_kind],
+        )
+        .unwrap();
+        let e_ass = reopened.list_stored_revocations().unwrap_err();
+        assert!(
+            matches!(e_ass, LedgerError::Integrity(ref s) if s.contains("LOCAL_KEY")),
+            "got {e_ass:?}"
+        );
+        // Corrupt BOTH while keeping original hash -> assurance wins before actor & hash!
+        conn.execute(
+            "UPDATE revocations SET actor_kind = 'robot', assurance = 'LOCAL_KEY' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        let e_both = reopened.list_stored_revocations().unwrap_err();
+        assert_eq!(e_both.to_string(), e_ass.to_string());
+        // Restore both -> full original typed proof reopens cleanly
+        conn.execute(
+            "UPDATE revocations SET actor_kind = ?1, assurance = ?2 WHERE seq = 1",
+            [orig_kind, orig_assur],
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.list_stored_revocations().unwrap()[0]
+                .verified
+                .proof,
+            expected[0].3
+        );
+        let _ = RevocationId::sha256(b"x");
+    }
 }

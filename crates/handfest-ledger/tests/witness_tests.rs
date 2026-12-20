@@ -121,9 +121,9 @@ fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {actor_key})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 10 calls\n"
     );
     let ast = parse_mandate(&raw).unwrap();
-    let verified = vec![VerifiedMandate {
+    let verified = vec![VerifiedMandate::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -131,7 +131,7 @@ fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }];
+    )];
     let req = ActionRequest {
         actor_key: actor_key.clone(),
         action: "git.pr.merge".to_string(),
@@ -147,8 +147,8 @@ fn make_revocation(
     effective_at: i64,
     reason: &str,
 ) -> VerifiedRevocation {
-    VerifiedRevocation {
-        ast: RevocationAst::new(
+    VerifiedRevocation::legacy(
+        RevocationAst::new(
             ActorDecl::new(
                 ActorKind::Human,
                 "alice".to_string(),
@@ -161,7 +161,7 @@ fn make_revocation(
             Some(reason.to_string()),
         )
         .unwrap(),
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -169,7 +169,7 @@ fn make_revocation(
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }
+    )
 }
 
 #[test]
@@ -644,9 +644,9 @@ fn assert_revocation_rollback_detected(
 #[test]
 fn detects_sidecar_tampering_and_missing_sidecar() {
     let dir = TempDir::new().unwrap();
+    let (chain, req, _, _) = fixture_chain_and_req();
     let db_path = dir.path().join("sidecar_tamper.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
-    let (chain, req, _, _) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -740,9 +740,9 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
         "HANDFEST v1\nFROM human \"secret-principal-canary\" (key: {root_key})\nTO agent \"secret-agent-canary\" (key: {actor_key})\nDELEGATION max 0 hops\nALLOW secret_action_canary\nON secret_kind_canary \"*\"\n"
     );
     let ast = parse_mandate(&raw).unwrap();
-    let verified = vec![VerifiedMandate {
+    let verified = vec![VerifiedMandate::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "secret-anchor-canary".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -750,7 +750,7 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }];
+    )];
     let permit_req = ActionRequest {
         actor_key: actor_key.clone(),
         action: "secret_action_canary".to_string(),
@@ -927,9 +927,9 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {actor_key})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 1 calls\n"
     );
     let ast = parse_mandate(&raw).unwrap();
-    let chain = vec![VerifiedMandate {
+    let chain = vec![VerifiedMandate::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -937,7 +937,7 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }];
+    )];
     let req = ActionRequest {
         actor_key: actor_key.clone(),
         action: "git.pr.merge".to_string(),
@@ -1429,10 +1429,10 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 10 calls\n",
         req.actor_key
     );
-    let limit10_chain = vec![VerifiedMandate {
-        ast: parse_mandate(&raw).unwrap(),
-        proof: chain[0].proof.clone(),
-    }];
+    let limit10_chain = vec![VerifiedMandate::legacy(
+        parse_mandate(&raw).unwrap(),
+        chain[0].proof.clone(),
+    )];
     let mid_str = limit10_chain[0].ast.mandate_id().to_string();
 
     let witness = RecordingWitness::new("mock");
@@ -1789,29 +1789,30 @@ fn detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash() 
     // Real Ed25519 keypair and genuine domain-separated Ed25519 signatures produced by
     // `handfest revoke` (`handfest-anchors::Ed25519Keypair::sign_revocation`), both passing full
     // `verify_revocation` cryptographic verification.
-    let signer_key =
-        KeyId::parse("ed25519:a6a32aff7ef30ebc4ac9d63d942c0f1b5973deb30d4ee3c7078e1135ecc1d312")
-            .unwrap();
+    let sk = "ed25519:a6a32aff7ef30ebc4ac9d63d942c0f1b5973deb30d4ee3c7078e1135ecc1d312";
+    let signer_key = KeyId::parse(sk).unwrap();
     let rev_a_words = "HANDFEST REVOKE v1\nBY human \"alice\" (key: ed25519:a6a32aff7ef30ebc4ac9d63d942c0f1b5973deb30d4ee3c7078e1135ecc1d312)\nTARGET mandate sha256:1b3f949f14d56a084f15cfb203a7ab28c5776982ef2131f5f3f06369332ed988\nEFFECTIVE 2025-11-24T18:00:01Z\nREASON \"original rev\"\n";
     let rev_a_sig = "fbd4a450f7cf4202a4f98cb1d8aaab36da2713b83ef73aeb01b62110e5f47f0ea064c4d09e77554dcb707863d7868a953afbfb5ec92bcb0ed6f4149ff9d56f0c";
     let rev_b_words = "HANDFEST REVOKE v1\nBY human \"alice\" (key: ed25519:a6a32aff7ef30ebc4ac9d63d942c0f1b5973deb30d4ee3c7078e1135ecc1d312)\nTARGET mandate sha256:065152af6de3457a08258e2921862fabda441108423760ec6c2f6bfcb194f867\nEFFECTIVE 2025-11-24T18:00:01Z\nREASON \"signed replacement rev\"\n";
     let rev_b_sig = "a2c881b317579417961967cc34718db977e2f80f0ae9a84936d65e8191371390e81c06e0b915d910eb1dd1d8197dbc48fd2c6366f8b209b7f5660940709f100a";
-    let make_real_rev = |words: &str| VerifiedRevocation {
-        ast: parse_canonical_revocation(words).unwrap(),
-        proof: VerifiedAnchorProof {
-            anchor_id: "local-ed25519".to_string(),
-            assurance: AssuranceLevel::LocalKey,
-            signer_key: signer_key.clone(),
-            actor_kind: ActorKind::Human,
-            valid_from: 1_764_007_201,
-            valid_until: 253_402_300_799,
-        },
+    let make_real_rev = |words: &str| {
+        VerifiedRevocation::legacy(
+            parse_canonical_revocation(words).unwrap(),
+            VerifiedAnchorProof {
+                anchor_id: "local-ed25519".to_string(),
+                assurance: AssuranceLevel::LocalKey,
+                signer_key: signer_key.clone(),
+                actor_kind: ActorKind::Human,
+                valid_from: 1_764_007_201,
+                valid_until: 253_402_300_799,
+            },
+        )
     };
 
     let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("r2_tamper.sqlite");
+    let (db_path, (chain, req, _, _)) =
+        (dir.path().join("r2_tamper.sqlite"), fixture_chain_and_req());
     let sidecar = default_checkpoint_sidecar_path(&db_path);
-    let (chain, req, _, _) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),

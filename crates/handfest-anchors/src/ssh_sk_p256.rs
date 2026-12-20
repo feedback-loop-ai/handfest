@@ -184,7 +184,7 @@ impl<R: CommandRunner> MandateSigner for SshSkP256Signer<R> {
             payload,
         )?;
         let raw_sshsig = decode_sshsig_pem(&output.stdout)?;
-        let verified_pk =
+        let (verified_pk, _flags) =
             verify_sshsig_p256_blob(&raw_sshsig, &self.public_key.public_key, payload, namespace)?;
         if verified_pk.application != self.public_key.application {
             return Err(AnchorError::InvalidSignature(format!(
@@ -234,12 +234,13 @@ pub fn verify_ssh_sk_p256(signed: &SignedMandate) -> Result<VerifiedMandate, Anc
     let sshsig_bytes =
         decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
     let payload = signing_payload(signed);
-    let _parsed =
+    let (_pk, flags) =
         verify_sshsig_p256_blob(&sshsig_bytes, &expected_key, &payload, SSHSIG_NAMESPACE)?;
-
-    Ok(VerifiedMandate {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    let uv_claimed = (flags & 0x04) != 0;
+    crate::evidence::attach_authenticator_flags_mandate(
+        signed,
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -247,7 +248,9 @@ pub fn verify_ssh_sk_p256(signed: &SignedMandate) -> Result<VerifiedMandate, Anc
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+        false,
+        uv_claimed,
+    )
 }
 
 /// Verifies a single OpenSSH `sk-ecdsa-sha2-nistp256@openssh.com` `SSHSIG` [`SignedRevocation`]
@@ -260,16 +263,17 @@ pub fn verify_revocation_ssh_sk_p256(
     let sshsig_bytes =
         decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
     let payload = revocation_signing_payload(signed);
-    let _parsed = verify_sshsig_p256_blob(
+    let (_pk, flags) = verify_sshsig_p256_blob(
         &sshsig_bytes,
         &expected_key,
         &payload,
         SSHSIG_REVOCATION_NAMESPACE,
     )?;
-
-    Ok(VerifiedRevocation {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    let uv_claimed = (flags & 0x04) != 0;
+    crate::evidence::attach_authenticator_flags_revocation(
+        signed,
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -277,7 +281,9 @@ pub fn verify_revocation_ssh_sk_p256(
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+        false,
+        uv_claimed,
+    )
 }
 
 pub(crate) fn parse_p256_key_from_key_id(key_id: &KeyId) -> Result<P256PublicKey, AnchorError> {
@@ -292,7 +298,7 @@ fn verify_sshsig_p256_blob(
     expected_key: &P256PublicKey,
     payload: &[u8],
     expected_namespace: &str,
-) -> Result<SshSkP256PublicKey, AnchorError> {
+) -> Result<(SshSkP256PublicKey, u8), AnchorError> {
     let (pk_blob, sig_blob) = parse_sshsig_outer(sshsig_bytes, expected_namespace)
         .map_err(AnchorError::InvalidSignature)?;
     let public_key =
@@ -325,7 +331,7 @@ fn verify_sshsig_p256_blob(
         .verify_prehash(&digest, &r, &s)
         .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;
 
-    Ok(public_key)
+    Ok((public_key, flags))
 }
 
 fn parse_ssh_sk_p256_public_key_blob(blob: &[u8]) -> Result<SshSkP256PublicKey, String> {

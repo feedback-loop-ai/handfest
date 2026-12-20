@@ -497,9 +497,9 @@ mod registry_tests {
                 .map_err(AnchorError::NonCanonicalMandate)?;
             let signer_key = KeyId::parse(&signed.signer_key)
                 .map_err(|err| AnchorError::InvalidPublicKey(format!("invalid KeyId: {err}")))?;
-            Ok(VerifiedMandate {
+            Ok(VerifiedMandate::legacy(
                 ast,
-                proof: VerifiedAnchorProof {
+                VerifiedAnchorProof {
                     anchor_id: signed.anchor_id.clone(),
                     assurance: AssuranceLevel::Passkey,
                     signer_key,
@@ -507,7 +507,7 @@ mod registry_tests {
                     valid_from: signed.valid_from,
                     valid_until: signed.valid_until,
                 },
-            })
+            ))
         }
     }
 
@@ -633,9 +633,9 @@ mod registry_tests {
             let (valid_from, valid_until) = self
                 .override_window
                 .unwrap_or((signed.valid_from, signed.valid_until));
-            Ok(VerifiedMandate {
+            Ok(VerifiedMandate::legacy(
                 ast,
-                proof: VerifiedAnchorProof {
+                VerifiedAnchorProof {
                     anchor_id: self
                         .override_anchor_id
                         .clone()
@@ -646,7 +646,7 @@ mod registry_tests {
                     valid_from,
                     valid_until,
                 },
-            })
+            ))
         }
     }
 

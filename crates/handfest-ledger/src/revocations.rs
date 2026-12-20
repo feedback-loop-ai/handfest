@@ -1,6 +1,10 @@
 //! Tamper-evident hash-chained SQLite persistence and integrity verification for revocations.
 
 use handfest_core::ast::{KeyId, MandateId};
+use handfest_core::envelope;
+use handfest_core::evidence::{
+    check_revocation_binding, CheckedRevocationEnvelopeView, EnvelopeProofView,
+};
 use handfest_core::gate::{VerifiedAnchorProof, VerifiedRevocation};
 use handfest_core::revocation::{
     parse_canonical_revocation, render_canonical_revocation, validate_verified_revocation,
@@ -74,59 +78,29 @@ fn push_len_prefixed_str(buf: &mut Vec<u8>, value: &str) {
 }
 
 fn format_actor_kind(kind: ActorKind) -> &'static str {
-    match kind {
-        ActorKind::Human => "human",
-        ActorKind::Org => "org",
-        ActorKind::Agent => "agent",
-        ActorKind::Service => "service",
-    }
+    envelope::format_actor_kind(kind)
 }
 
 fn parse_actor_kind(raw: &str) -> Result<ActorKind, LedgerError> {
-    match raw {
-        "human" => Ok(ActorKind::Human),
-        "org" => Ok(ActorKind::Org),
-        "agent" => Ok(ActorKind::Agent),
-        "service" => Ok(ActorKind::Service),
-        other => Err(LedgerError::Integrity(format!(
-            "unknown revocation actor_kind '{other}'"
-        ))),
-    }
+    envelope::parse_actor_kind(raw)
+        .ok_or_else(|| LedgerError::Integrity(format!("unknown revocation actor_kind '{raw}'")))
 }
 
 fn format_assurance(level: AssuranceLevel) -> &'static str {
-    match level {
-        AssuranceLevel::LocalKey => "local_key",
-        AssuranceLevel::CryptoWallet => "crypto_wallet",
-        AssuranceLevel::Passkey => "passkey",
-        AssuranceLevel::SubstantialEidas => "substantial_eidas",
-        AssuranceLevel::QualifiedQes => "qualified_qes",
-    }
+    envelope::format_assurance(level)
 }
 
 fn parse_assurance(raw: &str) -> Result<AssuranceLevel, LedgerError> {
-    match raw {
-        "local_key" => Ok(AssuranceLevel::LocalKey),
-        "crypto_wallet" => Ok(AssuranceLevel::CryptoWallet),
-        "passkey" => Ok(AssuranceLevel::Passkey),
-        "substantial_eidas" => Ok(AssuranceLevel::SubstantialEidas),
-        "qualified_qes" => Ok(AssuranceLevel::QualifiedQes),
-        other => Err(LedgerError::Integrity(format!(
-            "unknown revocation assurance '{other}'"
-        ))),
-    }
+    envelope::parse_assurance(raw)
+        .ok_or_else(|| LedgerError::Integrity(format!("unknown revocation assurance '{raw}'")))
 }
 
 fn validate_signature_hex(raw: &str) -> Result<(), LedgerError> {
-    if raw.is_empty()
-        || !raw.len().is_multiple_of(2)
-        || !raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(LedgerError::Integrity(
+    envelope::validate_signature_hex(raw).map_err(|_| {
+        LedgerError::Integrity(
             "invalid revocation signature_hex: expected non-empty even lowercase hex".to_string(),
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
 /// Persists a validated revocation into the hash-chained `revocations` table inside `tx`.
@@ -143,6 +117,16 @@ pub(crate) fn record_revocation_tx(
     validate_signature_hex(signature_hex)?;
 
     let canonical_words = render_canonical_revocation(&verified.ast);
+    if verified.has_evidence_attachment() {
+        let view = CheckedRevocationEnvelopeView::new(
+            &canonical_words,
+            EnvelopeProofView::from_proof(&verified.proof),
+            signature_hex,
+        )
+        .map_err(|_| LedgerError::RevocationEvidenceBindingMismatch)?;
+        check_revocation_binding(&view, verified)
+            .map_err(|_| LedgerError::RevocationEvidenceBindingMismatch)?;
+    }
     let revocation_id_str = revocation_id.to_string();
     let assurance_str = format_assurance(verified.proof.assurance);
     let actor_kind_str = format_actor_kind(verified.proof.actor_kind);
@@ -371,9 +355,9 @@ fn reconstruct_and_verify_revocation_row(
         )));
     }
 
-    let verified = VerifiedRevocation {
+    let verified = VerifiedRevocation::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id,
             assurance,
             signer_key,
@@ -381,7 +365,7 @@ fn reconstruct_and_verify_revocation_row(
             valid_from,
             valid_until,
         },
-    };
+    );
     Ok((
         stored_entry_hash,
         StoredRevocation {
