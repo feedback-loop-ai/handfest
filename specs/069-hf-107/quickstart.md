@@ -31,6 +31,7 @@ Use the following focused selections and require the expected named tests to app
 ```bash
 cargo test --locked -p handfest-core --lib hf107_
 cargo test --locked -p handfest-core --test evidence_tests hf107_
+cargo test --locked -p handfest-core --test evidence_tests hf107_cnl_required_lines -- --exact
 cargo test --locked -p handfest-core --lib hf107_hex_length_boundaries
 cargo test --release --locked -p handfest-core --lib hf107_hex_length_boundaries
 cargo test --release --locked -p handfest-core --lib hf107_opaque_debug
@@ -448,7 +449,66 @@ On a disposable copy remove only the shared source. With the file still absent, 
 
 For T025 compare both complete raw vectors at the public builders, including delimiter NULs. Read `crates/handfest-anchors/tests/verified_evidence/compatibility.rs` as bytes and require its literal NUL count to be zero. Preserve the expected delimiter in the vector using an escaped byte literal.
 
-For T030 and T031 compare the product reference matrix to the [codec and scheme contract](contracts/README.md#matrix-for-both-grants-and-revocations). Check literal string decoding before typed verification, the two public verifier methods, each SSH namespace, OpenPGP packet conditions, FIDO2 RP-hash input and its 16,710 decoded-byte cap, WebAuthn framing and its separate 20,816 decoded-byte limit. Check default and pinned origin policies separately, and check the three qualification prerequisites against the cited eIDAS definition. For T034 record line counts for `crates/handfest-core/src/gate.rs`, `crates/handfest-cli/src/main.rs` and `crates/handfest-cli/src/revoke.rs` and require each to be at most 800. Confirm one typed spelling table per field and one v1 field order shared by the allocating and streaming paths. [Review trace](plan.md#review-5285-and-5725-proof-obligations)
+For T030 and T031 compare the product reference matrix to the [codec and scheme contract](contracts/README.md#matrix-for-both-grants-and-revocations). Check literal string decoding before typed verification, the two public verifier methods, each SSH namespace, OpenPGP packet conditions, FIDO2 RP-hash input and its 16,710 decoded-byte cap, WebAuthn framing and its separate 20,816 decoded-byte limit. Check default and pinned origin policies separately, and check the three qualification prerequisites against the cited eIDAS definition. Confirm one typed spelling table per field and one v1 field order shared by the allocating and streaming paths. [Review trace](plan.md#review-5285-and-5725-proof-obligations)
+
+Run the T034 source size check on the clean formatted candidate. Compare the committed candidate to the product baseline, including new files and deletions. Record each changed Rust path, classification, baseline count, candidate count and ceiling. Treat a rename as a deletion and addition. Count the whole file, including any inline tests in a production module. Retain the report with the candidate revision. This applies to every changed Rust file in the manifest, including anchors and ledger unit-test modules under `src/`.
+
+```bash
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+
+base = "f49a673035cf1cc217d08e74ba1a41781357225f"
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+manifest = json.loads(Path("specs/069-hf-107/repos.yaml").read_text())
+scope = set(manifest["repos"][0]["paths"])
+test_modules = {
+    "crates/handfest-anchors/src/ssh_sk_p256_tests.rs",
+    "crates/handfest-anchors/src/webauthn_p256_tests.rs",
+    "crates/handfest-cli/src/main_tests.rs",
+    "crates/handfest-core/src/evidence/tests.rs",
+    "crates/handfest-ledger/src/sqlite_tests.rs",
+}
+
+def tree_paths(revision):
+    return set(subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "-z", revision]
+    ).decode().split("\0"))
+
+def line_count(revision, names, path):
+    if path not in names:
+        return None
+    data = subprocess.check_output(["git", "show", f"{revision}:{path}"])
+    return data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+
+before, after = tree_paths(base), tree_paths(head)
+changed = subprocess.check_output(
+    ["git", "diff", "--name-only", "--no-renames", "-z", base, head]
+).decode().split("\0")
+print(f"baseline={base} candidate={head}")
+print("path\tkind\tbaseline\tcandidate\tceiling")
+violations = []
+cnl = "crates/handfest-core/src/cnl.rs"
+if cnl not in changed or cnl not in after or line_count(base, before, cnl) != 824:
+    violations.append(f"expected a changed {cnl} with the pinned 824-line baseline")
+for path in sorted(p for p in changed if p.endswith(".rs")):
+    test_only = "tests" in Path(path).parts or path in test_modules
+    kind, limit = ("test", 2000) if test_only else ("production", 800)
+    old = line_count(base, before, path)
+    new = line_count(head, after, path)
+    print(f"{path}\t{kind}\t{old if old is not None else 'new'}"
+          f"\t{new if new is not None else 'deleted'}\t{limit}")
+    if path not in scope:
+        violations.append(f"undeclared Rust path {path}")
+    if new is not None and new > limit:
+        violations.append(f"{path} has {new} lines and exceeds {limit}")
+if violations:
+    raise SystemExit("\n".join(violations))
+PYTHON
+```
+
+For `crates/handfest-core/src/cnl.rs` require 824 baseline lines and no more than 800 candidate lines. Under T002, fold the shared required-line cursor lookup into the existing CNL file and remove its local actor spelling tables. In `hf107_cnl_required_lines` in the proposed `crates/handfest-core/tests/evidence_tests.rs` integration target, truncate fresh valid examples immediately before FROM, TO, DELEGATION, ALLOW and ON on a grant without PARENT, and before BY on a revocation. Keep the preceding line's final newline. Require `ParseError::Syntax` on lines 2 through 6 for the grant and line 2 for the revocation. The FROM, TO and BY messages are `expected 'FROM' clause, found end of input`, `expected 'TO' clause, found end of input` and `expected 'BY' clause, found end of input`. The other messages are `expected 'DELEGATION max ...' clause`, `expected 'ALLOW' clause` and `expected 'ON' clause` respectively. Compare each parsed complete control and rendered canonical bytes with prepare, then rerun the [actor spelling checks](#typed-actor-and-assurance-spellings). Record the same ceiling checks for core's `gate.rs` and the CLI's `main.rs` and `revoke.rs` under their original finding IDs.
 
 ## Single proxy exchange
 
@@ -464,10 +524,10 @@ For T008, T023 and T024 keep the exact matched primary input, independent expect
 
 1. Authenticate a fresh issuer statement using another disposable issuer, changing only its required signer identity and resulting signature. Verify it successfully under that second public key. Require the issuer comparison to fail with the exact reason `fixture issuer mismatch`. Do not change the pinned key or subject.
 2. Keep the pinned signer and change only the payload digest commitment before signing the statement again. Use a valid different digest from distinct bytes of the same primary act, with the original subject and assertion commitment unchanged. Verify the resulting statement successfully. Require the exact reason `fixture issuer payload mismatch`. Do not switch the primary assertion. These controls are independent of corrupt-signature, assertion-swap, stale attachment and property tests.
-3. Make one independent change to the statement’s signed TO at a time. Change just the name, just the kind, just the key to another valid fixture key of the same scheme, then just one typed attribute value under an unchanged attribute key. For the last case put the same nonempty attribute map on the original subject and in the matching statement first. Use the existing reviewed attribute, changing Boolean true to the string "true" alone, then change only the Boolean value to false in a fresh trial. Choose syntactically valid fixtures with the other subject components bit-for-bit unchanged. Start each trial from a matching pair that passes. Keep the original FROM or BY subject on the primary, the pinned issuer, purpose and both digests. Renew the issuer signature and authenticate it. Require the exact reason `fixture issuer subject mismatch` at the shared verifier before any sealing or return. Repeat for both directions and every host path above. Preserve the separate T018 direct sealer control and its existing typed error.
+3. Make one independent change to the statement’s signed TO at a time. Change just the name, just the kind, just the key to another valid fixture key of the same scheme, then vary one attribute per signed statement. Start the attribute trials with the sole attribute `reviewed` set to Boolean true on the primary subject and the matching statement. Re-sign separate variants that change its type to the string `true`, change its Boolean value to false, or rename the key to `audited` with the Boolean true value and map size fixed. Choose syntactically valid fixtures with the other subject components bit-for-bit unchanged. Start each trial from a matching pair that passes. Keep the original FROM or BY subject on the primary, the pinned issuer, purpose and both digests. Renew the issuer signature and authenticate it. Require the exact reason `fixture issuer subject mismatch` at the shared verifier before any sealing or return. Repeat for both directions and every host path above. Preserve the separate T018 direct sealer control and its existing typed error.
 4. Change only the signed purpose component of the literal resource ID to a distinct well-formed purpose of the same length, retaining the exact subject and both digest fields. Renew and verify the issuer signature. Require the exact reason `fixture issuer purpose mismatch` at the shared verifier, after decoding the distinct purpose and before sealing. Exercise both directions and every host path. In both controls preserve the exact primary, other statement values, public caller and independent expectations. Record positive authentication of the altered statement and the first comparison that fails. Use the same exact host error mapping below. Document the two literal purpose values and the actual decoded fields in the evidence.
 
-For each reason m require AnchorError::InvalidSignature(m) inside ProxyError::Anchor with ChainHop at hop 0 for the single-grant chain. For revocations require that error directly in ProxyError::Anchor with no hop or snapshot. For the approver require ClientError::VerificationFailed whose inner string is exactly `invalid anchor signature:`, one ASCII space and m. Check the existing display prefix on the rendered client error separately. Prove failure before exposing an attachment, decision or approved value. Use the same scoped transport and cleanup controls. In T034 remove the issuer pin, subject comparison, purpose comparison and primary digest comparison in four independent trials in the shared fixture verifier. Keep all authentication and all other checks intact. A later subject refusal at the sealer must fail the exact earlier-cause assertion. In separate additional trials project out just kind, key, name or attributes from that comparison. For each omission require the corresponding signed counterexample to lose the exact early `fixture issuer subject mismatch` at each applicable host. Record successful verification of both authentic signatures and zero attempts to seal on the unmodified refusal path. Restore before testing another omission. Exercise every affected entry. Require the relevant refusal assertion to fail, restore and rerun before the other change. Retain the diff, exact test name, commands, observed cause and restoration separately for each guard and caller.
+For each reason m require AnchorError::InvalidSignature(m) inside ProxyError::Anchor with ChainHop at hop 0 for the single-grant chain. For revocations require that error directly in ProxyError::Anchor with no hop or snapshot. For the approver require ClientError::VerificationFailed whose inner string is exactly `invalid anchor signature:`, one ASCII space and m. Check the existing display prefix on the rendered client error separately. Prove failure before exposing an attachment, decision or approved value. Use the same scoped transport and cleanup controls. In T034 remove the issuer pin, subject comparison, purpose comparison and primary digest comparison in four independent trials in the shared fixture verifier. Keep all authentication and all other checks intact. A later subject refusal at the sealer must fail the exact earlier-cause assertion. In separate additional trials project out just kind, key, name or attributes from that comparison. For each omission require the corresponding signed counterexample to lose the exact early `fixture issuer subject mismatch` at each applicable host. In an additional independent trial compare only the ordered attribute values, ignoring the names and preserving type, value and cardinality checks. The `reviewed` to `audited` signed variant must lose the exact early issuer subject refusal on MCP grants, MCP revocations and approver in both directions. The Boolean type and value changes must still receive the original refusal. Restore the full map comparison and require all three attribute trials to pass on each path. Record successful verification of both authentic signatures and zero attempts to seal on the unmodified refusal path. Restore before testing another omission. Exercise every affected entry. Require the relevant refusal assertion to fail, restore and rerun before the other change. Retain the diff, exact test name, commands, observed cause and restoration separately for each guard and caller.
 
 ## Shared builder controls
 
@@ -505,6 +565,6 @@ For T030 use `hf107_webauthn_decoded_size` in the existing WebAuthn unit module.
 
 For T016, T021, T025, T030 and T033 run the focused dev and release selections above with the same fixtures, case identifiers and literal expected outcomes. Keep overflow checks enabled for dev and use the normal optimized release profile. Retain the command, compiler, profile, named test inventory, number of executed cases, exit and output for each selection. Compare the full case set, precedence and typed values, including error payloads, to the independent expectations in both profiles. Empty filters, skipped subcases, panics or matching generic refusals fail.
 
-1. On each act repeat the entire proof shape and timestamp grid of `hf107_sealing_and_binding` and `hf107_attachment_postconditions`, including malformed actor, signer, anchor and assertion. Test each endpoint at −62,167,219,200 and 253,402,300,799 with the opposite endpoint chosen to give a valid interval. Include equal bounds. Move each endpoint one second outside either limit and to both i64 extrema. A timestamp error must carry that exact value even if the pair is inverted. For two valid inverted endpoints require the exact inverted interval instead. Distinguish invalid metadata at view creation from an inconsistent proof after a valid view.
+1. On each act repeat the entire proof-shape and timestamp grid of `hf107_sealing_and_binding` and `hf107_attachment_postconditions`. Use valid signature hex for the core shape and word trials and explicitly require successful view construction. Run the direct sealer with a bad view and a valid result, then with a valid view and a bad result. Require the exact `EvidenceBindingError::InvalidProofShape` cause at sealing in each run. Use `EmptyAnchorId` for an empty anchor and `InvalidAnchorIdChars` for a control-bearing anchor. Test each endpoint at −62,167,219,200 and 253,402,300,799 with the opposite endpoint chosen to give a valid interval. Include equal bounds. Move each endpoint one second outside either limit and to both i64 extrema. Require `TimestampOutOfRange(value)` with that exact value even for inverted bounds. Use two in-range but reversed endpoints and require `InvertedValidityWindow { valid_from, valid_until }` with both inputs. Give both operands distinct faults and require the view's exact cause, then repair only the view to expose the result's cause. Restore both and require sealing success. Check first attachment and verifier-return postconditions separately through their own APIs, including raw actor and signer syntax at the adapter and the exact signature hex error at core view construction. For two well-shaped core operands with different typed proof fields exercise the separate consistency errors. [Expected stage and errors](contracts/README.md#attachment-errors)
 2. In `hf107_v1_envelopes` require both signed acts to pass at the inclusive limits and at equal bounds. For malformed shapes check the exact AnchorError variants before signature verification. Empty and control-bearing anchor IDs give InvalidAnchorId with `anchor_id must not be empty` and `anchor_id must not contain control characters`. Out-of-range timestamps give InvalidTimestamp with the bad endpoint. Valid but reversed bounds give InvalidValidityWindow with both fields. Repeat the three literal codec controls.
 3. Repeat each scheme's applicable malformed and oversize assertion cases through both directions and each entry in its matrix. Include the exact decoded FIDO2 and WebAuthn limits and one-byte excess cases above. Compare each positive proof and each refusal stage and payload. The core length tests alone cannot establish adapter parity.
