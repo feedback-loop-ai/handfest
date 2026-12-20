@@ -1,0 +1,14 @@
+{
+  "feature": "129-hf-906",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        ".brokkr/agents/charters/review-chief.md",
+        "scripts/test-spec-delivery.py"
+      ]
+    }
+  ]
+}
