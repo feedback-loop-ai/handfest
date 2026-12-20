@@ -5,7 +5,9 @@ LaTeX source and compiled PDF of
 > *Executable Ricardian Mandates: Deterministic Delegation of Authority to Autonomous AI Agents*
 > Valentin Yanakiev
 
-intended for arXiv (`cs.CR`, cross-listed `cs.AI`). The paper describes the code at commit `344df89`, the last commit that touches `crates/`.
+This paper describes Handfest at `344df89`. We plan to submit to arXiv (`cs.CR`, with a cross-listing in `cs.AI`).
+
+This manuscript is not yet on arXiv. [We’re looking for an endorser](../../README.md#research).
 
 ## Files
 
