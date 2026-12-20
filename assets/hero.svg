@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="856" height="238" viewBox="0 0 856 238"
+     role="img" aria-labelledby="title">
+  <title id="title">Handfest — Signed permission slips for AI.</title>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#252239"/>
+    </pattern>
+  </defs>
+  <rect width="856" height="238" rx="16" fill="#12101a"/>
+  <rect width="856" height="238" rx="16" fill="url(#dots)"/>
+  <!-- The Handfest mark from feedback-loop-ai/.github/brand/handfest.svg. -->
+  <g transform="translate(40 25) scale(5.875)">
+    <path d="M8 6h12l4 4v16H8zM12 11h5m-5 4h7m-6 5 2 2 5-4"
+          fill="none" stroke="#ac9bff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g font-family="Helvetica, Arial, sans-serif">
+    <text x="242" y="122" font-size="76" font-weight="700" letter-spacing="-3" fill="#f5f4fb">Handfest</text>
+    <text x="242" y="176" font-size="33" letter-spacing="-.75" fill="#c6bbff">Signed permission slips for AI.</text>
+  </g>
+</svg>
