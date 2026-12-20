@@ -13,9 +13,9 @@
         "plugins/codex/README.md",
         "plugins/dsh/README.md",
         "docs/guides/quickstart.md",
+        "plugins/profile-reader.bash",
         "plugins/tests/test-hooks.sh",
         "plugins/tests/test-installed-guidance.py",
-        "plugins/profile-reader.bash",
         "plugins/tests/test-operator-handoffs.py"
       ]
     }
