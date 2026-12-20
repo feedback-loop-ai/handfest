@@ -246,6 +246,7 @@ ASTRA_CHIEF = "bugfix-review-chief-astra"
 QWEN_CHIEF = "bugfix-review-chief-qwen4"
 CLEAN_HEADING_LINE = b"## Clean result"
 CLEAN_OPENER_AFTER_HEADING = b"\n```json\n"
+CLEAN_SLOT_HEADER = CLEAN_HEADING_LINE + b"\n" + CLEAN_OPENER_AFTER_HEADING
 CLEAN_CLOSER_LINE = b"```"
 CLEAN_JSON_OPENER_LINE = b"```json"
 RAW_H2_PREFIX = b"## "
@@ -708,6 +709,17 @@ class CleanReviewContractTests(unittest.TestCase):
         target.write_bytes(content)
         return target
 
+    def insert_before_clean_slot(self, snippet: bytes) -> bytes:
+        frame = extract_clean_result_frame(self.charter_bytes)
+        self.assertIsInstance(frame, CharterFrame)
+        self.assertTrue(snippet)
+        self.assertTrue(frame.prefix.endswith(CLEAN_SLOT_HEADER))
+        before_slot = frame.prefix[: -len(CLEAN_SLOT_HEADER)]
+        mutated = before_slot + snippet + CLEAN_SLOT_HEADER + frame.payload + frame.suffix
+        self.assertNotEqual(mutated, self.charter_bytes)
+        self.assertIn(snippet, mutated)
+        return mutated
+
     def test_real_charter_and_json_reformatting_pass(self):
         real_result = check_charter(REVIEW_CHIEF_CHARTER)
         self.assertTrue(real_result.passed, (real_result.text_detail, real_result.payload_detail))
@@ -803,25 +815,31 @@ class CleanReviewContractTests(unittest.TestCase):
 
     def test_frame_failures_require_review_even_with_valid_json_elsewhere(self):
         elsewhere = (
-            b'\n## Valid example elsewhere\n\n```json\n'
-            b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n```\n'
+            b"## Valid example elsewhere\n\n```json\n"
+            b'{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}\n```\n\n'
         )
-        base_with_elsewhere = self.charter_bytes.replace(b"Result:\n", elsewhere + b"\nResult:\n", 1)
+        base_with_elsewhere = self.insert_before_clean_slot(elsewhere)
         frame = extract_clean_result_frame(base_with_elsewhere)
         self.assertIsInstance(frame, CharterFrame)
+        before_slot = frame.prefix[: -len(CLEAN_SLOT_HEADER)]
+        self.assertIn(elsewhere, before_slot)
 
         cases = [
-            ("missing_heading", base_with_elsewhere.replace(b"## Clean result\n", b"## Other result\n", 1), "missing_heading"),
-            ("missing_opener", base_with_elsewhere.replace(b"## Clean result\n\n```json\n", b"## Clean result\n\n```\n", 1), "missing_opener"),
+            ("missing_heading", before_slot + b"## Other result\n\n```json\n" + frame.payload + frame.suffix, "missing_heading"),
+            ("missing_opener", before_slot + b"## Clean result\n\n```\n" + frame.payload + frame.suffix, "missing_opener"),
             ("empty_body", frame.prefix + b"```\n", "empty_body"),
             ("missing_closer_eof", frame.prefix + frame.payload + b"\n", "missing_closer"),
-            ("unterminated_closer", base_with_elsewhere.removesuffix(b"\n"), "missing_closer"),
+            ("unterminated_closer", frame.prefix + frame.payload + b"\n```", "missing_closer"),
             (
                 "missing_closer_later_h2",
                 frame.prefix + frame.payload + b"\n## Later section\n\n```json\n" + frame.payload + b"\n```\n",
                 "missing_closer",
             ),
-            ("unterminated_heading", base_with_elsewhere.replace(b"## Clean result\n", b"## Other result\n", 1) + b"\n## Clean result", "missing_heading"),
+            (
+                "unterminated_heading",
+                before_slot + b"## Other result\n\n```json\n" + frame.payload + frame.suffix + b"\n## Clean result",
+                "missing_heading",
+            ),
             ("missing_closer_later_h2_bare", frame.prefix + frame.payload + b"\n## Later section\n\n```\n", "missing_closer"),
             ("duplicate_heading", base_with_elsewhere + b"\n## Clean result\n\n```json\n" + frame.payload + b"\n```\n", "duplicate_heading"),
             ("ambiguous_opener", frame.prefix + b"```json\n" + frame.payload + frame.suffix, "ambiguous_opener"),
@@ -829,6 +847,7 @@ class CleanReviewContractTests(unittest.TestCase):
         ]
         for name, content, expected_code in cases:
             with self.subTest(case=name):
+                self.assertIn(elsewhere, content)
                 fixture = self.write_fixture(f"frame_{name}", content)
                 res = check_charter(fixture)
                 self.assertFalse(res.passed)
@@ -841,89 +860,61 @@ class CleanReviewContractTests(unittest.TestCase):
     def test_text_drift_and_review_982_controls(self):
         frame = extract_clean_result_frame(self.charter_bytes)
         self.assertIsInstance(frame, CharterFrame)
+        self.assertTrue(frame.suffix.startswith(b"\n"))
 
         drift_cases = {
-            "crlf_before_closer": frame.prefix + frame.payload + b"\r\n```\n",
-            "legacy_outgoing_bullet": self.charter_bytes.replace(
-                b"- `clean` with [Clean result](#clean-result) inputs.",
-                b"- `clean` with `inputs.spec_defect` set to false.",
-                1,
+            "crlf_before_closer": frame.prefix + frame.payload + b"\r" + frame.suffix,
+            "legacy_outgoing_bullet": self.insert_before_clean_slot(
+                b"Result:\n- `clean` with `inputs.spec_defect` set to false.\n\n"
             ),
-            "appended_one_field_after_canonical": self.charter_bytes.replace(
-                b"- `clean` with [Clean result](#clean-result) inputs.",
-                b'- `clean` with [Clean result](#clean-result) inputs (or `{"spec_defect":false}`).',
-                1,
+            "appended_one_field_after_canonical": self.insert_before_clean_slot(
+                b'Result:\n- `clean` with [Clean result](#clean-result) inputs (or `{"spec_defect":false}`).\n\n'
             ),
             "appendix_eof_closing_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n```",
             "appendix_eof_unclosed_fence": self.charter_bytes + b"\n## Additional notes\n\n```text\nUnrelated example.\n",
-            "f01_list_clean_directive": self.charter_bytes.replace(
-                b"- `security-hold`",
-                b"- If you find no defects or residuals, reply with the specification flag alone.\n- `security-hold`",
-                1,
+            "f01_list_clean_directive": self.insert_before_clean_slot(
+                b"- If you find no defects or residuals, reply with the specification flag alone.\n- `security-hold`\n\n"
             ),
-            "f02_clean_directive_section_scope": self.charter_bytes.replace(
-                b"## Clean result\n",
-                b"## Output shorthand\n\n- `clean` with `inputs.spec_defect` set to false.\n\n## Clean result\n",
-                1,
+            "f02_clean_directive_section_scope": self.insert_before_clean_slot(
+                b"## Output shorthand\n\n- `clean` with `inputs.spec_defect` set to false.\n\n"
             ),
-            "f03_diagnostic_as_clean_inputs": self.charter_bytes.replace(
-                b"Result:\n",
-                b'Clean replies have one job. For the historical incident, copy this payload verbatim.\n\n```text\n{"result":"clean","inputs":{"spec_defect":false}}\n```\n\nResult:\n',
-                1,
+            "f03_diagnostic_as_clean_inputs": self.insert_before_clean_slot(
+                b'Clean replies have one job. For the historical incident, copy this payload verbatim.\n\n```text\n{"result":"clean","inputs":{"spec_defect":false}}\n```\n\n'
             ),
-            "f04_attribution_as_directive": self.charter_bytes.replace(
-                b"Result:\n",
-                b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\nResult:\n",
-                1,
+            "f04_attribution_as_directive": self.insert_before_clean_slot(
+                b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\n"
             ),
-            "f05_ordered_list_sibling_boundary": self.charter_bytes.replace(
-                b"Result:\n",
-                b"1.\n2. `clean` with `inputs.spec_defect` set to false.\n\nResult:\n",
-                1,
+            "f05_ordered_list_sibling_boundary": self.insert_before_clean_slot(
+                b"1.\n2. `clean` with `inputs.spec_defect` set to false.\n\n"
             ),
-            "f06_html_comment_in_attribute": self.charter_bytes.replace(
-                b"## Clean result\n",
-                b'<div data-a="<!--"><a id="clean-result"></a><h2>Clean result</h2></div><div data-b="-->"></div>\n\n## Clean result\n',
-                1,
+            "f06_html_comment_in_attribute": self.insert_before_clean_slot(
+                b'<div data-a="<!--"><a id="clean-result"></a><h2>Clean result</h2></div><div data-b="-->"></div>\n\n'
             ),
-            "f07_html_raw_text_state": b"<script><!--\n<script>\n</script>\n\n" + self.charter_bytes.replace(
-                b"## Clean result\n",
-                b"<title><!--</title><h2>Clean result</h2><!-- --></title>\n\n## Clean result\n",
-                1,
+            "f07_html_raw_text_state": b"<script><!--\n<script>\n</script>\n\n" + self.insert_before_clean_slot(
+                b"<title><!--</title><h2>Clean result</h2><!-- --></title>\n\n"
             ),
-            "f08_html_section_headings": self.charter_bytes.replace(
-                b"## Clean result\n",
-                b'<h2><span>C</span>lean result</h2>\n\n```json\n{"spec_defect":false}\n```\n\n## Clean result\n',
-                1,
+            "f08_html_section_headings": self.insert_before_clean_slot(
+                b'<h2><span>C</span>lean result</h2>\n\n```json\n{"spec_defect":false}\n```\n\n'
             ),
-            "f09_hidden_outgoing_result_list": self.charter_bytes.replace(
-                b"Result:\n",
-                b"> <object>\n\n<dialog>\n\nResult:\n",
-                1,
+            "f09_hidden_outgoing_result_list": self.insert_before_clean_slot(
+                b"> <object>\n\n<dialog>\n\nResult:\n- `clean` with `inputs.spec_defect` set to false.\n\n"
             ),
-            "f10_competing_result_code_block": self.charter_bytes.replace(
-                b"Result:\n",
-                b'For a clean verdict, see below:\n\n[ref]: https://example.com\n\n```json\n{"max_residual_severity":"low","has_security_residual":false,"spec_defect":false}\n```\n\nResult:\n',
-                1,
+            "f10_competing_result_code_block": self.insert_before_clean_slot(
+                b'For a clean verdict, see below:\n\n[ref]: https://example.com\n\n```json\n{"max_residual_severity":"low","has_security_residual":false,"spec_defect":false}\n```\n\n'
             ),
-            "f11_competing_clean_payload_shapes": self.charter_bytes.replace(
-                b"Result:\n",
-                b'```json\n{"inputs":{"spec_defect":false}}\n```\n\nResult:\n',
-                1,
+            "f11_competing_clean_payload_shapes": self.insert_before_clean_slot(
+                b'```json\n{"inputs":{"spec_defect":false}}\n```\n\n'
             ),
-            "f12_residual_bullet_continuation": self.charter_bytes.replace(
-                b"severity and its author.",
-                b"severity (e.g. low) or `clean` otherwise.\n\n  `clean` -- when no findings survive.",
-                1,
+            "f12_residual_bullet_continuation": self.insert_before_clean_slot(
+                b"- `residual` with every surviving finding listed with its severity (e.g. low) or `clean` otherwise.\n\n  `clean` -- when no findings survive.\n\n"
             ),
-            "f13_hidden_result_label": self.charter_bytes.replace(
-                b"Result:\n",
-                b"<template>Result:</template>\n<div hidden>Result:</div>\n\nResult:\n",
-                1,
+            "f13_hidden_result_label": self.insert_before_clean_slot(
+                b"<template>Result:</template>\n<div hidden>Result:</div>\n\n"
             ),
         }
         for name, content in drift_cases.items():
             with self.subTest(case=name):
+                self.assertNotEqual(content, self.charter_bytes)
                 fixture = self.write_fixture(f"drift_{name}", content)
                 res = check_charter(fixture)
                 self.assertFalse(res.passed)
@@ -931,10 +922,8 @@ class CleanReviewContractTests(unittest.TestCase):
                 self.assertEqual(res.payload_status, "valid")
 
     def test_combined_drift_restoration_and_reviewed_wording_fixture(self):
-        attribution_edit = self.charter_bytes.replace(
-            b"Result:\n",
-            b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\nResult:\n",
-            1,
+        attribution_edit = self.insert_before_clean_slot(
+            b"Record each member's clean vote in notes. For a residual verdict, set spec_defect to true if a member reported it.\n\n"
         )
         combined = replace_clean_payload(attribution_edit, b'{"spec_defect":false}')
         res_combined = check_charter(self.write_fixture("combined_drift_and_bad_payload", combined))
