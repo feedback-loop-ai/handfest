@@ -6,7 +6,7 @@ You decide what your AI assistant can do and sign those rules. Handfest checks e
 
 You sign off on a **$100 total budget**. In this test, your assistant sends three requests through Handfest.
 
-| AI requests | Handfest decides | Budget left |
+| AI asks for | Result | Budget left |
 | ---: | :--- | ---: |
 | $60.00 | **Allowed** | $40.00 |
 | $40.00 | **Allowed** | $0.00 |
@@ -14,7 +14,7 @@ You sign off on a **$100 total budget**. In this test, your assistant sends thre
 
 Only the first two requests reach the simulated payment service. Handfest records all three decisions.
 
-[See the rules](#what-a-handfest-looks-like) · [Try it with a folder](#try-it-with-a-folder) · [Read the test](https://github.com/feedback-loop-ai/handfest/blob/f49a673035cf1cc217d08e74ba1a41781357225f/crates/handfest-http/tests/proxy_e2e_tests.rs#L393-L455)
+[Rules](#what-a-handfest-looks-like) · [Folder demo](#try-it-with-a-folder) · [Test](https://github.com/feedback-loop-ai/handfest/blob/f49a673035cf1cc217d08e74ba1a41781357225f/crates/handfest-http/tests/proxy_e2e_tests.rs#L393-L455) · [Papers](#research)
 
 ## What a Handfest looks like
 
@@ -40,15 +40,9 @@ Let your assistant read files in one test folder up to five times over eight hou
 
 ## Install
 
-Build from source on Linux, macOS or Windows with WSL2. With [Rust](rust-toolchain.toml) installed, run these commands from the repository root.
+On Linux, macOS or Windows with WSL2, install [Rust](rust-toolchain.toml) and run `cargo build --release --locked` from the repository root. Add the `target/release` directory to your `PATH` to use all five programs.
 
-```bash
-cargo build --release --locked
-bin="$PWD/target/release"
-export PATH="$bin:$PATH"
-```
-
-This builds all five programs. The [quickstart](docs/guides/quickstart.md) covers hardware keys and remote setups. Check [distribution status](docs/status.md#6-distribution--packaging-channels) for other installation options.
+The [quickstart](docs/guides/quickstart.md) covers installation with Cargo, hardware keys and remote setups. Check [distribution status](docs/status.md#6-distribution--packaging-channels) for other installation options.
 
 ## For developers
 

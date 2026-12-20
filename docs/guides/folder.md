@@ -13,6 +13,8 @@ You’ll need Bash, `jq`, Python 3 and two terminals. The live file server also 
 In the first terminal, run these commands to create a sample file and draft the rules for reading it.
 
 ```bash
+export PATH="$(pwd)/target/release:$PATH"
+
 # Create ~/.handfest and a dedicated staging-only directory first, then generate a local key
 # (or pass --ssh-key, --fido2-cred, --gpg-key, or --piv-pubkey for YubiKey,
 #  or --webauthn-p256 for a biometric platform authenticator)
