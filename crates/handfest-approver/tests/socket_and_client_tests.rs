@@ -685,6 +685,10 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
     );
 }
 
+#[expect(
+    dead_code,
+    reason = "the cutoff cases in this shared test fixture run in the CLI unit and integration targets"
+)]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;
 

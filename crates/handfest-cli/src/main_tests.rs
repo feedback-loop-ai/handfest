@@ -1289,6 +1289,100 @@ mod hf107_cli_unit {
         );
     }
 
+    fn check_cutoff_winner(
+        row: &handfest_core::gate::VerifiedRevocation,
+        expected: &SignedRevocation,
+        other: &SignedRevocation,
+        inputs: super::shared_fixtures::cutoffs::Input,
+    ) {
+        use super::shared_fixtures::cutoffs::T;
+        use handfest_core::gate::VerifiedAnchorProof;
+        let signer_key = KeyId::parse(
+            "fido2-ed25519:db995fe25169d141cab9bbba92baa01f9f2e1ece7df4cb2ac05190f37fcc1f9d",
+        )
+        .unwrap();
+        let proof = VerifiedAnchorProof {
+            anchor_id: "hf107-cutoff".into(),
+            assurance: AssuranceLevel::Passkey,
+            actor_kind: ActorKind::Human,
+            signer_key: signer_key.clone(),
+            valid_from: T + inputs.0,
+            valid_until: T + inputs.1,
+        };
+        assert_eq!(row.proof, proof);
+        assert_eq!(check_r_bind(expected, row), Ok(()));
+        let mismatch = if expected.valid_from == other.valid_from
+            && expected.valid_until == other.valid_until
+        {
+            EvidenceBindingError::WrongEnvelope
+        } else {
+            EvidenceBindingError::InconsistentProof
+        };
+        assert_eq!(check_r_bind(other, row), Err(mismatch));
+        assert_eq!(
+            row.inspect(EvidenceRequirement::UserPresence),
+            Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            row.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        let uv = if inputs.2 == 5 {
+            EvidenceStatus::ClaimedOnly {
+                source: ClaimSource::SignedAuthenticatorFlag {
+                    signer_key,
+                    anchor_id: "hf107-cutoff".into(),
+                },
+            }
+        } else {
+            EvidenceStatus::Absent
+        };
+        assert_eq!(row.inspect(EvidenceRequirement::UserVerification), Ok(uv));
+        assert_eq!(
+            row.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+    }
+
+    #[test]
+    fn hf107_cli_cutoffs_self_renunciation_all_sources() {
+        use super::shared_fixtures::cutoffs::{cases, signed};
+        let dir = tempfile::tempdir().unwrap();
+        for pair in cases() {
+            let file = dir.path().join(format!("{}.json", pair.name));
+            let db = dir.path().join(format!("{}.sqlite", pair.name));
+            let f = signed(pair.file);
+            let l = signed(pair.ledger);
+            let fresh = verify_revocation(&l).unwrap();
+            check_cutoff_winner(&fresh, &l, &f, pair.ledger);
+            fs::write(&file, serde_json::to_vec_pretty(&f).unwrap()).unwrap();
+            {
+                let mut ledger = SqliteLedger::open(&db).unwrap();
+                ledger.record_revocation(&fresh, &l.signature_hex).unwrap();
+                let list = ledger.list_stored_revocations().unwrap();
+                assert_eq!(list.len(), 1);
+                let decoded = &list[0].verified;
+                assert_eq!(fresh.ast, decoded.ast);
+                assert_eq!(fresh.proof, decoded.proof);
+                for req in [
+                    EvidenceRequirement::UserPresence,
+                    EvidenceRequirement::UserVerification,
+                ] {
+                    assert_eq!(decoded.inspect(req), Ok(EvidenceStatus::Absent));
+                    assert_eq!(decoded.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+                }
+            }
+            let paths = std::slice::from_ref(&file);
+            let one = crate::load_verify_revocations(paths, None).unwrap();
+            assert_eq!(one.len(), 1);
+            check_cutoff_winner(one.iter().next().unwrap().1, &f, &l, pair.file);
+            for src in [&[][..], paths] {
+                let result = crate::load_verify_revocations(src, Some(&db)).unwrap();
+                assert_eq!(result.len(), 1);
+                check_cutoff_winner(result.iter().next().unwrap().1, &l, &f, pair.ledger);
+            }
+        }
+    }
     #[test]
     fn hf107_cli_cutoffs_production_snapshot_unequal_ends_and_identical_proofs() {
         let dir = tempfile::TempDir::new().unwrap();

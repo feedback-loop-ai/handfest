@@ -237,3 +237,123 @@ pub(crate) fn authenticate_issuer_statement(
         purpose: decoded_purpose,
     })
 }
+
+/// Authoritative self-renunciation cases from the independent prepare capture.
+/// The tuple holds the start and end offsets, flags and counter, in that order.
+pub(crate) mod cutoffs {
+    use super::{build_fido2_assertion_hex, Ed25519Keypair};
+    use handfest_anchors::{
+        format_fido2_ed25519_key_id, revocation_signing_payload, SignedRevocation,
+        DEFAULT_FIDO2_RP_ID,
+    };
+
+    pub(crate) const T: i64 = 1_795_543_200;
+    pub(crate) type Input = (i64, i64, u8, u32);
+    pub(crate) struct Pair {
+        pub name: &'static str,
+        pub file: Input,
+        pub ledger: Input,
+        pub times: &'static [i64],
+        pub entry: &'static str,
+    }
+
+    pub(crate) fn cases() -> [Pair; 8] {
+        let original: &[i64] = &[-1, 0, 30, 60];
+        let companion: &[i64] = &[-1, 0, 30, 60, 89, 90, 91, 119];
+        let unequal: &[i64] = &[-1, 0, 30, 60, 95, 105, 119];
+        let make = |name, file, ledger, times, entry| Pair {
+            name,
+            file,
+            ledger,
+            times,
+            entry,
+        };
+        [
+            make(
+                "orig-ledger-first",
+                (60, 120, 1, 1),
+                (0, 120, 5, 2),
+                original,
+                "897f9bd7397331acb97336f0bc66bb0c868785bb588a5382cd80943aa51a0655",
+            ),
+            make(
+                "orig-file-first",
+                (0, 120, 1, 1),
+                (60, 120, 5, 2),
+                original,
+                "f741cb709db29ee38898fc38669f5b4367b10758e62e140dac5a709063ef65fa",
+            ),
+            make(
+                "comp-ledger-first",
+                (60, 90, 5, 1),
+                (0, 90, 1, 2),
+                companion,
+                "ca88a1098dcf6af8117cf8bf6e6ed57bf8d7ac131547c52782309023e1e70e41",
+            ),
+            make(
+                "comp-file-first",
+                (0, 90, 5, 1),
+                (60, 90, 1, 2),
+                companion,
+                "f61f0cca5af223c3c4f41ba488805d9a649fd8abd9802bb8dfc1cd83696baca2",
+            ),
+            make(
+                "uneq-ledger-earlier",
+                (60, 105, 5, 1),
+                (0, 95, 1, 2),
+                unequal,
+                "1d30a84cd1a2e80ba2b91451fdbedcbfb9a8c48469189fc9e77cb35ee0394776",
+            ),
+            make(
+                "uneq-ledger-later",
+                (0, 95, 5, 1),
+                (60, 105, 1, 2),
+                unequal,
+                "b79fe45c329d2281f17ba57b74029d696b8b212f5625d123837996349b40aaee",
+            ),
+            make(
+                "ident-fileA-ledgerB",
+                (0, 120, 1, 1),
+                (0, 120, 5, 2),
+                original,
+                "897f9bd7397331acb97336f0bc66bb0c868785bb588a5382cd80943aa51a0655",
+            ),
+            make(
+                "ident-fileB-ledgerA",
+                (0, 120, 5, 2),
+                (0, 120, 1, 1),
+                original,
+                "51339a4a94028a3d2973320a9803c75bbcd07daaea2b0b5f73688a7fa5d76b36",
+            ),
+        ]
+    }
+    pub(crate) fn signed((start, end, flags, counter): Input) -> SignedRevocation {
+        revocation(T + start, T + end, flags, counter)
+    }
+
+    pub(crate) fn revocation(start: i64, end: i64, flags: u8, counter: u32) -> SignedRevocation {
+        let revoker = Ed25519Keypair::from_secret_bytes([0x41; 32]);
+        let key = format_fido2_ed25519_key_id(&revoker.public_key_bytes()).unwrap();
+        let words = format!(
+            "HANDFEST REVOKE v1\nBY human \"Fido\" (key: {key})\nTARGET mandate sha256:9f6dd4f4e5d852930f26bbe4e3d3d16c2c7907a3d1b3757b35ec34e57d7cdc93\nEFFECTIVE 2026-11-24T18:00:00Z\nREASON \"hf107 cutoff\"\n"
+        );
+        let mut signed = SignedRevocation {
+            canonical_words: words,
+            anchor_id: "hf107-cutoff".into(),
+            assurance: "passkey".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: start,
+            valid_until: end,
+            signature_hex: String::new(),
+        };
+        signed.signature_hex = build_fido2_assertion_hex(
+            &revoker,
+            DEFAULT_FIDO2_RP_ID,
+            flags,
+            counter,
+            &revocation_signing_payload(&signed),
+        );
+        signed
+    }
+}
