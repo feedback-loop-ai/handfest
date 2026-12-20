@@ -1145,16 +1145,49 @@ fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
     );
     assert_eq!(r.signature_hex.len(), 33_420);
 
+    let expected = VerifiedAnchorProof {
+        anchor_id: "fido-max".into(),
+        signer_key: key.clone(),
+        assurance: AssuranceLevel::Passkey,
+        actor_kind: ActorKind::Human,
+        valid_from: g.valid_from,
+        valid_until: g.valid_until,
+    };
+    for trial in 0..2 {
+        check_maximum_fido(&g, &r, &g_ast, &r_ast, &expected);
+        if trial == 0 {
+            assert_fido2_excess_and_rp_mismatch(g.clone(), r.clone());
+        }
+    }
+}
+
+fn check_maximum_fido(
+    g: &SignedMandate,
+    r: &SignedRevocation,
+    ga: &handfest_core::ast::HandfestAst,
+    ra: &RevocationAst,
+    proof: &VerifiedAnchorProof,
+) {
     let (reg, fv) = (AnchorRegistry::default_registry(), Fido2Ed25519Verifier);
     let uv_src = ClaimSource::SignedAuthenticatorFlag {
-        signer_key: key,
+        signer_key: proof.signer_key.clone(),
         anchor_id: "fido-max".into(),
     };
     for vm in [
-        verify_fido2_ed25519(&g).unwrap(),
-        fv.verify(&g).unwrap(),
-        reg.verify(&g).unwrap(),
+        verify_fido2_ed25519(g).unwrap(),
+        fv.verify(g).unwrap(),
+        reg.verify(g).unwrap(),
     ] {
+        assert_eq!(vm.ast, *ga);
+        assert_eq!(vm.proof, *proof);
+        assert_eq!(
+            vm.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            vm.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
         assert_eq!(
             vm.inspect(EvidenceRequirement::UserPresence),
             Ok(EvidenceStatus::Verified)
@@ -1167,10 +1200,20 @@ fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
         );
     }
     for vr in [
-        verify_revocation_fido2_ed25519(&r).unwrap(),
-        fv.verify_revocation(&r).unwrap(),
-        reg.verify_revocation(&r).unwrap(),
+        verify_revocation_fido2_ed25519(r).unwrap(),
+        fv.verify_revocation(r).unwrap(),
+        reg.verify_revocation(r).unwrap(),
     ] {
+        assert_eq!(vr.ast, *ra);
+        assert_eq!(vr.proof, *proof);
+        assert_eq!(
+            vr.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            vr.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
         assert_eq!(
             vr.inspect(EvidenceRequirement::UserPresence),
             Ok(EvidenceStatus::Verified)
@@ -1182,8 +1225,6 @@ fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
             })
         );
     }
-
-    assert_fido2_excess_and_rp_mismatch(g, r);
 }
 
 fn assert_fido2_excess_and_rp_mismatch(g: SignedMandate, r: SignedRevocation) {
@@ -1620,4 +1661,54 @@ fn hf107_downstream_examples() {
         stderr.contains("E0308") || stderr.contains("E0277"),
         "expected type mismatch error, got:\n{stderr}"
     );
+}
+
+#[test]
+fn hf107_v1_envelopes_inclusive_limits_and_invalid_shapes() {
+    let signer = kp(0x11);
+    let g = crate::assertions::sign_ed_grant(&signer, "git.read");
+    let r = crate::assertions::sign_ed_rev(&signer, MandateId::sha256(b"m1"), "r1");
+    let reg = AnchorRegistry::default_registry();
+    let (min, max) = (-62_167_219_200i64, 253_402_300_799i64);
+    for (from, until) in [(min, min), (min, max), (max, max), (100, 100)] {
+        let gm = signer
+            .sign_mandate(&g.canonical_words, "anchor-ed", from, until)
+            .unwrap();
+        let rm = signer
+            .sign_revocation(&r.canonical_words, "anchor-ed", from, until)
+            .unwrap();
+        let vg = verify_ed25519(&gm).unwrap();
+        let vr = verify_revocation_ed25519(&rm).unwrap();
+        assert_eq!(reg.verify(&gm).unwrap(), vg);
+        assert_eq!(reg.verify_revocation(&rm).unwrap(), vr);
+        assert_eq!(verify_verifier_postconditions(&gm, &vg), Ok(()));
+        assert_eq!(verify_revocation_verifier_postconditions(&rm, &vr), Ok(()));
+        for p in [&vg.proof, &vr.proof] {
+            assert_eq!((p.valid_from, p.valid_until), (from, until));
+        }
+        let gt = authenticate_mandate_evidence(&gm, |_| {
+            Ok((vg.clone(), Default::default(), Default::default()))
+        })
+        .unwrap();
+        let rt = authenticate_revocation_evidence(&rm, |_| {
+            Ok((vr.clone(), Default::default(), Default::default()))
+        })
+        .unwrap();
+        assert_eq!(attach_mandate_evidence(&gm, gt).unwrap(), vg);
+        assert_eq!(attach_revocation_evidence(&rm, rt).unwrap(), vr);
+    }
+    for (id, from, until, _, err) in crate::assertions::shape_grid() {
+        let mut gm = g.clone();
+        let mut rm = r.clone();
+        gm.anchor_id = id.into();
+        rm.anchor_id = id.into();
+        gm.valid_from = from;
+        rm.valid_from = from;
+        gm.valid_until = until;
+        rm.valid_until = until;
+        assert_eq!(verify_ed25519(&gm).unwrap_err(), err);
+        assert_eq!(verify_revocation_ed25519(&rm).unwrap_err(), err);
+        assert_eq!(reg.verify(&gm).unwrap_err(), err);
+        assert_eq!(reg.verify_revocation(&rm).unwrap_err(), err);
+    }
 }

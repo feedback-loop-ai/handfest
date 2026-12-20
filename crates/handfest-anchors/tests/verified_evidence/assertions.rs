@@ -701,7 +701,7 @@ fn hf107_assertion_binding_outer_chain_and_revocation_paths() {
     );
 }
 
-fn sign_ed_grant(signer: &Ed25519Keypair, allow: &str) -> SignedMandate {
+pub(super) fn sign_ed_grant(signer: &Ed25519Keypair, allow: &str) -> SignedMandate {
     let ast = HandfestAstBuilder {
         parent: None,
         from: actor(ActorKind::Human, "Alice", signer.key_id()),
@@ -724,7 +724,11 @@ fn sign_ed_grant(signer: &Ed25519Keypair, allow: &str) -> SignedMandate {
         .unwrap()
 }
 
-fn sign_ed_rev(signer: &Ed25519Keypair, target: MandateId, reason: &str) -> SignedRevocation {
+pub(super) fn sign_ed_rev(
+    signer: &Ed25519Keypair,
+    target: MandateId,
+    reason: &str,
+) -> SignedRevocation {
     let ast = RevocationAst::new(
         actor(ActorKind::Human, "Alice", signer.key_id()),
         RevocationTarget::Mandate(target),
@@ -744,19 +748,25 @@ fn sign_ed_rev(signer: &Ed25519Keypair, target: MandateId, reason: &str) -> Sign
 
 #[test]
 fn hf107_attachment_postconditions_callback_and_syntax_errors() {
-    let (alice, issuer) = (kp(0x11), kp(0x55));
+    let alice = kp(0x11);
     let g = sign_ed_grant(&alice, "git.read");
     let r = sign_ed_rev(&alice, MandateId::sha256(b"m1"), "r1");
-    let issuer_err = AnchorError::InvalidSignature("fixture issuer signature".into());
-    assert_eq!(
-        authenticate_mandate_evidence(&g, |_| Err(issuer_err.clone())).unwrap_err(),
-        issuer_err
-    );
-    assert_eq!(
-        authenticate_revocation_evidence(&r, |_| Err(issuer_err.clone())).unwrap_err(),
-        issuer_err
-    );
-
+    let grant_error = AnchorError::InvalidSignature("fixture grant issuer signature".into());
+    let rev_error = AnchorError::InvalidSignature("fixture revocation issuer signature".into());
+    let called = AtomicUsize::new(0);
+    let grant = authenticate_mandate_evidence(&g, |seen| {
+        assert_eq!(seen, &g);
+        called.fetch_add(1, Ordering::SeqCst);
+        Err(grant_error.clone())
+    });
+    let rev = authenticate_revocation_evidence(&r, |seen| {
+        assert_eq!(seen, &r);
+        called.fetch_add(1, Ordering::SeqCst);
+        Err(rev_error.clone())
+    });
+    assert_eq!(called.load(Ordering::SeqCst), 2);
+    assert_eq!(grant.unwrap_err(), grant_error);
+    assert_eq!(rev.unwrap_err(), rev_error);
     let mk_rt = || {
         authenticate_revocation_evidence(&r, |s| {
             Ok((
@@ -771,10 +781,12 @@ fn hf107_attachment_postconditions_callback_and_syntax_errors() {
     // First revocation attachment syntax checks (signer, actor, assurance) independently
     let mut bad_signer = r.clone();
     bad_signer.signer_key = "nocolon".into();
-    assert!(matches!(
-        attach_revocation_evidence(&bad_signer, authenticate_revocation_evidence(&r, |s| Ok((verify_revocation_ed25519(s)?, Default::default(), Default::default()))).unwrap()),
-        Err(AnchorError::InvalidPublicKey(msg)) if msg.contains("nocolon")
-    ));
+    assert_eq!(
+        attach_revocation_evidence(&bad_signer, mk_rt()).unwrap_err(),
+        AnchorError::InvalidPublicKey(
+            "invalid KeyId 'nocolon': invalid key id: expected '<scheme>:<value>'".into()
+        )
+    );
     let mut bad_actor = r.clone();
     bad_actor.actor_kind = "robot".into();
     assert_eq!(
@@ -796,8 +808,6 @@ fn hf107_attachment_postconditions_callback_and_syntax_errors() {
         attach_revocation_evidence(&bad_assur, mk_rt()).unwrap_err(),
         AnchorError::InvalidAssurance("LOCAL_KEY".into())
     );
-
-    let _ = issuer;
 }
 
 #[test]
@@ -927,72 +937,39 @@ fn hf107_attachment_postconditions_shape_vs_words_and_bounds() {
         .unwrap()
     };
 
-    let shape_cases: Vec<(&str, i64, i64, ProofShapeError)> = vec![
-        (
-            "",
-            1_795_540_000,
-            1_795_550_000,
-            ProofShapeError::EmptyAnchorId,
-        ),
-        (
-            "bad\nid",
-            1_795_540_000,
-            1_795_550_000,
-            ProofShapeError::InvalidAnchorIdChars,
-        ),
-        (
-            "anchor-ed",
-            MIN_TIMESTAMP_EPOCH_SECS - 1,
-            1_795_550_000,
-            ProofShapeError::TimestampOutOfRange(MIN_TIMESTAMP_EPOCH_SECS - 1),
-        ),
-        (
-            "anchor-ed",
-            i64::MIN,
-            0,
-            ProofShapeError::TimestampOutOfRange(i64::MIN),
-        ),
-        (
-            "anchor-ed",
-            0,
-            MAX_TIMESTAMP_EPOCH_SECS + 1,
-            ProofShapeError::TimestampOutOfRange(MAX_TIMESTAMP_EPOCH_SECS + 1),
-        ),
-        (
-            "anchor-ed",
-            0,
-            i64::MAX,
-            ProofShapeError::TimestampOutOfRange(i64::MAX),
-        ),
-        (
-            "anchor-ed",
-            1_795_550_000,
-            1_795_540_000,
-            ProofShapeError::InvertedValidityWindow {
-                valid_from: 1_795_550_000,
-                valid_until: 1_795_540_000,
-            },
-        ),
-    ];
-    for (aid, vf, vu, cause) in shape_cases {
+    for (aid, vf, vu, cause, wrapper) in shape_grid() {
+        result_shape(&g, &r, (aid, vf, vu), wrapper);
         let mut gm = g.clone();
         gm.anchor_id = aid.into();
         gm.valid_from = vf;
         gm.valid_until = vu;
-        gm.canonical_words = "not valid words".into();
-        assert_eq!(
-            attach_mandate_evidence(&gm, mk_gt()).unwrap_err(),
-            AnchorError::EvidenceBinding(EvidenceBindingError::InvalidProofShape(cause))
-        );
         let mut rm = r.clone();
         rm.anchor_id = aid.into();
         rm.valid_from = vf;
         rm.valid_until = vu;
-        rm.canonical_words = "not valid words".into();
-        assert_eq!(
-            attach_revocation_evidence(&rm, mk_rt()).unwrap_err(),
-            AnchorError::EvidenceBinding(EvidenceBindingError::InvalidProofShape(cause))
-        );
+        let shape = AnchorError::EvidenceBinding(EvidenceBindingError::InvalidProofShape(cause));
+        let words = AnchorError::EvidenceBinding(EvidenceBindingError::InvalidEnvelopeWords);
+        for (step, expected) in [&shape, &shape, &words].into_iter().enumerate() {
+            assert_eq!(
+                attach_mandate_evidence(&gm, mk_gt()).unwrap_err(),
+                *expected
+            );
+            assert_eq!(
+                attach_revocation_evidence(&rm, mk_rt()).unwrap_err(),
+                *expected
+            );
+            if step == 0 {
+                gm.canonical_words = "not valid words".into();
+                rm.canonical_words = "not valid words".into();
+            } else if step == 1 {
+                gm.anchor_id = g.anchor_id.clone();
+                rm.anchor_id = r.anchor_id.clone();
+                gm.valid_from = g.valid_from;
+                rm.valid_from = r.valid_from;
+                gm.valid_until = g.valid_until;
+                rm.valid_until = r.valid_until;
+            }
+        }
     }
 }
 
@@ -1706,5 +1683,158 @@ fn hf107_bulk_and_snapshot_same_id_replacement_and_merge() {
         check(&merged, true);
         check(&a, false);
         check(&b, true);
+    }
+}
+
+// Run the very same independent grid against each first attachment and
+// verifier-return boundary. Neither operand is inferred from the refusal.
+pub(super) fn shape_grid() -> Vec<(&'static str, i64, i64, ProofShapeError, AnchorError)> {
+    let mut cases = vec![
+        (
+            "",
+            100,
+            200,
+            ProofShapeError::EmptyAnchorId,
+            AnchorError::InvalidAnchorId("anchor_id must not be empty".into()),
+        ),
+        (
+            "bad\nid",
+            100,
+            200,
+            ProofShapeError::InvalidAnchorIdChars,
+            AnchorError::InvalidAnchorId("anchor_id must not contain control characters".into()),
+        ),
+        (
+            "anchor-ed",
+            200,
+            100,
+            ProofShapeError::InvertedValidityWindow {
+                valid_from: 200,
+                valid_until: 100,
+            },
+            AnchorError::InvalidValidityWindow {
+                valid_from: 200,
+                valid_until: 100,
+            },
+        ),
+    ];
+    for bad in [
+        MIN_TIMESTAMP_EPOCH_SECS - 1,
+        MAX_TIMESTAMP_EPOCH_SECS + 1,
+        i64::MIN,
+        i64::MAX,
+    ] {
+        for (start, end) in [(100, bad), (bad, 200)] {
+            cases.push((
+                "anchor-ed",
+                start,
+                end,
+                ProofShapeError::TimestampOutOfRange(bad),
+                AnchorError::InvalidTimestamp(bad),
+            ));
+        }
+    }
+    cases
+}
+
+fn result_shape(
+    g: &SignedMandate,
+    r: &SignedRevocation,
+    fields: (&str, i64, i64),
+    expected: AnchorError,
+) {
+    let (anchor, start, end) = fields;
+    let mut grant = verify_ed25519(g).unwrap();
+    let mut rev = verify_revocation_ed25519(r).unwrap();
+    for proof in [&mut grant.proof, &mut rev.proof] {
+        proof.anchor_id = anchor.into();
+        proof.valid_from = start;
+        proof.valid_until = end;
+    }
+    assert_eq!(
+        verify_verifier_postconditions(g, &grant),
+        Err(expected.clone())
+    );
+    assert_eq!(
+        verify_revocation_verifier_postconditions(r, &rev),
+        Err(expected.clone())
+    );
+    assert_eq!(
+        authenticate_mandate_evidence(g, |_| Ok((grant, Default::default(), Default::default())))
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        authenticate_revocation_evidence(r, |_| Ok((rev, Default::default(), Default::default())))
+            .unwrap_err(),
+        expected
+    );
+}
+
+#[test]
+fn hf107_attachment_postconditions_exact_syntax_and_competing_faults() {
+    let kp = kp(0x11);
+    let g = sign_ed_grant(&kp, "git.read");
+    let r = sign_ed_rev(&kp, MandateId::sha256(b"m1"), "r1");
+    let seal_g = || {
+        authenticate_mandate_evidence(&g, |s| {
+            Ok((verify_ed25519(s)?, Default::default(), Default::default()))
+        })
+        .unwrap()
+    };
+    let seal_r = || {
+        authenticate_revocation_evidence(&r, |s| {
+            Ok((
+                verify_revocation_ed25519(s)?,
+                Default::default(),
+                Default::default(),
+            ))
+        })
+        .unwrap()
+    };
+    let expected_key = AnchorError::InvalidPublicKey(
+        "invalid KeyId 'NoColon': invalid key id: expected '<scheme>:<value>'".into(),
+    );
+    let mut gm = g.clone();
+    let mut rm = r.clone();
+    for (field, err) in [
+        ("signer", expected_key),
+        ("actor", AnchorError::InvalidActorKind("robot".into())),
+        (
+            "assurance",
+            AnchorError::InvalidAssurance("LOCAL_KEY".into()),
+        ),
+    ] {
+        gm.clone_from(&g);
+        rm.clone_from(&r);
+        match field {
+            "signer" => {
+                gm.signer_key = "NoColon".into();
+                rm.signer_key = "NoColon".into();
+            }
+            "actor" => {
+                gm.actor_kind = "robot".into();
+                rm.actor_kind = "robot".into();
+            }
+            _ => {
+                gm.assurance = "LOCAL_KEY".into();
+                rm.assurance = "LOCAL_KEY".into();
+            }
+        }
+        let vg = verify_ed25519(&g).unwrap();
+        let vr = verify_revocation_ed25519(&r).unwrap();
+        for mixed in [false, true] {
+            if mixed {
+                gm.signature_hex.replace_range(1..2, "A");
+                rm.signature_hex.replace_range(1..2, "A");
+            }
+            assert_eq!(attach_mandate_evidence(&gm, seal_g()).unwrap_err(), err);
+            assert_eq!(attach_revocation_evidence(&rm, seal_r()).unwrap_err(), err);
+            assert_eq!(verify_verifier_postconditions(&gm, &vg), Err(err.clone()));
+            assert_eq!(
+                verify_revocation_verifier_postconditions(&rm, &vr),
+                Err(err.clone())
+            );
+        }
     }
 }

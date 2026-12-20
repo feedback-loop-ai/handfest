@@ -979,10 +979,10 @@ mod hf107_webauthn_p256 {
 
     #[test]
     fn hf107_webauthn_decoded_size() {
-        let (_, mut g_20816, mut r_20816) =
+        let (_, good_g, good_r) =
             mk_envelopes(ActorKind::Human, BTreeMap::new(), RP_ID, ORIGIN, 0x05, 1);
-        let (_, mut g_20817, mut r_20817) =
-            mk_envelopes(ActorKind::Human, BTreeMap::new(), RP_ID, ORIGIN, 0x05, 1);
+        let (mut g_20816, mut r_20816) = (good_g.clone(), good_r.clone());
+        let (mut g_20817, mut r_20817) = (good_g.clone(), good_r.clone());
         let hex_20816 = "00".repeat(20_816);
         let hex_20817 = "00".repeat(20_817);
         assert_eq!(hex_20816.len(), 41_632);
@@ -1002,6 +1002,20 @@ mod hf107_webauthn_p256 {
             WebauthnP256Verifier::pinned(WebauthnRelyingParty::new(RP_ID, ORIGIN).unwrap()),
         );
 
+        let verify = || {
+            let expected_g = verify_webauthn_p256(&good_g).unwrap();
+            let expected_r = verify_revocation_webauthn_p256(&good_r).unwrap();
+            for entry in [
+                &def_v as &dyn AnchorVerifier,
+                &def_reg,
+                &pinned,
+                &pinned_reg,
+            ] {
+                assert_eq!(entry.verify(&good_g).unwrap(), expected_g);
+                assert_eq!(entry.verify_revocation(&good_r).unwrap(), expected_r);
+            }
+        };
+        verify();
         let ver_err = AnchorError::InvalidSignature(
             "unsupported WebAuthn assertion envelope version 0".into(),
         );
@@ -1036,6 +1050,7 @@ mod hf107_webauthn_p256 {
         ] {
             assert_eq!(err, cap_err);
         }
+        verify();
     }
 
     fn assert_verified_up_uv(
