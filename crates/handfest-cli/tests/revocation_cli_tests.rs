@@ -1141,3 +1141,434 @@ mod hf107_cli_int {
         run_cutoffs_slice(&[6, 7], false);
     }
 }
+
+// The same reader runs against both product revisions. The prepare harness
+// copies only the marked module and supplies its own independent expectations.
+// BEGIN HF107_PREPARE_READER
+mod hf107_prepare_reader {
+    use std::fs;
+    use std::path::Path;
+
+    use handfest_anchors::{verify_ed25519, SignedMandate};
+    use handfest_core::ast::Scalar;
+    use handfest_core::gate::{
+        authorize_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot,
+        RevocationSnapshot, VerifiedFacts,
+    };
+    use handfest_core::revocation::RevocationTarget;
+    use handfest_core::{ActorKind, AssuranceLevel, Verdict};
+    use handfest_ledger::SqliteLedger;
+
+    pub(super) struct PrepareRowExpect<'a> {
+        pub(super) anchor_id: &'a str,
+        pub(super) assurance: &'a str,
+        pub(super) actor_kind: &'a str,
+        pub(super) signer_key: &'a str,
+        pub(super) valid_from: i64,
+        pub(super) valid_until: i64,
+        pub(super) signature_hex: &'a str,
+        pub(super) expected_entry_hash_hex: &'a str,
+        pub(super) expected_rev_id: &'a str,
+        pub(super) cutoff_unix: i64,
+    }
+
+    pub(super) struct PrepareReadSummary {
+        pub(super) pre_receipt_json: String,
+        pub(super) pre_receipt_hash: String,
+        pub(super) at_receipt_json: String,
+        pub(super) at_receipt_hash: String,
+    }
+
+    fn assurance_str(a: AssuranceLevel) -> &'static str {
+        match a {
+            AssuranceLevel::LocalKey => "local_key",
+            AssuranceLevel::CryptoWallet => "crypto_wallet",
+            AssuranceLevel::Passkey => "passkey",
+            AssuranceLevel::SubstantialEidas => "substantial_eidas",
+            AssuranceLevel::QualifiedQes => "qualified_qes",
+        }
+    }
+
+    fn actor_kind_str(k: ActorKind) -> &'static str {
+        match k {
+            ActorKind::Human => "human",
+            ActorKind::Org => "org",
+            ActorKind::Service => "service",
+            ActorKind::Agent => "agent",
+        }
+    }
+
+    fn receipt_json(r: &DecisionReceipt) -> String {
+        let verdict = match &r.verdict {
+            Verdict::Permit => serde_json::json!({"kind": "Permit"}),
+            Verdict::Deny { reason } => serde_json::json!({"kind": "Deny", "reason": reason}),
+        };
+        serde_json::to_string(&serde_json::json!({
+            "chain_ids": r.chain_ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "actor_key": r.actor_key.to_string(),
+            "action": r.action,
+            "resource": r.resource,
+            "timestamp": r.timestamp,
+            "verdict": verdict,
+            "receipt_hash": r.receipt_hash.to_string(),
+            "prev_receipt_hash": r.prev_receipt_hash.as_ref().map(ToString::to_string),
+        }))
+        .expect("serialize receipt")
+    }
+
+    pub(super) fn verify_candidate_db_with_prepare_apis(
+        db_path: &Path,
+        grant_path: &Path,
+        exp: &PrepareRowExpect<'_>,
+    ) -> PrepareReadSummary {
+        let grant_json = fs::read_to_string(grant_path).expect("read signed grant");
+        let signed_grant: SignedMandate =
+            serde_json::from_str(&grant_json).expect("decode signed grant");
+        let verified_grant = verify_ed25519(&signed_grant).expect("verify ed25519 grant");
+        let grant_id = verified_grant.ast.mandate_id();
+
+        let ledger = SqliteLedger::open_read_only(db_path).expect("open candidate ledger");
+        let stored = ledger
+            .list_stored_revocations()
+            .expect("list stored revocations");
+        assert_eq!(stored.len(), 1);
+        let row = &stored[0];
+        assert_eq!(row.revocation_id.to_string(), exp.expected_rev_id);
+        assert_eq!(row.signature_hex, exp.signature_hex);
+        assert_eq!(row.verified.proof.anchor_id, exp.anchor_id);
+        assert_eq!(assurance_str(row.verified.proof.assurance), exp.assurance);
+        assert_eq!(
+            actor_kind_str(row.verified.proof.actor_kind),
+            exp.actor_kind
+        );
+        assert_eq!(row.verified.proof.signer_key.to_string(), exp.signer_key);
+        assert_eq!(row.verified.proof.valid_from, exp.valid_from);
+        assert_eq!(row.verified.proof.valid_until, exp.valid_until);
+        assert_eq!(
+            row.verified.ast.target(),
+            &RevocationTarget::Mandate(grant_id),
+        );
+        let hashes = ledger
+            .verified_chain_hashes()
+            .expect("verified chain hashes");
+        assert_eq!(hashes.revocation_hashes.len(), 1);
+        let actual_hex = hex::encode(hashes.revocation_hashes[0]);
+        assert_eq!(actual_hex, exp.expected_entry_hash_hex);
+        assert_eq!(
+            hex::encode(hashes.revocation_hashes.last().unwrap()),
+            exp.expected_entry_hash_hex
+        );
+
+        let mut snap = RevocationSnapshot::new();
+        snap.insert(row.verified.clone())
+            .expect("insert decoded revocation");
+        let req = ActionRequest {
+            actor_key: verified_grant.ast.to().key().clone(),
+            action: "git.pr.merge".to_string(),
+            resource_kind: "repo".to_string(),
+            resource_id: "feedback-loop-ai/handfest".to_string(),
+        };
+        let facts = VerifiedFacts::new().with("resource.author", Scalar::Str("valentin".into()));
+        let quotas = QuotaSnapshot::new();
+
+        let (v_pre, r_pre) = authorize_with_revocations(
+            std::slice::from_ref(&verified_grant),
+            &req,
+            &facts,
+            &quotas,
+            &snap,
+            exp.cutoff_unix - 1,
+            None,
+        );
+        assert_eq!(v_pre, Verdict::Permit);
+        assert!(r_pre.verify_hash());
+
+        let (v_at, r_at) = authorize_with_revocations(
+            std::slice::from_ref(&verified_grant),
+            &req,
+            &facts,
+            &quotas,
+            &snap,
+            exp.cutoff_unix,
+            None,
+        );
+        assert_eq!(
+            v_at,
+            Verdict::Deny {
+                reason: format!(
+                    "hop 0: mandate {grant_id} revoked by {}",
+                    exp.expected_rev_id
+                )
+            }
+        );
+        assert!(r_at.verify_hash());
+        assert_ne!(r_pre.receipt_hash, r_at.receipt_hash);
+        PrepareReadSummary {
+            pre_receipt_json: receipt_json(&r_pre),
+            pre_receipt_hash: r_pre.receipt_hash.to_string(),
+            at_receipt_json: receipt_json(&r_at),
+            at_receipt_hash: r_at.receipt_hash.to_string(),
+        }
+    }
+}
+// END HF107_PREPARE_READER
+
+mod hf107_reverse {
+    use super::*;
+    use handfest_anchors::{
+        attach_revocation_evidence, authenticate_revocation_evidence, format_fido2_ed25519_key_id,
+        revocation_signing_payload, verify_ed25519, verify_revocation_ed25519,
+        verify_revocation_fido2_ed25519, SignedMandate, DEFAULT_FIDO2_RP_ID,
+    };
+    use handfest_core::evidence::{
+        check_revocation_binding, CheckedRevocationEnvelopeView, ClaimSource, EnvelopeProofView,
+        EvidenceBindingError, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+        VerifiedProperties,
+    };
+    use handfest_core::revocation::{RevocationTarget, VerifiedRevocation};
+    use handfest_ledger::SqliteLedger;
+
+    pub(super) const T: i64 = 1_795_543_200;
+    const ED_ENTRY: &str = "c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0";
+    const FIDO_ENTRY: &str = "897f9bd7397331acb97336f0bc66bb0c868785bb588a5382cd80943aa51a0655";
+    const ED_ID: &str = "sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7";
+    const FIDO_ID: &str = "sha256:18a2ac6c0506599c3d86433830bf73f1e614af3dc338639da23b424d7d557e73";
+    const ED_GRANT: &str =
+        include_str!("../../handfest-anchors/tests/fixtures/hf107-v1-grant.json");
+    const ED_REV: &str =
+        include_str!("../../handfest-anchors/tests/fixtures/hf107-v1-revocation.json");
+
+    pub(super) fn grant() -> SignedMandate {
+        let issuer = Ed25519Keypair::from_secret_bytes([0x11; 32]);
+        let revoker = Ed25519Keypair::from_secret_bytes([0x41; 32]);
+        let fido = format_fido2_ed25519_key_id(&revoker.public_key_bytes()).unwrap();
+        let words = format!(
+            "HANDFEST v1\nFROM human \"Alice\" (key: {})\nTO human \"Fido\" (key: {fido})\nDELEGATION max 1 hop\nALLOW git.pr.merge\nON repo \"feedback-loop-ai/*\"\nLIMIT 2 calls\n",
+            issuer.key_id()
+        );
+        issuer
+            .sign_mandate(&words, "hf107-grant", T - 120, T + 120)
+            .unwrap()
+    }
+
+    pub(super) fn revocation(start: i64, end: i64, flags: u8, counter: u32) -> SignedRevocation {
+        let revoker = Ed25519Keypair::from_secret_bytes([0x41; 32]);
+        let key = format_fido2_ed25519_key_id(&revoker.public_key_bytes()).unwrap();
+        let words = format!(
+            "HANDFEST REVOKE v1\nBY human \"Fido\" (key: {key})\nTARGET mandate sha256:9f6dd4f4e5d852930f26bbe4e3d3d16c2c7907a3d1b3757b35ec34e57d7cdc93\nEFFECTIVE 2026-11-24T18:00:00Z\nREASON \"hf107 cutoff\"\n"
+        );
+        let mut signed = SignedRevocation {
+            canonical_words: words,
+            anchor_id: "hf107-cutoff".into(),
+            assurance: "passkey".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: start,
+            valid_until: end,
+            signature_hex: String::new(),
+        };
+        signed.signature_hex = shared_fixtures::build_fido2_assertion_hex(
+            &revoker,
+            DEFAULT_FIDO2_RP_ID,
+            flags,
+            counter,
+            &revocation_signing_payload(&signed),
+        );
+        signed
+    }
+
+    fn authenticate(signed: &SignedRevocation, fido: bool) -> VerifiedRevocation {
+        if fido {
+            return verify_revocation_fido2_ed25519(signed).unwrap();
+        }
+        let pinned = verify_revocation_ed25519(&serde_json::from_str(ED_REV).unwrap()).unwrap();
+        let token = authenticate_revocation_evidence(signed, |input| {
+            let authenticated = verify_revocation_ed25519(input)?;
+            assert_eq!(authenticated.ast, pinned.ast);
+            assert_eq!(authenticated.proof, pinned.proof);
+            let properties = VerifiedProperties {
+                identity: Some(pinned.ast.by().clone()),
+                ..Default::default()
+            };
+            Ok((authenticated, properties, Default::default()))
+        })
+        .unwrap();
+        attach_revocation_evidence(signed, token).unwrap()
+    }
+
+    fn write(db: &Path, signed: &SignedRevocation, value: &VerifiedRevocation, fido: bool) {
+        let view = CheckedRevocationEnvelopeView::new(
+            &signed.canonical_words,
+            EnvelopeProofView::from_proof(&value.proof),
+            &signed.signature_hex,
+        )
+        .unwrap();
+        let legacy = VerifiedRevocation::legacy(value.ast.clone(), value.proof.clone());
+        assert_eq!(
+            check_revocation_binding(&view, &legacy),
+            Err(EvidenceBindingError::Unattached)
+        );
+        let req = if fido {
+            EvidenceRequirement::UserPresence
+        } else {
+            EvidenceRequirement::Identity
+        };
+        let uv = EvidenceRequirement::UserVerification;
+        assert_eq!(legacy.inspect(req), Ok(EvidenceStatus::Absent));
+        assert_eq!(legacy.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+
+        assert!(!db.try_exists().unwrap(), "T028 requires a fresh database");
+        {
+            let mut ledger = SqliteLedger::open(db).unwrap();
+            assert_eq!(check_revocation_binding(&view, value), Ok(()));
+            assert_eq!(value.inspect(req), Ok(EvidenceStatus::Verified));
+            assert_eq!(value.satisfies(req), Ok(EvidenceDecision::Satisfied));
+            if fido {
+                let source = ClaimSource::SignedAuthenticatorFlag {
+                    signer_key: value.proof.signer_key.clone(),
+                    anchor_id: "hf107-cutoff".into(),
+                };
+                assert_eq!(
+                    value.inspect(uv),
+                    Ok(EvidenceStatus::ClaimedOnly { source })
+                );
+                assert_eq!(value.satisfies(uv), Ok(EvidenceDecision::Unsatisfied));
+            }
+            ledger
+                .record_revocation(value, &signed.signature_hex)
+                .unwrap();
+        }
+        let reopened = SqliteLedger::open_read_only(db).unwrap();
+        let rows = reopened.list_stored_revocations().unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(value.ast, row.verified.ast);
+        assert_eq!(value.proof, row.verified.proof);
+        assert_eq!(row.signature_hex, signed.signature_hex);
+        assert!(!row.verified.has_evidence_attachment());
+        for inquiry in [req, uv] {
+            assert_eq!(row.verified.inspect(inquiry), Ok(EvidenceStatus::Absent));
+            assert_eq!(
+                row.verified.satisfies(inquiry),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+
+    fn read(db: &Path, file: &Path, signed: &SignedRevocation, fido: bool) {
+        let (entry, id) = if fido {
+            (FIDO_ENTRY, FIDO_ID)
+        } else {
+            (ED_ENTRY, ED_ID)
+        };
+        let expected = hf107_prepare_reader::PrepareRowExpect {
+            anchor_id: &signed.anchor_id,
+            assurance: &signed.assurance,
+            actor_kind: &signed.actor_kind,
+            signer_key: &signed.signer_key,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+            signature_hex: &signed.signature_hex,
+            expected_entry_hash_hex: entry,
+            expected_rev_id: id,
+            cutoff_unix: T,
+        };
+        let report =
+            hf107_prepare_reader::verify_candidate_db_with_prepare_apis(db, file, &expected);
+        let (pre, at) = if fido {
+            (
+                "sha256:c87d70d484c512ac8818fe7c839521c99ca2dbd9b46b5535207c885b062ea27c",
+                "sha256:801f7c4ee83c6efa6dcdd963e708737010c24f01af7b6f0a536a665ef644df1d",
+            )
+        } else {
+            (
+                "sha256:570faed7277ae0a58f2dcde98bfa7adb9b93446ac41d5140326f38812164b18b",
+                "sha256:31f426540bd2ae12e347d70f330b74b755b4c183bdd467a13a15f80f943e2f4b",
+            )
+        };
+        assert_eq!(report.pre_receipt_hash, pre);
+        assert_eq!(report.at_receipt_hash, at);
+        if let Some(output) = std::env::var_os("HF107_RECEIPT_OUT") {
+            let content = serde_json::json!({
+                "pre_receipt_json": report.pre_receipt_json,
+                "pre_receipt_hash": report.pre_receipt_hash,
+                "at_receipt_json": report.at_receipt_json,
+                "at_receipt_hash": report.at_receipt_hash,
+            });
+            fs::write(output, serde_json::to_string_pretty(&content).unwrap()).unwrap();
+        }
+    }
+
+    pub(super) fn case(db: &Path, file: &Path, new: bool) {
+        let input: SignedMandate = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        let checked = verify_ed25519(&input).unwrap();
+        let original: SignedMandate = serde_json::from_str(ED_GRANT).unwrap();
+        let fido = input.signature_hex != original.signature_hex;
+        let signed: SignedRevocation = if fido {
+            assert_eq!(
+                serde_json::to_value(&input).unwrap(),
+                serde_json::to_value(grant()).unwrap()
+            );
+            revocation(T, T + 120, 5, 2)
+        } else {
+            assert_eq!(
+                serde_json::to_value(&input).unwrap(),
+                serde_json::to_value(original).unwrap()
+            );
+            serde_json::from_str(ED_REV).unwrap()
+        };
+        let attached = authenticate(&signed, fido);
+        let owner = if fido {
+            checked.ast.to()
+        } else {
+            checked.ast.from()
+        };
+        assert_eq!(attached.ast.by().key(), owner.key());
+        assert_eq!(
+            attached.ast.target(),
+            &RevocationTarget::Mandate(checked.ast.mandate_id())
+        );
+        if new {
+            write(db, &signed, &attached, fido);
+        }
+        read(db, file, &signed, fido);
+    }
+
+    pub(super) fn local_case(fido: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grant.json");
+        if fido {
+            fs::write(&path, serde_json::to_vec_pretty(&grant()).unwrap()).unwrap();
+        } else {
+            fs::write(&path, ED_GRANT).unwrap();
+        }
+        case(&dir.path().join("fresh.sqlite"), &path, true);
+    }
+}
+
+#[test]
+fn hf107_write_and_read_row() {
+    let Some(db) = std::env::var_os("HF107_NEW_DB") else {
+        hf107_reverse::local_case(false);
+        hf107_reverse::local_case(true);
+        return;
+    };
+    let grant = std::env::var_os("HF107_SIGNED_GRANT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../handfest-anchors/tests/fixtures/hf107-v1-grant.json")
+        });
+    hf107_reverse::case(Path::new(&db), &grant, true);
+}
+
+#[test]
+fn hf107_prepare_reads_candidate() {
+    if let Some(db) = std::env::var_os("HF107_NEW_DB") {
+        let grant = std::env::var_os("HF107_SIGNED_GRANT").unwrap();
+        hf107_reverse::case(Path::new(&db), Path::new(&grant), false);
+    } else {
+        hf107_reverse::local_case(false);
+        hf107_reverse::local_case(true);
+    }
+}
