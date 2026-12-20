@@ -1539,3 +1539,36 @@ fn hf107_downstream_ledger_error_example() {
         "got:\n{stderr}"
     );
 }
+
+#[test]
+fn hf107_checked_empty_revocation_source_fails_before_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uninitialized ledger");
+    let missing = load_verify_revocations(&[], Some(&path)).err().unwrap();
+    assert!(missing.starts_with(&format!("failed to open ledger '{}':", path.display())));
+    assert!(!path.exists());
+    drop(SqliteLedger::open(&path).unwrap());
+    assert!(load_verify_revocations(&[], Some(&path))
+        .unwrap()
+        .is_empty());
+
+    // Use a disposable empty schema with the revocations table absent.
+    // Keep every name the same length so the read-only SQLite open still succeeds.
+    let mut schema = std::fs::read(&path).unwrap();
+    let name = b"revocations";
+    let mut replacements = 0;
+    for offset in 0..=schema.len() - name.len() {
+        if schema[offset..].starts_with(name) {
+            schema[offset] = b'x';
+            replacements += 1;
+        }
+    }
+    assert!(replacements > 0);
+    std::fs::write(&path, &schema).unwrap();
+    let uninitialized = load_verify_revocations(&[], Some(&path)).err().unwrap();
+    assert!(
+        uninitialized.starts_with("failed to load ledger revocations:"),
+        "{uninitialized}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), schema);
+}

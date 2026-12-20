@@ -1571,3 +1571,19 @@ fn hf107_sealing_and_binding_org_seal_and_ordinary_sig_claim() {
         Ok(EvidenceStatus::Absent)
     );
 }
+
+#[test]
+fn hf107_checked_empty_claims_distinguish_presence_alone() {
+    let mut claims = AuthenticatedClaims::default();
+    assert!(claims.is_empty());
+    let ast = parse_canonical(&grant_words("human", "Alice", &k(0x11), "git.read")).unwrap();
+    claims.user_presence = Some(ClaimedProperty {
+        subject: ast.from().clone(),
+        source: ClaimSource::AuthenticatedStatement { issuer: k(0x55) },
+    });
+    assert!(!claims.is_empty());
+    claims.user_verification = claims.user_presence.take();
+    assert!(!claims.is_empty());
+    claims.user_verification = None;
+    assert!(claims.is_empty());
+}

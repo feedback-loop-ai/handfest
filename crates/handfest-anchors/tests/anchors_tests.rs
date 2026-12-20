@@ -996,3 +996,18 @@ fn ed25519_identity_mismatch_diagnostics_label_mandate_and_envelope() {
         "actor kind mismatch: mandate FROM is Human, envelope has Agent"
     );
 }
+
+#[test]
+fn hf107_checked_empty_binding_preserves_error_and_source() {
+    use handfest_core::evidence::EvidenceBindingError;
+    use std::error::Error;
+
+    let reason = EvidenceBindingError::Unattached;
+    let expected = format!("evidence binding error: {reason}");
+    let err = handfest_anchors::AnchorError::EvidenceBinding(reason);
+    assert_eq!(err.to_string(), expected);
+    assert!(matches!(
+        err.source().unwrap().downcast_ref::<EvidenceBindingError>(),
+        Some(EvidenceBindingError::Unattached)
+    ));
+}

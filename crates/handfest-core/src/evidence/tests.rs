@@ -387,3 +387,19 @@ fn hf107_sealing_and_binding_error_display_and_sources() {
         assert_eq!(err.source().is_some(), expect_source);
     }
 }
+
+#[test]
+fn hf107_checked_empty_required_header_keeps_the_missing_line_and_cursor() {
+    let mut at = 0;
+    let error = crate::cnl::expect_exact_line(&[], &mut at, "HANDFEST v1").unwrap_err();
+    assert_eq!(
+        error,
+        crate::cnl::ParseError::Syntax {
+            line: 1,
+            message: "expected 'HANDFEST v1', found end of input".into()
+        }
+    );
+    assert_eq!(at, 0);
+    crate::cnl::expect_exact_line(&["HANDFEST v1"], &mut at, "HANDFEST v1").unwrap();
+    assert_eq!(at, 1);
+}
