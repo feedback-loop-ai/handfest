@@ -721,6 +721,15 @@ fn hf107_requirement_matrix_revocation_seal_authority() {
 
 #[test]
 fn hf107_requirement_matrix_dual_claims_and_swapped_issuer_statements() {
+    check_dual_claims(false);
+}
+
+#[test]
+fn hf107_requirement_matrix_dual_claims_and_swapped_issuer_statements_revocation() {
+    check_dual_claims(true);
+}
+
+fn check_dual_claims(revocation: bool) {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let (ga, gb) = (
         make_fido2_grant(&fido, 0x05, 1),
@@ -764,8 +773,11 @@ fn hf107_requirement_matrix_dual_claims_and_swapped_issuer_statements() {
         },
         stmt_src(&issuer),
     );
-    assert_dual_fido2_grant(&ga, &issuer, &st_ga, id_src.clone(), uv_src.clone());
-    assert_dual_fido2_rev(&ra, &issuer, &st_ra, id_src, uv_src);
+    if revocation {
+        assert_dual_fido2_rev(&ra, &issuer, &st_ra, id_src, uv_src);
+        return;
+    }
+    assert_dual_fido2_grant(&ga, &issuer, &st_ga, id_src, uv_src);
 
     assert_swapped_issuer_statements(
         &issuer,

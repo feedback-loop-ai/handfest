@@ -592,20 +592,6 @@ fn hf107_sealing_and_binding_first_attachment_and_empty_tokens() {
     .has_evidence_attachment());
 }
 
-fn assert_all_err_m(vm: &VerifiedMandate, expected: &EvidenceBindingError) {
-    for req in ALL_REQS {
-        assert_eq!(vm.inspect(req).as_ref(), Err(expected));
-        assert_eq!(vm.satisfies(req).as_ref(), Err(expected));
-    }
-}
-
-fn assert_all_err_r(vr: &VerifiedRevocation, expected: &EvidenceBindingError) {
-    for req in ALL_REQS {
-        assert_eq!(vr.inspect(req).as_ref(), Err(expected));
-        assert_eq!(vr.satisfies(req).as_ref(), Err(expected));
-    }
-}
-
 fn assert_up_only_m(vm: &VerifiedMandate) {
     assert_eq!(
         vm.inspect(EvidenceRequirement::UserPresence),
@@ -930,6 +916,23 @@ fn assert_direct_target_fields_revocation(
 
 #[test]
 fn hf107_sealing_and_binding_view_free_projection_mandate() {
+    check_mandate_projection(|result, expected| {
+        for req in ALL_REQS {
+            assert_eq!(result.inspect(req).as_ref(), Err(expected), "{req:?}");
+        }
+    });
+}
+
+#[test]
+fn hf107_sealing_and_binding_view_free_projection_mandate_satisfies() {
+    check_mandate_projection(|result, expected| {
+        for req in ALL_REQS {
+            assert_eq!(result.satisfies(req).as_ref(), Err(expected), "{req:?}");
+        }
+    });
+}
+
+fn check_mandate_projection(check: fn(&VerifiedMandate, &EvidenceBindingError)) {
     let sk = k(0x11);
     let gw = grant_words("human", "Alice", &sk, "git.read");
     let g_alt = parse_canonical(&grant_words("human", "Alice", &sk, "git.write")).unwrap();
@@ -952,15 +955,22 @@ fn hf107_sealing_and_binding_view_free_projection_mandate() {
     .unwrap();
     assert_up_only_m(&att);
 
+    let mut isolated = att.clone();
+    isolated.ast = g_alt.clone();
+    check(&isolated, &EvidenceBindingError::InconsistentAct);
+    isolated = att.clone();
+    isolated.proof.signer_key = k(0x22);
+    check(&isolated, &EvidenceBindingError::InconsistentSigner);
+
     let mut gm = att.clone();
     gm.ast = g_alt;
     gm.proof.signer_key = k(0x22);
     gm.proof.anchor_id = String::new();
-    assert_all_err_m(&gm, &EvidenceBindingError::InconsistentAct);
+    check(&gm, &EvidenceBindingError::InconsistentAct);
     gm.ast = g_ast;
-    assert_all_err_m(&gm, &EvidenceBindingError::InconsistentSigner);
+    check(&gm, &EvidenceBindingError::InconsistentSigner);
     gm.proof.signer_key = sk;
-    assert_all_err_m(&gm, &EvidenceBindingError::InconsistentProof);
+    check(&gm, &EvidenceBindingError::InconsistentProof);
     gm.proof.anchor_id = "a1".into();
     assert_up_only_m(&gm);
 
@@ -973,7 +983,7 @@ fn hf107_sealing_and_binding_view_free_projection_mandate() {
     ] {
         let mut c = att.clone();
         edit(&mut c);
-        assert_all_err_m(&c, &EvidenceBindingError::InconsistentProof);
+        check(&c, &EvidenceBindingError::InconsistentProof);
         c.proof = p.clone();
         assert_up_only_m(&c);
     }
@@ -981,6 +991,23 @@ fn hf107_sealing_and_binding_view_free_projection_mandate() {
 
 #[test]
 fn hf107_sealing_and_binding_view_free_projection_revocation() {
+    check_revocation_projection(|result, expected| {
+        for req in ALL_REQS {
+            assert_eq!(result.inspect(req).as_ref(), Err(expected), "{req:?}");
+        }
+    });
+}
+
+#[test]
+fn hf107_sealing_and_binding_view_free_projection_revocation_satisfies() {
+    check_revocation_projection(|result, expected| {
+        for req in ALL_REQS {
+            assert_eq!(result.satisfies(req).as_ref(), Err(expected), "{req:?}");
+        }
+    });
+}
+
+fn check_revocation_projection(check: fn(&VerifiedRevocation, &EvidenceBindingError)) {
     let sk = k(0x11);
     let rw = rev_words("human", "Alice", &sk, "r1");
     let r_alt = parse_canonical_revocation(&rev_words("human", "Alice", &sk, "r2")).unwrap();
@@ -1003,15 +1030,22 @@ fn hf107_sealing_and_binding_view_free_projection_revocation() {
     .unwrap();
     assert_up_only_r(&att);
 
+    let mut isolated = att.clone();
+    isolated.ast = r_alt.clone();
+    check(&isolated, &EvidenceBindingError::InconsistentAct);
+    isolated = att.clone();
+    isolated.proof.signer_key = k(0x22);
+    check(&isolated, &EvidenceBindingError::InconsistentSigner);
+
     let mut rm = att.clone();
     rm.ast = r_alt;
     rm.proof.signer_key = k(0x22);
     rm.proof.anchor_id = String::new();
-    assert_all_err_r(&rm, &EvidenceBindingError::InconsistentAct);
+    check(&rm, &EvidenceBindingError::InconsistentAct);
     rm.ast = r_ast;
-    assert_all_err_r(&rm, &EvidenceBindingError::InconsistentSigner);
+    check(&rm, &EvidenceBindingError::InconsistentSigner);
     rm.proof.signer_key = sk;
-    assert_all_err_r(&rm, &EvidenceBindingError::InconsistentProof);
+    check(&rm, &EvidenceBindingError::InconsistentProof);
     rm.proof.anchor_id = "a1".into();
     assert_up_only_r(&rm);
 
@@ -1024,7 +1058,7 @@ fn hf107_sealing_and_binding_view_free_projection_revocation() {
     ] {
         let mut c = att.clone();
         edit(&mut c);
-        assert_all_err_r(&c, &EvidenceBindingError::InconsistentProof);
+        check(&c, &EvidenceBindingError::InconsistentProof);
         c.proof = p.clone();
         assert_up_only_r(&c);
     }
