@@ -697,7 +697,6 @@ mod hf107_approver {
     use std::collections::BTreeMap;
     use std::error::Error as StdError;
     use std::os::unix::net::UnixStream;
-    use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
 
@@ -803,11 +802,18 @@ mod hf107_approver {
         check_mandate_binding(&v, vm)
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum PeerExit {
+        BeforeConnect,
+        AfterAccept,
+        Replied,
+    }
+
     struct BoundedPeer {
         sock: PathBuf,
         cancel: Arc<AtomicBool>,
         accepted_rx: mpsc::Receiver<()>,
-        handle: Option<thread::JoinHandle<Result<bool, String>>>,
+        handle: Option<thread::JoinHandle<Result<PeerExit, String>>>,
     }
 
     fn run_bounded_peer(
@@ -816,10 +822,13 @@ mod hf107_approver {
         acc_tx: mpsc::Sender<()>,
         response: SignedMandate,
         deadline: Instant,
-    ) -> Result<bool, String> {
+    ) -> Result<PeerExit, String> {
         let stream = loop {
-            if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
-                return Ok(false);
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(PeerExit::BeforeConnect);
+            }
+            if Instant::now() >= deadline {
+                return Err("peer deadline exceeded".into());
             }
             match listener.accept() {
                 Ok((s, _)) => break s,
@@ -830,17 +839,24 @@ mod hf107_approver {
             }
         };
         let _ = acc_tx.send(());
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(80)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
         let mut reader = FrameReader::new(BufReader::new(stream.try_clone().unwrap()));
         let req_line = loop {
-            if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
-                return Ok(false);
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(PeerExit::AfterAccept);
+            }
+            if Instant::now() >= deadline {
+                return Err("peer deadline exceeded".into());
             }
             match reader.read_frame_line(MAX_FRAME_BYTES) {
                 Ok(Some(line)) => break line,
-                Ok(None) => return Ok(false),
+                Ok(None) => return Err("client closed without a request".into()),
                 Err(ProtocolError::Io(ref e))
                     if matches!(
                         e.kind(),
@@ -856,7 +872,7 @@ mod hf107_approver {
         let mut writer = stream;
         write_frame(&mut writer, &resp, MAX_FRAME_BYTES).map_err(|e| e.to_string())?;
         writer.flush().map_err(|e| e.to_string())?;
-        Ok(true)
+        Ok(PeerExit::Replied)
     }
 
     impl BoundedPeer {
@@ -884,11 +900,11 @@ mod hf107_approver {
             }
         }
 
-        fn join(mut self) -> Result<bool, String> {
+        fn join(mut self) -> Result<PeerExit, String> {
             self.handle.take().unwrap().join().unwrap()
         }
 
-        fn cancel_and_join(mut self) -> Result<bool, String> {
+        fn cancel_and_join(mut self) -> Result<PeerExit, String> {
             self.cancel.store(true, Ordering::SeqCst);
             self.handle.take().unwrap().join().unwrap()
         }
@@ -900,6 +916,7 @@ mod hf107_approver {
         purpose: IssuerStatementPurpose,
         statement: SignedMandate,
         stale_return: Option<VerifiedMandate>,
+        stale_returned: AtomicBool,
         seals: Arc<AtomicUsize>,
     }
 
@@ -915,6 +932,7 @@ mod hf107_approver {
                 &signed.signature_hex,
             )?;
             if let Some(stale) = &self.stale_return {
+                self.stale_returned.store(true, Ordering::SeqCst);
                 return Ok(stale.clone());
             }
             self.seals.fetch_add(1, Ordering::SeqCst);
@@ -965,6 +983,7 @@ mod hf107_approver {
             purpose,
             statement,
             stale_return: None,
+            stale_returned: AtomicBool::new(false),
             seals: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -981,6 +1000,31 @@ mod hf107_approver {
 
     #[test]
     fn hf107_approver_evidence_matched_and_swapped_both_origins() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_matched_and_swapped_both_origins",
+            false,
+            run_matched_and_swapped_both_origins,
+        );
+    }
+
+    fn check_approval(
+        g: &SignedMandate,
+        peer_g: &SignedMandate,
+        v: &ApproverIssuerVerifier,
+        mandate: &VerifiedMandate,
+    ) {
+        let expected = verify_fido2_ed25519(g).unwrap();
+        assert_eq!(mandate.ast, expected.ast);
+        assert_eq!(mandate.proof, expected.proof);
+        assert_eq!(v.seals.load(Ordering::SeqCst), 1);
+        assert_eq!(check_bind(g, mandate), Ok(()));
+        assert_eq!(
+            check_bind(peer_g, mandate),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+    }
+
+    fn run_matched_and_swapped_both_origins() {
         let (_dir, dir_path) = canonical_tempdir();
         let (fido, issuer) = (kp(0x41), kp(0x55));
         let (subj, ga, gb) = make_fido_pair(&fido);
@@ -1036,13 +1080,9 @@ mod hf107_approver {
                 let v = mk_v(&issuer, &subj, purpose, st.clone());
                 let res = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
                     .unwrap();
-                assert_eq!(peer.join(), Ok(true));
+                assert_eq!(peer.join(), Ok(PeerExit::Replied));
                 assert_eq!(res.signed_mandate, *g);
-                assert_eq!(check_bind(g, &res.verified_mandate), Ok(()));
-                assert_eq!(
-                    check_bind(peer_g, &res.verified_mandate),
-                    Err(EvidenceBindingError::WrongEnvelope)
-                );
+                check_approval(g, peer_g, &v, &res.verified_mandate);
                 assert_eq!(
                     res.verified_mandate.inspect(EvidenceRequirement::Identity),
                     Ok(exp_st.clone())
@@ -1072,7 +1112,7 @@ mod hf107_approver {
                 v.stale_return = Some(stale.clone());
                 let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
                     .unwrap_err();
-                assert_eq!(peer.join(), Ok(true));
+                assert_eq!(peer.join(), Ok(PeerExit::Replied));
                 assert!(matches!(
                     err,
                     ClientError::EvidenceBinding(EvidenceBindingError::WrongEnvelope)
@@ -1081,12 +1121,22 @@ mod hf107_approver {
                     .to_string()
                     .starts_with("returned signed mandate failed verification: "));
                 assert!(err.source().is_some());
+                assert!(v.stale_returned.load(Ordering::SeqCst));
+                assert_eq!(v.seals.load(Ordering::SeqCst), 0);
             }
         }
     }
 
     #[test]
     fn hf107_approver_evidence_issuer_and_subject_controls() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_issuer_and_subject_controls",
+            false,
+            run_issuer_and_subject_controls,
+        );
+    }
+
+    fn run_issuer_and_subject_controls() {
         let (_dir, dir_path) = canonical_tempdir();
         let (fido, issuer, wrong_iss) = (kp(0x41), kp(0x55), kp(0x56));
         let (subj, ga, gb) = make_fido_pair(&fido);
@@ -1123,14 +1173,15 @@ mod hf107_approver {
         .enumerate()
         {
             let peer = BoundedPeer::spawn(&dir_path, &format!("iss_{idx}.sock"), ga.clone(), 2000);
-            let err = request_and_verify_signature(
-                &peer.sock,
-                &sign_req_for(&ga),
-                &mk_v(&issuer, &subj, p, st),
-                timeout,
-            )
-            .unwrap_err();
-            assert_eq!(peer.join(), Ok(true));
+            let v = mk_v(&issuer, &subj, p, st);
+            let err = request_and_verify_signature(&peer.sock, &sign_req_for(&ga), &v, timeout)
+                .unwrap_err();
+            assert_eq!(peer.join(), Ok(PeerExit::Replied));
+            assert_eq!(v.seals.load(Ordering::SeqCst), 0);
+            assert!(!v.stale_returned.load(Ordering::SeqCst));
+            assert!(err
+                .to_string()
+                .starts_with("returned signed mandate failed verification: "));
             assert!(
                 matches!(err, ClientError::VerificationFailed(ref s) if s == &format!("invalid anchor signature: {msg}")),
                 "got {err:?}"
@@ -1140,6 +1191,14 @@ mod hf107_approver {
 
     #[test]
     fn hf107_approver_evidence_signed_subject_controls_both_directions() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_signed_subject_controls_both_directions",
+            false,
+            run_signed_subject_controls_both_directions,
+        );
+    }
+
+    fn run_signed_subject_controls_both_directions() {
         let (_dir, dir_path) = canonical_tempdir();
         let (fido, issuer, alt) = (kp(0x41), kp(0x55), kp(0x42));
         let (subj, ga, gb) = make_fido_pair(&fido);
@@ -1203,7 +1262,7 @@ mod hf107_approver {
                 );
                 let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
                     .unwrap_err();
-                assert_eq!(peer.join(), Ok(true));
+                assert_eq!(peer.join(), Ok(PeerExit::Replied));
                 assert_eq!(seals.load(Ordering::SeqCst), 0);
                 assert!(
                     matches!(err, ClientError::VerificationFailed(ref s) if s == "invalid anchor signature: fixture issuer subject mismatch"),
@@ -1220,22 +1279,35 @@ mod hf107_approver {
                 timeout
             )
             .is_ok());
-            assert_eq!(peer.join(), Ok(true));
+            assert_eq!(peer.join(), Ok(PeerExit::Replied));
         }
     }
 
     #[test]
     fn hf107_approver_evidence_bounded_peer_cancel_and_stuck_child() {
-        if std::env::var_os("HF107_APPROVER_STUCK_CHILD").is_some() {
-            thread::sleep(Duration::from_secs(60));
-            return;
-        }
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_bounded_peer_cancel_and_stuck_child",
+            true,
+            run_bounded_peer_cancel_and_stuck_child,
+        );
+    }
+
+    fn run_bounded_peer_cancel_and_stuck_child() {
         let (_dir, dir_path) = canonical_tempdir();
         let (_, ga, _) = make_fido_pair(&kp(0x41));
 
         // 1. Client failure before connection -> peer exits cleanly when cancelled
         let peer1 = BoundedPeer::spawn(&dir_path, "noconn.sock", ga.clone(), 2000);
-        assert_eq!(peer1.cancel_and_join(), Ok(false));
+        let request = request_and_verify_signature(
+            &dir_path.join("missing.sock"),
+            &sign_req_for(&ga),
+            &AnchorRegistry::default_registry(),
+            Some(Duration::from_secs(1)),
+        );
+        assert_eq!(peer1.cancel_and_join(), Ok(PeerExit::BeforeConnect));
+        assert!(
+            matches!(request,Err(ClientError::Connect {source,..}) if source.kind()==io::ErrorKind::NotFound)
+        );
 
         // 2. Stalled client after server signals successful accept -> server exits cleanly on cancel
         let peer2 = BoundedPeer::spawn(&dir_path, "stalled.sock", ga, 2000);
@@ -1244,24 +1316,7 @@ mod hf107_approver {
             .accepted_rx
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
-        assert_eq!(peer2.cancel_and_join(), Ok(false));
-
-        // 3. Parent deadline kills and reaps deliberately stuck child
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .env("HF107_APPROVER_STUCK_CHILD", "1")
-            .arg("--exact")
-            .arg("hf107_approver::hf107_approver_evidence_bounded_peer_cancel_and_stuck_child")
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_millis(150);
-        while Instant::now() < deadline {
-            if child.try_wait().unwrap().is_some() {
-                panic!("stuck approver child exited before parent deadline");
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
-        child.kill().unwrap();
-        assert!(!child.wait().unwrap().success());
+        assert_eq!(peer2.cancel_and_join(), Ok(PeerExit::AfterAccept));
     }
 }
 

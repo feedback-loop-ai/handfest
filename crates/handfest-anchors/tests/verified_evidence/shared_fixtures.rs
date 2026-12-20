@@ -357,3 +357,70 @@ pub(crate) mod cutoffs {
         signed
     }
 }
+
+/// A second test process gives the parent a hard deadline even if a worker fails
+/// to answer. Its libtest summaries stay separate from the workspace inventory.
+pub(crate) fn bounded_trial(test: &str, check_reaping: bool, run: fn()) {
+    use std::{io::Write, thread, time::Duration};
+    if let Ok(name) = std::env::var("HF107_CHILD_TRIAL") {
+        assert_eq!(name, test);
+        println!("HF107 entered {test}");
+        std::io::stdout().flush().unwrap();
+        if std::env::var_os("HF107_CHILD_STALL").is_some() {
+            assert!(check_reaping);
+            thread::sleep(Duration::from_secs(60));
+            panic!("parent missed its deadline");
+        }
+        run();
+        println!("HF107 joined {test}");
+        return;
+    }
+    run_child(test, false);
+    if check_reaping {
+        run_child(test, true);
+    }
+}
+
+fn run_child(test: &str, stall: bool) {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", test, "--nocapture"])
+        .env("HF107_CHILD_TRIAL", test)
+        .env_remove("HF107_CHILD_STALL")
+        .stdout(log.reopen().unwrap());
+    if stall {
+        cmd.env("HF107_CHILD_STALL", "1");
+    }
+    let mut child = cmd.spawn().unwrap();
+    let mut deadline = Instant::now() + Duration::from_secs(20);
+    let mut started = false;
+    let entered = format!("HF107 entered {test}");
+    let joined = format!("HF107 joined {test}");
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let text = std::fs::read_to_string(log.path()).unwrap();
+            assert!(!stall && status.success(), "child {test} {status}\n{text}");
+            assert!(text.contains(&entered) && text.contains(&joined), "{text}");
+            eprintln!("{entered}, joined and reaped ({status})");
+            return;
+        }
+        if stall && !started {
+            started = std::fs::read_to_string(log.path())
+                .unwrap()
+                .contains(&entered);
+            if started {
+                deadline = Instant::now() + Duration::from_millis(150);
+            }
+        }
+        if Instant::now() >= deadline {
+            let killed = child.kill();
+            let status = child.wait().unwrap();
+            eprintln!("HF107 trial {test} observed={started} reaped ({status})");
+            assert!(killed.is_ok() && !status.success() && stall && started);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

@@ -1086,9 +1086,18 @@ mod hf107_mcp {
         Ed25519Keypair::from_secret_bytes([seed; 32])
     }
 
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Observation {
+        chain: Vec<VerifiedMandate>,
+        request: Option<ActionRequest>,
+        receipt: Option<DecisionReceipt>,
+        traffic: Vec<Value>,
+        order: Vec<&'static str>,
+    }
+
     struct RecordingLedger {
         inner: SqliteLedger,
-        recorded: Arc<Mutex<Vec<Vec<VerifiedMandate>>>>,
+        recorded: Arc<Mutex<Observation>>,
     }
 
     impl ReceiptLedger for RecordingLedger {
@@ -1100,14 +1109,26 @@ mod hf107_mcp {
             extra_revocations: &RevocationSnapshot,
             now: i64,
         ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
-            self.recorded.lock().unwrap().push(chain.to_vec());
-            self.inner.evaluate_and_record_with_revocations(
+            {
+                let mut obs = self.recorded.lock().unwrap();
+                obs.order.push("callback");
+                obs.chain = chain.to_vec();
+                obs.request = Some(request.clone());
+            }
+            let (verdict, receipt) = self.inner.evaluate_and_record_with_revocations(
                 chain,
                 request,
                 facts,
                 extra_revocations,
                 now,
-            )
+            )?;
+            assert_eq!(verdict, Verdict::Permit);
+            assert_eq!(receipt.verdict, verdict);
+            assert_eq!(receipt.receipt_hash, receipt.compute_hash());
+            let mut obs = self.recorded.lock().unwrap();
+            obs.order.push("recorded");
+            obs.receipt = Some(receipt.clone());
+            Ok((verdict, receipt))
         }
         fn record_revocation(
             &mut self,
@@ -1129,6 +1150,7 @@ mod hf107_mcp {
             now: i64,
             reason: String,
         ) -> Result<DecisionReceipt, LedgerError> {
+            self.recorded.lock().unwrap().order.push("denied");
             self.inner.record_denial(chain_ids, request, now, reason)
         }
         fn record_denial_with_revocations(
@@ -1140,6 +1162,7 @@ mod hf107_mcp {
             now: i64,
             fallback_reason: String,
         ) -> Result<(String, DecisionReceipt), LedgerError> {
+            self.recorded.lock().unwrap().order.push("denied");
             self.inner.record_denial_with_revocations(
                 chain,
                 actor_key,
@@ -1163,6 +1186,7 @@ mod hf107_mcp {
         }
     }
 
+    #[derive(Clone)]
     struct McpIssuerVerifier {
         expected_issuer: KeyId,
         expected_subject: ActorDecl,
@@ -1185,9 +1209,6 @@ mod hf107_mcp {
                 &signing_payload(signed),
                 &signed.signature_hex,
             )?;
-            if self.legacy_only_return {
-                return Ok(VerifiedMandate::legacy(vf.ast, vf.proof));
-            }
             if let Some(stale) = &self.stale_grant {
                 return Ok(stale.clone());
             }
@@ -1216,7 +1237,12 @@ mod hf107_mcp {
                     Ok((leg, Default::default(), c))
                 }
             })?;
-            attach_mandate_evidence(signed, tok)
+            let attached = attach_mandate_evidence(signed, tok)?;
+            assert_eq!(check_g_bind(signed, &attached), Ok(()));
+            if self.legacy_only_return {
+                return Ok(VerifiedMandate::legacy(attached.ast, attached.proof));
+            }
+            Ok(attached)
         }
 
         fn verify_revocation(
@@ -1353,9 +1379,11 @@ mod hf107_mcp {
     }
 
     fn flip_hex(hex: &str) -> String {
-        let mut s = hex.to_string();
-        s.replace_range(0..2, if s.starts_with("00") { "01" } else { "00" });
-        s
+        let mut result = hex.to_string();
+        let n = hex.len();
+        let last = u8::from_str_radix(&hex[n - 2..], 16).unwrap();
+        result.replace_range(n - 2.., &format!("{:02x}", last ^ 1));
+        result
     }
 
     fn write_grant_file(
@@ -1409,51 +1437,91 @@ mod hf107_mcp {
         path: std::path::PathBuf,
         verifier: McpIssuerVerifier,
         agent: &KeyId,
-    ) -> Result<(Vec<VerifiedMandate>, usize, Value), ProxyError> {
-        let recorded = Arc::new(Mutex::new(Vec::new()));
+    ) -> Result<Observation, ProxyError> {
+        let recorded = Arc::new(Mutex::new(Observation::default()));
         let ledger = RecordingLedger {
             inner: SqliteLedger::open_in_memory().unwrap(),
             recorded: Arc::clone(&recorded),
         };
-        let mut proxy = McpProxy::from_chain_files_with_verifier(
-            vec![path],
+        let original = std::fs::read(&path).unwrap();
+        let mut proxy = match McpProxy::from_chain_files_with_verifier(
+            vec![path.clone()],
             verifier,
             agent.clone(),
             tool_map(),
             ledger,
             FixedClock::new(NOW_TS),
-        )?;
-        let call = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read_repo\",\"arguments\":{}}}\n";
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                assert_eq!(*recorded.lock().unwrap(), Observation::default());
+                return Err(e);
+            }
+        };
+        let call = json!({"jsonrpc":"2.0","id":7,"method":"tools/call",
+            "params":{"name":"read_repo","arguments":{"probe":"hf107"}}});
+        let reply = json!({"jsonrpc":"2.0","id":7,"result":{"read":true}});
         let (up_in_w, mut up_in_r) = mem_pipe();
         let (mut up_out_w, up_out_r) = mem_pipe();
+        let (mut writer, client_in) = mem_pipe();
+        let (mut client_out, mut reader) = mem_pipe();
+        writeln!(writer, "{call}").unwrap();
+        let log = Arc::clone(&recorded);
         let upstream = thread::spawn(move || {
-            let mut n = 0usize;
             let mut line = String::new();
-            while up_in_r.read_line(&mut line).unwrap() > 0 {
-                n += 1;
-                writeln!(
-                    up_out_w,
-                    r#"{{"jsonrpc":"2.0","id":7,"result":{{"read":true}}}}"#
-                )
-                .unwrap();
-                line.clear();
+            assert!(up_in_r.read_line(&mut line).unwrap() > 0);
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request, call);
+            {
+                let mut obs = log.lock().unwrap();
+                obs.order.push("upstream");
+                obs.traffic.extend([request, reply.clone()]);
             }
-            n
+            writeln!(up_out_w, "{reply}").unwrap();
+            assert_eq!(up_in_r.read_line(&mut line).unwrap(), 0);
+            reply
         });
-        let mut out = Vec::new();
+        let log = Arc::clone(&recorded);
+        let client = thread::spawn(move || {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            let response: Value = serde_json::from_str(&line).unwrap();
+            let mut obs = log.lock().unwrap();
+            obs.order.push("response");
+            obs.traffic.push(response.clone());
+            drop(writer);
+            response
+        });
         proxy
-            .run(
-                BufReader::new(Cursor::new(call.as_bytes().to_vec())),
-                &mut out,
-                up_in_w,
-                up_out_r,
-            )
+            .run(client_in, &mut client_out, up_in_w, up_out_r)
             .unwrap();
-        let up_calls = upstream.join().unwrap();
-        let resp: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
-        let chains = recorded.lock().unwrap();
-        assert_eq!(chains.len(), 1);
-        Ok((chains[0].clone(), up_calls, resp))
+        drop(client_out);
+        let (sent, received) = (upstream.join(), client.join());
+        assert_eq!(sent.unwrap(), received.unwrap());
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        let ledger = proxy.into_ledger();
+        let hashes = ledger.verified_chain_hashes().unwrap();
+        let obs = std::mem::take(&mut *recorded.lock().unwrap());
+        assert_eq!(obs.order, ["callback", "recorded", "upstream", "response"]);
+        assert_eq!(obs.chain.len(), 1);
+        assert_eq!(
+            obs.request,
+            Some(ActionRequest {
+                actor_key: agent.clone(),
+                action: "git.read".into(),
+                resource_kind: "repo".into(),
+                resource_id: "org/app".into()
+            })
+        );
+        let receipt = obs.receipt.as_ref().unwrap();
+        assert_eq!(receipt.actor_key, *agent);
+        assert_eq!(receipt.action, "git.read");
+        assert_eq!(receipt.resource, "repo \"org/app\"");
+        assert_eq!(receipt.timestamp, NOW_TS);
+        assert_eq!(receipt.chain_ids, [obs.chain[0].ast.mandate_id()]);
+        assert_eq!(receipt.prev_receipt_hash, None);
+        assert_eq!(hashes.receipt_hashes, [*receipt.receipt_hash.as_bytes()]);
+        Ok(obs)
     }
 
     fn mk_verifier(
@@ -1474,101 +1542,110 @@ mod hf107_mcp {
         }
     }
 
+    fn compare_grant_exchange(
+        g: &SignedMandate,
+        other: &SignedMandate,
+        agent: &KeyId,
+        verifier: McpIssuerVerifier,
+        status: &EvidenceStatus,
+        decision: EvidenceDecision,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_grant_file(&dir, "matched.json", g);
+        let seals = Arc::clone(&verifier.seals);
+        let mut legacy = verifier.clone();
+        legacy.legacy_only_return = true;
+        let expected = verify_fido2_ed25519(g).unwrap();
+        let matched = run_single_exchange(path.clone(), verifier.clone(), agent).unwrap();
+        let bare = run_single_exchange(path.clone(), legacy, agent).unwrap();
+        let restored = run_single_exchange(path, verifier, agent).unwrap();
+        assert_eq!(seals.load(Ordering::SeqCst), 3);
+        // Visible AST/proof equality deliberately does not compare evidence.
+        assert_eq!(matched, bare);
+        assert_eq!(matched, restored);
+        assert_eq!(matched.chain[0].ast, expected.ast);
+        assert_eq!(matched.chain[0].proof, expected.proof);
+        eprintln!("matched proxy exchange {:?}", matched);
+        let id = EvidenceRequirement::Identity;
+        let lost = &bare.chain[0];
+        assert_eq!(check_g_bind(g, lost), Err(EvidenceBindingError::Unattached));
+        assert_eq!(lost.inspect(id), Ok(EvidenceStatus::Absent));
+        assert_eq!(lost.satisfies(id), Ok(EvidenceDecision::Unsatisfied));
+        for result in [&matched.chain[0], &restored.chain[0]] {
+            assert_eq!(check_g_bind(g, result), Ok(()));
+            assert_eq!(
+                check_g_bind(other, result),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            assert_eq!(result.inspect(id), Ok(status.clone()));
+            assert_eq!(result.satisfies(id), Ok(decision));
+        }
+    }
+
     #[test]
     fn hf107_forwarded_evidence_matched_and_legacy_only_grant_and_revocation() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_mcp::hf107_forwarded_evidence_matched_and_legacy_only_grant_and_revocation",
+            false,
+            run_matched_and_legacy_only_grant_and_revocation,
+        );
+    }
+
+    fn run_matched_and_legacy_only_grant_and_revocation() {
         let (fido, issuer, agent) = (kp(0x41), kp(0x55), kp(0x99).key_id());
         let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
-        let dir = tempfile::tempdir().unwrap();
-        let pa = write_grant_file(&dir, "ga.json", &ga);
-
         for purpose in [
             IssuerStatementPurpose::IdentityVerified,
             IssuerStatementPurpose::IdentityClaimed,
         ] {
-            let st_g = sign_issuer_statement(
-                &issuer,
-                &subj,
-                purpose,
-                &signing_payload(&ga),
-                &ga.signature_hex,
-                FROM_TS,
-                UNTIL_TS,
-            );
-            let v = mk_verifier(&issuer, &subj, purpose, st_g.clone());
-            let seals = Arc::clone(&v.seals);
-            let (chain, up_calls, resp) = run_single_exchange(pa.clone(), v, &agent).unwrap();
-            assert_eq!(up_calls, 1);
-            assert_eq!(resp, json!({"jsonrpc":"2.0","id":7,"result":{"read":true}}));
-            assert_eq!(seals.load(Ordering::SeqCst), 1);
-            assert_eq!(check_g_bind(&ga, &chain[0]), Ok(()));
-            assert_eq!(
-                check_g_bind(&gb, &chain[0]),
-                Err(EvidenceBindingError::WrongEnvelope)
-            );
-            let exp_st = if purpose == IssuerStatementPurpose::IdentityVerified {
-                EvidenceStatus::Verified
+            let (status, decision) = if purpose == IssuerStatementPurpose::IdentityVerified {
+                (EvidenceStatus::Verified, EvidenceDecision::Satisfied)
             } else {
-                EvidenceStatus::ClaimedOnly {
-                    source: ClaimSource::AuthenticatedStatement {
-                        issuer: issuer.key_id(),
+                (
+                    EvidenceStatus::ClaimedOnly {
+                        source: ClaimSource::AuthenticatedStatement {
+                            issuer: issuer.key_id(),
+                        },
                     },
-                }
+                    EvidenceDecision::Unsatisfied,
+                )
             };
-            let exp_dec = if purpose == IssuerStatementPurpose::IdentityVerified {
-                EvidenceDecision::Satisfied
-            } else {
-                EvidenceDecision::Unsatisfied
-            };
-            assert_eq!(
-                chain[0].inspect(EvidenceRequirement::Identity),
-                Ok(exp_st.clone())
-            );
-            assert_eq!(
-                chain[0].satisfies(EvidenceRequirement::Identity),
-                Ok(exp_dec)
-            );
-
-            let mut v_leg = mk_verifier(&issuer, &subj, purpose, st_g);
-            v_leg.legacy_only_return = true;
-            let (leg_chain, leg_up, leg_resp) =
-                run_single_exchange(pa.clone(), v_leg, &agent).unwrap();
-            assert_eq!(leg_up, 1);
-            assert_eq!(leg_resp, resp);
-            assert_eq!(
-                check_g_bind(&ga, &leg_chain[0]),
-                Err(EvidenceBindingError::Unattached)
-            );
-            assert_eq!(
-                leg_chain[0].inspect(EvidenceRequirement::Identity),
-                Ok(EvidenceStatus::Absent)
-            );
-            assert_eq!(
-                leg_chain[0].satisfies(EvidenceRequirement::Identity),
-                Ok(EvidenceDecision::Unsatisfied)
-            );
-
-            let st_r = sign_issuer_statement(
-                &issuer,
-                &subj,
-                purpose,
-                &revocation_signing_payload(&ra),
-                &ra.signature_hex,
-                FROM_TS,
-                UNTIL_TS,
-            );
-            let snap = verify_revocations_with(
-                &mk_verifier(&issuer, &subj, purpose, st_r),
-                std::slice::from_ref(&ra),
-            )
-            .unwrap();
-            let (_, entry) = snap.iter().next().unwrap();
-            assert_eq!(check_r_bind(&ra, entry), Ok(()));
-            assert_eq!(
-                check_r_bind(&rb, entry),
-                Err(EvidenceBindingError::WrongEnvelope)
-            );
-            assert_eq!(entry.inspect(EvidenceRequirement::Identity), Ok(exp_st));
-            assert_eq!(entry.satisfies(EvidenceRequirement::Identity), Ok(exp_dec));
+            for (g, other, r, peer) in [(&ga, &gb, &ra, &rb), (&gb, &ga, &rb, &ra)] {
+                let sg = sign_stmt(
+                    &issuer,
+                    &subj,
+                    purpose,
+                    &signing_payload(g),
+                    &g.signature_hex,
+                );
+                let vg = mk_verifier(&issuer, &subj, purpose, sg);
+                compare_grant_exchange(g, other, &agent, vg, &status, decision);
+                let sr = sign_stmt(
+                    &issuer,
+                    &subj,
+                    purpose,
+                    &revocation_signing_payload(r),
+                    &r.signature_hex,
+                );
+                let vr = mk_verifier(&issuer, &subj, purpose, sr);
+                let snap = verify_revocations_with(&vr, std::slice::from_ref(r)).unwrap();
+                assert_eq!(snap.len(), 1);
+                let (id, entry) = snap.iter().next().unwrap();
+                let expected = verify_revocation_fido2_ed25519(r).unwrap();
+                assert_eq!(id, &expected.ast.revocation_id());
+                assert_eq!(entry.ast, expected.ast);
+                assert_eq!(entry.proof, expected.proof);
+                assert_eq!(check_r_bind(r, entry), Ok(()));
+                assert_eq!(
+                    check_r_bind(peer, entry),
+                    Err(EvidenceBindingError::WrongEnvelope)
+                );
+                assert_eq!(
+                    entry.inspect(EvidenceRequirement::Identity),
+                    Ok(status.clone())
+                );
+                assert_eq!(entry.satisfies(EvidenceRequirement::Identity), Ok(decision));
+            }
         }
     }
 
@@ -1588,6 +1665,14 @@ mod hf107_mcp {
 
     #[test]
     fn hf107_forwarded_evidence_refusals_and_issuer_variants() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_mcp::hf107_forwarded_evidence_refusals_and_issuer_variants",
+            false,
+            run_refusals_and_issuer_variants,
+        );
+    }
+
+    fn run_refusals_and_issuer_variants() {
         let (fido, issuer, agent) = (kp(0x41), kp(0x55), kp(0x99).key_id());
         let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
         let dir = tempfile::tempdir().unwrap();
@@ -1632,14 +1717,17 @@ mod hf107_mcp {
             AnchorError::EvidenceBinding(EvidenceBindingError::WrongEnvelope),
         );
 
-        assert!(
-            matches!(run_single_exchange(pa_bad, mk_verifier(&issuer, &subj, p, st_ga.clone()), &agent).unwrap_err(), ProxyError::Anchor(AnchorError::ChainHop { hop: 0, source }) if matches!(*source, AnchorError::InvalidSignature(_)))
+        let error = AnchorError::InvalidSignature("signature error".into());
+        assert_eq!(verify_fido2_ed25519(&ga_bad).unwrap_err(), error);
+        assert_eq!(verify_revocation_fido2_ed25519(&ra_bad).unwrap_err(), error);
+        assert_mcp_grant_hop0(
+            run_single_exchange(pa_bad, mk_verifier(&issuer, &subj, p, st_ga), &agent).unwrap_err(),
+            error.clone(),
         );
-        assert!(matches!(
-            verify_revocations_with(&mk_verifier(&issuer, &subj, p, st_ra.clone()), &[ra_bad])
-                .unwrap_err(),
-            ProxyError::Anchor(AnchorError::InvalidSignature(_))
-        ));
+        assert_mcp_rev_direct(
+            verify_revocations_with(&mk_verifier(&issuer, &subj, p, st_ra), &[ra_bad]).unwrap_err(),
+            error,
+        );
     }
 
     fn sign_stmt(
@@ -1654,6 +1742,14 @@ mod hf107_mcp {
 
     #[test]
     fn hf107_forwarded_evidence_issuer_statement_variants() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_mcp::hf107_forwarded_evidence_issuer_statement_variants",
+            false,
+            run_issuer_statement_variants,
+        );
+    }
+
+    fn run_issuer_statement_variants() {
         let (fido, issuer, wrong_iss, agent) = (kp(0x41), kp(0x55), kp(0x56), kp(0x99).key_id());
         let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
         let dir = tempfile::tempdir().unwrap();
@@ -1736,6 +1832,14 @@ mod hf107_mcp {
 
     #[test]
     fn hf107_forwarded_evidence_signed_subject_controls_both_directions() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_mcp::hf107_forwarded_evidence_signed_subject_controls_both_directions",
+            false,
+            run_signed_subject_controls_both_directions,
+        );
+    }
+
+    fn run_signed_subject_controls_both_directions() {
         let (fido, issuer, alt, agent) = (kp(0x41), kp(0x55), kp(0x42), kp(0x99).key_id());
         let (subj, ga, gb, ra, rb) = make_fido_pair(&fido, &agent);
         let dir = tempfile::tempdir().unwrap();

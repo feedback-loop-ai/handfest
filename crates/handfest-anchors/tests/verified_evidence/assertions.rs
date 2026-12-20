@@ -2,7 +2,6 @@
 //! and T022 (`hf107_concurrent_results*`, `hf107_bulk_and_snapshot*`) proof suites.
 
 use std::collections::BTreeMap;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -1107,8 +1106,16 @@ fn hf107_attachment_postconditions_legacy_precedence_and_pre_reseal() {
     }
 }
 
+#[derive(Default)]
+struct Activity {
+    active: usize,
+    peak: usize,
+    aborted: bool,
+    released: bool,
+}
+
 struct BoundedRendezvous {
-    state: Mutex<(usize, usize, bool)>,
+    state: Mutex<Activity>,
     cvar: Condvar,
     target: usize,
 }
@@ -1116,49 +1123,73 @@ struct BoundedRendezvous {
 impl BoundedRendezvous {
     fn new(target: usize) -> Self {
         Self {
-            state: Mutex::new((0, 0, false)),
+            state: Mutex::new(Activity {
+                released: target == 1,
+                ..Default::default()
+            }),
             cvar: Condvar::new(),
             target,
         }
     }
 
-    fn arrive(&self, deadline: Instant) -> Result<(usize, usize), &'static str> {
+    fn arrive(&self, deadline: Instant) -> Result<(), &'static str> {
         let mut guard = self.state.lock().unwrap();
-        guard.0 += 1;
-        if guard.0 > guard.1 {
-            guard.1 = guard.0;
+        guard.active += 1;
+        guard.peak = guard.peak.max(guard.active);
+        self.cvar.notify_all();
+        let (mut guard, _) = self
+            .cvar
+            .wait_timeout_while(
+                guard,
+                deadline.saturating_duration_since(Instant::now()),
+                |g| !g.released && !g.aborted,
+            )
+            .unwrap();
+        guard.active -= 1;
+        if guard.aborted {
+            Err("rendezvous aborted by early failure")
+        } else if guard.released {
+            Ok(())
+        } else {
+            Err("rendezvous deadline exceeded")
+        }
+    }
+
+    // Only the coordinator may release a pair, and only while both calls
+    // are still inside the verifier. On failure wake any remaining worker.
+    fn observe(&self, count: usize, deadline: Instant) -> bool {
+        let (mut g, _) = self
+            .cvar
+            .wait_timeout_while(
+                self.state.lock().unwrap(),
+                deadline.saturating_duration_since(Instant::now()),
+                |g| g.active < count && !g.aborted,
+            )
+            .unwrap();
+        let ok = g.active == count && g.peak == count && !g.aborted;
+        if !ok {
+            g.aborted = true;
+        } else if count == self.target {
+            g.released = true;
         }
         self.cvar.notify_all();
-        while guard.1 < self.target && !guard.2 {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                guard.0 -= 1;
-                return Err("rendezvous deadline exceeded");
-            };
-            let (g, res) = self.cvar.wait_timeout(guard, rem).unwrap();
-            guard = g;
-            if res.timed_out() && guard.1 < self.target && !guard.2 {
-                guard.0 -= 1;
-                return Err("rendezvous timed out");
-            }
-        }
-        let result = if guard.2 {
-            Err("rendezvous aborted by early failure")
-        } else {
-            Ok((guard.0, guard.1))
-        };
-        guard.0 -= 1;
-        result
+        ok
+    }
+
+    fn completed(&self, expected: usize) {
+        let g = self.state.lock().unwrap();
+        assert_eq!((g.active, g.peak, g.aborted), (0, expected, false));
     }
 
     fn abort(&self) {
-        let mut guard = self.state.lock().unwrap();
-        guard.2 = true;
+        self.state.lock().unwrap().aborted = true;
         self.cvar.notify_all();
     }
 }
 
 struct ConcurrentIdentityVerifier {
     issuer_key: KeyId,
+    subject: ActorDecl,
     stmt_a: SignedMandate,
     stmt_b: SignedMandate,
     sig_a: String,
@@ -1175,11 +1206,9 @@ impl AnchorVerifier for ConcurrentIdentityVerifier {
                 "early verifier failure".into(),
             ));
         }
-        let (_active, peak) = self
-            .rendezvous
+        self.rendezvous
             .arrive(self.deadline)
             .map_err(|e| AnchorError::InvalidSignature(e.into()))?;
-        assert_eq!(peak, 2);
         let is_a = s.signature_hex == self.sig_a;
         let purpose = if is_a {
             IssuerStatementPurpose::IdentityVerified
@@ -1192,7 +1221,7 @@ impl AnchorVerifier for ConcurrentIdentityVerifier {
             let auth = authenticate_issuer_statement(
                 stmt,
                 &self.issuer_key,
-                vf.ast.from(),
+                &self.subject,
                 purpose,
                 &signing_payload(m),
                 &m.signature_hex,
@@ -1230,11 +1259,9 @@ impl AnchorVerifier for ConcurrentIdentityVerifier {
                 "early verifier failure".into(),
             ));
         }
-        let (_active, peak) = self
-            .rendezvous
+        self.rendezvous
             .arrive(self.deadline)
             .map_err(|e| AnchorError::InvalidSignature(e.into()))?;
-        assert_eq!(peak, 2);
         let is_a = s.signature_hex == self.sig_a;
         let purpose = if is_a {
             IssuerStatementPurpose::IdentityVerified
@@ -1247,7 +1274,7 @@ impl AnchorVerifier for ConcurrentIdentityVerifier {
             let auth = authenticate_issuer_statement(
                 stmt,
                 &self.issuer_key,
-                vf.ast.by(),
+                &self.subject,
                 purpose,
                 &revocation_signing_payload(r),
                 &r.signature_hex,
@@ -1279,44 +1306,46 @@ impl AnchorVerifier for ConcurrentIdentityVerifier {
     }
 }
 
-fn assert_concurrent_grant_pair(
-    ga: &SignedMandate,
-    gb: &SignedMandate,
-    a: &VerifiedMandate,
-    b: &VerifiedMandate,
-    id_claim: &EvidenceStatus,
+fn compare_reads<S, V: std::fmt::Debug + PartialEq>(
+    signed: [&S; 2],
+    isolated: [&V; 2],
+    concurrent: [&V; 2],
+    claim: &EvidenceStatus,
+    bind: fn(&S, &V) -> Result<(), EvidenceBindingError>,
+    observe: impl Fn(&V) -> (EvidenceStatus, EvidenceDecision),
 ) {
-    assert_eq!(a, b);
-    assert_eq!(
-        a.inspect(EvidenceRequirement::Identity),
-        Ok(EvidenceStatus::Verified)
-    );
-    assert_eq!(
-        a.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Satisfied)
-    );
-    assert_eq!(
-        b.inspect(EvidenceRequirement::Identity),
-        Ok(id_claim.clone())
-    );
-    assert_eq!(
-        b.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Unsatisfied)
-    );
-    assert_eq!(check_m_binding(ga, a), Ok(()));
-    assert_eq!(
-        check_m_binding(gb, a),
-        Err(EvidenceBindingError::WrongEnvelope)
-    );
-    assert_eq!(check_m_binding(gb, b), Ok(()));
-    assert_eq!(
-        check_m_binding(ga, b),
-        Err(EvidenceBindingError::WrongEnvelope)
-    );
+    for pair in [isolated, concurrent] {
+        assert_eq!(pair[0], pair[1]);
+        for order in [[0, 1], [1, 0]] {
+            for i in order {
+                let v = pair[i];
+                let expected = if i == 0 {
+                    (EvidenceStatus::Verified, EvidenceDecision::Satisfied)
+                } else {
+                    (claim.clone(), EvidenceDecision::Unsatisfied)
+                };
+                assert_eq!(v, isolated[i]);
+                assert_eq!(observe(v), expected);
+                assert_eq!(bind(signed[i], v), Ok(()));
+                assert_eq!(
+                    bind(signed[1 - i], v),
+                    Err(EvidenceBindingError::WrongEnvelope)
+                );
+            }
+        }
+    }
 }
 
 #[test]
 fn hf107_concurrent_results_grants() {
+    crate::shared_fixtures::bounded_trial(
+        "assertions::hf107_concurrent_results_grants",
+        false,
+        run_grants,
+    );
+}
+
+fn run_grants() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ga = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 1);
     let gb = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 2);
@@ -1347,6 +1376,7 @@ fn hf107_concurrent_results_grants() {
     let mk = |target| {
         Arc::new(ConcurrentIdentityVerifier {
             issuer_key: issuer.key_id(),
+            subject: fg.ast.from().clone(),
             stmt_a: st_ga.clone(),
             stmt_b: st_gb.clone(),
             sig_a: ga.signature_hex.clone(),
@@ -1355,32 +1385,52 @@ fn hf107_concurrent_results_grants() {
             fail_on_sig: None,
         })
     };
-    // Concurrent pair with active=2, peak=2 inside verifier; check BOTH post-join read orders
-    let rv_conc = mk(2);
-    let (v1, v2, g1, g2) = (
-        Arc::clone(&rv_conc),
-        Arc::clone(&rv_conc),
+    let independent = mk(1);
+    let ia = independent.verify(&ga).unwrap();
+    let ib = independent.verify(&gb).unwrap();
+    independent.rendezvous.completed(1);
+    let verifier = mk(2);
+    let (a, b, first, second) = (
+        Arc::clone(&verifier),
+        Arc::clone(&verifier),
         ga.clone(),
         gb.clone(),
     );
-    let t1 = thread::spawn(move || v1.verify(&g1));
-    let t2 = thread::spawn(move || v2.verify(&g2));
-    let (res_a, res_b) = (t1.join().unwrap().unwrap(), t2.join().unwrap().unwrap());
-    assert_eq!(rv_conc.rendezvous.state.lock().unwrap().1, 2);
-    assert_concurrent_grant_pair(&ga, &gb, &res_a, &res_b, &id_claim);
-    // Read B before A as well
-    assert_eq!(
-        res_b.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Unsatisfied)
+    let t1 = thread::spawn(move || a.verify(&first));
+    let t2 = thread::spawn(move || b.verify(&second));
+    let overlap = verifier.rendezvous.observe(2, verifier.deadline);
+    let (one, two) = (t1.join(), t2.join());
+    assert!(
+        overlap,
+        "both workers must enter the verifier before release"
     );
-    assert_eq!(
-        res_a.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Satisfied)
+    verifier.rendezvous.completed(2);
+    let (one, two) = (one.unwrap().unwrap(), two.unwrap().unwrap());
+    compare_reads(
+        [&ga, &gb],
+        [&ia, &ib],
+        [&one, &two],
+        &id_claim,
+        check_m_binding,
+        |v| {
+            (
+                v.inspect(EvidenceRequirement::Identity).unwrap(),
+                v.satisfies(EvidenceRequirement::Identity).unwrap(),
+            )
+        },
     );
 }
 
 #[test]
 fn hf107_concurrent_results_revocations() {
+    crate::shared_fixtures::bounded_trial(
+        "assertions::hf107_concurrent_results_revocations",
+        false,
+        run_revocations,
+    );
+}
+
+fn run_revocations() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ra = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "rev", 0x05, 1);
     let rb = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "rev", 0x05, 2);
@@ -1408,57 +1458,64 @@ fn hf107_concurrent_results_revocations() {
             issuer: issuer.key_id(),
         },
     };
-    let rr_conc = Arc::new(ConcurrentIdentityVerifier {
-        issuer_key: issuer.key_id(),
-        stmt_a: st_ra,
-        stmt_b: st_rb,
-        sig_a: ra.signature_hex.clone(),
-        rendezvous: Arc::new(BoundedRendezvous::new(2)),
-        deadline: Instant::now() + Duration::from_secs(5),
-        fail_on_sig: None,
-    });
-    let (v1, v2, r1, r2) = (
-        Arc::clone(&rr_conc),
-        Arc::clone(&rr_conc),
+    let mk = |target| {
+        Arc::new(ConcurrentIdentityVerifier {
+            issuer_key: issuer.key_id(),
+            subject: fr.ast.by().clone(),
+            stmt_a: st_ra.clone(),
+            stmt_b: st_rb.clone(),
+            sig_a: ra.signature_hex.clone(),
+            rendezvous: Arc::new(BoundedRendezvous::new(target)),
+            deadline: Instant::now() + Duration::from_secs(5),
+            fail_on_sig: None,
+        })
+    };
+    let independent = mk(1);
+    let ia = independent.verify_revocation(&ra).unwrap();
+    let ib = independent.verify_revocation(&rb).unwrap();
+    independent.rendezvous.completed(1);
+    let verifier = mk(2);
+    let (a, b, first, second) = (
+        Arc::clone(&verifier),
+        Arc::clone(&verifier),
         ra.clone(),
         rb.clone(),
     );
-    let t1 = thread::spawn(move || v1.verify_revocation(&r1));
-    let t2 = thread::spawn(move || v2.verify_revocation(&r2));
-    let (r_b, r_a) = (t2.join().unwrap().unwrap(), t1.join().unwrap().unwrap());
-    assert_eq!(rr_conc.rendezvous.state.lock().unwrap().1, 2);
-    assert_eq!(r_a, r_b);
-    assert_eq!(r_b.inspect(EvidenceRequirement::Identity), Ok(id_claim));
-    assert_eq!(
-        r_b.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Unsatisfied)
+    let t1 = thread::spawn(move || a.verify_revocation(&first));
+    let t2 = thread::spawn(move || b.verify_revocation(&second));
+    let overlap = verifier.rendezvous.observe(2, verifier.deadline);
+    let (one, two) = (t1.join(), t2.join());
+    assert!(
+        overlap,
+        "both workers must enter the verifier before release"
     );
-    assert_eq!(
-        r_a.inspect(EvidenceRequirement::Identity),
-        Ok(EvidenceStatus::Verified)
-    );
-    assert_eq!(
-        r_a.satisfies(EvidenceRequirement::Identity),
-        Ok(EvidenceDecision::Satisfied)
-    );
-    assert_eq!(check_r_binding(&ra, &r_a), Ok(()));
-    assert_eq!(
-        check_r_binding(&rb, &r_a),
-        Err(EvidenceBindingError::WrongEnvelope)
-    );
-    assert_eq!(check_r_binding(&rb, &r_b), Ok(()));
-    assert_eq!(
-        check_r_binding(&ra, &r_b),
-        Err(EvidenceBindingError::WrongEnvelope)
+    verifier.rendezvous.completed(2);
+    let (one, two) = (one.unwrap().unwrap(), two.unwrap().unwrap());
+    compare_reads(
+        [&ra, &rb],
+        [&ia, &ib],
+        [&one, &two],
+        &id_claim,
+        check_r_binding,
+        |v| {
+            (
+                v.inspect(EvidenceRequirement::Identity).unwrap(),
+                v.satisfies(EvidenceRequirement::Identity).unwrap(),
+            )
+        },
     );
 }
 
 #[test]
 fn hf107_concurrent_results_early_failure_and_stuck_child_deadline() {
-    if std::env::var_os("HF107_STUCK_CHILD").is_some() {
-        thread::sleep(Duration::from_secs(60));
-        return;
-    }
+    crate::shared_fixtures::bounded_trial(
+        "assertions::hf107_concurrent_results_early_failure_and_stuck_child_deadline",
+        true,
+        run_early_failure_and_stuck_child_deadline,
+    );
+}
+
+fn run_early_failure_and_stuck_child_deadline() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ga = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 1);
     let gb = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 2);
@@ -1483,6 +1540,7 @@ fn hf107_concurrent_results_early_failure_and_stuck_child_deadline() {
     );
     let failing = Arc::new(ConcurrentIdentityVerifier {
         issuer_key: issuer.key_id(),
+        subject: fg.ast.from().clone(),
         stmt_a: st_ga,
         stmt_b: st_gb,
         sig_a: ga.signature_hex.clone(),
@@ -1492,33 +1550,20 @@ fn hf107_concurrent_results_early_failure_and_stuck_child_deadline() {
     });
     let (v1, v2) = (Arc::clone(&failing), Arc::clone(&failing));
     let t1 = thread::spawn(move || v1.verify(&ga));
+    let entered = failing.rendezvous.observe(1, failing.deadline);
     let t2 = thread::spawn(move || v2.verify(&gb));
+    let (one, two) = (t1.join(), t2.join());
+    assert!(entered);
     assert_eq!(
-        t2.join().unwrap().unwrap_err(),
+        two.unwrap().unwrap_err(),
         AnchorError::InvalidSignature("early verifier failure".into())
     );
     assert_eq!(
-        t1.join().unwrap().unwrap_err(),
+        one.unwrap().unwrap_err(),
         AnchorError::InvalidSignature("rendezvous aborted by early failure".into())
     );
-
-    let exe = std::env::current_exe().unwrap();
-    let mut child = Command::new(exe)
-        .env("HF107_STUCK_CHILD", "1")
-        .arg("--exact")
-        .arg("assertions::hf107_concurrent_results_early_failure_and_stuck_child_deadline")
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_millis(150);
-    while Instant::now() < deadline {
-        if child.try_wait().unwrap().is_some() {
-            panic!("stuck child exited before parent deadline");
-        }
-        thread::sleep(Duration::from_millis(15));
-    }
-    child.kill().unwrap();
-    let status = child.wait().unwrap();
-    assert!(!status.success());
+    let g = failing.rendezvous.state.lock().unwrap();
+    assert_eq!((g.active, g.peak, g.aborted), (0, 1, true));
 }
 
 fn snap_get<'a>(
@@ -1528,149 +1573,138 @@ fn snap_get<'a>(
     snap.iter().find(|(k, _)| *k == id).unwrap().1
 }
 
+fn check_flags(own: &SignedRevocation, v: &VerifiedRevocation, uv: bool) {
+    assert_eq!(v, &verify_revocation_fido2_ed25519(own).unwrap());
+    assert_eq!(check_r_binding(own, v), Ok(()));
+    assert_eq!(
+        v.inspect(EvidenceRequirement::UserPresence),
+        Ok(EvidenceStatus::Verified)
+    );
+    assert_eq!(
+        v.satisfies(EvidenceRequirement::UserPresence),
+        Ok(EvidenceDecision::Satisfied)
+    );
+    let status = if uv {
+        EvidenceStatus::ClaimedOnly {
+            source: ClaimSource::SignedAuthenticatorFlag {
+                signer_key: KeyId::parse(&own.signer_key).unwrap(),
+                anchor_id: own.anchor_id.clone(),
+            },
+        }
+    } else {
+        EvidenceStatus::Absent
+    };
+    assert_eq!(v.inspect(EvidenceRequirement::UserVerification), Ok(status));
+    assert_eq!(
+        v.satisfies(EvidenceRequirement::UserVerification),
+        Ok(EvidenceDecision::Unsatisfied)
+    );
+}
+
+struct RecordingFido(Mutex<Vec<SignedRevocation>>);
+impl AnchorVerifier for RecordingFido {
+    fn verify(&self, _: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+        panic!("a bulk revocation must not call the grant verifier")
+    }
+    fn verify_revocation(&self, s: &SignedRevocation) -> Result<VerifiedRevocation, AnchorError> {
+        self.0.lock().unwrap().push(s.clone());
+        verify_revocation_fido2_ed25519(s)
+    }
+}
+
+fn recorded_bulk(
+    a: &SignedRevocation,
+    b: &SignedRevocation,
+) -> Result<RevocationSnapshot, AnchorError> {
+    let reg = RecordingFido(Mutex::new(Vec::new()));
+    let pair = [a.clone(), b.clone()];
+    let result = verify_revocations_with(&reg, &pair);
+    assert_eq!(reg.0.into_inner().unwrap(), pair);
+    result
+}
+
+fn second_refusal(a: &SignedRevocation, b: &SignedRevocation) {
+    let mut bad = b.clone();
+    let n = bad.signature_hex.len();
+    let last = u8::from_str_radix(&bad.signature_hex[n - 2..], 16).unwrap();
+    bad.signature_hex
+        .replace_range(n - 2.., &format!("{:02x}", last ^ 1));
+    let expected = AnchorError::InvalidSignature("signature error".into());
+    assert_eq!(verify_revocation_fido2_ed25519(&bad).unwrap_err(), expected);
+    assert_eq!(recorded_bulk(a, &bad).unwrap_err(), expected);
+}
+
 #[test]
 fn hf107_bulk_and_snapshot_distinct_and_same_id_orders() {
     let fido = kp(0x41);
-    let r_up = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "up-only", 0x01, 1);
-    let r_uv = make_fido2_rev(&fido, MandateId::sha256(b"m2"), "up-uv", 0x05, 2);
-    let reg = AnchorRegistry::default_registry();
-    let id_up = verify_revocation_fido2_ed25519(&r_up)
+    let up = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "up-only", 0x01, 1);
+    let uv = make_fido2_rev(&fido, MandateId::sha256(b"m2"), "up-uv", 0x05, 2);
+    let a = verify_revocation_fido2_ed25519(&up)
         .unwrap()
         .ast
         .revocation_id();
-    let id_uv = verify_revocation_fido2_ed25519(&r_uv)
+    let b = verify_revocation_fido2_ed25519(&uv)
         .unwrap()
         .ast
         .revocation_id();
-    assert_ne!(id_up, id_uv);
-    let bulk = verify_revocations_with(&reg, &[r_up.clone(), r_uv.clone()]).unwrap();
-    assert_eq!(bulk.len(), 2);
-    let (e_up, e_uv) = (snap_get(&bulk, &id_up), snap_get(&bulk, &id_uv));
-    assert_eq!(check_r_binding(&r_up, e_up), Ok(()));
-    assert_eq!(check_r_binding(&r_uv, e_uv), Ok(()));
-    assert_eq!(
-        e_up.inspect(EvidenceRequirement::UserPresence),
-        Ok(EvidenceStatus::Verified)
-    );
-    assert_eq!(
-        e_up.inspect(EvidenceRequirement::UserVerification),
-        Ok(EvidenceStatus::Absent)
-    );
-    assert_eq!(
-        e_up.satisfies(EvidenceRequirement::UserVerification),
-        Ok(EvidenceDecision::Unsatisfied)
-    );
-    let uv_src = ClaimSource::SignedAuthenticatorFlag {
-        signer_key: e_uv.proof.signer_key.clone(),
-        anchor_id: "fido-anchor".into(),
+    assert_ne!(a, b);
+    let check = |snap: &RevocationSnapshot| {
+        assert_eq!(snap.len(), 2);
+        check_flags(&up, snap_get(snap, &a), false);
+        check_flags(&uv, snap_get(snap, &b), true);
     };
-    assert_eq!(
-        e_uv.inspect(EvidenceRequirement::UserPresence),
-        Ok(EvidenceStatus::Verified)
+    check(
+        &verify_revocations_with(
+            &AnchorRegistry::default_registry(),
+            &[up.clone(), uv.clone()],
+        )
+        .unwrap(),
     );
-    assert_eq!(
-        e_uv.inspect(EvidenceRequirement::UserVerification),
-        Ok(EvidenceStatus::ClaimedOnly { source: uv_src })
-    );
-    assert_eq!(
-        e_uv.satisfies(EvidenceRequirement::UserVerification),
-        Ok(EvidenceDecision::Unsatisfied)
-    );
-
-    let mut r_bad = r_uv;
-    r_bad.signature_hex = flip_first_byte_hex(&r_bad.signature_hex);
-    assert!(matches!(
-        verify_revocations_with(&reg, &[r_up, r_bad]),
-        Err(AnchorError::InvalidSignature(_))
-    ));
+    for (first, second) in [(&up, &uv), (&uv, &up)] {
+        check(&recorded_bulk(first, second).unwrap());
+        second_refusal(first, second);
+        check(&recorded_bulk(first, second).unwrap());
+    }
 }
 
 #[test]
 fn hf107_bulk_and_snapshot_same_id_replacement_and_merge() {
     let fido = kp(0x41);
-    let same_up = make_fido2_rev(&fido, MandateId::sha256(b"same"), "same", 0x01, 10);
-    let same_uv = make_fido2_rev(&fido, MandateId::sha256(b"same"), "same", 0x05, 11);
-    let reg = AnchorRegistry::default_registry();
-    let v_up = verify_revocation_fido2_ed25519(&same_up).unwrap();
-    let v_uv = verify_revocation_fido2_ed25519(&same_uv).unwrap();
-    let uv_src = ClaimSource::SignedAuthenticatorFlag {
-        signer_key: v_uv.proof.signer_key.clone(),
-        anchor_id: "fido-anchor".into(),
-    };
-    struct CountingFido(Arc<AtomicUsize>);
-    impl AnchorVerifier for CountingFido {
-        fn verify(&self, s: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            verify_fido2_ed25519(s)
-        }
-        fn verify_revocation(
-            &self,
-            s: &SignedRevocation,
-        ) -> Result<VerifiedRevocation, AnchorError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            verify_revocation_fido2_ed25519(s)
-        }
-    }
-    for (first, second, expect_uv) in [(&same_up, &same_uv, true), (&same_uv, &same_up, false)] {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let snap = verify_revocations_with(
-            &CountingFido(Arc::clone(&calls)),
-            &[first.clone(), second.clone()],
-        )
-        .unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-        let id = v_up.ast.revocation_id();
-        let winner = snap_get(&snap, &id);
-        assert_eq!(check_r_binding(second, winner), Ok(()));
-        assert_eq!(
-            check_r_binding(first, winner),
-            Err(EvidenceBindingError::WrongEnvelope)
-        );
-        let exp_uv = if expect_uv {
-            EvidenceStatus::ClaimedOnly {
-                source: uv_src.clone(),
-            }
-        } else {
-            EvidenceStatus::Absent
+    let up = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "same", 0x01, 10);
+    let uv = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "same", 0x05, 11);
+    for (first, second, expected) in [(&up, &uv, true), (&uv, &up, false)] {
+        let v1 = verify_revocation_fido2_ed25519(first).unwrap();
+        let v2 = verify_revocation_fido2_ed25519(second).unwrap();
+        assert_eq!(v1, v2);
+        let id = v1.ast.revocation_id();
+        let check = |snap: &RevocationSnapshot, latest: bool| {
+            assert_eq!(snap.len(), 1);
+            let winner = snap_get(snap, &id);
+            let (own, other) = if latest {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            check_flags(own, winner, expected == latest);
+            assert_eq!(
+                check_r_binding(other, winner),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
         };
-        assert_eq!(
-            winner.inspect(EvidenceRequirement::UserVerification),
-            Ok(exp_uv)
-        );
+        check(&recorded_bulk(first, second).unwrap(), true);
+        second_refusal(first, second);
+        check(&recorded_bulk(first, second).unwrap(), true);
+        let mut a = RevocationSnapshot::new();
+        let mut b = RevocationSnapshot::new();
+        assert_eq!(a.insert(v1).unwrap(), id);
+        assert_eq!(b.insert(v2.clone()).unwrap(), id);
+        let mut inserted = a.clone();
+        assert_eq!(inserted.insert(v2).unwrap(), id);
+        check(&inserted, true);
+        let mut merged = a.clone();
+        merged.extend_from(&b);
+        check(&merged, true);
+        check(&a, false);
+        check(&b, true);
     }
-    let mut bad_second = same_uv.clone();
-    bad_second.signature_hex = flip_first_byte_hex(&bad_second.signature_hex);
-    assert!(matches!(
-        verify_revocations_with(&reg, &[same_up.clone(), bad_second]),
-        Err(AnchorError::InvalidSignature(_))
-    ));
-
-    let id = v_up.ast.revocation_id();
-    let (mut s_up, mut s_uv) = (RevocationSnapshot::new(), RevocationSnapshot::new());
-    s_up.insert(v_up).unwrap();
-    s_uv.insert(v_uv).unwrap();
-    let mut m1 = s_up.clone();
-    m1.extend_from(&s_uv);
-    assert_eq!(check_r_binding(&same_uv, snap_get(&m1, &id)), Ok(()));
-    assert_eq!(
-        check_r_binding(&same_up, snap_get(&m1, &id)),
-        Err(EvidenceBindingError::WrongEnvelope)
-    );
-    let mut m2 = s_uv.clone();
-    m2.extend_from(&s_up);
-    assert_eq!(check_r_binding(&same_up, snap_get(&m2, &id)), Ok(()));
-    assert_eq!(
-        check_r_binding(&same_uv, snap_get(&m2, &id)),
-        Err(EvidenceBindingError::WrongEnvelope)
-    );
-    assert_eq!(check_r_binding(&same_up, snap_get(&s_up, &id)), Ok(()));
-    assert_eq!(
-        snap_get(&s_up, &id).inspect(EvidenceRequirement::UserVerification),
-        Ok(EvidenceStatus::Absent)
-    );
-    assert_eq!(check_r_binding(&same_uv, snap_get(&s_uv, &id)), Ok(()));
-    assert_eq!(
-        snap_get(&s_uv, &id).inspect(EvidenceRequirement::UserVerification),
-        Ok(EvidenceStatus::ClaimedOnly { source: uv_src })
-    );
 }

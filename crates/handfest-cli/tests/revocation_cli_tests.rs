@@ -353,6 +353,10 @@ fn cli_revoke_target_key_effective_now_stdout() {
         .contains(&format!("TARGET key {}", f.agent.key_id())));
 }
 
+#[expect(
+    dead_code,
+    reason = "bounded workers are exercised by the anchor and host targets"
+)]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;
 
