@@ -1,6 +1,7 @@
-//! Deterministic chain evaluator and hash-chained `DecisionReceipt`.
+//! Deterministic chain evaluator and hash-chained `DecisionReceipt` / `ReceiptV2`.
 
-use alloc::boxed::Box;
+mod evaluation;
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -9,21 +10,20 @@ use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    is_valid_ident, is_valid_quoted_str, is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId,
-    MandateId, Predicate, PredicateOp, Quota, Scalar,
+    is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId, MandateId, Predicate, Scalar,
 };
-use crate::gate_errors::ProofMetaError;
 pub use crate::gate_errors::{ChainStructureError, ProofShapeError, RuntimeChainError};
-use crate::gate_format::{
-    format_action, format_fact_scalar, format_resource, hash_str, write_escaped_receipt_quoted,
-    write_escaped_receipt_token,
-};
-use crate::lattice::{scalar_satisfies, subsumes_with_parent_id, NarrowError};
+use crate::gate_format::{format_action, format_resource, hash_str};
+use crate::receipt::codec::{seal_receipt_v2, ChargeAccumulator, SealInput, SealOutcome};
+use crate::receipt::evidence::EvidenceRecorder;
+use crate::receipt::{ReceiptError, ReceiptField, ReceiptV2};
 pub use crate::revocation::{
     check_chain_revocations, DenyReason, RevocationProofError, RevocationSnapshot,
     VerifiedRevocation,
 };
 use crate::{ActorKind, AssuranceLevel, Verdict};
+
+use evaluation::{evaluate_decision, EvalContext, LegacySink, V2Sink};
 
 /// Normalized cryptographic / regulatory verification proof supplied by an external trust anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,26 +243,19 @@ pub fn authorize_with_revocations(
     now: i64,
     prev_receipt_hash: Option<MandateId>,
 ) -> (Verdict, DecisionReceipt) {
-    let mut chain_ids: Vec<MandateId> = Vec::with_capacity(chain.len());
-    let mut ast_error: Option<String> = None;
+    let ctx = EvalContext {
+        request,
+        facts,
+        usage,
+        revocations,
+        now,
+    };
+    let mut collector = LegacySink;
+    let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
 
-    for (i, vm) in chain.iter().enumerate() {
-        let mid = match vm.ast.try_mandate_id() {
-            Ok(id) => id,
-            Err(err) => {
-                ast_error = Some(format!("hop {i}: invalid mandate AST: {err}"));
-                break;
-            }
-        };
-        chain_ids.push(mid);
-    }
-
-    let verdict = match ast_error {
-        Some(reason) => Verdict::Deny { reason },
-        None => match evaluate_chain(chain, &chain_ids, request, facts, usage, revocations, now) {
-            Ok(()) => Verdict::Permit,
-            Err(reason) => Verdict::Deny { reason },
-        },
+    let verdict = match outcome {
+        Ok(()) => Verdict::Permit,
+        Err(reason) => Verdict::Deny { reason },
     };
 
     let receipt = build_receipt(
@@ -276,6 +269,80 @@ pub fn authorize_with_revocations(
     );
 
     (verdict, receipt)
+}
+
+/// Deterministically evaluates a full delegation chain and returns a sealed v2 decision receipt
+/// with exact quota charge and evaluated-evidence commitments (using an empty revocation snapshot).
+#[must_use]
+pub fn authorize_v2(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ReceiptV2 {
+    authorize_v2_with_revocations(
+        chain,
+        request,
+        facts,
+        usage,
+        &RevocationSnapshot::new(),
+        now,
+        prev_receipt_hash,
+    )
+}
+
+/// Deterministically evaluates a full delegation chain with verified revocations and returns a
+/// sealed v2 decision receipt committing exact quota deltas and one aggregate evidence digest.
+#[must_use]
+pub fn authorize_v2_with_revocations(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ReceiptV2 {
+    let ctx = EvalContext {
+        request,
+        facts,
+        usage,
+        revocations,
+        now,
+    };
+    let mut evidence = EvidenceRecorder::new();
+    let mut charges = ChargeAccumulator::new();
+    let mut collector = V2Sink {
+        evidence: &mut evidence,
+        charges: &mut charges,
+    };
+
+    let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
+    let evidence_digest = evidence.seal();
+
+    let seal_outcome = match outcome {
+        Ok(()) => SealOutcome::EvaluatedPermit {
+            charges: charges.finalize_permit(&chain_ids),
+            evidence: evidence_digest,
+        },
+        Err(code) => SealOutcome::EvaluatedDenial {
+            code,
+            evidence: evidence_digest,
+        },
+    };
+
+    seal_receipt_v2(SealInput {
+        prev_receipt_hash,
+        chain_ids,
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource_kind: request.resource_kind.clone(),
+        resource_id: request.resource_id.clone(),
+        timestamp: now,
+        outcome: seal_outcome,
+    })
 }
 
 /// Builds a hash-chained denial [`DecisionReceipt`] for pre-gate refusals using the exact same
@@ -310,6 +377,32 @@ pub fn build_denial_receipt(
     ))
 }
 
+/// Builds a sealed v2 pre-gate denial receipt with fixed
+/// [`crate::receipt::RefusalCode::PreGate`], empty charge set, and
+/// [`crate::receipt::EvidenceState::NotEvaluated`].
+///
+/// Rejects out-of-range timestamps with [`ReceiptError::InvalidReceiptField`] (`Timestamp`).
+pub fn build_denial_receipt_v2(
+    chain_ids: Vec<MandateId>,
+    request: &ActionRequest,
+    timestamp: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> Result<ReceiptV2, ReceiptError> {
+    if !is_valid_timestamp(timestamp) {
+        return Err(ReceiptError::InvalidReceiptField(ReceiptField::Timestamp));
+    }
+    Ok(seal_receipt_v2(SealInput {
+        prev_receipt_hash,
+        chain_ids,
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource_kind: request.resource_kind.clone(),
+        resource_id: request.resource_id.clone(),
+        timestamp,
+        outcome: SealOutcome::PreGateDenial,
+    }))
+}
+
 fn build_receipt(
     chain_ids: Vec<MandateId>,
     actor_key: KeyId,
@@ -339,22 +432,7 @@ fn build_receipt(
 pub fn verify_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
-    if chain.is_empty() {
-        return Err(ChainStructureError::EmptyChain);
-    }
-    if chain[0].ast.parent().is_some() {
-        return Err(ChainStructureError::RootHasParent);
-    }
-    let mut chain_ids = Vec::with_capacity(chain.len());
-    for (hop, vm) in chain.iter().enumerate() {
-        let mid = vm
-            .ast
-            .try_mandate_id()
-            .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
-        chain_ids.push(mid);
-    }
-    verify_attenuation_with_ids(chain, Some(&chain_ids))?;
-    Ok(chain_ids)
+    evaluation::verify_chain_structure(chain)
 }
 
 /// Verifies runtime chain validity at `now` for `actor_key` in canonical evaluation order:
@@ -365,98 +443,7 @@ pub fn verify_chain_runtime(
     actor_key: &KeyId,
     now: i64,
 ) -> Result<(), RuntimeChainError> {
-    for (hop, vm) in chain.iter().enumerate() {
-        vm.ast
-            .validate()
-            .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
-    }
-    verify_chain_runtime_prevalidated(chain, None, actor_key, now)
-}
-
-fn verify_chain_runtime_prevalidated(
-    chain: &[VerifiedMandate],
-    chain_ids: Option<&[MandateId]>,
-    actor_key: &KeyId,
-    now: i64,
-) -> Result<(), RuntimeChainError> {
-    if chain.is_empty() {
-        return Err(ChainStructureError::EmptyChain.into());
-    }
-    if !is_valid_timestamp(now) {
-        return Err(RuntimeChainError::InvalidTimestamp { timestamp: now });
-    }
-    if chain[0].ast.parent().is_some() {
-        return Err(ChainStructureError::RootHasParent.into());
-    }
-
-    verify_proofs(chain, now)?;
-    verify_attenuation_with_ids(chain, chain_ids)?;
-
-    let leaf = &chain[chain.len() - 1];
-    if leaf.ast.to().key() != actor_key {
-        return Err(RuntimeChainError::ActorKeyMismatch {
-            expected: leaf.ast.to().key().clone(),
-            actual: actor_key.clone(),
-        });
-    }
-    Ok(())
-}
-
-fn evaluate_chain(
-    chain: &[VerifiedMandate],
-    chain_ids: &[MandateId],
-    request: &ActionRequest,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-    revocations: &RevocationSnapshot,
-    now: i64,
-) -> Result<(), String> {
-    verify_chain_runtime_prevalidated(chain, Some(chain_ids), &request.actor_key, now)
-        .map_err(|err| err.to_string())?;
-    crate::revocation::check_chain_revocations_with_ids(chain, chain_ids, revocations, now)
-        .map_err(|deny| deny.to_string())?;
-
-    if !is_valid_concrete_action(&request.action) {
-        return Err(format!(
-            "invalid concrete action '{}'",
-            format_action(&request.action)
-        ));
-    }
-    if !is_valid_ident(&request.resource_kind) {
-        let mut escaped = String::with_capacity(request.resource_kind.len());
-        write_escaped_receipt_token(&mut escaped, &request.resource_kind);
-        return Err(format!("invalid resource kind '{escaped}'"));
-    }
-    if !is_valid_quoted_str(&request.resource_id) {
-        let mut escaped = String::with_capacity(request.resource_id.len() + 2);
-        write_escaped_receipt_quoted(&mut escaped, &request.resource_id);
-        return Err(format!("invalid resource id {escaped}"));
-    }
-
-    for (i, (vm, mid)) in chain.iter().zip(chain_ids.iter()).enumerate() {
-        evaluate_mandate(i, vm, *mid, request, facts, usage, now)?;
-    }
-    Ok(())
-}
-
-fn validate_proof_meta(
-    anchor_id: &str,
-    valid_from: i64,
-    valid_until: i64,
-) -> Result<(), ProofMetaError> {
-    if anchor_id.is_empty() {
-        return Err(ProofMetaError::EmptyAnchorId);
-    }
-    if !is_valid_quoted_str(anchor_id) {
-        return Err(ProofMetaError::InvalidAnchorIdChars);
-    }
-    if !is_valid_timestamp(valid_from) {
-        return Err(ProofMetaError::TimestampOutOfRange(valid_from));
-    }
-    if !is_valid_timestamp(valid_until) {
-        return Err(ProofMetaError::TimestampOutOfRange(valid_until));
-    }
-    Ok(())
+    evaluation::verify_chain_runtime(chain, actor_key, now)
 }
 
 /// Validates shared anchor proof shape invariants: non-empty control-free `anchor_id`,
@@ -466,96 +453,7 @@ pub fn validate_proof_shape(
     valid_from: i64,
     valid_until: i64,
 ) -> Result<(), ProofShapeError> {
-    validate_proof_meta(anchor_id, valid_from, valid_until)?;
-    if valid_from > valid_until {
-        return Err(ProofShapeError::InvertedValidityWindow {
-            valid_from,
-            valid_until,
-        });
-    }
-    Ok(())
-}
-
-fn verify_proofs(chain: &[VerifiedMandate], now: i64) -> Result<(), RuntimeChainError> {
-    for (i, vm) in chain.iter().enumerate() {
-        if &vm.proof.signer_key != vm.ast.from().key() {
-            return Err(RuntimeChainError::ProofSignerMismatch {
-                hop: i,
-                proof_key: vm.proof.signer_key.clone(),
-                mandate_key: vm.ast.from().key().clone(),
-            });
-        }
-        if vm.proof.actor_kind != vm.ast.from().kind() {
-            return Err(RuntimeChainError::ProofActorKindMismatch {
-                hop: i,
-                proof_kind: vm.proof.actor_kind,
-                mandate_kind: vm.ast.from().kind(),
-            });
-        }
-        if vm.proof.valid_from >= vm.proof.valid_until {
-            return Err(RuntimeChainError::InvalidProofValidityWindow {
-                hop: i,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            });
-        }
-        validate_proof_meta(
-            &vm.proof.anchor_id,
-            vm.proof.valid_from,
-            vm.proof.valid_until,
-        )
-        .map_err(|err| match err {
-            ProofMetaError::EmptyAnchorId | ProofMetaError::InvalidAnchorIdChars => {
-                RuntimeChainError::InvalidAnchorId { hop: i }
-            }
-            ProofMetaError::TimestampOutOfRange(_) => RuntimeChainError::ProofTimestampOutOfRange {
-                hop: i,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            },
-        })?;
-        if now < vm.proof.valid_from || now >= vm.proof.valid_until {
-            return Err(RuntimeChainError::OutsideProofValidityWindow {
-                hop: i,
-                now,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn verify_attenuation_with_ids(
-    chain: &[VerifiedMandate],
-    chain_ids: Option<&[MandateId]>,
-) -> Result<(), ChainStructureError> {
-    for i in 0..chain.len().saturating_sub(1) {
-        let parent_id = match chain_ids {
-            Some(ids) => ids[i],
-            None => chain[i]
-                .ast
-                .try_mandate_id()
-                .map_err(|source| ChainStructureError::InvalidMandateAst { hop: i, source })?,
-        };
-        if let Err(err) = subsumes_with_parent_id(&chain[i].ast, parent_id, &chain[i + 1].ast) {
-            return Err(match err {
-                NarrowError::HopOverflow {
-                    parent_max_hops,
-                    child_max_hops,
-                } => ChainStructureError::MaxHopsExceeded {
-                    hop: i,
-                    parent_max_hops,
-                    child_max_hops,
-                },
-                source => ChainStructureError::AttenuationFailed {
-                    hop: i,
-                    source: Box::new(source),
-                },
-            });
-        }
-    }
-    Ok(())
+    evaluation::validate_proof_shape(anchor_id, valid_from, valid_until)
 }
 
 /// Evaluates `pred` when its field is `context.time` or present in `facts`, returning `None` if
@@ -566,203 +464,5 @@ pub fn evaluate_predicate_if_known(
     facts: &VerifiedFacts,
     now: i64,
 ) -> Option<bool> {
-    if pred.field_path() == "context.time" || facts.get(pred.field_path()).is_some() {
-        Some(evaluate_predicate(0, pred, facts, now).is_ok())
-    } else {
-        None
-    }
-}
-
-fn evaluate_mandate(
-    hop: usize,
-    vm: &VerifiedMandate,
-    mid: MandateId,
-    request: &ActionRequest,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-    now: i64,
-) -> Result<(), String> {
-    if !vm
-        .ast
-        .allow()
-        .iter()
-        .any(|pat| pat.matches(&request.action))
-    {
-        return Err(format!(
-            "hop {hop}: action '{}' not allowed",
-            request.action
-        ));
-    }
-    if !vm
-        .ast
-        .on()
-        .iter()
-        .any(|sel| sel.kind() == request.resource_kind && sel.matches(&request.resource_id))
-    {
-        return Err(format!(
-            "hop {hop}: resource '{}' not matched",
-            format_resource(&request.resource_kind, &request.resource_id)
-        ));
-    }
-    for pred in vm.ast.where_clauses() {
-        evaluate_predicate(hop, pred, facts, now)?;
-    }
-    for quota in vm.ast.limits() {
-        evaluate_quota(hop, mid, quota, facts, usage)?;
-    }
-    Ok(())
-}
-
-fn evaluate_predicate(
-    hop: usize,
-    pred: &Predicate,
-    facts: &VerifiedFacts,
-    now: i64,
-) -> Result<(), String> {
-    let time_val = Scalar::Timestamp(now);
-    let fact_val = if pred.field_path() == "context.time" {
-        &time_val
-    } else {
-        facts.get(pred.field_path()).ok_or_else(|| {
-            format!(
-                "hop {hop}: missing required verified fact '{}'",
-                pred.field_path()
-            )
-        })?
-    };
-
-    check_predicate_type(hop, pred, fact_val)?;
-    if let Scalar::Timestamp(ts) = fact_val {
-        if !is_valid_timestamp(*ts) {
-            return Err(format!(
-                "hop {hop}: timestamp fact '{}' value {ts} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z",
-                pred.field_path()
-            ));
-        }
-    }
-
-    if !scalar_satisfies(fact_val, pred.op()) {
-        return Err(format!(
-            "hop {hop}: predicate on '{}' failed for value {}",
-            pred.field_path(),
-            format_fact_scalar(fact_val)
-        ));
-    }
-    Ok(())
-}
-
-fn check_predicate_type(hop: usize, pred: &Predicate, fact_val: &Scalar) -> Result<(), String> {
-    match pred.op() {
-        PredicateOp::Eq(expected) => {
-            if fact_val.kind() != expected.kind() {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': expected {:?}, got {:?}",
-                    pred.field_path(),
-                    expected.kind(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::Gte(expected)
-        | PredicateOp::Gt(expected)
-        | PredicateOp::Lte(expected)
-        | PredicateOp::Lt(expected) => {
-            if matches!(expected, Scalar::Bool(_)) || fact_val.kind() != expected.kind() {
-                return Err(format!(
-                    "hop {hop}: invalid ordered comparison on '{}': expected {:?}, got {:?}",
-                    pred.field_path(),
-                    expected.kind(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::Prefix(_) => {
-            if !matches!(fact_val, Scalar::Str(_)) {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': PREFIX requires Str, got {:?}",
-                    pred.field_path(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::In(set) => {
-            if set.is_empty() {
-                return Err(format!(
-                    "hop {hop}: empty IN set on '{}'",
-                    pred.field_path()
-                ));
-            }
-            if !set.iter().any(|v| v.kind() == fact_val.kind()) {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': IN set has no {:?} elements",
-                    pred.field_path(),
-                    fact_val.kind()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn evaluate_quota(
-    hop: usize,
-    mid: MandateId,
-    quota: &Quota,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-) -> Result<(), String> {
-    match quota {
-        Quota::Calls(max) => {
-            let used = usage.calls_for(&mid);
-            let Some(next) = used.checked_add(1) else {
-                return Err(format!("hop {hop} ({mid}): call counter overflow"));
-            };
-            if next > *max {
-                return Err(format!(
-                    "hop {hop} ({mid}): call quota exhausted ({used}/{max})"
-                ));
-            }
-            Ok(())
-        }
-        Quota::Sum { max, unit, field } => {
-            if max.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative sum quota limit on '{field}'"
-                ));
-            }
-            let fact_val = facts.get(field).ok_or_else(|| {
-                format!("hop {hop} ({mid}): missing required fact '{field}' for sum quota")
-            })?;
-            let Scalar::Decimal(delta) = fact_val else {
-                return Err(format!(
-                    "hop {hop} ({mid}): type mismatch for sum quota fact '{field}': expected Decimal, got {:?}",
-                    fact_val.kind()
-                ));
-            };
-            if delta.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative value for sum quota fact '{field}'"
-                ));
-            }
-            let used = usage.sum_for(&mid, unit, field);
-            if used.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative prior sum quota usage for '{field}'"
-                ));
-            }
-            let Some(next) = used.checked_add(delta) else {
-                return Err(format!("hop {hop} ({mid}): sum quota arithmetic overflow"));
-            };
-            if next > *max {
-                return Err(format!(
-                    "hop {hop} ({mid}): sum quota exceeded for '{field}' ({next} {unit} > {max} {unit})"
-                ));
-            }
-            Ok(())
-        }
-    }
-}
-
-fn is_valid_concrete_action(action: &str) -> bool {
-    !action.is_empty() && action.split('.').all(is_valid_ident)
+    evaluation::evaluate_predicate_if_known(pred, facts, now)
 }

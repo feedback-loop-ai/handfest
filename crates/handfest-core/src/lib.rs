@@ -15,6 +15,7 @@ mod gate_format;
 pub mod json_num;
 pub mod lattice;
 pub mod policy;
+pub mod receipt;
 pub mod revocation;
 
 use alloc::string::String;
