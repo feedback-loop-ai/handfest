@@ -8,8 +8,8 @@
       "paths": [
         "crates/handfest-anchors/src/ssh_sk_p256_tests.rs",
         "crates/handfest-anchors/src/webauthn_p256_tests.rs",
-        "crates/handfest-anchors/tests/p256_conformance.rs",
         "crates/handfest-anchors/tests/fixtures/p256/.gitattributes",
+        "crates/handfest-anchors/tests/p256_conformance.rs",
         "crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp",
         "crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json",
         "crates/handfest-anchors/tests/fixtures/p256/LICENSE.wycheproof",

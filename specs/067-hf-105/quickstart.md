@@ -2,23 +2,27 @@
 
 ## Setup
 
-After fresh independent approval, verify the historical patch pins as provenance and check the ten test and fixture paths from 9c07b0c. Inspect them before any selective reuse. The historical documentation is excluded. Keep the complete production verifier, adapters and dependencies unchanged at all times. Bind original test runs and all approved checks to the exact final test revision, followed only by evidence and task marks.
+After fresh independent approval, use the checkout's pinned Rust toolchain, local Cargo registry/cache and Python 3 (3.11 or newer for package checks). Run the blocks from the repository root, offline. The planned report pins the full final test SHA as its default replay input. Set `HF105_TEST_SHA` to that full SHA and run from a clean checkout at exactly that commit. During implementation, a candidate SHA used for development runs carries provisional evidence. Only a complete replay on the final test SHA qualifies. [Pinned toolchain](../../rust-toolchain.toml) · [Planned evidence record](../../docs/reference/p256-conformance.md)
 
-Use the checkout's pinned Rust toolchain, a local Cargo registry/cache and Python 3 (3.11 or newer for package checks). The normal verifier replay uses retained fixtures and disposable software test data. Provenance replay also uses the supplied offline source materials. [Pinned toolchain](../../rust-toolchain.toml)
-
-For reuse after approval, run the archive checks from the repository root.
+Only the ten-path tests-only patch is eligible for selective reuse. Use its archive as data and run this read-only check after approval. Review the content before reusing verified fixture bytes or tests. The older candidate and preview pins remain historical references. Build the public signed specimen inventory first, including its provenance and exact signed bytes. Any missing specimen or incompatible patch hunk leaves the corresponding work pending until reviewed. [Reuse decision](spec.md#clarifications)
 
 ```bash
 set -euo pipefail
-prior=.brokkr/state/tasks/handfest-roadmap/HF-105-prior
-sha256sum --check <<EOF
-6679166169d46cded09e893942c83c30a676105cdc4127c7247dadeaa40bfad9  $prior/candidate.patch
-d674f2e4f97a4fa237558469b6772a3e5a0479f07014251de5eed41ed09869bd  $prior/preview.diff
-EOF
-git apply --check "$prior/candidate.patch"
-actual=.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/tests-only.patch
-printf '%s  %s\n' 94b77708312b8d9c7a954212ac24b5690558074c0aef482532a9138d3a12b50c "$actual" | sha256sum --check
-git apply --check "$actual"
+export GIT_NO_LAZY_FETCH=1
+patch=.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/tests-only.patch
+printf '%s  %s\n' 94b77708312b8d9c7a954212ac24b5690558074c0aef482532a9138d3a12b50c "$patch" | sha256sum --check
+git apply --check "$patch"
+git apply --numstat "$patch" | python3 -c '
+import json
+from pathlib import Path
+import sys
+manifest = json.loads(Path("specs/067-hf-105/repos.yaml").read_bytes())
+allowed = set(manifest["repos"][0]["paths"]) - {"docs/reference/p256-conformance.md"}
+actual = [line.rstrip("\n").split("\t", 2)[2] for line in sys.stdin]
+if len(actual) != 10 or set(actual) != allowed:
+    raise SystemExit(f"unexpected reuse paths: {actual}")
+print("exact ten test and fixture paths")
+'
 ```
 
 ### Pre-retention provenance
@@ -31,6 +35,7 @@ from pathlib import Path
 from hashlib import sha256
 from zipfile import ZipFile
 import json
+import os
 import subprocess
 import sys
 
@@ -65,6 +70,8 @@ if stage == "originals":
 test_sha = subprocess.check_output(
     ["git", "rev-parse", "--verify", "HEAD^{commit}"], text=True
 ).strip()
+if test_sha != os.environ.get("HF105_TEST_SHA"):
+    raise SystemExit(f"expected HF105_TEST_SHA, observed {test_sha}")
 
 
 def committed(path):
@@ -168,7 +175,8 @@ In disposable copies, remove one retained file, change a byte in another, and su
 set -euo pipefail
 export CARGO_NET_OFFLINE=true
 test -z "$(git status --porcelain --untracked-files=normal)"
-git rev-parse HEAD
+test "$(git rev-parse HEAD)" = "$HF105_TEST_SHA"
+printf 'Final test revision %s\n' "$HF105_TEST_SHA"
 checks=$(mktemp -d)
 trap 'rm -rf -- "$checks"' EXIT
 
@@ -181,6 +189,7 @@ python3 - "$checks" <<'PY'
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import re
 import sys
 
 def unique_object(pairs):
@@ -234,9 +243,55 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def source_inventory():
+    nist_text = (fixtures / "nist-cavp-fips186-4-sigver.rsp").read_text(encoding="ascii")
+    groups = re.split(r"^\[([^\]\n]+)\][ \t]*$", nist_text, flags=re.MULTILINE)
+    nist = []
+    occurrence = 0
+    for name, body in zip(groups[1::2], groups[2::2], strict=True):
+        if name != "P-256,SHA-256":
+            continue
+        occurrence += 1
+        labels = re.findall(r"^Result = ([PF])\b", body, flags=re.MULTILINE)
+        require(len(labels) == len(re.findall(r"^Msg = ", body, flags=re.MULTILINE)),
+                "independent NIST message and result inventory differs")
+        nist.extend(
+            (f"[{name}]/{occurrence}/{row}", "accept" if label == "P" else "refuse", None)
+            for row, label in enumerate(labels, 1)
+        )
+
+    corpus = fixtures / "ecdsa_secp256r1_sha256_p1363_test.json"
+    wycheproof = json.loads(corpus.read_bytes(), object_pairs_hook=unique_object)
+    cases = []
+    for group in wycheproof["testGroups"]:
+        for row in group["tests"]:
+            case_id = str(row["tcId"])
+            label = row["result"]
+            width = len(bytes.fromhex(row["sig"]))
+            require(label in {"valid", "invalid"}, f"Wycheproof {case_id}: review source label {label}")
+            if width != 64:
+                require(label == "invalid", f"Wycheproof {case_id}: ineligible width exclusion")
+                cases.append((case_id, "unsupported", width))
+            else:
+                cases.append((case_id, "accept" if label == "valid" else "refuse", None))
+    require(len(cases) == wycheproof["numberOfTests"], "Wycheproof source size disagrees with enumeration")
+    return {
+        "p256_conformance_nist_sigver": nist,
+        "p256_conformance_wycheproof_p1363": cases,
+    }
+
+
+source_cases = source_inventory()
+count_fields = ("declared", "executed", "accepted", "refused", "unsupported")
+
+
 def source_expectations(check, source):
     ids = source["case_ids"]
-    require(len(ids) == denominators[check], f"{check} wrong source denominator")
+    inventory = source_cases[check]
+    require(len(inventory) == denominators[check], f"{check} wrong independent source denominator")
+    require(ids == [case_id for case_id, _, _ in inventory], f"{check} manifest differs from source order")
+    for field in count_fields:
+        require(field in source["counts"], f"{check} manifest counts missing field {field}")
     require(source["status"] == "verified" and not source["missing_evidence"],
             f"{check} suite remains open: {source['missing_evidence']}")
     executed = source["expectations"]
@@ -245,11 +300,13 @@ def source_expectations(check, source):
             and set(ids) == executed.keys() | unsupported.keys(),
             f"{check} manifest expectation inventory mismatch")
     expected = {}
-    for case_id in ids:
+    for case_id, source_status, width in inventory:
         if case_id in unsupported:
             reason = unsupported[case_id]
             require(isinstance(reason, str) and reason.strip(),
                     f"{check} case {case_id}: missing exclusion reason")
+            require(source_status == "unsupported", f"{check} case {case_id}: ineligible exclusion")
+            print(f"{check} case {case_id}: source invalid, actual {width} bytes, required 64")
             expected[case_id] = ("unsupported", reason)
         else:
             entry = executed[case_id]
@@ -261,6 +318,7 @@ def source_expectations(check, source):
             if "rationale" in entry:
                 require(isinstance(entry["rationale"], str) and entry["rationale"].strip(),
                         f"{check} case {case_id}: blank or malformed policy rationale")
+            require(entry["status"] == source_status, f"{check} case {case_id}: source label disagrees with decision")
             expected[case_id] = tuple(entry[field] for field in verdict_fields)
     return expected
 
@@ -316,9 +374,16 @@ def validate_run(lines, run_label):
             "unsupported": totals["unsupported"],
         }
         reported = summary["counts"]
+        require(type(reported) is dict, f"{label} summary counts must be an object")
+        for field in count_fields:
+            require(field in reported, f"{label} summary counts missing field {field}")
         require(reported == counts and all(type(value) is int for value in reported.values()),
                 f"{label} summary disagrees with case records")
         if check in sources:
+            raw = source_cases[check]
+            require(len(cases) == len(raw), f"{label} emitted count differs from raw source inventory")
+            require(totals == Counter(status for _, status, _ in raw),
+                    f"{label} measured dispositions differ from raw source inventory")
             require(counts == sources[check]["counts"], f"{label} manifest counts mismatch")
             require(counts["accepted"] and counts["refused"], f"{label} missing accept or refuse")
         validated.extend(payload for _, payload in records[check])
@@ -371,11 +436,30 @@ def probe_missing_records(validated, run_label):
             raise SystemExit(f"{trial}: deletion went undetected")
 
 
+def probe_missing_count_field(validated, run_label):
+    check = "p256_conformance_wycheproof_p1363"
+    rows = [json.loads(payload) for payload in validated]
+    counts = next(row["counts"] for row in rows if row["check"] == check and "counts" in row)
+    field_count = len(counts)
+    counts["unexpected"] = counts.pop("unsupported")
+    require(len(counts) == field_count, "missing-field probe must preserve count object size")
+    label = f"{run_label} count replacement"
+    wanted_error = f"{label} {check} summary counts missing field unsupported"
+    try:
+        validate_run(("HF105 " + json.dumps(row) for row in rows), label)
+    except SystemExit as error:
+        require(str(error) == wanted_error, f"{label}: wrong refusal: {error}")
+        print(wanted_error)
+    else:
+        raise SystemExit(f"{label}: same-size field replacement went undetected")
+
+
 for run in (1, 2):
     run_label = f"run {run}"
     lines = (runs / f"run-{run}").read_text(encoding="utf-8").splitlines()
     validated = validate_run(lines, run_label)
     probe_missing_records(validated, run_label)
+    probe_missing_count_field(validated, run_label)
     for check in sources:
         probe_same_count_swap(validated, check, run_label, verdict_fields)
         probe_same_count_swap(validated, check, run_label, ("outcome",))
@@ -415,29 +499,29 @@ cargo test --offline --locked -p handfest-anchors --test p256_conformance "$dige
 grep -Fx "test $digest_test ... ok" "$checks/digest"
 ```
 
-The two adapter checks live in the existing adapter unit-test modules. The other three run in the conformance integration target. That target also contains the focused fixture-validation tests as top-level tests. The replay extracts the entire payload after the marker, including when libtest prefixes the first record with a test name. It verifies all five checks, their ordered inventories and the exact status and outcome by case before comparing complete payloads. The manifest's `case_ids` arrays are the source inventory. The `expectations` and `unsupported` maps provide independent expectations, including exclusion reasons. The quickstart fixes the integrity and adapter expectations. The embedded probes swap one acceptance and one refusal in each suite in each run, leaving all summaries unchanged. They also swap only the outcome values while preserving each case's status. Both swap probes must detect the incorrect verdict at an identified case. The deletion probes require the missing check or the ordered inventory mismatch. [Data model](data-model.md) · [Output contract](contracts/README.md#replay-records)
+The two adapter checks live in the existing adapter unit-test modules. The other three run in the conformance integration target. That target also contains the focused fixture-validation tests as top-level tests. The replay extracts the entire payload after the marker, including when libtest prefixes the first record with a test name. It verifies all five checks, their ordered inventories and the exact status and outcome by case before comparing complete payloads. Independently enumerate raw source IDs, upstream labels and Wycheproof lengths from the checksum-bound retained files. Match both ordered ID lists and independently measured lengths to the manifest and emitted records. Present the two count equations as arithmetic. The `expectations` and `unsupported` maps provide independent expectations, including exclusion reasons. The quickstart fixes the integrity and adapter expectations. The embedded probes swap one acceptance and one refusal in each suite in each run, leaving all summaries unchanged. They also swap only the outcome values while preserving each case's status. Both swap probes must detect the incorrect verdict at an identified case. The deletion probes require the missing check or the ordered inventory mismatch. [Data model](data-model.md) · [Output contract](contracts/README.md#replay-records)
 
 ### Binding controls
 
-Use a disposable copy of the test commit for each fixture or evidence control. Record the command, selected test and specific failed assertion before restoring the copy. Start each control from its passing original input. For the fixture-validation mutations, set `test_name` to the named selector and run `cargo test --offline --locked -p handfest-anchors --test p256_conformance "$test_name" -- --exact` before and after the change.
+Use disposable fixture inputs at the exact test commit. Record the base SHA, changed input or expected assertion, command, selected test and exact result, with passing original and restored controls. Keep every loader and verifier enabled. An exact-selector run must select the named test. A negative fixture may pass its Rust test by returning the asserted refusal. A deliberately wrong expected result must fail the comparison at the identified case. Give those observations distinct report entries. For the focused fixture checks run `cargo test --offline --locked -p handfest-anchors --test p256_conformance "$test_name" -- --exact` with the selector in the [fixture-validation contract](contracts/README.md#fixture-validation).
 
-| Trial | Required observation |
+| Changed input or expectation | Required observation |
 | --- | --- |
-| Remove a retained file, then separately change a byte in another | The exact `p256_conformance_fixture_integrity` test names the missing or changed file before semantic loading. |
-| Change a known passing expected result at the Rust verifier comparison | The named corpus test fails with the selected ID, expected result and actual result. Change the expectation only after normal manifest validation so preflight cannot mask the assertion. Replay the passing original. |
-| Hash an explicit digest again | `nist_explicit_digest_passes_verbatim` fails its verifier acceptance assertion. Confirm the original row carries a named 32-byte digest, and the dual, missing and malformed inputs fail as fixture errors. |
-| Remove duplicate-key detection | The raw case `1` with a correct last value must fail loading before the mutation. The single-entry control passes. Deleting the guard makes the targeted exact test fail. |
-| Remove the requirement for a nonblank rationale on a present conditional decision | Keep the local conditional decision and expected result, and remove only the rationale or replace it with whitespace in separate trials. The unchanged helper requires a typed refusal with the suite and case ID in both trials. The stated-rationale control passes. Removing the guard must fail `fixture_validation_rejects_missing_conditional_rationale`. |
-| Remove the upstream `invalid` prerequisite for a Wycheproof size exclusion | In memory relabel the 66-byte case `2` from `invalid` to `valid`. Keep the raw signature, reviewed exclusion and counts. Check the original exclusion passes. Before accounting, require an ineligible-exclusion refusal with `wycheproof_p1363`, case `2`, `valid`, 66 bytes and required length 64. Deleting the label guard must fail `fixture_validation_rejects_ineligible_wycheproof_exclusion`. |
-| Remove only the unequal-width prerequisite for a Wycheproof size exclusion | In the same focused test, independently keep case `4` labeled `invalid` with its unmodified 64-byte signature. First verify its ordinary refusal. In memory move it from the expectations map to unsupported with a nonblank size rationale. Keep all other cases fixed and the counts balanced at 262 declared, 240 executed, 173 accepted, 67 refused and 22 unsupported. Require ineligible exclusion for `wycheproof_p1363`, `4`, `invalid`, actual 64 and required 64 before accounting. A later count failure cannot satisfy the assertion. Removing only the width guard must break this case. Restore its original decision and counts and verify acceptance of the manifest. |
-| Replace checking every open evidence name with checking for any nonblank name | The raw loader must reject a valid name followed by a whitespace-only entry, with the exact suite, field and index 1. The singleton blank list fails at index 0. The named open suite loads and reaches the completeness refusal with the missing item. Changing the guard must fail the mixed-list assertion in `fixture_validation_rejects_invalid_suite_evidence`. |
-| Change schema, curve, hash or `numberOfTests` in separate in-memory trials | The loader identifies the specific metadata field before manifest accounting. Exercise the other fixture-validation guards against their focused cases. |
-| Exercise all ten fixed adapter cases under their original policies | Compare the exact verified object or typed refusal payload and record the actual case ID and result. Keep the seven original refusal cases separately identifiable. If a distinct recorder control changes only the expected message, classify its failure as a recorder comparison. Leave production and all cryptographic checks unchanged in every environment. |
-| Remove one entire represented check or one case record in a copy of the log | The replay reports the missing check or the ordered inventory mismatch. This proof complements the same-count and outcome-only swap probes. |
+| Missing file, changed byte, retained or upstream digest inconsistency | `p256_conformance_fixture_integrity` names the affected file or source field. Compare read-only provenance and restore the original. |
+| M03 changes the expectation for NIST case `[P-256,SHA-256]/1/4` at the Rust comparison | Run `cargo test --offline --locked -p handfest-anchors --test p256_conformance p256_conformance_nist_sigver -- --exact`. After preflight, pair the case with expected `VerifyRefuse(SignatureMismatch)` and require the exact assertion failure showing the case ID and actual `Accept`. Preserve preflight and verifier checks. Restore the original expectation and confirm acceptance. |
+| Explicit digest carrying an already rehashed 32-byte value | `nist_explicit_digest_passes_verbatim` exercises both the passing original and the exact verification refusal for the changed digest. Require exact fixture errors for dual, missing or malformed digest inputs. |
+| Raw duplicate key, manifest overlap, blank evidence name, missing rationale and changed source metadata | Run each focused selector with the exact source or manifest input and diagnostic in the contract. Confirm that each passing baseline uses the same loader and intact controls. |
+| Same-size count field replacement | In an otherwise valid count object, replace `unsupported` with an extra field and preserve field count. Under `fixture_validation_rejects_inconsistent_counts` require the exact missing-field diagnostic naming `unsupported` at the count validation boundary and verify the restored original. The replay runs a separate recorder control against an emitted summary. Record both scopes. |
+| Wycheproof cases 2 and 4 | Run `fixture_validation_rejects_ineligible_wycheproof_exclusion`. Refuse the changed label for 66-byte case 2 and the size exclusion for invalid 64-byte case 4 with the exact typed labels and lengths. Show the original decisions succeed. Omit case 2's unsupported decision and, separately, give it the wrong size reason. Require `MissingDecision` with case ID `2` and its suite in both trials. |
+| Empty selected NIST group | Under `nist_explicit_digest_passes_verbatim`, require `Malformed("nist_sigver", "line 2")` for a one-line selected group with no row and separately for a next group header on line 2. Run the restored complete group. Exercise the twelve started-row cases separately. |
+| All ten adapter fixtures | Assert exact verified mandate and proof field values or fully typed refusal with the production adapter intact. Archive the actual result separately from any recorder-only change. Record the public specimen, signed transcript binding and the precise tested input. |
+| Changed recorder log | Require the exact missing-check, missing-case or outcome mismatch for each deletion or swap in the replay block. Those runs establish the corresponding recorder check. |
+
+Record any part of a historical trial whose result would require changing a check as an evidence limitation. Attach fresh passing and refused fixture observations to the corresponding historical row.
 
 ### Workspace revocation proof
 
-Use the deterministic software revocation example rooted in `ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace`, with a synthetic actor name. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Run the exact anchor test and compare the emitted object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
+Use the traceable pre-signed public revocation specimen in `ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace`, with a synthetic actor name. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Run the exact anchor test and compare the emitted object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
 
 ```bash
 set -euo pipefail
@@ -557,7 +641,7 @@ grep -Fx 'test ssh_sk_p256::tests::ssh_sk_p256_revocation_with_uv_flag_and_revoc
 
 ### Inherited SSH checks and restored P-256 regressions
 
-Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The pinned candidate patch contains both selectors as proposed HF-105 edits.
+Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The earlier inventory identifies both selectors. Check for them in the approved ten-path input or supply them within the existing test module using recorded public bytes and the fake runner.
 
 ```bash
 set -euo pipefail
@@ -627,7 +711,7 @@ fi
 
 For the restored signer test, record the valid software runner output and the exact typed refusals for command failure, malformed armor, missing user presence and signature mismatch. For the restored revocation test, record acceptance of the original envelope and the exact typed refusals for truncated SSHSIG fields, malformed lowercase hex, wrong key length and wrong scheme. Keep these assertions with the two relevant ruling 190 findings. [SSH-SK P-256 signer and revocation verifier](../../crates/handfest-anchors/src/ssh_sk_p256.rs)
 
-Record two checks for strict verification. The UP+UV test calls `assert_counter_is_authenticated`, which accepts the signed counter with the original valid key and asserts the exact invalid-signature result after changing only that counter. The separate strict-verification test pins both complete function bodies on the executed path and requires the inherited in-memory controls to fail the structural assertion. The valid-key runtime case demonstrates authentication and error propagation. The structural check distinguishes the strict verifier call.
+Record two checks for strict verification. The UP+UV test calls `assert_counter_is_authenticated`, which accepts the signed counter with the original valid key and asserts the exact invalid-signature result after changing only that counter. The separate strict-verification test pins both complete function bodies on the executed path and runs its inherited in-memory source comparison controls without changing the verifier on disk. The valid-key runtime case demonstrates authentication and error propagation. The structural check distinguishes the strict verifier call.
 
 For the read-observer test, record the companion's access-time advance, the readable dummy handle and orphan staying armed, the deliberate discarded read advancing its control file, and the idle peer staying armed in each resolver's temporary directory. The calibration detects content reads that advance access time. Filesystem suppression or a skipped observer leaves the item open. The portable selection test has a narrower claim. For Base64, inspect the fixture builders and their encoder calls across the three files, check for renamed local padding copies as well as the old names, and record the passing literal assertions `foo → Zm9v`, `fo → Zm8=` and `f → Zg==`. [HF-901 test record](../../docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md)
 
@@ -635,13 +719,14 @@ Use the local archive of ruling 190 for the 11 original identifiers and ruling 1
 
 ### Final workspace gates
 
-Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths and confirm any task changes consist solely of completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
+Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths. At close-out compare the actual verified delivery directly to approval for path scope and the 23 completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
 
 ```bash
 set -euo pipefail
 export CARGO_NET_OFFLINE=true
 test -z "$(git status --porcelain --untracked-files=normal)"
 test_sha=$(git rev-parse HEAD)
+test "$test_sha" = "$HF105_TEST_SHA"
 printf '%s\n' "$test_sha"
 git merge-base --is-ancestor "$HF105_APPROVAL" "$test_sha"
 git diff --name-status --no-renames "$HF105_APPROVAL" "$test_sha"
@@ -677,16 +762,19 @@ The replays account for all 15 NIST and 262 Wycheproof source cases in order. Ea
 
 SSH-SK reports two accepts and two encoding refusals. WebAuthn reports one accept and five policy or encoding refusals. The single workspace MCP envelope matches the anchor output, yields the pinned snapshot ID and exact target, and gives the typed refusal for the well-framed changed signature. The extracted anchors library tests pass with packaged core and include the anchor revocation test.
 
+The expected source totals are NIST 15 declared and executed, 3 accepted and 12 refused, and Wycheproof 262 declared, 241 executed, 173 accepted, 68 refused and 21 unsupported. Validate all 277 case records against the independent source enumeration. The replay has 297 records per run when corpus, adapter and integrity case records and the five summaries are included. These are expected counts pending observation.
+
 On the final test SHA, the inherited SSH selectors and both restored P-256 refusal regressions pass, the observer calibrates, and the shared-encoder, strict-verification, feature-enabled CLI and workspace checks pass. Finish all 32 historical rows, the 37 linked observations and the implementation task marks before verification. Review 1590 contributes eight shared entries. Protected review supplies independent dispositions after verification. A missing test, an earlier SHA or an unverified claim leaves its affected item open at its original severity. Protected review compares the current approval with the latest verified descendant and checks the final test SHA referenced by each proof. Close-out requires resolution of every finding. Only evidence text and approved task completion marks may follow the test commit without replay. [Planned evidence record](../../docs/reference/p256-conformance.md)
 
 ### Review 1198 controls
 
-Use the exact selectors below for the original and restored checks. For each mutation run its affected selector separately, require a nonzero result and record the targeted assertion before restoring the passing original. Use disposable copies of the final test commit and bind the observations to its SHA.
+Use the exact selectors below for the malformed and restored inputs. Require the named test to pass by asserting the precise refusal and restored result specified in the table. Use disposable input data and bind the observations to the final test SHA.
 
 ```bash
 set -euo pipefail
 export CARGO_NET_OFFLINE=true
-git rev-parse --verify HEAD
+test "$(git rev-parse HEAD)" = "$HF105_TEST_SHA"
+printf 'Final test revision %s\n' "$HF105_TEST_SHA"
 for name in fixture_validation_rejects_duplicate_raw_disposition nist_explicit_digest_passes_verbatim; do
   log=$(mktemp)
   cargo test --offline --locked -p handfest-anchors --test p256_conformance "$name" \
@@ -698,8 +786,8 @@ done
 
 | Finding | Required observations |
 | --- | --- |
-| `cross-suite-disposition-collision` | Inject a cross-map conflict in NIST case `[P-256,SHA-256]/1/1` and read each suite from the full manifest, then read the owning suite directly. Repeat for Wycheproof case `1`. Every one of the six calls returns `DuplicateDisposition` with that owner, exact case ID and `Both`. Each restored single-disposition control loads. Mutate the implementation to check only the requested suite and show an other-owner call fails its assertion despite the direct raw-suite refusal. In a separate mutation remove the overlap check and show the targeted assertion fail. Preserve the duplicate-key checks. |
-| `incomplete-nist-row-case-id` | End a started selected row at EOF and before another group header. At each boundary exercise the first row, the row after one complete case and the first row of a repeated selected group. Run both namespaces and assert `Malformed("nist_sigver", id)` for the six IDs below at both boundaries. Mutate the branch to return the boundary's line-only error on a started row and show the exact assertion fail. Exercise an empty selected group separately and retain its location error. Assert the original start lines, labels and reasons in restored complete controls. |
+| `cross-suite-disposition-collision` | Inject a cross-map conflict in NIST case `[P-256,SHA-256]/1/1` and read each suite from the full manifest, then read the owning suite directly. Repeat for Wycheproof case `1`. Every one of the six calls returns `DuplicateDisposition` with that owner, exact case ID and `Both`. Each restored single-disposition control loads. Record the two other-owner refusals as their own observations. Retain the duplicate raw-key and metadata controls. |
+| `incomplete-nist-row-case-id` | End a started selected row at EOF and before another group header. At each boundary exercise the first row, the row after one complete case and the first row of a repeated selected group. Run both namespaces and assert `Malformed("nist_sigver", id)` for the six IDs below at both boundaries. Record each exact case ID and boundary. Keep the loader intact. Exercise an empty selected group separately and retain its location error. Assert the original start lines, labels and reasons in restored complete controls. |
 
 | Case position | Upstream ID | Local ID |
 | --- | --- | --- |
@@ -709,4 +797,52 @@ done
 
 ### Final evidence reconciliation
 
-Run all required fixture, manifest and conformance checks on the final test commit. Keep M01–M27b and all later fixture observations traceable to their exact commands, assertions and original results. Reconcile A01r, A01s, A02, A03r, A03s, A04 and A05 individually. Withdraw the unsupported adapter claims from 13fe9e7. Label the historical recorder comparisons accurately. Preserve the ten actual outcomes of the current unchanged adapters separately. For each archived review observation record the ID, wording, attribution, severity, fresh evidence, limitations and disposition. Distinguish the embedded review 1911 archive hash from the supplied export digest. Record exact line counts, review 630 and all reports from entry 825. Earlier holds remain historical. [Historical rulings](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json) · [Linked observations](../../.brokkr/state/tasks/handfest-roadmap/HF-105-prior/rulings.json) · [Review 1911 export](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-1911.json)
+Run all required fixture, manifest and conformance checks on the final test commit. Keep M01–M27b and all later fixture observations traceable to their exact commands, assertions and original results. Include the M03 Rust comparison, the same-size count-field replacement, the 66-byte Wycheproof case 2 `MissingDecision` controls and the empty NIST group’s exact location-based refusal. For each archived review observation record the ID, wording, attribution, severity, fresh evidence, limitations and disposition. Distinguish the embedded review 1911 archive hash from the supplied export digest. Record exact line counts, review 630 and all reports from entry 825. Earlier holds remain historical. [Historical rulings](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json) · [Linked observations](../../.brokkr/state/tasks/handfest-roadmap/HF-105-prior/rulings.json) · [Review 1911 export](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-1911.json)
+
+For each of A01r, A01s, A02, A03r, A03s, A04 and A05, recompute its four archived artifact digests from the recorded paths. Read those artifacts as data. Record the selector, the original and restored comparisons, the changed expectation and the persistent typed refusal at the archived revision. For A01r and A01s retain the recorder file in the index as well as the actual SSH-SK selector. Pin `13fe9e7` as the historical report revision and `9c07b0c` as the recorded comparison base. Record the seven withdrawals individually, followed by the ten newly observed adapter outcomes at `HF105_TEST_SHA`. Preserve the adversarial clean position and the chief’s adoption of both correctness findings. Preserve the historical failed workspace attempts, accepted and completed stop events, and the counts scoped to verification event 17. [Recorded outcomes](spec.md#review-825-corrections-and-acceptance) · [Observation artifact index](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/observations/records.json)
+
+Run the final comparison with `HF105_APPROVAL`, `HF105_TEST_SHA` and `HF105_DELIVERY` set to the full revisions from this run. Only the evidence report and task marks may have changed after the test commit. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
+
+```bash
+set -euo pipefail
+export GIT_NO_LAZY_FETCH=1
+for revision in "$HF105_APPROVAL" "$HF105_TEST_SHA" "$HF105_DELIVERY"; do
+  test "$(git rev-parse --verify "$revision^{commit}")" = "$revision"
+done
+git merge-base --is-ancestor "$HF105_APPROVAL" "$HF105_TEST_SHA"
+git merge-base --is-ancestor "$HF105_TEST_SHA" "$HF105_DELIVERY"
+python3 - "$HF105_APPROVAL" "$HF105_TEST_SHA" "$HF105_DELIVERY" <<'PYTHON'
+import json
+import re
+import subprocess
+import sys
+
+approval, tested, delivery = sys.argv[1:]
+manifest_path = "specs/067-hf-105/repos.yaml"
+task_path = "specs/067-hf-105/tasks/handfest.md"
+report_path = "docs/reference/p256-conformance.md"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True)
+
+
+def changed(base, head):
+    return set(git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")) - {""}
+
+
+paths = set(json.loads(git("show", f"{approval}:{manifest_path}"))["repos"][0]["paths"])
+if len(paths) != 11 or changed(approval, delivery) != paths | {task_path}:
+    raise SystemExit("delivery paths differ from approval")
+if changed(tested, delivery) - {report_path, task_path}:
+    raise SystemExit("tested paths changed after the final test revision")
+before = git("show", f"{approval}:{task_path}")
+after = git("show", f"{delivery}:{task_path}")
+expected, marks = re.subn(r"(?m)^- \[ \] (T\d{3}\b)", r"- [X] \1", before)
+if marks != 23 or after != expected:
+    raise SystemExit("delivery must change exactly the 23 approval-relative task marks")
+print(f"{approval} → {tested} → {delivery}: 11 delivery paths and 23 task marks")
+PYTHON
+```
+
+Match every mark to its proof in the report. Record command, exit status, selected targets, exact passing and failing observations, toolchain and platform limits at the final test SHA. Repeat all approved checks after any test revision change. The independent panel reviews the verified descendant against this attempt's approval.
