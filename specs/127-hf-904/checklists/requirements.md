@@ -24,3 +24,5 @@
 Use the [first-use controls](../quickstart.md#first-use-and-publication-controls) to distinguish managed paths from external signer hints and read-only parsing from evaluation. Include companion and checkpoint refusals at bootstrap, absent policy before upgrade, incomplete policy publication, destination collisions, independent child-clock checks and the private regression environments. Require observations on restored inputs as well as refusals.
 
 Check both bootstrap ledger branches and physical control characters through the installed guidance. Require complete canonical revocation bytes and preservation after a missing clause. Match the first-policy publisher execution allowance to the actual isolated trials. Check the Cargo artifact and stale conventional CLI cases in the packaging gate.
+
+The published preview must lead from independently checked public inputs to exact bytes and one explicit effective timestamp before the writer. Compare both ledger modes across a clock rollover. Observe each of five ordinary arguments, the omitted-mode refusal, and separate genuine first-use and recovery outcomes under identical occupancy and affirmative consent.
