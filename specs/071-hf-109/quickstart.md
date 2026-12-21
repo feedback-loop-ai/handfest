@@ -4,6 +4,23 @@
 
 This is the implementation proof procedure. Use the repository toolchain pin, the locked workspace and local temporary data. Run the proposed focused tests after fresh approval and implementation. Retain the 25 pinned cases and their exact inputs, typed expectations, frames and hashes. The added review controls exercise separate guards. Record the revision, commands and observed results.
 
+### Approved starting point
+
+After fresh independent Analyze approval of all nine renewed artifacts, verify and apply the 20-file candidate from the repository root. This is the review 694 candidate. Its use supersedes the older 17-file patch instruction alone. A hash mismatch or failed applicability check stops reuse. Capture each command and status. Reassess the candidate against the approved 21-path manifest and repeat the full proof on the corrected delivery. [Review 694](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/review.json)
+
+```bash
+set -euo pipefail
+candidate=.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/candidate.patch
+printf '%s  %s\n' 1de80ffb0767e56b21d62793b7e0995c9a5f3671ae94ade8614517037bc3ae6f "$candidate" |
+    sha256sum --check
+git apply --check "$candidate"
+git apply "$candidate"
+```
+
+### Focused and workspace checks
+
+Use the following commands on the restored implementation. Run the separate pre-package controls, pointer-width proof, documentation check and coverage procedure below as well.
+
 ```bash
 cargo check -p handfest-core --no-default-features --locked --target thumbv7em-none-eabihf
 cargo test --locked -p handfest-core --lib receipt::codec::
@@ -15,7 +32,7 @@ cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 ```
 
-For the legacy fixture, use a temporary detached checkout of `85632cb3385dc49ca00e29d2e60a67e60c049edf`. Run a disposable test driver there against `SqliteLedger::evaluate_and_record` and the existing audited reader with a fixed clock, constructed verified mandate/proof values and exact decimal facts. Produce a permit with a sum and its chained denial. From the baseline database export the receipt columns in sequence order and the matching call and sum counter rows. Retain the exact TEXT contents and nullable fields, including `chain_ids_json`, escaped action, resource components and denial reason. Verify the source database's audit succeeds before freezing those values. Record the prepared revision, exact evaluation inputs and capture recipe with the fixture. Use package-local helper functions to construct legacy grants and revocations from the public fields at the prepare revision. Keep their AST, proof metadata and expected bytes stable if the fixtures later switch to supported constructors on the HF-107 joined revision. The committed proof is a text fixture of logical SQL rows; the temporary database and capture driver are disposable.
+The frozen legacy fixture retains its provenance at `85632cb3385dc49ca00e29d2e60a67e60c049edf`. To reproduce the rows, use a temporary detached checkout of the current Prepare revision `48dfb6678eabf387cda271547df1fe25555b5dd8` and compare the capture with the frozen values. Run a disposable test driver there against `SqliteLedger::evaluate_and_record` and the existing audited reader with a fixed clock, constructed verified mandate/proof values and exact decimal facts. Produce a permit with a sum and its chained denial. Retain the separate legacy empty-chain pre-gate denial captured through `SqliteLedger::record_denial`. From the baseline database export the receipt columns in sequence order and the matching call and sum counter rows. Retain the exact TEXT contents and nullable fields, including `chain_ids_json`, escaped action, resource components and denial reason. Verify the source database's audit succeeds before freezing those values. Record the prepared revision, exact evaluation inputs and capture recipe with the fixture. Use package-local helper functions to construct legacy grants and revocations from the public fields at the prepare revision. Keep their AST, proof metadata and expected bytes stable if the fixtures later switch to supported constructors on the HF-107 joined revision. The committed proof is a text fixture of logical SQL rows. Use a disposable database and capture driver.
 
 In the compatibility test, seed those frozen rows into a disposable current-schema database and read them through `SqliteLedger::list_receipts`. Pin the two expected hashes from the fixture. Load the frozen v1 permit and denial into the public cursor in order and confirm its tip equals the second pinned v1 hash. Pass that exact hash as the predecessor to the public v2 permit gate with the valid asymmetric fixture below. Require Permit and compare the actual returned receipt and its decoded predecessor to the second pinned hash. Use the core reference encoder to frame the expected body with the present predecessor flag, frozen second hash, ordered IDs, the two distinct charge groups and the independently reconstructed evidence digest. Freeze that frame as `mixed_asymmetric_permit`. In ledger take the expected frame and independently computed final tip from this named record. Compare the gate's complete encoding with these frozen bytes. Append the actual gate bytes unchanged to the in-memory cursor holding the prefix, require success, assert that exact tip and verify the same sequence against it. Repeat with an absent predecessor using a fresh cursor holding the same prefix. Require a genesis permit with the same charges and evidence, a distinct hash and rejection of its bytes by that cursor without state change. Keep the independent decoder vectors as separate controls. Query the stored prefix again for exact equality. Compare every original TEXT cell byte-for-byte, typed INTEGER and NULL cells, and both hashes.
 
@@ -55,11 +72,41 @@ Keep the original one-sum vector's fields with absent predecessor and replace it
 
 ## Codec test boundaries
 
-Place private unit tests in `crates/handfest-core/src/receipt/codec_tests.rs` as an external cfg(test) child of `receipt::codec`. Retain the module name `tests` and every assertion. Check file counts with `wc -l` after formatting. At most 800 lines per production file and 2,000 per test file. Check the public builder links with `RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" cargo doc --locked --no-deps -p handfest-core`. Check the missing USD sum on an existing row against the isolated scope 20 example and typed control. Run `cargo test --locked -p handfest-core --lib receipt::codec::` and confirm execution by name. Use the same private accumulator, canonical ordering, seal and encoder operations used by authorization. Construct the synthetic vectors at this internal seam from their actual fields, including artificial IDs and evidence commitment. Supply unsorted raw rows directly to the production accumulator. Never presort with the independent fixture builder. Exercise both group insertion orders, both orders of the two-sum vector and all six insertion orders of the unequal-length vector, and compare the resulting body, digest and full frame against the independently pinned bytes. Exercise equivalent decimal scales at the same seam. Do not expose a public receipt constructor for these tests.
+After verified candidate reuse and before extracting the module, capture the complete unit-test inventory with `cargo test --locked -p handfest-core --lib receipt::codec:: -- --list --format pretty`. Preserve the source of the original inline module for comparison. Move its entire body into `crates/handfest-core/src/receipt/codec_tests.rs`. Declare it from the codec using `#[cfg(test)]`, `#[path = "codec_tests.rs"]` and `mod tests;`. The module remains `receipt::codec::tests` and keeps the existing private oracle and access. Compare the dedented original body against the extracted body before formatting. Preserve every test and assertion.
+
+After formatting, record both physical line counts and verify the private test inventory and successful execution in the checkout and extracted core package. Require the exact full names and multiplicities from the candidate inventory in each list and passing run. Confirm the packaged source matches the checkout. [Package procedure](#package-independence) · [Coverage procedure](#affected-production-coverage)
+
+```bash
+codec=crates/handfest-core/src/receipt/codec.rs
+codec_tests=crates/handfest-core/src/receipt/codec_tests.rs
+wc -l "$codec" "$codec_tests"
+test "$(wc -l < "$codec")" -le 800
+test "$(wc -l < "$codec_tests")" -le 2000
+cargo test --locked -p handfest-core --lib receipt::codec::
+```
+
+Use the same private accumulator, canonical ordering, seal and encoder operations used by authorization. Construct the synthetic vectors at this internal seam from their actual fields, including artificial IDs and evidence commitment. Supply unsorted raw rows directly to the production accumulator. Never presort with the independent fixture builder. Exercise both group insertion orders, both orders of the two-sum vector and all six insertion orders of the unequal-length vector, and compare the resulting body, digest and full frame against the independently pinned bytes. Exercise equivalent decimal scales at the same seam. Do not expose a public receipt constructor for these tests.
 
 Keep independent wire framing and public verify, decode, inspect and re-encode comparisons in the codec integration tests. Only canonical frames can reach the public encoder through the decoder. Independently rehash every wrong order for the public refusals. Use the gate only for real mandate IDs and evaluated inputs.
 
 Using the genesis actor, action, resource and time, frame a permit with no predecessor, zero chain count, zero groups, a present synthetic digest and a fresh correct trailer. Require EmptyPermitChain with an unchanged empty cursor. On that same cursor require success and the independently computed tip for the corresponding one-hop and one-group permit with call increment one. Retain the legitimate empty-chain denial. Removing just the nonempty permit check must fail this comparison while group equality and trailer verification still pass.
+
+## Pre-gate builder rustdoc
+
+Use fully qualified intra-doc targets `crate::receipt::RefusalCode::PreGate` and `crate::receipt::EvidenceState::NotEvaluated` in the public builder. Build core rustdoc in a fresh temporary target directory with broken links denied. Record the command and inspect the builder page for both links and the destination pages for both variant anchors.
+
+```bash
+set -euo pipefail
+hf109_doc_target=$(mktemp -d)
+RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" \
+    cargo doc --locked --no-deps -p handfest-core --target-dir "$hf109_doc_target"
+hf109_doc="$hf109_doc_target/doc/handfest_core"
+builder_doc="$hf109_doc/gate/fn.build_denial_receipt_v2.html"
+rg -o 'href="[^"]*enum\.RefusalCode\.html#variant\.PreGate"' "$builder_doc"
+rg -o 'href="[^"]*enum\.EvidenceState\.html#variant\.NotEvaluated"' "$builder_doc"
+rg -o 'id="variant\.PreGate"' "$hf109_doc/receipt/enum.RefusalCode.html"
+rg -o 'id="variant\.NotEvaluated"' "$hf109_doc/receipt/enum.EvidenceState.html"
+```
 
 ## Repeated sum limits
 
@@ -87,6 +134,15 @@ Use one mandate with two distinct bounds 5.0 and 10.0 for the same USD resource.
 1. In the two-sum v2 genesis vector repeat the first ordered ID as the third hop, so the exact chain is 22, 11, 22 with each byte repeated 32 times. Keep precisely the original two groups in sorted order 11 then 22. In this codec-only input require the 492-byte frame with SHA-256 `6af9b5e18d615227a0442470e5b615946c25dbc80177e32bec854500d3ec8d87`. Check the original three ordered IDs, both exact sums, exactly one call per group and unchanged aggregate evidence. Move the repetition to the second hop, keeping groups fixed. The resulting 22, 22, 11 frame has the same length and SHA-256 `33c7b31403c20afa27d92af0217ee21096630f4757473ba577cc15199d6f3e97`. Require precise private construction and public decode, append and re-encode comparisons on each vector. Add a duplicate group in sorted position and rehash. Require DuplicateChargeKey without advancing the cursor. Counting groups per hop, deduplicating the ordered chain or accepting duplicate groups must fail independently. This tests the format. No signed-chain reachability claim follows.
 2. With a fixed real call-only mandate, a positive call bound and no sum row, compare a completely absent mandate row to a snapshot made with set_calls(id, 0). Require identical permits and charges. In the independent expected maps, exactly the scope 18 prior differs, from absent tag 0 to unsigned tag 6 and eight zero bytes.
 3. Separately use one real mandate with a positive call limit and an affordable USD sum. Set the same call count explicitly on both existing rows. Leave the sum slot absent on one and use set_sum for an explicit zero on the other. Only scope 20 changes, from absent tag 0 to decimal tag 4 and length-framed `0.0`. Scope 18 remains present with identical bytes. Require identical permit and charges. In each comparison freeze both complete independent preimages, compare the exact differing key set and both expected digests and receipts, and require unequal commitments. Defaulting either absence to zero before observing it must fail the corresponding trial.
+
+Run the named scope 20 fixture in checkout and exercise it again in the packaged core suite.
+
+```bash
+cargo test --locked -p handfest-core --test receipt_v2_evidence_tests -- \
+    --exact t015_isolated_scope_20_sum_absence_vs_explicit_zero
+```
+
+Use the candidate fixture's call limit 5, prior calls 2, USD `resource.amount` sum limit `10.0` and amount `2.0`. Keep the request, evaluated chain, time and both existing rows identical except for the stored USD sum slot. The independent encoder produces both complete preimages from the fixed inputs. Compare the full ordered observation sequences and prove equal scope 18 bytes, equal scope 19 bytes and an unchanged scope 20 key. The only value-byte substitution is `00` versus `04 0000000000000003 302e30`. Compare both independently computed digests with the actual receipt states. Construct both complete expected permit frames from their respective commitments and the same expected group, one call and `USD resource.amount = 2.0`. Compare actual encoded bytes and trailers in each case, decode both and assert the exact permit verdict and equal charges. Keep the paired cases and independent comparisons in the existing named test. Check that the public reference describes both encodings and the distinction between absent prior, explicit zero and skipped lookup. [Scope and tags](contracts/README.md#private-evidence-preimage)
 
 ## Historical pre-gate denial
 
@@ -319,7 +375,7 @@ Run in Bash from the clean committed implementation with rustup, Cargo, GNU tar 
 
 Use the following independent release inventory for SC-009 and T020. Its source is `specs/071-hf-109/quickstart.md` at prepare `85632cb3385dc49ca00e29d2e60a67e60c049edf` with SHA-256 `ebce4446fbca51454def1fea1f7a9646ade2cf6eccc56b7f291ed267d295c66e`. Freeze it before implementation. Each row represents one distinct pinned complete frame and carries a stable case ID, byte length, expected typed outcome and full trailer. Keep all additional prepared observations and assertions, including the separate six evidence digests, three mandate IDs, cursor errors and other input orders. P05 describes public rejection of the rehashed malformed frame, P15 describes the decoded standalone denial and still requires the separate wrong-link refusal on a populated cursor.
 
-Designate one primary test execution for each case in the core suite. Emit one line in the exact format below only after the actual row has completed all its original assertions. Report the ID from the executed case and derive length and lowercase trailer from the bytes exercised and the outcome from the actual typed result. Check the full bytes using the single independent oracle and the specified inputs first. No output generated by reading the expected inventory, by enumerating test names or from a loop over unexecuted fixtures. Other permutations and secondary tests must still pass without duplicating the primary line. Capture successful test output with `--show-output`. Compare sorted complete rows including multiplicity from the checkout before packaging, then from the isolated core package. Require exactly 25 distinct IDs in both and the same complete expected lines. In a separate disposable copy remove only the P12 row before running checkout tests while keeping the test function and P11. Confirm the named test still runs, all other rows are intact and the inventory comparison fails specifically on P12 before packaging. Separately duplicate a row and change one reported value. Require independent failures, restore between trials and rerun.
+Designate one primary test execution for each case in the core suite. Emit one line in the exact format below only after the actual row has completed all its original assertions. Report the ID from the executed case and derive length and lowercase trailer from the bytes exercised and the outcome from the actual typed result. Check the full bytes using the single independent oracle and the specified inputs first. No output generated by reading the expected inventory, by enumerating test names or from a loop over unexecuted fixtures. Other permutations and secondary tests must still pass without duplicating the primary line. Capture successful test output with `--show-output`. Compare sorted complete rows including multiplicity from the checkout before packaging, then from the isolated core package. Require exactly 25 distinct IDs in both and the same complete expected lines. Run the [checkout source controls](#checkout-source-controls) before packaging.
 
 Also install the minimum Rust 1.88.0 toolchain locally if absent. Build both locked production libraries together and each extracted package with that compiler, keeping compiler and Cargo version output. These additional builds use isolated target directories. Retain all pinned 1.98.0 commands and package checks. Missing tools or failed builds leave compatibility unverified.
 
@@ -421,6 +477,7 @@ for pkg in core ledger; do
     if test "$pkg" = ledger; then destination="$ledger_root"; fi
     tar -xf "$file" --strip-components=1 -C "$destination"
 done
+cmp crates/handfest-core/src/receipt/codec_tests.rs "$core_root/src/receipt/codec_tests.rs"
 cp -R "$core_root/src" "$core_root/Cargo.toml" "$ledger_root/dep/"
 test ! -e "$ledger_root/dep/tests"
 test ! -e "$ledger_root/dep/specs"
@@ -453,6 +510,18 @@ PY
 minimum_build ledger --config "$ledger_patch" -p handfest-ledger
 inventory package receipt_version_compatibility_tests cargo test --config "$ledger_patch" --locked -p handfest-ledger --test receipt_version_compatibility_tests
 ```
+
+### Checkout source controls
+
+Perform these controls before packaging from a disposable copy of the corrected implementation. Use the checkout inventory block through `compare_rows checkout` for the six focused targets, including the four core integration suites, private codec unit tests and ledger compatibility tests. Capture each trial in a separate evidence directory with the same frozen expected rows and the same complete test names. Run the clean baseline first and require all 25 rows. Keep the captured output intact. [Review 694 control procedure](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/before.py) · [Historical checkout commands](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/checkout.sh)
+
+| Trial | Only source edit in `crates/handfest-core/tests/receipt_v2_codec_tests.rs` | Required checkout comparison |
+| --- | --- | --- |
+| Omission | In `t005_t006_repeated_chain_ids_and_max_scale_zero_mantissa`, delete the P12-only construction, assertions and emission. The block starts at `let mut b2 = RawFrameBuilder::permit_two_sum(None);` in that test and ends before `let mut dup = RawFrameBuilder::permit_two_sum(None);`. Preserve the P11 case, named function and subsequent checks. Execute that named test through its checkout integration suite with this source edit in place. | The named test passes. P11 appears exactly once. Of 24 actual rows, the only missing row is `P12_ids_22_22_11`, with no extras. |
+| Duplicate | Starting from restored source, add one copy of the P12 emit call at its original site. | The named test passes and the only extra row is one copy of P12, for 26 actual rows. |
+| Changed value | Starting from restored source, change the P12 emit case ID from `P12_ids_22_22_11` to `P12_ids_22_11_22` in that call alone. | The named test passes. There are 25 actual rows, with exactly the original P12 row missing and the altered row extra. |
+
+In every trial compare the complete sorted rows, including multiplicity. Confirm that the comparison itself fails and that each other full row, including P11, remains intact. For each trial retain the source diff, compile and execution commands, exact listed and passed test names, original captured output, actual rows and comparison result. Restore the source after each trial, verify the source is clean and rerun all focused checkout suites. Each restoration must match all 25 complete rows with no extras, omissions or count differences. Package only after the final restored checkout comparison passes. Compare the isolated core package to the same frozen inventory. [Historical comparison results](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/observations.json)
 
 ## Affected production coverage
 
@@ -515,7 +584,7 @@ hf109_profile="-instr-profile=$hf109_cov/merged.profdata"
     > "$hf109_cov/coverage.json"
 ```
 
-Record per-file covered and total executable production lines and branch outcomes for every Rust production path in `repos.yaml`, including unchanged and unvisited functions in those files. Reconcile the manifest against the report. For a file with no emitted locations, identify the declarations or compilation configuration that account for it. Verify the named suites passed under instrumentation and that the reports contain actual branch counts from the evaluator and decoder. Missing data or a filtered denominator does not satisfy the check. Separate colocated test-only lines from production by their source ranges. Preserve the location and outcome counts, including zero counts. If a production configuration is absent from the host all-feature run, collect a matching report from that configuration and reconcile its locations too. The 32-bit decoder proof remains required.
+Record per-file covered and total executable production lines and branch outcomes for every Rust production path in `repos.yaml`, including unchanged and unvisited functions in those files. Reconcile the manifest against the report. For a file with no emitted locations, identify the declarations or compilation configuration that account for it. Verify the named suites passed under instrumentation and that the reports contain actual branch counts from the evaluator and decoder. Missing data or a filtered denominator does not satisfy the check. Classify `crates/handfest-core/src/receipt/codec_tests.rs` as a separate test-only source, retain its execution results and exclude its lines and branch outcomes from the production denominator. Report the codec's whole physical file length separately. Separate any other colocated test-only lines by their source ranges. Preserve the location and outcome counts, including zero counts. If a production configuration is absent from the host all-feature run, collect a matching report from that configuration and reconcile its locations too. The 32-bit decoder proof remains required.
 
 For every uncovered production line or branch outcome record the file, line and branch arm, the targeted test that closes the gap and the rerun result. For a genuinely unreachable arm, give its enforcing type or prior invariant, identify the tested boundary and cite its exact assertion and observed result. Remove unnecessary defensive paths where the design allows it. Preserve raw counts alongside the reconciliation. Completion requires 100% of reachable production lines and branch outcomes covered and every remaining location justified. Where LLVM omits a source-level decision, identify the guard and record the targeted assertions and mutation result for its reachable outcomes.
 
