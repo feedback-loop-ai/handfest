@@ -80,3 +80,7 @@ The operator-controlled Unix host and continuously retained installation assumpt
 ### Review evidence and limits
 
 Keep the existing numbered 6398 controls, the 14 stable IDs from review 352 and both sets of five #689 findings traceable to fresh proof. For each case record the exact artifact and action under test, the targeted changed input or guard, the precise refusal or operand mismatch and the restored result. Record separately the file publication and ledger recording observations, queued and actual consumer calls, and fixture-only limits. Review 352 closed the historical evidence-availability finding after seeing the adjacent bundle. Make the new logs and digests independently accessible on the delivered revision as well. [Earlier controls](quickstart.md#earlier-review-controls) · [Review 352 proof](quickstart.md#follow-up-verification-for-review-352) · [Entry 689 proof](quickstart.md#entry-689-proof)
+
+## Existing-profile first use
+
+Use the [first-use controls](contracts/README.md#first-use-controls) to bind the reviewed public actor in the restricted reader and to validate every reconstructed operand before any output. Require genuine first use, selected template identity and bytes, and exclusive creation of the active policy. Keep every CLI evaluation inert. Execute the publisher only in the disposable fixture. T013 and T017 cover the two database basenames and all three transaction companions independently. Neither the accepted arities nor a successful prior check authorizes later use without revalidation.
