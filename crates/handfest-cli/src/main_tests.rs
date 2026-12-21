@@ -1675,31 +1675,201 @@ fn find_profile_dir() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-fn find_rlib_in(dirs: &[std::path::PathBuf], crate_name: &str) -> std::path::PathBuf {
-    let prefix = format!("lib{crate_name}-");
-    let mut matches: Vec<_> = dirs
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
+fn current_test_fingerprint_json(profile: &std::path::Path) -> serde_json::Value {
+    let exe = std::env::current_exe().unwrap();
+    let stem = exe.file_stem().unwrap().to_str().unwrap();
+    let unit_hash = stem.rsplit_once('-').expect("test binary unit hash").1;
+    let fingerprint_dir = std::fs::read_dir(profile.join(".fingerprint"))
+        .unwrap()
         .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().and_then(|e| e.to_str()) == Some("rlib")
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(&prefix))
+        .map(|entry| entry.path())
+        .find(|dir| {
+            dir.is_dir()
+                && dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
         })
-        .collect();
-    matches.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    let rlib = matches
-        .pop()
-        .unwrap_or_else(|| panic!("missing rlib for {crate_name}"));
+        .expect("current test fingerprint directory");
+    let json_path = std::fs::read_dir(&fingerprint_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .expect("current test fingerprint json");
+    serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap()
+}
+
+fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
+    fingerprint["deps"]
+        .as_array()
+        .expect("fingerprint deps")
+        .iter()
+        .find(|dep| dep.get(1).and_then(|v| v.as_str()) == Some(crate_name))
+        .and_then(|dep| dep.get(3).and_then(|v| v.as_u64()))
+        .unwrap_or_else(|| panic!("fingerprint lacks dependency {crate_name}"))
+}
+
+fn dependency_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    metadata_hash: u64,
+) -> std::path::PathBuf {
+    let expected = format!("{:016x}", metadata_hash.swap_bytes());
+    std::fs::read_dir(profile.join(".fingerprint"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|dir| {
+            std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
+                .is_ok_and(|text| text.trim() == expected)
+        })
+        .unwrap_or_else(|| {
+            panic!("missing build fingerprint for {crate_name} hash {metadata_hash}")
+        })
+}
+
+fn rlib_from_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    fingerprint_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let suffix = fingerprint_dir
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .rsplit_once('-')
+        .expect("fingerprint unit suffix")
+        .1;
+    let rlib = profile
+        .join("deps")
+        .join(format!("lib{crate_name}-{suffix}.rlib"));
+    assert!(rlib.is_file(), "missing candidate rlib {}", rlib.display());
     let rmeta = rlib.with_extension("rmeta");
     if rmeta.is_file() {
         rmeta
     } else {
         rlib
     }
+}
+
+fn fixture_rlib_for_test(
+    profile: &std::path::Path,
+    test_fingerprint: &serde_json::Value,
+    crate_name: &str,
+    matched_deps: &[&str],
+) -> std::path::PathBuf {
+    let hash = dependency_hash(test_fingerprint, crate_name);
+    let dir = dependency_fingerprint_dir(profile, crate_name, hash);
+    let fingerprint: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(format!("lib-{crate_name}.json"))).unwrap(),
+    )
+    .unwrap();
+    for dep in matched_deps {
+        assert_eq!(
+            dependency_hash(&fingerprint, dep),
+            dependency_hash(test_fingerprint, dep),
+            "selected {crate_name} build was not linked against the candidate {dep} build"
+        );
+    }
+    rlib_from_fingerprint_dir(profile, crate_name, &dir)
+}
+
+fn current_ledger_rlib() -> std::path::PathBuf {
+    let profile = find_profile_dir();
+    let test_fingerprint = current_test_fingerprint_json(&profile);
+    fixture_rlib_for_test(
+        &profile,
+        &test_fingerprint,
+        "handfest_ledger",
+        &["handfest_core"],
+    )
+}
+
+fn write_fingerprint(
+    profile: &std::path::Path,
+    crate_name: &str,
+    unit_suffix: &str,
+    metadata_hash: u64,
+    deps: &[(&str, u64)],
+) {
+    let dir = profile
+        .join(".fingerprint")
+        .join(format!("{}-{unit_suffix}", crate_name.replace('_', "-")));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("lib-{crate_name}")),
+        format!("{:016x}", metadata_hash.swap_bytes()),
+    )
+    .unwrap();
+    let deps_json: Vec<String> = deps
+        .iter()
+        .map(|(name, hash)| format!("[0,\"{name}\",false,{hash}]"))
+        .collect();
+    std::fs::write(
+        dir.join(format!("lib-{crate_name}.json")),
+        format!("{{\"deps\":[{}]}}", deps_json.join(",")),
+    )
+    .unwrap();
+}
+
+fn write_synthetic_rlib(
+    profile: &std::path::Path,
+    crate_name: &str,
+    unit_suffix: &str,
+) -> std::path::PathBuf {
+    let deps = profile.join("deps");
+    std::fs::create_dir_all(&deps).unwrap();
+    let path = deps.join(format!("lib{crate_name}-{unit_suffix}.rlib"));
+    std::fs::write(&path, b"synthetic").unwrap();
+    path
+}
+
+#[test]
+fn hf107_downstream_ledger_error_ignores_stale_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path();
+    let core_hash = 0x0102_0304_0506_0708u64;
+    let ledger_hash = 0x1112_1314_1516_1718u64;
+    let stale_ledger_hash = 0x2122_2324_2526_2728u64;
+    write_fingerprint(profile, "handfest_core", "aaaaaaaaaaaaaaaa", core_hash, &[]);
+    write_fingerprint(
+        profile,
+        "handfest_ledger",
+        "bbbbbbbbbbbbbbbb",
+        ledger_hash,
+        &[("handfest_core", core_hash)],
+    );
+    let ledger_rlib = write_synthetic_rlib(profile, "handfest_ledger", "bbbbbbbbbbbbbbbb");
+    write_fingerprint(
+        profile,
+        "handfest_ledger",
+        "cccccccccccccccc",
+        stale_ledger_hash,
+        &[("handfest_core", core_hash)],
+    );
+    let stale_rlib = write_synthetic_rlib(profile, "handfest_ledger", "cccccccccccccccc");
+    std::fs::File::options()
+        .write(true)
+        .open(&stale_rlib)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    let test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
+        "{{\"deps\":[[0,\"handfest_core\",false,{core_hash}],[0,\"handfest_ledger\",false,{ledger_hash}]]}}"
+    ))
+    .unwrap();
+    assert_eq!(
+        fixture_rlib_for_test(
+            profile,
+            &test_fingerprint,
+            "handfest_ledger",
+            &["handfest_core"]
+        ),
+        ledger_rlib,
+        "must use the current test build, not a newer cached ledger"
+    );
 }
 
 #[test]
@@ -1721,8 +1891,9 @@ fn hf107_downstream_ledger_error_example() {
         .unwrap()
         .0;
 
-    let dirs = collect_rlib_dirs(&find_profile_dir());
-    let ledger_rlib = find_rlib_in(&dirs, "handfest_ledger");
+    let profile = find_profile_dir();
+    let dirs = collect_rlib_dirs(&profile);
+    let ledger_rlib = current_ledger_rlib();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |name: &str, code: &str| {
         let rs = tmp.path().join(format!("{name}.rs"));

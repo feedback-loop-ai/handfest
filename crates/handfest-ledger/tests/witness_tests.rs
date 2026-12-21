@@ -962,7 +962,6 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
         &sidecar,
     )
     .unwrap();
-
     // 1. Failed SyncStrict anchor rolls back Permit receipt AND quota burn.
     let err = ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
@@ -974,7 +973,6 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
     assert_eq!(ledger.verify_integrity().unwrap(), 0);
     assert_eq!(ledger.track_record(&actor_key).unwrap().permits, 0);
     assert!(!sidecar.exists());
-
     // 2. Failed SyncStrict anchor on record_revocation rolls back revocation row.
     let rev = make_revocation(&root_key, b"rollback-rev", NOW + 5, "should roll back");
     let rev_err = ledger.record_revocation(&rev, "deadbeef").unwrap_err();
@@ -984,7 +982,6 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
     ));
     assert!(ledger.load_revocations().unwrap().is_empty());
     assert!(!sidecar.exists());
-
     // 3. Once witness recovers, retrying the LIMIT 1 calls Permit succeeds with full quota.
     witness.set_fail_anchor(None);
     let (verdict, _) = ledger
@@ -994,25 +991,21 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
     assert_eq!(ledger.verify_integrity().unwrap(), 1);
     assert_eq!(ledger.checkpoint_count().unwrap(), 1);
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 1);
-
     // 4. Subsequent call hits LIMIT 1 calls (Deny, no extra checkpoint).
     let (v2, _) = ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 11)
         .unwrap();
     assert!(matches!(v2, Verdict::Deny { .. }));
     assert_eq!(ledger.checkpoint_count().unwrap(), 1);
-
     // 5. Deleting sidecar causes AnchoredLedger::verify_witness_checkpoints to fail closed.
     fs::remove_file(&sidecar).unwrap();
     assert!(matches!(
         ledger.verify_witness_checkpoints(),
         Err(LedgerError::Integrity(_))
     ));
-
     // 6. BatchEvery boundary failure also rolls back receipt + quota cleanly.
     assert_batch_rollback_on_witness_failure(&dir, &chain, &req);
 }
-
 #[test]
 fn idempotent_revocation_replay_performs_zero_redundant_witness_calls() {
     let dir = TempDir::new().unwrap();
@@ -1037,12 +1030,10 @@ fn idempotent_revocation_replay_performs_zero_redundant_witness_calls() {
     assert_eq!(ledger.checkpoint_count().unwrap(), 1);
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 1);
 }
-
 #[cfg(unix)]
 #[test]
 fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidecars() {
     use std::os::unix::fs::{symlink, PermissionsExt};
-    use std::process::Command;
     let dir = TempDir::new().unwrap();
     let real_db = dir.path().join("real.sqlite");
     let link_db = dir.path().join("link.sqlite");
@@ -1074,7 +1065,6 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     );
     drop(ledger);
     drop(ro);
-
     // 1. Symlink sidecar is rejected on both read and append (rolling back SQLite write).
     let target_file = dir.path().join("decoy.jsonl");
     fs::write(&target_file, fs::read(&real_sidecar).unwrap()).unwrap();
@@ -1104,32 +1094,41 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     );
     assert_eq!(sym_writer.verify_integrity().unwrap(), 1);
     drop(sym_writer);
-
     // 2. FIFO sidecar is rejected immediately via fstat is_file() without blocking on read/append.
-    fs::remove_file(&real_sidecar).unwrap();
-    let status = Command::new("mkfifo").arg(&real_sidecar).status().unwrap();
+    assert_fifo_sidecar_rejected_on_read_and_append(&real_db, &real_sidecar);
+}
+
+fn assert_fifo_sidecar_rejected_on_read_and_append(
+    real_db: &std::path::Path,
+    real_sidecar: &std::path::Path,
+) {
+    use std::process::Command;
+    let (chain, req, _, _) = fixture_chain_and_req();
+    let witness = RecordingWitness::new("mock");
+    let mut reg = WitnessRegistry::new();
+    reg.register(witness.clone()).unwrap();
+    fs::remove_file(real_sidecar).unwrap();
+    let status = Command::new("mkfifo").arg(real_sidecar).status().unwrap();
     assert!(status.success(), "mkfifo failed");
-    let ro = SqliteLedger::open_read_only(&real_db).unwrap();
+    let ro = SqliteLedger::open_read_only(real_db).unwrap();
     let fifo_read_err =
-        verify_ledger_witness_checkpoints(&ro, &real_sidecar, &reg, true, true, None).unwrap_err();
+        verify_ledger_witness_checkpoints(&ro, real_sidecar, &reg, true, true, None).unwrap_err();
     assert!(
         matches!(fifo_read_err, LedgerError::Integrity(ref msg) if msg.contains("must be a regular file")),
         "expected non-regular file rejection on FIFO read, got: {fifo_read_err}"
     );
     drop(ro);
-
-    // Open a non-blocking reader on the FIFO so O_WRONLY|O_NONBLOCK open succeeds and fstat is_file()
-    // is the exact guard rejecting the append before any byte is written!
+    // Open a non-blocking reader so O_WRONLY|O_NONBLOCK open succeeds and fstat is_file() guards append.
     let _fifo_reader = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&real_sidecar)
+        .open(real_sidecar)
         .unwrap();
     let mut fifo_writer = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&real_db).unwrap(),
+        SqliteLedger::open(real_db).unwrap(),
         witness,
         WitnessPolicy::SyncStrict,
-        &real_sidecar,
+        real_sidecar,
     )
     .unwrap();
     let fifo_write_err = fifo_writer
@@ -1141,7 +1140,6 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     );
     assert_eq!(fifo_writer.verify_integrity().unwrap(), 1);
 }
-
 #[derive(Clone)]
 struct SyncMockWitness;
 impl CheckpointWitness for SyncMockWitness {

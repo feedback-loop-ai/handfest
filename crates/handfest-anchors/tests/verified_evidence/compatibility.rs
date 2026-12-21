@@ -1668,7 +1668,6 @@ fn collect_rlib_dirs(profile_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         .filter(|out| out.is_dir())
         .collect()
 }
-
 fn find_profile_dir() -> std::path::PathBuf {
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
@@ -1676,37 +1675,211 @@ fn find_profile_dir() -> std::path::PathBuf {
         .expect("target profile directory")
         .to_path_buf()
 }
-
-fn find_rlibs_in(dirs: &[std::path::PathBuf], crate_name: &str) -> Vec<std::path::PathBuf> {
-    let prefix = format!("lib{crate_name}-");
-    let mut matches: Vec<_> = dirs
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
+fn current_test_fingerprint_json(profile: &std::path::Path) -> serde_json::Value {
+    let exe = std::env::current_exe().unwrap();
+    let stem = exe.file_stem().unwrap().to_str().unwrap();
+    let unit_hash = stem.rsplit_once('-').expect("test binary unit hash").1;
+    let fingerprint_dir = std::fs::read_dir(profile.join(".fingerprint"))
+        .unwrap()
         .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().and_then(|e| e.to_str()) == Some("rlib")
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(&prefix))
+        .map(|entry| entry.path())
+        .find(|dir| {
+            dir.is_dir()
+                && dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
         })
-        .collect();
-    matches.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    matches.reverse();
-    matches
-        .into_iter()
-        .map(|rlib| {
-            let rmeta = rlib.with_extension("rmeta");
-            if rmeta.is_file() {
-                rmeta
-            } else {
-                rlib
-            }
-        })
-        .collect()
+        .expect("current test fingerprint directory");
+    let json_path = std::fs::read_dir(&fingerprint_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .expect("current test fingerprint json");
+    serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap()
 }
-
+fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
+    fingerprint["deps"]
+        .as_array()
+        .expect("fingerprint deps")
+        .iter()
+        .find(|dep| dep.get(1).and_then(|v| v.as_str()) == Some(crate_name))
+        .and_then(|dep| dep.get(3).and_then(|v| v.as_u64()))
+        .unwrap_or_else(|| panic!("fingerprint lacks dependency {crate_name}"))
+}
+fn dependency_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    metadata_hash: u64,
+) -> std::path::PathBuf {
+    let expected = format!("{:016x}", metadata_hash.swap_bytes());
+    std::fs::read_dir(profile.join(".fingerprint"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|dir| {
+            std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
+                .is_ok_and(|text| text.trim() == expected)
+        })
+        .unwrap_or_else(|| {
+            panic!("missing build fingerprint for {crate_name} hash {metadata_hash}")
+        })
+}
+fn rlib_from_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    fingerprint_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let suffix = fingerprint_dir
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .rsplit_once('-')
+        .expect("fingerprint unit suffix")
+        .1;
+    let rlib = profile
+        .join("deps")
+        .join(format!("lib{crate_name}-{suffix}.rlib"));
+    assert!(rlib.is_file(), "missing candidate rlib {}", rlib.display());
+    let rmeta = rlib.with_extension("rmeta");
+    if rmeta.is_file() {
+        rmeta
+    } else {
+        rlib
+    }
+}
+fn matched_core_rlibs(
+    profile: &std::path::Path,
+    test_fingerprint: &serde_json::Value,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let core_hash = dependency_hash(test_fingerprint, "handfest_core");
+    let anchors_hash = dependency_hash(test_fingerprint, "handfest_anchors");
+    let anchors_dir = dependency_fingerprint_dir(profile, "handfest_anchors", anchors_hash);
+    let anchors_fingerprint: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(anchors_dir.join("lib-handfest_anchors.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        dependency_hash(&anchors_fingerprint, "handfest_core"),
+        core_hash,
+        "selected anchors build was not linked against the candidate core build"
+    );
+    let core_dir = dependency_fingerprint_dir(profile, "handfest_core", core_hash);
+    (
+        rlib_from_fingerprint_dir(profile, "handfest_core", &core_dir),
+        rlib_from_fingerprint_dir(profile, "handfest_anchors", &anchors_dir),
+    )
+}
+fn current_core_rlibs() -> (std::path::PathBuf, std::path::PathBuf) {
+    let profile = find_profile_dir();
+    let test_fingerprint = current_test_fingerprint_json(&profile);
+    matched_core_rlibs(&profile, &test_fingerprint)
+}
+fn write_fingerprint(
+    profile: &std::path::Path,
+    crate_name: &str,
+    unit_suffix: &str,
+    metadata_hash: u64,
+    deps: &[(&str, u64)],
+) -> std::path::PathBuf {
+    let dir = profile
+        .join(".fingerprint")
+        .join(format!("{}-{unit_suffix}", crate_name.replace('_', "-")));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("lib-{crate_name}")),
+        format!("{:016x}", metadata_hash.swap_bytes()),
+    )
+    .unwrap();
+    let deps_json: Vec<String> = deps
+        .iter()
+        .map(|(name, hash)| format!("[0,\"{name}\",false,{hash}]"))
+        .collect();
+    std::fs::write(
+        dir.join(format!("lib-{crate_name}.json")),
+        format!("{{\"deps\":[{}]}}", deps_json.join(",")),
+    )
+    .unwrap();
+    dir
+}
+fn write_synthetic_rlib(
+    profile: &std::path::Path,
+    crate_name: &str,
+    unit_suffix: &str,
+) -> std::path::PathBuf {
+    let deps = profile.join("deps");
+    std::fs::create_dir_all(&deps).unwrap();
+    let path = deps.join(format!("lib{crate_name}-{unit_suffix}.rlib"));
+    std::fs::write(&path, b"synthetic").unwrap();
+    path
+}
+#[test]
+fn hf107_downstream_examples_ignore_stale_pairs_when_current_build_present() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path();
+    let core_hash = 0x0102_0304_0506_0708u64;
+    let anchors_hash = 0x1112_1314_1516_1718u64;
+    let stale_core_hash = 0x2122_2324_2526_2728u64;
+    let stale_anchors_hash = 0x3132_3334_3536_3738u64;
+    let core_dir = write_fingerprint(profile, "handfest_core", "aaaaaaaaaaaaaaaa", core_hash, &[]);
+    let anchors_dir = write_fingerprint(
+        profile,
+        "handfest_anchors",
+        "bbbbbbbbbbbbbbbb",
+        anchors_hash,
+        &[("handfest_core", core_hash)],
+    );
+    let core_rlib = write_synthetic_rlib(profile, "handfest_core", "aaaaaaaaaaaaaaaa");
+    let anchors_rlib = write_synthetic_rlib(profile, "handfest_anchors", "bbbbbbbbbbbbbbbb");
+    let stale_core_dir = write_fingerprint(
+        profile,
+        "handfest_core",
+        "cccccccccccccccc",
+        stale_core_hash,
+        &[],
+    );
+    write_fingerprint(
+        profile,
+        "handfest_anchors",
+        "dddddddddddddddd",
+        stale_anchors_hash,
+        &[("handfest_core", stale_core_hash)],
+    );
+    let stale_core_rlib = write_synthetic_rlib(profile, "handfest_core", "cccccccccccccccc");
+    let stale_anchors_rlib = write_synthetic_rlib(profile, "handfest_anchors", "dddddddddddddddd");
+    let stale_time = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    for path in [&stale_core_rlib, &stale_anchors_rlib] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(stale_time)
+            .unwrap();
+    }
+    let test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
+        "{{\"deps\":[[0,\"handfest_core\",false,{core_hash}],[0,\"handfest_anchors\",false,{anchors_hash}]]}}"
+    ))
+    .unwrap();
+    assert_eq!(
+        dependency_fingerprint_dir(profile, "handfest_core", core_hash),
+        core_dir
+    );
+    assert_eq!(
+        dependency_fingerprint_dir(profile, "handfest_anchors", anchors_hash),
+        anchors_dir
+    );
+    assert_ne!(
+        dependency_fingerprint_dir(profile, "handfest_core", core_hash),
+        stale_core_dir
+    );
+    assert_eq!(
+        matched_core_rlibs(profile, &test_fingerprint),
+        (core_rlib, anchors_rlib),
+        "must use the current test build pair, not a newer stale pair"
+    );
+}
 fn run_downstream_rustc(
     dirs: &[std::path::PathBuf],
     core_rlib: &std::path::Path,
@@ -1730,7 +1903,6 @@ fn run_downstream_rustc(
         .output()
         .unwrap()
 }
-
 #[test]
 fn hf107_downstream_examples() {
     let doc = include_str!("../../../../docs/reference/verified-evidence.md");
@@ -1742,36 +1914,19 @@ fn hf107_downstream_examples() {
         extract_doc_snippet(doc, "anchor-error"),
     ]
     .join("\n\n");
-    let dirs = collect_rlib_dirs(&find_profile_dir());
-    let core_rlibs = find_rlibs_in(&dirs, "handfest_core");
-    let anchors_rlibs = find_rlibs_in(&dirs, "handfest_anchors");
-    assert!(!core_rlibs.is_empty(), "missing handfest_core rlib");
-    assert!(!anchors_rlibs.is_empty(), "missing handfest_anchors rlib");
+    let profile = find_profile_dir();
+    let dirs = collect_rlib_dirs(&profile);
+    let (core_rlib, anchors_rlib) = current_core_rlibs();
     let tmp = tempfile::tempdir().unwrap();
     let ok_rs = tmp.path().join("ok_downstream.rs");
     let ok_out = tmp.path().join("libok_downstream.rlib");
     std::fs::write(&ok_rs, &src).unwrap();
-
-    let mut matched = None;
-    let mut last_stderr = String::new();
-    for anchors_rlib in &anchors_rlibs {
-        for core_rlib in &core_rlibs {
-            let ok = run_downstream_rustc(&dirs, core_rlib, anchors_rlib, &ok_rs, &ok_out);
-            if ok.status.success() {
-                matched = Some((core_rlib.clone(), anchors_rlib.clone()));
-                break;
-            }
-            last_stderr = String::from_utf8_lossy(&ok.stderr).into_owned();
-        }
-        if matched.is_some() {
-            break;
-        }
-    }
-    let (core_rlib, anchors_rlib) = matched.unwrap_or_else(|| {
-        panic!(
-            "verbatim docs examples must compile downstream against a matched core/anchors rlib pair:\n{last_stderr}"
-        )
-    });
+    let ok = run_downstream_rustc(&dirs, &core_rlib, &anchors_rlib, &ok_rs, &ok_out);
+    assert!(
+        ok.status.success(),
+        "verbatim docs examples must compile against the candidate core/anchors build:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
 
     let bad_src = src.replace(
         "Result<handfest_core::gate::VerifiedMandate, handfest_anchors::AnchorError>",
