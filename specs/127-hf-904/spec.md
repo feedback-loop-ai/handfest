@@ -122,3 +122,7 @@ Both independent analyses returned the same findings. Preserve each record in th
 **How is writer evidence separated?** For FR-007 and SC-005 keep the end-to-end refusals. Isolate wrong-kind detection on the revocation path and independently test changed but well-formed mandate words against the approved bytes. Exercise each envelope field rule with one fault in otherwise parseable JSON. All handoff writers remain inert.
 
 **How are refusal side effects counted?** Physical path or invalid hint failures precede all ID parsing. A valid but different public actor can require read-only parsing before the mismatch is known. A refusal never hands off an evaluation or releases a partial record. For first publication, distinguish failures before exclusive creation from a later transfer failure that may leave private bytes needing recovery.
+
+**Can rendering prove bootstrap eligibility?** No. A compatible template can be installed even though the resolved home would be unusable by an ordinary reader. Refuse such a handoff before init. Continue to accept an audited, writable existing ledger when the profile alone is absent.
+
+**What runs in a policy publication trial?** The exact reviewed first-policy procedure may use the disposable selected paths. The isolated test may observe and interrupt its file operations. Record the resulting file state separately from the reader and downstream recorder. The trial grants no permission to invoke a real signer, daemon or external service.
