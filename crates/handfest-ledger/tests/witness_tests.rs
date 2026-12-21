@@ -171,7 +171,6 @@ fn make_revocation(
         },
     )
 }
-
 #[test]
 fn checkpoint_digest_is_canonical_domain_separated_and_sensitive_to_every_field() {
     let base = LedgerCheckpoint {
@@ -194,7 +193,6 @@ fn checkpoint_digest_is_canonical_domain_separated_and_sensitive_to_every_field(
     let expected = *MandateId::sha256(&expected_preimage).as_bytes();
     assert_eq!(base.checkpoint_digest(), expected);
     assert_eq!(base.checkpoint_digest_hex(), encode_lower_hex(&expected));
-
     let diff_receipt_seq = LedgerCheckpoint {
         receipt_seq: 2,
         ..base.clone()
@@ -268,14 +266,12 @@ fn checkpoint_digest_is_canonical_domain_separated_and_sensitive_to_every_field(
         Err(WitnessError::InvalidCheckpoint(_))
     ));
 }
-
 #[test]
 fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("disabled.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (chain, req, root_key, actor_key) = fixture_chain_and_req();
-
     let witness = RecordingWitness::new("mock");
     let sql = SqliteLedger::open(&db_path).unwrap();
     let mut ledger = AnchoredLedger::with_checkpoint_file(
@@ -286,12 +282,10 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
     )
     .unwrap();
     assert_eq!(ledger.policy(), WitnessPolicy::Disabled);
-
     let (v1, _) = ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
     assert_eq!(v1, Verdict::Permit);
-
     let deny_req = ActionRequest {
         action: "git.branch.delete".to_string(),
         ..req.clone()
@@ -314,10 +308,8 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
             "fallback".to_string(),
         )
         .unwrap();
-
     let rev = make_revocation(&root_key, b"m1", NOW + 4, "retired");
     ledger.record_revocation(&rev, "aabbccdd").unwrap();
-
     assert_eq!(witness.anchor_count(), 0);
     assert_eq!(witness.verified_count(), 0);
     assert!(
@@ -370,7 +362,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(cp1.receipt_seq, 2);
     assert_eq!(cp1.receipt_hash, *r_permit.receipt_hash.as_bytes());
     assert_eq!(cp1.revocation_seq, 1);
-
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
     assert_eq!(witness.verified_count(), 2);
 
@@ -429,7 +420,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         action: "nope.action".to_string(),
         ..req.clone()
     };
-
     let bad_sql = SqliteLedger::open_in_memory().unwrap();
     assert!(matches!(
         AnchoredLedger::new(
@@ -442,7 +432,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         ),
         Err(LedgerError::Witness(WitnessError::InvalidConfig(_)))
     ));
-
     assert!(matches!(
         AnchoredLedger::new(
             SqliteLedger::open_in_memory().unwrap(),
@@ -460,7 +449,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         ),
         Err(LedgerError::Storage(_))
     ));
-
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -477,7 +465,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
     assert_eq!(witness.anchor_count(), 0);
-
     let rev1 = make_revocation(&root_key, b"b1", NOW + 1, "batch deferred");
     ledger.record_revocation(&rev1, "aabb").unwrap();
     assert_eq!(witness.anchor_count(), 0);
@@ -493,7 +480,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     assert_eq!(witness.anchor_count(), 1);
     assert_eq!(witness.anchored_checkpoints()[0].receipt_seq, 3);
     assert_eq!(witness.anchored_checkpoints()[0].revocation_seq, 1);
-
     drop(ledger);
     let witness2 = RecordingWitness::new("mock");
     let mut reopened = AnchoredLedger::with_checkpoint_file(
@@ -511,13 +497,11 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 4)
         .unwrap();
     assert_eq!(witness2.anchor_count(), 0);
-
     let rev2 = make_revocation(&root_key, b"b2", NOW + 5, "sync rev");
     reopened.record_revocation(&rev2, "ccdd").unwrap();
     assert_eq!(witness2.anchor_count(), 1);
     assert_eq!(witness2.anchored_checkpoints()[0].receipt_seq, 4);
     assert_eq!(witness2.anchored_checkpoints()[0].revocation_seq, 2);
-
     assert_eq!(reopened.verify_witness_checkpoints().unwrap(), 2);
 }
 
@@ -528,7 +512,6 @@ fn detects_sqlite_truncation_rewrite_and_revocation_rollback() {
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (chain, req, root_key, _) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
-
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
         witness.clone(),
@@ -615,7 +598,6 @@ fn detects_sqlite_truncation_rewrite_and_revocation_rollback() {
         "expected receipt hash mismatch, got: {rewrite_err}"
     );
     drop(rewritten_sql);
-
     assert_revocation_rollback_detected(&db_path, &sidecar, &backup_db, &reg);
 }
 
@@ -698,7 +680,6 @@ fn detects_sidecar_tampering_and_missing_sidecar() {
         verify_ledger_witness_checkpoints(&intact, &sidecar, &reg, true, true, None),
         Err(LedgerError::Integrity(_))
     ));
-
     let mut rec1: StoredCheckpoint = serde_json::from_str(lines[0]).unwrap();
     rec1.proof.proof_bytes_b64 = encode_standard(b"forged-witness-proof");
     rec1.record_hash = StoredCheckpoint::compute_record_hash(
@@ -729,7 +710,6 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("privacy.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
-
     let root_key =
         KeyId::parse("ed25519:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             .unwrap();
@@ -769,7 +749,6 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
         NOW + 10,
         "secret-revocation-reason-canary",
     );
-
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -792,7 +771,6 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
     ledger
         .record_revocation(&rev, "cafebabedeadbeef0123456789abcdef")
         .unwrap();
-
     let sidecar_text = fs::read_to_string(&sidecar).unwrap();
     let witness_debug = format!("{:?}", witness.anchored_checkpoints());
     let private_canaries = [
@@ -836,7 +814,6 @@ fn witness_kind_and_proof_validation_rejects_malformed_inputs() {
     assert!(validate_witness_kind("").is_err());
     assert!(validate_witness_kind("UPPER").is_err());
     assert!(validate_witness_kind("-bad").is_err());
-
     let bad_b64 = WitnessProof {
         witness_kind: "mock".to_string(),
         checkpoint_digest_hex: cp.checkpoint_digest_hex(),
@@ -900,7 +877,6 @@ fn disabled_policy_does_not_invoke_witness_kind_and_empty_ledger_verifies_zero()
     )
     .unwrap();
     assert_eq!(ledger_mem.verify_witness_checkpoints().unwrap(), 0);
-
     let ledger_file = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
         PanicKindWitness,
@@ -950,7 +926,6 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("rollback.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
-
     let root_key =
         KeyId::parse("ed25519:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             .unwrap();
@@ -978,10 +953,8 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
         resource_kind: "repo".to_string(),
         resource_id: "org/app".to_string(),
     };
-
     let witness = RecordingWitness::new("mock");
     witness.set_fail_anchor(Some(WitnessError::Backend("calendar offline".to_string())));
-
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
         witness.clone(),
@@ -1046,7 +1019,6 @@ fn idempotent_revocation_replay_performs_zero_redundant_witness_calls() {
     let db_path = dir.path().join("idempotent_rev.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (_chain, _req, root_key, _) = fixture_chain_and_req();
-
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -1055,12 +1027,10 @@ fn idempotent_revocation_replay_performs_zero_redundant_witness_calls() {
         &sidecar,
     )
     .unwrap();
-
     let rev = make_revocation(&root_key, b"idem-rev", NOW, "idempotent");
     let id1 = ledger.record_revocation(&rev, "aabbccdd").unwrap();
     assert_eq!(witness.anchor_count(), 1);
     assert_eq!(ledger.checkpoint_count().unwrap(), 1);
-
     let id2 = ledger.record_revocation(&rev, "aabbccdd").unwrap();
     assert_eq!(id1, id2);
     assert_eq!(witness.anchor_count(), 1);
@@ -1073,17 +1043,14 @@ fn idempotent_revocation_replay_performs_zero_redundant_witness_calls() {
 fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidecars() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::process::Command;
-
     let dir = TempDir::new().unwrap();
     let real_db = dir.path().join("real.sqlite");
     let link_db = dir.path().join("link.sqlite");
     let _ = SqliteLedger::open(&real_db).unwrap();
     symlink(&real_db, &link_db).unwrap();
-
     let real_sidecar = canonical_checkpoint_sidecar_path(&real_db).unwrap();
     let link_sidecar = canonical_checkpoint_sidecar_path(&link_db).unwrap();
     assert_eq!(real_sidecar, link_sidecar);
-
     let (chain, req, _, _) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
@@ -1096,10 +1063,8 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
-
     let mode = fs::metadata(&real_sidecar).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "sidecar must be created with 0o600 mode");
-
     let mut reg = WitnessRegistry::new();
     reg.register(witness.clone()).unwrap();
     let ro = SqliteLedger::open_read_only(&link_db).unwrap();
@@ -1115,7 +1080,6 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     fs::write(&target_file, fs::read(&real_sidecar).unwrap()).unwrap();
     fs::remove_file(&real_sidecar).unwrap();
     symlink(&target_file, &real_sidecar).unwrap();
-
     let ro = SqliteLedger::open_read_only(&real_db).unwrap();
     let sym_read_err =
         verify_ledger_witness_checkpoints(&ro, &real_sidecar, &reg, true, true, None).unwrap_err();
@@ -1124,7 +1088,6 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
         "expected symlink rejection on read, got: {sym_read_err}"
     );
     drop(ro);
-
     let mut sym_writer = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&real_db).unwrap(),
         witness.clone(),
@@ -1146,7 +1109,6 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     fs::remove_file(&real_sidecar).unwrap();
     let status = Command::new("mkfifo").arg(&real_sidecar).status().unwrap();
     assert!(status.success(), "mkfifo failed");
-
     let ro = SqliteLedger::open_read_only(&real_db).unwrap();
     let fifo_read_err =
         verify_ledger_witness_checkpoints(&ro, &real_sidecar, &reg, true, true, None).unwrap_err();
@@ -1206,12 +1168,10 @@ impl CheckpointWitness for SyncMockWitness {
 #[test]
 fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit() {
     use std::sync::{Arc, Barrier};
-
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("concurrent.sqlite");
     let _ = SqliteLedger::open(&db_path).unwrap();
     let sidecar = canonical_checkpoint_sidecar_path(&db_path).unwrap();
-
     let (chain, req, _, actor_key) = fixture_chain_and_req();
     let mut seed = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -1223,10 +1183,8 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
     seed.evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
     drop(seed);
-
     let barrier = Arc::new(Barrier::new(4));
     let mut handles = Vec::new();
-
     for tid in 0..3u64 {
         let db = db_path.clone();
         let sc = sidecar.clone();
@@ -1278,12 +1236,10 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
             assert_eq!(tr.permits, u64::try_from(snap.verified_receipts).unwrap());
         }
     });
-
     for h in handles {
         h.join().unwrap();
     }
     reader.join().unwrap();
-
     let mut reg = WitnessRegistry::new();
     reg.register(SyncMockWitness).unwrap();
     let ro = SqliteLedger::open_read_only(&db_path).unwrap();
@@ -1306,7 +1262,6 @@ fn tampered_prev_record_hash_record_hash_non_monotonic_and_zero_receipt_hash_fai
         zero_hash_cp.validate(),
         Err(WitnessError::InvalidCheckpoint(_))
     ));
-
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("chain_tamper.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
@@ -1328,14 +1283,12 @@ fn tampered_prev_record_hash_record_hash_non_monotonic_and_zero_receipt_hash_fai
     let rev = make_revocation(&root_key, b"mono-rev", NOW + 2, "revocation");
     ledger.record_revocation(&rev, "deadbeef").unwrap();
     drop(ledger);
-
     let orig = fs::read_to_string(&sidecar).unwrap();
     let lines: Vec<&str> = orig.lines().collect();
     assert_eq!(lines.len(), 3);
     let rec1: StoredCheckpoint = serde_json::from_str(lines[0]).unwrap();
     let rec2: StoredCheckpoint = serde_json::from_str(lines[1]).unwrap();
     let rec3: StoredCheckpoint = serde_json::from_str(lines[2]).unwrap();
-
     let mut reg = WitnessRegistry::new();
     reg.register(witness).unwrap();
     let ro = SqliteLedger::open_read_only(&db_path).unwrap();
@@ -1525,7 +1478,6 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
     let db_path = dir.path().join("batch_rollback_guard.sqlite");
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (chain, req, root_key, _) = fixture_chain_and_req();
-
     let raw = format!(
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 10 calls\n",
         req.actor_key
@@ -1535,7 +1487,6 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
         chain[0].proof.clone(),
     )];
     let mid_str = limit10_chain[0].ast.mandate_id().to_string();
-
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         SqliteLedger::open(&db_path).unwrap(),
@@ -1547,7 +1498,6 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
         &sidecar,
     )
     .unwrap();
-
     for i in 0..10i64 {
         let (v, _) = ledger
             .evaluate_and_record(&limit10_chain, &req, &VerifiedFacts::new(), NOW + i)
@@ -1558,7 +1508,6 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
     assert_eq!(witness.anchored_checkpoints()[0].receipt_seq, 10);
     let backup_10 = fs::read(&db_path).unwrap();
     drop(ledger);
-
     assert_batch_truncation_attack(&db_path, &sidecar, &witness, &limit10_chain, &req, &mid_str);
     assert_batch_empty_db_attack(
         &dir,
@@ -1605,7 +1554,6 @@ fn deny_only_ledger_accepts_absent_or_empty_sidecar_unless_pinned() {
     assert!(matches!(v_deny, Verdict::Deny { .. }));
     assert!(!sidecar.exists());
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 0);
-
     let mut reg = WitnessRegistry::new();
     reg.register(witness.clone()).unwrap();
     let ro_deny = SqliteLedger::open_read_only(&db_path).unwrap();
@@ -1675,7 +1623,6 @@ fn sync_strict_tail_truncation_and_expected_checkpoint_head() {
         .evaluate_and_record(&chain, &deny_req, &VerifiedFacts::new(), NOW + 3)
         .unwrap();
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
-
     let full_2 = fs::read_to_string(&sidecar).unwrap();
     let lines_2: Vec<&str> = full_2.lines().collect();
     assert_eq!(lines_2.len(), 2);
@@ -1715,7 +1662,6 @@ fn sync_strict_tail_truncation_and_expected_checkpoint_head() {
         "expected SyncStrict revocation tail-truncation error, got: {rev_tail_err}"
     );
     drop(ledger);
-
     assert_offline_strict_tail_and_pinned_head(
         &db_path,
         &sidecar,
@@ -1931,7 +1877,6 @@ fn detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash() 
             },
         )
     };
-
     let dir = TempDir::new().unwrap();
     let (db_path, (chain, req, _, _)) =
         (dir.path().join("r2_tamper.sqlite"), fixture_chain_and_req());
@@ -1955,10 +1900,8 @@ fn detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash() 
     let rec1: StoredCheckpoint = serde_json::from_str(lines[0]).unwrap();
     let rec2: StoredCheckpoint = serde_json::from_str(lines[1]).unwrap();
     drop(ledger);
-
     let mut reg = WitnessRegistry::new();
     reg.register(witness).unwrap();
-
     assert_duplicate_seq_refused(&sidecar, &db_path, &reg, &rec1, &rec2);
     assert_invalid_record_hash_refused(&sidecar, &db_path, &reg, &rec1);
     let rev_b = make_real_rev(rev_b_words);
@@ -2040,7 +1983,6 @@ fn canonical_checkpoint_sidecar_path_classifies_missing_permission_and_symlink_l
             matches!(loop_err, LedgerError::Integrity(_)),
             "got: {loop_err:?}"
         );
-
         let restricted = dir.path().join("no_exec_dir");
         fs::create_dir(&restricted).unwrap();
         let db_path = restricted.join("ledger.sqlite");
