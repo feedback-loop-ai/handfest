@@ -33,3 +33,7 @@ The mandate’s approved-word comparison can reject a complete revocation even i
 ## Existing-profile evidence after 12e1e28
 
 An ordinary lookup cannot supply the actor when the ordinary ledger is absent. The restricted reader can compare an independent public argument without releasing profile fields. The installed template at [the installer copy step](../../plugins/install.sh#L156) provides a precise source for an explicitly reviewed initial active policy. A recorder for the destination alone cannot show where the bytes came from. A fresh SQLite basename can retain journal state even with the database and checkpoint absent. Finally, a printable alias can resolve to bytes that cannot be carried in a line. Test each of these conditions independently and restore the successful operation.
+
+## Existing setup and first use
+
+The [installer](../../plugins/install.sh#L153) copies a policy example when the destination is missing. A guided upgrade must therefore refuse a lost policy before invoking that installer. A selected external path can contain a literal tab even though the installation home cannot. Validation follows the origin of each field. The [hook clock](../../plugins/claude-code/hooks/pre-tool-use.sh#L236) accepts an explicit UTC value. A live handoff checks its absence separately after clearing it. Direct practice execution tests the recorder independently. A checkpoint beside a missing ordinary database is evidence to reconcile before first use, even when the ordinary command would ignore it.

@@ -21,26 +21,69 @@ For the historical negative control use the prior attempt’s installer pin `f49
 )
 ```
 
-Run the full hook suite and packaging suite locally after implementation. Give the hook, packaging and Cargo regressions a private disposable fixture environment, with offline dependencies already available and no inherited credentials or real home configuration. These existing regression gates can generate disposable software keys and sign synthetic fixtures. Record those runs separately from the inert handoff trials. If the hook run uses prebuilt binaries, supply freshly built `HANDFEST_BIN` and `HANDFEST_MCP_BIN` from this checkout. Otherwise the suite builds them with Cargo offline. Packaging uses the repository's synthetic release, stub downloads and local fixtures. Report any tool-gated host check that skips. [Hook suite](../../plugins/tests/test-hooks.sh) · [Packaging suite](../../scripts/test-packaging.sh)
+Run the hook, packaging and Rust regressions at the repository root in an isolated offline build environment. Start with a trusted Bash and system tools, a preinstalled pinned compiler with Clippy and rustfmt, and the locked public crates.io sparse registry index and archive cache already available. Prepare that cache from public dependencies only. The block copies just those two directories into each gate, including packaging because its bootstrap builds the CLI. Keep private registries, Cargo configuration, credentials, agents, services and real home data outside the fixtures. Record the compiler and cache provenance, private environment, commands, revision, status and any skipped host prerequisite per gate. These regressions may generate disposable software keys for their synthetic fixtures. They run separately from the inert handoff trials. The [hook suite](../../plugins/tests/test-hooks.sh) builds the two binaries from this checkout. The [packaging suite](../../scripts/test-packaging.sh) uses synthetic releases and stub downloads. Repeat in Bash from the same directory if any stage must be rerun.
 
 ```bash
-bash -n plugins/install.sh
-bash -n plugins/profile-reader.bash
-bash -n plugins/tests/test-hooks.sh
-CARGO_NET_OFFLINE=true bash plugins/tests/test-hooks.sh
 (
   set -euo pipefail
-  package_home="$(mktemp -d)"
-  trap 'rm -rf -- "$package_home"' EXIT
+  compiler="$(rustup which rustc)"
+  bin_dir="${compiler%/*}"
+  registry="${CARGO_HOME:-$HOME/.cargo}/registry"
+  for tool in cargo rustc clippy-driver cargo-clippy rustfmt cargo-fmt; do
+    test -x "$bin_dir/$tool"
+  done
+  "$compiler" --version | grep -q '^rustc 1\.98\.0 '
+  suite="$(mktemp -d /tmp/h.XXXXXXXX)"
+  trap 'rm -rf -- "$suite"' EXIT
   umask 022
-  HOME="$package_home" CARGO_NET_OFFLINE=true bash scripts/test-packaging.sh
+  for gate in hook package rust; do
+    base="$suite/$gate"
+    mkdir -p "$base/home" "$base/cargo/registry" "$base/t"
+    for kind in cache index; do
+      source_dir="$registry/$kind/index.crates.io-1949cf8c6b5b557f"
+      test -d "$source_dir" && test ! -L "$source_dir" || exit 1
+      links="$(find "$source_dir" -type l -print -quit)"
+      test -z "$links"
+      mkdir "$base/cargo/registry/$kind"
+      cp -R "$source_dir" "$base/cargo/registry/$kind/"
+    done
+    printf 'Private offline gate %s\n' "$gate"
+    env -i HOME="$base/home" TMPDIR="$base/t" LANG=C.UTF-8 \
+      CARGO_HOME="$base/cargo" CARGO_TARGET_DIR="$base/target" \
+      CARGO_NET_OFFLINE=true PATH="$bin_dir:/usr/bin:/bin" \
+      /bin/bash --noprofile --norc -seu -o pipefail -- "$gate" <<'GATE'
+case "$1" in
+  hook)
+    bash -n plugins/install.sh
+    bash -n plugins/profile-reader.bash
+    bash -n plugins/tests/test-hooks.sh
+    bash plugins/tests/test-hooks.sh
+    ;;
+  package) bash scripts/test-packaging.sh ;;
+  rust)
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo test --workspace --all-features --locked
+    ;;
+  *) exit 1 ;;
+esac
+GATE
+  done
 )
-cargo fmt --all -- --check
-CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings
-CARGO_NET_OFFLINE=true cargo test --workspace --locked
-CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-CARGO_NET_OFFLINE=true cargo test --workspace --all-features --locked
 ```
+
+## First-use and publication controls
+
+Use the installed reader and the documented publisher in the disposable homes. Observe the actual operations through test recorders. Keep the keys, consumer processes, and external services inert. A consumer handoff, a read-only formatter call and a file write are three distinct observations. Do not count a parser call as an evaluation.
+
+- Run all the tab trials for the external signer hint through actual reader output. Compare the exact input and output bytes. Separately put a tab in the physical home behind a printable alias. Require empty stdout, the fixed path error, zero formatter calls and zero consumer calls. Restore the eligible physical home without changing the external hint.
+- For first-ledger, vary arity, whole-value framing, physical paths and hint validity one at a time. Expect no parser calls on any such early refusal. With framing intact, independently fail the principal, profile agent and reviewed actor parser. Require one, two and three formatter calls respectively and no evaluation. Use a valid mismatching actor, require three successful parser calls, then the actor diagnostic with empty stdout and no evaluation or write. For the restored actor compare the three calls and their inputs on each validation pass, then the single permitted evaluation vector.
+- At missing-profile bootstrap keep the ordinary database absent and place exactly one transaction companion or checkpoint in its checked state directory. Include a regular file, a dangling link, uncertainty and a late occupant after the initial checks. Require zero init arguments and zero writes, preserving all occupants. Repeat with the ordinary profile present for initial inspection and confirmed first use. Check the same lone and late checkpoint cases for the witnessed path with the ordinary inputs intact. Preserve every file on refusal. Restore freshness and require the exact handoff after fresh confirmation.
+- For guided refresh and legacy upgrade start from valid established homes with known policy bytes. Remove only the active policy, including immediately before the installer handoff. Require zero installer calls, no replacement from the template, no changes to any other installed file, no operator setup and no fallback. Restore the same policy and verify its preservation through both successful procedures. Also verify the separate initial distribution installation on a genuinely new selection.
+- Invoke the actual first-policy publisher using test-only I/O observations after exclusive creation. A positive short first write followed by completion must produce the exact reviewed bytes and successful close and readback. Separately force zero progress, failure after a prefix, a close error and a readback failure or mismatch. Check the private destination and exact observed bytes, including incomplete and apparently complete states. Require a reconciliation instruction, zero adoption, zero automatic retries, no second close and no second create, truncation or cleanup of the destination. Retain the file for explicit recovery. Use a new disposable home and confirmation for the restored success and verify one complete publication.
+- For each example compare the operator’s draft destination with the derived signed final name. Use identical names under the same checked parent, an alternate spelling of that parent and an existing common inode. Include two absent names designating the same location. Require refusal before any write, formatter, request or adoption and verify the whole directory remains unchanged. Restore distinct names, inspect each private sibling and compare both published byte sequences independently.
 
 ## Expected results
 
@@ -170,9 +213,9 @@ For all three installed skills and the installer handoff, in both shell modes, e
 
 Exercise the [first-use controls](contracts/README.md#first-use-controls) for every installed copy and handoff in both shell modes. Keep both synthetic homes populated with distinguishable valid values. Use only disposable test homes and inert CLI consumers. Before each refusal seed stale data, count reads and handoffs separately, capture raw stdout and stderr independently, and compare the fixture snapshots including bytes, identities and link counts. Require nonzero other than 3, empty raw stdout, only the specified safe diagnostic, cleared variables, zero consumer calls, no changes or fallback. Restore and repeat the successful operation after each refusal.
 
-1. With only the ordinary ledger missing, verify the exact fifth and sixth arguments of first-ledger and the unchanged actor in the final check vector. Change only the selected profile’s agent_key_id to a different canonical public ID. Keep the separately reviewed vector, selected principal and peer unchanged. Require `reader.actor.invalid` and zero check calls. Separately change the reviewed argument alone to the other valid actor. Try missing, empty, malformed and extra actor operands, offer an actor to each other operation, and change the vector between validation and handoff. Require the exact arity diagnostic for wrong counts. Check that the ordinary missing-ledger refusal stays separate.
+1. With only the ordinary ledger missing, verify the exact fifth and sixth arguments of first-ledger and the unchanged actor in the final check vector. Change only the selected profile’s agent_key_id to a different canonical public ID. Keep the separately reviewed vector, selected principal and peer unchanged. Require `reader.actor.invalid` and zero check calls. Separately change the reviewed argument alone to the other valid actor. Try missing, empty, malformed and extra actor operands, offer an actor to each other operation, and change the vector between validation and handoff. Require status 1 and the exact operation diagnostic for wrong counts before probing files or invoking a parser. A present but empty first-ledger actor triggers the actor diagnostic before any formatter call. Check that the ordinary missing-ledger refusal stays separate.
 2. With only the selected active policy missing, put distinguishable reviewed example bytes in the selected and default templates. Record the expected selected template identity and bytes independently. Run the exact published first-policy procedure including the source check and exclusive create on the disposable home. Compare the newly created file byte for byte with the selected example. Require the complete default home, both examples and every other selected entry unchanged. Recreate the missing-destination starting fixture for each trial. Keep the destination fixed. At the source check boundary supply the default operand, then in a separate trial substitute an identical copy from the wrong root. Independently supply only the wrong payload at the final byte check. Exercise these checks through disposable copies of the published procedure. Never add a user source override or fixture switch. Independently replace the selected source identity with equal bytes and change the bytes in place after confirmation. Require refusal before creation in each case. Test a late destination collision and preserve its bytes. Restore the selected path and bytes, verify the restored source identity and obtain fresh confirmation before each successful repeat. Checking an inert destination recorder alone is insufficient.
-3. For each of the two first-use database basenames preoccupy exactly one of `-journal`, `-wal` and `-shm` in separate trials. Keep the requested database absent and, for witnessed use, keep its checkpoint absent and every ordinary input present. Repeat with a dangling link and a late appearance immediately before handoff. Preserve each entry and all peers, require zero CLI calls, remove the fixture occupant and observe the exact intended handoff once after fresh confirmation.
+3. For each of the two first-use database basenames preoccupy exactly one of `-journal`, `-wal` and `-shm` in separate trials. Keep the requested database and its checkpoint absent. For witnessed use keep every ordinary input present. Repeat with a dangling link and a late appearance immediately before handoff. Preserve each entry and all peers, require zero evaluation or init calls and record any permitted read-only parser calls independently. Remove the fixture occupant and observe the exact intended handoff once after fresh confirmation.
 4. Use an existing valid profile whose entire contents and confirmed installation spelling use a printable alias. Point that alias at the same selected physical tree under an ancestor with a raw FF byte and separately CR, LF and tab. Record correct independent bindings for each case. Use ordinary and valid-profile bootstrap with all inputs, and every inspection and first-write mode with exactly its prescribed occupancy and arguments. Put the bad byte in the physical name only. Require status 1, exactly `reader.path.invalid` and LF on stderr, zero stdout bytes even before the sentinel, no partial values, no consumer or publisher calls and no changes. Recover under a printable physical ancestor with fresh bindings. Demonstrate that exposing the tag before validation fails the raw-output comparison.
 
 At [initial ledger evaluation](contracts/README.md#initial-ledger-evaluation) compare every argument and the absolute executable with independently recorded selected-home expectations. Exercise a multi-file chain and separate zero and multiple revocation inputs. Keep name, JSON, actor, policy, timestamp, witness setting and ordering exact. Reject a path-only recorder, wrong root or role, an init call, missing review or uncertain first use, occupied companions and lost continuity. Model a permit, a denial with a receipt, failure before creation and interruption after file creation. Check the distinct human dispositions and require no automatic retry, adoption, grant or fallback. Compare both homes' profile, policy, chain and inert agent markers byte for byte and by identity. No real ledger or writer is opened for mutation.
@@ -189,7 +232,7 @@ Use two disposable homes and only empty markers, inert recorders and synthetic i
 
 1. For [mandate outputs](contracts/README.md#mandate-outputs) check the ordinary new and explicitly approved existing single-link destinations. Check both direct and request examples and the revocation output. Require zero writer calls and unchanged marker bytes for linked, dangling, multiply linked or nonregular destinations. Check the live target and temporary operand separately. Verify a fresh exclusive sibling, correct mode and the same identity at handoff and publication. A failed operation or a changed identity must have zero publication calls. Make the inert recorder emit a complete structurally valid synthetic document of the expected kind. Check the entire document at its published destination. Do not execute a real writer or use an operator key. Use a recording substitute for publication.
 2. For [installed sources](contracts/README.md#installed-sources-at-adoption) start from a successful disposable install. Keep settings, actor, operands and home choice fixed. Require separate parent and leaf checks for the hook script and for each template used in the published instructions, including all three service copy examples. The linked or missing component controls require zero copy, export, adoption and execution calls. Also reject an ordinary nonexecutable hook. Restore each original and confirm exactly the selected copy or recorded call. Keep the valid root alias trial.
-3. Start the ordinary hook trial with `HANDFEST_ALLOW_CREATE_LEDGER=1` inherited from setup. Check that the documented success branch replaces it with `0` before the consumer starts. Observe the actual selected script using only the inert CLI recorder. Require exactly one `--require-existing-ledger` argument and the independently expected ledger and chain arguments. Also model an absent ledger with the recorder. No ledger may be created. Separately require the documented operator to stop before adoption if initialization is missing. Keep initial setup distinct from ordinary use. Also seed `HANDFEST_NOW` with a stale, valid UTC timestamp in the parent and run the installed hook with the checked live handoff and inert CLI recorder. Require the child variable absent and one `--now=` argument with a valid UTC second between independent host UTC samples immediately before and after the call, rounded down to seconds. Verify the selected arguments and existing-ledger switch at the same time. Refuse an unset failure and a reintroduced client override before activation. In a separate fixture omit only the unset and show the actual stale argument reaches the recorder. Restore the live handoff and repeat. Keep the fixed-time practice trial in a separate process.
+3. Start the ordinary hook trial with `HANDFEST_ALLOW_CREATE_LEDGER=1` inherited from setup. Check that the documented success branch replaces it with `0` before the consumer starts. Observe the actual selected script using only the inert CLI recorder. Require exactly one `--require-existing-ledger` argument and the independently expected ledger and chain arguments. Also model an absent ledger with the recorder. No ledger may be created. Separately require the documented operator to stop before adoption if initialization is missing. Keep initial setup distinct from ordinary use. Also seed `HANDFEST_NOW` with a stale, valid UTC timestamp in the parent and run the installed hook with the checked live handoff and inert CLI recorder. Require the child variable absent and one `--now=` argument with a valid UTC second between independent host UTC samples immediately before and after the call, rounded down to seconds. Verify the selected arguments and existing-ledger switch at the same time. Refuse an unset failure and a reintroduced client override before activation. Omit just the unset in a separate negative control while keeping the receiver check. Require refusal with no child or recorder call. Separately keep the unset and supply a stale value only through the modeled client environment. Require the same refusal. To calibrate the recorder, invoke the [existing hook directly](../../plugins/claude-code/hooks/pre-tool-use.sh#L236) in an isolated practice child with the stale fixture timestamp and the inert recorder. Expect that exact timestamp in its single time argument. This direct calibration never goes through the guarded handoff. Restore the live handoff and repeat. Keep the fixed-time practice trial in a separate process.
 4. Exercise the [resource display rule](contracts/README.md#resource-display) for both filesystem and Write using otherwise disjoint staging paths. Test each of the 14 forbidden characters in turn, including U+202E in a resolved parent reached via a printable alias and in the final resource. Require zero staging creation, chmod, writes, draft output, parser calls and approval handoffs. Restore a printable path containing `данни 朱` and compare the exact decoded resource on both successful drafts.
 
 ## Selected file and ledger controls
