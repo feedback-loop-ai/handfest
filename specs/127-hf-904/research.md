@@ -37,3 +37,7 @@ An ordinary lookup cannot supply the actor when the ordinary ledger is absent. T
 ## Existing setup and first use
 
 The [installer](../../plugins/install.sh#L153) copies a policy example when the destination is missing. A guided upgrade must therefore refuse a lost policy before invoking that installer. A selected external path can contain a literal tab even though the installation home cannot. Validation follows the origin of each field. The [hook clock](../../plugins/claude-code/hooks/pre-tool-use.sh#L236) accepts an explicit UTC value. A live handoff checks its absence separately after clearing it. Direct practice execution tests the recorder independently. A checkpoint beside a missing ordinary database is evidence to reconcile before first use, even when the ordinary command would ignore it.
+
+## Reference inputs for the operator checks
+
+The [canonical renderer](../../crates/handfest-core/src/revocation.rs#L204) emits all mandatory clauses, a reason when supplied and the terminal newline. Compare the entire approved body before publication. Keep the existing authority checks at consumption. The [packaging suite](../../scripts/test-packaging.sh#L1943) sets its own fixture binary for each leak probe. Its final benchmark inherits the selected executable. The [benchmark](../../scripts/bootstrap-bench.sh#L27) otherwise prefers conventional release and debug locations even when Cargo writes elsewhere.

@@ -59,7 +59,35 @@ case "$1" in
     bash -n plugins/tests/test-hooks.sh
     bash plugins/tests/test-hooks.sh
     ;;
-  package) bash scripts/test-packaging.sh ;;
+  package)
+    messages="$TMPDIR/build.jsonl"
+    cargo build --locked --offline --bin handfest \
+      --message-format=json-render-diagnostics >"$messages"
+    binary="$(python3 -I - "$messages" "$CARGO_TARGET_DIR" <<'PY_BIN'
+import json, os, stat, sys
+from pathlib import Path
+with Path(sys.argv[1]).open(encoding="utf-8") as stream:
+    artifacts = [obj for obj in map(json.loads, stream)
+                 if obj.get("reason") == "compiler-artifact"
+                 and obj["target"]["name"] == "handfest"
+                 and "bin" in obj["target"]["kind"]]
+if len(artifacts) != 1 or not artifacts[0].get("executable"):
+    raise SystemExit("missing or ambiguous CLI")
+binary = Path(artifacts[0]["executable"])
+target = Path(sys.argv[2]).resolve(strict=True)
+if (not binary.is_absolute() or binary.name != "handfest"
+        or binary.resolve(strict=True) != binary or target not in binary.parents
+        or not stat.S_ISREG(binary.stat().st_mode) or not os.access(binary, os.X_OK)):
+    raise SystemExit("invalid CLI location")
+print(binary)
+PY_BIN
+)"
+    test -n "$binary" && test -x "$binary" || exit 1
+    sha256sum -- "$binary" >"$TMPDIR/cli.sha256"
+    cat "$TMPDIR/cli.sha256"
+    HANDFEST_BIN="$binary" bash scripts/test-packaging.sh
+    sha256sum --check -- "$TMPDIR/cli.sha256"
+    ;;
   rust)
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -73,6 +101,8 @@ GATE
   done
 )
 ```
+
+Record the packaging build revision, executable path, SHA-256 and final comparison. As a provenance control use a clean disposable checkout of that revision. Place inert sentinel executables at the otherwise absent `target/release/handfest` and `target/debug/handfest`. Each records only its own invocation and exits with a distinct failure. Verify that neither ran during the intact packaging gate. In a separate control omit only the benchmark binary selection and require the release sentinel to trip the real benchmark, then remove that sentinel and require the debug sentinel to trip it. Preserve the test suite’s explicit leak-check stubs. Repeat the intact check with both sentinels. Missing, ambiguous or out-of-tree Cargo evidence must stop before packaging.
 
 ## First-use and publication controls
 
@@ -129,9 +159,9 @@ Before each malformed trial run the actual installer for a separate valid select
 
 ## Physical bootstrap controls
 
-In both skills and the installer handoff, check the [physical path procedure](contracts/README.md#bootstrap-path-validation) before rendering bootstrap. Use synthetic paths only. Decode the documented invocation as data and exercise its fixed path checks separately. Keep the parent shell's directory unchanged and the selected profile absent.
+In all three installed skills and the installer handoff, check the [physical path procedure](contracts/README.md#bootstrap-path-validation) before rendering bootstrap. Use synthetic paths only. Decode the documented invocation as data and exercise its fixed path checks separately. Keep the parent shell's directory unchanged and the selected profile absent.
 
-- Create a valid alias to an existing physical directory containing a lone byte FF. The alias lookup succeeds. A strict check of the resolved bytes must fail, yield a diagnostic with no raw path, and provide no init command or argument. Repeat for an invalid-byte principal file parent, an invalid-byte final name and physical directory names containing CR or trailing LF. Separately require refusal of a selected physical home with a tab. With valid sibling targets require the exact validated argument. Checking only the selected alias or silently replacing bytes must fail.
+- Create a valid alias to an existing physical directory containing a lone byte FF. The alias lookup succeeds. A strict check of the resolved bytes must fail, yield a diagnostic with no raw path, and provide no init command or argument. Repeat for an invalid-byte principal file parent, an invalid-byte final name and physical directory names containing CR or trailing LF. Separately require refusal of a selected physical home with a tab. For a printable alias resolving to a physical directory containing form feed, run the real installer with the supported alias and no profile. Keep the rendered assignments exact. In every installed skill and the installer handoff, pass that same selection through the fixed bootstrap checks. Require the managed-path refusal, no path disclosure, zero init operands, no key creation or reuse and no profile change. Repeat with an additional control character and a printable sibling. Keep a valid external signer hint with its permitted tab separate. With valid sibling targets require the exact validated argument. Checking only the selected alias or silently replacing bytes must fail.
 - Put distinct empty principal.pub fixtures in caller and other. Point caller/link to other/child and enter link/../principal.pub from caller. Exercise relative and absolute spellings for each file-backed bootstrap option, including a leading dash in a separate final filename. Compare the decoded argument, its file identity and the independent CLI component walk against the intended other/principal.pub. The resulting hint must leave the later no-override service choice on that exact file. An unconverted operand or early lexical collapse must select the caller decoy or fail the exact-path assertion. Compare the simulated stored hint in synthetic profiles, without opening the fixture or invoking init. Include plain relative, absolute, missing parent, empty final component, dot and dot-dot controls. Keep the OpenPGP fingerprint unchanged.
 
 - In each file-backed bootstrap trial create an empty `-/principal.pub` under the caller and a distinct empty `principal.pub` under OLDPWD. Give CDPATH a decoy. Confirm a literal dash parent resolves to the caller's `./-`, produces a single absolute operand and preserves the intended identity in the decoded stored hint and no-override reuse from both working directories. Omitting the substitution must fail the exact operand check. Repeat with a literal tab independently in the external principal parent, its final name and both. Match every byte through simulated storage and the documented reader. A shared tab ban, trimming, field splitting or escaping the tab as two characters must fail these positive trials. Keep the selected-home tab refusal and no real signer access.
@@ -304,7 +334,7 @@ For bootstrap access proof use an actual unprivileged operator with a verified m
 
 ## What runs in tests
 
-For installer and public handoff proof execute the real checked-out installer in disposable homes. For every installed skill and the handoff extract the reviewed literal provisioning, consumption and operation-specific public-reader blocks by unique boundaries. Compare the complete bytes against the independently reviewed reference before any invocation. Validate the two rendered assignments separately against the independent selected directory and identity. Reject missing, repeated, changed or unexpected executable material before running anything. Execute the actual matching extracted blocks with fixed test inputs through the documented interpreters. Run only these blocks and the separately specified isolated input, parser and read-only audit probes. An imitation lookup, parser-only execution or source scan cannot establish the positive installed-reader result.
+For installer and public handoff proof execute the real checked-out installer in disposable homes. For every installed skill and the handoff extract the reviewed literal provisioning, consumption and operation-specific public-reader blocks by unique boundaries. Compare the complete bytes against the independently reviewed reference before any invocation. Validate the two rendered assignments separately against the independent selected directory and identity. Reject missing, repeated, changed or unexpected executable material before running anything. Execute the actual matching extracted blocks with fixed test inputs through the documented interpreters. Run only these blocks, the separately specified isolated input, parser and read-only audit probes, and the actual first-policy publisher from the reviewed procedure under the same unique extraction and byte check. For that publisher use only the disposable verified directory, reviewed template and absent fixture leaf. Restrict its file operations to those paths. Observe short writes, completion, close failures and readback failures on the actual procedure. Refuse altered, missing or duplicate publisher blocks before execution. Keep operational consumers inert. An imitation lookup, parser-only execution or source scan cannot establish the positive installed-reader result.
 
 The embedded action examples and generated command vectors remain data. Decode and inspect the complete argv for setup, signing, revocation, templates, hooks, service activation, SSH and adoption without executing them. Never source a skill or configuration. Keep all fixture data separate from user files. Record no real metadata or key material.
 
@@ -393,7 +423,7 @@ Use a separate evidence entry for each source below, even though the two analyse
 
 ### Output validation and consent
 
-Keep writer and consumer substitutes inert. For each signed handoff use a complete synthetic envelope with the existing eight fields, representative canonical words and dummy signature bytes. In the complete wrong-kind case preserve the writer exit status and JSON shape, with the other kind’s valid canonical words. Check structure independently of the real verification required at use. Return status zero with a nonempty truncated document, a malformed document and the other complete kind in separate trials. Require zero publication, readback adoption and consumer calls, unchanged previous bytes and identity or continued absence, and cleanup of the owned sibling. Restore successful publication after each trial. For each expected kind independently use a valid same-kind baseline and one parseable JSON fault per trial. Duplicate, remove and add keys separately, including escaped duplicate spellings. Alter one required field at a time to an inadmissible type. Exercise booleans, fractional values and both signed 64-bit overflows independently for each timestamp. Include an empty string in each required string position, especially the signature. Test malformed field encodings and invalid canonical headers separately. The complete wrong-kind end-to-end refusals remain required on both routes. A changed set of valid same-kind mandate words must expose removal of the approved-byte comparison with kind checking intact. For the kind decision separately exercise the actual shared kind predicate before mandate byte equality, or use the revocation publication branch with an otherwise valid mandate and no approved-mandate comparison. Require the exact kind refusal. Removing that decision alone must change this isolated observation. Never infer kind coverage from a mandate publication count already protected by byte comparison. For each end-to-end fault preserve the previous bytes and identity or continued absence, clean owned temporary files and count zero publications and downstream calls. Restore successful publication after each trial.
+Keep writer and consumer substitutes inert. For each signed handoff use a complete synthetic envelope with the existing eight fields, representative canonical words and dummy signature bytes. In the complete wrong-kind case preserve the writer exit status and JSON shape, with the other kind’s valid canonical words. Check structure independently of the real verification required at use. Return status zero with a nonempty truncated document, a malformed document and the other complete kind in separate trials. Require zero publication, readback adoption and consumer calls, unchanged previous bytes and identity or continued absence, and cleanup of the owned sibling. Restore successful publication after each trial. For each expected kind independently use a valid same-kind baseline and one parseable JSON fault per trial. Duplicate, remove and add keys separately, including escaped duplicate spellings. Alter one required field at a time to an inadmissible type. Exercise booleans, fractional values and both signed 64-bit overflows independently for each timestamp. Include an empty string in each required string position, especially the signature. Test malformed field encodings and invalid canonical headers separately. The complete wrong-kind end-to-end refusals remain required on both routes. A changed set of valid same-kind mandate words must expose removal of the approved-byte comparison with kind checking intact. For each kind separately exercise the actual shared kind predicate before either approved-byte comparison with a complete otherwise valid envelope of the other kind. Require the exact kind refusal. Removing that decision alone must change this isolated observation. Never infer kind coverage from publication counts already protected by byte comparison. For revocation use an independently checked inert canonical fixture for the approved bytes, including the exact terminal LF. Exercise both presence and absence of a reason. Keep the right kind, writer success and all other JSON fields fixed. Omit only BY, only TARGET or only EFFECTIVE in separate trials. Independently change a valid complete target, add or remove a reason against approval and omit only the final LF. Exercise both ledger modes with inert recording observations. Require the exact body comparison refusal before publication, earlier target bytes and identity intact or continued absence, cleanup of the owned sibling and zero consumer calls. Record any simulated earlier ledger effect separately and require reconciliation. Absent independent approval stops before the writer. Demonstrate a comparison-only fault with the right version and a different complete canonical body. Restore the intact procedure after each trial. For each end-to-end fault preserve the previous bytes and identity or continued absence, clean owned temporary files and count zero publications and downstream calls. Restore successful publication after each trial.
 
 For both draft and signed replacements, intervene after consent and before final comparison. Overwrite the prior target in place with different bytes of the same length and keep inode, owner, mode and link count unchanged. Require no publication or consumer calls, exact edited bytes and identity retained, and cleanup of the owned sibling. Omitting only the final byte comparison must fail. Restore the check and exercise fresh consent for the new version. Exercise the same cases for revocation destinations and retain independent recording evidence.
 

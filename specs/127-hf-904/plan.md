@@ -88,3 +88,5 @@ Use the [first-use controls](contracts/README.md#first-use-controls) to bind the
 ## Separate preflight and consumer observations
 
 Use the [first-use trials](quickstart.md#first-use-and-publication-controls) to distinguish physical path rules from external hints, formatter calls from evaluation, and absent leaves from prior state. Guard the missing-profile handoff and guided installer entry before any change. Compare both final names before publishing a draft. Record short progress, transfer failures, close and readback separately for the selected policy publisher. Exercise the live hook’s absence check independently of its unset. Isolate each full regression gate with its own clean home, public dependency cache and build outputs.
+
+Check both missing-profile branches and the full physical operand grammar at the handoff. Compare the entire canonical revocation after identifying its kind. Test the actual first-policy publisher on byte-checked disposable inputs. Pin the packaging benchmark through Cargo’s reported executable while preserving the explicit leak-test stubs.
