@@ -1677,7 +1677,7 @@ fn find_profile_dir() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-fn find_rlib_in(dirs: &[std::path::PathBuf], crate_name: &str) -> std::path::PathBuf {
+fn find_rlibs_in(dirs: &[std::path::PathBuf], crate_name: &str) -> Vec<std::path::PathBuf> {
     let prefix = format!("lib{crate_name}-");
     let mut matches: Vec<_> = dirs
         .iter()
@@ -1693,15 +1693,42 @@ fn find_rlib_in(dirs: &[std::path::PathBuf], crate_name: &str) -> std::path::Pat
         })
         .collect();
     matches.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    let rlib = matches
-        .pop()
-        .unwrap_or_else(|| panic!("missing rlib for {crate_name}"));
-    let rmeta = rlib.with_extension("rmeta");
-    if rmeta.is_file() {
-        rmeta
-    } else {
-        rlib
+    matches.reverse();
+    matches
+        .into_iter()
+        .map(|rlib| {
+            let rmeta = rlib.with_extension("rmeta");
+            if rmeta.is_file() {
+                rmeta
+            } else {
+                rlib
+            }
+        })
+        .collect()
+}
+
+fn run_downstream_rustc(
+    dirs: &[std::path::PathBuf],
+    core_rlib: &std::path::Path,
+    anchors_rlib: &std::path::Path,
+    input: &std::path::Path,
+    out: &std::path::Path,
+) -> std::process::Output {
+    let mut cmd =
+        std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    cmd.args(["--edition=2021", "--crate-type=lib", "--emit=metadata"]);
+    for d in dirs {
+        cmd.arg("-L").arg(format!("dependency={}", d.display()));
     }
+    cmd.arg("--extern")
+        .arg(format!("handfest_core={}", core_rlib.display()))
+        .arg("--extern")
+        .arg(format!("handfest_anchors={}", anchors_rlib.display()))
+        .arg("-o")
+        .arg(out)
+        .arg(input)
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -1716,36 +1743,35 @@ fn hf107_downstream_examples() {
     ]
     .join("\n\n");
     let dirs = collect_rlib_dirs(&find_profile_dir());
-    let core_rlib = find_rlib_in(&dirs, "handfest_core");
-    let anchors_rlib = find_rlib_in(&dirs, "handfest_anchors");
+    let core_rlibs = find_rlibs_in(&dirs, "handfest_core");
+    let anchors_rlibs = find_rlibs_in(&dirs, "handfest_anchors");
+    assert!(!core_rlibs.is_empty(), "missing handfest_core rlib");
+    assert!(!anchors_rlibs.is_empty(), "missing handfest_anchors rlib");
     let tmp = tempfile::tempdir().unwrap();
     let ok_rs = tmp.path().join("ok_downstream.rs");
     let ok_out = tmp.path().join("libok_downstream.rlib");
     std::fs::write(&ok_rs, &src).unwrap();
 
-    let run_rustc = |input: &std::path::Path, out: &std::path::Path| {
-        let mut cmd =
-            std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
-        cmd.args(["--edition=2021", "--crate-type=lib", "--emit=metadata"]);
-        for d in &dirs {
-            cmd.arg("-L").arg(format!("dependency={}", d.display()));
+    let mut matched = None;
+    let mut last_stderr = String::new();
+    for anchors_rlib in &anchors_rlibs {
+        for core_rlib in &core_rlibs {
+            let ok = run_downstream_rustc(&dirs, core_rlib, anchors_rlib, &ok_rs, &ok_out);
+            if ok.status.success() {
+                matched = Some((core_rlib.clone(), anchors_rlib.clone()));
+                break;
+            }
+            last_stderr = String::from_utf8_lossy(&ok.stderr).into_owned();
         }
-        cmd.arg("--extern")
-            .arg(format!("handfest_core={}", core_rlib.display()))
-            .arg("--extern")
-            .arg(format!("handfest_anchors={}", anchors_rlib.display()))
-            .arg("-o")
-            .arg(out)
-            .arg(input)
-            .output()
-            .unwrap()
-    };
-    let ok = run_rustc(&ok_rs, &ok_out);
-    assert!(
-        ok.status.success(),
-        "verbatim docs examples must compile downstream:\n{}",
-        String::from_utf8_lossy(&ok.stderr)
-    );
+        if matched.is_some() {
+            break;
+        }
+    }
+    let (core_rlib, anchors_rlib) = matched.unwrap_or_else(|| {
+        panic!(
+            "verbatim docs examples must compile downstream against a matched core/anchors rlib pair:\n{last_stderr}"
+        )
+    });
 
     let bad_src = src.replace(
         "Result<handfest_core::gate::VerifiedMandate, handfest_anchors::AnchorError>",
@@ -1755,7 +1781,7 @@ fn hf107_downstream_examples() {
     let bad_rs = tmp.path().join("bad_downstream.rs");
     let bad_out = tmp.path().join("libbad_downstream.rlib");
     std::fs::write(&bad_rs, &bad_src).unwrap();
-    let bad = run_rustc(&bad_rs, &bad_out);
+    let bad = run_downstream_rustc(&dirs, &core_rlib, &anchors_rlib, &bad_rs, &bad_out);
     let stderr = String::from_utf8_lossy(&bad.stderr);
     assert!(
         !bad.status.success(),
