@@ -11,7 +11,6 @@ set -euo pipefail
 export GIT_NO_LAZY_FETCH=1
 patch=.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/tests-only.patch
 printf '%s  %s\n' 94b77708312b8d9c7a954212ac24b5690558074c0aef482532a9138d3a12b50c "$patch" | sha256sum --check
-git apply --check "$patch"
 git apply --numstat "$patch" | python3 -c '
 import json
 from pathlib import Path
@@ -23,11 +22,12 @@ if len(actual) != 10 or set(actual) != allowed:
     raise SystemExit(f"unexpected reuse paths: {actual}")
 print("exact ten test and fixture paths")
 '
+git apply --check "$patch"
 ```
 
 ### Replay authorization
 
-This design is upstream pending a specification decision. The new HF-105 corpus, adapter and MCP proofs use public verification inputs and the existing checks. Before any run, confirm that the selected tests use the approved inputs and stay within the signing restriction. The commands for the package, inherited SSH, workspace and feature suites below remain the required full replay. Hold those blocks until the specification resolves whether the unmodified legacy tests may generate synthetic signatures and invoke mocked signing commands. Keep blocked commands open in the evidence record. A filtered, compile-only or historical result cannot close an unexecuted suite. All execution remains subject to fresh independent approval. [Affected commands and evidence](plan.md#upstream-verification-conflict)
+After fresh independent approval, DSH Flash High reviews the ten-path patch and uses the approved public pre-signed specimens for new HF-105 cases. Keep verification and policy active in every trial. Run the required inherited suites unchanged, with the isolated synthetic signing and local mocks already in those tests. This scope covers the isolated anchors library, inherited SSH and CLI checks, full workspace tests and full `witness-ots` CLI suite. Record an unavailable public specimen by case ID, missing input and dependent proof. A filtered, compile-only or historical result leaves the corresponding full-suite proof open. [Recorded clarification](spec.md#clarifications) · [Affected commands and evidence](plan.md#approved-scope-for-inherited-offline-replay)
 
 ### Pre-retention provenance
 
@@ -512,7 +512,7 @@ Use disposable fixture inputs at the exact test commit. Record the base SHA, cha
 | Changed input or expectation | Required observation |
 | --- | --- |
 | Missing file, changed byte, retained or upstream digest inconsistency | `p256_conformance_fixture_integrity` names the affected file or source field. Compare read-only provenance and restore the original. |
-| M03 changes the expectation for NIST case `[P-256,SHA-256]/1/4` at the Rust comparison | Run `cargo test --offline --locked -p handfest-anchors --test p256_conformance p256_conformance_nist_sigver -- --exact`. After preflight, pair the case with expected `VerifyRefuse(SignatureMismatch)` and require the exact assertion failure showing the case ID and actual `Accept`. Preserve preflight and verifier checks. Restore the original expectation and confirm acceptance. |
+| M03 changes the expectation for NIST case `[P-256,SHA-256]/1/4` at the Rust comparison | Run `cargo test --offline --locked -p handfest-anchors --test p256_conformance p256_conformance_nist_sigver -- --exact`. After preflight, pair the case with expected `VerifyRefuse(SignatureMismatch)` and require the exact assertion failure showing the case ID and actual `Accept`. Preserve preflight and verifier checks. Record the exact test-only assertion input change and the base SHA. Restore the original expectation and confirm acceptance. |
 | Explicit digest carrying an already rehashed 32-byte value | `nist_explicit_digest_passes_verbatim` exercises both the passing original and the exact verification refusal for the changed digest. Require exact fixture errors for dual, missing or malformed digest inputs. |
 | Raw duplicate key, manifest overlap, blank evidence name, missing rationale and changed source metadata | Run each focused selector with the exact source or manifest input and diagnostic in the contract. Confirm that each passing baseline uses the same loader and intact controls. |
 | Same-size count field replacement | In an otherwise valid count object, replace `unsupported` with an extra field and preserve field count. Under `fixture_validation_rejects_inconsistent_counts` require the exact missing-field diagnostic naming `unsupported` at the count validation boundary and verify the restored original. The replay runs a separate recorder control against an emitted summary. Record both scopes. |
@@ -574,7 +574,7 @@ Record the exact ID and target from the verified snapshot and the precise crypto
 
 ### Isolated anchors package
 
-The full extracted library test invocation reaches existing synthetic signing tests. Keep this block pending the [upstream signing decision](#replay-authorization). Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and supply packaged core through a disposable Cargo patch. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with the exact revocation unit test.
+After independent approval, run the full extracted library suite with its existing isolated synthetic fixtures. Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and resolve the same first-party core crate from its archive through a disposable Cargo path override. Check registry versions and checksums against the workspace lock before running the full locked library suite. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with the exact revocation unit test.
 
 ```bash
 (
@@ -645,7 +645,7 @@ grep -Fx 'test ssh_sk_p256::tests::ssh_sk_p256_revocation_with_uv_flag_and_revoc
 
 ### Inherited SSH checks and restored P-256 regressions
 
-This block includes signing in inherited tests and is pending the [upstream signing decision](#replay-authorization). Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The earlier inventory identifies both selectors. Check for them in the approved ten-path input or supply them within the existing test module using recorded public bytes and the fake runner.
+After independent approval, run the inherited tests with their existing synthetic fixtures and local mocks. Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The earlier inventory identifies both selectors. Check for them in the approved ten-path input or supply them within the existing test module using recorded public bytes and the fake runner.
 
 ```bash
 set -euo pipefail
@@ -723,7 +723,7 @@ Use the local archive of ruling 190 for the 11 original identifiers and ruling 1
 
 ### Final workspace gates
 
-The unfiltered workspace tests and full feature-enabled CLI tests execute inherited fixture signature generation. Keep the full replay pending the [upstream signing decision](#replay-authorization). Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths. At close-out compare the actual verified delivery directly to approval for path scope and the 23 completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
+After independent approval, include the unfiltered workspace and full feature-enabled CLI suites with their existing synthetic fixtures. Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths. At close-out compare the actual verified delivery directly to approval for path scope and the 23 completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
 
 ```bash
 set -euo pipefail
@@ -768,7 +768,7 @@ SSH-SK reports two accepts and two encoding refusals. WebAuthn reports one accep
 
 The expected source totals are NIST 15 declared and executed, 3 accepted and 12 refused, and Wycheproof 262 declared, 241 executed, 173 accepted, 68 refused and 21 unsupported. Validate all 277 case records against the independent source enumeration. The replay has 297 records per run when corpus, adapter and integrity case records and the five summaries are included. These are expected counts pending observation.
 
-These are conditional delivery results. The blocked commands in [Replay authorization](#replay-authorization) have no execution evidence in this design correction. On the final test SHA, the inherited SSH selectors and both restored P-256 refusal regressions pass, the observer calibrates, and the shared-encoder, strict-verification, feature-enabled CLI and workspace checks pass. Finish all 32 historical rows, the 37 linked observations and the implementation task marks before verification. Review 1590 contributes eight shared entries. Protected review supplies independent dispositions after verification. A missing test, an earlier SHA or an unverified claim leaves its affected item open at its original severity. Protected review compares the current approval with the latest verified descendant and checks the final test SHA referenced by each proof. Close-out requires resolution of every finding. Only evidence text and approved task completion marks may follow the test commit without replay. [Planned evidence record](../../docs/reference/p256-conformance.md)
+On the final test SHA, require passing observations for the inherited SSH selectors, both restored P-256 refusal regressions, calibrated read observer, shared encoder, strict verification, isolated package, feature-enabled CLI and workspace checks. Record each command and status. Bind the report’s replay default and every proof to that SHA. Finish all 32 historical rows, the 37 linked observations and the implementation task marks before verification. Review 1590 contributes eight shared entries. Protected review supplies independent dispositions after verification. A missing test, an earlier SHA or an unverified claim leaves its affected item open at its original severity. Protected review compares the current approval with the latest verified descendant and checks the final test SHA referenced by each proof. Close-out requires resolution of every finding. Only evidence text and approved task completion marks may follow the test commit without replay. [Planned evidence record](../../docs/reference/p256-conformance.md)
 
 ### Review 1198 controls
 
