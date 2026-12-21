@@ -50,9 +50,13 @@ inventory() {
     sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$output.run" | sort > "$output.passed"
     diff -u "$output.names" "$output.passed"
     if test "$group" != candidate; then
-        comm -23 "$original" "$output.names" > "$output.missing-original"
-        cat "$output.missing-original"
-        test ! -s "$output.missing-original"
+        if test "$name" = codec_units; then
+            diff -u "$original" "$output.names"
+        else
+            comm -23 "$original" "$output.names" > "$output.missing-original"
+            cat "$output.missing-original"
+            test ! -s "$output.missing-original"
+        fi
     fi
     if test "$group" = package || test "$group" = trial; then
         diff -u "$proof_root/checkout/$name.names" "$output.names"
@@ -442,7 +446,7 @@ Document the two original v1 hashes from the prepared capture and the independen
 
 Run in Bash from the clean committed implementation with rustup, Cargo, GNU tar and Python 3.11 or later. Use the actual contents of each Cargo package. Keep the unpacked core and ledger tests in separate temporary directories outside the checkout. The ledger uses only the packaged core manifest and production source for its local dependency. Verify that Cargo changed only the core registry source and checksum for that path substitution, and compare the checksum to the exact core archive. Carry the checkout's exact Rust pin into both isolated directories. Require identical compiler identity before testing, then use locked tests in each directory.
 
-Check all six targets against the [pre-edit candidate baseline](#candidate-test-preservation-baseline) in both the corrected checkout and the packages. Each original full test name must occur with at least its original multiplicity in both lists. Sorting preserves duplicate entries. Each listed occurrence must pass, and the final checkout and package lists and pass records must agree exactly per target. Reviewed additions must be present and pass in both locations. A deleted, renamed, ignored or failed candidate test fails this check, including `raw_inputs_have_value_independent_debug_output` in the core codec integration suite even if all 25 receipt rows still match. Retain the raw lists, runs and stderr, the sorted lists and pass records per target, and the package checksums and compiler checks.
+Check all six targets against the [pre-edit candidate baseline](#candidate-test-preservation-baseline) in both the corrected checkout and the packages. Require an exact sorted comparison with the candidate for the private codec unit suite. For the other five targets, require each candidate name with at least its original multiplicity and allow reviewed additions that pass in both locations. Sorting preserves duplicate entries. Each listed occurrence must pass, and the final checkout and package lists and pass records must agree exactly per target. A deleted, renamed, ignored or failed candidate test fails this check, including `raw_inputs_have_value_independent_debug_output` in the core codec integration suite even if all 25 receipt rows still match. Retain the raw lists, runs and stderr, the sorted lists and pass records per target, and the package checksums and compiler checks.
 
 Review the candidate-to-final source diff alongside those inventories. Capture the full diff over the approved product and evidence paths, including test bodies, shared helpers, the independent oracle, fixtures and the inline-to-external codec module move. For each changed test or expectation trace any deleted or altered assertion to the final equivalent or stronger check. Check the exercised inputs, typed expectations, negative cases, exact bytes and hashes, and private seams. Review helper and fixture changes for weakened checks even where a test body is unchanged. Record the old and new paths and test names, the affected assertion or fixture and its disposition in the delivery evidence. An assertion with no equivalent or stronger check blocks completion, including either Debug-format comparison in `raw_inputs_have_value_independent_debug_output`. Preserve the dedented module-body comparison for the extraction and the existing coverage and mutation proofs. A passing inventory establishes execution. The source review establishes what was asserted.
 
