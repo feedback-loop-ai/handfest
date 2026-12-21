@@ -365,11 +365,17 @@ pub fn checked_binding_input_len(
 }
 
 /// Computes the preallocation capacity for a `HANDFEST v1` signing payload using checked arithmetic.
+///
+/// A Rust allocation's byte length cannot exceed `isize::MAX`; a representable `u64` wire length
+/// above that allocation limit is rejected with the same typed framing refusal.
 pub fn checked_v1_payload_capacity(
     lens: RawEnvelopeFieldLens,
 ) -> Result<usize, FramingLengthError> {
     let total = checked_v1_signing_payload_len(lens)?;
-    usize::try_from(total).map_err(|_| FramingLengthError::LengthNotRepresentable)
+    if total > isize::MAX as u64 {
+        return Err(FramingLengthError::LengthNotRepresentable);
+    }
+    Ok(total as usize)
 }
 
 fn stream_len_prefixed_str<F: FnMut(&[u8])>(write: &mut F, value: &str) {
@@ -443,8 +449,18 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn hf107_hex_length_boundaries_exact_and_bounded() {
+    fn zero_lens() -> RawEnvelopeFieldLens {
+        RawEnvelopeFieldLens {
+            domain_prefix_len: 0,
+            anchor_id_len: 0,
+            assurance_len: 0,
+            actor_kind_len: 0,
+            signer_key_len: 0,
+            canonical_words_len: 0,
+        }
+    }
+
+    fn assert_exact_hex_adjacent_lengths() {
         // Zero-byte exact hex is legal for empty input and rejects non-empty.
         assert_eq!(validate_lower_hex_exact("", 0), Ok(()));
         assert_eq!(
@@ -483,7 +499,9 @@ mod tests {
             validate_lower_hex_exact("0G", 1),
             Err(ExactHexError::InvalidDigit { offset: 1 })
         );
+    }
 
+    fn assert_exact_hex_representable_boundaries() {
         // Highest representable exact byte count (usize::MAX / 2) compares length without overflow.
         let max_exact_bytes = usize::MAX / 2;
         assert_eq!(
@@ -514,7 +532,9 @@ mod tests {
                 expected_bytes: usize::MAX,
             })
         );
+    }
 
+    fn assert_bounded_and_signature_boundaries() {
         // Bounded validator precedence: empty -> odd -> over-limit -> digits.
         assert_eq!(
             validate_lower_hex_bounded("", 0),
@@ -559,15 +579,14 @@ mod tests {
     }
 
     #[test]
-    fn hf107_hex_length_boundaries_framing_and_error_display() {
-        let zero = RawEnvelopeFieldLens {
-            domain_prefix_len: 0,
-            anchor_id_len: 0,
-            assurance_len: 0,
-            actor_kind_len: 0,
-            signer_key_len: 0,
-            canonical_words_len: 0,
-        };
+    fn hf107_hex_length_boundaries_exact_and_bounded() {
+        assert_exact_hex_adjacent_lengths();
+        assert_exact_hex_representable_boundaries();
+        assert_bounded_and_signature_boundaries();
+    }
+
+    fn assert_v1_framing_boundaries() {
+        let zero = zero_lens();
         assert_eq!(checked_v1_signing_payload_len(zero), Ok(56));
         assert_eq!(checked_v1_payload_capacity(zero), Ok(56));
 
@@ -605,7 +624,9 @@ mod tests {
                 Err(FramingLengthError::LengthNotRepresentable)
             );
         }
+    }
 
+    fn assert_binding_and_display_boundaries() {
         // Binding input framing boundaries.
         let fixed_overhead = u64::try_from(VERIFIED_EVIDENCE_BINDING_DOMAIN.len()).unwrap() + 16;
         assert_eq!(
@@ -624,7 +645,10 @@ mod tests {
             checked_binding_input_len(613, 128),
             Ok(30 + 8 + 613 + 8 + 128)
         );
+        assert_display_variants();
+    }
 
+    fn assert_display_variants() {
         // Exercise Display on all error variants.
         assert!(FramingLengthError::LengthNotRepresentable
             .to_string()
@@ -661,5 +685,71 @@ mod tests {
         assert!(BoundedHexError::InvalidDigit { offset: 2 }
             .to_string()
             .contains("offset 2"));
+    }
+
+    #[test]
+    fn hf107_hex_length_boundaries_framing_and_error_display() {
+        assert_v1_framing_boundaries();
+        assert_binding_and_display_boundaries();
+    }
+
+    #[test]
+    fn hf107_payload_capacity_allocation_limit() {
+        let zero = zero_lens();
+        let max = isize::MAX as usize;
+        let at_limit = RawEnvelopeFieldLens {
+            domain_prefix_len: max - 56,
+            ..zero
+        };
+        assert_eq!(checked_v1_signing_payload_len(at_limit), Ok(max as u64));
+        assert_eq!(checked_v1_payload_capacity(at_limit), Ok(max));
+        let over_alloc = RawEnvelopeFieldLens {
+            domain_prefix_len: max - 55,
+            ..zero
+        };
+        assert_eq!(
+            checked_v1_signing_payload_len(over_alloc),
+            Ok(max as u64 + 1)
+        );
+        assert_eq!(
+            checked_v1_payload_capacity(over_alloc),
+            Err(FramingLengthError::LengthNotRepresentable)
+        );
+        // The same allocation limit applies to every variable field and split contribution.
+        for index in 0..=6 {
+            let mut fields = [0usize; 6];
+            let total = max + 1;
+            if index < 6 {
+                fields[index] = total - 56;
+            } else {
+                fields[0] = (total - 56) / 2;
+                fields[5] = total - 56 - fields[0];
+            }
+            let lens = RawEnvelopeFieldLens {
+                domain_prefix_len: fields[0],
+                anchor_id_len: fields[1],
+                assurance_len: fields[2],
+                actor_kind_len: fields[3],
+                signer_key_len: fields[4],
+                canonical_words_len: fields[5],
+            };
+            assert_eq!(checked_v1_signing_payload_len(lens), Ok(total as u64));
+            assert_eq!(
+                checked_v1_payload_capacity(lens),
+                Err(FramingLengthError::LengthNotRepresentable)
+            );
+        }
+        if usize::BITS == 64 {
+            // The u64 framing length stays representable at u64::MAX, but allocation capacity does not.
+            let at_wire_limit = RawEnvelopeFieldLens {
+                domain_prefix_len: usize::MAX - 56,
+                ..zero
+            };
+            assert_eq!(checked_v1_signing_payload_len(at_wire_limit), Ok(u64::MAX));
+            assert_eq!(
+                checked_v1_payload_capacity(at_wire_limit),
+                Err(FramingLengthError::LengthNotRepresentable)
+            );
+        }
     }
 }

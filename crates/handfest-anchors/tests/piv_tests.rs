@@ -778,14 +778,120 @@ fn piv_verifier_enforces_cross_scheme_and_signer_isolation() {
     );
 }
 
+fn hf107_piv_all_requirements() -> [handfest_core::evidence::EvidenceRequirement; 6] {
+    use handfest_core::evidence::EvidenceRequirement;
+    [
+        EvidenceRequirement::Identity,
+        EvidenceRequirement::HumanSignature,
+        EvidenceRequirement::QualifiedHumanSignature,
+        EvidenceRequirement::OrganizationalSeal,
+        EvidenceRequirement::UserPresence,
+        EvidenceRequirement::UserVerification,
+    ]
+}
+
+fn hf107_piv_assert_grant(
+    g: &handfest_anchors::SignedMandate,
+    peer_g: &handfest_anchors::SignedMandate,
+    reg: &AnchorRegistry,
+    kind: handfest_core::ActorKind,
+) {
+    use handfest_anchors::verify_piv_ed25519;
+    use handfest_core::evidence::{
+        check_mandate_binding, CheckedMandateEnvelopeView, EnvelopeProofView, EvidenceBindingError,
+        EvidenceDecision, EvidenceStatus,
+    };
+    for vm in [verify_piv_ed25519(g).unwrap(), reg.verify(g).unwrap()] {
+        assert_eq!(vm.proof.actor_kind, kind);
+        assert!(!vm.has_evidence_attachment());
+        let v = CheckedMandateEnvelopeView::new(
+            &g.canonical_words,
+            EnvelopeProofView::from_proof(&vm.proof),
+            &g.signature_hex,
+        )
+        .unwrap();
+        let v_peer = CheckedMandateEnvelopeView::new(
+            &peer_g.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &peer_g.anchor_id,
+                assurance: vm.proof.assurance,
+                actor_kind: vm.proof.actor_kind,
+                signer_key: &vm.proof.signer_key,
+                valid_from: peer_g.valid_from,
+                valid_until: peer_g.valid_until,
+            },
+            &peer_g.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(
+            check_mandate_binding(&v, &vm),
+            Err(EvidenceBindingError::Unattached)
+        );
+        assert_eq!(
+            check_mandate_binding(&v_peer, &vm),
+            Err(EvidenceBindingError::Unattached)
+        );
+        for req in hf107_piv_all_requirements() {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+    }
+}
+
+fn hf107_piv_assert_revocation(
+    r: &handfest_anchors::SignedRevocation,
+    peer_r: &handfest_anchors::SignedRevocation,
+    reg: &AnchorRegistry,
+    kind: handfest_core::ActorKind,
+) {
+    use handfest_anchors::verify_revocation_piv_ed25519;
+    use handfest_core::evidence::{
+        check_revocation_binding, CheckedRevocationEnvelopeView, EnvelopeProofView,
+        EvidenceBindingError, EvidenceDecision, EvidenceStatus,
+    };
+    for vr in [
+        verify_revocation_piv_ed25519(r).unwrap(),
+        reg.verify_revocation(r).unwrap(),
+    ] {
+        assert_eq!(vr.proof.actor_kind, kind);
+        assert!(!vr.has_evidence_attachment());
+        let v = CheckedRevocationEnvelopeView::new(
+            &r.canonical_words,
+            EnvelopeProofView::from_proof(&vr.proof),
+            &r.signature_hex,
+        )
+        .unwrap();
+        let v_peer = CheckedRevocationEnvelopeView::new(
+            &peer_r.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &peer_r.anchor_id,
+                assurance: vr.proof.assurance,
+                actor_kind: vr.proof.actor_kind,
+                signer_key: &vr.proof.signer_key,
+                valid_from: peer_r.valid_from,
+                valid_until: peer_r.valid_until,
+            },
+            &peer_r.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(
+            check_revocation_binding(&v, &vr),
+            Err(EvidenceBindingError::Unattached)
+        );
+        assert_eq!(
+            check_revocation_binding(&v_peer, &vr),
+            Err(EvidenceBindingError::Unattached)
+        );
+        for req in hf107_piv_all_requirements() {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+    }
+}
+
 #[test]
 fn hf107_piv_human_and_org_both_acts_unattached_and_all_requirements_absent() {
-    use handfest_anchors::{sign_revocation_with, verify_revocation_piv_ed25519};
-    use handfest_core::evidence::{
-        check_mandate_binding, check_revocation_binding, CheckedMandateEnvelopeView,
-        CheckedRevocationEnvelopeView, EnvelopeProofView, EvidenceBindingError, EvidenceDecision,
-        EvidenceRequirement, EvidenceStatus,
-    };
+    use handfest_anchors::sign_revocation_with;
     use handfest_core::ActorKind;
 
     let piv_sk = SigningKey::from_bytes(&[0x77; 32]);
@@ -800,63 +906,20 @@ fn hf107_piv_human_and_org_both_acts_unattached_and_all_requirements_absent() {
     .unwrap();
     let reg = AnchorRegistry::default_registry();
     let (vf, vu) = (ts("2026-11-24T17:00:00Z"), ts("2026-11-25T17:00:00Z"));
-    let all_reqs = [
-        EvidenceRequirement::Identity,
-        EvidenceRequirement::HumanSignature,
-        EvidenceRequirement::QualifiedHumanSignature,
-        EvidenceRequirement::OrganizationalSeal,
-        EvidenceRequirement::UserPresence,
-        EvidenceRequirement::UserVerification,
-    ];
 
     for (kind, kind_str) in [(ActorKind::Human, "human"), (ActorKind::Org, "org")] {
         let g_words = format!(
             "HANDFEST v1\nFROM {kind_str} \"Signer\" (key: {piv_key})\nTO agent \"Bot\" (key: {agent})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n"
         );
         let g = sign_mandate_with(&signer, &g_words, "piv-hf107", vf, vu).unwrap();
-        for vm in [verify_piv_ed25519(&g).unwrap(), reg.verify(&g).unwrap()] {
-            assert_eq!(vm.proof.actor_kind, kind);
-            assert!(!vm.has_evidence_attachment());
-            let v = CheckedMandateEnvelopeView::new(
-                &g.canonical_words,
-                EnvelopeProofView::from_proof(&vm.proof),
-                &g.signature_hex,
-            )
-            .unwrap();
-            assert_eq!(
-                check_mandate_binding(&v, &vm),
-                Err(EvidenceBindingError::Unattached)
-            );
-            for req in all_reqs {
-                assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
-                assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
-            }
-        }
+        let peer_g = sign_mandate_with(&signer, &g_words, "piv-peer", vf, vu).unwrap();
+        hf107_piv_assert_grant(&g, &peer_g, &reg, kind);
         let r_words = format!(
             "HANDFEST REVOKE v1\nBY {kind_str} \"Signer\" (key: {piv_key})\nTARGET mandate {}\nEFFECTIVE 2026-11-24T18:00:00Z\n",
             MandateId::sha256(b"m1")
         );
         let r = sign_revocation_with(&signer, &r_words, "piv-hf107", vf, vu).unwrap();
-        for vr in [
-            verify_revocation_piv_ed25519(&r).unwrap(),
-            reg.verify_revocation(&r).unwrap(),
-        ] {
-            assert_eq!(vr.proof.actor_kind, kind);
-            assert!(!vr.has_evidence_attachment());
-            let v = CheckedRevocationEnvelopeView::new(
-                &r.canonical_words,
-                EnvelopeProofView::from_proof(&vr.proof),
-                &r.signature_hex,
-            )
-            .unwrap();
-            assert_eq!(
-                check_revocation_binding(&v, &vr),
-                Err(EvidenceBindingError::Unattached)
-            );
-            for req in all_reqs {
-                assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
-                assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
-            }
-        }
+        let peer_r = sign_revocation_with(&signer, &r_words, "piv-peer", vf, vu).unwrap();
+        hf107_piv_assert_revocation(&r, &peer_r, &reg, kind);
     }
 }

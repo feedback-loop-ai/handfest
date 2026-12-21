@@ -911,6 +911,40 @@ fn disabled_policy_does_not_invoke_witness_kind_and_empty_ledger_verifies_zero()
     assert_eq!(ledger_file.verify_witness_checkpoints().unwrap(), 0);
 }
 
+fn assert_batch_rollback_on_witness_failure(
+    dir: &TempDir,
+    chain: &[VerifiedMandate],
+    req: &ActionRequest,
+) {
+    let batch_db = dir.path().join("batch_rollback.sqlite");
+    let batch_sc = default_checkpoint_sidecar_path(&batch_db);
+    let batch_w = RecordingWitness::new("mock");
+    batch_w.set_fail_anchor(Some(WitnessError::Backend(
+        "batch witness down".to_string(),
+    )));
+    let mut batch = AnchoredLedger::with_checkpoint_file(
+        SqliteLedger::open(&batch_db).unwrap(),
+        batch_w.clone(),
+        WitnessPolicy::BatchEvery {
+            every_n_receipts: 1,
+            sync_revocations: true,
+        },
+        &batch_sc,
+    )
+    .unwrap();
+    assert!(matches!(
+        batch.evaluate_and_record(chain, req, &VerifiedFacts::new(), NOW + 20),
+        Err(LedgerError::Witness(WitnessError::Backend(_)))
+    ));
+    assert_eq!(batch.verify_integrity().unwrap(), 0);
+    batch_w.set_fail_anchor(None);
+    let (v3, _) = batch
+        .evaluate_and_record(chain, req, &VerifiedFacts::new(), NOW + 21)
+        .unwrap();
+    assert_eq!(v3, Verdict::Permit);
+    assert_eq!(batch.verify_witness_checkpoints().unwrap(), 1);
+}
+
 #[test]
 fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witness_failure() {
     let dir = TempDir::new().unwrap();
@@ -1003,33 +1037,7 @@ fn sync_strict_and_batch_roll_back_sqlite_receipt_quota_and_revocation_on_witnes
     ));
 
     // 6. BatchEvery boundary failure also rolls back receipt + quota cleanly.
-    let batch_db = dir.path().join("batch_rollback.sqlite");
-    let batch_sc = default_checkpoint_sidecar_path(&batch_db);
-    let batch_w = RecordingWitness::new("mock");
-    batch_w.set_fail_anchor(Some(WitnessError::Backend(
-        "batch witness down".to_string(),
-    )));
-    let mut batch = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&batch_db).unwrap(),
-        batch_w.clone(),
-        WitnessPolicy::BatchEvery {
-            every_n_receipts: 1,
-            sync_revocations: true,
-        },
-        &batch_sc,
-    )
-    .unwrap();
-    assert!(matches!(
-        batch.evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 20),
-        Err(LedgerError::Witness(WitnessError::Backend(_)))
-    ));
-    assert_eq!(batch.verify_integrity().unwrap(), 0);
-    batch_w.set_fail_anchor(None);
-    let (v3, _) = batch
-        .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 21)
-        .unwrap();
-    assert_eq!(v3, Verdict::Permit);
-    assert_eq!(batch.verify_witness_checkpoints().unwrap(), 1);
+    assert_batch_rollback_on_witness_failure(&dir, &chain, &req);
 }
 
 #[test]
@@ -1418,6 +1426,99 @@ fn write_rechained_pair(
     .unwrap();
 }
 
+fn assert_batch_truncation_attack(
+    db_path: &std::path::Path,
+    sidecar: &std::path::Path,
+    witness: &RecordingWitness,
+    limit10_chain: &[VerifiedMandate],
+    req: &ActionRequest,
+    mid_str: &str,
+) {
+    // Attack A: Truncate SQLite back to 7 receipts (repaired sqlite_sequence + quota_calls = 7).
+    {
+        let conn = rusqlite::Connection::open(db_path).unwrap();
+        conn.execute("DELETE FROM receipts WHERE seq > 7", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE sqlite_sequence SET seq = 7 WHERE name = 'receipts'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE quota_calls SET calls = 7 WHERE mandate_id = ?1",
+            [mid_str],
+        )
+        .unwrap();
+    }
+    let mut reopened_7 = AnchoredLedger::with_checkpoint_file(
+        SqliteLedger::open(db_path).unwrap(),
+        witness.clone(),
+        WitnessPolicy::BatchEvery {
+            every_n_receipts: 10,
+            sync_revocations: true,
+        },
+        sidecar,
+    )
+    .unwrap();
+    let err7 = reopened_7
+        .evaluate_and_record(limit10_chain, req, &VerifiedFacts::new(), NOW + 20)
+        .unwrap_err();
+    assert!(
+        matches!(err7, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
+        "expected BatchEvery rollback error on 7-receipt DB, got: {err7}"
+    );
+    assert_eq!(
+        reopened_7.verify_integrity().unwrap(),
+        7,
+        "failed BatchEvery write must not insert any receipt row"
+    );
+}
+
+fn assert_batch_empty_db_attack(
+    dir: &TempDir,
+    db_path: &std::path::Path,
+    sidecar: &std::path::Path,
+    witness: &RecordingWitness,
+    limit10_chain: &[VerifiedMandate],
+    req: &ActionRequest,
+    root_key: &KeyId,
+) {
+    // Attack B: Replace SQLite with a completely empty DB (0 receipts).
+    let fresh_path = dir.path().join("fresh_empty.sqlite");
+    let _ = SqliteLedger::open(&fresh_path).unwrap();
+    fs::copy(&fresh_path, db_path).unwrap();
+    let mut reopened_0 = AnchoredLedger::with_checkpoint_file(
+        SqliteLedger::open(db_path).unwrap(),
+        witness.clone(),
+        WitnessPolicy::BatchEvery {
+            every_n_receipts: 10,
+            sync_revocations: false,
+        },
+        sidecar,
+    )
+    .unwrap();
+    let err0 = reopened_0
+        .evaluate_and_record(limit10_chain, req, &VerifiedFacts::new(), NOW + 30)
+        .unwrap_err();
+    assert!(
+        matches!(err0, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
+        "expected BatchEvery rollback error on empty DB, got: {err0}"
+    );
+    assert_eq!(
+        reopened_0.verify_integrity().unwrap(),
+        0,
+        "failed BatchEvery write on empty DB must leave 0 rows"
+    );
+    // Even record_revocation with sync_revocations: false must fail closed on rolled-back DB!
+    let rev = make_revocation(root_key, b"batch-no-sync-rev", NOW + 31, "rollback");
+    let rev_err = reopened_0.record_revocation(&rev, "deadbeef").unwrap_err();
+    assert!(
+        matches!(rev_err, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
+        "expected BatchEvery record_revocation rollback error, got: {rev_err}"
+    );
+    assert!(reopened_0.list_stored_revocations().unwrap().is_empty());
+}
+
 #[test]
 fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_row() {
     let dir = TempDir::new().unwrap();
@@ -1458,82 +1559,16 @@ fn batch_every_rejects_db_rollback_or_truncation_on_every_write_without_writing_
     let backup_10 = fs::read(&db_path).unwrap();
     drop(ledger);
 
-    // Attack A: Truncate SQLite back to 7 receipts (repaired sqlite_sequence + quota_calls = 7).
-    {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute("DELETE FROM receipts WHERE seq > 7", [])
-            .unwrap();
-        conn.execute(
-            "UPDATE sqlite_sequence SET seq = 7 WHERE name = 'receipts'",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE quota_calls SET calls = 7 WHERE mandate_id = ?1",
-            [&mid_str],
-        )
-        .unwrap();
-    }
-    let mut reopened_7 = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
-        witness.clone(),
-        WitnessPolicy::BatchEvery {
-            every_n_receipts: 10,
-            sync_revocations: true,
-        },
+    assert_batch_truncation_attack(&db_path, &sidecar, &witness, &limit10_chain, &req, &mid_str);
+    assert_batch_empty_db_attack(
+        &dir,
+        &db_path,
         &sidecar,
-    )
-    .unwrap();
-    let err7 = reopened_7
-        .evaluate_and_record(&limit10_chain, &req, &VerifiedFacts::new(), NOW + 20)
-        .unwrap_err();
-    assert!(
-        matches!(err7, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
-        "expected BatchEvery rollback error on 7-receipt DB, got: {err7}"
+        &witness,
+        &limit10_chain,
+        &req,
+        &root_key,
     );
-    assert_eq!(
-        reopened_7.verify_integrity().unwrap(),
-        7,
-        "failed BatchEvery write must not insert any receipt row"
-    );
-    drop(reopened_7);
-
-    // Attack B: Replace SQLite with a completely empty DB (0 receipts).
-    let fresh_path = dir.path().join("fresh_empty.sqlite");
-    let _ = SqliteLedger::open(&fresh_path).unwrap();
-    fs::copy(&fresh_path, &db_path).unwrap();
-    let mut reopened_0 = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
-        witness.clone(),
-        WitnessPolicy::BatchEvery {
-            every_n_receipts: 10,
-            sync_revocations: false,
-        },
-        &sidecar,
-    )
-    .unwrap();
-    let err0 = reopened_0
-        .evaluate_and_record(&limit10_chain, &req, &VerifiedFacts::new(), NOW + 30)
-        .unwrap_err();
-    assert!(
-        matches!(err0, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
-        "expected BatchEvery rollback error on empty DB, got: {err0}"
-    );
-    assert_eq!(
-        reopened_0.verify_integrity().unwrap(),
-        0,
-        "failed BatchEvery write on empty DB must leave 0 rows"
-    );
-    // Even record_revocation with sync_revocations: false must fail closed on rolled-back DB!
-    let rev = make_revocation(&root_key, b"batch-no-sync-rev", NOW + 31, "rollback");
-    let rev_err = reopened_0.record_revocation(&rev, "deadbeef").unwrap_err();
-    assert!(
-        matches!(rev_err, LedgerError::Integrity(ref msg) if msg.contains("rollback or truncation")),
-        "expected BatchEvery record_revocation rollback error, got: {rev_err}"
-    );
-    assert!(reopened_0.list_stored_revocations().unwrap().is_empty());
-
-    drop(reopened_0);
     fs::write(&db_path, backup_10).unwrap();
     let restored = SqliteLedger::open_read_only(&db_path).unwrap();
     let mut reg = WitnessRegistry::new();
@@ -1782,6 +1817,94 @@ fn assert_offline_strict_tail_and_pinned_head(
     );
 }
 
+fn assert_duplicate_seq_refused(
+    sidecar: &std::path::Path,
+    db_path: &std::path::Path,
+    reg: &WitnessRegistry,
+    rec1: &StoredCheckpoint,
+    rec2: &StoredCheckpoint,
+) {
+    // 1. Duplicate StoredCheckpoint.seq (seq = 1, seq = 1) with repaired prev_record_hash/record_hash.
+    let mut dup = rec2.clone();
+    dup.seq = 1;
+    dup.prev_record_hash = Some(rec1.record_hash.clone());
+    dup.record_hash = StoredCheckpoint::compute_record_hash(
+        dup.seq,
+        dup.prev_record_hash.as_deref(),
+        &dup.checkpoint,
+        &dup.proof,
+    );
+    fs::write(
+        sidecar,
+        format!(
+            "{}\n{}\n",
+            serde_json::to_string(rec1).unwrap(),
+            serde_json::to_string(&dup).unwrap()
+        ),
+    )
+    .unwrap();
+    let ro = SqliteLedger::open_read_only(db_path).unwrap();
+    let dup_err =
+        verify_ledger_witness_checkpoints(&ro, sidecar, reg, true, true, None).unwrap_err();
+    assert!(
+        matches!(dup_err, LedgerError::Integrity(ref msg) if msg.contains("non-contiguous checkpoint seq")),
+        "expected non-contiguous seq error on duplicate seq, got: {dup_err}"
+    );
+}
+
+fn assert_invalid_record_hash_refused(
+    sidecar: &std::path::Path,
+    db_path: &std::path::Path,
+    reg: &WitnessRegistry,
+    rec1: &StoredCheckpoint,
+) {
+    // 2. Invalid MandateId::parse(&record.record_hash).
+    let mut bad_id = rec1.clone();
+    bad_id.record_hash = "not-a-valid-sha256-id".to_string();
+    fs::write(
+        sidecar,
+        format!("{}\n", serde_json::to_string(&bad_id).unwrap()),
+    )
+    .unwrap();
+    let ro = SqliteLedger::open_read_only(db_path).unwrap();
+    let id_err =
+        verify_ledger_witness_checkpoints(&ro, sidecar, reg, true, true, None).unwrap_err();
+    assert!(
+        matches!(id_err, LedgerError::Integrity(ref msg) if msg.contains("invalid record_hash")),
+        "expected invalid record_hash error, got: {id_err}"
+    );
+}
+
+fn assert_revocation_tip_mismatch_refused(
+    dir: &TempDir,
+    sidecar: &std::path::Path,
+    reg: &WitnessRegistry,
+    fixture: (&[VerifiedMandate], &ActionRequest),
+    alternate: (&VerifiedRevocation, &str),
+    orig_sidecar: &str,
+) {
+    let (chain, req) = fixture;
+    let (rev_b, rev_b_sig) = alternate;
+    // 3. Revocation tip hash mismatch (actual != expected_rev) when revocation row 1 is replaced
+    //    with another genuinely Ed25519-signed revocation so local verify_integrity() still passes!
+    fs::write(sidecar, orig_sidecar).unwrap();
+    let alt_db_path = dir.path().join("alt_rev.sqlite");
+    {
+        let mut alt = SqliteLedger::open(&alt_db_path).unwrap();
+        alt.evaluate_and_record(chain, req, &VerifiedFacts::new(), NOW)
+            .unwrap();
+        alt.record_revocation(rev_b, rev_b_sig).unwrap();
+    }
+    let alt_sql = SqliteLedger::open_read_only(&alt_db_path).unwrap();
+    assert_eq!(alt_sql.verify_integrity().unwrap(), 1);
+    let rev_mismatch_err =
+        verify_ledger_witness_checkpoints(&alt_sql, sidecar, reg, true, true, None).unwrap_err();
+    assert!(
+        matches!(rev_mismatch_err, LedgerError::Integrity(ref msg) if msg.contains("revocation tip hash mismatch")),
+        "expected revocation tip hash mismatch error, got: {rev_mismatch_err}"
+    );
+}
+
 #[test]
 fn detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash() {
     use handfest_core::revocation::parse_canonical_revocation;
@@ -1836,67 +1959,16 @@ fn detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash() 
     let mut reg = WitnessRegistry::new();
     reg.register(witness).unwrap();
 
-    // 1. Duplicate StoredCheckpoint.seq (seq = 1, seq = 1) with repaired prev_record_hash/record_hash.
-    let mut dup = rec2.clone();
-    dup.seq = 1;
-    dup.prev_record_hash = Some(rec1.record_hash.clone());
-    dup.record_hash = StoredCheckpoint::compute_record_hash(
-        dup.seq,
-        dup.prev_record_hash.as_deref(),
-        &dup.checkpoint,
-        &dup.proof,
-    );
-    fs::write(
-        &sidecar,
-        format!(
-            "{}\n{}\n",
-            serde_json::to_string(&rec1).unwrap(),
-            serde_json::to_string(&dup).unwrap()
-        ),
-    )
-    .unwrap();
-    let ro = SqliteLedger::open_read_only(&db_path).unwrap();
-    let dup_err =
-        verify_ledger_witness_checkpoints(&ro, &sidecar, &reg, true, true, None).unwrap_err();
-    assert!(
-        matches!(dup_err, LedgerError::Integrity(ref msg) if msg.contains("non-contiguous checkpoint seq")),
-        "expected non-contiguous seq error on duplicate seq, got: {dup_err}"
-    );
-
-    // 2. Invalid MandateId::parse(&record.record_hash).
-    let mut bad_id = rec1.clone();
-    bad_id.record_hash = "not-a-valid-sha256-id".to_string();
-    fs::write(
-        &sidecar,
-        format!("{}\n", serde_json::to_string(&bad_id).unwrap()),
-    )
-    .unwrap();
-    let id_err =
-        verify_ledger_witness_checkpoints(&ro, &sidecar, &reg, true, true, None).unwrap_err();
-    assert!(
-        matches!(id_err, LedgerError::Integrity(ref msg) if msg.contains("invalid record_hash")),
-        "expected invalid record_hash error, got: {id_err}"
-    );
-    drop(ro);
-
-    // 3. Revocation tip hash mismatch (actual != expected_rev) when revocation row 1 is replaced
-    //    with another genuinely Ed25519-signed revocation so local verify_integrity() still passes!
-    fs::write(&sidecar, &orig_sidecar).unwrap();
+    assert_duplicate_seq_refused(&sidecar, &db_path, &reg, &rec1, &rec2);
+    assert_invalid_record_hash_refused(&sidecar, &db_path, &reg, &rec1);
     let rev_b = make_real_rev(rev_b_words);
-    let alt_db_path = dir.path().join("alt_rev.sqlite");
-    {
-        let mut alt = SqliteLedger::open(&alt_db_path).unwrap();
-        alt.evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
-            .unwrap();
-        alt.record_revocation(&rev_b, rev_b_sig).unwrap();
-    }
-    let alt_sql = SqliteLedger::open_read_only(&alt_db_path).unwrap();
-    assert_eq!(alt_sql.verify_integrity().unwrap(), 1);
-    let rev_mismatch_err =
-        verify_ledger_witness_checkpoints(&alt_sql, &sidecar, &reg, true, true, None).unwrap_err();
-    assert!(
-        matches!(rev_mismatch_err, LedgerError::Integrity(ref msg) if msg.contains("revocation tip hash mismatch")),
-        "expected revocation tip hash mismatch error, got: {rev_mismatch_err}"
+    assert_revocation_tip_mismatch_refused(
+        &dir,
+        &sidecar,
+        &reg,
+        (&chain, &req),
+        (&rev_b, rev_b_sig),
+        &orig_sidecar,
     );
 }
 

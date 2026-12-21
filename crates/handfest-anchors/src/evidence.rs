@@ -11,9 +11,10 @@ use handfest_core::gate::{VerifiedAnchorProof, VerifiedMandate, VerifiedRevocati
 use handfest_core::revocation::RevocationAst;
 use handfest_core::{ActorKind, AssuranceLevel};
 
+use crate::revocation::verify_revocation_verifier_postconditions_header;
 use crate::{
-    parse_actor_kind, parse_assurance, verify_revocation_verifier_postconditions,
-    verify_verifier_postconditions, AnchorError, SignedMandate, SignedRevocation,
+    parse_actor_kind, parse_assurance, verify_verifier_postconditions_header, AnchorError,
+    SignedMandate, SignedRevocation,
 };
 
 fn parse_signed_header_fields(
@@ -43,16 +44,14 @@ where
         -> Result<(VerifiedMandate, VerifiedProperties, AuthenticatedClaims), AnchorError>,
 {
     let (result, verified, claims) = authenticate(signed)?;
-    verify_verifier_postconditions(signed, &result)?;
-    let (signer_key, actor_kind, assurance) =
-        parse_signed_header_fields(&signed.signer_key, &signed.actor_kind, &signed.assurance)?;
+    let header = verify_verifier_postconditions_header(signed, &result)?;
     let view = CheckedMandateEnvelopeView::new(
         &signed.canonical_words,
         EnvelopeProofView {
             anchor_id: &signed.anchor_id,
-            assurance,
-            actor_kind,
-            signer_key: &signer_key,
+            assurance: header.assurance,
+            actor_kind: header.actor_kind,
+            signer_key: &header.signer_key,
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
@@ -76,16 +75,14 @@ where
         -> Result<(VerifiedRevocation, VerifiedProperties, AuthenticatedClaims), AnchorError>,
 {
     let (result, verified, claims) = authenticate(signed)?;
-    verify_revocation_verifier_postconditions(signed, &result)?;
-    let (signer_key, actor_kind, assurance) =
-        parse_signed_header_fields(&signed.signer_key, &signed.actor_kind, &signed.assurance)?;
+    let header = verify_revocation_verifier_postconditions_header(signed, &result)?;
     let view = CheckedRevocationEnvelopeView::new(
         &signed.canonical_words,
         EnvelopeProofView {
             anchor_id: &signed.anchor_id,
-            assurance,
-            actor_kind,
-            signer_key: &signer_key,
+            assurance: header.assurance,
+            actor_kind: header.actor_kind,
+            signer_key: &header.signer_key,
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
@@ -241,4 +238,83 @@ pub(crate) fn attach_authenticator_flags_revocation(
         Ok((VerifiedRevocation::legacy(ast, proof), verified, claims))
     })?;
     attach_revocation_evidence(signed, token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use handfest_core::ast::MandateId;
+    use handfest_core::envelope::SignatureHexError;
+    use handfest_core::evidence::EvidenceBindingError;
+    use handfest_core::gate::VerifiedAnchorProof;
+
+    fn flag_helper_fixtures() -> (
+        SignedMandate,
+        HandfestAst,
+        SignedRevocation,
+        RevocationAst,
+        VerifiedAnchorProof,
+    ) {
+        let sk = crate::Ed25519Keypair::from_secret_bytes([0x11; 32]);
+        let to = crate::Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
+        let words = format!(
+            "HANDFEST v1\nFROM human \"Alice\" (key: {})\nTO agent \"Bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n",
+            sk.key_id(),
+            to
+        );
+        let ast = handfest_core::cnl::parse_canonical(&words).unwrap();
+        let rev_words = format!(
+            "HANDFEST REVOKE v1\nBY human \"Alice\" (key: {})\nTARGET mandate {}\nEFFECTIVE 2026-11-24T18:00:00Z\n",
+            sk.key_id(),
+            MandateId::sha256(b"m")
+        );
+        let rast = handfest_core::revocation::parse_canonical_revocation(&rev_words).unwrap();
+        let proof = VerifiedAnchorProof {
+            anchor_id: "a".into(),
+            assurance: AssuranceLevel::LocalKey,
+            signer_key: sk.key_id(),
+            actor_kind: ActorKind::Human,
+            valid_from: 100,
+            valid_until: 200,
+        };
+        let signed_g = SignedMandate {
+            canonical_words: words,
+            anchor_id: "a".into(),
+            assurance: "local_key".into(),
+            actor_kind: "human".into(),
+            signer_key: sk.key_id().to_string(),
+            valid_from: 100,
+            valid_until: 200,
+            signature_hex: String::new(),
+        };
+        let signed_r = SignedRevocation {
+            canonical_words: rev_words,
+            anchor_id: "a".into(),
+            assurance: "local_key".into(),
+            actor_kind: "human".into(),
+            signer_key: sk.key_id().to_string(),
+            valid_from: 100,
+            valid_until: 200,
+            signature_hex: String::new(),
+        };
+        (signed_g, ast, signed_r, rast, proof)
+    }
+
+    #[test]
+    fn hf107_authenticator_flag_helpers_propagate_checked_view_refusal() {
+        let (signed_g, ast, signed_r, rast, proof) = flag_helper_fixtures();
+        let expected = AnchorError::EvidenceBinding(EvidenceBindingError::InvalidSignatureHex(
+            SignatureHexError::Empty,
+        ));
+        assert_eq!(
+            attach_authenticator_flags_mandate(&signed_g, ast, proof.clone(), true, false)
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            attach_authenticator_flags_revocation(&signed_r, rast, proof, false, false)
+                .unwrap_err(),
+            expected
+        );
+    }
 }

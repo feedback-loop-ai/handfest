@@ -1178,6 +1178,81 @@ mod hf107_cli_unit {
         );
     }
 
+    fn assert_io_file_refusal(err: &RevocationFileError, expected: &Path) {
+        match err {
+            RevocationFileError::Io { path, source } => {
+                assert_eq!(path, expected);
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+                assert_eq!(
+                    err.to_string(),
+                    format!("failed to read '{}': {source}", expected.display())
+                );
+            }
+            other => panic!("expected Io refusal, got {other:?}"),
+        }
+    }
+
+    fn assert_json_file_refusal(err: &RevocationFileError, expected: &Path) {
+        match err {
+            RevocationFileError::Json { path, source } => {
+                assert_eq!(path, expected);
+                assert_eq!(source.line(), 1);
+                assert_eq!(source.column(), 2);
+                assert_eq!(
+                    err.to_string(),
+                    format!(
+                        "invalid SignedRevocation JSON in '{}': {source}",
+                        expected.display()
+                    )
+                );
+            }
+            other => panic!("expected Json refusal, got {other:?}"),
+        }
+    }
+
+    fn assert_anchor_file_refusal(err: &RevocationFileError, expected: &Path) {
+        match err {
+            RevocationFileError::Anchor { path, source } => {
+                assert_eq!(path, expected);
+                assert_eq!(
+                    *source,
+                    AnchorError::InvalidSignature("signature error".into())
+                );
+                assert_eq!(
+                    err.to_string(),
+                    format!(
+                        "revocation signature verification failed for '{}': {source}",
+                        expected.display()
+                    )
+                );
+            }
+            other => panic!("expected Anchor refusal, got {other:?}"),
+        }
+    }
+
+    fn assert_proof_file_refusal(err: &RevocationFileError, expected: &Path) {
+        match err {
+            RevocationFileError::Proof { path, source } => {
+                assert_eq!(path, expected);
+                assert_eq!(
+                    *source,
+                    RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow {
+                        valid_from: 150,
+                        valid_until: 150,
+                    })
+                );
+                assert_eq!(
+                    err.to_string(),
+                    format!(
+                        "invalid revocation proof in '{}': {source}",
+                        expected.display()
+                    )
+                );
+            }
+            other => panic!("expected Proof refusal, got {other:?}"),
+        }
+    }
+
     #[test]
     fn hf107_file_refusals_and_ledger_classifiers() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -1219,43 +1294,97 @@ mod hf107_cli_unit {
             vec![valid_p.clone(), missing_p.clone()],
         ] {
             let err = load_and_verify_revocations(&paths).unwrap_err();
-            assert!(matches!(err, RevocationFileError::Io { ref path, .. } if path == &missing_p));
-            assert!(err.to_string().contains(&missing_p.display().to_string()));
+            assert_io_file_refusal(&err, &missing_p);
         }
         for paths in [
             vec![bad_json_p.clone()],
             vec![valid_p.clone(), bad_json_p.clone()],
         ] {
             let err = load_and_verify_revocations(&paths).unwrap_err();
-            assert!(
-                matches!(err, RevocationFileError::Json { ref path, .. } if path == &bad_json_p)
-            );
-            assert!(err.to_string().contains(&bad_json_p.display().to_string()));
+            assert_json_file_refusal(&err, &bad_json_p);
         }
         for paths in [
             vec![bad_sig_p.clone()],
             vec![valid_p.clone(), bad_sig_p.clone()],
         ] {
             let err = load_and_verify_revocations(&paths).unwrap_err();
-            assert!(
-                matches!(err, RevocationFileError::Anchor { ref path, source: AnchorError::InvalidSignature(_) } if path == &bad_sig_p)
-            );
-            assert!(err.to_string().contains(&bad_sig_p.display().to_string()));
+            assert_anchor_file_refusal(&err, &bad_sig_p);
         }
         for paths in [
             vec![eq_proof_p.clone()],
             vec![valid_p.clone(), eq_proof_p.clone()],
         ] {
             let err = load_and_verify_revocations(&paths).unwrap_err();
-            assert!(matches!(
-                err,
-                RevocationFileError::Proof {
-                    ref path,
-                    source: RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow { valid_from: 150, valid_until: 150 })
-                } if path == &eq_proof_p
-            ));
-            assert!(err.to_string().contains(&eq_proof_p.display().to_string()));
+            assert_proof_file_refusal(&err, &eq_proof_p);
         }
+    }
+
+    #[test]
+    fn hf107_cli_error_propagation() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let signer = kp(0x11);
+        let actor = kp(0x22);
+        let words = format!(
+            "HANDFEST v1\nFROM human \"Alice\" (key: {})\nTO agent \"Bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n",
+            signer.key_id(),
+            actor.key_id()
+        );
+        let canonical = handfest_core::cnl::render_canonical(
+            &handfest_core::cnl::parse_mandate(&words).unwrap(),
+        );
+        let signed = signer
+            .sign_mandate(&canonical, "anchor-cli", 100, 200)
+            .unwrap();
+        let chain_p = dir.path().join("chain.json");
+        fs::write(&chain_p, serde_json::to_string(&signed).unwrap()).unwrap();
+        let missing_rev = dir.path().join("missing-revocation.json");
+        let args = crate::CheckArgs {
+            ledger: dir.path().join("unused.sqlite"),
+            chain: vec![chain_p],
+            actor_key: actor.key_id().to_string(),
+            source: crate::CheckSource::Direct {
+                action: "git.read".into(),
+                resource_kind: "repo".into(),
+                resource_id: "org/app".into(),
+                facts: "{}".into(),
+            },
+            now: "2026-11-24T18:00:00Z".into(),
+            require_existing_ledger: false,
+            revocations: vec![missing_rev.clone()],
+            witness: crate::witness::WitnessMode::None,
+        };
+        let check_err = crate::cmd_check(&args).unwrap_err();
+        assert_eq!(
+            check_err,
+            format!(
+                "failed to read '{}': No such file or directory (os error 2)",
+                missing_rev.display()
+            )
+        );
+
+        let db_path = dir.path().join("stored.sqlite");
+        let ast = RevocationAst::new(
+            ActorDecl::new(ActorKind::Human, "Alice", signer.key_id(), BTreeMap::new()).unwrap(),
+            RevocationTarget::Mandate(MandateId::sha256(b"m1")),
+            1_795_543_200,
+            Some("stored-bad".into()),
+        )
+        .unwrap();
+        let stored = signer
+            .sign_revocation(&render_canonical_revocation(&ast), "a-ed", 100, 200)
+            .unwrap();
+        let verified = verify_revocation(&stored).unwrap();
+        let bad_sig = xor_last_byte(&stored.signature_hex);
+        let mut ledger = SqliteLedger::open(&db_path).unwrap();
+        let rid = ledger.record_revocation(&verified, &bad_sig).unwrap();
+        drop(ledger);
+        let stored_err = crate::load_verify_revocations(&[], Some(&db_path)).unwrap_err();
+        assert_eq!(
+            stored_err,
+            format!(
+                "stored revocation {rid} failed cryptographic verification: invalid anchor signature: signature error"
+            )
+        );
     }
 
     #[test]

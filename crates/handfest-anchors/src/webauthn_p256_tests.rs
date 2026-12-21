@@ -1053,6 +1053,92 @@ mod hf107_webauthn_p256 {
         verify();
     }
 
+    fn assert_webauthn_grant_evidence(
+        v: &dyn AnchorVerifier,
+        subj: &ActorDecl,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+    ) {
+        let vm = v.verify(ga).unwrap();
+        assert_eq!(vm.ast.from(), subj);
+        let va = CheckedMandateEnvelopeView::new(
+            &ga.canonical_words,
+            EnvelopeProofView::from_proof(&vm.proof),
+            &ga.signature_hex,
+        )
+        .unwrap();
+        let vb = CheckedMandateEnvelopeView::new(
+            &gb.canonical_words,
+            EnvelopeProofView::from_proof(&vm.proof),
+            &gb.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(check_mandate_binding(&va, &vm), Ok(()));
+        assert_eq!(
+            check_mandate_binding(&vb, &vm),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+        for req in [
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Verified));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Satisfied));
+        }
+    }
+
+    fn assert_webauthn_revocation_evidence(
+        v: &dyn AnchorVerifier,
+        subj: &ActorDecl,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+    ) {
+        let vr = v.verify_revocation(ra).unwrap();
+        assert_eq!(vr.ast.by(), subj);
+        let rva = CheckedRevocationEnvelopeView::new(
+            &ra.canonical_words,
+            EnvelopeProofView::from_proof(&vr.proof),
+            &ra.signature_hex,
+        )
+        .unwrap();
+        let rvb = CheckedRevocationEnvelopeView::new(
+            &rb.canonical_words,
+            EnvelopeProofView::from_proof(&vr.proof),
+            &rb.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(check_revocation_binding(&rva, &vr), Ok(()));
+        assert_eq!(
+            check_revocation_binding(&rvb, &vr),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+        for req in [
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Verified));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Satisfied));
+        }
+    }
+
     fn assert_verified_up_uv(
         subj: &ActorDecl,
         ga: &SignedMandate,
@@ -1062,81 +1148,35 @@ mod hf107_webauthn_p256 {
         verifiers: &[&dyn AnchorVerifier],
     ) {
         for v in verifiers {
-            let vm = v.verify(ga).unwrap();
-            assert_eq!(vm.ast.from(), subj);
-            let va = CheckedMandateEnvelopeView::new(
-                &ga.canonical_words,
-                EnvelopeProofView::from_proof(&vm.proof),
-                &ga.signature_hex,
-            )
-            .unwrap();
-            let vb = CheckedMandateEnvelopeView::new(
-                &gb.canonical_words,
-                EnvelopeProofView::from_proof(&vm.proof),
-                &gb.signature_hex,
-            )
-            .unwrap();
-            assert_eq!(check_mandate_binding(&va, &vm), Ok(()));
-            assert_eq!(
-                check_mandate_binding(&vb, &vm),
-                Err(EvidenceBindingError::WrongEnvelope)
-            );
-            assert_eq!(
-                vm.inspect(EvidenceRequirement::UserPresence),
-                Ok(EvidenceStatus::Verified)
-            );
-            assert_eq!(
-                vm.satisfies(EvidenceRequirement::UserPresence),
-                Ok(EvidenceDecision::Satisfied)
-            );
-            assert_eq!(
-                vm.inspect(EvidenceRequirement::UserVerification),
-                Ok(EvidenceStatus::Verified)
-            );
-            assert_eq!(
-                vm.satisfies(EvidenceRequirement::UserVerification),
-                Ok(EvidenceDecision::Satisfied)
-            );
-            for abs in [
-                EvidenceRequirement::Identity,
-                EvidenceRequirement::HumanSignature,
-                EvidenceRequirement::QualifiedHumanSignature,
-                EvidenceRequirement::OrganizationalSeal,
-            ] {
-                assert_eq!(vm.inspect(abs), Ok(EvidenceStatus::Absent));
-                assert_eq!(vm.satisfies(abs), Ok(EvidenceDecision::Unsatisfied));
-            }
-            let vr = v.verify_revocation(ra).unwrap();
-            assert_eq!(vr.ast.by(), subj);
-            let rva = CheckedRevocationEnvelopeView::new(
-                &ra.canonical_words,
-                EnvelopeProofView::from_proof(&vr.proof),
-                &ra.signature_hex,
-            )
-            .unwrap();
-            let rvb = CheckedRevocationEnvelopeView::new(
-                &rb.canonical_words,
-                EnvelopeProofView::from_proof(&vr.proof),
-                &rb.signature_hex,
-            )
-            .unwrap();
-            assert_eq!(check_revocation_binding(&rva, &vr), Ok(()));
-            assert_eq!(
-                check_revocation_binding(&rvb, &vr),
-                Err(EvidenceBindingError::WrongEnvelope)
-            );
-            assert_eq!(
-                vr.inspect(EvidenceRequirement::UserPresence),
-                Ok(EvidenceStatus::Verified)
-            );
-            assert_eq!(
-                vr.inspect(EvidenceRequirement::UserVerification),
-                Ok(EvidenceStatus::Verified)
-            );
-            assert_eq!(
-                vr.inspect(EvidenceRequirement::OrganizationalSeal),
-                Ok(EvidenceStatus::Absent)
-            );
+            assert_webauthn_grant_evidence(*v, subj, ga, gb);
+            assert_webauthn_revocation_evidence(*v, subj, ra, rb);
+        }
+    }
+
+    fn assert_webauthn_flag_refusal(
+        verifiers: &[&dyn AnchorVerifier],
+        ga: &SignedMandate,
+        ra: &SignedRevocation,
+        expected: &AnchorError,
+    ) {
+        let pinned_default =
+            WebauthnP256Verifier::pinned(WebauthnRelyingParty::new(RP_ID, ORIGIN).unwrap());
+        let mut pinned_default_reg = AnchorRegistry::new();
+        pinned_default_reg.register(WEBAUTHN_P256_SCHEME, pinned_default.clone());
+        let mut errors = vec![
+            verify_webauthn_p256(ga).unwrap_err(),
+            verify_revocation_webauthn_p256(ra).unwrap_err(),
+            pinned_default.verify(ga).unwrap_err(),
+            pinned_default.verify_revocation(ra).unwrap_err(),
+            pinned_default_reg.verify(ga).unwrap_err(),
+            pinned_default_reg.verify_revocation(ra).unwrap_err(),
+        ];
+        for v in verifiers {
+            errors.push(v.verify(ga).unwrap_err());
+            errors.push(v.verify_revocation(ra).unwrap_err());
+        }
+        for err in errors {
+            assert_eq!(&err, expected);
         }
     }
 
@@ -1192,17 +1232,20 @@ mod hf107_webauthn_p256 {
                     ));
                 }
             }
-            // Touch-only 0x01 / 0x09 (missing UV with observed flags) & UP-clear 0x00 / 0x04 on both acts
+            // Touch-only 0x01 / 0x09 (missing UV) & UP-clear 0x00 / 0x04 on both acts
             for bad_flags in [0x00u8, 0x04u8, 0x01u8, 0x09u8] {
                 let (_, g_bad, r_bad) =
                     mk_envelopes(kind, BTreeMap::new(), RP_ID, ORIGIN, bad_flags, 1);
-                let eg = verify_webauthn_p256(&g_bad).unwrap_err();
-                let er = verify_revocation_webauthn_p256(&r_bad).unwrap_err();
-                assert_eq!(eg, er);
-                assert!(
-                    matches!(eg, AnchorError::InvalidSignature(ref s) if s.contains(&format!("0x{bad_flags:02x}")) || s.contains("UP") || s.contains("UV")),
-                    "got {eg:?}"
-                );
+                let expected = if bad_flags & 0x01 == 0 {
+                    AnchorError::InvalidSignature(format!(
+                        "WebAuthn authenticatorData missing UP (user presence) flag (flags=0x{bad_flags:02x})"
+                    ))
+                } else {
+                    AnchorError::InvalidSignature(format!(
+                        "WebAuthn authenticatorData missing UV (user verification) flag: a touch without a biometric or PIN check is refused (flags=0x{bad_flags:02x})"
+                    ))
+                };
+                assert_webauthn_flag_refusal(&[&def_v, &def_reg], &g_bad, &r_bad, &expected);
             }
         }
     }

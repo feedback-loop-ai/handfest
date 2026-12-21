@@ -427,6 +427,84 @@ mod hf107_cli_int {
         r
     }
 
+    fn attach_claims_only_revocation(
+        fido: &Ed25519Keypair,
+        issuer: &Ed25519Keypair,
+        r: &SignedRevocation,
+        other: &SignedRevocation,
+    ) -> VerifiedRevocation {
+        use crate::shared_fixtures::{
+            authenticate_issuer_statement, sign_issuer_statement, IssuerStatementPurpose,
+        };
+        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let subject = ActorDecl::new(ActorKind::Human, "Alice", key, BTreeMap::new()).unwrap();
+        let purpose = IssuerStatementPurpose::IdentityClaimed;
+        let statement = sign_issuer_statement(
+            issuer,
+            &subject,
+            purpose,
+            &revocation_signing_payload(r),
+            &r.signature_hex,
+            r.valid_from,
+            r.valid_until,
+        );
+        let verify_claim = |s: &SignedRevocation| {
+            authenticate_issuer_statement(
+                &statement,
+                &issuer.key_id(),
+                &subject,
+                purpose,
+                &revocation_signing_payload(s),
+                &s.signature_hex,
+            )
+        };
+        assert!(
+            matches!(verify_claim(other), Err(handfest_anchors::AnchorError::InvalidSignature(m))
+            if m=="fixture issuer assertion mismatch")
+        );
+        let tok = authenticate_revocation_evidence(r, |s| {
+            let vf = verify_revocation_fido2_ed25519(s)?;
+            let verified = verify_claim(s)?;
+            assert_eq!(verified.subject, *vf.ast.by());
+            assert_eq!(verified.purpose, purpose);
+            let c = AuthenticatedClaims {
+                identity: Some(ClaimedProperty {
+                    subject: verified.subject,
+                    source: ClaimSource::AuthenticatedStatement {
+                        issuer: verified.issuer,
+                    },
+                }),
+                ..Default::default()
+            };
+            Ok((
+                VerifiedRevocation::legacy(vf.ast, vf.proof),
+                Default::default(),
+                c,
+            ))
+        })
+        .unwrap();
+        let attached = attach_revocation_evidence(r, tok).unwrap();
+        let source = ClaimSource::AuthenticatedStatement {
+            issuer: issuer.key_id(),
+        };
+        assert_eq!(
+            attached.inspect(EvidenceRequirement::Identity),
+            Ok(EvidenceStatus::ClaimedOnly { source })
+        );
+        assert_eq!(
+            attached.satisfies(EvidenceRequirement::Identity),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+        for req in [
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ] {
+            assert_eq!(attached.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(attached.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+        attached
+    }
+
     fn make_claims_only_pair(
         fido: &Ed25519Keypair,
         issuer: &Ed25519Keypair,
@@ -453,81 +531,11 @@ mod hf107_cli_int {
             T_CUTOFF - 60,
             T_CUTOFF + 60,
         );
-        use crate::shared_fixtures::{
-            authenticate_issuer_statement, sign_issuer_statement, IssuerStatementPurpose,
-        };
-        let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
-        let subject = ActorDecl::new(ActorKind::Human, "Alice", key, BTreeMap::new()).unwrap();
-        let purpose = IssuerStatementPurpose::IdentityClaimed;
-        let mk = |r: &SignedRevocation, other: &SignedRevocation| {
-            let statement = sign_issuer_statement(
-                issuer,
-                &subject,
-                purpose,
-                &revocation_signing_payload(r),
-                &r.signature_hex,
-                r.valid_from,
-                r.valid_until,
-            );
-            let verify_claim = |s: &SignedRevocation| {
-                authenticate_issuer_statement(
-                    &statement,
-                    &issuer.key_id(),
-                    &subject,
-                    purpose,
-                    &revocation_signing_payload(s),
-                    &s.signature_hex,
-                )
-            };
-            assert!(
-                matches!(verify_claim(other), Err(handfest_anchors::AnchorError::InvalidSignature(m))
-                if m=="fixture issuer assertion mismatch")
-            );
-            let tok = authenticate_revocation_evidence(r, |s| {
-                let vf = verify_revocation_fido2_ed25519(s)?;
-                let verified = verify_claim(s)?;
-                assert_eq!(verified.subject, *vf.ast.by());
-                assert_eq!(verified.purpose, purpose);
-                let c = AuthenticatedClaims {
-                    identity: Some(ClaimedProperty {
-                        subject: verified.subject,
-                        source: ClaimSource::AuthenticatedStatement {
-                            issuer: verified.issuer,
-                        },
-                    }),
-                    ..Default::default()
-                };
-                Ok((
-                    VerifiedRevocation::legacy(vf.ast, vf.proof),
-                    Default::default(),
-                    c,
-                ))
-            })
-            .unwrap();
-            let attached = attach_revocation_evidence(r, tok).unwrap();
-            let source = ClaimSource::AuthenticatedStatement {
-                issuer: issuer.key_id(),
-            };
-            assert_eq!(
-                attached.inspect(EvidenceRequirement::Identity),
-                Ok(EvidenceStatus::ClaimedOnly { source })
-            );
-            assert_eq!(
-                attached.satisfies(EvidenceRequirement::Identity),
-                Ok(EvidenceDecision::Unsatisfied)
-            );
-            for req in [
-                EvidenceRequirement::UserPresence,
-                EvidenceRequirement::UserVerification,
-            ] {
-                assert_eq!(attached.inspect(req), Ok(EvidenceStatus::Absent));
-                assert_eq!(attached.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
-            }
-            attached
-        };
-        let (va, vb) = (mk(&ra, &rb), mk(&rb, &ra));
+        let va = attach_claims_only_revocation(fido, issuer, &ra, &rb);
+        let vb = attach_claims_only_revocation(fido, issuer, &rb, &ra);
         ((ra, va), (rb, vb))
     }
+
     fn atomic_attempt(
         ledger: &mut SqliteLedger,
         vr: &VerifiedRevocation,

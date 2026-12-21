@@ -1269,23 +1269,24 @@ fn assert_fido2_excess_and_rp_mismatch(g: SignedMandate, r: SignedRevocation) {
     }
 }
 
-#[test]
-fn hf107_v1_envelopes_org_and_attributed_fido2_and_ed25519_matrix() {
-    let (ed, fido) = (kp(0x11), kp(0x41));
-    let reg = AnchorRegistry::default_registry();
-    let fido_key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
-    let attr_sets = [
-        BTreeMap::new(),
-        BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))]),
-        BTreeMap::from([("reviewed".to_string(), Scalar::Str("true".into()))]),
-    ];
+fn all_shipping_requirements() -> [EvidenceRequirement; 6] {
+    [
+        EvidenceRequirement::Identity,
+        EvidenceRequirement::HumanSignature,
+        EvidenceRequirement::QualifiedHumanSignature,
+        EvidenceRequirement::OrganizationalSeal,
+        EvidenceRequirement::UserPresence,
+        EvidenceRequirement::UserVerification,
+    ]
+}
 
-    // Ed25519 Human & Org -> Unattached on both acts; Org seal stays Absent (never inferred)
+fn assert_ed25519_grant_matrix(ed: &Ed25519Keypair, reg: &AnchorRegistry) {
+    let all_reqs = all_shipping_requirements();
     for kind in [ActorKind::Human, ActorKind::Org] {
         let subj = ActorDecl::new(kind, "Entity", ed.key_id(), BTreeMap::new()).unwrap();
         let g_ast = HandfestAstBuilder {
             parent: None,
-            from: subj.clone(),
+            from: subj,
             to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())
                 .unwrap(),
             max_hops: 0,
@@ -1296,77 +1297,121 @@ fn hf107_v1_envelopes_org_and_attributed_fido2_and_ed25519_matrix() {
         }
         .build()
         .unwrap();
-        let sg = ed
-            .sign_mandate(&render_canonical(&g_ast), "ed-a", 100, 200)
-            .unwrap();
+        let words = render_canonical(&g_ast);
+        let ed_key = ed.key_id();
+        let sg = ed.sign_mandate(&words, "ed-a", 100, 200).unwrap();
+        let peer_g = ed.sign_mandate(&words, "ed-b", 100, 200).unwrap();
         let vg = verify_ed25519(&sg).unwrap();
         assert_eq!(reg.verify(&sg).unwrap(), vg);
         assert!(!vg.has_evidence_attachment());
-        assert_eq!(
-            vg.inspect(EvidenceRequirement::OrganizationalSeal),
-            Ok(EvidenceStatus::Absent)
-        );
-        assert_eq!(
-            vg.satisfies(EvidenceRequirement::OrganizationalSeal),
-            Ok(EvidenceDecision::Unsatisfied)
-        );
+        for req in all_reqs {
+            assert_eq!(vg.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vg.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
         let gv = CheckedMandateEnvelopeView::new(
             &sg.canonical_words,
             EnvelopeProofView::from_proof(&vg.proof),
             &sg.signature_hex,
         )
         .unwrap();
+        let gv_peer = CheckedMandateEnvelopeView::new(
+            &peer_g.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &peer_g.anchor_id,
+                assurance: AssuranceLevel::LocalKey,
+                actor_kind: kind,
+                signer_key: &ed_key,
+                valid_from: peer_g.valid_from,
+                valid_until: peer_g.valid_until,
+            },
+            &peer_g.signature_hex,
+        )
+        .unwrap();
         assert_eq!(
             check_mandate_binding(&gv, &vg),
             Err(EvidenceBindingError::Unattached)
         );
+        assert_eq!(
+            check_mandate_binding(&gv_peer, &vg),
+            Err(EvidenceBindingError::Unattached)
+        );
+    }
+}
+
+fn assert_ed25519_revocation_matrix(ed: &Ed25519Keypair, reg: &AnchorRegistry) {
+    let all_reqs = all_shipping_requirements();
+    for kind in [ActorKind::Human, ActorKind::Org] {
+        let subj = ActorDecl::new(kind, "Entity", ed.key_id(), BTreeMap::new()).unwrap();
         let r_ast = RevocationAst::new(
             subj,
-            RevocationTarget::Mandate(g_ast.mandate_id()),
+            RevocationTarget::Mandate(MandateId::sha256(b"ed-matrix")),
             150,
             None,
         )
         .unwrap();
-        let sr = ed
-            .sign_revocation(&render_canonical_revocation(&r_ast), "ed-a", 100, 200)
-            .unwrap();
+        let r_words = render_canonical_revocation(&r_ast);
+        let ed_key = ed.key_id();
+        let sr = ed.sign_revocation(&r_words, "ed-a", 100, 200).unwrap();
+        let peer_r = ed.sign_revocation(&r_words, "ed-b", 100, 200).unwrap();
         let vr = verify_revocation_ed25519(&sr).unwrap();
         assert_eq!(reg.verify_revocation(&sr).unwrap(), vr);
         assert!(!vr.has_evidence_attachment());
+        for req in all_reqs {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
         let rv = CheckedRevocationEnvelopeView::new(
             &sr.canonical_words,
             EnvelopeProofView::from_proof(&vr.proof),
             &sr.signature_hex,
         )
         .unwrap();
+        let rv_peer = CheckedRevocationEnvelopeView::new(
+            &peer_r.canonical_words,
+            EnvelopeProofView {
+                anchor_id: &peer_r.anchor_id,
+                assurance: AssuranceLevel::LocalKey,
+                actor_kind: kind,
+                signer_key: &ed_key,
+                valid_from: peer_r.valid_from,
+                valid_until: peer_r.valid_until,
+            },
+            &peer_r.signature_hex,
+        )
+        .unwrap();
         assert_eq!(
             check_revocation_binding(&rv, &vr),
             Err(EvidenceBindingError::Unattached)
         );
+        assert_eq!(
+            check_revocation_binding(&rv_peer, &vr),
+            Err(EvidenceBindingError::Unattached)
+        );
     }
+}
 
+#[test]
+fn hf107_v1_envelopes_org_and_attributed_fido2_and_ed25519_matrix() {
+    let (ed, fido) = (kp(0x11), kp(0x41));
+    let reg = AnchorRegistry::default_registry();
+    let fido_key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+    let attr_sets = [
+        BTreeMap::new(),
+        BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))]),
+        BTreeMap::from([("reviewed".to_string(), Scalar::Str("true".into()))]),
+    ];
+    assert_ed25519_grant_matrix(&ed, &reg);
+    assert_ed25519_revocation_matrix(&ed, &reg);
     let _ = (fido, fido_key, attr_sets);
 }
 
-fn assert_fido2_org_attr_flags(
+fn assert_fido2_grant_org_flags(
     reg: &AnchorRegistry,
-    fido_key: &KeyId,
+    ga: &SignedMandate,
+    gb: &SignedMandate,
     subj: &ActorDecl,
-    grants: (&SignedMandate, &SignedMandate),
-    revs: (&SignedRevocation, &SignedRevocation),
-    flags: u8,
+    uv_exp: &EvidenceStatus,
 ) {
-    let ((ga, gb), (ra, rb)) = (grants, revs);
-    let uv_exp = if flags & 0x04 != 0 {
-        EvidenceStatus::ClaimedOnly {
-            source: ClaimSource::SignedAuthenticatorFlag {
-                signer_key: fido_key.clone(),
-                anchor_id: "fido-org".into(),
-            },
-        }
-    } else {
-        EvidenceStatus::Absent
-    };
     for vm in [verify_fido2_ed25519(ga).unwrap(), reg.verify(ga).unwrap()] {
         assert_eq!(vm.ast.from(), subj);
         let va = CheckedMandateEnvelopeView::new(
@@ -1386,19 +1431,41 @@ fn assert_fido2_org_attr_flags(
             check_mandate_binding(&vb, &vm),
             Err(EvidenceBindingError::WrongEnvelope)
         );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
         assert_eq!(
             vm.inspect(EvidenceRequirement::UserPresence),
             Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            vm.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
         );
         assert_eq!(
             vm.inspect(EvidenceRequirement::UserVerification),
             Ok(uv_exp.clone())
         );
         assert_eq!(
-            vm.inspect(EvidenceRequirement::OrganizationalSeal),
-            Ok(EvidenceStatus::Absent)
+            vm.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
         );
     }
+}
+
+fn assert_fido2_revocation_org_flags(
+    reg: &AnchorRegistry,
+    ra: &SignedRevocation,
+    rb: &SignedRevocation,
+    subj: &ActorDecl,
+    uv_exp: &EvidenceStatus,
+) {
     for vr in [
         verify_revocation_fido2_ed25519(ra).unwrap(),
         reg.verify_revocation(ra).unwrap(),
@@ -1421,19 +1488,55 @@ fn assert_fido2_org_attr_flags(
             check_revocation_binding(&vb, &vr),
             Err(EvidenceBindingError::WrongEnvelope)
         );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
         assert_eq!(
             vr.inspect(EvidenceRequirement::UserPresence),
             Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            vr.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
         );
         assert_eq!(
             vr.inspect(EvidenceRequirement::UserVerification),
             Ok(uv_exp.clone())
         );
         assert_eq!(
-            vr.inspect(EvidenceRequirement::OrganizationalSeal),
-            Ok(EvidenceStatus::Absent)
+            vr.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
         );
     }
+}
+
+fn assert_fido2_org_attr_flags(
+    reg: &AnchorRegistry,
+    fido_key: &KeyId,
+    subj: &ActorDecl,
+    grants: (&SignedMandate, &SignedMandate),
+    revs: (&SignedRevocation, &SignedRevocation),
+    flags: u8,
+) {
+    let ((ga, gb), (ra, rb)) = (grants, revs);
+    let uv_exp = if flags & 0x04 != 0 {
+        EvidenceStatus::ClaimedOnly {
+            source: ClaimSource::SignedAuthenticatorFlag {
+                signer_key: fido_key.clone(),
+                anchor_id: "fido-org".into(),
+            },
+        }
+    } else {
+        EvidenceStatus::Absent
+    };
+    assert_fido2_grant_org_flags(reg, ga, gb, subj, &uv_exp);
+    assert_fido2_revocation_org_flags(reg, ra, rb, subj, &uv_exp);
 }
 
 #[test]
@@ -1606,6 +1709,7 @@ fn hf107_downstream_examples() {
     let doc = include_str!("../../../../docs/reference/verified-evidence.md");
     let src = [
         extract_doc_snippet(doc, "constructor"),
+        extract_doc_snippet(doc, "destructuring"),
         extract_doc_snippet(doc, "producer"),
         extract_doc_snippet(doc, "reader"),
         extract_doc_snippet(doc, "anchor-error"),

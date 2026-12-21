@@ -1116,6 +1116,42 @@ mod hf107_pep_tests {
     use handfest_core::ActorKind;
     use handfest_pep::PepError;
 
+    fn assert_stored_fido_evidence(
+        engine: &GateEngine<FixedClock, SqliteLedger>,
+        signed_a: &SignedMandate,
+        signed_b: &SignedMandate,
+        fido_key: &KeyId,
+        expected_id: &handfest_core::ast::MandateId,
+        uv_src: &ClaimSource,
+    ) {
+        assert_eq!(engine.chain_ids(), &[*expected_id]);
+        assert_eq!(engine.verified_chain().len(), 1);
+        let stored = &engine.verified_chain()[0];
+        assert_eq!(hf107_check_fido_binding(signed_a, fido_key, stored), Ok(()));
+        assert_eq!(
+            hf107_check_fido_binding(signed_b, fido_key, stored),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        assert_eq!(
+            stored.inspect(EvidenceRequirement::UserPresence),
+            Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            stored.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            stored.inspect(EvidenceRequirement::UserVerification),
+            Ok(EvidenceStatus::ClaimedOnly {
+                source: uv_src.clone()
+            })
+        );
+        assert_eq!(
+            stored.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+    }
+
     #[test]
     fn hf107_replacement_preserves_attached_evidence_and_recovers_on_empty_chain() {
         let dir = tempdir().unwrap();
@@ -1168,6 +1204,18 @@ mod hf107_pep_tests {
         let signed_a = mk_fido(1);
         let signed_b = mk_fido(2);
         let verified_a = verify_fido2_ed25519(&signed_a).unwrap();
+        let verified_b = verify_fido2_ed25519(&signed_b).unwrap();
+        assert_eq!(verified_a.ast, verified_b.ast);
+        assert_eq!(verified_a.proof, verified_b.proof);
+        assert_eq!(verified_a, verified_b);
+        assert_eq!(
+            hf107_check_fido_binding(&signed_a, &fido_key, &verified_a),
+            Ok(())
+        );
+        assert_eq!(
+            hf107_check_fido_binding(&signed_b, &fido_key, &verified_b),
+            Ok(())
+        );
         let expected_id = verified_a.ast.mandate_id();
         engine.replace_verified_chain(vec![verified_a]).unwrap();
 
@@ -1175,43 +1223,25 @@ mod hf107_pep_tests {
             signer_key: fido_key.clone(),
             anchor_id: "fido-pep".into(),
         };
-        let assert_stored_a = |eng: &GateEngine<FixedClock, SqliteLedger>| {
-            assert_eq!(eng.chain_ids(), &[expected_id]);
-            assert_eq!(eng.verified_chain().len(), 1);
-            let stored = &eng.verified_chain()[0];
-            assert_eq!(
-                hf107_check_fido_binding(&signed_a, &fido_key, stored),
-                Ok(())
-            );
-            assert_eq!(
-                hf107_check_fido_binding(&signed_b, &fido_key, stored),
-                Err(EvidenceBindingError::WrongEnvelope)
-            );
-            assert_eq!(
-                stored.inspect(EvidenceRequirement::UserPresence),
-                Ok(EvidenceStatus::Verified)
-            );
-            assert_eq!(
-                stored.satisfies(EvidenceRequirement::UserPresence),
-                Ok(EvidenceDecision::Satisfied)
-            );
-            assert_eq!(
-                stored.inspect(EvidenceRequirement::UserVerification),
-                Ok(EvidenceStatus::ClaimedOnly {
-                    source: uv_src.clone()
-                })
-            );
-            assert_eq!(
-                stored.satisfies(EvidenceRequirement::UserVerification),
-                Ok(EvidenceDecision::Unsatisfied)
-            );
-        };
-
-        assert_stored_a(&engine);
+        assert_stored_fido_evidence(
+            &engine,
+            &signed_a,
+            &signed_b,
+            &fido_key,
+            &expected_id,
+            &uv_src,
+        );
         assert!(matches!(
             engine.replace_verified_chain(vec![]).unwrap_err(),
             PepError::ChainStructure(ChainStructureError::EmptyChain)
         ));
-        assert_stored_a(&engine);
+        assert_stored_fido_evidence(
+            &engine,
+            &signed_a,
+            &signed_b,
+            &fido_key,
+            &expected_id,
+            &uv_src,
+        );
     }
 }

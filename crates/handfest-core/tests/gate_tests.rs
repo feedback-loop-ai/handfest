@@ -876,6 +876,48 @@ fn gate_fails_closed_on_out_of_range_now_timestamps() {
     assert!(r_ok.verify_hash());
 }
 
+fn assert_widened_interval_denied(
+    parent_id: MandateId,
+    chain: &[VerifiedMandate],
+    req: &ActionRequest,
+    facts: &VerifiedFacts,
+    now: i64,
+) {
+    // Widened interval (`<= 44`) fails attenuation check at gate
+    let widened_child = parse_mandate(&format!(
+        concat!(
+            "HANDFEST v1\n",
+            "PARENT {parent_id}\n",
+            "FROM agent \"brokkr:dispatcher\" (key: ed25519:3c8d19f2)\n",
+            "TO agent \"brokkr:seat:ship\" (key: ed25519:7f01aa99)\n",
+            "DELEGATION max 0 hops\n",
+            "ALLOW git.pr.merge\n",
+            "ON repo \"feedback-loop-ai/handfest\"\n",
+            "WHERE resource.pr_number >= 41\n",
+            "  AND resource.pr_number <= 44\n",
+            "  AND tx.amount >= 0.0\n",
+            "  AND tx.amount <= 0.0000000000000000000000000001\n",
+        ),
+        parent_id = parent_id
+    ))
+    .unwrap();
+    let widened_chain = vec![chain[0].clone(), {
+        let proof = proof_for(
+            &widened_child,
+            AssuranceLevel::LocalKey,
+            "2026-11-24T17:59:00Z",
+            "2026-11-24T18:10:00Z",
+        );
+        VerifiedMandate::legacy(widened_child, proof)
+    }];
+    let (v_wide, r_wide) = authorize(&widened_chain, req, facts, &QuotaSnapshot::new(), now, None);
+    assert!(matches!(
+        v_wide,
+        Verdict::Deny { ref reason } if reason.contains("attenuation check failed")
+    ));
+    assert!(r_wide.verify_hash());
+}
+
 #[test]
 fn gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set() {
     let parent = parse_mandate(concat!(
@@ -946,46 +988,7 @@ fn gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set() {
     assert_eq!(v, Verdict::Permit);
     assert!(r.verify_hash());
 
-    // Widened interval (`<= 44`) fails attenuation check at gate
-    let widened_child = parse_mandate(&format!(
-        concat!(
-            "HANDFEST v1\n",
-            "PARENT {parent_id}\n",
-            "FROM agent \"brokkr:dispatcher\" (key: ed25519:3c8d19f2)\n",
-            "TO agent \"brokkr:seat:ship\" (key: ed25519:7f01aa99)\n",
-            "DELEGATION max 0 hops\n",
-            "ALLOW git.pr.merge\n",
-            "ON repo \"feedback-loop-ai/handfest\"\n",
-            "WHERE resource.pr_number >= 41\n",
-            "  AND resource.pr_number <= 44\n",
-            "  AND tx.amount >= 0.0\n",
-            "  AND tx.amount <= 0.0000000000000000000000000001\n",
-        ),
-        parent_id = parent_id
-    ))
-    .unwrap();
-    let widened_chain = vec![chain[0].clone(), {
-        let proof = proof_for(
-            &widened_child,
-            AssuranceLevel::LocalKey,
-            "2026-11-24T17:59:00Z",
-            "2026-11-24T18:10:00Z",
-        );
-        VerifiedMandate::legacy(widened_child, proof)
-    }];
-    let (v_wide, r_wide) = authorize(
-        &widened_chain,
-        &req,
-        &facts,
-        &QuotaSnapshot::new(),
-        now,
-        None,
-    );
-    assert!(matches!(
-        v_wide,
-        Verdict::Deny { ref reason } if reason.contains("attenuation check failed")
-    ));
-    assert!(r_wide.verify_hash());
+    assert_widened_interval_denied(parent_id, &chain, &req, &facts, now);
 }
 
 #[test]

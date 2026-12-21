@@ -351,6 +351,13 @@ impl AnchorVerifier for AnchorRegistry {
     }
 }
 
+/// Validated envelope header metadata returned by the postcondition and evidence boundaries.
+pub(crate) struct PostconditionHeader {
+    pub(crate) signer_key: KeyId,
+    pub(crate) actor_kind: ActorKind,
+    pub(crate) assurance: AssuranceLevel,
+}
+
 /// Enforces the Liskov substitution postconditions required of every [`AnchorVerifier`] output:
 /// proof identity, actor kind, assurance level, valid `anchor_id`, RFC 3339 validity window
 /// (`valid_from <= valid_until`) matching the signed envelope, and canonical AST equality.
@@ -358,22 +365,34 @@ pub fn verify_verifier_postconditions(
     signed: &SignedMandate,
     vm: &VerifiedMandate,
 ) -> Result<(), AnchorError> {
-    let expected_key = KeyId::parse(&signed.signer_key).map_err(|err| {
+    verify_verifier_postconditions_header(signed, vm).map(|_| ())
+}
+
+/// Enforces the grant postconditions and returns the validated header parsed once.
+pub(crate) fn verify_verifier_postconditions_header(
+    signed: &SignedMandate,
+    vm: &VerifiedMandate,
+) -> Result<PostconditionHeader, AnchorError> {
+    let signer_key = KeyId::parse(&signed.signer_key).map_err(|err| {
         AnchorError::InvalidPublicKey(format!("invalid KeyId '{}': {err}", signed.signer_key))
     })?;
-    let (expected_actor_kind, expected_assurance) =
-        enforce_proof_identity_postconditions(signed, &expected_key, vm)?;
+    let (actor_kind, assurance) = enforce_proof_identity_postconditions(signed, &signer_key, vm)?;
     enforce_proof_window_and_ast_postconditions(signed, vm)?;
+    let header = PostconditionHeader {
+        signer_key,
+        actor_kind,
+        assurance,
+    };
     if vm.has_evidence_attachment() {
         evidence::verify_attached_mandate_binding(
             signed,
-            &expected_key,
-            expected_actor_kind,
-            expected_assurance,
+            &header.signer_key,
+            header.actor_kind,
+            header.assurance,
             vm,
         )?;
     }
-    Ok(())
+    Ok(header)
 }
 
 fn enforce_proof_identity_postconditions(

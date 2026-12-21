@@ -1024,12 +1024,132 @@ mod hf107_approver {
         );
     }
 
+    fn run_matched_origin(
+        p_idx: usize,
+        purpose: IssuerStatementPurpose,
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        grants: (&SignedMandate, &SignedMandate),
+        dir_path: &std::path::Path,
+    ) -> Vec<VerifiedMandate> {
+        let (ga, gb) = grants;
+        let timeout = Some(Duration::from_secs(2));
+        let st_a = sign_stmt(
+            issuer,
+            subj,
+            purpose,
+            &signing_payload(ga),
+            &ga.signature_hex,
+        );
+        let st_b = sign_stmt(
+            issuer,
+            subj,
+            purpose,
+            &signing_payload(gb),
+            &gb.signature_hex,
+        );
+        let exp_st = if purpose == IssuerStatementPurpose::IdentityVerified {
+            EvidenceStatus::Verified
+        } else {
+            EvidenceStatus::ClaimedOnly {
+                source: ClaimSource::AuthenticatedStatement {
+                    issuer: issuer.key_id(),
+                },
+            }
+        };
+        let exp_dec = if purpose == IssuerStatementPurpose::IdentityVerified {
+            EvidenceDecision::Satisfied
+        } else {
+            EvidenceDecision::Unsatisfied
+        };
+        let mut approved = Vec::new();
+        for (d_idx, (g, peer_g, st)) in [(&ga, &gb, &st_a), (&gb, &ga, &st_b)]
+            .into_iter()
+            .enumerate()
+        {
+            let peer = BoundedPeer::spawn(
+                dir_path,
+                &format!("ok_{p_idx}_{d_idx}.sock"),
+                (*g).clone(),
+                2000,
+            );
+            let v = mk_v(issuer, subj, purpose, st.clone());
+            let res =
+                request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout).unwrap();
+            assert_eq!(peer.join(), Ok(PeerExit::Replied));
+            assert_eq!(res.signed_mandate, **g);
+            check_approval(g, peer_g, &v, &res.verified_mandate);
+            assert_eq!(
+                res.verified_mandate.inspect(EvidenceRequirement::Identity),
+                Ok(exp_st.clone())
+            );
+            assert_eq!(
+                res.verified_mandate
+                    .satisfies(EvidenceRequirement::Identity),
+                Ok(exp_dec)
+            );
+            approved.push(res.verified_mandate);
+        }
+        approved
+    }
+
+    fn run_swapped_origin(
+        p_idx: usize,
+        purpose: IssuerStatementPurpose,
+        issuer: &Ed25519Keypair,
+        subj: &ActorDecl,
+        grants: (&SignedMandate, &SignedMandate),
+        approved: &[VerifiedMandate],
+        dir_path: &std::path::Path,
+    ) {
+        let (ga, gb) = grants;
+        let timeout = Some(Duration::from_secs(2));
+        let st_a = sign_stmt(
+            issuer,
+            subj,
+            purpose,
+            &signing_payload(ga),
+            &ga.signature_hex,
+        );
+        let st_b = sign_stmt(
+            issuer,
+            subj,
+            purpose,
+            &signing_payload(gb),
+            &gb.signature_hex,
+        );
+        for (d_idx, (g, st, stale)) in [(&gb, &st_b, &approved[0]), (&ga, &st_a, &approved[1])]
+            .into_iter()
+            .enumerate()
+        {
+            let peer = BoundedPeer::spawn(
+                dir_path,
+                &format!("sw_{p_idx}_{d_idx}.sock"),
+                (*g).clone(),
+                2000,
+            );
+            let mut v = mk_v(issuer, subj, purpose, st.clone());
+            v.stale_return = Some(stale.clone());
+            let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
+                .unwrap_err();
+            assert_eq!(peer.join(), Ok(PeerExit::Replied));
+            assert!(matches!(
+                err,
+                ClientError::EvidenceBinding(EvidenceBindingError::WrongEnvelope)
+            ));
+            assert!(err
+                .to_string()
+                .starts_with("returned signed mandate failed verification: "));
+            assert!(err.source().is_some());
+            assert!(v.stale_returned.load(Ordering::SeqCst));
+            assert_eq!(v.seals.load(Ordering::SeqCst), 0);
+        }
+    }
+
     fn run_matched_and_swapped_both_origins() {
         let (_dir, dir_path) = canonical_tempdir();
         let (fido, issuer) = (kp(0x41), kp(0x55));
         let (subj, ga, gb) = make_fido_pair(&fido);
-        let timeout = Some(Duration::from_secs(2));
-
         for (p_idx, purpose) in [
             IssuerStatementPurpose::IdentityVerified,
             IssuerStatementPurpose::IdentityClaimed,
@@ -1037,93 +1157,25 @@ mod hf107_approver {
         .into_iter()
         .enumerate()
         {
-            let st_a = sign_stmt(
+            let approved = run_matched_origin(
+                p_idx,
+                purpose,
                 &issuer,
                 &subj,
-                purpose,
-                &signing_payload(&ga),
-                &ga.signature_hex,
+                (&ga, &gb),
+                dir_path.as_path(),
             );
-            let st_b = sign_stmt(
-                &issuer,
-                &subj,
-                purpose,
-                &signing_payload(&gb),
-                &gb.signature_hex,
-            );
-            let exp_st = if purpose == IssuerStatementPurpose::IdentityVerified {
-                EvidenceStatus::Verified
-            } else {
-                EvidenceStatus::ClaimedOnly {
-                    source: ClaimSource::AuthenticatedStatement {
-                        issuer: issuer.key_id(),
-                    },
-                }
-            };
-            let exp_dec = if purpose == IssuerStatementPurpose::IdentityVerified {
-                EvidenceDecision::Satisfied
-            } else {
-                EvidenceDecision::Unsatisfied
-            };
-
-            let mut approved = Vec::new();
-            for (d_idx, (g, peer_g, st)) in [(&ga, &gb, &st_a), (&gb, &ga, &st_b)]
-                .into_iter()
-                .enumerate()
-            {
-                let peer = BoundedPeer::spawn(
-                    &dir_path,
-                    &format!("ok_{p_idx}_{d_idx}.sock"),
-                    g.clone(),
-                    2000,
-                );
-                let v = mk_v(&issuer, &subj, purpose, st.clone());
-                let res = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
-                    .unwrap();
-                assert_eq!(peer.join(), Ok(PeerExit::Replied));
-                assert_eq!(res.signed_mandate, *g);
-                check_approval(g, peer_g, &v, &res.verified_mandate);
-                assert_eq!(
-                    res.verified_mandate.inspect(EvidenceRequirement::Identity),
-                    Ok(exp_st.clone())
-                );
-                assert_eq!(
-                    res.verified_mandate
-                        .satisfies(EvidenceRequirement::Identity),
-                    Ok(exp_dec)
-                );
-                approved.push(res.verified_mandate);
-            }
             assert_eq!(approved[0].ast, approved[1].ast);
             assert_eq!(approved[0].proof, approved[1].proof);
-
-            // Swapped directions: B returns A's attached result; A returns B's attached result
-            for (d_idx, (g, st, stale)) in [(&gb, &st_b, &approved[0]), (&ga, &st_a, &approved[1])]
-                .into_iter()
-                .enumerate()
-            {
-                let peer = BoundedPeer::spawn(
-                    &dir_path,
-                    &format!("sw_{p_idx}_{d_idx}.sock"),
-                    g.clone(),
-                    2000,
-                );
-                let mut v = mk_v(&issuer, &subj, purpose, st.clone());
-                v.stale_return = Some(stale.clone());
-                let err = request_and_verify_signature(&peer.sock, &sign_req_for(g), &v, timeout)
-                    .unwrap_err();
-                assert_eq!(peer.join(), Ok(PeerExit::Replied));
-                assert!(matches!(
-                    err,
-                    ClientError::EvidenceBinding(EvidenceBindingError::WrongEnvelope)
-                ));
-                assert!(err
-                    .to_string()
-                    .starts_with("returned signed mandate failed verification: "));
-                assert!(err.source().is_some());
-                assert!(v.stale_returned.load(Ordering::SeqCst));
-                assert_eq!(v.seals.load(Ordering::SeqCst), 0);
-            }
+            run_swapped_origin(
+                p_idx,
+                purpose,
+                &issuer,
+                &subj,
+                (&ga, &gb),
+                &approved,
+                dir_path.as_path(),
+            );
         }
     }
 

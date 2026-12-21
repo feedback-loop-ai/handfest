@@ -448,31 +448,7 @@ mod hf107_ledger_compat {
         "sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7";
     const PINNED_SIG: &str = "b01ffeeae887df5bc901e982fb08ea0845e4c2ea72c9b5a072e031fa3067cc60d85f511ff0689cd90960375f5842723ba001940b717bf4d5f0a58149a7710e02";
 
-    #[test]
-    fn hf107_row_compatibility_pinned_sql_duplicate_conflict_and_corrupt() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("pinned.sqlite");
-        {
-            let _init = SqliteLedger::open(&db).unwrap();
-        }
-        Connection::open(&db)
-            .unwrap()
-            .execute_batch(PINNED_SQL)
-            .unwrap();
-
-        let mut ledger = SqliteLedger::open(&db).unwrap();
-        let hashes = ledger.verified_chain_hashes().unwrap();
-        assert_eq!(hashes.revocation_hashes.len(), 1);
-        assert_eq!(
-            format!(
-                "sha256:{}",
-                handfest_core::ast::encode_lower_hex(&hashes.revocation_hashes[0])
-            ),
-            PINNED_HASH
-        );
-        let stored = ledger.list_stored_revocations().unwrap();
-        assert_eq!(stored.len(), 1);
-        let row = &stored[0];
+    fn assert_pinned_row_fields(row: &handfest_ledger::StoredRevocation) {
         assert_eq!(row.revocation_id.to_string(), PINNED_RID);
         assert_eq!(row.verified.proof.anchor_id, "hf107-anchor-é🌲");
         assert_eq!(row.verified.proof.assurance, AssuranceLevel::LocalKey);
@@ -500,7 +476,12 @@ mod hf107_ledger_compat {
             row.verified.satisfies(EvidenceRequirement::Identity),
             Ok(EvidenceDecision::Unsatisfied)
         );
+    }
 
+    fn assert_pinned_row_duplicate_and_conflict(
+        ledger: &mut SqliteLedger,
+        row: &handfest_ledger::StoredRevocation,
+    ) {
         // Exact idempotent duplicate succeeds; different signature on same ID conflicts!
         assert_eq!(
             ledger
@@ -514,7 +495,9 @@ mod hf107_ledger_compat {
             ledger.record_revocation(&row.verified, &alt_sig),
             Err(LedgerError::Integrity(_))
         ));
+    }
 
+    fn assert_pinned_row_rulings(ledger: &mut SqliteLedger) {
         // Evaluate historical grant before (1795543199 -> Permit) and at cutoff (1795543200 -> Revoked)
         let g_words = "HANDFEST v1\nFROM human \"Élodie🌲\" (key: ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc)\nTO agent \"brokkr:hf107-agent\" (key: ed25519:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565)\nDELEGATION max 1 hop\nALLOW git.pr.merge\nON repo \"feedback-loop-ai/*\"\nWHERE context.time >= 2026-11-24T17:00:00Z\n  AND context.time < 2026-11-25T01:00:00Z\n  AND resource.author == \"valentin\"\nLIMIT 2 calls\n";
         let g_ast = parse_canonical(g_words).unwrap();
@@ -551,7 +534,9 @@ mod hf107_ledger_compat {
             .evaluate_and_record(std::slice::from_ref(&vm), &req, &facts, 1_795_543_200)
             .unwrap();
         assert!(matches!(v2, Verdict::Deny { ref reason } if reason.contains(PINNED_RID)));
+    }
 
+    fn assert_binding_mismatch_display() {
         // Typed refusal Display & source
         let err = LedgerError::RevocationEvidenceBindingMismatch;
         assert_eq!(
@@ -559,6 +544,87 @@ mod hf107_ledger_compat {
             "ledger integrity error: revocation evidence binding mismatch"
         );
         assert!(err.source().is_none());
+    }
+
+    #[test]
+    fn hf107_row_compatibility_pinned_sql_duplicate_conflict_and_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("pinned.sqlite");
+        {
+            let _init = SqliteLedger::open(&db).unwrap();
+        }
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(PINNED_SQL)
+            .unwrap();
+
+        let mut ledger = SqliteLedger::open(&db).unwrap();
+        let hashes = ledger.verified_chain_hashes().unwrap();
+        assert_eq!(hashes.revocation_hashes.len(), 1);
+        assert_eq!(
+            format!(
+                "sha256:{}",
+                handfest_core::ast::encode_lower_hex(&hashes.revocation_hashes[0])
+            ),
+            PINNED_HASH
+        );
+        let stored = ledger.list_stored_revocations().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_pinned_row_fields(&stored[0]);
+        assert_pinned_row_duplicate_and_conflict(&mut ledger, &stored[0]);
+        assert_pinned_row_rulings(&mut ledger);
+        assert_binding_mismatch_display();
+    }
+
+    fn assert_corrupt_precedence(
+        conn: &Connection,
+        reopened: &SqliteLedger,
+        orig_kind: &str,
+        orig_assur: &str,
+        expected_proof: &VerifiedAnchorProof,
+    ) {
+        // Corrupt actor_kind only -> Integrity citing robot
+        conn.execute(
+            "UPDATE revocations SET actor_kind = 'robot' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        let e_act = reopened.list_stored_revocations().unwrap_err();
+        assert!(
+            matches!(e_act, LedgerError::Integrity(ref s) if s.contains("robot")),
+            "got {e_act:?}"
+        );
+        // Corrupt assurance only -> Integrity citing LOCAL_KEY
+        conn.execute(
+            "UPDATE revocations SET actor_kind = ?1, assurance = 'LOCAL_KEY' WHERE seq = 1",
+            [orig_kind],
+        )
+        .unwrap();
+        let e_ass = reopened.list_stored_revocations().unwrap_err();
+        assert!(
+            matches!(e_ass, LedgerError::Integrity(ref s) if s.contains("LOCAL_KEY")),
+            "got {e_ass:?}"
+        );
+        // Corrupt BOTH while keeping original hash -> assurance wins before actor & hash!
+        conn.execute(
+            "UPDATE revocations SET actor_kind = 'robot', assurance = 'LOCAL_KEY' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        let e_both = reopened.list_stored_revocations().unwrap_err();
+        assert_eq!(e_both.to_string(), e_ass.to_string());
+        // Restore both -> full original typed proof reopens cleanly
+        conn.execute(
+            "UPDATE revocations SET actor_kind = ?1, assurance = ?2 WHERE seq = 1",
+            [orig_kind, orig_assur],
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.list_stored_revocations().unwrap()[0]
+                .verified
+                .proof,
+            *expected_proof
+        );
     }
 
     #[test]
@@ -617,49 +683,7 @@ mod hf107_ledger_compat {
         let orig_kind = format_actor_kind(expected[0].1);
         let orig_assur = format_assurance(expected[0].2);
         let conn = Connection::open(&db).unwrap();
-
-        // Corrupt actor_kind only -> Integrity citing robot
-        conn.execute(
-            "UPDATE revocations SET actor_kind = 'robot' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        let e_act = reopened.list_stored_revocations().unwrap_err();
-        assert!(
-            matches!(e_act, LedgerError::Integrity(ref s) if s.contains("robot")),
-            "got {e_act:?}"
-        );
-        // Corrupt assurance only -> Integrity citing LOCAL_KEY
-        conn.execute(
-            "UPDATE revocations SET actor_kind = ?1, assurance = 'LOCAL_KEY' WHERE seq = 1",
-            [orig_kind],
-        )
-        .unwrap();
-        let e_ass = reopened.list_stored_revocations().unwrap_err();
-        assert!(
-            matches!(e_ass, LedgerError::Integrity(ref s) if s.contains("LOCAL_KEY")),
-            "got {e_ass:?}"
-        );
-        // Corrupt BOTH while keeping original hash -> assurance wins before actor & hash!
-        conn.execute(
-            "UPDATE revocations SET actor_kind = 'robot', assurance = 'LOCAL_KEY' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        let e_both = reopened.list_stored_revocations().unwrap_err();
-        assert_eq!(e_both.to_string(), e_ass.to_string());
-        // Restore both -> full original typed proof reopens cleanly
-        conn.execute(
-            "UPDATE revocations SET actor_kind = ?1, assurance = ?2 WHERE seq = 1",
-            [orig_kind, orig_assur],
-        )
-        .unwrap();
-        assert_eq!(
-            reopened.list_stored_revocations().unwrap()[0]
-                .verified
-                .proof,
-            expected[0].3
-        );
+        assert_corrupt_precedence(&conn, &reopened, orig_kind, orig_assur, &expected[0].3);
         let _ = RevocationId::sha256(b"x");
     }
 }

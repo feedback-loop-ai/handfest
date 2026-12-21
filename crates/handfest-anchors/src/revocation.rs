@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     decode_lower_hex_fixed, format_actor_kind, format_assurance, map_proof_shape_error,
     parse_actor_kind, parse_assurance, parse_canonical_ed25519_verifying_key, AnchorError,
-    AnchorRegistry, AnchorVerifier, AssuranceLevel, MandateSigner, ProofIdentitySource,
+    AnchorRegistry, AnchorVerifier, AssuranceLevel, MandateSigner, PostconditionHeader,
+    ProofIdentitySource,
 };
 
 /// Domain-separation prefix prepended to length-prefixed envelope metadata and canonical
@@ -113,22 +114,35 @@ pub fn verify_revocation_verifier_postconditions(
     signed: &SignedRevocation,
     vr: &VerifiedRevocation,
 ) -> Result<(), AnchorError> {
-    let expected_key = KeyId::parse(&signed.signer_key).map_err(|err| {
+    verify_revocation_verifier_postconditions_header(signed, vr).map(|_| ())
+}
+
+/// Enforces the revocation postconditions and returns the validated header parsed once.
+pub(crate) fn verify_revocation_verifier_postconditions_header(
+    signed: &SignedRevocation,
+    vr: &VerifiedRevocation,
+) -> Result<PostconditionHeader, AnchorError> {
+    let signer_key = KeyId::parse(&signed.signer_key).map_err(|err| {
         AnchorError::InvalidPublicKey(format!("invalid KeyId '{}': {err}", signed.signer_key))
     })?;
-    let (expected_actor_kind, expected_assurance) =
-        enforce_revocation_identity_postconditions(signed, &expected_key, vr)?;
+    let (actor_kind, assurance) =
+        enforce_revocation_identity_postconditions(signed, &signer_key, vr)?;
     enforce_revocation_window_and_ast_postconditions(signed, vr)?;
+    let header = PostconditionHeader {
+        signer_key,
+        actor_kind,
+        assurance,
+    };
     if vr.has_evidence_attachment() {
         crate::evidence::verify_attached_revocation_binding(
             signed,
-            &expected_key,
-            expected_actor_kind,
-            expected_assurance,
+            &header.signer_key,
+            header.actor_kind,
+            header.assurance,
             vr,
         )?;
     }
-    Ok(())
+    Ok(header)
 }
 
 fn enforce_revocation_identity_postconditions(

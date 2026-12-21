@@ -252,6 +252,56 @@ fn hf107_sealing_and_binding_proof_shape_and_already_attached() {
     }
 }
 
+fn assert_sealing_already_attached(
+    ok_gv: &CheckedMandateEnvelopeView<'_>,
+    ok_rv: &CheckedRevocationEnvelopeView<'_>,
+    bad_gv: &CheckedMandateEnvelopeView<'_>,
+    bad_rv: &CheckedRevocationEnvelopeView<'_>,
+    g_ast: handfest_core::ast::HandfestAst,
+    r_ast: handfest_core::revocation::RevocationAst,
+    ok_p: &VerifiedAnchorProof,
+) {
+    let g_up = VerifiedProperties {
+        user_presence: Some(g_ast.from().clone()),
+        ..Default::default()
+    };
+    let g_att = attach_mandate(
+        ok_gv,
+        seal_mandate_evidence(
+            ok_gv,
+            VerifiedMandate::legacy(g_ast, ok_p.clone()),
+            g_up,
+            Default::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        seal_mandate_evidence(bad_gv, g_att, Default::default(), Default::default()).unwrap_err(),
+        EvidenceBindingError::AlreadyAttached
+    );
+    let r_up = VerifiedProperties {
+        user_presence: Some(r_ast.by().clone()),
+        ..Default::default()
+    };
+    let r_att = attach_revocation(
+        ok_rv,
+        seal_revocation_evidence(
+            ok_rv,
+            VerifiedRevocation::legacy(r_ast, ok_p.clone()),
+            r_up,
+            Default::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        seal_revocation_evidence(bad_rv, r_att, Default::default(), Default::default())
+            .unwrap_err(),
+        EvidenceBindingError::AlreadyAttached
+    );
+}
+
 #[test]
 fn hf107_sealing_and_binding_simultaneous_shape_and_already_attached() {
     let sk = k(0x11);
@@ -314,45 +364,7 @@ fn hf107_sealing_and_binding_simultaneous_shape_and_already_attached() {
         inv_err
     );
 
-    let g_up = VerifiedProperties {
-        user_presence: Some(g_ast.from().clone()),
-        ..Default::default()
-    };
-    let g_att = attach_mandate(
-        &ok_gv,
-        seal_mandate_evidence(
-            &ok_gv,
-            VerifiedMandate::legacy(g_ast, ok_p.clone()),
-            g_up,
-            Default::default(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        seal_mandate_evidence(&bad_gv, g_att, Default::default(), Default::default()).unwrap_err(),
-        EvidenceBindingError::AlreadyAttached
-    );
-    let r_up = VerifiedProperties {
-        user_presence: Some(r_ast.by().clone()),
-        ..Default::default()
-    };
-    let r_att = attach_revocation(
-        &ok_rv,
-        seal_revocation_evidence(
-            &ok_rv,
-            VerifiedRevocation::legacy(r_ast, ok_p.clone()),
-            r_up,
-            Default::default(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        seal_revocation_evidence(&bad_rv, r_att, Default::default(), Default::default())
-            .unwrap_err(),
-        EvidenceBindingError::AlreadyAttached
-    );
+    assert_sealing_already_attached(&ok_gv, &ok_rv, &bad_gv, &bad_rv, g_ast, r_ast, &ok_p);
 }
 
 #[test]

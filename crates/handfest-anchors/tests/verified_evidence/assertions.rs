@@ -154,6 +154,11 @@ fn make_fido2_rev(
     r
 }
 
+fn expected_fido_actor(fido: &Ed25519Keypair) -> ActorDecl {
+    let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+    actor(ActorKind::Human, "Alice", key)
+}
+
 fn make_custom_pair(
     signer: &Ed25519Keypair,
 ) -> (
@@ -811,18 +816,90 @@ fn hf107_attachment_postconditions_callback_and_syntax_errors() {
 }
 
 #[test]
-fn hf107_attachment_postconditions_malformed_hex_stages() {
-    let (alice, issuer) = (kp(0x11), kp(0x55));
+fn hf107_authenticate_evidence_malformed_signature_vectors() {
+    let alice = kp(0x11);
     let g = sign_ed_grant(&alice, "git.read");
     let r = sign_ed_rev(&alice, MandateId::sha256(b"m1"), "r1");
+    let leg_g = verify_ed25519(&g).unwrap();
+    let leg_r = verify_revocation_ed25519(&r).unwrap();
+    let vectors = [
+        (
+            String::new(),
+            SignatureHexError::Empty,
+            "expected 128 lowercase hex chars, got 0",
+        ),
+        (
+            "0".to_string(),
+            SignatureHexError::OddLength { bytes: 1 },
+            "expected 128 lowercase hex chars, got 1",
+        ),
+        (
+            "FF".repeat(64),
+            SignatureHexError::InvalidDigit { offset: 0 },
+            "expected lowercase hexadecimal digits only",
+        ),
+        (
+            "gg".repeat(64),
+            SignatureHexError::InvalidDigit { offset: 0 },
+            "expected lowercase hexadecimal digits only",
+        ),
+    ];
+    for (hex, cause, message) in vectors {
+        let mut bad_g = g.clone();
+        bad_g.signature_hex = hex.clone();
+        let mut bad_r = r.clone();
+        bad_r.signature_hex = hex;
+        assert_eq!(
+            verify_ed25519(&bad_g).unwrap_err(),
+            AnchorError::InvalidSignature(message.to_string())
+        );
+        assert_eq!(
+            verify_revocation_ed25519(&bad_r).unwrap_err(),
+            AnchorError::InvalidSignature(message.to_string())
+        );
+        assert_eq!(verify_verifier_postconditions(&bad_g, &leg_g), Ok(()));
+        assert_eq!(
+            verify_revocation_verifier_postconditions(&bad_r, &leg_r),
+            Ok(())
+        );
+        let expected =
+            AnchorError::EvidenceBinding(EvidenceBindingError::InvalidSignatureHex(cause));
+        assert_eq!(
+            authenticate_mandate_evidence(&bad_g, |_| Ok((
+                leg_g.clone(),
+                Default::default(),
+                Default::default()
+            )))
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            authenticate_revocation_evidence(&bad_r, |_| Ok((
+                leg_r.clone(),
+                Default::default(),
+                Default::default()
+            )))
+            .unwrap_err(),
+            expected
+        );
+    }
+}
+
+fn assert_malformed_hex_attach_and_unattached(
+    g: &SignedMandate,
+    r: &SignedRevocation,
+    g_hex: &SignedMandate,
+    r_hex: &SignedRevocation,
+    hex_err: &EvidenceBindingError,
+) {
     let mk_gt = || {
-        authenticate_mandate_evidence(&g, |s| {
+        authenticate_mandate_evidence(g, |s| {
             Ok((verify_ed25519(s)?, Default::default(), Default::default()))
         })
         .unwrap()
     };
     let mk_rt = || {
-        authenticate_revocation_evidence(&r, |s| {
+        authenticate_revocation_evidence(r, |s| {
             Ok((
                 verify_revocation_ed25519(s)?,
                 Default::default(),
@@ -831,42 +908,42 @@ fn hf107_attachment_postconditions_malformed_hex_stages() {
         })
         .unwrap()
     };
-    // Same malformed signature hex ("0G" at offset 1) across core view, first attach, and postconditions
-    let bad_hex = format!("0G{}", "a".repeat(126));
-    let hex_err =
-        EvidenceBindingError::InvalidSignatureHex(SignatureHexError::InvalidDigit { offset: 1 });
-    let mut g_hex = g.clone();
-    g_hex.signature_hex = bad_hex.clone();
-    let mut r_hex = r.clone();
-    r_hex.signature_hex = bad_hex;
     assert_eq!(
-        attach_mandate_evidence(&g_hex, mk_gt()).unwrap_err(),
+        attach_mandate_evidence(g_hex, mk_gt()).unwrap_err(),
         AnchorError::EvidenceBinding(hex_err.clone())
     );
     assert_eq!(
-        attach_revocation_evidence(&r_hex, mk_rt()).unwrap_err(),
+        attach_revocation_evidence(r_hex, mk_rt()).unwrap_err(),
         AnchorError::EvidenceBinding(hex_err.clone())
     );
-
-    // Unattached legacy postconditions SUCCEED even with malformed signature hex; attached FAILS
-    let leg_g = verify_ed25519(&g).unwrap();
-    let leg_r = verify_revocation_ed25519(&r).unwrap();
-    assert_eq!(verify_verifier_postconditions(&g_hex, &leg_g), Ok(()));
+    let leg_g = verify_ed25519(g).unwrap();
+    let leg_r = verify_revocation_ed25519(r).unwrap();
+    assert_eq!(verify_verifier_postconditions(g_hex, &leg_g), Ok(()));
     assert_eq!(
-        verify_revocation_verifier_postconditions(&r_hex, &leg_r),
+        verify_revocation_verifier_postconditions(r_hex, &leg_r),
         Ok(())
     );
-    // Empty sets yield ordinary legacy result (unattached, resealable, passes unattached legacy postconditions)
-    let empty_g = attach_mandate_evidence(&g, mk_gt()).unwrap();
-    let empty_r = attach_revocation_evidence(&r, mk_rt()).unwrap();
+    let empty_g = attach_mandate_evidence(g, mk_gt()).unwrap();
+    let empty_r = attach_revocation_evidence(r, mk_rt()).unwrap();
     assert!(!empty_g.has_evidence_attachment());
     assert!(!empty_r.has_evidence_attachment());
-    assert_eq!(verify_verifier_postconditions(&g_hex, &empty_g), Ok(()));
+    assert_eq!(verify_verifier_postconditions(g_hex, &empty_g), Ok(()));
     assert_eq!(
-        verify_revocation_verifier_postconditions(&r_hex, &empty_r),
+        verify_revocation_verifier_postconditions(r_hex, &empty_r),
         Ok(())
     );
-    // Non-empty attachment (verified-only, claims-only, mixed) fails postconditions on malformed signature hex
+}
+
+fn assert_malformed_hex_attached_postconditions(
+    g: &SignedMandate,
+    r: &SignedRevocation,
+    g_hex: &SignedMandate,
+    r_hex: &SignedRevocation,
+    hex_err: &EvidenceBindingError,
+    issuer: &Ed25519Keypair,
+) {
+    let leg_g = verify_ed25519(g).unwrap();
+    let leg_r = verify_revocation_ed25519(r).unwrap();
     let id_g = leg_g.ast.from().clone();
     let id_r = leg_r.ast.by().clone();
     let src = ClaimSource::AuthenticatedStatement {
@@ -892,27 +969,44 @@ fn hf107_attachment_postconditions_malformed_hex_stages() {
     };
     for (v, c) in triples(id_g) {
         let att = attach_mandate_evidence(
-            &g,
-            authenticate_mandate_evidence(&g, |s| Ok((verify_ed25519(s)?, v, c))).unwrap(),
+            g,
+            authenticate_mandate_evidence(g, |s| Ok((verify_ed25519(s)?, v, c))).unwrap(),
         )
         .unwrap();
         assert_eq!(
-            verify_verifier_postconditions(&g_hex, &att).unwrap_err(),
+            verify_verifier_postconditions(g_hex, &att).unwrap_err(),
             AnchorError::EvidenceBinding(hex_err.clone())
         );
     }
     for (v, c) in triples(id_r) {
         let att = attach_revocation_evidence(
-            &r,
-            authenticate_revocation_evidence(&r, |s| Ok((verify_revocation_ed25519(s)?, v, c)))
+            r,
+            authenticate_revocation_evidence(r, |s| Ok((verify_revocation_ed25519(s)?, v, c)))
                 .unwrap(),
         )
         .unwrap();
         assert_eq!(
-            verify_revocation_verifier_postconditions(&r_hex, &att).unwrap_err(),
+            verify_revocation_verifier_postconditions(r_hex, &att).unwrap_err(),
             AnchorError::EvidenceBinding(hex_err.clone())
         );
     }
+}
+
+#[test]
+fn hf107_attachment_postconditions_malformed_hex_stages() {
+    let (alice, issuer) = (kp(0x11), kp(0x55));
+    let g = sign_ed_grant(&alice, "git.read");
+    let r = sign_ed_rev(&alice, MandateId::sha256(b"m1"), "r1");
+    // Same malformed signature hex ("0G" at offset 1) across core view, first attach, and postconditions
+    let bad_hex = format!("0G{}", "a".repeat(126));
+    let hex_err =
+        EvidenceBindingError::InvalidSignatureHex(SignatureHexError::InvalidDigit { offset: 1 });
+    let mut g_hex = g.clone();
+    g_hex.signature_hex = bad_hex.clone();
+    let mut r_hex = r.clone();
+    r_hex.signature_hex = bad_hex;
+    assert_malformed_hex_attach_and_unattached(&g, &r, &g_hex, &r_hex, &hex_err);
+    assert_malformed_hex_attached_postconditions(&g, &r, &g_hex, &r_hex, &hex_err, &issuer);
 }
 
 #[test]
@@ -1326,10 +1420,10 @@ fn run_grants() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ga = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 1);
     let gb = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 2);
-    let fg = verify_fido2_ed25519(&ga).unwrap();
+    let expected_subject = expected_fido_actor(&fido);
     let st_ga = sign_issuer_statement(
         &issuer,
-        fg.ast.from(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityVerified,
         &signing_payload(&ga),
         &ga.signature_hex,
@@ -1338,7 +1432,7 @@ fn run_grants() {
     );
     let st_gb = sign_issuer_statement(
         &issuer,
-        fg.ast.from(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityClaimed,
         &signing_payload(&gb),
         &gb.signature_hex,
@@ -1353,7 +1447,7 @@ fn run_grants() {
     let mk = |target| {
         Arc::new(ConcurrentIdentityVerifier {
             issuer_key: issuer.key_id(),
-            subject: fg.ast.from().clone(),
+            subject: expected_subject.clone(),
             stmt_a: st_ga.clone(),
             stmt_b: st_gb.clone(),
             sig_a: ga.signature_hex.clone(),
@@ -1365,6 +1459,8 @@ fn run_grants() {
     let independent = mk(1);
     let ia = independent.verify(&ga).unwrap();
     let ib = independent.verify(&gb).unwrap();
+    assert_eq!(ia.ast.from(), &expected_subject);
+    assert_eq!(ib.ast.from(), &expected_subject);
     independent.rendezvous.completed(1);
     let verifier = mk(2);
     let (a, b, first, second) = (
@@ -1411,10 +1507,10 @@ fn run_revocations() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ra = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "rev", 0x05, 1);
     let rb = make_fido2_rev(&fido, MandateId::sha256(b"m1"), "rev", 0x05, 2);
-    let fr = verify_revocation_fido2_ed25519(&ra).unwrap();
+    let expected_subject = expected_fido_actor(&fido);
     let st_ra = sign_issuer_statement(
         &issuer,
-        fr.ast.by(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityVerified,
         &revocation_signing_payload(&ra),
         &ra.signature_hex,
@@ -1423,7 +1519,7 @@ fn run_revocations() {
     );
     let st_rb = sign_issuer_statement(
         &issuer,
-        fr.ast.by(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityClaimed,
         &revocation_signing_payload(&rb),
         &rb.signature_hex,
@@ -1438,7 +1534,7 @@ fn run_revocations() {
     let mk = |target| {
         Arc::new(ConcurrentIdentityVerifier {
             issuer_key: issuer.key_id(),
-            subject: fr.ast.by().clone(),
+            subject: expected_subject.clone(),
             stmt_a: st_ra.clone(),
             stmt_b: st_rb.clone(),
             sig_a: ra.signature_hex.clone(),
@@ -1450,6 +1546,8 @@ fn run_revocations() {
     let independent = mk(1);
     let ia = independent.verify_revocation(&ra).unwrap();
     let ib = independent.verify_revocation(&rb).unwrap();
+    assert_eq!(ia.ast.by(), &expected_subject);
+    assert_eq!(ib.ast.by(), &expected_subject);
     independent.rendezvous.completed(1);
     let verifier = mk(2);
     let (a, b, first, second) = (
@@ -1496,10 +1594,10 @@ fn run_early_failure_and_stuck_child_deadline() {
     let (fido, issuer) = (kp(0x41), kp(0x55));
     let ga = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 1);
     let gb = make_fido2_grant(&fido, None, "Bot", kp(0x99).key_id(), 0, 0x05, 2);
-    let fg = verify_fido2_ed25519(&ga).unwrap();
+    let expected_subject = expected_fido_actor(&fido);
     let st_ga = sign_issuer_statement(
         &issuer,
-        fg.ast.from(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityVerified,
         &signing_payload(&ga),
         &ga.signature_hex,
@@ -1508,7 +1606,7 @@ fn run_early_failure_and_stuck_child_deadline() {
     );
     let st_gb = sign_issuer_statement(
         &issuer,
-        fg.ast.from(),
+        &expected_subject,
         IssuerStatementPurpose::IdentityClaimed,
         &signing_payload(&gb),
         &gb.signature_hex,
@@ -1517,7 +1615,7 @@ fn run_early_failure_and_stuck_child_deadline() {
     );
     let failing = Arc::new(ConcurrentIdentityVerifier {
         issuer_key: issuer.key_id(),
-        subject: fg.ast.from().clone(),
+        subject: expected_subject,
         stmt_a: st_ga,
         stmt_b: st_gb,
         sig_a: ga.signature_hex.clone(),

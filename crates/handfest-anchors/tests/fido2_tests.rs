@@ -1125,9 +1125,122 @@ mod hf107_fido2 {
         format_fido2_ed25519_key_id, revocation_signing_payload, verify_revocation_fido2_ed25519,
         SignedRevocation,
     };
+    use handfest_core::ast::KeyId;
     use handfest_core::evidence::{
         ClaimSource, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
     };
+
+    fn assert_fido2_grant_flags(
+        vm: &handfest_core::gate::VerifiedMandate,
+        exp_uv: &EvidenceStatus,
+    ) {
+        assert_eq!(
+            vm.inspect(EvidenceRequirement::UserPresence),
+            Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            vm.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            vm.inspect(EvidenceRequirement::UserVerification),
+            Ok(exp_uv.clone())
+        );
+        assert_eq!(
+            vm.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+    }
+
+    fn assert_fido2_revocation_flags(
+        vr: &handfest_core::gate::VerifiedRevocation,
+        exp_uv: &EvidenceStatus,
+    ) {
+        assert_eq!(
+            vr.inspect(EvidenceRequirement::UserPresence),
+            Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            vr.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            vr.inspect(EvidenceRequirement::UserVerification),
+            Ok(exp_uv.clone())
+        );
+        assert_eq!(
+            vr.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+    }
+
+    fn make_flag_grant(sk: &SigningKey, key: &KeyId, words: &str, flags: u8) -> SignedMandate {
+        let base = SignedMandate {
+            canonical_words: words.to_string(),
+            anchor_id: "fido-bits".into(),
+            assurance: "passkey".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: ts("2026-11-24T17:00:00Z"),
+            valid_until: ts("2026-11-25T17:00:00Z"),
+            signature_hex: String::new(),
+        };
+        sign_raw_fido2_envelope(
+            sk,
+            base,
+            DEFAULT_FIDO2_RP_ID,
+            build_auth_data(DEFAULT_FIDO2_RP_ID, flags, 1, &[]),
+        )
+    }
+
+    fn make_flag_revocation(
+        sk: &SigningKey,
+        key: &KeyId,
+        r_words: &str,
+        flags: u8,
+    ) -> SignedRevocation {
+        let mut r = SignedRevocation {
+            canonical_words: r_words.to_string(),
+            anchor_id: "fido-bits".into(),
+            assurance: "passkey".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: ts("2026-11-24T17:00:00Z"),
+            valid_until: ts("2026-11-25T17:00:00Z"),
+            signature_hex: String::new(),
+        };
+        let ad = build_auth_data(DEFAULT_FIDO2_RP_ID, flags, 1, &[]);
+        let mut msg = ad.clone();
+        msg.extend_from_slice(&sha256(&revocation_signing_payload(&r)));
+        r.signature_hex = hex::encode(
+            Fido2AssertionEnvelope {
+                rp_id: DEFAULT_FIDO2_RP_ID.into(),
+                auth_data: ad,
+                signature: sk.sign(&msg).to_bytes(),
+            }
+            .encode()
+            .unwrap(),
+        );
+        r
+    }
 
     #[test]
     fn hf107_fido2_flag_bit_patterns_unrelated_bits_and_revocation() {
@@ -1136,9 +1249,9 @@ mod hf107_fido2 {
         let agent = Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
         let words = root_mandate(&key, &agent);
         let r_words = format!(
-        "HANDFEST REVOKE v1\nBY human \"Valentin\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-24T18:00:00Z\n",
-        MandateId::sha256(b"m1")
-    );
+            "HANDFEST REVOKE v1\nBY human \"Valentin\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-24T18:00:00Z\n",
+            MandateId::sha256(b"m1")
+        );
         let reg = AnchorRegistry::default_registry();
         let uv_src = ClaimSource::SignedAuthenticatorFlag {
             signer_key: key.clone(),
@@ -1151,45 +1264,8 @@ mod hf107_fido2 {
             (0x05u8, true),
             (0x0du8, true),
         ] {
-            let base_g = SignedMandate {
-                canonical_words: words.clone(),
-                anchor_id: "fido-bits".into(),
-                assurance: "passkey".into(),
-                actor_kind: "human".into(),
-                signer_key: key.to_string(),
-                valid_from: ts("2026-11-24T17:00:00Z"),
-                valid_until: ts("2026-11-25T17:00:00Z"),
-                signature_hex: String::new(),
-            };
-            let g = sign_raw_fido2_envelope(
-                &sk,
-                base_g,
-                DEFAULT_FIDO2_RP_ID,
-                build_auth_data(DEFAULT_FIDO2_RP_ID, flags, 1, &[]),
-            );
-            let mut r = SignedRevocation {
-                canonical_words: r_words.clone(),
-                anchor_id: "fido-bits".into(),
-                assurance: "passkey".into(),
-                actor_kind: "human".into(),
-                signer_key: key.to_string(),
-                valid_from: ts("2026-11-24T17:00:00Z"),
-                valid_until: ts("2026-11-25T17:00:00Z"),
-                signature_hex: String::new(),
-            };
-            let ad = build_auth_data(DEFAULT_FIDO2_RP_ID, flags, 1, &[]);
-            let mut msg = ad.clone();
-            msg.extend_from_slice(&sha256(&revocation_signing_payload(&r)));
-            r.signature_hex = hex::encode(
-                Fido2AssertionEnvelope {
-                    rp_id: DEFAULT_FIDO2_RP_ID.into(),
-                    auth_data: ad,
-                    signature: sk.sign(&msg).to_bytes(),
-                }
-                .encode()
-                .unwrap(),
-            );
-
+            let g = make_flag_grant(&sk, &key, &words, flags);
+            let r = make_flag_revocation(&sk, &key, &r_words, flags);
             let exp_uv = if has_uv {
                 EvidenceStatus::ClaimedOnly {
                     source: uv_src.clone(),
@@ -1198,39 +1274,13 @@ mod hf107_fido2 {
                 EvidenceStatus::Absent
             };
             for vm in [verify_fido2_ed25519(&g).unwrap(), reg.verify(&g).unwrap()] {
-                assert_eq!(
-                    vm.inspect(EvidenceRequirement::UserPresence),
-                    Ok(EvidenceStatus::Verified)
-                );
-                assert_eq!(
-                    vm.satisfies(EvidenceRequirement::UserPresence),
-                    Ok(EvidenceDecision::Satisfied)
-                );
-                assert_eq!(
-                    vm.inspect(EvidenceRequirement::UserVerification),
-                    Ok(exp_uv.clone())
-                );
-                assert_eq!(
-                    vm.satisfies(EvidenceRequirement::UserVerification),
-                    Ok(EvidenceDecision::Unsatisfied)
-                );
+                assert_fido2_grant_flags(&vm, &exp_uv);
             }
             for vr in [
                 verify_revocation_fido2_ed25519(&r).unwrap(),
                 reg.verify_revocation(&r).unwrap(),
             ] {
-                assert_eq!(
-                    vr.inspect(EvidenceRequirement::UserPresence),
-                    Ok(EvidenceStatus::Verified)
-                );
-                assert_eq!(
-                    vr.inspect(EvidenceRequirement::UserVerification),
-                    Ok(exp_uv.clone())
-                );
-                assert_eq!(
-                    vr.satisfies(EvidenceRequirement::UserVerification),
-                    Ok(EvidenceDecision::Unsatisfied)
-                );
+                assert_fido2_revocation_flags(&vr, &exp_uv);
             }
         }
     }

@@ -978,28 +978,15 @@ mod hf107_ssh_sk_p256 {
         (subj, g, r)
     }
 
-    fn assert_pair(
+    fn assert_grant_evidence(
         reg: &AnchorRegistry,
-        secret: &[u8; 32],
-        kind: ActorKind,
-        attrs: BTreeMap<String, Scalar>,
-        flags: u8,
-        has_uv: bool,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
     ) {
-        let (subj, ga, ra) = mk_envelopes(secret, kind, attrs.clone(), flags, 1, false);
-        let (_, gb, rb) = mk_envelopes(secret, kind, attrs, flags, 2, false);
-        let uv_exp = if has_uv {
-            EvidenceStatus::ClaimedOnly {
-                source: ClaimSource::SignedAuthenticatorFlag {
-                    signer_key: subj.key().clone(),
-                    anchor_id: "ssh-sk-p256".into(),
-                },
-            }
-        } else {
-            EvidenceStatus::Absent
-        };
-        for vm in [verify_ssh_sk_p256(&ga).unwrap(), reg.verify(&ga).unwrap()] {
-            assert_eq!(vm.ast.from(), &subj);
+        for vm in [verify_ssh_sk_p256(ga).unwrap(), reg.verify(ga).unwrap()] {
+            assert_eq!(vm.ast.from(), subj);
             let va = CheckedMandateEnvelopeView::new(
                 &ga.canonical_words,
                 EnvelopeProofView::from_proof(&vm.proof),
@@ -1017,9 +1004,22 @@ mod hf107_ssh_sk_p256 {
                 check_mandate_binding(&vb, &vm),
                 Err(EvidenceBindingError::WrongEnvelope)
             );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
             assert_eq!(
                 vm.inspect(EvidenceRequirement::UserPresence),
                 Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vm.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
             );
             assert_eq!(
                 vm.inspect(EvidenceRequirement::UserVerification),
@@ -1029,16 +1029,21 @@ mod hf107_ssh_sk_p256 {
                 vm.satisfies(EvidenceRequirement::UserVerification),
                 Ok(EvidenceDecision::Unsatisfied)
             );
-            assert_eq!(
-                vm.inspect(EvidenceRequirement::OrganizationalSeal),
-                Ok(EvidenceStatus::Absent)
-            );
         }
+    }
+
+    fn assert_revocation_evidence(
+        reg: &AnchorRegistry,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
+    ) {
         for vr in [
-            verify_revocation_ssh_sk_p256(&ra).unwrap(),
-            reg.verify_revocation(&ra).unwrap(),
+            verify_revocation_ssh_sk_p256(ra).unwrap(),
+            reg.verify_revocation(ra).unwrap(),
         ] {
-            assert_eq!(vr.ast.by(), &subj);
+            assert_eq!(vr.ast.by(), subj);
             let va = CheckedRevocationEnvelopeView::new(
                 &ra.canonical_words,
                 EnvelopeProofView::from_proof(&vr.proof),
@@ -1056,19 +1061,56 @@ mod hf107_ssh_sk_p256 {
                 check_revocation_binding(&vb, &vr),
                 Err(EvidenceBindingError::WrongEnvelope)
             );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
             assert_eq!(
                 vr.inspect(EvidenceRequirement::UserPresence),
                 Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vr.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
             );
             assert_eq!(
                 vr.inspect(EvidenceRequirement::UserVerification),
                 Ok(uv_exp.clone())
             );
             assert_eq!(
-                vr.inspect(EvidenceRequirement::OrganizationalSeal),
-                Ok(EvidenceStatus::Absent)
+                vr.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
             );
         }
+    }
+
+    fn assert_pair(
+        reg: &AnchorRegistry,
+        sk: &[u8; 32],
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        flags: u8,
+        has_uv: bool,
+    ) {
+        let (subj, ga, ra) = mk_envelopes(sk, kind, attrs.clone(), flags, 1, false);
+        let (_, gb, rb) = mk_envelopes(sk, kind, attrs, flags, 2, false);
+        let uv_exp = if has_uv {
+            EvidenceStatus::ClaimedOnly {
+                source: ClaimSource::SignedAuthenticatorFlag {
+                    signer_key: subj.key().clone(),
+                    anchor_id: "ssh-sk-p256".into(),
+                },
+            }
+        } else {
+            EvidenceStatus::Absent
+        };
+        assert_grant_evidence(reg, &ga, &gb, &subj, &uv_exp);
+        assert_revocation_evidence(reg, &ra, &rb, &subj, &uv_exp);
     }
 
     #[test]
@@ -1097,14 +1139,17 @@ mod hf107_ssh_sk_p256 {
             for bad_flags in [0x00u8, 0x04u8] {
                 let (_, g_bad, r_bad) =
                     mk_envelopes(&secret, kind, BTreeMap::new(), bad_flags, 1, false);
-                assert!(matches!(
-                    verify_ssh_sk_p256(&g_bad),
-                    Err(AnchorError::InvalidSignature(_))
+                let expected = AnchorError::InvalidSignature(format!(
+                    "SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{bad_flags:02x})"
                 ));
-                assert!(matches!(
-                    verify_revocation_ssh_sk_p256(&r_bad),
-                    Err(AnchorError::InvalidSignature(_))
-                ));
+                for err in [
+                    verify_ssh_sk_p256(&g_bad).unwrap_err(),
+                    reg.verify(&g_bad).unwrap_err(),
+                    verify_revocation_ssh_sk_p256(&r_bad).unwrap_err(),
+                    reg.verify_revocation(&r_bad).unwrap_err(),
+                ] {
+                    assert_eq!(err, expected);
+                }
             }
             let (_, g_ns, r_ns) = mk_envelopes(&secret, kind, BTreeMap::new(), 0x05, 1, true);
             assert!(

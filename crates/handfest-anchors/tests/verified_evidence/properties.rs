@@ -1523,6 +1523,33 @@ impl AnchorVerifier for ScriptedAnchor {
     }
 }
 
+fn hf107_registry_order_run(
+    hg: &SignedMandate,
+    hr: &SignedRevocation,
+    v: VerifiedProperties,
+    c: AuthenticatedClaims,
+    exp: Result<(), EvidenceBindingError>,
+) {
+    let mut reg = AnchorRegistry::new();
+    reg.register("ed25519", ScriptedAnchor(v, c));
+    match exp {
+        Ok(()) => {
+            assert!(reg.verify(hg).unwrap().has_evidence_attachment());
+            assert!(reg.verify_revocation(hr).unwrap().has_evidence_attachment());
+        }
+        Err(e) => {
+            assert_eq!(
+                reg.verify(hg).unwrap_err(),
+                AnchorError::EvidenceBinding(e.clone())
+            );
+            assert_eq!(
+                reg.verify_revocation(hr).unwrap_err(),
+                AnchorError::EvidenceBinding(e)
+            );
+        }
+    }
+}
+
 #[test]
 fn hf107_subject_components_registry_qualified_order() {
     let src = stmt_src(&kp(0x55));
@@ -1547,29 +1574,6 @@ fn hf107_subject_components_registry_qualified_order() {
     let ha = verify_ed25519(&hg).unwrap().ast.from().clone();
     let bad = actor(ActorKind::Human, "Wrong", h_kp.key_id(), BTreeMap::new());
 
-    let run = |v, c, exp: Result<(), EvidenceBindingError>| {
-        let mut reg = AnchorRegistry::new();
-        reg.register("ed25519", ScriptedAnchor(v, c));
-        match exp {
-            Ok(()) => {
-                assert!(reg.verify(&hg).unwrap().has_evidence_attachment());
-                assert!(reg
-                    .verify_revocation(&hr)
-                    .unwrap()
-                    .has_evidence_attachment());
-            }
-            Err(e) => {
-                assert_eq!(
-                    reg.verify(&hg).unwrap_err(),
-                    AnchorError::EvidenceBinding(e.clone())
-                );
-                assert_eq!(
-                    reg.verify_revocation(&hr).unwrap_err(),
-                    AnchorError::EvidenceBinding(e)
-                );
-            }
-        }
-    };
     let mk_v = |id, q| VerifiedProperties {
         identity: Some(id),
         human_signature: Some(VerifiedSignature {
@@ -1590,7 +1594,9 @@ fn hf107_subject_components_registry_qualified_order() {
         }),
         ..Default::default()
     };
-    run(
+    hf107_registry_order_run(
+        &hg,
+        &hr,
         mk_v(bad.clone(), bad.clone()),
         Default::default(),
         Err(EvidenceBindingError::InconsistentSubject {
@@ -1598,7 +1604,9 @@ fn hf107_subject_components_registry_qualified_order() {
             origin: EvidenceOrigin::Verified,
         }),
     );
-    run(
+    hf107_registry_order_run(
+        &hg,
+        &hr,
         mk_v(ha.clone(), bad.clone()),
         Default::default(),
         Err(EvidenceBindingError::InconsistentSubject {
@@ -1606,8 +1614,16 @@ fn hf107_subject_components_registry_qualified_order() {
             origin: EvidenceOrigin::Verified,
         }),
     );
-    run(mk_v(ha.clone(), ha.clone()), Default::default(), Ok(()));
-    run(
+    hf107_registry_order_run(
+        &hg,
+        &hr,
+        mk_v(ha.clone(), ha.clone()),
+        Default::default(),
+        Ok(()),
+    );
+    hf107_registry_order_run(
+        &hg,
+        &hr,
         Default::default(),
         mk_c(bad.clone(), bad.clone()),
         Err(EvidenceBindingError::InconsistentSubject {
@@ -1615,7 +1631,9 @@ fn hf107_subject_components_registry_qualified_order() {
             origin: EvidenceOrigin::Claimed,
         }),
     );
-    run(
+    hf107_registry_order_run(
+        &hg,
+        &hr,
         Default::default(),
         mk_c(ha.clone(), bad),
         Err(EvidenceBindingError::InconsistentSubject {
@@ -1623,5 +1641,5 @@ fn hf107_subject_components_registry_qualified_order() {
             origin: EvidenceOrigin::Claimed,
         }),
     );
-    run(Default::default(), mk_c(ha.clone(), ha), Ok(()));
+    hf107_registry_order_run(&hg, &hr, Default::default(), mk_c(ha.clone(), ha), Ok(()));
 }
