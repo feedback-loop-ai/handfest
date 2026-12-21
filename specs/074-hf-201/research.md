@@ -40,3 +40,9 @@ At verified HF-905 `fb754e0f003d5d3eb3245dfddefac0175f2a6125` a disposable obser
 In 18 private file setup trials over two filesystems, direct replacement of the only name reduced the original link count to zero. Moving the original aside on the same filesystem before installing the copy preserved one link on each while changing the identity at the child name. This isolates the intended condition. T036 must still observe the actual three-hop walkthrough.
 
 The baseline passed the pinned [workspace checks](../128-hf-905/quickstart.md#setup) for default and all features. T037 repeats all four gates on the final candidate and records nightly coverage separately.
+
+## Decision and name observations at 3fc7c5c
+
+On a disposable copy of HF-905 at fb754e0 the exact primed ledger filter produced five row events on permit and one receipt event on each denial. Four isolated same-value updates preserved the complete observed usage rows and each failed the extra-event assertion for the expected table and route. The initial and restored runs agreed. This establishes the baseline observer only. Repeat against both pinned revisions at delivery.
+
+An inert metadata exercise on two local filesystems kept the original open through a move. A distinct named regular copy differed from that handle under both metadata lookups. A symlink to the retained original differed only under the nonfollowing lookup. No authenticated guide read or publication is claimed by this exercise.
