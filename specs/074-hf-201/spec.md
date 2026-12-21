@@ -93,3 +93,5 @@ Given a signed legacy child whose actor name contains a bidirectional display co
 - **Which identity changes before the first read?** Move the original into a private sibling directory outside the stage and put an independent byte-identical copy at its former name. Observe one link on each file and isolate the device and inode comparison while all other predicates hold. Keep this trial distinct from the later substitutions.
 
 - **Which observations prove these boundaries?** Measure the quota writes and the final rows independently. For migration, check each staged name without following links before reading its retained handle for authentication. Repeat the checks at publication. The release count and authenticated read count are separate observations.
+
+- **When does publication become final?** Complete authentication, comparison, private capture disposal and release checks before the single atomic rename. Require zero publication attempts on capture cleanup error. Keep the original open envelope handles until the rename completes or the procedure refuses. An independently opened descriptor for the same inode cannot supply authentication bytes.
