@@ -446,7 +446,7 @@ fn scope20_assert_decoded(
     expected_frame: &[u8],
     mid: MandateId,
     expected_digest: EvidenceDigest,
-) {
+) -> ReceiptV2 {
     assert_eq!(encoded, expected_frame);
     let decoded = ReceiptV2::decode(encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
@@ -465,6 +465,7 @@ fn scope20_assert_decoded(
     assert_eq!(sum.unit(), "USD");
     assert_eq!(sum.field(), "resource.amount");
     assert_eq!(sum.amount(), dec("2.0"));
+    decoded
 }
 
 #[test]
@@ -516,27 +517,9 @@ fn t015_isolated_scope_20_sum_absence_vs_explicit_zero() {
     assert_eq!(&encoded_abs[encoded_abs.len() - 32..], tip_abs.as_bytes());
     assert_eq!(&encoded_zer[encoded_zer.len() - 32..], tip_zer.as_bytes());
 
-    scope20_assert_decoded(&encoded_abs, &frame_abs, mid, dig_abs);
-    scope20_assert_decoded(&encoded_zer, &frame_zer, mid, dig_zer);
-    let dec_abs = ReceiptV2::decode(&encoded_abs).unwrap();
-    let dec_zer = ReceiptV2::decode(&encoded_zer).unwrap();
+    let dec_abs = scope20_assert_decoded(&encoded_abs, &frame_abs, mid, dig_abs);
+    let dec_zer = scope20_assert_decoded(&encoded_zer, &frame_zer, mid, dig_zer);
     assert_eq!(dec_abs.charges(), dec_zer.charges());
-    let decoded_both = [&dec_abs, &dec_zer];
-    let expected = [(dig_abs, VerdictV2::Permit), (dig_zer, VerdictV2::Permit)];
-    for (decoded, (digest, verdict)) in decoded_both.iter().zip(expected) {
-        assert_eq!(decoded.verdict(), verdict);
-        assert_eq!(decoded.evidence(), EvidenceState::Evaluated(digest));
-        assert_eq!(decoded.chain_ids(), &[mid]);
-        assert_eq!(decoded.charges().len(), 1);
-        let group = &decoded.charges()[0];
-        assert_eq!(group.mandate_id(), mid);
-        assert_eq!(group.calls(), 1);
-        assert_eq!(group.sums().len(), 1);
-        let sum = &group.sums()[0];
-        assert_eq!(sum.unit(), "USD");
-        assert_eq!(sum.field(), "resource.amount");
-        assert_eq!(sum.amount(), dec("2.0"));
-    }
 }
 
 fn asymmetric_sum_chain() -> (Vec<VerifiedMandate>, ActionRequest, i64) {
