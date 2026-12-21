@@ -77,17 +77,31 @@ fn build_legacy_mandate(
 
 ### Evidence Producer Example (`handfest-anchors`)
 
-An evidence-aware verifier authenticates the primary envelope and any external issuer/attestation statement inside `authenticate_mandate_evidence`, then binds the sealed token with `attach_mandate_evidence`:
+Verifying the primary `Ed25519` signature authenticates only the signed act; it does not establish `Identity`. An evidence-aware producer attaches `Identity` only after an independent identity premise (such as a pinned issuer statement or attestation) has been authenticated for that exact subject and act. The callback receives the exact envelope so the premise can be bound to it, checks the independently authenticated subject equals the signed `FROM`, and only then seals the token with `attach_mandate_evidence`:
 
 <!-- hf107-example: producer -->
 ```rust
-fn produce_identity_mandate(
+fn produce_identity_mandate<F>(
     signed: &handfest_anchors::SignedMandate,
-) -> Result<handfest_core::gate::VerifiedMandate, handfest_anchors::AnchorError> {
+    authenticate_identity_premise: F,
+) -> Result<handfest_core::gate::VerifiedMandate, handfest_anchors::AnchorError>
+where
+    F: FnOnce(
+        &handfest_anchors::SignedMandate,
+        &handfest_core::ast::ActorDecl,
+    ) -> Result<handfest_core::ast::ActorDecl, handfest_anchors::AnchorError>,
+{
     let token = handfest_anchors::authenticate_mandate_evidence(signed, |envelope| {
         let legacy = handfest_anchors::verify_ed25519(envelope)?;
+        let subject = legacy.ast.from();
+        let premise_subject = authenticate_identity_premise(envelope, subject)?;
+        if &premise_subject != subject {
+            return Err(handfest_anchors::AnchorError::InvalidSignature(
+                "identity premise does not authenticate this subject and act".to_string(),
+            ));
+        }
         let verified = handfest_core::evidence::VerifiedProperties {
-            identity: Some(legacy.ast.from().clone()),
+            identity: Some(premise_subject),
             ..handfest_core::evidence::VerifiedProperties::default()
         };
         Ok((
@@ -100,6 +114,26 @@ fn produce_identity_mandate(
 }
 ```
 <!-- /hf107-example: producer -->
+
+### Exhaustive Result Pattern Migration
+
+`VerifiedMandate` and `VerifiedRevocation` now own a private evidence attachment field. An existing exhaustive two-field destructuring pattern fails because the private `evidence` field cannot be named. Retain `ast` and `proof` with a rest pattern, or read the public fields directly:
+
+<!-- hf107-example: destructuring -->
+```rust
+fn read_grant_fields(input: &handfest_core::gate::VerifiedMandate) {
+    let handfest_core::gate::VerifiedMandate { ast, proof, .. } = input;
+    let _ = (ast, proof);
+}
+
+fn read_revocation_fields(input: &handfest_core::revocation::VerifiedRevocation) {
+    let handfest_core::revocation::VerifiedRevocation { ast, proof, .. } = input;
+    let _ = (ast, proof);
+}
+```
+<!-- /hf107-example: destructuring -->
+
+The equivalent direct field access (`input.ast`, `input.proof`) also remains available. Attached evidence is not exposed by the pattern; use `inspect`/`satisfies` and the binding checks instead.
 
 ### Evidence Reader Example (`handfest-core`)
 
