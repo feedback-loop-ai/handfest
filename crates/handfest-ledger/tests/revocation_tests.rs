@@ -625,6 +625,65 @@ mod hf107_ledger_compat {
                 .proof,
             *expected_proof
         );
+
+        let (orig_entry, orig_rev_id, orig_signer): (String, String, String) = conn
+            .query_row(
+                "SELECT entry_hash, revocation_id, signer_key FROM revocations WHERE seq = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        conn.execute(
+            "UPDATE revocations SET entry_hash = 'bad' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            reopened.list_stored_revocations().unwrap_err(),
+            LedgerError::Integrity(ref msg)
+                if msg == "revocation seq 1: invalid entry_hash: invalid mandate id: must start with 'sha256:'"
+        ));
+        conn.execute(
+            "UPDATE revocations SET entry_hash = ?1 WHERE seq = 1",
+            [&orig_entry],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE revocations SET revocation_id = 'bad' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            reopened.list_stored_revocations().unwrap_err(),
+            LedgerError::Integrity(ref msg)
+                if msg == "revocation seq 1: invalid revocation_id: invalid revocation id: must start with 'sha256:'"
+        ));
+        conn.execute(
+            "UPDATE revocations SET revocation_id = ?1 WHERE seq = 1",
+            [&orig_rev_id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE revocations SET signer_key = 'bad' WHERE seq = 1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            reopened.list_stored_revocations().unwrap_err(),
+            LedgerError::Integrity(ref msg)
+                if msg == "revocation seq 1: invalid signer_key: invalid key id: expected '<scheme>:<value>'"
+        ));
+        conn.execute(
+            "UPDATE revocations SET signer_key = ?1 WHERE seq = 1",
+            [&orig_signer],
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.list_stored_revocations().unwrap()[0]
+                .verified
+                .proof,
+            *expected_proof
+        );
     }
 
     #[test]

@@ -1324,6 +1324,88 @@ mod hf107_cli_unit {
         }
     }
 
+    fn assert_cmd_check_refusal_paths(
+        dir: &tempfile::TempDir,
+        chain_p: &std::path::Path,
+        valid_actor: &str,
+    ) {
+        let direct_args = |actor_key: &str,
+                           now: &str,
+                           chain: Vec<std::path::PathBuf>,
+                           ledger: std::path::PathBuf|
+         -> crate::CheckArgs {
+            crate::CheckArgs {
+                ledger,
+                chain,
+                actor_key: actor_key.into(),
+                source: crate::CheckSource::Direct {
+                    action: "git.read".into(),
+                    resource_kind: "repo".into(),
+                    resource_id: "org/app".into(),
+                    facts: "{}".into(),
+                },
+                now: now.into(),
+                require_existing_ledger: false,
+                revocations: Vec::new(),
+                witness: crate::witness::WitnessMode::None,
+            }
+        };
+        let invalid_actor = crate::cmd_check(&direct_args(
+            "NoColon",
+            "2026-11-24T18:00:00Z",
+            vec![chain_p.to_path_buf()],
+            dir.path().join("unused-actor.sqlite"),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            invalid_actor,
+            "invalid --actor-key 'NoColon': invalid key id: expected '<scheme>:<value>'"
+        );
+        let invalid_now = crate::cmd_check(&direct_args(
+            valid_actor,
+            "bad",
+            vec![chain_p.to_path_buf()],
+            dir.path().join("unused-now.sqlite"),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            invalid_now,
+            "invalid --now 'bad': invalid RFC 3339 UTC timestamp: bad"
+        );
+        let tampered_p = dir.path().join("tampered-chain.json");
+        let mut tampered: handfest_anchors::SignedMandate =
+            serde_json::from_slice(&fs::read(chain_p).unwrap()).unwrap();
+        tampered.signature_hex = xor_last_byte(&tampered.signature_hex);
+        fs::write(&tampered_p, serde_json::to_string(&tampered).unwrap()).unwrap();
+        let tampered_err = crate::cmd_check(&direct_args(
+            valid_actor,
+            "2026-11-24T18:00:00Z",
+            vec![tampered_p],
+            dir.path().join("unused-chain.sqlite"),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            tampered_err,
+            "signature verification failed: chain hop 0: invalid anchor signature: signature error"
+        );
+        let ledger_dir = dir.path().join("ledger-dir");
+        fs::create_dir_all(&ledger_dir).unwrap();
+        let open_err = crate::cmd_check(&direct_args(
+            valid_actor,
+            "2026-11-24T18:00:00Z",
+            vec![chain_p.to_path_buf()],
+            ledger_dir.clone(),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            open_err,
+            format!(
+                "failed to open ledger '{p}': ledger storage error: unable to open database file: {p}",
+                p = ledger_dir.display()
+            )
+        );
+    }
+
     #[test]
     fn hf107_cli_error_propagation() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -1343,6 +1425,7 @@ mod hf107_cli_unit {
         let chain_p = dir.path().join("chain.json");
         fs::write(&chain_p, serde_json::to_string(&signed).unwrap()).unwrap();
         let missing_rev = dir.path().join("missing-revocation.json");
+        assert_cmd_check_refusal_paths(&dir, &chain_p, &actor.key_id().to_string());
         let args = crate::CheckArgs {
             ledger: dir.path().join("unused.sqlite"),
             chain: vec![chain_p],

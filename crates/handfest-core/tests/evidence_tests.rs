@@ -1410,6 +1410,20 @@ fn hf107_typed_spellings() {
     assert!(
         matches!(parse_mandate(&format!("HANDFEST v1\nFROM 123 \"A\" (key: {sk})\nTO human \"B\" (key: {tk})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n")), Err(ParseError::Ast { line: 2, error: AstError::InvalidIdent(ref tok) }) if tok == "123")
     );
+    assert_eq!(
+        parse_mandate(&format!("HANDFEST v1\nFROM human \"A\" (key: NoColon)\nTO human \"B\" (key: {tk})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n")).unwrap_err(),
+        ParseError::Ast {
+            line: 2,
+            error: AstError::InvalidKeyId("expected '<scheme>:<value>'".into())
+        }
+    );
+    assert_eq!(
+        parse_mandate(&format!("HANDFEST v1\nFROM human \"A\" (key: {sk})\nTO human \"B\" (key: {tk})\nDELEGATION max 0 hops\nALLOW git..read\nON repo \"org/app\"\n")).unwrap_err(),
+        ParseError::Ast {
+            line: 5,
+            error: AstError::InvalidActionPat("invalid action segment ''".into())
+        }
+    );
 }
 
 #[test]
