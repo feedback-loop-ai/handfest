@@ -12,6 +12,8 @@
         "crates/handfest-approver/tests/daemon_tests.rs",
         "crates/handfest-cli/examples/domain_profile_migration.rs",
         "crates/handfest-cli/examples/domain_profile_migration/walkthrough.rs",
+        "crates/handfest-cli/examples/domain_profile_migration/walkthrough/release.rs",
+        "crates/handfest-cli/examples/domain_profile_migration/walkthrough/review.rs",
         "crates/handfest-cli/src/domain_profiles.rs",
         "crates/handfest-cli/src/main.rs",
         "crates/handfest-cli/src/main_tests.rs",
