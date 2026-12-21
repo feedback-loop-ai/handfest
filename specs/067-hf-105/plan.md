@@ -12,9 +12,9 @@ Analyze returned three defects in the evidence commands at `2feae26dacb4fa1c3cca
 
 | Task and criteria | Evidence required |
 | --- | --- |
-| T015 · SC-003 | Supply the verified staged originals to the disposable clone. Keep the final test SHA pinned and create a distinct child revision with only the NIST blob converted to LF. Preserve the original working bytes. Require the exact raw-blob refusal at that child and the restored three-file pass at the actual final test SHA. |
+| T015 · SC-003 | Compare both staged and manifest member names to the paths of the two entries actually read. Prove refusal of independent and matching wrong records for each path. Supply the verified staged originals to the disposable clone. Keep the final test SHA pinned and create a distinct child revision with only the NIST blob converted to LF. Preserve the original working bytes. Require the exact raw-blob refusal at that child and the restored three-file pass at the actual final test SHA. |
 | T019 · FR-006 and SC-006 | After extracting the genuine archives, resolve the disposable lock with offline Cargo metadata before any compilation. Verify the packaged core path and compare all resolved registry identities, versions and checksums with the workspace lock before running the full locked library suite. A resolver or lock comparison failure leaves the package proof open. |
-| T023 · SC-006 | Compare the raw task blobs and Git modes at approval, the final test SHA and delivery. Require the 23 open marks in approval, exact substitutions at delivery and forward-only transitions on each audited parent edge. A line-ending conversion or mode change fails even with every mark completed. |
+| T022 and T023 · FR-006 and SC-006 | Audit all parent edges from approval through test against the approved paths and task marks. From test through delivery narrow the paths to the report and task marks. Exercise reverted inert markers separately in both ranges. Compare the raw task blobs and Git modes at approval, the final test SHA and delivery. Require the 23 open marks in approval, exact substitutions at delivery and forward-only transitions on each audited parent edge. A line-ending conversion or mode change fails even with every mark completed. |
 
 ### Approved scope for inherited offline replay
 

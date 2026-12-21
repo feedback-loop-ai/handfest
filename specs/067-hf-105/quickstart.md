@@ -31,7 +31,7 @@ After fresh independent approval, DSH Flash High reviews the ten-path patch and 
 
 ### Pre-retention provenance
 
-Run the staged-byte check from the repository root before retaining any upstream file. It reads the story's offline input package and checks both named members directly against the NIST archive. Define the shell function and run it without arguments for this step. Keep the function available in the same shell for the later provenance replay.
+Run the staged-byte check from the repository root before retaining any upstream file. It reads the story's offline input package and checks both named members directly against the NIST archive. Define the shell function and run it without arguments for this step. Keep the function available in the same shell for the later provenance replay. The successful ZIP read supplies the name for each comparison. In a disposable copy at the final test SHA, try one member at a time. Change only its manifest name and require the corresponding `provenance mismatch`. Restore, then try the incorrect path in the staged source record alone and in both records together. Require `staged archive name mismatch` in both cases. Create a fresh private, writable file for each trial copy of `sources.json`. Leave the original read-only inputs untouched. Keep the actual archive, fixture bytes and all digests fixed. Use a separate input copy for each trial, retain the exact diagnostic and restore both records for the passing check. These metadata trials are separate from the committed blob control.
 
 ```bash
 check_source_bytes() {
@@ -65,10 +65,20 @@ if pin["wycheproof_commit"] != "c0cfeee0654850a5f407628a00381e6e685227cd" or pin
 for name, digest in expected.items():
     if sha256((source / name).read_bytes()).hexdigest() != digest:
         raise SystemExit(f"input mismatch {name}")
+opened = {}
 with ZipFile(source / "186-4ecdsatestvectors.zip") as archive:
     for name in ("SigVer.rsp", "Readme.txt"):
-        if archive.read(f"186-4ecdsatestvectors/{name}") != (source / name).read_bytes():
+        exact = f"186-4ecdsatestvectors/{name}"
+        matches = [item for item in archive.infolist() if item.filename == exact]
+        if len(matches) != 1:
+            raise SystemExit(f"expected exactly one archive member {exact}")
+        entry = matches[0]
+        if archive.read(entry) != (source / name).read_bytes():
             raise SystemExit(f"archive member mismatch {name}")
+        opened[name] = entry.filename
+        if pin["sources"][name] != opened[name]:
+            raise SystemExit(f"staged archive name mismatch {name}")
+        print(f"verified {opened[name]}")
 print("matched seven staged files and both NIST archive members")
 if stage == "originals":
     sys.exit(0)
@@ -119,8 +129,8 @@ nist = suites["nist_sigver"]["source"]
 wycheproof = suites["wycheproof_p1363"]["source"]
 same("nist_sigver.source.archive_sha256", nist["archive_sha256"], expected["186-4ecdsatestvectors.zip"])
 same("nist_sigver.source.readme_sha256", nist["readme_sha256"], expected["Readme.txt"])
-same("nist_sigver.source.member", nist["member"], pin["sources"]["SigVer.rsp"])
-same("nist_sigver.source.readme_member", nist["readme_member"], pin["sources"]["Readme.txt"])
+same("nist_sigver.source.member", nist["member"], opened["SigVer.rsp"])
+same("nist_sigver.source.readme_member", nist["readme_member"], opened["Readme.txt"])
 same("wycheproof_p1363.source.revision", wycheproof["revision"], pin["wycheproof_commit"])
 corpus = "ecdsa_secp256r1_sha256_p1363_test.json"
 same("Wycheproof corpus path", wycheproof["corpus_path"], f"testvectors_v1/{corpus}")
@@ -946,7 +956,7 @@ Run all required fixture, manifest and conformance checks on the final test comm
 
 For each of A01r, A01s, A02, A03r, A03s, A04 and A05, recompute its four archived artifact digests from the recorded paths. Read those artifacts as data. Record the selector, the original and restored comparisons, the changed expectation and the persistent typed refusal at the archived revision. For A01r and A01s retain the recorder file in the index as well as the actual SSH-SK selector. Pin `13fe9e7` as the historical report revision and `9c07b0c` as the recorded comparison base. Record the seven withdrawals individually, followed by the ten newly observed adapter outcomes at `HF105_TEST_SHA`. Preserve the adversarial clean position and the chief’s adoption of both correctness findings. Preserve the historical failed workspace attempts, accepted and completed stop events, and the counts scoped to verification event 17. [Recorded outcomes](spec.md#review-825-corrections-and-acceptance) · [Observation artifact index](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/observations/records.json)
 
-Commit the report with the current full approval and test SHAs, then run the comparison with `HF105_APPROVAL`, `HF105_TEST_SHA` and `HF105_DELIVERY` set to the full revisions from this run. Check each commit in the test-to-delivery range against each parent, including both sides of any merge. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
+Commit the report with the current full approval and test SHAs, then run the comparison with `HF105_APPROVAL`, `HF105_TEST_SHA` and `HF105_DELIVERY` set to the full revisions from this run. Compare every commit with every parent in both the approval-to-test and test-to-delivery ranges. Before and through the test SHA limit changes to the eleven approved paths and completion marks. After that SHA allow only the report and completion marks. Include every side of a merge. Use a complete local history. For a separate, disposable Git control, use an inert marker file outside the manifest. Add it and revert it between approval and test, then repeat between test and delivery. Keep all endpoints identical in tree content to their original versions. Require rejection on the first offending edge in each range and a clean replay of the actual revisions. Keep the control revisions and their results separate from the delivery and its evidence of product behavior. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
 
 ```bash
 set -euo pipefail
@@ -988,7 +998,9 @@ def task_entry(revision):
 
 
 paths = set(json.loads(git("show", f"{approval}:{manifest_path}"))["repos"][0]["paths"])
-if len(paths) != 11 or changed(approval, delivery) != paths | {task_path}:
+if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+    raise SystemExit("complete Git history required")
+if len(paths) != 11 or report_path not in paths or changed(approval, delivery) != paths | {task_path}:
     raise SystemExit("delivery paths differ from approval")
 before_mode, before = task_entry(approval)
 open_mark = rb"(?m)^- \[ \] (T\d{3}\b)"
@@ -1011,19 +1023,32 @@ checked_tasks(tested)
 if checked_tasks(delivery) != expected:
     raise SystemExit("delivery must complete exactly the 23 approval-relative task marks")
 
-for entry in git("rev-list", "--topo-order", "--reverse", "--parents",
-                 f"{tested}..{delivery}").decode("ascii").splitlines():
-    commit, *parents = entry.split()
-    if not parents:
-        raise SystemExit(f"{commit}: post-test history includes a root commit")
-    commit_tasks = checked_tasks(commit)
-    for parent in parents:
-        paths_at_edge = changed(parent, commit)
-        if outside := paths_at_edge - {report_path, task_path}:
-            raise SystemExit(f"{parent} -> {commit}: post-test paths {sorted(outside)}")
-        parent_tasks = checked_tasks(parent)
-        if not set(re.findall(done_mark, parent_tasks)) <= set(re.findall(done_mark, commit_tasks)):
-            raise SystemExit(f"{parent} -> {commit}: expected only forward completion marks")
+def audit_edges(start, end, allowed, phase):
+    complete = {start}
+    count = 0
+    history = git("rev-list", "--topo-order", "--reverse", "--parents", f"{start}..{end}")
+    for entry in history.decode("ascii").splitlines():
+        commit, *parents = entry.split()
+        if not parents or not set(parents) <= complete:
+            raise SystemExit(f"{commit}: {phase} history extends outside the audited base")
+        commit_tasks = checked_tasks(commit)
+        for parent in parents:
+            paths_at_edge = changed(parent, commit)
+            if outside := paths_at_edge - allowed:
+                raise SystemExit(f"{parent} -> {commit}: {phase} paths {sorted(outside)}")
+            parent_tasks = checked_tasks(parent)
+            if not set(re.findall(done_mark, parent_tasks)) <= set(re.findall(done_mark, commit_tasks)):
+                raise SystemExit(f"{parent} -> {commit}: expected only forward completion marks")
+            count += 1
+            print(f"{phase} {parent} -> {commit} {sorted(paths_at_edge)}")
+        complete.add(commit)
+    if end not in complete:
+        raise SystemExit(f"{phase} end revision absent from audited history")
+    print(f"{phase} checked {count} parent edges")
+
+
+audit_edges(approval, tested, paths | {task_path}, "pre-test")
+audit_edges(tested, delivery, {report_path, task_path}, "post-test")
 print(f"{approval} → {tested} → {delivery}: 11 delivery paths, checked history and 23 task marks")
 PYTHON
 ```
