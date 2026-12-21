@@ -1098,6 +1098,7 @@ fn symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidec
     assert_fifo_sidecar_rejected_on_read_and_append(&real_db, &real_sidecar);
 }
 
+#[cfg(unix)]
 fn assert_fifo_sidecar_rejected_on_read_and_append(
     real_db: &std::path::Path,
     real_sidecar: &std::path::Path,
