@@ -102,7 +102,6 @@ fn hf107_v1_envelopes_historical_raw_vectors_and_serde_guards() {
         serde_json::to_string_pretty(&r).unwrap() + "\n",
         HIST_REV_JSON
     );
-
     let vg = verify_ed25519(&g).unwrap();
     let vr = verify_revocation_ed25519(&r).unwrap();
     let reg = AnchorRegistry::default_registry();
@@ -116,7 +115,6 @@ fn hf107_v1_envelopes_historical_raw_vectors_and_serde_guards() {
         vr.ast.revocation_id().to_string(),
         "sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7"
     );
-
     // Independent complete raw byte vectors (including noncanonical spellings & multibyte UTF-8)
     let mut g_nc = g.clone();
     g_nc.assurance = "LOCAL_KEY".into();
@@ -141,7 +139,6 @@ fn hf107_v1_envelopes_historical_raw_vectors_and_serde_guards() {
     );
     assert_eq!(revocation_signing_payload(&r_nc), exp_r_vec);
 }
-
 #[test]
 fn hf107_v1_envelopes_serde_unknown_and_duplicate_assurance() {
     // Adding only `"evidence":{"qualified_signature":true}` -> exact unknown-field diagnostic
@@ -162,7 +159,6 @@ fn hf107_v1_envelopes_serde_unknown_and_duplicate_assurance() {
         .unwrap_err()
         .to_string()
         .starts_with(exp_fields));
-
     // Duplicate named `assurance` in raw bytes (both orders) on both acts
     let g_dup1 = HIST_GRANT_JSON.replacen(
         "\"assurance\": \"local_key\",",
@@ -209,13 +205,11 @@ fn hf107_v1_envelopes_serde_unknown_and_duplicate_assurance() {
         "duplicate field `assurance` at line 4 column 43"
     );
 }
-
 #[test]
 fn hf107_v1_envelopes_positional_and_48_literal_codec_controls() {
     let g: SignedMandate = serde_json::from_str(HIST_GRANT_JSON).unwrap();
     let r: SignedRevocation = serde_json::from_str(HIST_REV_JSON).unwrap();
     let reg = AnchorRegistry::default_registry();
-
     // Positional round-trip & short/long refusals
     assert_eq!(
         serde_json::from_str::<SignedMandate>(&to_positional_grant(&g)).unwrap(),
@@ -293,10 +287,8 @@ fn hf107_v1_envelopes_positional_and_48_literal_codec_controls() {
             .to_string(),
         "trailing characters at line 1 column 559"
     );
-
     let _ = reg;
 }
-
 #[test]
 fn hf107_v1_envelopes_48_literal_codec_controls() {
     let g: SignedMandate = serde_json::from_str(HIST_GRANT_JSON).unwrap();
@@ -360,7 +352,6 @@ fn hf107_v1_envelopes_48_literal_codec_controls() {
         }
     }
 }
-
 #[test]
 fn hf107_v1_envelopes_noncanonical_labels_postconditions_and_canonical_kinds() {
     let g: SignedMandate = serde_json::from_str(HIST_GRANT_JSON).unwrap();
@@ -370,7 +361,6 @@ fn hf107_v1_envelopes_noncanonical_labels_postconditions_and_canonical_kinds() {
         verify_revocation_ed25519(&r).unwrap(),
     );
     let reg = AnchorRegistry::default_registry();
-
     // LOCAL_KEY and robot round-trip in both object & positional forms; actor wins over assurance in postconditions
     let mut g_lk = g.clone();
     g_lk.assurance = "LOCAL_KEY".into();
@@ -427,7 +417,6 @@ fn hf107_v1_envelopes_noncanonical_labels_postconditions_and_canonical_kinds() {
         AnchorError::InvalidActorKind("robot".into())
     );
 }
-
 #[test]
 fn hf107_v1_envelopes_canonical_assurances_and_actor_kinds() {
     let g: SignedMandate = serde_json::from_str(HIST_GRANT_JSON).unwrap();
@@ -450,7 +439,6 @@ fn hf107_v1_envelopes_canonical_assurances_and_actor_kinds() {
         assert_eq!(verify_ed25519(&gm).unwrap_err(), exp);
         assert_eq!(verify_revocation_ed25519(&rm).unwrap_err(), exp);
     }
-
     let signer = kp(0x11);
     for kind in [
         ActorKind::Human,
@@ -496,7 +484,6 @@ fn hf107_v1_envelopes_canonical_assurances_and_actor_kinds() {
         );
     }
 }
-
 fn attach_three_grant_states(g: &SignedMandate, issuer: &Ed25519Keypair) -> [VerifiedMandate; 3] {
     let leg = verify_ed25519(g).unwrap();
     let subj = leg.ast.from().clone();
@@ -536,7 +523,6 @@ fn attach_three_grant_states(g: &SignedMandate, issuer: &Ed25519Keypair) -> [Ver
     .unwrap();
     [leg, claimed, verified]
 }
-
 fn attach_three_rev_states(
     r: &SignedRevocation,
     issuer: &Ed25519Keypair,
@@ -579,7 +565,6 @@ fn attach_three_rev_states(
     .unwrap();
     [leg, claimed, verified]
 }
-
 #[test]
 fn hf107_v1_envelopes_historical_authorization_36_matrix() {
     let issuer = kp(0x55);
@@ -602,7 +587,6 @@ fn hf107_v1_envelopes_historical_authorization_36_matrix() {
     bad_facts.insert("resource.author", Scalar::Str("mallory".into()));
     let prev = Some(MandateId::sha256(b"hf107-previous"));
     let empty_snap = RevocationSnapshot::new();
-
     // Baseline empty-snapshot controls across both authorize() and authorize_with_revocations()
     let (v_p, rec_p) = authorize(
         &[grants[0].clone()],
@@ -672,10 +656,8 @@ fn hf107_v1_envelopes_historical_authorization_36_matrix() {
             (v_d.clone(), rec_d.clone())
         );
     }
-
     let _ = revs;
 }
-
 #[test]
 fn hf107_v1_envelopes_historical_authorization_nonempty_36() {
     let issuer = kp(0x55);
@@ -772,7 +754,6 @@ fn hf107_v1_envelopes_historical_authorization_nonempty_36() {
     }
     assert_eq!(count, 36);
 }
-
 fn assert_key_rev_pair(
     g_state: &VerifiedMandate,
     snap: &RevocationSnapshot,
@@ -836,7 +817,6 @@ fn assert_key_rev_pair(
         assert_eq!(v2, Verdict::Permit);
     }
 }
-
 #[test]
 fn hf107_v1_envelopes_key_revocation_90_and_delayed_18_comparisons() {
     let (iss_kp, wrk_kp, oth_kp, stmt_iss) = (kp(0x11), kp(0x22), kp(0x33), kp(0x55));
@@ -860,7 +840,6 @@ fn hf107_v1_envelopes_key_revocation_90_and_delayed_18_comparisons() {
         resource_id: "org/app".into(),
     };
     let pre_hash = "sha256:295de92b4502471a0aa9824850069c76443720a001c52dd9124f9fcb4cc7b519";
-
     let rows: [(&KeyId, &Ed25519Keypair, &str, &str, &str, bool); 5] = [
         (
             &iss_kp.key_id(),
@@ -934,7 +913,6 @@ fn hf107_v1_envelopes_key_revocation_90_and_delayed_18_comparisons() {
     }
     assert_eq!(total_90, 90);
 }
-
 #[test]
 fn hf107_v1_envelopes_delayed_key_proof_18_comparisons() {
     let (iss_kp, wrk_kp, stmt_iss) = (kp(0x11), kp(0x22), kp(0x55));
@@ -1026,7 +1004,6 @@ fn hf107_v1_envelopes_delayed_key_proof_18_comparisons() {
     }
     assert_eq!(total_18, 18);
 }
-
 #[test]
 fn hf107_v1_envelopes_structural_equality_and_bidirectional_inequality() {
     let issuer = kp(0x55);
@@ -1041,7 +1018,6 @@ fn hf107_v1_envelopes_structural_equality_and_bidirectional_inequality() {
     assert_eq!(rl, rc);
     assert_eq!(rc, rv);
     assert_eq!(rl, rv);
-
     // Bidirectional inequality for AST alone and each of 6 proof fields alone
     let alt_g = kp(0x11).sign_mandate(
         &format!("HANDFEST v1\nFROM human \"X\" (key: {})\nTO agent \"Y\" (key: {})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"a/b\"\n", kp(0x11).key_id(), kp(0x22).key_id()),
@@ -1059,7 +1035,6 @@ fn hf107_v1_envelopes_structural_equality_and_bidirectional_inequality() {
     r_ast.ast = verify_revocation_ed25519(&alt_r).unwrap().ast;
     assert_ne!(rl, r_ast);
     assert_ne!(r_ast, rl);
-
     let mut_proofs: [fn(&mut VerifiedAnchorProof); 6] = [
         |p| p.anchor_id = "other-anchor".into(),
         |p| p.assurance = AssuranceLevel::Passkey,
@@ -1079,7 +1054,6 @@ fn hf107_v1_envelopes_structural_equality_and_bidirectional_inequality() {
         assert_ne!(rm, rv);
     }
 }
-
 #[test]
 fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
     let fido = kp(0x41);
@@ -1144,7 +1118,6 @@ fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
         &revocation_signing_payload(&r),
     );
     assert_eq!(r.signature_hex.len(), 33_420);
-
     let expected = VerifiedAnchorProof {
         anchor_id: "fido-max".into(),
         signer_key: key.clone(),
@@ -1247,7 +1220,6 @@ fn assert_fido2_excess_and_rp_mismatch(g: SignedMandate, r: SignedRevocation) {
     ] {
         assert_eq!(err, cap_err);
     }
-
     // Wrong RP byte at max length without changing authData -> exact rpIdHash mismatch
     let mut g_rp = g;
     let mut r_rp = r;
@@ -1679,18 +1651,23 @@ fn current_test_fingerprint_json(profile: &std::path::Path) -> serde_json::Value
     let exe = std::env::current_exe().unwrap();
     let stem = exe.file_stem().unwrap().to_str().unwrap();
     let unit_hash = stem.rsplit_once('-').expect("test binary unit hash").1;
-    let fingerprint_dir = std::fs::read_dir(profile.join(".fingerprint"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|dir| {
-            dir.is_dir()
-                && dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
-        })
-        .expect("current test fingerprint directory");
+    let parent = exe.parent().unwrap();
+    let fingerprint_dir = if parent.file_name().and_then(|n| n.to_str()) == Some("out") {
+        parent.parent().unwrap().join("fingerprint")
+    } else {
+        std::fs::read_dir(profile.join(".fingerprint"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|dir| {
+                dir.is_dir()
+                    && dir
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
+            })
+            .expect("current test fingerprint directory")
+    };
     let json_path = std::fs::read_dir(&fingerprint_dir)
         .unwrap()
         .filter_map(Result::ok)
@@ -1699,6 +1676,7 @@ fn current_test_fingerprint_json(profile: &std::path::Path) -> serde_json::Value
         .expect("current test fingerprint json");
     serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap()
 }
+
 fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
     fingerprint["deps"]
         .as_array()
@@ -1714,10 +1692,21 @@ fn dependency_fingerprint_dir(
     metadata_hash: u64,
 ) -> std::path::PathBuf {
     let expected = format!("{:016x}", metadata_hash.swap_bytes());
-    std::fs::read_dir(profile.join(".fingerprint"))
-        .unwrap()
+    let legacy = std::fs::read_dir(profile.join(".fingerprint"))
+        .into_iter()
+        .flatten()
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(|entry| entry.path());
+    let built = std::fs::read_dir(profile.join("build"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .flat_map(|pkg| std::fs::read_dir(pkg.path()).into_iter().flatten())
+        .filter_map(Result::ok)
+        .map(|unit| unit.path().join("fingerprint"))
+        .filter(|dir| dir.is_dir());
+    legacy
+        .chain(built)
         .find(|dir| {
             std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
                 .is_ok_and(|text| text.trim() == expected)
@@ -1726,22 +1715,32 @@ fn dependency_fingerprint_dir(
             panic!("missing build fingerprint for {crate_name} hash {metadata_hash}")
         })
 }
+
 fn rlib_from_fingerprint_dir(
     profile: &std::path::Path,
     crate_name: &str,
     fingerprint_dir: &std::path::Path,
 ) -> std::path::PathBuf {
-    let suffix = fingerprint_dir
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .rsplit_once('-')
-        .expect("fingerprint unit suffix")
-        .1;
-    let rlib = profile
-        .join("deps")
-        .join(format!("lib{crate_name}-{suffix}.rlib"));
+    let (out_dir, suffix) =
+        if fingerprint_dir.file_name().and_then(|n| n.to_str()) == Some("fingerprint") {
+            let unit = fingerprint_dir.parent().unwrap();
+            (
+                unit.join("out"),
+                unit.file_name().unwrap().to_str().unwrap().to_string(),
+            )
+        } else {
+            let suffix = fingerprint_dir
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .rsplit_once('-')
+                .expect("fingerprint unit suffix")
+                .1
+                .to_string();
+            (profile.join("deps"), suffix)
+        };
+    let rlib = out_dir.join(format!("lib{crate_name}-{suffix}.rlib"));
     assert!(rlib.is_file(), "missing candidate rlib {}", rlib.display());
     let rmeta = rlib.with_extension("rmeta");
     if rmeta.is_file() {
@@ -1750,6 +1749,7 @@ fn rlib_from_fingerprint_dir(
         rlib
     }
 }
+
 fn matched_core_rlibs(
     profile: &std::path::Path,
     test_fingerprint: &serde_json::Value,
@@ -1927,7 +1927,6 @@ fn hf107_downstream_examples() {
         "verbatim docs examples must compile against the candidate core/anchors build:\n{}",
         String::from_utf8_lossy(&ok.stderr)
     );
-
     let bad_src = src.replace(
         "Result<handfest_core::gate::VerifiedMandate, handfest_anchors::AnchorError>",
         "Result<handfest_core::gate::VerifiedMandate, u8>",

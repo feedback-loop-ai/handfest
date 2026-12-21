@@ -1397,22 +1397,27 @@ fn find_profile_dir() -> PathBuf {
         .to_path_buf()
 }
 
-fn current_test_fingerprint_json(profile: &Path) -> serde_json::Value {
+fn current_test_fingerprint_json(profile: &std::path::Path) -> serde_json::Value {
     let exe = std::env::current_exe().unwrap();
     let stem = exe.file_stem().unwrap().to_str().unwrap();
     let unit_hash = stem.rsplit_once('-').expect("test binary unit hash").1;
-    let fingerprint_dir = std::fs::read_dir(profile.join(".fingerprint"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|dir| {
-            dir.is_dir()
-                && dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
-        })
-        .expect("current test fingerprint directory");
+    let parent = exe.parent().unwrap();
+    let fingerprint_dir = if parent.file_name().and_then(|n| n.to_str()) == Some("out") {
+        parent.parent().unwrap().join("fingerprint")
+    } else {
+        std::fs::read_dir(profile.join(".fingerprint"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|dir| {
+                dir.is_dir()
+                    && dir
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
+            })
+            .expect("current test fingerprint directory")
+    };
     let json_path = std::fs::read_dir(&fingerprint_dir)
         .unwrap()
         .filter_map(Result::ok)
@@ -1432,12 +1437,27 @@ fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
         .unwrap_or_else(|| panic!("fingerprint lacks dependency {crate_name}"))
 }
 
-fn dependency_fingerprint_dir(profile: &Path, crate_name: &str, metadata_hash: u64) -> PathBuf {
+fn dependency_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    metadata_hash: u64,
+) -> std::path::PathBuf {
     let expected = format!("{:016x}", metadata_hash.swap_bytes());
-    std::fs::read_dir(profile.join(".fingerprint"))
-        .unwrap()
+    let legacy = std::fs::read_dir(profile.join(".fingerprint"))
+        .into_iter()
+        .flatten()
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(|entry| entry.path());
+    let built = std::fs::read_dir(profile.join("build"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .flat_map(|pkg| std::fs::read_dir(pkg.path()).into_iter().flatten())
+        .filter_map(Result::ok)
+        .map(|unit| unit.path().join("fingerprint"))
+        .filter(|dir| dir.is_dir());
+    legacy
+        .chain(built)
         .find(|dir| {
             std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
                 .is_ok_and(|text| text.trim() == expected)
@@ -1447,18 +1467,31 @@ fn dependency_fingerprint_dir(profile: &Path, crate_name: &str, metadata_hash: u
         })
 }
 
-fn rlib_from_fingerprint_dir(profile: &Path, crate_name: &str, fingerprint_dir: &Path) -> PathBuf {
-    let suffix = fingerprint_dir
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .rsplit_once('-')
-        .expect("fingerprint unit suffix")
-        .1;
-    let rlib = profile
-        .join("deps")
-        .join(format!("lib{crate_name}-{suffix}.rlib"));
+fn rlib_from_fingerprint_dir(
+    profile: &std::path::Path,
+    crate_name: &str,
+    fingerprint_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let (out_dir, suffix) =
+        if fingerprint_dir.file_name().and_then(|n| n.to_str()) == Some("fingerprint") {
+            let unit = fingerprint_dir.parent().unwrap();
+            (
+                unit.join("out"),
+                unit.file_name().unwrap().to_str().unwrap().to_string(),
+            )
+        } else {
+            let suffix = fingerprint_dir
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .rsplit_once('-')
+                .expect("fingerprint unit suffix")
+                .1
+                .to_string();
+            (profile.join("deps"), suffix)
+        };
+    let rlib = out_dir.join(format!("lib{crate_name}-{suffix}.rlib"));
     assert!(rlib.is_file(), "missing candidate rlib {}", rlib.display());
     let rmeta = rlib.with_extension("rmeta");
     if rmeta.is_file() {
