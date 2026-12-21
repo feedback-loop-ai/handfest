@@ -30,3 +30,5 @@ The published preview must lead from independently checked public inputs to exac
 Review all fourteen delivery paths, including the three for the read-only preview. Verify sole renderer ownership, all three operator targets, name and time compatibility, the published block limits and host evidence. Distinguish constructed initial states from actual installed recovery refusals.
 
 Match both design tables and the dependency paragraph against the fourteen manifest paths and keep the nine-path historical patch separate. Trace the independently known raw name and both preview calls through consent. A changed second response prevents all writer and consumer activity. Observe each kind decision separately before the body comparison.
+
+FR-002 and FR-007 require the single operator procedure to resolve locally in all installed copies. SC-005 checks validity independently of kind and canonical text and observes separate failures of the second preview process. FR-009 and SC-007 require exact witnessed history independently of absence and consent.
