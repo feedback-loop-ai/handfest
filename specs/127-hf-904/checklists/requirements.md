@@ -28,3 +28,5 @@ Check both bootstrap ledger branches and physical control characters through the
 The published preview must lead from independently checked public inputs to exact bytes and one explicit effective timestamp before the writer. Compare both ledger modes across a clock rollover. Observe each of five ordinary arguments, the omitted-mode refusal, and separate genuine first-use and recovery outcomes under identical occupancy and affirmative consent.
 
 Review all fourteen delivery paths, including the three for the read-only preview. Verify sole renderer ownership, all three operator targets, name and time compatibility, the published block limits and host evidence. Distinguish constructed initial states from actual installed recovery refusals.
+
+Match both design tables and the dependency paragraph against the fourteen manifest paths and keep the nine-path historical patch separate. Trace the independently known raw name and both preview calls through consent. A changed second response prevents all writer and consumer activity. Observe each kind decision separately before the body comparison.
