@@ -41,3 +41,7 @@ The revocation review snapshot holds the exact public actor, reviewed key or sel
 The installed preview receives explicit public actor and target fields. Its output is an LF-framed JSON array holding the canonical UTF-8 bytes with their own final LF. Retain the distinct signed-file, digest and key writer vectors. A completed installation supports recovery on ordinary loss. Mark setup model provenance separately from installed recovery observations.
 
 Record the exact public fixture name, the quoted token passed by the reader, the decoded name value, both actual preview argument lists and their returned canonical bytes. Keep the first render, explicit consent and second render as distinct ordered events. Pin the approved snapshot independently of the second response. Compare the raw writer argument before any inert effect. Observe each document kind separately from the later body comparison.
+
+## Publication evidence
+
+Treat the exact source procedure, each original insertion slot, each verified installed block and its local reference as distinct observations. Bind the expected validity pair and every explicit or omitted operand to the same approval as the complete canonical bytes. The two preview results each have their own process status, stdout and stderr. A second-call process failure cannot be hidden by byte equality. Record witnessed provenance separately from current occupancy and ordinary history, without adding on-disk state.

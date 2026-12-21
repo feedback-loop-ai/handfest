@@ -59,3 +59,9 @@ The [normal installer](../../plugins/install.sh#L153) and [profile initializatio
 ## Public name and replay calibration at 3145aeb
 
 Nine synthetic names across three selectors and two calendar seconds produced 54 matching pairs through the existing core renderer. Passing the reader token as if it were the raw name changed every BY line. A second valid body with a different reason left that line intact and changed the complete bytes in every pair. The token exercise rejected 81 malformed or noncanonical inputs. These are isolated renderer observations. T016 must demonstrate the actual operator and installed CLI calls on the approved delivery.
+
+## Public time conversion and independent observations
+
+The [direct writer](../../crates/handfest-cli/src/sign.rs#L57) and [request writer](../../crates/handfest-cli/src/request.rs#L58) parse both supplied timestamps. The [revocation writer](../../crates/handfest-cli/src/revoke.rs#L77) resolves each omitted bound independently. A local comparison used the existing core parser for the last day and the following invalid day of all 120,000 months in years 0000 through 9999 plus eleven boundary examples. All 240,011 matched integer civil-time conversion, including the 400-year shift for year 0000.
+
+A disposable check with public renderer output verified that identical stdout can accompany either status failure or unexpected stderr. Independent inert comparisons covered changed endpoints with unchanged words and distinct histories with the same observed absence. These establish fixture feasibility only. Repeat against the actual installed procedure and the approved candidate.
