@@ -25,6 +25,10 @@ print("exact ten test and fixture paths")
 '
 ```
 
+### Replay authorization
+
+This design is upstream pending a specification decision. The new HF-105 corpus, adapter and MCP proofs use public verification inputs and the existing checks. Before any run, confirm that the selected tests use the approved inputs and stay within the signing restriction. The commands for the package, inherited SSH, workspace and feature suites below remain the required full replay. Hold those blocks until the specification resolves whether the unmodified legacy tests may generate synthetic signatures and invoke mocked signing commands. Keep blocked commands open in the evidence record. A filtered, compile-only or historical result cannot close an unexecuted suite. All execution remains subject to fresh independent approval. [Affected commands and evidence](plan.md#upstream-verification-conflict)
+
 ### Pre-retention provenance
 
 Run the staged-byte check from the repository root before retaining any upstream file. It reads the story's offline input package and checks both named members directly against the NIST archive. Use the default `originals` stage for this step.
@@ -521,7 +525,7 @@ Record any part of a historical trial whose result would require changing a chec
 
 ### Workspace revocation proof
 
-Use the traceable pre-signed public revocation specimen in `ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace`, with a synthetic actor name. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Run the exact anchor test and compare the emitted object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
+The exact anchor selector below requires the planned pre-signed specimen. At the Tasks handback the existing implementation of that test generates a synthetic signature. Confirm the test consumes the approved public envelope before selecting it. Use the traceable pre-signed public revocation specimen in `ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace`, with a synthetic actor name. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Run the exact anchor test and compare the emitted object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
 
 ```bash
 set -euo pipefail
@@ -570,7 +574,7 @@ Record the exact ID and target from the verified snapshot and the precise crypto
 
 ### Isolated anchors package
 
-Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and supply packaged core through a disposable Cargo patch. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with the exact revocation unit test.
+The full extracted library test invocation reaches existing synthetic signing tests. Keep this block pending the [upstream signing decision](#replay-authorization). Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and supply packaged core through a disposable Cargo patch. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with the exact revocation unit test.
 
 ```bash
 (
@@ -641,7 +645,7 @@ grep -Fx 'test ssh_sk_p256::tests::ssh_sk_p256_revocation_with_uv_flag_and_revoc
 
 ### Inherited SSH checks and restored P-256 regressions
 
-Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The earlier inventory identifies both selectors. Check for them in the approved ten-path input or supply them within the existing test module using recorded public bytes and the fake runner.
+This block includes signing in inherited tests and is pending the [upstream signing decision](#replay-authorization). Use a Unix temporary filesystem with observable access times for the read-observer command. These named selectors must pass on the same SHA as the P-256 replay. The full inherited SSH target also covers the other ruling 194 anchor cases. Before running this replay, restore or implement the two prior-candidate refusal tests in `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`. The earlier inventory identifies both selectors. Check for them in the approved ten-path input or supply them within the existing test module using recorded public bytes and the fake runner.
 
 ```bash
 set -euo pipefail
@@ -719,7 +723,7 @@ Use the local archive of ruling 190 for the 11 original identifiers and ruling 1
 
 ### Final workspace gates
 
-Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths. At close-out compare the actual verified delivery directly to approval for path scope and the 23 completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
+The unfiltered workspace tests and full feature-enabled CLI tests execute inherited fixture signature generation. Keep the full replay pending the [upstream signing decision](#replay-authorization). Run the gates after the final corpus, parser, adapter, MCP, package and SSH verification. Set `HF105_APPROVAL` to the full approval commit from this run. Check the approval-to-test-commit diff against the eleven allowed paths. At close-out compare the actual verified delivery directly to approval for path scope and the 23 completion marks. Record that both adapters compile by default and the anchors and MCP manifests declare no optional features. Replay the full CLI suite with the existing `witness-ots` feature in addition to the default-empty checks above. Record the passing inherited CLI tests from that feature-enabled run on the same SHA. [Anchors manifest](../../crates/handfest-anchors/Cargo.toml) · [MCP manifest](../../crates/handfest-mcp/Cargo.toml) · [CLI manifest](../../crates/handfest-cli/Cargo.toml)
 
 ```bash
 set -euo pipefail
@@ -764,7 +768,7 @@ SSH-SK reports two accepts and two encoding refusals. WebAuthn reports one accep
 
 The expected source totals are NIST 15 declared and executed, 3 accepted and 12 refused, and Wycheproof 262 declared, 241 executed, 173 accepted, 68 refused and 21 unsupported. Validate all 277 case records against the independent source enumeration. The replay has 297 records per run when corpus, adapter and integrity case records and the five summaries are included. These are expected counts pending observation.
 
-On the final test SHA, the inherited SSH selectors and both restored P-256 refusal regressions pass, the observer calibrates, and the shared-encoder, strict-verification, feature-enabled CLI and workspace checks pass. Finish all 32 historical rows, the 37 linked observations and the implementation task marks before verification. Review 1590 contributes eight shared entries. Protected review supplies independent dispositions after verification. A missing test, an earlier SHA or an unverified claim leaves its affected item open at its original severity. Protected review compares the current approval with the latest verified descendant and checks the final test SHA referenced by each proof. Close-out requires resolution of every finding. Only evidence text and approved task completion marks may follow the test commit without replay. [Planned evidence record](../../docs/reference/p256-conformance.md)
+These are conditional delivery results. The blocked commands in [Replay authorization](#replay-authorization) have no execution evidence in this design correction. On the final test SHA, the inherited SSH selectors and both restored P-256 refusal regressions pass, the observer calibrates, and the shared-encoder, strict-verification, feature-enabled CLI and workspace checks pass. Finish all 32 historical rows, the 37 linked observations and the implementation task marks before verification. Review 1590 contributes eight shared entries. Protected review supplies independent dispositions after verification. A missing test, an earlier SHA or an unverified claim leaves its affected item open at its original severity. Protected review compares the current approval with the latest verified descendant and checks the final test SHA referenced by each proof. Close-out requires resolution of every finding. Only evidence text and approved task completion marks may follow the test commit without replay. [Planned evidence record](../../docs/reference/p256-conformance.md)
 
 ### Review 1198 controls
 
