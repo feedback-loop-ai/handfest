@@ -16,7 +16,10 @@
         "plugins/tests/test-hooks.sh",
         "plugins/profile-reader.bash",
         "plugins/tests/test-installed-guidance.py",
-        "plugins/tests/test-operator-handoffs.py"
+        "plugins/tests/test-operator-handoffs.py",
+        "crates/handfest-cli/src/main.rs",
+        "crates/handfest-cli/src/revoke_preview.rs",
+        "crates/handfest-cli/tests/revoke_preview_tests.rs"
       ]
     }
   ]
