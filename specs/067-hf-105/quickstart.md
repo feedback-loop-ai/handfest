@@ -31,10 +31,11 @@ After fresh independent approval, DSH Flash High reviews the ten-path patch and 
 
 ### Pre-retention provenance
 
-Run the staged-byte check from the repository root before retaining any upstream file. It reads the story's offline input package and checks both named members directly against the NIST archive. Use the default `originals` stage for this step.
+Run the staged-byte check from the repository root before retaining any upstream file. It reads the story's offline input package and checks both named members directly against the NIST archive. Define the shell function and run it without arguments for this step. Keep the function available in the same shell for the later provenance replay.
 
 ```bash
-python3 - "${HF105_SOURCE_CHECK:-originals}" <<'PY'
+check_source_bytes() {
+GIT_NO_LAZY_FETCH=1 HF105_TEST_SHA="${HF105_TEST_SHA:-}" python3 - "${1:-originals}" "${2:-}" <<'PY'
 from pathlib import Path
 from hashlib import sha256
 from zipfile import ZipFile
@@ -43,8 +44,8 @@ import os
 import subprocess
 import sys
 
-stage = sys.argv[1]
-if stage not in ("originals", "retained"):
+stage, control_sha = sys.argv[1:]
+if stage not in ("originals", "retained", "blob-control"):
     raise SystemExit(f"unknown source check stage {stage}")
 
 source = Path(".brokkr/state/tasks/handfest-roadmap/HF-105-inputs")
@@ -71,15 +72,30 @@ with ZipFile(source / "186-4ecdsatestvectors.zip") as archive:
 print("matched seven staged files and both NIST archive members")
 if stage == "originals":
     sys.exit(0)
-test_sha = subprocess.check_output(
-    ["git", "rev-parse", "--verify", "HEAD^{commit}"], text=True
-).strip()
-if test_sha != os.environ.get("HF105_TEST_SHA"):
-    raise SystemExit(f"expected HF105_TEST_SHA, observed {test_sha}")
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+test_sha = os.environ["HF105_TEST_SHA"]
+head = git("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+if stage == "blob-control":
+    if head != control_sha or head == test_sha:
+        raise SystemExit(f"expected distinct disposable revision {control_sha}, observed {head}")
+    if git("rev-list", "--parents", "-n", "1", head).decode("ascii").split() != [head, test_sha]:
+        raise SystemExit("disposable blob control must be a direct child of the final test revision")
+    changed = git("diff", "--no-renames", "--name-only", "-z", test_sha, head)
+    fixture = dest / "nist-cavp-fips186-4-sigver.rsp"
+    if changed != os.fsencode(fixture) + b"\0":
+        raise SystemExit("disposable blob control must change only the committed NIST fixture")
+    print(f"Disposable blob-control revision {head}, base {test_sha}", flush=True)
+elif head != test_sha:
+    raise SystemExit(f"expected HF105_TEST_SHA, observed {head}")
 
 
 def committed(path):
-    return subprocess.check_output(["git", "cat-file", "blob", f"{test_sha}:{path.as_posix()}"])
+    return git("cat-file", "blob", f"{head}:{path.as_posix()}")
 
 
 def unique_object(pairs):
@@ -130,11 +146,15 @@ for suite_id, name, filename, prefix in (
     for field in (prefix + "sha256", "upstream_" + prefix + "sha256"):
         same(f"{suite_id}.source.{field} ({name})", meta[field], expected[name])
     verified.append((name, expected[name]))
-same("manifest at final test revision", manifest_bytes, committed(manifest))
-print("Final test revision", test_sha)
+same("manifest at checked revision", manifest_bytes, committed(manifest))
+if stage == "blob-control":
+    raise SystemExit("disposable blob control unexpectedly passed")
+print("Final test revision", head)
 for name, digest in verified:
     print(name, digest, "working copy and raw Git blob match")
 PY
+}
+check_source_bytes
 ```
 
 For NIST, inspect the staged source extract, the verified archive readme, the `SigVer.rsp` header and the terms extract. Record the source attribution, the applicable non-SRD notice including the foreign copyright caveat, and any third-party terms before retaining the member. For Wycheproof, set `HF105_WYCHEPROOF_CHECKOUT` to independently held offline Git material containing the pinned commit. Resolve the corpus and license as paths in that commit and compare their raw bytes with the staged originals before copying or reusing either file. Inspect the pinned license, attribution and any applicable notices before copying. The Git tree listing helps locate notices. Record the specific commit, blob, byte-comparison or attribution evidence that is unavailable and keep the affected retention pending and the suite open. [Research](research.md)
@@ -169,9 +189,67 @@ cp "$inputs/ecdsa_secp256r1_sha256_p1363_test.json" "$inputs/LICENSE.wycheproof"
 
 ### Final provenance replay
 
-From the clean final test-code commit, rerun the staged-byte block with `HF105_SOURCE_CHECK=retained`, the pinned Git comparisons, and the attribution and terms inspection. These steps read the checkout and raw committed blobs directly. Run the earlier copy commands only for initial retention. Match the printed full SHA to the recorded test revision and retain all three checksum lines. Independently enumerate the source IDs and reconcile source order, case expectations, per-ID exclusions and both count equations. [Planned evidence record](../../docs/reference/p256-conformance.md)
+From the clean final test-code commit, run `check_source_bytes retained`, the pinned Git comparisons, and the attribution and terms inspection. These steps read the checkout and raw committed blobs directly. Run the earlier copy commands only for initial retention. Match the printed full SHA to the recorded test revision and retain all three checksum lines. Independently enumerate the source IDs and reconcile source order, case expectations, per-ID exclusions and both count equations. [Planned evidence record](../../docs/reference/p256-conformance.md)
 
-In disposable copies, remove one retained file, change a byte in another, and substitute an incorrect `upstream_license_sha256` while keeping the retained license digest and bytes intact. Require the exact input or source field from the replay and the focused Rust integrity check. Confirm the replay leaves each changed or missing input as found, then restore it and prove success. In a separate disposable clone, normalize only the committed NIST member to LF and keep the original working file. Require `retained Git blob mismatch SigVer.rsp`, then restore the original test revision and prove success. Preserve source, terms, hashes, local companion provenance and unavailable evidence in the reference record.
+In disposable copies, remove one retained file, change a byte in another, and substitute an incorrect `upstream_license_sha256` while keeping the retained license digest and bytes intact. Require the exact input or source field from the replay and the focused Rust integrity check. Confirm the replay leaves each changed or missing input as found, then restore it and prove success. Preserve source, terms, hashes, local companion provenance and unavailable evidence in the reference record.
+
+For the raw-blob control, start at the clean final test revision with the staged originals available. The local clone receives explicit copies of the verified inputs that Git omits. Keep `HF105_TEST_SHA` at the final test revision throughout. Record the disposable child SHA with the exact blob refusal, then retain the restored pass at the final SHA. Only the clone's NIST Git blob changes during the trial.
+
+```bash
+(
+set -euo pipefail
+export GIT_NO_LAZY_FETCH=1 HF105_TEST_SHA
+test "$(git rev-parse --verify HEAD)" = "$HF105_TEST_SHA"
+test -z "$(git status --porcelain --untracked-files=normal)"
+check_source_bytes retained
+inputs=.brokkr/state/tasks/handfest-roadmap/HF-105-inputs
+fixture=crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp
+trial=$(mktemp -d)
+trap 'rm -rf -- "$trial"' EXIT
+git clone --local --no-checkout -- "$PWD" "$trial/checkout"
+mkdir -p "$trial/checkout/$inputs"
+for file in sources.json 186-4ecdsatestvectors.zip LICENSE.wycheproof \
+    NIST-source.txt NIST-terms.txt Readme.txt SigVer.rsp \
+    ecdsa_secp256r1_sha256_p1363_test.json; do
+  cp "$inputs/$file" "$trial/checkout/$inputs/"
+done
+
+cd "$trial/checkout"
+git switch --detach "$HF105_TEST_SHA"
+cmp "$fixture" "$inputs/SigVer.rsp"
+python3 - "$inputs/SigVer.rsp" "$trial/normalized.rsp" <<'PY'
+from pathlib import Path
+import sys
+
+original = Path(sys.argv[1]).read_bytes()
+normalized = original.replace(b"\r\n", b"\n")
+if normalized == original:
+    raise SystemExit("NIST source has no CRLF to normalize")
+Path(sys.argv[2]).write_bytes(normalized)
+PY
+mode=$(git ls-tree --format='%(objectmode)' HEAD -- "$fixture")
+blob=$(git hash-object -w --stdin < "$trial/normalized.rsp")
+git update-index --cacheinfo "$mode,$blob,$fixture"
+tree=$(git write-tree)
+control_sha=$(GIT_AUTHOR_NAME='HF-105 fixture control' GIT_AUTHOR_EMAIL='fixture@example.invalid' \
+  GIT_COMMITTER_NAME='HF-105 fixture control' GIT_COMMITTER_EMAIL='fixture@example.invalid' \
+  git commit-tree "$tree" -p "$HF105_TEST_SHA" -m 'Normalize only the disposable NIST fixture blob')
+git update-ref --no-deref HEAD "$control_sha" "$HF105_TEST_SHA"
+cmp "$fixture" "$inputs/SigVer.rsp"
+if check_source_bytes blob-control "$control_sha" > "$trial/blob-check.log" 2>&1; then
+  exit 1
+fi
+cat "$trial/blob-check.log"
+grep -Fxq "Disposable blob-control revision $control_sha, base $HF105_TEST_SHA" "$trial/blob-check.log"
+grep -Fxq 'retained Git blob mismatch SigVer.rsp' "$trial/blob-check.log"
+cmp "$fixture" "$inputs/SigVer.rsp"
+test "$(git rev-parse --verify HEAD)" = "$control_sha"
+
+git switch --discard-changes --detach "$HF105_TEST_SHA"
+test -z "$(git status --porcelain --untracked-files=normal)"
+check_source_bytes retained
+)
+```
 
 ### Offline verifier replay
 
@@ -623,12 +701,13 @@ Record the exact ID and target from the verified snapshot and the precise crypto
 
 ### Isolated anchors package
 
-After independent approval, run the full extracted library suite with its existing isolated synthetic fixtures. Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and resolve the same first-party core crate from its archive through a disposable Cargo path override. Check registry versions and checksums against the workspace lock before running the full locked library suite. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with a passing line for each of the two exact revocation unit tests.
+After independent approval, run the full extracted library suite with its existing isolated synthetic fixtures. Use the same final test SHA and a locally installed rustup toolchain matching `rust-toolchain.toml`. Build genuine Cargo archives, extract them outside the checkout and resolve the same first-party core crate from its archive through a disposable Cargo path override. Resolve the disposable lock with offline Cargo metadata and check the selected dependencies against the workspace lock before compiling. Then run the full locked library suite. Use Python 3.11 or newer for TOML inspection. The block runs in a subshell so the remaining commands start in the checkout. Capture the archive names, Cargo and rustc versions inside the extracted anchors crate, the lockfile comparison and the library test summary with a passing line for each of the two exact revocation unit tests.
 
 ```bash
 (
 set -euo pipefail
 export CARGO_NET_OFFLINE=true
+test "$(git rev-parse --verify HEAD)" = "$HF105_TEST_SHA"
 workspace_lock=$PWD/Cargo.lock
 toolchain=$(python3 - <<'PY'
 import tomllib
@@ -642,8 +721,10 @@ trap 'rm -rf -- "$package_dir"' EXIT
 CARGO_TARGET_DIR="$package_dir/build" rustup run "$toolchain" cargo package \
   --offline --locked --no-verify -p handfest-core -p handfest-anchors
 mkdir "$package_dir/extracted"
-tar -xzf "$package_dir/build/package/handfest-core-0.1.0.crate" -C "$package_dir/extracted"
-tar -xzf "$package_dir/build/package/handfest-anchors-0.1.0.crate" -C "$package_dir/extracted"
+for archive in handfest-core-0.1.0.crate handfest-anchors-0.1.0.crate; do
+  printf '%s\n' "$archive"
+  tar -xzf "$package_dir/build/package/$archive" -C "$package_dir/extracted"
+done
 find "$package_dir/extracted" -mindepth 1 -maxdepth 1 -type d -print
 test -z "$(find "$package_dir/extracted" -name 'handfest-mcp*' -print)"
 cd "$package_dir/extracted/handfest-anchors-0.1.0"
@@ -662,9 +743,11 @@ core = root / "extracted/handfest-core-0.1.0"
 )
 PY
 config="$package_dir/package-config.toml"
-# Resolve the local core override in the disposable package lock.
-rustup run "$toolchain" cargo test --offline --config "$config" --lib --no-run
-python3 - "$workspace_lock" <<'PY'
+# Resolve the local core override in the disposable lock without compiling.
+rustup run "$toolchain" cargo metadata --offline --format-version 1 --config "$config" \
+  > "$package_dir/metadata.json"
+python3 - "$workspace_lock" "$package_dir" <<'PY'
+import json
 from pathlib import Path
 import sys
 import tomllib
@@ -672,7 +755,11 @@ import tomllib
 workspace = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["package"]
 packaged = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))["package"]
 core = [p for p in packaged if p["name"] == "handfest-core"]
-if len(core) != 1 or "source" in core[0]:
+package_dir = Path(sys.argv[2])
+metadata = json.loads((package_dir / "metadata.json").read_bytes())
+core_manifests = [Path(p["manifest_path"]) for p in metadata["packages"] if p["name"] == "handfest-core"]
+expected_core = package_dir / "extracted/handfest-core-0.1.0/Cargo.toml"
+if len(core) != 1 or "source" in core[0] or core_manifests != [expected_core]:
     raise SystemExit("standalone dependency did not resolve to packaged core")
 
 
@@ -681,8 +768,11 @@ def registry_rows(packages):
             for p in packages if "source" in p}
 
 
-if not registry_rows(packaged) <= registry_rows(workspace):
-    raise SystemExit("standalone package changed a locked registry dependency")
+resolved = registry_rows(packaged)
+locked = registry_rows(workspace)
+if any(not source.startswith("registry+") or not checksum
+       for _, _, source, checksum in resolved) or not resolved <= locked:
+    raise SystemExit(f"standalone package has an unapproved registry resolution: {sorted(resolved - locked, key=repr)}")
 print("packaged core is local and registry dependencies match the workspace lock")
 PY
 rustup run "$toolchain" cargo test --offline --locked --config "$config" --lib \
@@ -856,7 +946,7 @@ Run all required fixture, manifest and conformance checks on the final test comm
 
 For each of A01r, A01s, A02, A03r, A03s, A04 and A05, recompute its four archived artifact digests from the recorded paths. Read those artifacts as data. Record the selector, the original and restored comparisons, the changed expectation and the persistent typed refusal at the archived revision. For A01r and A01s retain the recorder file in the index as well as the actual SSH-SK selector. Pin `13fe9e7` as the historical report revision and `9c07b0c` as the recorded comparison base. Record the seven withdrawals individually, followed by the ten newly observed adapter outcomes at `HF105_TEST_SHA`. Preserve the adversarial clean position and the chief’s adoption of both correctness findings. Preserve the historical failed workspace attempts, accepted and completed stop events, and the counts scoped to verification event 17. [Recorded outcomes](spec.md#review-825-corrections-and-acceptance) · [Observation artifact index](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/observations/records.json)
 
-Commit the report with the current full approval and test SHAs, then run the comparison with `HF105_APPROVAL`, `HF105_TEST_SHA` and `HF105_DELIVERY` set to the full revisions from this run. Check each commit in the test-to-delivery range against each parent, including both sides of any merge. Check task text and forward completion transitions on each changed task-list edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
+Commit the report with the current full approval and test SHAs, then run the comparison with `HF105_APPROVAL`, `HF105_TEST_SHA` and `HF105_DELIVERY` set to the full revisions from this run. Check each commit in the test-to-delivery range against each parent, including both sides of any merge. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
 
 ```bash
 set -euo pipefail
@@ -879,39 +969,61 @@ report_path = "docs/reference/p256-conformance.md"
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True)
+    return subprocess.check_output(["git", *args])
 
 
 def changed(base, head):
-    return set(git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")) - {""}
+    paths = git("diff", "--no-renames", "--name-only", "-z", base, head)
+    return {path.decode("utf-8") for path in paths.split(b"\0") if path}
+
+
+def task_entry(revision):
+    entry = git("ls-tree", "-z", revision, "--", task_path)
+    pattern = rb"(100644|100755) blob ([0-9a-f]+)\t" + re.escape(task_path.encode()) + rb"\0"
+    match = re.fullmatch(pattern, entry)
+    if not match:
+        raise SystemExit(f"{revision}: expected a regular task-list blob")
+    mode, oid = match.groups()
+    return mode, git("cat-file", "blob", oid.decode("ascii"))
 
 
 paths = set(json.loads(git("show", f"{approval}:{manifest_path}"))["repos"][0]["paths"])
 if len(paths) != 11 or changed(approval, delivery) != paths | {task_path}:
     raise SystemExit("delivery paths differ from approval")
-before = git("show", f"{approval}:{task_path}")
-after = git("show", f"{delivery}:{task_path}")
-open_mark = r"(?m)^- \[ \] (T\d{3}\b)"
-done_mark = r"(?m)^- \[X\] (T\d{3}\b)"
-expected, marks = re.subn(open_mark, r"- [X] \1", before)
-if marks != 23 or after != expected:
-    raise SystemExit("delivery must change exactly the 23 approval-relative task marks")
+before_mode, before = task_entry(approval)
+open_mark = rb"(?m)^- \[ \] (T\d{3}\b)"
+done_mark = rb"(?m)^- \[X\] (T\d{3}\b)"
+expected, marks = re.subn(open_mark, rb"- [X] \1", before)
+if marks != 23 or len(set(re.findall(open_mark, before))) != 23 or re.search(done_mark, before):
+    raise SystemExit("approval must contain exactly 23 distinct open task marks")
+
+
+def checked_tasks(revision):
+    mode, blob = task_entry(revision)
+    if mode != before_mode:
+        raise SystemExit(f"{revision}: task-list Git mode differs from approval")
+    if re.sub(done_mark, rb"- [ ] \1", blob) != before:
+        raise SystemExit(f"{revision}: task-list bytes differ beyond the approval-relative marks")
+    return blob
+
+
+checked_tasks(tested)
+if checked_tasks(delivery) != expected:
+    raise SystemExit("delivery must complete exactly the 23 approval-relative task marks")
 
 for entry in git("rev-list", "--topo-order", "--reverse", "--parents",
-                 f"{tested}..{delivery}").splitlines():
+                 f"{tested}..{delivery}").decode("ascii").splitlines():
     commit, *parents = entry.split()
     if not parents:
         raise SystemExit(f"{commit}: post-test history includes a root commit")
+    commit_tasks = checked_tasks(commit)
     for parent in parents:
         paths_at_edge = changed(parent, commit)
         if outside := paths_at_edge - {report_path, task_path}:
             raise SystemExit(f"{parent} -> {commit}: post-test paths {sorted(outside)}")
-        if task_path in paths_at_edge:
-            parent_tasks = git("show", f"{parent}:{task_path}")
-            commit_tasks = git("show", f"{commit}:{task_path}")
-            if (re.sub(done_mark, r"- [ ] \1", commit_tasks) != before
-                    or not set(re.findall(done_mark, parent_tasks)) <= set(re.findall(done_mark, commit_tasks))):
-                raise SystemExit(f"{parent} -> {commit}: expected only forward completion marks")
+        parent_tasks = checked_tasks(parent)
+        if not set(re.findall(done_mark, parent_tasks)) <= set(re.findall(done_mark, commit_tasks)):
+            raise SystemExit(f"{parent} -> {commit}: expected only forward completion marks")
 print(f"{approval} → {tested} → {delivery}: 11 delivery paths, checked history and 23 task marks")
 PYTHON
 ```

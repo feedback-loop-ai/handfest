@@ -6,6 +6,16 @@ Run `hf-105-add-standard-p-256-confor-fdf86344` selects `067-hf-105` from `conte
 
 Retain byte-exact upstream corpora and compare the verifier’s results with independently reviewed source expectations. Use already signed public specimens for protocol-bound tests and isolate encoding differences as fixture data. Adding a few vectors has lower setup cost and leaves source omissions and adapter behavior unaccounted for. Keep signed revocation inputs crate-local and compare the complete anchors specimen against the MCP specimen in workspace replay. [Alternatives](research.md#alternatives) · [Data model](data-model.md)
 
+### Analysis return at `2feae26`
+
+Analyze returned three defects in the evidence commands at `2feae26dacb4fa1c3ccad48486199d70c1d45834`. Regenerate the affected tasks with these corrected contracts after design. [Final provenance replay](quickstart.md#final-provenance-replay) · [Isolated package](quickstart.md#isolated-anchors-package) · [Final reconciliation](quickstart.md#final-evidence-reconciliation)
+
+| Task and criteria | Evidence required |
+| --- | --- |
+| T015 · SC-003 | Supply the verified staged originals to the disposable clone. Keep the final test SHA pinned and create a distinct child revision with only the NIST blob converted to LF. Preserve the original working bytes. Require the exact raw-blob refusal at that child and the restored three-file pass at the actual final test SHA. |
+| T019 · FR-006 and SC-006 | After extracting the genuine archives, resolve the disposable lock with offline Cargo metadata before any compilation. Verify the packaged core path and compare all resolved registry identities, versions and checksums with the workspace lock before running the full locked library suite. A resolver or lock comparison failure leaves the package proof open. |
+| T023 · SC-006 | Compare the raw task blobs and Git modes at approval, the final test SHA and delivery. Require the 23 open marks in approval, exact substitutions at delivery and forward-only transitions on each audited parent edge. A line-ending conversion or mode change fails even with every mark completed. |
+
 ### Approved scope for inherited offline replay
 
 Decision `7f6f60622617a7f97dae48c4cfd9a5b1297a39b2`, incorporated in FR-006 and SC-005 at `7fc489b`, resolves the inherited replay prerequisite raised at `0949fe9`. After independent approval, run the full legacy suites as written, including their existing isolated synthetic signing and local mocks. Use public pre-signed inputs for all new HF-105 proofs and preserve cryptographic protections, verification, policy, enforcement, configuration and dependencies in every run. Operational signing, real credentials and external services are outside the replay. [Recorded clarification](spec.md#clarifications) · [Entry 825 decision](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/README.md)
