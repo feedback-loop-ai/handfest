@@ -12,3 +12,5 @@
 SC-005 preserves all eight ordinary check observations per start family and per revision, with both split assignments, separate file-only control expectations and the pinned all-feature workspace gates. SC-006 isolates the initial device and inode comparison while original and copy each retain exactly one link.
 
 SC-005 compares actual SQLite writes on the decision connection independently of final quota rows, for both revisions and denial routes. SC-006 observes the named child before authentication, including a symlink to the retained original, with no child read on refusal. Only full success publishes the complete set once.
+
+SC-005 requires an independently supplied candidate pin before build and replay and a complete direct signed matrix for both start families. SC-006 ties the authenticated bytes to the live creation descriptor and requires private capture removal before publication, with zero rename attempts on cleanup error.
