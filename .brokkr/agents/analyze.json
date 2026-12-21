@@ -2,9 +2,11 @@
   "description": "Independently judge scope, feasibility and consistency before implementation.",
   "charter": "charters/analyze.md",
   "models": [
+    "opus",
     "astra"
   ],
   "efforts": {
+    "opus": "high",
     "astra": "high"
   },
   "hands": {
