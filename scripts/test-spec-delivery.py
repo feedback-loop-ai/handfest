@@ -27,7 +27,44 @@ TASKS = DIR / "tasks/handfest.md"
 FRONT = ["prepare", "specify", "clarify", "design", "tasks", "analyze"]
 NEON = "story-astrachief-neon-advcarbon-v2h-keep"
 QWEN = "story-claude-dsh-qwen4chief"
-STORIES = (NEON, NEON.replace("neon", "hydrogen"), "story-codex-heavy", QWEN)
+CORE = "story-deliver-core"
+CLAUDE_CORE = "story-deliver-core-claude56"
+DELIVERY = (CORE, "story-deliver", CLAUDE_CORE, "story-fix-fast")
+STORIES = (NEON, NEON.replace("neon", "hydrogen"), "story-codex-heavy", QWEN, *DELIVERY)
+PLANNING = {
+    "specify:author": ["sonnet", "astra"],
+    "clarify:author": ["sonnet", "astra"],
+    "design:author": ["sonnet", "sol"],
+    "tasks:author": ["sonnet", "sol"],
+    "analyze:judge": ["opus", "astra"],
+}
+MODEL_IDS = {
+    "opus": ("claude", "claude-opus-5-6"),
+    "sonnet": ("claude", "claude-sonnet-5-6"),
+    "agy-neon": ("agy", "gemini-4-neon"),
+    "agy-helium": ("agy", "gemini-helium"),
+    "sol": ("codex", "gpt-6.2-sol"),
+    "astra": ("codex", "gpt-6.3-astra"),
+    "flash": ("dsh", "deepseek-flash"),
+    "qwen4-max": ("dsh", "dashscope/qwen4-max"),
+}
+IMPLEMENTERS = {
+    CORE: ["opus", "agy-neon", "sol", "flash"],
+    CLAUDE_CORE: ["opus", "agy-neon", "sol", "flash"],
+    "story-deliver": ["sonnet", "opus", "agy-helium", "flash"],
+    "story-fix-fast": ["agy-helium", "sonnet", "sol", "flash"],
+}
+
+
+def delivery_chains(name):
+    adversarial = ["opus", "astra"] if name == CLAUDE_CORE else ["astra", "opus"]
+    return {
+        "implement": IMPLEMENTERS[name],
+        "review:positions:adversarial": adversarial,
+        "review:positions:correctness": ["sonnet", "sol"],
+        "review:chief": ["qwen4-max", "opus", "astra"],
+    }
+
 LANDINGS = ("landing-story-astrachief-advcarbon-v2h-keep", QWEN.replace("story-", "landing-"))
 
 
@@ -183,19 +220,66 @@ class RecipeTests(unittest.TestCase):
                           x["id"] != "ANALYZE-CONSISTENT"])
         for name in STORIES:
             leaf = load(BROKKR / "recipes" / name)
-            self.assertEqual(leaf["extends"], "spec" if name == NEON else NEON)
-            allowed = {"implement", "review"} if name == QWEN else {"implement", "verify"}
+            parent = CORE if name in DELIVERY and name != CORE else NEON
+            self.assertEqual(leaf["extends"], "spec" if name == NEON else parent)
+            allowed = {"implement", "review"} if name in (QWEN, *DELIVERY) else {"implement", "verify"}
             self.assertTrue(set(leaf["seats"]) <= allowed)
-            if name == QWEN:
+            if name in (QWEN, CORE, CLAUDE_CORE):
                 self.assertEqual(leaf["seats"]["review"]["inputs"], spec["seats"]["review"]["inputs"])
 
     def test_planning_model_and_effort(self):
         adapters = BROKKR / "adapters"
-        self.assertEqual(load(adapters, "codex.json")["models"]["astra"], "gpt-6.3-astra")
-        for phase in ("specify", "clarify"):
-            agent = load(BROKKR / "agents", phase + ".json")
-            self.assertEqual(agent["models"], ["astra"])
-            self.assertEqual(agent["efforts"], {"astra": "high"})
+        for model, (provider, model_id) in MODEL_IDS.items():
+            self.assertEqual(load(adapters, provider + ".json")["models"][model], model_id)
+        for seat, chain in PLANNING.items():
+            self.assert_agent(seat.split(":")[0], chain)
+
+    def assert_agent(self, name, chain):
+        agent = load(BROKKR / "agents", name + ".json")
+        self.assertEqual(agent["models"], chain)
+        self.assertEqual(agent["efforts"], {model: "high" for model in chain})
+        self.assertEqual(agent["hands"]["kind"], "workspace")
+        self.assertIs(agent["hands"]["network"], False)
+
+    def test_qwen_uses_the_dashscope_overlay_only(self):
+        adapters = BROKKR / "adapters"
+        dsh = load(adapters, "dsh.json")
+        self.assertEqual(dsh["driver"], ["{brokkr}", "driver", "dsh", "--"])
+        overlay = dsh["routes"]["dashscope"]["overlay"]
+        self.assertEqual(overlay["file"], "overlays/dashscope.yml")
+        body = (adapters / overlay["file"]).read_bytes()
+        self.assertEqual(hashlib.sha256(body).hexdigest(), overlay["sha256"])
+        self.assertIn(b"supportsReasoningEffort: true", body)
+        self.assertIn(b"- id: qwen4-max", body)
+        self.assertIn(b"high: high", body)
+
+    def test_delivery_roles_and_fallbacks(self):
+        base = load(BROKKR / "recipes" / CORE)["seats"]
+        for name in DELIVERY:
+            with self.subTest(recipe=name):
+                leaf = load(BROKKR / "recipes" / name)
+                seats = {**base, **leaf["seats"]}
+                positions, chief = seats["review"]["sequence"]
+                self.assertEqual(positions["aggregate"], "review-panel")
+                self.assertEqual(chief["class"], "gate")
+                roles = {"implement": seats["implement"], "review:chief": chief}
+                roles.update({"review:positions:" + k: v for k, v in positions["panel"].items()})
+                self.assertEqual(set(roles), set(delivery_chains(name)))
+                for role, chain in delivery_chains(name).items():
+                    self.assert_agent(roles[role]["agent"], chain)
+
+    def assert_compiled_chain(self, manifest, role, chain):
+        seat = manifest["agents"][role]
+        self.assertEqual(seat["chain"], chain)
+        self.assertEqual(seat["model"], chain[0])
+        self.assertEqual(seat["chosen_index"], 0)
+        self.assertFalse(seat["skipped"])
+        candidates = manifest["capabilities"]["sites"][role]["candidates"]
+        self.assertEqual([c["model"] for c in candidates], chain)
+        for candidate in candidates:
+            provider, model_id = MODEL_IDS[candidate["model"]]
+            self.assertEqual(candidate["provider"], provider)
+            self.assertEqual([pin["id"] for pin in candidate["model_pins"]["read"]], [model_id])
 
     def test_residuals_must_be_below_medium_to_ship(self):
         for source in (BROKKR, SPEC, BROKKR / "recipes" / NEON):
@@ -230,9 +314,11 @@ class RecipeTests(unittest.TestCase):
                     self.assertEqual(resolved, REVIEW_CHIEF_CHARTER.resolve())
                     checked.add(name)
                 if name != "arxiv-paper-verify":
-                    for phase in ("specify", "clarify"):
-                        seat = compiled["manifest"]["agents"][phase + ":author"]
-                        self.assertEqual(seat["model"], "astra")
+                    for role, chain in PLANNING.items():
+                        self.assert_compiled_chain(compiled["manifest"], role, chain)
+                if name in DELIVERY:
+                    for role, chain in delivery_chains(name).items():
+                        self.assert_compiled_chain(compiled["manifest"], role, chain)
                 if name in LANDINGS:
                     self.assertEqual(compiled["phases"][:7], ["classify", *FRONT])
                 if name in STORIES:
@@ -244,6 +330,7 @@ class RecipeTests(unittest.TestCase):
 REVIEW_CHIEF_CHARTER = BROKKR / "agents/charters/review-chief.md"
 ASTRA_CHIEF = "bugfix-review-chief-astra"
 QWEN_CHIEF = "bugfix-review-chief-qwen4"
+DELIVERY_CHIEF = "bugfix-review-chief-qwen-opus-astra"
 CLEAN_HEADING_LINE = b"## Clean result"
 CLEAN_OPENER_AFTER_HEADING = b"\n```json\n"
 CLEAN_SLOT_HEADER = CLEAN_HEADING_LINE + b"\n" + CLEAN_OPENER_AFTER_HEADING
@@ -265,6 +352,10 @@ EXPECTED_CLEAN_INPUTS = {
 }
 
 SHARED_REVIEW_CONSUMERS = {
+    CORE: ((CORE, NEON, "spec"), CORE, DELIVERY_CHIEF),
+    CLAUDE_CORE: ((CLAUDE_CORE, CORE, NEON, "spec"), CLAUDE_CORE, DELIVERY_CHIEF),
+    "story-deliver": (("story-deliver", CORE, NEON, "spec"), CORE, DELIVERY_CHIEF),
+    "story-fix-fast": (("story-fix-fast", CORE, NEON, "spec"), CORE, DELIVERY_CHIEF),
     "spec": (("spec",), "spec", ASTRA_CHIEF),
     NEON: ((NEON, "spec"), "spec", ASTRA_CHIEF),
     NEON.replace("neon", "hydrogen"): (
@@ -1137,12 +1228,12 @@ class SourceReviewBindingTests(unittest.TestCase):
         shutil.copytree(BROKKR / "agents", root / "agents")
         return root
 
-    def test_declarations_and_seven_source_consumers_bind_to_shared_charter(self):
+    def test_declarations_and_all_source_consumers_bind_to_shared_charter(self):
         charter_result = check_charter(REVIEW_CHIEF_CHARTER)
         self.assertTrue(charter_result.passed)
         actual_keys = set(charter_result.payload)
 
-        for owner in ("spec", QWEN):
+        for owner in ("spec", QWEN, CORE, CLAUDE_CORE):
             with self.subTest(declaration=owner):
                 inputs = validate_review_input_declaration(owner, load(BROKKR / "recipes" / owner), actual_keys)
                 self.assertEqual(set(inputs), actual_keys)
@@ -1164,6 +1255,7 @@ class SourceReviewBindingTests(unittest.TestCase):
                 chiefs[recipe] = binding.agent
         self.assertEqual(sum(1 for agent in chiefs.values() if agent == ASTRA_CHIEF), 5)
         self.assertEqual(sum(1 for agent in chiefs.values() if agent == QWEN_CHIEF), 2)
+        self.assertEqual({name for name, agent in chiefs.items() if agent == DELIVERY_CHIEF}, set(DELIVERY))
 
         root_review = load(BROKKR)["seats"]["review"]
         self.assertEqual(root_review["agent"], "reviewer")

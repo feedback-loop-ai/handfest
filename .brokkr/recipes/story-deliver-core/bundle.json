@@ -1,0 +1,68 @@
+{
+  "name": "story-deliver-core",
+  "description": "Opus leads implementation. Astra reviews adversarially and Sonnet checks correctness. Qwen leads the panel.",
+  "extends": "story-astrachief-neon-advcarbon-v2h-keep",
+  "override": {
+    "bundle": [
+      "description"
+    ],
+    "seats": [
+      "implement",
+      "review"
+    ]
+  },
+  "seats": {
+    "implement": {
+      "results": [
+        "complete",
+        "broken",
+        "blocked",
+        "oversized"
+      ],
+      "class": "work",
+      "agent": "story-implementer-opus-neon-sol"
+    },
+    "review": {
+      "results": [
+        "clean",
+        "residual",
+        "security-hold"
+      ],
+      "inputs": [
+        "has_security_residual",
+        "max_residual_severity",
+        "spec_defect"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 28800
+      },
+      "sequence": [
+        {
+          "name": "positions",
+          "results": [
+            "clean",
+            "residual",
+            "security-hold"
+          ],
+          "aggregate": "review-panel",
+          "panel": {
+            "adversarial": {
+              "agent": "bugfix-review-adversarial-astra-opus-high",
+              "class": "work"
+            },
+            "correctness": {
+              "agent": "bugfix-review-correctness-sonnet-sol-high",
+              "class": "work"
+            }
+          }
+        },
+        {
+          "name": "chief",
+          "agent": "bugfix-review-chief-qwen-opus-astra",
+          "class": "gate"
+        }
+      ]
+    }
+  }
+}

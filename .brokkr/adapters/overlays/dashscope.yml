@@ -1,0 +1,19 @@
+# Use the Qwen route only for DashScope. Preserve the effort selected by the agent.
+- id: llm-pi-ai
+  config:
+    providers:
+      dashscope:
+        displayName: Model Studio (Token Plan)
+        apiKeyEnv: DASHSCOPE_API_KEY
+        api: openai-completions
+        baseURL: https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+        compat:
+          thinkingFormat: qwen
+          supportsDeveloperRole: false
+          supportsReasoningEffort: true
+        models:
+          - id: qwen4-max
+            reasoningEfforts:
+              low: low
+              high: high
+              xhigh: xhigh
