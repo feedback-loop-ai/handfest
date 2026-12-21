@@ -41,3 +41,11 @@ The [installer](../../plugins/install.sh#L153) copies a policy example when the 
 ## Reference inputs for the operator checks
 
 The [canonical renderer](../../crates/handfest-core/src/revocation.rs#L204) emits all mandatory clauses, a reason when supplied and the terminal newline. Compare the entire approved body before publication. Keep the existing authority checks at consumption. The [packaging suite](../../scripts/test-packaging.sh#L1943) sets its own fixture binary for each leak probe. Its final benchmark inherits the selected executable. The [benchmark](../../scripts/bootstrap-bench.sh#L27) otherwise prefers conventional release and debug locations even when Cargo writes elsewhere.
+
+## Operator inputs before recording
+
+The [verify command](../../crates/handfest-cli/src/main.rs#L500) reports ordered mandate IDs after verification. The [writer](../../crates/handfest-cli/src/revoke.rs#L57) resolves or infers actor fields and prepares its own body. An operator can instead name the actor and choose one explicit [effective second](../../crates/handfest-cli/src/revoke.rs#L196) for review. The [actor and quotation rules](../../crates/handfest-core/src/cnl.rs#L149) and [canonical renderer](../../crates/handfest-core/src/revocation.rs#L210) determine the public preview.
+
+A planning trial on `90620ec` compared 128 synthetic inputs across both target forms and modeled recording modes with the unchanged Rust renderer and canonical parser. All 128 matched, including the final LF. There were 1,234 refusals of invalid inputs, stale or absent approvals and inconsistent arguments. It used no signer or writer. T016 must still exercise the actual published procedure after approval.
+
+The [installer](../../plugins/install.sh#L153) may populate the policy. Deleting it after a successful ordinary operation demonstrates loss. Only an independently established never-published installation can demonstrate genuine first publication.
