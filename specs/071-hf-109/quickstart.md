@@ -10,11 +10,80 @@ After fresh independent Analyze approval of all nine renewed artifacts, verify a
 
 ```bash
 set -euo pipefail
+test -z "$(git status --porcelain)"
+proof_root=$(mktemp -d)
 candidate=.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/candidate.patch
 printf '%s  %s\n' 1de80ffb0767e56b21d62793b7e0995c9a5f3671ae94ade8614517037bc3ae6f "$candidate" |
-    sha256sum --check
+    sha256sum --check | tee "$proof_root/candidate.hash"
+git rev-parse HEAD > "$proof_root/approval.head"
 git apply --check "$candidate"
-git apply "$candidate"
+GIT_INDEX_FILE="$proof_root/candidate.index" git read-tree HEAD
+GIT_INDEX_FILE="$proof_root/candidate.index" git apply --index "$candidate"
+GIT_INDEX_FILE="$proof_root/candidate.index" git write-tree > "$proof_root/candidate.tree"
+```
+
+### Candidate test preservation baseline
+
+Run this block immediately after the verified candidate is applied, before any source edit, extraction, formatting or mutation. Use the same pinned compiler for this baseline and the corrected checkout and packages. Freeze the complete listed and passing names with multiplicity for the private codec unit suite, the four core integration targets and the ledger compatibility target. Record the approved commit, candidate tree, patch hash, compiler and command output. The temporary Git index captures the exact candidate source for the assertion review and leaves the normal index alone. Keep the same `proof_root` path through package testing and store its records in disposable delivery evidence. [Package checks and assertion review](#package-independence)
+
+```bash
+set -euo pipefail
+cat > "$proof_root/focused.sh" <<'HF109_FOCUSED'
+export LC_ALL=C
+channel=$(python3 -I -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+test "$channel" = 1.98.0
+export RUSTUP_TOOLCHAIN="$channel"
+verify_compiler() {
+    rustc -Vv | tee "$proof_root/$1.compiler"
+    grep -Fx "release: $channel" "$proof_root/$1.compiler"
+    cargo -V
+}
+inventory() {
+    local group=$1 name=$2
+    shift 2
+    local output="$proof_dir/$name"
+    local original="$proof_root/candidate/$name.names"
+    "$@" -- --list --format pretty > "$output.list" 2> "$output.list.stderr"
+    sed -n 's/^\(.*\): test$/\1/p' "$output.list" | sort > "$output.names"
+    test -s "$output.names"
+    "$@" -- --format pretty --show-output --test-threads=1 > "$output.run" 2> "$output.run.stderr"
+    sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$output.run" | sort > "$output.passed"
+    diff -u "$output.names" "$output.passed"
+    if test "$group" != candidate; then
+        comm -23 "$original" "$output.names" > "$output.missing-original"
+        cat "$output.missing-original"
+        test ! -s "$output.missing-original"
+    fi
+    if test "$group" = package || test "$group" = trial; then
+        diff -u "$proof_root/checkout/$name.names" "$output.names"
+    fi
+    printf '%s %s ' "$group" "$name"
+    wc -l < "$output.passed"
+    cat "$output.passed"
+}
+core_targets=(receipt_v2_gate_tests receipt_v2_evidence_tests receipt_v2_codec_tests receipt_v2_refusal_tests)
+check_core() {
+    local target
+    inventory "$1" codec_units cargo test --locked -p handfest-core --lib receipt::codec::
+    for target in "${core_targets[@]}"; do
+        inventory "$1" "$target" cargo test --locked -p handfest-core --test "$target"
+    done
+}
+HF109_FOCUSED
+source "$proof_root/focused.sh"
+verify_compiler candidate
+export CARGO_TARGET_DIR="$proof_root/candidate-target"
+proof_dir="$proof_root/candidate"
+mkdir "$proof_dir"
+check_core candidate
+inventory candidate receipt_version_compatibility_tests cargo test --locked -p handfest-ledger --test receipt_version_compatibility_tests
+git show "$(cat "$proof_root/approval.head"):specs/071-hf-109/quickstart.md" |
+    sed -n '/^HF109-PREPARE /p' > "$proof_root/expected.rows"
+test "$(wc -l < "$proof_root/expected.rows")" -eq 25
+test "$(awk '{print $2}' "$proof_root/expected.rows" | sort -u | wc -l)" -eq 25
+sha256sum "$proof_dir"/* \
+    "$proof_root"/{approval.head,candidate.hash,candidate.tree,candidate.compiler,expected.rows} \
+    > "$proof_root/candidate.sha256"
 ```
 
 ### Focused and workspace checks
@@ -72,7 +141,7 @@ Keep the original one-sum vector's fields with absent predecessor and replace it
 
 ## Codec test boundaries
 
-After verified candidate reuse and before extracting the module, capture the complete unit-test inventory with `cargo test --locked -p handfest-core --lib receipt::codec:: -- --list --format pretty`. Preserve the source of the original inline module for comparison. Move its entire body into `crates/handfest-core/src/receipt/codec_tests.rs`. Declare it from the codec using `#[cfg(test)]`, `#[path = "codec_tests.rs"]` and `mod tests;`. The module remains `receipt::codec::tests` and keeps the existing private oracle and access. Compare the dedented original body against the extracted body before formatting. Preserve every test and assertion.
+Use the [pre-edit candidate baseline](#candidate-test-preservation-baseline) for the private codec unit inventory and the frozen tree for the source of the original inline module. Move its entire body into `crates/handfest-core/src/receipt/codec_tests.rs`. Declare it from the codec using `#[cfg(test)]`, `#[path = "codec_tests.rs"]` and `mod tests;`. The module remains `receipt::codec::tests` and keeps the existing private oracle and access. Compare the dedented original body against the extracted body before formatting. Preserve every test and assertion.
 
 After formatting, record both physical line counts and verify the private test inventory and successful execution in the checkout and extracted core package. Require the exact full names and multiplicities from the candidate inventory in each list and passing run. Confirm the packaged source matches the checkout. [Package procedure](#package-independence) · [Coverage procedure](#affected-production-coverage)
 
@@ -371,7 +440,20 @@ Document the two original v1 hashes from the prepared capture and the independen
 
 ### Package independence
 
-Run in Bash from the clean committed implementation with rustup, Cargo, GNU tar and Python 3.11 or later. Use the actual contents of each Cargo package. Keep the unpacked core and ledger tests in separate temporary directories outside the checkout. The ledger uses only the packaged core manifest and production source for its local dependency. Verify that Cargo changed only the core registry source and checksum for that path substitution, and compare the checksum to the exact core archive. Carry the checkout's exact Rust pin into both isolated directories. Require identical compiler identity before testing, then use locked tests in each directory. Before packaging, list and run the codec units and each integration target individually from the checkout. Require a nonempty list for every target, then compare the exact sorted names including multiplicity with the passing checkout tests, package inventory and passing package tests. Missing, ignored, renamed and extra tests all fail. Retain all four lists, command outputs, package checksums and compiler checks per target. No publishing is needed.
+Run in Bash from the clean committed implementation with rustup, Cargo, GNU tar and Python 3.11 or later. Use the actual contents of each Cargo package. Keep the unpacked core and ledger tests in separate temporary directories outside the checkout. The ledger uses only the packaged core manifest and production source for its local dependency. Verify that Cargo changed only the core registry source and checksum for that path substitution, and compare the checksum to the exact core archive. Carry the checkout's exact Rust pin into both isolated directories. Require identical compiler identity before testing, then use locked tests in each directory.
+
+Check all six targets against the [pre-edit candidate baseline](#candidate-test-preservation-baseline) in both the corrected checkout and the packages. Each original full test name must occur with at least its original multiplicity in both lists. Sorting preserves duplicate entries. Each listed occurrence must pass, and the final checkout and package lists and pass records must agree exactly per target. Reviewed additions must be present and pass in both locations. A deleted, renamed, ignored or failed candidate test fails this check, including `raw_inputs_have_value_independent_debug_output` in the core codec integration suite even if all 25 receipt rows still match. Retain the raw lists, runs and stderr, the sorted lists and pass records per target, and the package checksums and compiler checks.
+
+Review the candidate-to-final source diff alongside those inventories. Capture the full diff over the approved product and evidence paths, including test bodies, shared helpers, the independent oracle, fixtures and the inline-to-external codec module move. For each changed test or expectation trace any deleted or altered assertion to the final equivalent or stronger check. Check the exercised inputs, typed expectations, negative cases, exact bytes and hashes, and private seams. Review helper and fixture changes for weakened checks even where a test body is unchanged. Record the old and new paths and test names, the affected assertion or fixture and its disposition in the delivery evidence. An assertion with no equivalent or stronger check blocks completion, including either Debug-format comparison in `raw_inputs_have_value_independent_debug_output`. Preserve the dedented module-body comparison for the extraction and the existing coverage and mutation proofs. A passing inventory establishes execution. The source review establishes what was asserted.
+
+```bash
+set -euo pipefail
+test -z "$(git status --porcelain)"
+sha256sum --check "$proof_root/candidate.sha256"
+git rev-parse HEAD > "$proof_root/final.head"
+git diff --no-ext-diff --full-index --no-renames "$(cat "$proof_root/candidate.tree")" HEAD -- crates docs \
+    > "$proof_root/candidate-to-final.diff"
+```
 
 Use the following independent release inventory for SC-009 and T020. Its source is `specs/071-hf-109/quickstart.md` at prepare `85632cb3385dc49ca00e29d2e60a67e60c049edf` with SHA-256 `ebce4446fbca51454def1fea1f7a9646ade2cf6eccc56b7f291ed267d295c66e`. Freeze it before implementation. Each row represents one distinct pinned complete frame and carries a stable case ID, byte length, expected typed outcome and full trailer. Keep all additional prepared observations and assertions, including the separate six evidence digests, three mandate IDs, cursor errors and other input orders. P05 describes public rejection of the rehashed malformed frame, P15 describes the decoded standalone denial and still requires the separate wrong-link refusal on a populated cursor.
 
@@ -379,10 +461,7 @@ Designate one primary test execution for each case in the core suite. Emit one l
 
 Also install the minimum Rust 1.88.0 toolchain locally if absent. Build both locked production libraries together and each extracted package with that compiler, keeping compiler and Cargo version output. These additional builds use isolated target directories. Retain all pinned 1.98.0 commands and package checks. Missing tools or failed builds leave compatibility unverified.
 
-```bash
-set -euo pipefail
-proof_root=$(mktemp -d)
-cat > "$proof_root/expected.rows" <<'HF109_EXPECTED'
+```text
 HF109-PREPARE P01_one_sum 448 Permit 1b8438b30c21ad9b6240fd5246d76bacea48a01773fff35211acf741829f7caa
 HF109-PREPARE P02_two_sums 492 Permit 0e4c4175c89121db42aac906bca52d733d406cbf369a55a1198e8dce27d413e4
 HF109-PREPARE P03_two_sum_genesis 460 Permit a9ab0b08c00737638d6bf2b39d12784df317c6f382f972d2e760f17eb6128a59
@@ -408,14 +487,15 @@ HF109-PREPARE P22_calls_prior_one 240 CallQuotaExhausted ff15bb3d451e5e5788603b3
 HF109-PREPARE P23_maximum_amount 370 Permit 5ee08bed9b930792c9221d94b2c99e91164f4138c17235a178546f1d475d61d6
 HF109-PREPARE P24_bool_false 240 InvalidSumFactType ab2dbc3cdf7f7cb771e3183193dc2f7915422ab3e85d06e2392efda1dcce37a7
 HF109-PREPARE P25_bool_true 240 InvalidSumFactType d74a5370ae7dc9f019542e3b96d90fe02c6973bdc5912251c90e55f64732dfa6
-HF109_EXPECTED
-test "$(wc -l < "$proof_root/expected.rows")" -eq 25
-test "$(awk '{print $2}' "$proof_root/expected.rows" | LC_ALL=C sort -u | wc -l)" -eq 25
+```
+
+```bash
+set -euo pipefail
+source "$proof_root/focused.sh"
 compare_rows() {
-    local group=$1
-    grep -h '^HF109-PREPARE ' "$proof_root/$group".*.run |
-        LC_ALL=C sort > "$proof_root/$group.rows"
-    diff -u "$proof_root/expected.rows" "$proof_root/$group.rows"
+    grep -h '^HF109-PREPARE ' "$proof_dir"/*.run |
+        LC_ALL=C sort > "$proof_dir/actual.rows"
+    diff -u "$proof_root/expected.rows" "$proof_dir/actual.rows"
 }
 minimum_build() {
     local role=$1
@@ -426,46 +506,24 @@ minimum_build() {
     CARGO_TARGET_DIR="$proof_root/minimum-$role" cargo +1.88.0 build --locked --lib "$@"
 }
 minimum_build checkout -p handfest-core -p handfest-ledger
-channel=$(python3 -I -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-test "$channel" = 1.98.0
-export RUSTUP_TOOLCHAIN="$channel"
-verify_compiler() {
-    rustc -Vv | tee "$proof_root/$1.compiler"
-    grep -Fx "release: $channel" "$proof_root/$1.compiler"
-    cargo -V
-}
 verify_compiler checkout
+cmp "$proof_root/candidate.compiler" "$proof_root/checkout.compiler"
 export CARGO_TARGET_DIR="$proof_root/target"
-export LC_ALL=C
-inventory() {
-    local group=$1 name=$2
-    shift 2
-    "$@" -- --list --format pretty > "$proof_root/$group.$name.list"
-    sed -n 's/^\(.*\): test$/\1/p' "$proof_root/$group.$name.list" |
-        sort > "$proof_root/$group.$name.names"
-    test -s "$proof_root/$group.$name.names"
-    if test "$group" = package; then
-        cmp "$proof_root/checkout.$name.names" "$proof_root/package.$name.names"
-    fi
-    "$@" -- --format pretty --show-output --test-threads=1 > "$proof_root/$group.$name.run"
-    sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$proof_root/$group.$name.run" |
-        sort > "$proof_root/$group.$name.passed"
-    cmp "$proof_root/checkout.$name.names" "$proof_root/$group.$name.passed"
-    printf '%s %s ' "$group" "$name"
-    wc -l < "$proof_root/$group.$name.passed"
-    cat "$proof_root/$group.$name.passed"
-}
-core_targets=(receipt_v2_gate_tests receipt_v2_evidence_tests receipt_v2_codec_tests receipt_v2_refusal_tests)
-check_core() {
-    local target
-    inventory "$1" codec_units cargo test --locked -p handfest-core --lib receipt::codec::
-    for target in "${core_targets[@]}"; do
-        inventory "$1" "$target" cargo test --locked -p handfest-core --test "$target"
-    done
-}
+proof_dir="$proof_root/checkout"
+mkdir -p "$proof_dir"
 check_core checkout
 inventory checkout receipt_version_compatibility_tests cargo test --locked -p handfest-ledger --test receipt_version_compatibility_tests
-compare_rows checkout
+compare_rows
+```
+
+Run the [checkout source controls](#checkout-source-controls) now. After the trials and their restorations pass, return to the clean committed implementation in the same shell. Keep the frozen candidate evidence and clean checkout inventories for the package comparisons.
+
+```bash
+sha256sum --check "$proof_root/candidate.sha256"
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD)" = "$(cat "$proof_root/final.head")"
+proof_dir="$proof_root/package"
+mkdir "$proof_dir"
 cargo package --locked --no-verify -p handfest-core -p handfest-ledger
 sha256sum "$CARGO_TARGET_DIR"/package/handfest-{core,ledger}-0.1.0.crate
 core_root=$(mktemp -d)
@@ -487,7 +545,7 @@ verify_compiler core
 cmp "$proof_root/checkout.compiler" "$proof_root/core.compiler"
 minimum_build core -p handfest-core
 check_core package
-compare_rows package
+compare_rows
 cd "$ledger_root"
 verify_compiler ledger
 cmp "$proof_root/checkout.compiler" "$proof_root/ledger.compiler"
@@ -513,7 +571,7 @@ inventory package receipt_version_compatibility_tests cargo test --config "$ledg
 
 ### Checkout source controls
 
-Perform these controls before packaging from a disposable copy of the corrected implementation. Use the checkout inventory block through `compare_rows checkout` for the six focused targets, including the four core integration suites, private codec unit tests and ledger compatibility tests. Capture each trial in a separate evidence directory with the same frozen expected rows and the same complete test names. Run the clean baseline first and require all 25 rows. Keep the captured output intact. [Review 694 control procedure](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/before.py) · [Historical checkout commands](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/checkout.sh)
+Perform these controls before packaging from a disposable copy of the corrected implementation. Use the checkout commands from `check_core checkout` through `compare_rows` for all six targets. Pass `trial` in place of the `checkout` group to `check_core` and the ledger `inventory` call so each list is compared to the clean checkout as well. Use a separate `proof_dir` for each trial and restoration with the same `proof_root` so they share the frozen candidate names and expected rows. Keep the clean checkout records for package comparison and require each trial and restoration to retain the same full listed and passing names as that checkout. Run the clean baseline first and require all 25 rows. Keep the captured output intact. [Review 694 control procedure](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/before.py) · [Historical checkout commands](../../.brokkr/state/tasks/handfest-roadmap/HF-109-review-589/checkout.sh)
 
 | Trial | Only source edit in `crates/handfest-core/tests/receipt_v2_codec_tests.rs` | Required checkout comparison |
 | --- | --- | --- |
