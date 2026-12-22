@@ -31,7 +31,7 @@ These checks cover the wording and traceability of the requirements, read agains
 
 - [X] FR-012 lists the unchanged formats, rows and entry points and the identical-history receipt condition. T009 keeps signatures, and T011, T016, T020, T023, T031 and T032 prove it.
 - [X] FR-013 separates the explicit unpinned option from policy-free library calls and states what neither establishes. T034, T035 and T036 implement it, with every policy-free entry point listed in the design. T014, T016, T018, T032 and T033 prove it.
-- [X] FR-014 enumerates the documentation content. T024 and T036 to T038 implement it, and T030 and T039 check it. T037 names each existing statement that the design says becomes false or incomplete, the folder guide and the decision-receipt and verified-evidence references included, and T039 runs the documentation checks against them, with T001 recording their failure on the parent.
+- [X] FR-014 enumerates the documentation content and states the template and installer rule, which T024 implements and T030 proves. T024 and T036 to T038 implement it, and T030 and T039 check it. T037 names each existing statement that the design says becomes false or incomplete, the folder guide and the decision-receipt and verified-evidence references included, and T039 runs the documentation checks against them, with T001 recording their failure on the parent.
 - [X] SC-005 fixes the baseline, step count, permit and denial counts, grant digest and controls. The digest matched the fixture on this revision. The twelve-step sequence was not rerun, and T001 captures it on the integrated parent before any change. T014, T032 and T033 assign the proofs.
 
 ## Existing callers and commit order
