@@ -1,12 +1,12 @@
 # HF-910 requirement quality
 
-Checked against the source brief, the specification and clarifications as of 8c75b3e, the data model, contract, plan, research and quickstart as of ff48fed, the repository manifest as of 57d8826, the operator decisions of 2026-12-22 and the checkout at ff48fed. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
+Checked against the source brief, the specification and clarifications as of 6313026, the data model, contract, plan, research, quickstart and repository manifest as of 74922b8, the operator decisions of 2026-12-22 and the checkout at 74922b8. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
 
 - [X] FR-001 names the callers, the writer's location, the expected snapshot and the bound, and says how a new open beside an unestablished writer and an open reader that needs repeated lookups fall inside it (FR-007, FR-015); it traces to AC2 and tasks cover it.
 - [X] FR-002 names a forbidden report and its observation, age, size, timing and partly missed lookup cases, and agrees with FR-007 and FR-015, which give an unestablished writer a different report.
 - [X] FR-003 is inspectable in public documentation and fixes what the stated wait counts, the unestablished-writer report and the slow-disk limit; tasks cover it.
 - [X] FR-004 keeps the 5 s and 500 ms values, requires measurements for a changed bound, forbids a longer wait as the only correction (AC3), and names where the longest wait is measured, under which declared load and what returns the story to implementation.
-- [X] FR-005 separates busy from recovery required by existing error category in the library, without new public API, and places descriptor shortage in the storage category while other unreadable journals stay integrity; the command-line text without codes is a named residual.
+- [X] FR-005 separates busy from recovery required by existing error category in the library, without new public API, and places descriptor shortage in the storage category while other unreadable journals stay integrity, and picks between busy and writer not established at the bound by SQLite's last answer; the command-line text without codes is a named residual.
 - [X] FR-006 covers new opens, open readers and reader-only locks, ties the report to the defined term Recovery established, and says what one inconclusive lookup may not do.
 - [X] FR-007 gives one fail-closed outcome per caller when the writer is not established, and excludes blocking writers and a momentary lack of evidence.
 - [X] FR-008 is observable through unchanged database and sidecar bytes.
@@ -17,7 +17,7 @@ Checked against the source brief, the specification and clarifications as of 8c7
 - [X] FR-013 names revisions, media, feature sets and advance declaration (AC5), and assigns the full campaigns to the operator as a merge condition.
 - [X] FR-014 bounds changed code, data and external effects (brief scope and delivery).
 - [X] FR-015 separates permanently unavailable from repeatedly inconclusive evidence by the defined terms, fixes the outcome per caller at and before the bound, and is testable with supplied tables; its two limits are stated under Assumptions.
-- [X] FR-016 names the forbidden lock, the disk calls it covers and the protection that must survive; locks inside SQLite and the kernel are excluded in Assumptions.
+- [X] FR-016 names the forbidden lock, the disk calls it covers, path resolution included, and the protection that must survive; locks inside SQLite and the kernel, waits between calls on the same file and the two housekeeping calls on another ledger's files are stated limits under Assumptions.
 - [X] FR-017 states a countable upper bound on lookups, keeps the 50 µs poll and asks for the rate and longest lookup in the record.
 - [X] FR-018 limits disk-speed independence to premises whose assertion does not depend on it and keeps cases, assertions and bounds.
 - [X] SC-001 is observable in deterministic controls, including the held-past-grace and separate-process cases, and names its one exception under SC-009.
@@ -30,8 +30,8 @@ Checked against the source brief, the specification and clarifications as of 8c7
 - [X] SC-008 lists the gates and scope check; its review-finding condition is decided by the review panel.
 - [X] SC-009 lists each unestablished-writer control with its outcome per caller, unchanged bytes and the record of detected conditions.
 - [X] SC-010 names the documented statement, the sync figure and the busy report, and is checkable by search and reading; a task covers it.
-- [X] SC-011 lists five supplied-table controls with their outcome per caller and requires the first to fail without the correction.
-- [X] SC-012 names the held calls, the unrelated read that must complete and the rerun under a declared load. Its words that the retention tests pass unchanged are read by the plan as every case and asserted value kept, since call signatures change; the task rules carry that reading.
+- [X] SC-011 lists six controls with their outcomes, five on supplied lock tables and one on the reports at the bound, and requires the first to fail without the correction.
+- [X] SC-012 names the held calls, the unrelated read that must complete, what may change in the retention tests (call signatures and how a test places or counts descriptors, with every case and asserted value kept) and the rerun under a declared load; the task rules carry that limit.
 - [X] SC-013 is checked by a counting test, the recorded rate and the longest lookup seen.
 - [X] Every user story has Given/When/Then examples, owned requirements and success criteria, and both implementation and proof tasks. Every planned path appears in a task.
 - [X] The verification hand-over says which evidence comes from each host, and the Integration section lists what is rechecked for HF-109, HF-105 and HF-107.
