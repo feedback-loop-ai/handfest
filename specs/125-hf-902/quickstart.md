@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run these on the implementation branch `delivery/125-hf-902` after HF-107 has merged into main and the recheck rows in the [plan](plan.md) are closed. Use the repository toolchain and the local dependency cache. Keep archive trees, databases, coverage output and mutation copies in temporary directories outside the repository. No command here needs hardware, live signing or the network.
+Run these on the implementation branch `delivery/125-hf-902`, from a revision that contains the merged HF-107. Close the recheck rows in the [plan](plan.md) on that revision before any test is written. Use the repository toolchain and the local dependency cache. Keep archive trees, databases, coverage output and mutation copies in temporary directories outside the repository. No command here needs hardware, live signing or the network.
 
 The design check needs a clean commit.
 
@@ -169,15 +169,15 @@ As a negative control, change one pinned value in a disposable copy of the reade
 
 ### Scope and layering checks
 
-The diff over shipping paths must be empty, and the only change under `crates/` must be added files, so that no existing test file or in-source test module changes. An empty diff proves this only if its pathspecs select files, so the block first requires the source and fixture pathspecs to report the HF-107 changes since `f49a673`, and every pathspec to select tracked files. The control ends at the planning revision `3581cdd17`, or at the prepared revision, which contains HF-107, if the merge left that commit unavailable.
+The diff over shipping paths must be empty, and the only change under `crates/` must be added files, so that no existing test file or in-source test module changes. An empty diff proves this only if its pathspecs select files, so the block first requires the source and fixture pathspecs to report the changes since `f49a673`, HF-107's among them, and every pathspec to select tracked files. The control ends at `77b81c18`, the main commit that holds the product tree of the planning revision and that every prepared revision contains.
 
 ```bash
 (
 set -e
 hf902_p=$(cat "$hf902_out/prepared")
 hf902_h=f49a673035cf1cc217d08e74ba1a41781357225f
-hf902_k=3581cdd17c04b903e9ad92de7793b7aff8d96f6c
-git cat-file -e "$hf902_k^{commit}" || hf902_k=$hf902_p
+hf902_k=77b81c18d7a02b0979e6d5b4a2559ae901d36a36
+git merge-base --is-ancestor "$hf902_k" "$hf902_p"
 src=':(glob)crates/*/src/**'
 fixtures=':(glob)crates/*/tests/fixtures/**'
 test -n "$(git diff --name-only "$hf902_h" "$hf902_k" -- "$src")"

@@ -4,14 +4,15 @@
 
 Prove and record the existing shared definitions. Change no shipping code.
 
-The brief asks for one canonical definition used by anchor envelopes and stored records, with layering acyclic and every observable value preserved. The HF-107 candidate already meets the structural part: [`handfest-core` envelope](../../crates/handfest-core/src/envelope.rs) defines the spellings and the signature syntax, the [ledger](../../crates/handfest-ledger/src/revocations.rs) and [anchors](../../crates/handfest-anchors/src/lib.rs) delegate to it, and `handfest-ledger` depends on core and not on anchors. House rule 4 is satisfied by that arrangement, and rule 5 argues against adding a layer with no new behavior.
+The brief asks for one canonical definition used by anchor envelopes and stored records, with layering acyclic and every observable value preserved. The merged HF-107 already meets the structural part: [`handfest-core` envelope](../../crates/handfest-core/src/envelope.rs) defines the spellings and the signature syntax, the [ledger](../../crates/handfest-ledger/src/revocations.rs) and [anchors](../../crates/handfest-anchors/src/lib.rs) delegate to it, and `handfest-ledger` depends on core and not on anchors. House rule 4 is satisfied by that arrangement, and rule 5 argues against adding a layer with no new behavior.
 
 ### Evidence from the repository
 
 | Observation | Source |
 | --- | --- |
-| At `f49a673` the ledger and anchors each held their own `match` tables and signature rule, and core `cnl.rs` held its own actor-kind tables. HF-107 replaced them with delegation. | `git diff f49a673 3581cdd17 -- crates/handfest-ledger/src/revocations.rs`, and `git show f49a673:crates/handfest-anchors/src/lib.rs` |
-| Schema DDL, the entry-hash function and the manifests are unchanged between those revisions. | The same diff; an empty diff of `Cargo.toml`, crate manifests and `Cargo.lock` |
+| At `f49a673` the ledger and anchors each held their own `match` tables and signature rule, and core `cnl.rs` held its own actor-kind tables. HF-107 replaced them with delegation. | `git diff f49a673 379b2ac76 -- crates/handfest-ledger/src/revocations.rs`, and `git show f49a673:crates/handfest-anchors/src/lib.rs` |
+| Schema DDL, the entry-hash function and the manifests are unchanged between those revisions. | The same diff; an empty diff of `schema.rs`, `Cargo.toml`, crate manifests and `Cargo.lock` |
+| HF-107's core test compares all nine labels with literals in both directions, and the anchor compatibility tests read the four assurance literals other than `local_key` on both acts and refuse `LOCAL_KEY` and `robot`. Neither reads stored column text or passes `--by-kind`. | [`hf107_typed_spellings`](../../crates/handfest-core/tests/evidence_tests.rs); `hf107_v1_envelopes_canonical_assurances_and_actor_kinds` and `hf107_v1_envelopes_noncanonical_labels_postconditions_and_canonical_kinds` in [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs) |
 | The anchor round-trip test compares each formatter with its own parser, so a changed spelling passes it. | [`multi_hop_verify_chain_and_wire_helpers`](../../crates/handfest-anchors/tests/anchors_tests.rs) |
 | The 20-pair ledger test compares decoded values. Stored column literals are pinned for `human` and `local_key` alone. | [`hf107_row_compatibility_20_pairs_and_corrupt_precedence` and the SQL fixture](../../crates/handfest-ledger/tests/revocation_tests.rs) |
 | Ledger refusals exist for one bad actor kind, one bad assurance and one bad signature, with assurance reported first. | `assert_corrupt_precedence` in the same file |
@@ -27,7 +28,7 @@ The brief asks for one canonical definition used by anchor envelopes and stored 
 
 ### Search for a second definition
 
-Quoted label literals and lowercase-hex predicates were searched with `git grep` over `':(glob)crates/*/src/**'`, using the patterns in [quickstart](quickstart.md#before-any-change). The plain pathspec `'crates/*/src'` matches no file and must not be used. At `3581cdd17` the label search finds its nine definition lines in `envelope.rs` and the hex search finds the nibble table there. As a control, both searches at `f49a673` find the separate copies in ledger `revocations.rs` and in anchors `lib.rs` and `lower_hex.rs`.
+Quoted label literals and lowercase-hex predicates were searched with `git grep` over `':(glob)crates/*/src/**'`, using the patterns in [quickstart](quickstart.md#before-any-change). The plain pathspec `'crates/*/src'` matches no file and must not be used. At `379b2ac76` the label search finds its nine definition lines in `envelope.rs` and the hex search finds the nibble table there. As a control, both searches at `f49a673` find the separate copies in ledger `revocations.rs` and in anchors `lib.rs` and `lower_hex.rs`. The patterns are unchanged since the search on `3581cdd17`; the merged tree adds label hits in test modules alone and no hexadecimal-rule hit.
 
 | Hit | Classification |
 | --- | --- |
@@ -43,6 +44,13 @@ Quoted label literals and lowercase-hex predicates were searched with `git grep`
 
 None of these is a second definition of the three fields.
 
+The search looks for text, so it does not show where a typed field value is written in another form. The two such uses found by reading are classified here, and the patterns are left as they are.
+
+| Use | Classification |
+| --- | --- |
+| `encode_actor_kind` in [core `receipt/evidence.rs`](../../crates/handfest-core/src/receipt/evidence.rs), added by HF-109 | A one-byte tag, `0` to `3`, of a mandate proof's typed actor kind inside the receipt evidence commitment. It reads and writes no label text, assurance or signature text and is in no anchor envelope or stored revocation. It is not a second definition. |
+| Actor-kind mismatch messages in core [`revocation.rs`](../../crates/handfest-core/src/revocation.rs) and [`gate_errors.rs`](../../crates/handfest-core/src/gate_errors.rs) | The typed values printed with `Debug`, such as `Human`. Diagnostic text that no consumer parses as a field; FR-004 keeps it. |
+
 ### Cross-revision method
 
 One integration test source per record set, driven by environment variables, is copied into disposable `git archive` trees and built offline there. This is the method the [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) used. The baseline runs are observations and are repeated on the real revisions.
@@ -54,11 +62,11 @@ The public driver lives in the CLI tests because it needs both anchors and the l
 | Alternative | Tradeoff | Ruling |
 | --- | --- | --- |
 | Simplest: records alone, citing existing HF-107 tests | Smallest diff and no new code. It leaves the label spellings unpinned in stored text, has no `--by-kind` or full refusal evidence and no cross-revision run, so acceptance criteria 2 and 3 fail. | Rejected. The chosen design is the smallest that measures them. |
-| Remove the ledger's `format_actor_kind` and `format_assurance` wrappers and call core directly | Slightly less indirection. No observable change, and it edits a file the pending HF-107 merge may still move. The wrappers delegate, so they define nothing. | Rejected. |
+| Remove the ledger's `format_actor_kind` and `format_assurance` wrappers and call core directly | Slightly less indirection. No observable change, and it edits shipping code for no requirement. The wrappers delegate, so they define nothing. | Rejected. |
 | Add `encode_signature_hex` in core and use it in both signing functions | Makes writer and reader symmetrical in source. New public surface, identical output, already excluded by clarification Q3. | Rejected. |
 | Newtypes for signature text and labels on `SignedRevocation` and `StoredRevocation` | Invalid text becomes unrepresentable. Public fields are strings by contract, so this breaks FR-005 and moves errors to decode time. | Rejected. |
 | A test that scans source files for label literals | Automates the search. It depends on file layout and formatting and can pass while a second definition is spelled differently. Mutation of the one definition tests behavior instead. | Rejected. |
-| Gather each check order into one shared validator, so fewer places need a control | Fewer places can drift. It rewrites every scheme verifier, the postconditions and the evidence path, on top of the pending HF-107 merge, to preserve behavior that is already correct. | Rejected. |
+| Gather each check order into one shared validator, so fewer places need a control | Fewer places can drift. It rewrites every scheme verifier, the postconditions and the evidence path to preserve behavior that is already correct. | Rejected. |
 | Prove one scheme per check order and infer the rest | Far fewer cases. Each verifier reads the signature in its own code, so a reorder in an unsampled one passes. SC-010 asks for every scheme and every deciding place. | Rejected. |
 | Extend `revocation_cli_tests.rs` with the new CLI cases | Reuses its helpers. Preservation then needs a line-level check that nothing was changed or added inside an existing function. A new file makes that rule one diff, for two repeated helpers. | Rejected. |
 | Add `rusqlite` to CLI dev-dependencies for one driver | One driver instead of two. Changes a manifest and the lockfile for test convenience. | Rejected. |
