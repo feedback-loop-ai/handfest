@@ -52,19 +52,29 @@ fn collect_command(attempt: &Attempt, outcome: BoundedCommandOutcome) -> Stage<(
     match outcome {
         BoundedCommandOutcome::Completed(Ok(_)) => Ok(()),
         BoundedCommandOutcome::TimedOut => Err(timed_out()),
-        BoundedCommandOutcome::Completed(Err(AnchorError::CommandFailed {
+        BoundedCommandOutcome::Completed(Err(err)) => Err(popup_failure(&err)),
+    }
+}
+
+/// Result of a popup that was submitted and did not succeed. A silent exit is the end of the popup
+/// itself. Everything else is a command error.
+pub(crate) fn popup_failure(err: &AnchorError) -> Verdict {
+    match err {
+        AnchorError::CommandFailed {
             status: Some(status),
             stderr,
             ..
-        })) if stderr.is_empty() => Err(if status == 143 {
-            timed_out()
-        } else {
-            denied("tmux approval prompt cancelled or exited without approval")
-        }),
-        BoundedCommandOutcome::Completed(Err(err)) => Err(Err(PromptError::CommandFailed {
+        } if stderr.is_empty() => {
+            if *status == 143 {
+                timed_out()
+            } else {
+                denied("tmux approval prompt cancelled or exited without approval")
+            }
+        }
+        err => Err(PromptError::CommandFailed {
             program: "tmux".to_string(),
             detail: err.to_string(),
-        })),
+        }),
     }
 }
 

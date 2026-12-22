@@ -3,13 +3,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::SystemCommandRunner;
@@ -31,19 +31,18 @@ use super::tmux_protocol::{
     NATIVE_CLIENT_FORMAT,
 };
 use super::tmux_reservation::ServerPool;
-use super::tmux_submission::{SendStep, SENDER};
+use super::tmux_submission::seams::{SendStep, ROUND, SENDER, STAMPS, WAITER};
 use crate::prompt::{ApprovalOutcome, PromptError};
 
 /// Progress files that every new fixture starts without.
-const STAGES: [&str; 9] = [
+const STAGES: [&str; 8] = [
     "process",
     "program",
     "calls",
     "argv",
-    "closed",
-    "ending",
+    "helper.stdout",
+    "helper.stderr",
     "hold-ready",
-    "hold-exit",
     "started",
 ];
 
@@ -52,13 +51,23 @@ const MS: u64 = 1_000_000;
 const ORIGIN: u64 = 1_000;
 const IDENTITY: &str = "4001-1700000000-4002-1700000001";
 const CLIENT: &str = "0\t0\t50\t4001\t1700000000\t4002\t1700000001\t/dev/pts/7\n";
-const EPIPE: &str = "failed to run 'tmux': popup submission failed: EPIPE";
 
 /// Script of the fake client. `$D` is its directory, `$TAG` the marker prefix of the submission.
 const PRELUDE: &str = r#"#!/bin/sh
 D=${0%/*}
 gate() { read -r _ < "$D/gate.$1"; }
 mark() { printf '%s-%s\n' "$TAG" "$1"; }
+# Keeps the stream on descriptor 1 open. The stream named in `flood` then exceeds its capture.
+hold() { gate "$1"; [ "$(cat "$D/flood")" != "$1" ] || head -c 1100000 /dev/zero; }
+# Leaves both streams to helpers and ends with the prepared status. The marker comes after the end.
+leave() {
+    cat "$D/diagnostic" >&2
+    { [ -z "$1" ] || { gate "$1"; mark "$1"; }; hold stdout; } 2>/dev/null &
+    echo $! > "$D/helper.stdout"
+    { hold stderr; } >&2 &
+    echo $! > "$D/helper.stderr"
+    exit "$(cat "$D/status")"
+}
 if [ "$1" = list-clients ]; then
     echo discovery >> "$D/calls"
     cat "$D/discovered"
@@ -79,7 +88,6 @@ cat "$D/connected"
 mark ready
 cat > "$D/program.new"
 mv "$D/program.new" "$D/program"
-[ -e "$D/hold-exit" ] && gate exit
 [ "$(tail -c 1 "$D/program")" = "}" ] || exit 1
 mark "start-$(cat "$D/start")"
 : > "$D/started"
@@ -91,44 +99,137 @@ mark done
 mark closed
 "#;
 
-/// Closes the program connection before the server is ready, then ends at the three gates.
+/// Never reads its program and ends before the server is ready.
 const PEER_CLOSED: &str = r#"
 exec 0<&-
 mark hello-3.6
 cat "$D/connected"
-gate ready
-mark ready
+leave ready
 "#;
 
-/// Receives exactly the first eight program bytes and closes the program connection.
+/// Receives exactly the first eight program bytes, closes the program connection and ends.
 const PREFIX_CLOSED: &str = r#"
 mark hello-3.6
 cat "$D/connected"
+gate ready
 mark ready
 head -c 8 > "$D/program"
 exec 0<&-
-: > "$D/closed"
+leave
 "#;
 
-/// Diagnostic and the independently released exit and stream ends of a failed client.
-const FAILING_END: &str = r#"
-cat "$D/diagnostic" >&2
-{ gate stdout; } 2>/dev/null &
-{ gate stderr; } >/dev/null &
-exec >/dev/null 2>&1
-: > "$D/ending"
-gate exit
-exit "$(cat "$D/status")"
+/// Fails to connect.
+const UNCONNECTED: &str = "leave\n";
+
+/// Starts the submitted popup and ends together with it.
+const CANCELLED_POPUP: &str = r#"
+mark hello-3.6
+cat "$D/connected"
+mark ready
+cat > "$D/program.new"
+mv "$D/program.new" "$D/program"
+mark "start-$(cat "$D/start")"
+gate job
+leave
 "#;
+
+/// Closes its program connection and stays alive until it is terminated.
+const ALIVE: &str = r#"
+exec 0<&-
+mark hello-3.6
+cat "$D/connected"
+gate ready
+cat "$D/diagnostic" >&2
+mark ready
+gate exit
+"#;
+
+/// Decides when the runner observes the final wait of its client. Production termination stays
+/// unaffected.
+struct WaitGate(Arc<AtomicU8>);
+
+impl WaitGate {
+    const OPEN: u8 = 0;
+    const HELD: u8 = 1;
+    const BROKEN: u8 = 2;
+    /// The runner received the error.
+    const REPORTED: u8 = 3;
+
+    /// Installs an open gate for the calling thread.
+    fn install() -> Self {
+        let state = Arc::new(AtomicU8::new(Self::OPEN));
+        let seen = Arc::clone(&state);
+        WAITER.set(Some(Box::new(move || match seen.load(Ordering::SeqCst) {
+            Self::OPEN => Ok(true),
+            Self::HELD => Ok(false),
+            _ => {
+                seen.store(Self::REPORTED, Ordering::SeqCst);
+                Err(io::Error::other("fixture wait error"))
+            }
+        })));
+        Self(state)
+    }
+
+    fn set(&self, state: u8) {
+        self.0.store(state, Ordering::SeqCst);
+    }
+
+    fn is(&self, state: u8) -> bool {
+        self.0.load(Ordering::SeqCst) == state
+    }
+}
+
+/// Stops the runner inside a round of observations, after it checked its cutoff. What the test
+/// prepares meanwhile is observed at exactly the time that the test sets.
+struct Round(Arc<AtomicU8>);
+
+impl Round {
+    const RUNNING: u8 = 0;
+    const REQUESTED: u8 = 1;
+    const PARKED: u8 = 2;
+
+    fn install() -> Self {
+        let state = Arc::new(AtomicU8::new(Self::RUNNING));
+        let seen = Arc::clone(&state);
+        ROUND.set(Some(Box::new(move || {
+            let requested = (Self::REQUESTED, Self::PARKED);
+            let order = Ordering::SeqCst;
+            if seen
+                .compare_exchange(requested.0, requested.1, order, order)
+                .is_ok()
+            {
+                eventually("resumed round", || seen.load(order) == Self::RUNNING);
+            }
+        })));
+        Self(state)
+    }
+
+    fn park(&self) {
+        self.0.store(Self::REQUESTED, Ordering::SeqCst);
+        eventually("parked round", || {
+            self.0.load(Ordering::SeqCst) == Self::PARKED
+        });
+    }
+
+    fn resume(&self) {
+        self.0.store(Self::RUNNING, Ordering::SeqCst);
+    }
+}
 
 /// Directory of the fake client and private storage of its runs.
 struct Fake {
     directory: PathBuf,
+    wait: WaitGate,
+    round: Round,
 }
 
 impl Fake {
     fn new(directory: PathBuf, submission: &str) -> Self {
-        let fake = Self { directory };
+        let fake = Self {
+            directory,
+            wait: WaitGate::install(),
+            round: Round::install(),
+        };
         let program = fake.directory.join("tmux");
         fs::write(&program, format!("{PRELUDE}{submission}")).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
@@ -148,6 +249,7 @@ impl Fake {
         fake.set("version", "3.6");
         fake.set("status", "0");
         fake.set("diagnostic", "");
+        fake.set("flood", "");
         // Quarantined files of an earlier run would hide the current attempt.
         let _ = fs::remove_dir_all(fake.storage());
         fs::create_dir(fake.storage()).unwrap();
@@ -198,19 +300,18 @@ impl Fake {
         fields.try_into().unwrap()
     }
 
-    /// Releases one of the three final observations and waits until production recorded it: the
-    /// child is reaped, or the caller closed its end of the finished capture.
-    fn complete(&self, gate: &str) {
-        let [process, stdout, stderr] = self.process();
-        self.release(gate);
-        match gate {
-            "exit" => {
-                let path = PathBuf::from(format!("/proc/{process}"));
-                eventually("final wait", || !path.exists());
-            }
-            "stdout" => eventually("stdout end", || !holds_descriptor(&stdout)),
-            _ => eventually("stderr end", || !holds_descriptor(&stderr)),
-        }
+    fn is_reaped(&self) -> bool {
+        let [process, ..] = self.process();
+        !Path::new("/proc").join(process).exists()
+    }
+
+    /// Waits until the client is gone while its status is still unobserved.
+    fn await_unreaped_exit(&self) {
+        let [process, ..] = self.process();
+        eventually("unreaped exit", || {
+            assert!(!self.is_reaped(), "observed too early");
+            is_gone(&process)
+        });
     }
 
     fn calls(&self, kind: &str) -> usize {
@@ -237,6 +338,12 @@ impl Fake {
 
 fn nonblocking() -> i32 {
     i32::try_from(OFlags::NONBLOCK.bits()).unwrap()
+}
+
+/// Whether the process ended, even if nobody reaped it yet.
+fn is_gone(process: &str) -> bool {
+    let stat = fs::read_to_string(format!("/proc/{process}/stat"));
+    !stat.is_ok_and(|stat| !stat.contains(") Z "))
 }
 
 /// Whether this process still has `target` open.
@@ -279,12 +386,39 @@ impl Timeline<'_> {
         assert!(!self.returned.load(Ordering::SeqCst), "returned too early");
     }
 
-    /// Releases one end of the client and waits until its observation is stamped. The reap itself
-    /// becomes visible just before the stamp. Afterwards only the caller keeps sampling the clock.
-    fn complete(&self, gate: &str) {
-        self.fake.complete(gate);
+    /// Lets production observe one end of the client at exactly `at`. A broken end reports an error
+    /// in its place.
+    fn observe(&self, gate: &str, at: u64, is_broken: bool) {
+        let fake = self.fake;
+        let [_, stdout, stderr] = fake.process();
+        fake.round.park();
+        self.at(at);
+        if gate == "exit" {
+            fake.wait.set(if is_broken {
+                WaitGate::BROKEN
+            } else {
+                WaitGate::OPEN
+            });
+        } else {
+            fake.release(gate);
+            let helper = fake.read(&format!("helper.{gate}"));
+            // The end of the stream is ready before the round continues. A flood needs its reader.
+            eventually("stream end", || is_broken || is_gone(helper.trim()));
+        }
+        fake.round.resume();
+        match gate {
+            "exit" if is_broken => {
+                eventually("wait error", || fake.wait.is(WaitGate::REPORTED));
+            }
+            "exit" => eventually("final wait", || fake.is_reaped()),
+            "stdout" => eventually("stdout end", || !holds_descriptor(&stdout)),
+            _ => eventually("stderr end", || !holds_descriptor(&stderr)),
+        }
+        // The effect becomes visible just before its stamp. Later samples show that it is taken.
         let seen = self.clock.samples();
-        eventually("stamp", || self.clock.samples() >= seen + 20);
+        eventually("stamp", || {
+            self.clock.samples() >= seen + 20 || self.returned.load(Ordering::SeqCst)
+        });
     }
 
     fn await_return(&self) {
@@ -435,125 +569,338 @@ const ORDERS: [[&str; 3]; 6] = [
     ["stderr", "stdout", "exit"],
 ];
 
-/// One failed zero-transfer submission with E at 100 ms and disposal held through C at 350 ms.
-struct EarlyFailure {
-    limit: u64,
-    status: &'static str,
-    diagnostic: &'static str,
-    ends: Vec<(&'static str, u64)>,
+/// First failure of a submission whose client is already gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// The client never connects. Its own exit is the failure.
+    Unconnected,
+    PeerClosed,
+    ZeroProgress,
+    Code(i32),
+    /// Error without a system code. Its text names another cause.
+    Uncoded,
 }
 
-impl EarlyFailure {
-    fn new(limit: u64, ends: Vec<(&'static str, u64)>) -> Self {
-        Self {
-            limit,
-            status: "1",
-            diagnostic: "fixture: submission peer closed\n",
-            ends,
+fn send_real(socket: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
+    Ok(send_protected(socket, bytes)?)
+}
+
+impl Fault {
+    fn send(self, socket: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unconnected => panic!("nothing is sent without a connection"),
+            Self::PeerClosed => {
+                let result = send_protected(socket, bytes);
+                assert_eq!(result, Err(Errno::PIPE), "the real peer is gone");
+                Ok(result?)
+            }
+            Self::ZeroProgress => Ok(0),
+            Self::Code(code) => Err(io::Error::from_raw_os_error(code)),
+            Self::Uncoded => Err(io::Error::other("Broken pipe (os error 32)")),
         }
+    }
+
+    /// Exact public detail without usable command evidence.
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Unconnected => "failed to run 'tmux': popup client output could not be captured",
+            Self::PeerClosed => "failed to run 'tmux': popup submission failed: EPIPE",
+            Self::ZeroProgress => "failed to run 'tmux': popup submission failed: zero progress",
+            Self::Code(5) => "failed to run 'tmux': popup submission failed: errno 5",
+            Self::Code(_) => "failed to run 'tmux': popup submission failed: errno 104",
+            Self::Uncoded => "failed to run 'tmux': popup submission failed: transport error",
+        }
+    }
+}
+
+const PEER_CLOSED_TEXT: &str = "fixture: submission peer closed\n";
+const PEER_CLOSED_DETAIL: &str = "'tmux' exited with status 1: fixture: submission peer closed";
+const UNCONNECTED_TEXT: &str = "fixture: submission connection failed\n";
+const UNCONNECTED_DETAIL: &str =
+    "'tmux' exited with status 1: fixture: submission connection failed";
+
+/// One failed submission. The client has written its diagnostic and exited before the failure, and
+/// the runner observes its wait and both stream ends only at the chosen times.
+#[derive(Clone)]
+struct Failure {
+    fault: Fault,
+    /// Program bytes that the peer really received first.
+    prefix: usize,
+    limit: u64,
+    fails_at: u64,
+    status: &'static str,
+    diagnostic: &'static str,
+    /// Completed observations with their times. A missing one stays outstanding.
+    ends: Vec<(&'static str, u64)>,
+    /// Observation that reports an error when its turn comes.
+    broken: Option<&'static str>,
+    pool: &'static ServerPool,
+}
+
+impl Failure {
+    fn new(fault: Fault, limit: u64, ends: Vec<(&'static str, u64)>) -> Self {
+        Self {
+            fault,
+            prefix: 0,
+            limit,
+            fails_at: 100,
+            status: "1",
+            diagnostic: if fault == Fault::Unconnected {
+                UNCONNECTED_TEXT
+            } else {
+                PEER_CLOSED_TEXT
+            },
+            ends,
+            broken: None,
+            pool: new_pool(),
+        }
+    }
+
+    /// First terminal event E.
+    fn ended(&self) -> u64 {
+        self.fails_at.min(self.limit)
     }
 
     fn run(&self, route: Route, directory: PathBuf) -> Verdict {
-        let fake = Fake::new(directory, &format!("{PEER_CLOSED}{FAILING_END}"));
+        let script = match (self.fault, self.prefix) {
+            (Fault::Unconnected, _) => UNCONNECTED,
+            (_, 0) => PEER_CLOSED,
+            _ => PREFIX_CLOSED,
+        };
+        let fake = Fake::new(directory, script);
         fake.set("status", self.status);
         fake.set("diagnostic", self.diagnostic);
-        let pool = new_pool();
-        let missing: Vec<&str> = ["stdout", "stderr", "exit"]
-            .into_iter()
-            .filter(|gate| self.ends.iter().all(|(ended, _)| ended != gate))
-            .collect();
-        let outcome = run(route, &fake, pool, self.limit, |timeline| {
-            let watch = Watch::start(&fake).hold_disposal();
-            timeline.at(100);
-            fake.release("ready");
-            watch.await_cutoff(100);
-            for (gate, at) in &self.ends {
-                timeline.at(*at);
-                timeline.complete(gate);
-            }
-            timeline.at(349);
-            timeline.still_waiting();
-            assert_eq!(charged(pool), "ServerPool(1)", "pending disposal");
-            let job = fake.job().expect("ownership records stay");
-            assert!(!job.root.join("result.txt").exists());
-            timeline.at(350);
-            timeline.await_return();
-            assert_eq!(watch.cutoff(), Some((100, 350)));
-            let [process, stdout, stderr] = fake.process();
-            for gate in &missing {
-                match *gate {
-                    // The retained slot terminates and reaps the same child.
-                    "exit" => {
-                        eventually("late reap", || !Path::new("/proc").join(&process).exists())
-                    }
-                    "stdout" => assert!(!holds_descriptor(&stdout)),
-                    _ => assert!(!holds_descriptor(&stderr)),
+        fake.set("flood", self.broken.unwrap_or_default());
+        fake.wait.set(WaitGate::HELD);
+        let (started, starts) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel::<()>();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let _sending = Sending::with({
+            let (fault, prefix, sent) = (self.fault, self.prefix, Rc::clone(&sent));
+            move |socket, bytes| {
+                sent.borrow_mut().push(bytes.len());
+                if prefix > 0 && sent.borrow().len() == 1 {
+                    return send_real(socket, &bytes[..prefix]);
                 }
+                started.send(()).unwrap();
+                resumed.recv().unwrap();
+                fault.send(socket, bytes)
             }
-            assert_eq!(charged(pool), "ServerPool(1)", "charged through C");
-            drop(watch);
-            eventually("one credit", || charged(pool) == "ServerPool(0)");
-            eventually("disposal", || fake.is_disposed());
         });
-        for gate in missing.iter().filter(|&&gate| gate != "exit") {
-            fake.release(gate);
-        }
+        let outcome = run(route, &fake, self.pool, self.limit, move |timeline| {
+            self.drive(timeline, &starts, &resume);
+        });
+        self.require_stamps(&fake);
         assert_eq!(fake.calls("submission"), 1);
-        assert_eq!(fake.read("program"), "", "no byte reached the peer");
+        let program = &fake.read("program");
+        assert_eq!(program, &"if-shell"[..self.prefix], "bytes at the peer");
+        match (&sent.borrow()[..], self.fault) {
+            ([], Fault::Unconnected) => {}
+            ([_], _) if self.prefix == 0 => {}
+            ([whole, rest], _) if self.prefix > 0 => assert_eq!(*whole, rest + self.prefix),
+            (sent, _) => panic!("unexpected sends {sent:?}"),
+        }
         outcome
     }
+
+    /// Compares the times that production recorded with the planned ones and ends the helpers of
+    /// every observation that stayed outstanding.
+    fn require_stamps(&self, fake: &Fake) {
+        for (gate, stamp) in ["exit", "stdout", "stderr"].into_iter().zip(STAMPS.take()) {
+            let planned = self.ends.iter().find(|(ended, _)| *ended == gate);
+            let expected = planned.map(|(_, at)| offset_tick(*at));
+            assert_eq!(stamp, expected, "{gate} in {:?}", self.ends);
+            if planned.is_none() && gate != "exit" {
+                fake.release(gate);
+            }
+        }
+    }
+
+    fn drive(
+        &self,
+        timeline: &Timeline<'_>,
+        starts: &mpsc::Receiver<()>,
+        resume: &mpsc::Sender<()>,
+    ) {
+        let fake = timeline.fake;
+        let mut watch = Watch::start(fake);
+        if self.prefix == 0 {
+            watch = watch.hold_disposal();
+        }
+        timeline.at(80);
+        if self.prefix > 0 {
+            fake.release("ready");
+        }
+        fake.await_unreaped_exit();
+        if self.fault == Fault::Unconnected {
+            timeline.at(self.fails_at);
+            if self.fails_at < self.limit {
+                fake.wait.set(WaitGate::OPEN);
+            }
+        } else {
+            if self.prefix == 0 {
+                fake.release("ready");
+            }
+            starts.recv().unwrap();
+            timeline.at(self.fails_at);
+            resume.send(()).unwrap();
+        }
+        let ended = self.ended();
+        watch.await_cutoff(ended);
+        let before = charged(self.pool);
+        for (gate, at) in &self.ends {
+            if *at > self.fails_at {
+                timeline.observe(gate, *at, self.broken == Some(gate));
+            }
+        }
+        timeline.at(ended + 249);
+        timeline.still_waiting();
+        assert_eq!(charged(self.pool), before, "pending disposal");
+        let job = fake.job().expect("ownership records stay");
+        assert!(!job.root.join("result.txt").exists());
+        assert!(!job.proposal.join("result.txt").exists());
+        timeline.at(ended + 250);
+        timeline.await_return();
+        self.require_disposal(fake, watch, &before);
+    }
+
+    /// Requires the recovery after the public return. Only a proven non-submission frees its slot.
+    fn require_disposal(&self, fake: &Fake, watch: Watch, before: &str) {
+        let cutoff = Some((self.ended(), self.ended() + 250));
+        assert_eq!(watch.cutoff(), cutoff);
+        let [_, stdout, stderr] = fake.process();
+        assert!(!holds_descriptor(&stdout) && !holds_descriptor(&stderr));
+        // The retained slot reaps the same child when its wait stayed outstanding.
+        eventually("final reap", || fake.is_reaped());
+        assert_eq!(charged(self.pool), before, "charged after the cutoff");
+        if self.prefix > 0 {
+            let job = fake.job().expect("quarantined ownership");
+            assert_eq!(job.state(), ServerState::Closed, "admission is closed");
+            assert!(!job.root.exists(), "nothing was published");
+            return;
+        }
+        assert_eq!(watch.lifetime.metadata().unwrap().len(), 0, "no claimant");
+        flock(&watch.lifetime, FlockOperation::Unlock).unwrap();
+        eventually("one credit", || charged(self.pool) != before);
+        eventually("disposal", || fake.is_disposed());
+        assert_eq!(watch.cutoff(), cutoff, "recovery changes nothing");
+    }
+}
+
+fn offset_tick(at: u64) -> Tick {
+    Tick::from_ns((ORIGIN + at) * MS)
 }
 
 fn at_steps(order: [&'static str; 3], steps: [u64; 3]) -> Vec<(&'static str, u64)> {
     order.into_iter().zip(steps).collect()
 }
 
-const PEER_CLOSED_DETAIL: &str = "'tmux' exited with status 1: fixture: submission peer closed";
+const STEPS: [u64; 3] = [170, 190, 210];
+/// One order for each last observation.
+const LAST: [[&str; 3]; 3] = [ORDERS[3], ORDERS[1], ORDERS[0]];
+
+/// Runs `failure` with every way in which one observation supplies no command evidence.
+fn require_fallback(route: Route, fixture: &Path, failure: &Failure) {
+    let expected = command_failed(failure.fault.detail());
+    let require = |label: &str, changed: Failure| {
+        let changed = Failure {
+            pool: new_pool(),
+            ..changed
+        };
+        let outcome = changed.run(route, fixture.to_path_buf());
+        assert_eq!(outcome, expected, "{label} {:?}", changed.ends);
+    };
+    for order in LAST {
+        let ending = |ends| Failure {
+            ends,
+            ..failure.clone()
+        };
+        let last_at = |at| ending(at_steps(order, [170, 190, at]));
+        require("pending", ending(vec![(order[0], 170), (order[1], 190)]));
+        require("at the cutoff", last_at(300));
+        require("after the cutoff", last_at(301));
+        let broken = Some(order[2]);
+        require(
+            "broken",
+            Failure {
+                broken,
+                ..last_at(210)
+            },
+        );
+    }
+    let succeeded = Failure {
+        status: "0",
+        ends: at_steps(ORDERS[0], STEPS),
+        ..failure.clone()
+    };
+    require("successful", succeeded);
+}
 
 #[test]
 fn tmux_first_send_epipe_preserves_command_error_across_deadline() {
     let test = "tmux_first_send_epipe_preserves_command_error_across_deadline";
+    let detail = command_failed(PEER_CLOSED_DETAIL);
     on_both_routes(test, "orders", |route, fixture| {
+        // All runs share one pool, so a lost credit refuses a later prompt.
+        let pool = new_pool();
         for limit in [150, 1_000] {
             for order in ORDERS {
-                let failure = EarlyFailure::new(limit, at_steps(order, [170, 190, 210]));
+                let mut failure = Failure::new(Fault::PeerClosed, limit, at_steps(order, STEPS));
+                failure.pool = pool;
                 let outcome = failure.run(route, fixture.clone());
-                assert_eq!(outcome, command_failed(PEER_CLOSED_DETAIL), "{order:?}");
+                assert_eq!(outcome, detail, "{order:?} with {limit}");
             }
         }
-        approve_with(route, fixture, new_pool());
+        approve_with(route, fixture, pool);
     });
     on_both_routes(test, "cutoff", |route, fixture| {
-        for order in [ORDERS[0], ORDERS[1], ORDERS[3]] {
-            for (last, expected) in [(299, PEER_CLOSED_DETAIL), (300, EPIPE)] {
-                let failure = EarlyFailure::new(150, at_steps(order, [170, 190, last]));
+        for limit in [150, 1_000] {
+            for order in LAST {
+                let ends = at_steps(order, [170, 190, 299]);
+                let failure = Failure::new(Fault::PeerClosed, limit, ends);
                 let outcome = failure.run(route, fixture.clone());
-                assert_eq!(outcome, command_failed(expected), "{order:?} at {last}");
+                assert_eq!(outcome, detail, "{order:?} just in time");
             }
-            // Without the last observation the transport failure is all that is known.
-            let failure = EarlyFailure::new(150, vec![(order[0], 170), (order[1], 190)]);
-            let outcome = failure.run(route, fixture.clone());
-            assert_eq!(outcome, command_failed(EPIPE), "{order:?} incomplete");
+            let failure = Failure::new(Fault::PeerClosed, limit, Vec::new());
+            require_fallback(route, &fixture, &failure);
         }
     });
     on_both_routes(test, "status", |route, fixture| {
         for (status, diagnostic, expected) in [
-            ("0", "", EPIPE),
             ("1", "", "'tmux' exited with status 1"),
             ("143", "", "'tmux' exited with status 143"),
-            (
-                "1",
-                "other text\n",
-                "'tmux' exited with status 1: other text",
-            ),
+            ("1", "timed out\n", "'tmux' exited with status 1: timed out"),
         ] {
-            let mut failure = EarlyFailure::new(1_000, at_steps(ORDERS[0], [170, 190, 210]));
+            let ends = at_steps(ORDERS[0], STEPS);
+            let mut failure = Failure::new(Fault::PeerClosed, 1_000, ends);
             failure.status = status;
             failure.diagnostic = diagnostic;
             let outcome = failure.run(route, fixture.clone());
             assert_eq!(outcome, command_failed(expected), "{status}");
         }
     });
+}
+
+#[test]
+fn tmux_undispatched_failures_return_both_slots() {
+    let test = "tmux::command_tests::tmux_undispatched_failures_return_both_slots";
+    let failures = [
+        (Fault::Unconnected, 100, UNCONNECTED_DETAIL),
+        (Fault::PeerClosed, 120, PEER_CLOSED_DETAIL),
+    ];
+    for (index, routes) in [ROUTES, [ROUTES[1], ROUTES[0]]].into_iter().enumerate() {
+        isolated_in(test, &format!("order_{index}"), |fixture| {
+            let pool = new_pool();
+            for (route, (fault, exit, detail)) in routes.into_iter().zip(failures) {
+                let ends = vec![("exit", exit), ("stdout", 150), ("stderr", 200)];
+                let mut failure = Failure::new(fault, 1_000, ends);
+                failure.pool = pool;
+                let outcome = failure.run(route, fixture.clone());
+                assert_eq!(outcome, command_failed(detail), "{route:?} {fault:?}");
+            }
+            approve_with(routes[0], fixture, pool);
+        });
+    }
 }
 
 /// Complete approval of a healthy server on `pool`.
@@ -569,20 +916,26 @@ fn approve_with(route: Route, directory: PathBuf, pool: &'static ServerPool) {
 #[test]
 fn tmux_popup_status_is_separate_from_a_failed_submission() {
     let test = "tmux_popup_status_is_separate_from_a_failed_submission";
+    let cancelled = denied("tmux approval prompt cancelled or exited without approval");
     on_both_routes(test, "status", |route, fixture| {
-        for (status, expected) in [
-            (
-                "1",
-                denied("tmux approval prompt cancelled or exited without approval"),
-            ),
-            ("143", timed_out()),
-        ] {
-            let fake = Fake::new(fixture.clone(), HEALTHY);
+        for (status, expected) in [("1", cancelled.clone()), ("143", timed_out())] {
+            let fake = Fake::new(fixture.clone(), CANCELLED_POPUP);
             fake.set("status", status);
-            let outcome = run(route, &fake, new_pool(), 10_000, |_| {
+            fake.wait.set(WaitGate::HELD);
+            let outcome = run(route, &fake, new_pool(), 1_000, |timeline| {
+                let watch = Watch::start(&fake);
                 finish_job(&fake, b"denied\n");
+                fake.await_unreaped_exit();
+                timeline.at(STEPS[0]);
+                fake.wait.set(WaitGate::OPEN);
+                // The unsuccessful exit is the first terminal event.
+                watch.await_cutoff(STEPS[0]);
+                timeline.observe("stdout", STEPS[1], false);
+                timeline.observe("stderr", STEPS[2], false);
             });
             assert_eq!(outcome, expected, "{status}");
+            let stamps = STEPS.map(|at| Some(offset_tick(at)));
+            assert_eq!(STAMPS.take(), stamps, "as in the failed submission");
             assert!(fake.is_disposed(), "a finished job returns its files");
         }
     });
@@ -592,67 +945,40 @@ fn tmux_popup_status_is_separate_from_a_failed_submission() {
 struct Sending;
 
 impl Sending {
-    fn with(send: impl FnMut(&OwnedFd, &[u8]) -> Result<usize, Errno> + 'static) -> Self {
-        SENDER.with(|sender| *sender.borrow_mut() = Some(Box::new(send) as SendStep));
+    fn with(send: impl FnMut(&OwnedFd, &[u8]) -> io::Result<usize> + 'static) -> Self {
+        SENDER.set(Some(Box::new(send) as SendStep));
         Self
     }
 }
 
 impl Drop for Sending {
     fn drop(&mut self) {
-        SENDER.with(|sender| *sender.borrow_mut() = None);
+        SENDER.set(None);
     }
 }
 
 #[test]
 fn tmux_expiry_preserves_timeout_through_failed_cli_completion() {
     let test = "tmux_expiry_preserves_timeout_through_failed_cli_completion";
-    on_both_routes(test, "send_at_deadline", |route, fixture| {
-        let fake = Fake::new(fixture, &format!("{PEER_CLOSED}{FAILING_END}"));
-        fake.set("status", "1");
-        fake.set("diagnostic", "fixture: submission connection failed\n");
-        let pool = new_pool();
-        // The send starts under a live permit. Its real error returns exactly at the deadline.
-        let (started, starts) = mpsc::channel();
-        let (resume, resumed) = mpsc::channel::<()>();
-        let _sending = Sending::with(move |socket, bytes| {
-            started.send(()).unwrap();
-            resumed.recv().unwrap();
-            let result = send_protected(socket, bytes);
-            assert_eq!(result, Err(Errno::PIPE));
-            result
-        });
-        let outcome = run(route, &fake, pool, 150, move |timeline| {
-            let fake = timeline.fake;
-            let watch = Watch::start(fake).hold_disposal();
-            timeline.at(100);
-            fake.release("ready");
-            starts.recv().unwrap();
-            // The failed client is already gone when the caller learns about its deadline.
-            fake.release("exit");
-            let [process, ..] = fake.process();
-            let stat = format!("/proc/{process}/stat");
-            eventually("unreaped exit", || {
-                fs::read_to_string(&stat).is_ok_and(|stat| stat.contains(") Z "))
-            });
-            timeline.at(150);
-            resume.send(()).unwrap();
-            watch.await_cutoff(150);
-            timeline.at(170);
-            timeline.complete("stdout");
-            timeline.at(190);
-            timeline.complete("stderr");
-            eventually("reap", || !Path::new(&stat).exists());
-            timeline.at(399);
-            timeline.still_waiting();
-            assert_eq!(charged(pool), "ServerPool(1)");
-            timeline.at(400);
-            timeline.await_return();
-            assert_eq!(watch.cutoff(), Some((150, 400)));
-            drop(watch);
-            eventually("one credit", || charged(pool) == "ServerPool(0)");
-        });
-        assert_eq!(outcome, timed_out());
+    on_both_routes(test, "at_deadline", |route, fixture| {
+        // The same client fails in time first.
+        let in_time = vec![("exit", 100), ("stdout", 190), ("stderr", 210)];
+        let outcome = Failure::new(Fault::Unconnected, 1_000, in_time).run(route, fixture.clone());
+        assert_eq!(outcome, command_failed(UNCONNECTED_DETAIL));
+        for fault in [Fault::Unconnected, Fault::PeerClosed] {
+            for (fails_at, ends) in [
+                (150, at_steps(ORDERS[0], STEPS)),
+                (151, at_steps(ORDERS[5], STEPS)),
+                (150, vec![("stdout", 170), ("stderr", 190)]),
+                (150, vec![("exit", 170), ("stdout", 190)]),
+                (150, vec![("exit", 170), ("stderr", 190)]),
+            ] {
+                let mut failure = Failure::new(fault, 150, ends);
+                failure.fails_at = fails_at;
+                let outcome = failure.run(route, fixture.clone());
+                assert_eq!(outcome, timed_out(), "{fault:?} {:?}", failure.ends);
+            }
+        }
     });
     on_both_routes(test, "live_client", |route, fixture| {
         let fake = Fake::new(fixture, HEALTHY);
@@ -660,13 +986,10 @@ fn tmux_expiry_preserves_timeout_through_failed_cli_completion() {
         let pool = new_pool();
         let outcome = run(route, &fake, pool, 150, |timeline| {
             let watch = Watch::start(&fake);
-            let [process, ..] = fake.process();
             timeline.at(150);
             watch.await_cutoff(150);
             // Expiry terminates the client itself at once.
-            eventually("termination", || {
-                !Path::new("/proc").join(&process).exists()
-            });
+            eventually("termination", || fake.is_reaped());
             timeline.await_return();
             assert_eq!(charged(pool), "ServerPool(0)", "nothing was submitted");
         });
@@ -675,82 +998,86 @@ fn tmux_expiry_preserves_timeout_through_failed_cli_completion() {
     });
 }
 
-/// Runs the strict-prefix failure with E at 100 ms on `pool`.
-fn prefix_failure(
-    route: Route,
-    directory: PathBuf,
-    pool: &'static ServerPool,
-    order: [&'static str; 3],
-) {
-    let before = charged(pool);
-    let fake = Fake::new(directory, &format!("{PREFIX_CLOSED}{FAILING_END}"));
-    fake.set("status", "1");
-    fake.set("diagnostic", "fixture: submission peer closed\n");
-    let results = Rc::new(RefCell::new(Vec::new()));
-    let (resume, resumed) = mpsc::channel::<()>();
-    let _sending = Sending::with({
-        let results = Rc::clone(&results);
-        move |socket, bytes| {
-            let slice = if results.borrow().is_empty() {
-                &bytes[..8]
-            } else {
-                resumed.recv().unwrap();
-                bytes
-            };
-            let result = send_protected(socket, slice);
-            results.borrow_mut().push((bytes.len(), result));
-            result
+/// Connected list in which only a peer of the selected client is still eligible.
+fn ineligible_list() -> String {
+    let peer = "0\t0\t99\t4001\t1700000000\t4009\t1700000009\t/dev/pts/9\n";
+    format!("{peer}{}", client_with(1, "1"))
+}
+
+#[test]
+fn tmux_failed_submission_terminates_a_live_client_at_once() {
+    let test = "tmux_failed_submission_terminates_a_live_client_at_once";
+    let refused = ineligible_list();
+    on_both_routes(test, "alive", |route, fixture| {
+        for (connected, diagnostic, expected) in [
+            (CLIENT, "", "'tmux' terminated by signal"),
+            (CLIENT, "kept\n", "'tmux' terminated by signal: kept"),
+            (&refused, "", NO_CLIENT),
+            (&refused, "kept\n", "'tmux' terminated by signal: kept"),
+        ] {
+            let fake = Fake::new(fixture.clone(), ALIVE);
+            fake.set("connected", connected);
+            fake.set("diagnostic", diagnostic);
+            let pool = new_pool();
+            let outcome = run(route, &fake, pool, 1_000, |timeline| {
+                let watch = Watch::start(&fake).hold_disposal();
+                timeline.at(100);
+                fake.release("ready");
+                watch.await_cutoff(100);
+                // The clock stands still, so no cutoff can have ended the client.
+                eventually("termination", || fake.is_reaped());
+                timeline.still_waiting();
+                timeline.at(350);
+                timeline.await_return();
+                drop(watch);
+                eventually("one credit", || charged(pool) == "ServerPool(0)");
+            });
+            assert_eq!(outcome, command_failed(expected));
+            assert_eq!(fake.read("program"), "");
         }
     });
-    let outcome = run(route, &fake, pool, 150, move |timeline| {
-        let fake = timeline.fake;
-        // The clock is at the first transfer before the program exists.
-        let watch = Watch::start(fake);
-        eventually("peer closure", || fake.has("closed") && fake.has("ending"));
-        timeline.at(100);
-        resume.send(()).unwrap();
-        watch.await_cutoff(100);
-        for (gate, at) in order.into_iter().zip([170, 190, 210]) {
-            timeline.at(at);
-            timeline.complete(gate);
-        }
-        timeline.at(349);
-        timeline.still_waiting();
-        timeline.at(350);
-        timeline.await_return();
-        assert_eq!(watch.cutoff(), Some((100, 350)));
-        let job = fake.job().expect("quarantined ownership");
-        assert_eq!(job.state(), ServerState::Closed, "admission is closed");
-        assert!(!job.root.exists(), "nothing was published");
+    // A client that is already gone keeps its own clean status.
+    on_both_routes(test, "gone", |route, fixture| {
+        let fake = Fake::new(fixture, PEER_CLOSED);
+        fake.set("connected", &refused);
+        fake.set("status", "0");
+        fake.wait.set(WaitGate::HELD);
+        let outcome = run(route, &fake, new_pool(), 1_000, |timeline| {
+            let watch = Watch::start(&fake).hold_disposal();
+            fake.await_unreaped_exit();
+            timeline.at(100);
+            fake.release("ready");
+            watch.await_cutoff(100);
+            for (gate, at) in at_steps(ORDERS[0], STEPS) {
+                timeline.observe(gate, at, false);
+            }
+            timeline.at(350);
+        });
+        assert_eq!(outcome, command_failed(NO_CLIENT));
+        assert_eq!(STAMPS.take(), STEPS.map(|at| Some(offset_tick(at))));
+        assert_eq!((fake.calls("discovery"), fake.calls("submission")), (1, 1));
+        assert_eq!(fake.read("program"), "");
     });
-    assert_eq!(outcome, command_failed(PEER_CLOSED_DETAIL), "{order:?}");
-    let results = results.borrow();
-    let [(whole, Ok(8)), (rest, Err(Errno::PIPE))] = results[..] else {
-        panic!("one prefix and one failed suffix, got {results:?}");
-    };
-    assert_eq!(whole, rest + 8);
-    assert_eq!(fake.read("program"), "if-shell");
-    assert_ne!(charged(pool), before, "a possible job stays charged");
 }
 
 #[test]
 fn tmux_strict_prefix_epipe_preserves_command_error_and_quarantine() {
     let test = "tmux_strict_prefix_epipe_preserves_command_error_and_quarantine";
-    for first in ROUTES {
+    for (index, routes) in [ROUTES, [ROUTES[1], ROUTES[0]]].into_iter().enumerate() {
         let test = format!("tmux::command_tests::{test}");
-        isolated_in(&test, &format!("first_{first:?}"), |fixture| {
-            let second = if first == ROUTES[0] {
-                ROUTES[1]
-            } else {
-                ROUTES[0]
-            };
+        isolated_in(&test, &format!("order_{index}"), |fixture| {
             for order in ORDERS {
                 let pool = new_pool();
-                prefix_failure(first, fixture.clone(), pool, order);
-                prefix_failure(second, fixture.clone(), pool, order);
+                for route in routes {
+                    let mut failure = Failure::new(Fault::PeerClosed, 150, at_steps(order, STEPS));
+                    failure.prefix = 8;
+                    failure.pool = pool;
+                    let outcome = failure.run(route, fixture.clone());
+                    assert_eq!(outcome, command_failed(PEER_CLOSED_DETAIL), "{order:?}");
+                }
                 assert_eq!(charged(pool), "ServerPool(2)");
                 let fake = Fake::new(fixture.clone(), HEALTHY);
-                let third = run(first, &fake, pool, 10_000, |_| {});
+                let third = run(routes[0], &fake, pool, 10_000, |_| {});
                 let exhausted = "tmux server reservation capacity exhausted".to_string();
                 assert_eq!(third, Err(PromptError::Io(exhausted)));
                 assert_eq!((fake.calls("discovery"), fake.calls("submission")), (1, 0));
@@ -764,7 +1091,7 @@ fn tmux_strict_prefix_epipe_preserves_command_error_and_quarantine() {
 fn sent_with(
     route: Route,
     directory: PathBuf,
-    mut script: impl FnMut(usize, &OwnedFd, &[u8]) -> Result<usize, Errno> + 'static,
+    mut script: impl FnMut(usize, &OwnedFd, &[u8]) -> io::Result<usize> + 'static,
 ) -> (Verdict, usize, Fake) {
     let fake = Fake::new(directory, HEALTHY);
     let calls = Rc::new(Cell::new(0));
@@ -798,13 +1125,13 @@ fn expire_in_send(route: Route, directory: PathBuf, prefix: usize, event: AtDead
     let _sending = Sending::with(move |socket, bytes| {
         count.set(count.get() + 1);
         if prefix > 0 && count.get() == 1 {
-            return send_protected(socket, &bytes[..prefix]);
+            return send_real(socket, &bytes[..prefix]);
         }
         let result = match event {
-            AtDeadline::Retry(errno) => Err(errno),
-            AtDeadline::Prefix => send_protected(socket, &bytes[..8]),
+            AtDeadline::Retry(errno) => Err(errno.into()),
+            AtDeadline::Prefix => send_real(socket, &bytes[..8]),
             AtDeadline::Whole => {
-                let sent = send_protected(socket, bytes);
+                let sent = send_real(socket, bytes);
                 // The peer starts the job although this send did not return yet.
                 shutdown(socket, Shutdown::Write).unwrap();
                 sent
@@ -849,14 +1176,14 @@ fn retry_once(route: Route, directory: PathBuf, errno: Errno, prefix: usize) {
     let retry = usize::from(prefix > 0);
     let (outcome, sends, fake) = sent_with(route, directory, move |index, socket, bytes| {
         if index == retry {
-            return Err(errno);
+            return Err(errno.into());
         }
         let slice = if index < retry {
             &bytes[..prefix]
         } else {
             bytes
         };
-        let sent = send_protected(socket, slice)?;
+        let sent = send_real(socket, slice)?;
         sink.borrow_mut().extend_from_slice(&slice[..sent]);
         Ok(sent)
     });
@@ -887,77 +1214,65 @@ fn tmux_submission_checks_live_authority_at_each_operation() {
             }
         }
     });
-    on_both_routes(test, "terminal_failures", |route, fixture| {
-        for (result, detail) in [
-            (Ok(0), "zero progress"),
-            (Err(Errno::IO), "errno 5"),
-            (Err(Errno::CONNRESET), "errno 104"),
-        ] {
-            for prefix in [0, 8] {
-                for is_silent in [true, false] {
-                    fail_in_send(route, fixture.clone(), prefix, result, detail, is_silent);
-                }
+}
+
+#[test]
+fn tmux_terminal_send_failures_keep_their_own_cause() {
+    let test = "tmux_terminal_send_failures_keep_their_own_cause";
+    let matrix = |label: &str, fault| {
+        on_both_routes(test, label, |route, fixture| {
+            for (prefix, limit) in [(0, 150), (0, 1_000), (8, 150), (8, 1_000)] {
+                let mut failure = Failure::new(fault, limit, at_steps(ORDERS[0], STEPS));
+                failure.prefix = prefix;
+                require_command_detail(route, &fixture, &failure);
+                require_fallback(route, &fixture, &failure);
+                require_expiry(route, &fixture, &failure);
             }
+        });
+    };
+    // Every cause has its own processes, so they can run side by side.
+    std::thread::scope(|scope| {
+        for (label, fault) in [
+            ("zero_progress", Fault::ZeroProgress),
+            ("errno_5", Fault::Code(5)),
+            ("errno_104", Fault::Code(104)),
+            ("uncoded", Fault::Uncoded),
+            ("epipe", Fault::PeerClosed),
+        ] {
+            scope.spawn(move || matrix(label, fault));
         }
     });
 }
 
-/// A terminal send failure keeps its own detail unless the client reports one in time. A silent
-/// client still runs at the cutoff.
-fn fail_in_send(
-    route: Route,
-    directory: PathBuf,
-    prefix: usize,
-    result: Result<usize, Errno>,
-    detail: &str,
-    is_silent: bool,
-) {
-    let fake = Fake::new(directory, HEALTHY);
-    fake.set("hold-ready", "");
-    if is_silent {
-        fake.set("hold-exit", "");
-    }
-    let calls = Rc::new(Cell::new(0));
-    let count = Rc::clone(&calls);
-    let _sending = Sending::with(move |socket, bytes| {
-        count.set(count.get() + 1);
-        if prefix > 0 && count.get() == 1 {
-            return send_protected(socket, &bytes[..prefix]);
-        }
-        result
-    });
-    let pool = new_pool();
-    let outcome = run(route, &fake, pool, 1_000, |timeline| {
-        let watch = Watch::start(&fake).hold_disposal();
-        timeline.at(100);
-        fake.release("ready");
-        watch.await_cutoff(100);
-        if !is_silent {
-            let [process, ..] = fake.process();
-            let path = Path::new("/proc").join(process);
-            eventually("own exit", || !path.exists());
-            let seen = timeline.clock.samples();
-            eventually("stamp", || timeline.clock.samples() >= seen + 20);
-        }
-        timeline.at(350);
-        timeline.await_return();
-        assert_eq!(watch.cutoff(), Some((100, 350)));
-        drop(watch);
-        let expected = if prefix > 0 {
-            "ServerPool(1)"
-        } else {
-            "ServerPool(0)"
+/// Complete evidence of an unsuccessful client replaces the transport detail.
+fn require_command_detail(route: Route, fixture: &Path, failure: &Failure) {
+    for (diagnostic, detail) in [
+        (PEER_CLOSED_TEXT, PEER_CLOSED_DETAIL),
+        ("", "'tmux' exited with status 1"),
+    ] {
+        let failure = Failure {
+            diagnostic,
+            pool: new_pool(),
+            ..failure.clone()
         };
-        eventually("capacity", || charged(pool) == expected);
-    });
-    let transport = format!("failed to run 'tmux': popup submission failed: {detail}");
-    let expected = if is_silent {
-        transport.as_str()
-    } else {
-        "'tmux' exited with status 1"
-    };
-    assert_eq!(outcome, command_failed(expected), "{prefix} {detail}");
-    assert_eq!(calls.get(), 1 + usize::from(prefix > 0));
+        let outcome = failure.run(route, fixture.to_path_buf());
+        assert_eq!(outcome, command_failed(detail), "{:?}", failure.fault);
+    }
+}
+
+/// The same failure at or after the deadline stays the original timeout.
+fn require_expiry(route: Route, fixture: &Path, failure: &Failure) {
+    let limit = failure.limit;
+    for fails_at in [limit, limit + 1] {
+        let expired = Failure {
+            fails_at,
+            ends: at_steps(ORDERS[0], [limit + 20, limit + 40, limit + 60]),
+            pool: new_pool(),
+            ..failure.clone()
+        };
+        let outcome = expired.run(route, fixture.to_path_buf());
+        assert_eq!(outcome, timed_out(), "{:?} at {fails_at}", failure.fault);
+    }
 }
 
 /// Lets the attempt end and moves the clock to its cutoff.

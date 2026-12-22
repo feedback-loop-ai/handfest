@@ -506,6 +506,10 @@ struct Faulty {
     distorts_at: Option<usize>,
     attribute_calls: AtomicUsize,
     flag_changes: AtomicUsize,
+    /// Numbered attribute call that panics.
+    panics_at: Option<usize>,
+    /// Blocks every attribute call while it is set.
+    stalled: Option<Arc<AtomicBool>>,
     /// Counts the attribute calls for the test as well.
     counts_in: Option<Arc<AtomicUsize>>,
 }
@@ -518,6 +522,8 @@ impl Faulty {
             loses_at: None,
             refuses_flags_after: None,
             distorts_at: None,
+            panics_at: None,
+            stalled: None,
             attribute_calls: AtomicUsize::new(0),
             flag_changes: AtomicUsize::new(0),
             counts_in: None,
@@ -530,6 +536,10 @@ impl Faulty {
         if let Some(counter) = &self.counts_in {
             counter.store(call, Ordering::SeqCst);
         }
+        if let Some(stalled) = &self.stalled {
+            eventually("end of the stall", || !stalled.load(Ordering::SeqCst));
+        }
+        assert_ne!(self.panics_at, Some(call), "injected panic");
         if self.loses_at.is_some_and(|at| call >= at) {
             self.lost.store(true, Ordering::SeqCst);
         }
@@ -878,6 +888,41 @@ fn tmux_timely_cancellation_is_not_expiry() {
     expiring.join().unwrap();
     family.attempt.require_no_proposal();
     assert_eq!(family.attempt.state(), "Z");
+}
+
+#[test]
+fn tmux_recovery_monitor_outlives_stream_operations() {
+    // The capture of recovery never returns. Its monitor still observes the lost foreground.
+    let family = Family::new(Attempt::ample());
+    let (calls, stalled) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let mut adapters = faultless();
+    adapters[1].counts_in = Some(Arc::clone(&calls));
+    adapters[1].stalled = Some(Arc::clone(&stalled));
+    let cancelled = Arc::clone(&family.dismissal.cancelled);
+    let cancelling = std::thread::spawn(move || {
+        eventually("capture", || calls.load(Ordering::SeqCst) == 1);
+        cancelled.store(true, Ordering::SeqCst);
+    });
+    let exit = family.run(adapters);
+    assert!(stalled.swap(false, Ordering::SeqCst), "returned first");
+    cancelling.join().unwrap();
+    assert_eq!(exit.status, 1);
+    assert!(family.worker.lock().unwrap().is_empty(), "no worker ran");
+    family.attempt.require_no_proposal();
+
+    // A panic during the restoration is a failed restoration.
+    let family = Family::new(Attempt::ample());
+    let typing = family.terminal.answer(b"yes\r");
+    let mut adapters = faultless();
+    adapters[1].panics_at = Some(3);
+    let exit = family.run(adapters);
+    typing.join().unwrap();
+    assert_eq!(exit.status, 1);
+    family.attempt.require_no_proposal();
+    assert_eq!(family.attempt.state(), "B", "no cleanup was verified");
 }
 
 #[test]

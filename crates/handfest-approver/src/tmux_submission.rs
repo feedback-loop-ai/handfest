@@ -17,6 +17,7 @@ use super::tmux_command::{BoundedCommandOutcome, CommandEvidence};
 use super::tmux_control::{connected_pair, send_protected};
 use super::tmux_deadline::{Clock, Observed, Pending, Tick};
 use super::tmux_launch::{spawn_with, Launch, OwnedChild, Taken};
+use super::tmux_outcome::popup_failure;
 use super::tmux_protocol::{
     encode_program, fresh_tag, submission_args, ClientBinding, Mismatch, Stage, Transcript,
 };
@@ -25,6 +26,8 @@ use crate::prompt::PromptError;
 
 /// Part of the cleanup interval that stays reserved after the last command evidence.
 const EVIDENCE_RESERVE: Duration = Duration::from_millis(50);
+
+const UNCAPTURED: &str = "popup client output could not be captured";
 
 /// Captured standard output and error of the submission client.
 type ClientPipes = (OwnedFd, OwnedFd);
@@ -35,6 +38,8 @@ enum SendFailure {
     PeerClosed,
     ZeroProgress,
     System(i32),
+    /// Failure without an operating system code.
+    Transport(io::ErrorKind),
 }
 
 impl SendFailure {
@@ -43,30 +48,18 @@ impl SendFailure {
             Self::PeerClosed => "popup submission failed: EPIPE".to_string(),
             Self::ZeroProgress => "popup submission failed: zero progress".to_string(),
             Self::System(code) => format!("popup submission failed: errno {code}"),
+            Self::Transport(_) => "popup submission failed: transport error".to_string(),
         }
     }
 }
 
 #[cfg(not(test))]
-use self::send_protected as transmit;
-
-/// Send operation of the calling thread. A test can replace it to choose each single result.
-#[cfg(test)]
-fn transmit(socket: &OwnedFd, bytes: &[u8]) -> Result<usize, Errno> {
-    SENDER.with(|sender| match sender.borrow_mut().as_mut() {
-        Some(send) => send(socket, bytes),
-        None => send_protected(socket, bytes),
-    })
+fn transmit(socket: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
+    Ok(send_protected(socket, bytes)?)
 }
 
 #[cfg(test)]
-pub(crate) type SendStep = Box<dyn FnMut(&OwnedFd, &[u8]) -> Result<usize, Errno>>;
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SENDER: std::cell::RefCell<Option<SendStep>> =
-        const { std::cell::RefCell::new(None) };
-}
+use self::seams::transmit;
 
 /// First event that ends a submission without a complete transcript.
 enum Stop {
@@ -74,6 +67,8 @@ enum Stop {
     Send(SendFailure),
     /// The transcript or the connected client refused the attempt.
     Mismatch(Mismatch),
+    /// The client ended without success.
+    Exited,
     Failed(String),
 }
 
@@ -82,9 +77,12 @@ impl Stop {
         Self::Failed(err.to_string())
     }
 
-    /// Whether the client may still end by itself and explain the failure.
-    const fn keeps_client(&self) -> bool {
-        matches!(self, Self::Send(_) | Self::Mismatch(Mismatch::ClientGone))
+    /// Whether the end of the client may explain the failure better than the event itself.
+    const fn is_refinable(&self) -> bool {
+        matches!(
+            self,
+            Self::Send(_) | Self::Exited | Self::Mismatch(Mismatch::ClientGone)
+        )
     }
 
     /// Public error of this event when the client supplies no better one.
@@ -95,6 +93,7 @@ impl Stop {
                 return command_failed("no attached tmux client found".to_string());
             }
             Self::Send(failure) => failure.detail(),
+            Self::Exited => UNCAPTURED.to_string(),
             Self::Mismatch(Mismatch::Malformed(detail)) => (*detail).to_string(),
             Self::Failed(detail) => detail.clone(),
         };
@@ -125,10 +124,10 @@ struct Sender {
 
 impl Sender {
     /// Applies one send result. Returns whether another send may follow at once.
-    fn account(&mut self, result: Result<usize, Errno>) -> Result<bool, SendFailure> {
+    fn account(&mut self, result: io::Result<usize>) -> Result<bool, SendFailure> {
         let failure = match result {
-            Err(Errno::INTR) => return Ok(true),
-            Err(Errno::AGAIN) => return Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => return Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(false),
             Ok(count) if count > 0 => {
                 self.sent += count;
                 let is_partial = self.sent < self.program.len();
@@ -139,8 +138,11 @@ impl Sender {
                 return Ok(is_partial);
             }
             Ok(_) => SendFailure::ZeroProgress,
-            Err(Errno::PIPE) => SendFailure::PeerClosed,
-            Err(err) => SendFailure::System(err.raw_os_error()),
+            Err(err) => match err.raw_os_error() {
+                Some(code) if code == Errno::PIPE.raw_os_error() => SendFailure::PeerClosed,
+                Some(code) => SendFailure::System(code),
+                None => SendFailure::Transport(err.kind()),
+            },
         };
         self.socket = None;
         Err(failure)
@@ -259,7 +261,8 @@ impl<'a> Submission<'a> {
         }
     }
 
-    /// Runs until the client is gone and both captures ended.
+    /// Runs until the client succeeded and both captures ended. An unsuccessful exit ends the
+    /// attempt at once, whatever is still outstanding on the captures.
     fn monitor(&mut self) -> Result<(), Stop> {
         let (clock, limit) = (self.attempt.clock(), self.attempt.limit());
         loop {
@@ -273,6 +276,9 @@ impl<'a> Submission<'a> {
                 self.open_admission()?;
             }
             self.poll_child();
+            if self.has_failed() {
+                return Err(Stop::Exited);
+            }
             if self.is_drained() {
                 return Ok(());
             }
@@ -280,11 +286,22 @@ impl<'a> Submission<'a> {
         }
     }
 
+    fn has_failed(&self) -> bool {
+        let status = self.status.as_ref().map(Observed::value);
+        matches!(status, Some(Ok(Some(status))) if !status.success())
+    }
+
     /// Records the final status once. A wait error keeps the child and loses only the evidence.
     fn poll_child(&mut self) {
         let Some(child) = &mut self.child else {
             return;
         };
+        #[cfg(test)]
+        let observed = match seams::held_wait() {
+            Some(held) => Observed::after(self.attempt.clock(), || held),
+            None => child.poll_status(self.attempt.clock()),
+        };
+        #[cfg(not(test))]
         let observed = child.poll_status(self.attempt.clock());
         if matches!(observed.value(), Ok(None)) {
             return;
@@ -358,7 +375,7 @@ impl<'a> Submission<'a> {
         }
     }
 
-    /// Classifies a client that ended by itself.
+    /// Classifies a client that ended with success, or whose status could not be observed.
     fn finish(self) -> BoundedCommandOutcome {
         let attempt = self.attempt;
         let is_whole = self.transcript.is_complete() && self.sender.is_complete() && self.admitted;
@@ -369,22 +386,21 @@ impl<'a> Submission<'a> {
         let failed =
             |detail: &str| BoundedCommandOutcome::Completed(Err(command_io(detail.to_string())));
         match selected {
-            None => failed("popup client output could not be captured"),
-            Some((status, _)) if status.success() && !is_whole => {
-                failed("popup client ended with an incomplete transcript")
-            }
-            Some((status, output)) => {
+            None => failed(UNCAPTURED),
+            Some(_) if !is_whole => failed("popup client ended with an incomplete transcript"),
+            Some((_, output)) => {
                 // The framed transcript is private and never becomes public output.
                 let output = CommandOutput {
                     stdout: Vec::new(),
                     stderr: output.stderr,
                 };
-                BoundedCommandOutcome::Completed(command_result("tmux", status, output))
+                BoundedCommandOutcome::Completed(Ok(output))
             }
         }
     }
 
-    /// Closes the attempt at the first failure, then collects command evidence up to its limit.
+    /// Closes the attempt at the first failure, ends the client at once and collects command
+    /// evidence up to its limit. A client that is already gone keeps its own status.
     fn abort(mut self, stop: &Stop) -> BoundedCommandOutcome {
         let (attempt, clock) = (self.attempt, self.attempt.clock());
         let cutoff = attempt.revoke(match stop {
@@ -393,30 +409,34 @@ impl<'a> Submission<'a> {
         });
         self.sender.socket = None;
         let is_expired = !cutoff.ended.is_before(attempt.limit());
-        let keeps_client = stop.keeps_client() && !is_expired;
-        if let Some(child) = self.child.as_mut().filter(|_| !keeps_client) {
+        if let Some(child) = &mut self.child {
             child.terminate();
         }
         let limit = evidence_limit(cutoff.cleanup);
         while !self.is_drained() && clock.now().is_before(limit) {
+            #[cfg(test)]
+            seams::start_round();
             self.stdout.pump(clock);
             self.stderr.pump(clock);
             self.poll_child();
             clock.pause(limit);
         }
+        #[cfg(test)]
+        seams::record_stamps(self.status.as_ref(), [&self.stdout, &self.stderr]);
         if is_expired {
             return BoundedCommandOutcome::TimedOut;
         }
-        // The status of a client that this process terminated says nothing about the command.
-        if keeps_client {
+        if stop.is_refinable() {
             self.refine_failure(stop, limit);
         }
         failed_submission()
     }
 
-    /// Prefers the diagnostic of an unsuccessful client over the recorded transport failure.
+    /// Prefers the result of an unsuccessful client over the recorded event. Only a client that
+    /// received the whole program can report the end of a popup.
     fn refine_failure(self, stop: &Stop, limit: Tick) {
         let attempt = self.attempt;
+        let was_submitted = matches!(stop, Stop::Exited) && self.sender.is_complete();
         let Some((status, output)) = self.into_evidence().select(limit) else {
             return;
         };
@@ -425,7 +445,11 @@ impl<'a> Submission<'a> {
             return;
         }
         if let Err(err) = command_result("tmux", status, output) {
-            attempt.refine(Err(command_failed(err.to_string())));
+            attempt.refine(if was_submitted {
+                popup_failure(&err)
+            } else {
+                Err(command_failed(err.to_string()))
+            });
         }
     }
 }
@@ -434,4 +458,59 @@ impl<'a> Submission<'a> {
 fn evidence_limit(cleanup: Tick) -> Tick {
     let reserve = u64::try_from(EVIDENCE_RESERVE.as_nanos()).unwrap_or(u64::MAX);
     Tick::from_ns(cleanup.ns().saturating_sub(reserve))
+}
+
+/// Test seams of the calling thread at the send, the final wait and the collected evidence.
+#[cfg(test)]
+pub(crate) mod seams {
+    use std::cell::RefCell;
+    use std::io;
+    use std::os::fd::OwnedFd;
+    use std::process::ExitStatus;
+
+    use super::send_protected;
+    use crate::tmux::tmux_capture::Drain;
+    use crate::tmux::tmux_deadline::{Observed, Tick};
+
+    pub(crate) type SendStep = Box<dyn FnMut(&OwnedFd, &[u8]) -> io::Result<usize>>;
+    /// Decides before each poll whether the real wait may be observed. An error is what the poll
+    /// reports in its place.
+    pub(crate) type WaitStep = Box<dyn FnMut() -> io::Result<bool>>;
+
+    thread_local! {
+        pub(crate) static SENDER: RefCell<Option<SendStep>> = const { RefCell::new(None) };
+        pub(crate) static WAITER: RefCell<Option<WaitStep>> = const { RefCell::new(None) };
+        /// Runs before each round of observations after the first failure.
+        pub(crate) static ROUND: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+        /// When production observed the wait, the end of stdout and the end of stderr.
+        pub(crate) static STAMPS: RefCell<[Option<Tick>; 3]> = const { RefCell::new([None; 3]) };
+    }
+
+    pub(super) fn start_round() {
+        if let Some(mut round) = ROUND.take() {
+            round();
+            ROUND.set(Some(round));
+        }
+    }
+
+    pub(super) fn record_stamps<T>(status: Option<&Observed<T>>, streams: [&Drain; 2]) {
+        let [stdout, stderr] = streams.map(|stream| stream.end().map(Observed::at));
+        STAMPS.set([status.map(Observed::at), stdout, stderr]);
+    }
+
+    pub(super) fn transmit(socket: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
+        SENDER.with(|sender| match sender.borrow_mut().as_mut() {
+            Some(send) => send(socket, bytes),
+            None => Ok(send_protected(socket, bytes)?),
+        })
+    }
+
+    /// Result that stands in for the real wait, if any.
+    pub(super) fn held_wait() -> Option<io::Result<Option<ExitStatus>>> {
+        WAITER.with(|waiter| match waiter.borrow_mut().as_mut()?() {
+            Ok(true) => None,
+            Ok(false) => Some(Ok(None)),
+            Err(err) => Some(Err(err)),
+        })
+    }
 }

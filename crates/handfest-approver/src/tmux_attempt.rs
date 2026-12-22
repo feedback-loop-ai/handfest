@@ -35,8 +35,10 @@ const MAX_RESULT_BYTES: u64 = 64;
 const MAX_CONFIRMATION_BYTES: u64 = 256;
 /// Attempts to find an unused private parent name.
 const MAX_PARENT_ATTEMPTS: usize = 64;
-/// Longest pause between two disposal attempts after the decision.
-const DISPOSAL_BACKOFF: Duration = Duration::from_millis(250);
+/// Longest pause between two attempts to retire or remove the private files.
+const RETIREMENT_BACKOFF: Duration = Duration::from_millis(25);
+/// Longest pause between two release checks after the decision.
+const RELEASE_BACKOFF: Duration = Duration::from_millis(250);
 
 /// Why the charge of a claimed job without a terminal record is never returned.
 const NO_RELEASE_RECORD: &str = "the registered job ended without a release record";
@@ -430,6 +432,16 @@ impl AttemptFiles {
     }
 }
 
+/// Next pause of the retained disposal, or `None` once it is complete.
+pub(crate) fn pause_after(disposal: &Disposal, previous: Duration) -> Option<Duration> {
+    let longest = match disposal {
+        Disposal::Complete => return None,
+        Disposal::Faulted(_) => RETIREMENT_BACKOFF,
+        Disposal::Pending | Disposal::Quarantined(_) => RELEASE_BACKOFF,
+    };
+    Some((previous * 2).clamp(POLL_INTERVAL, longest))
+}
+
 /// Public result of the attempt, fixed by its first terminal event.
 pub(crate) type Verdict = Result<ApprovalOutcome, PromptError>;
 
@@ -696,10 +708,10 @@ impl Drop for Attempt {
         self.revoke(timed_out());
         let facts = self.facts();
         drop(self.files.request(&self.clock, move |files| {
-            let mut backoff = POLL_INTERVAL;
-            while files.dispose(facts()) != Disposal::Complete {
-                std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(DISPOSAL_BACKOFF);
+            let mut pause = Duration::ZERO;
+            while let Some(next) = pause_after(&files.dispose(facts()), pause) {
+                std::thread::sleep(next);
+                pause = next;
             }
         }));
     }

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use rustix::fs::{flock, FlockOperation};
 
 use super::tests::{free_slots, isolated_in, registration, Job};
-use super::tmux_attempt::{denied, timed_out, Attempt, Disposal, Outer, Proposal};
+use super::tmux_attempt::{denied, pause_after, timed_out, Attempt, Disposal, Outer, Proposal};
 use super::tmux_control::{Cutoff, CLEANUP_GRACE};
 use super::tmux_deadline::Clock;
 use super::tmux_launch::{Disposition, DispositionSource};
@@ -514,6 +514,27 @@ fn tmux_disposal_removes_only_listed_entries() {
         fs::read_dir(base.path()).unwrap().next().is_none()
     });
     eventually("one credit", || pool.reserve().is_ok());
+}
+
+#[test]
+fn tmux_retained_disposal_backs_off_by_its_cause() {
+    let pauses = |disposal: &Disposal| {
+        let mut pause = Duration::ZERO;
+        [(); 8].map(|()| {
+            pause = pause_after(disposal, pause).unwrap();
+            pause.as_millis()
+        })
+    };
+    let faulted = Disposal::Faulted(Fault::Foreign);
+    assert_eq!(pauses(&faulted), [5, 10, 20, 25, 25, 25, 25, 25]);
+    for waiting in [Disposal::Pending, Disposal::Quarantined("fixture")] {
+        assert_eq!(pauses(&waiting), [5, 10, 20, 40, 80, 160, 250, 250]);
+        // A fault after long release checks is retried at its own pace at once.
+        let long = Duration::from_millis(250);
+        assert_eq!(pause_after(&waiting, long), Some(long));
+        assert_eq!(pause_after(&faulted, long), Some(Duration::from_millis(25)));
+    }
+    assert_eq!(pause_after(&Disposal::Complete, Duration::ZERO), None);
 }
 
 /// Publishes into a directory that turns read-only while the staged file exists.

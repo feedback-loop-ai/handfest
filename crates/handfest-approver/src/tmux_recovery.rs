@@ -163,10 +163,7 @@ impl Recovery<'_> {
             record_cleanup(&state)?;
             return Err(failure);
         }
-        let (input, output) = streams().map_err(RoleFailure::failed)?;
-        let adapter = Arc::clone(&self.env.adapter);
-        let snapshot = StreamSnapshot::capture(adapter, input, output)
-            .map_err(|refused| RoleFailure::from(refused.cause))?;
+        let streams = self.retain_streams(streams)?;
         let spawn = spawn_worker(self.env);
         let result = match Supervised::launch(self.env, prelude, spawn, Some(challenge)) {
             Err(failure) => Err(failure),
@@ -180,7 +177,25 @@ impl Recovery<'_> {
                 result
             }
         };
-        conclude(&state, result, snapshot.verify(snapshot.put_back()))
+        conclude(&state, result, restore(&streams))
+    }
+
+    /// Records the original stream state on a retained owner. Nothing is changed yet.
+    fn retain_streams(&self, streams: OpenStreams) -> Result<RetainedStreams, RoleFailure> {
+        let owner = Owner::start("handfest-recovery-streams", None).map_err(RoleFailure::failed)?;
+        let adapter = Arc::clone(&self.env.adapter);
+        let captured = owner.request(
+            &self.env.clock,
+            move |retained| -> Result<(), RoleFailure> {
+                let (input, output) = streams().map_err(RoleFailure::failed)?;
+                let snapshot = StreamSnapshot::capture(adapter, input, output)
+                    .map_err(|refused| RoleFailure::from(refused.cause))?;
+                *retained = Some(snapshot);
+                Ok(())
+            },
+        );
+        self.env.settle(&captured, &mut || self.check())??;
+        Ok(owner)
     }
 
     fn supervise(
@@ -205,6 +220,21 @@ impl Recovery<'_> {
         self.channel.report(Record::Ready(challenge))?;
         worker.await_completion(env, &mut watch)
     }
+}
+
+/// Owner of the original stream state. This thread never touches the streams itself.
+type RetainedStreams = Owner<Option<StreamSnapshot>>;
+
+/// Puts the streams back on their owner after the worker is gone. This has no limit of its own.
+fn restore(streams: &RetainedStreams) -> Restoration {
+    let restored = streams.request(&Clock::default(), |retained| {
+        retained
+            .as_ref()
+            .map(|snapshot| snapshot.verify(snapshot.put_back()))
+    });
+    await_owner(&restored)
+        .flatten()
+        .unwrap_or_else(|| Restoration::Failed("popup stream owner ended".to_string()))
 }
 
 /// Records verified cleanup, then selects the report. Only a buffered-tail denial survives the loss
