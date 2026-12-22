@@ -2,7 +2,6 @@
 """Exercise the review packet runner on temporary repositories and disposable clones."""
 
 from collections import Counter
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -20,7 +19,7 @@ RUNNER = ROOT / "scripts/check-review-packet.py"
 PACKET = "docs/reference/p256-review-packet.md"
 P256 = "crates/handfest-anchors/src/p256.rs"
 FIXTURES = "crates/handfest-anchors/tests/fixtures/p256"
-JSON_NUM = "crates/handfest-core/src/json_num.rs"  # in scope, outside the digest block
+JSON_NUM = "crates/handfest-core/src/json_num.rs"
 OFFLINE = {  # rules in each expect block
     "reviewed-files": 29,
     "toolchain": 2,
@@ -32,7 +31,7 @@ OFFLINE = {  # rules in each expect block
     "duplicate-versions": 1,
 }
 NETWORK = ("fetch", "nist-upstream", "wycheproof-upstream", "upstream-statements", "crate-archives")
-REVIEWED = (
+REVIEWED = (  # the here-document; the same block checks JSON_NUM beside it
     P256,
     "crates/handfest-anchors/src/p256_tests.rs",
     "crates/handfest-anchors/src/ssh_sk_p256.rs",
@@ -338,24 +337,14 @@ def inventory(text):
         if wanted is not None and len(command.rules) != wanted:
             problems.append(f"{command.name} has {len(command.rules)} rule(s), expected {wanted}")
         if command.name == "reviewed-files":
-            listed = re.findall(r"^[0-9a-f]{64}  (.+)$", command.script, re.MULTILINE)
-            problems += difference("reviewed file", listed, REVIEWED)
+            listed = re.findall(r"^(?:shared=')?[0-9a-f]{64}  ([^'\n]+)'?$", command.script, re.MULTILINE)
+            problems += difference("reviewed file", listed, (JSON_NUM, *REVIEWED))
     return problems
-
-
-def json_num_matches(root):
-    """Compare the reviewed file outside the digest block with the digest the packet states."""
-    stated = re.findall(rf"^([0-9a-f]{{64}})  {re.escape(JSON_NUM)}$",
-                        (root / PACKET).read_text(encoding="utf-8"), re.MULTILINE)
-    return stated == [hashlib.sha256((root / JSON_NUM).read_bytes()).hexdigest()]
 
 
 class PacketInventory(unittest.TestCase):
     def test_real_packet_holds_every_block_rule_and_reviewed_file(self):
         self.assertEqual(inventory((ROOT / PACKET).read_text(encoding="utf-8")), [])
-
-    def test_reviewed_file_outside_the_block_matches_its_digest(self):
-        self.assertTrue(json_num_matches(ROOT), JSON_NUM)
 
     def test_network_checks_stop_at_a_mismatch_under_plain_bash(self):
         """Feed wrong downloads to each block, as a reviewer without the runner would see them."""
@@ -420,16 +409,14 @@ class PacketControls(unittest.TestCase):
         self.full_run("primitive", "exit status 1")
 
     def test_altered_reviewed_file_is_named(self):
-        source = (self.repo / P256).read_text(encoding="utf-8")
-        commit(self.repo, {P256: source + "// altered\n"})
-        done = self.full_run("reviewed-files", "exit status 1")
-        self.assertIn(f"{P256}: FAILED", done.stderr.splitlines())
-
-    def test_altered_reviewed_file_outside_the_block_is_noticed(self):
-        self.assertTrue(json_num_matches(self.repo))
-        source = (self.repo / JSON_NUM).read_text(encoding="utf-8")
-        commit(self.repo, {JSON_NUM: source + "// altered\n"})
-        self.assertFalse(json_num_matches(self.repo))
+        for name in (P256, JSON_NUM):
+            with self.subTest(name=name):
+                source = (self.repo / name).read_text(encoding="utf-8")
+                commit(self.repo, {name: source + "// altered\n"})
+                done = self.full_run("reviewed-files", "exit status 1")
+                self.assertEqual([line for line in done.stderr.splitlines() if line.endswith(": FAILED")],
+                                 [f"{name}: FAILED"])
+                git(self.repo, "reset", "--quiet", "--hard", self.base)
 
     def test_wrong_expected_count_is_named(self):
         self.edit(('"accepted":3,', '"accepted":4,'))
@@ -444,6 +431,8 @@ class PacketControls(unittest.TestCase):
         prose = re.sub("(?m)^```(sh packet|expect):corpora.*$", "```text", blocks)
         rule = "1 test result: ok. 28 passed; 0 failed; 0 ignored;\n"
         digest = re.search(rf"^[0-9a-f]{{64}}  {re.escape(P256)}\n", self.packet, re.MULTILINE)[0]
+        shared = re.search(rf"^shared='[0-9a-f]{{64}}  {re.escape(JSON_NUM)}'\n",
+                           self.packet, re.MULTILINE)[0]
         fetch = "```sh packet:fetch tools:cargo network\ncargo fetch --locked\n```\n"
         for changes, problems in (
             ([(blocks, "")], ["missing offline block corpora"]),
@@ -453,6 +442,7 @@ class PacketControls(unittest.TestCase):
              ["reviewed-files has 28 rule(s), expected 29", f"missing reviewed file {P256}"]),
             ([(digest, digest.replace("p256.rs", "p256_tests.rs"))],
              [f"missing reviewed file {P256}", f"unexpected reviewed file {REVIEWED[1]}"]),
+            ([(shared, "")], [f"missing reviewed file {JSON_NUM}"]),
             ([(fetch, "")], ["missing network block fetch"]),
             ([(fetch, fetch.replace("packet:fetch", "packet:other"))],
              ["missing network block fetch", "unexpected network block other"]),

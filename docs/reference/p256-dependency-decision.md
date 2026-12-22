@@ -280,13 +280,7 @@ An earlier comparison of 20 December 2026 used an HF-105 candidate. Each of its 
 | 6 | Repeating the resolution offline gives identical lockfiles | **Confirmed** against the copy. Two new runs per example with `cargo +1.98.0 generate-lockfile --offline` gave the digests of row 4 each time | A disposable copy of the index entries of 20 December 2026. A current index may select other versions, `unverified U15` |
 | 7 | The registry checksum of 0.14.0 is `d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a` | **Confirmed** against the copy. No archive was downloaded | Index copy, and the second lockfile copy |
 
-The examples are two manifests, not this workspace. The first has these dependencies. The second adds `p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }`.
-
-```toml
-sha2 = { version = "=0.10.9", default-features = false }
-ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["rand_core"] }
-rand_core = { version = "=0.6.4", features = ["getrandom"] }
-```
+The examples are two manifests, not this workspace. The first pins `sha2`, `ed25519-dalek` and `rand_core` at the versions locked here. The second adds `p256` 0.14.0 with only `ecdsa`. Both are given in full under [repeating the small examples](#commands-that-repeat-the-small-examples).
 
 [Issue 19](https://github.com/feedback-loop-ai/handfest/issues/19) also calls the existing `ed25519-dalek` and `sha2` dependencies audited. This repository holds no evidence for that (`unverified U12`).
 
@@ -340,7 +334,7 @@ For the reviewer, the packet lists eight [open questions](p256-review-packet.md#
 | U12 | That `ed25519-dalek` and `sha2` are audited, as issue 19 says | No report is named. Start at `https://github.com/dalek-cryptography/curve25519-dalek` and `https://github.com/RustCrypto/hashes` |
 | U13 | That either line builds on Rust 1.88 with what it adds | `cargo +1.88.0 check` in the throwaway crate from U1, at the versions from U2 |
 | U14 | That the adapter and revocation tests pass with a library behind `verify_prehash` | The disposable adapter in the clone from U2, then the two commands of the adapter item |
-| U15 | That a current index gives the counts of the small examples | Two new packages with the dependencies above, then `cargo +1.98.0 generate-lockfile` in each |
+| U15 | That a current index gives the counts of the small examples | [Repeating the small examples](#commands-that-repeat-the-small-examples) |
 | U16 | That an independent party has reviewed the current verifier | No command exists. It needs an outside report |
 | U17 | That HF-904 changes nothing here | See [below](#statements-bound-to-this-revision) |
 | U18 | That the workspace tests pass on slow storage | See HF-910 [below](#statements-bound-to-this-revision) |
@@ -365,6 +359,41 @@ diff ../before.txt ../after.txt || true
 ```
 
 Save them to a file and run it with `bash`. `cargo add` also updates the lockfile. If the diff shows that an existing version or requirement moved, the line fails the policy item. Both checks are expected to exit 3, because the workspace fails today. Compare the violations in the two reports by check, code, crate and version. Both reports must end with the four check results. A report without them is a failed run, not a baseline.
+
+### Commands that repeat the small examples
+
+Run them in a new empty directory outside any Cargo workspace. They need the network and Rust 1.98.0. They resolve metadata only and build nothing.
+
+```bash
+set -euo pipefail
+export CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
+mkdir before proposed
+cat > before/Cargo.toml <<'MANIFEST'
+[package]
+name = "metadata-only"
+version = "0.0.0"
+publish = false
+edition = "2021"
+rust-version = "1.88"
+[lib]
+path = "empty.rs"
+[dependencies]
+sha2 = { version = "=0.10.9", default-features = false }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["rand_core"] }
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
+MANIFEST
+cp before/Cargo.toml proposed/Cargo.toml
+echo 'p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }' >> proposed/Cargo.toml
+for example in before proposed; do
+  touch "$example/empty.rs"
+  (cd "$example" && cargo +1.98.0 generate-lockfile)
+  echo "$example: $(grep -c '^checksum = ' "$example/Cargo.lock") registry packages"
+  awk -F'"' '/^name = /{print $2}' "$example/Cargo.lock" | sort | uniq -d | paste -sd, -
+  sha256sum "$example/Cargo.lock"
+done
+```
+
+On 23 December 2026 these lines ran offline (`CARGO_NET_OFFLINE=true`) with the index copy (`checked`). They gave 26 and 55 packages, no name twice in the first example, the seven names of row 5 in the second, and both digests of row 4. The package name and version are part of the lockfile, so other values change its digest. The `fallback` setting is the one used on 20 December. Leaving it out gave the same digests with this copy, but may not with a current index, which can also select newer versions.
 
 ### Commands that read 0.13.2
 

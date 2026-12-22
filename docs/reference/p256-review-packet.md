@@ -17,7 +17,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 ## Content under review
 
 * The reviewed files are those of `552f6662922a54398e3e20124a4b0cbf60648f4e`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
-* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. The query does not follow `scripts/test-review-packet.py`, so a later commit that changes only those tests is left out. These steps were followed against a local clone only (`unverified U5`).
+* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
 git clone https://github.com/feedback-loop-ai/handfest.git
@@ -26,6 +26,7 @@ revision=$(git log -1 --format=%H -- docs/reference/p256-review-packet.md script
 git checkout --detach "$revision"
 ```
 
+* The query leaves out a later commit that changes only `scripts/test-review-packet.py` or the decision record. The record in that checkout can therefore lack later corrections and test results. Read the current one with `git show origin/HEAD:docs/reference/p256-dependency-decision.md`.
 * Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=8 failed=0 not_verified=5`, the revision and the umask (`internal`).
 * The runner alone does not notice a block or file that was removed from this packet. `python3 scripts/test-review-packet.py` does. It also damages disposable clones to show that the runner fails (`internal`).
 * The runner is a convenience. To run a block by hand, save its lines to a file outside the clone and run `bash -euo pipefail <file>` from the repository root. Without these options a failed comparison in the middle of a block can go unnoticed. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
@@ -40,16 +41,12 @@ git checkout --detach "$revision"
 | Shared code on the verification path | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs), [json_num.rs](../../crates/handfest-core/src/json_num.rs) |
 | Tests, fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
 
-`json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`. It is in scope but not in the `reviewed-files` block, so the runner does not check it. `python3 scripts/test-review-packet.py` does. Its SHA-256 at the base revision (`checked`):
-
-```text
-a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs
-```
+`json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`.
 
 Out of scope:
 
 * All other workspace code. The commands compile some of it, but the packet asks for no opinion on it.
-* Mandate canonicalization and the policy gate. The adapters receive a mandate or revocation and return a verified signer. What that signer may do is decided elsewhere.
+* Mandate canonicalization and the policy gate, and the parser and renderer of revocation text in [core revocation.rs](../../crates/handfest-core/src/revocation.rs). Open question 8 asks only whether an adapter binds the text it is given. The adapters receive a mandate or revocation and return a verified signer. What that signer may do is decided elsewhere.
 * Ed25519, SHA-256 and every other registry dependency.
 * Authenticator hardware and key generation. The verifier handles public inputs only.
 
@@ -123,8 +120,11 @@ cargo fetch --locked
 
 ### 1. Reviewed files
 
+One `sha256sum` call checks 30 files: `json_num.rs` from the first line and the 29 in the list. Any difference in any of them fails the block and prints `<path>: FAILED`. The `expect` lines repeat the list only.
+
 ```sh packet:reviewed-files tools:sha256sum
-sha256sum --check --strict <<'DIGESTS'
+shared='a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs'
+sha256sum --check --strict - <(echo "$shared") <<'DIGESTS'
 dc7f0eb44aadbc98cdb1ee5dcb906aeabdc8702894138357553386a5b5465036  crates/handfest-anchors/src/p256.rs
 7efe4792dabb7cc4c410f5816400f9bcac75a73baa27152ebca62ca7af3daca7  crates/handfest-anchors/src/p256_tests.rs
 6e9d6276396bf4f4b635cca00c36eebe398bfdd3db238a13889fbe387c5a6387  crates/handfest-anchors/src/ssh_sk_p256.rs
