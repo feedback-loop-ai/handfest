@@ -1,0 +1,88 @@
+# HF-110 verification quickstart
+
+## Setup
+
+This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
+
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum` and its checkpoint log with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` holds a permit, a denial, sum totals and one revocation with a real test-key signature. Commit the generator source and new digests. Commit no private key. Tests work only on copies.
+
+Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
+
+```bash
+set -euo pipefail
+(cd crates/handfest-ledger/tests/fixtures/hf110 && sha256sum --check SHA256SUMS)
+
+cargo test --locked -p handfest-core --test receipt_v2_gate_tests
+cargo test --locked -p handfest-ledger --test reconciliation_tests
+cargo test --locked -p handfest-ledger --test transition_boundary_tests
+cargo test --locked -p handfest-ledger --test revocation_evidence_tests
+cargo test --locked -p handfest-ledger --test coverage_witness_tests
+cargo test --locked -p handfest-ledger --lib -- write_tests transition_tests
+cargo test --locked -p handfest-cli --test transition_cli_tests
+for crate in handfest-exec handfest-http handfest-mcp; do
+    cargo test --locked -p "$crate" --test transition_required_tests
+done
+
+disk_tmp=$(mktemp -d "$PWD/target/hf110-disk.XXXXXX")
+mem_tmp=$(mktemp -d /dev/shm/hf110.XXXXXX)
+for dir in "$disk_tmp" "$mem_tmp"; do
+    stat -f -c %T "$dir"
+    TMPDIR="$dir" cargo test --locked -p handfest-ledger --test reconciliation_tests \
+        four_writer_races -- --exact --nocapture
+    TMPDIR="$dir" cargo test --locked -p handfest-ledger --test transition_boundary_tests \
+        transition_writer_races -- --exact --nocapture
+done
+
+python3 -I scripts/check-hf110-prior-program.py --prior 873183a6ef778cfbb07e911806e718e6e95fcade
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --all-features --locked
+bash plugins/tests/test-hooks.sh
+```
+
+The prior-program script makes its own temporary worktree, target directory, keys and ledgers. It runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt.
+
+### Coverage
+
+Follow the instrumented LLVM procedure in the [HF-109 quickstart](../071-hf-109/quickstart.md#affected-production-coverage) with branch coverage, applied to every changed production file. Report line and branch counts separately. Name each uncovered line with its reason, including Windows-only quoting that a Linux run cannot reach.
+
+### Mutation and review controls
+
+Apply each mutation to a disposable copy, run the named test, expect failure and restore the source.
+
+| Mutation | Must fail |
+| --- | --- |
+| Remove one reached revocation observation while keeping the verdict | `revocation_evidence_tests` digest assertion |
+| Take counter deltas from request facts and drop one charge | `reconciliation_tests` totals |
+| Skip the boundary hash comparison, then the entry hash comparison | tamper cases |
+| Omit a tombstone view, or keep the old revocation table name | the raw old-statement cases |
+| Accept a checkpoint without the ledger tip after the boundary | `coverage_witness_tests` |
+| Skip revocation authentication or witness verification in the transition | failing-source cases |
+| Evaluate the reason separately from the frame using an altered snapshot | stored reason case |
+
+Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
+
+```sh
+git rev-list --parents -n 1 238033ed6
+git show --remerge-diff 238033ed6
+git diff 238033ed6^1 238033ed6 -- crates/handfest-core/src/revocation.rs
+git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
+```
+
+## Expected results
+
+- Fixture digests match before and after every refused write, read-only audit and transition attempt on the pre-revocation files.
+- In the US1 scenario exactly one of four retries permits. The root shows 2 calls and 5 USD. The child shows 2 calls, 5 USD and 3 EUR. A separate process sees the same totals and the further request is denied without charge.
+- All 48 races on each filesystem stay within budget and equal the committed charges. Any lock or hot-journal refusal is printed and counted with no retry, and leaves no partial state.
+- Each injected failure leaves prior counts, tip, counters and log bytes. The next accepted record links to the prior tip.
+- Each alteration returns `LedgerError::Integrity` and leaves the file digest unchanged. The unaltered control passes.
+- A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
+- Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
+- Old programs from `873183a6e` are refused and every file digest is unchanged.
+- The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
+- All gates pass. A failure is reported with its output.
+
+Not covered: the `04f08b8` journal-mode rewrite described in the [plan](plan.md#open-requirement-defect), real OpenTimestamps confirmation, Windows execution and correctness of carried amounts.

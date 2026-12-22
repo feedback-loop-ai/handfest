@@ -1,0 +1,102 @@
+# HF-110 data model
+
+## State and constraints
+
+### Layouts
+
+The layout is identified by exact DDL, as now. There is no version flag to disagree with the tables.
+
+| Layout | Objects | Writable | Audit | Transition |
+| --- | --- | --- | --- | --- |
+| Pre-revocation | `receipts`, `quota_calls`, `quota_sums` and the receipt index | No, `PreRevocation` | Refused | Refused |
+| v1 | The present schema | No, `TransitionRequired` | Read-only | Accepted |
+| v2 | Below | Yes | Yes | `AlreadyTransitioned` |
+| Anything else | Altered, partial or extra objects | No, `Integrity` | Refused | Refused |
+
+An empty file becomes v2 with an empty boundary in one transaction. Classification happens before any pragma that can write.
+
+### v2 objects
+
+```sql
+CREATE TABLE receipts_v1 (  -- same columns and constraints as the v1 receipts table
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, prev_receipt_hash TEXT,
+    receipt_hash TEXT NOT NULL UNIQUE, chain_ids_json TEXT NOT NULL, actor_key TEXT NOT NULL,
+    action TEXT NOT NULL, resource_kind TEXT NOT NULL, resource_id TEXT NOT NULL,
+    timestamp INTEGER NOT NULL, verdict TEXT NOT NULL, deny_reason TEXT);
+CREATE TABLE receipts_v2 (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, frame BLOB NOT NULL, detail TEXT,
+    entry_hash TEXT NOT NULL);
+CREATE TABLE coverage_boundary (
+    id INTEGER PRIMARY KEY CHECK (id = 1), v1_count INTEGER NOT NULL CHECK (v1_count >= 0),
+    v1_tip_hash TEXT, boundary_hash TEXT NOT NULL);
+CREATE TABLE carried_calls (
+    mandate_id TEXT PRIMARY KEY, calls INTEGER NOT NULL CHECK (calls >= 0));
+CREATE TABLE carried_sums (
+    mandate_id TEXT NOT NULL, unit TEXT NOT NULL, field TEXT NOT NULL, total TEXT NOT NULL,
+    PRIMARY KEY (mandate_id, unit, field));
+CREATE VIEW receipts AS SELECT 'handfest-ledger-v2' AS ledger_format;
+CREATE VIEW revocations AS SELECT 'handfest-ledger-v2' AS ledger_format;
+```
+
+`revocation_log` has the columns and constraints of the v1 `revocations` table. `quota_calls` and `quota_sums` keep their names, DDL and rows. `idx_receipts_actor_key` is not recreated: no query uses it, and its absence makes an old `CREATE INDEX` fail on the view. SQLite's automatic indexes and `sqlite_sequence` are checked as now.
+
+`receipts_v1` receives rows only from the transition. A record's global position is its `receipts_v1.seq`, or `v1_count + receipts_v2.seq`. Checkpoint `receipt_seq` is that global position.
+
+### Records
+
+| Field | Constraint |
+| --- | --- |
+| `frame` | A canonical HF-109 frame. Its predecessor is the previous receipt hash, or `v1_tip_hash` for the first. |
+| `detail` | The caller's reason text. Present exactly when the frame's verdict is a denial. Never part of the frame. |
+| `entry_hash` | `SHA-256("HANDFEST-LEDGER-ENTRY-v1\0", previous, receipt_hash, detail)`. `previous` is the prior `entry_hash`, or `boundary_hash` for the first. `detail` is a presence byte followed, if present, by a `u64` big-endian length and the UTF-8 bytes. |
+| `boundary_hash` | `SHA-256("HANDFEST-LEDGER-BOUNDARY-v1\0", v1_count, optional v1 tip, calls list, sums list)`. Counts and lengths are `u64` big-endian. Lists are ordered by mandate bytes, unit bytes and field bytes. Decimals are canonical text. |
+
+### Invariants checked by audit
+
+1. Sequence numbers in each table are contiguous from 1 and match `sqlite_sequence`.
+2. The `receipts_v1` row count and tip equal `v1_count` and `v1_tip_hash`. A later v1 row is therefore refused.
+3. Every record passes core's `ReceiptCursor`. Current v1 error text is kept.
+4. `carried_calls` equals the calls reconstructed from v1 permits. `carried_sums` rows have valid keys, canonical non-negative decimals and a mandate with a v1 permit.
+5. The recomputed boundary and entry hashes equal the stored values.
+6. The `quota_calls` keys and values equal carried calls plus one per mandate per v2 permit.
+7. The `quota_sums` keys equal carried keys and charged keys, and each value equals the carried amount plus the exact sum of charges. A charged zero creates a row. A missing row never compares equal to zero.
+8. The revocation chain verifies as now.
+
+On a v1 layout, checks 1, 3, 6 and 8 and the present structural sum checks apply.
+
+### One decision
+
+Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-check, read the tip, read usage, load and merge revocations, evaluate once, compute new totals from the frame's charges, insert the record, apply counters, run the witness pre-commit and commit. Any error before commit leaves every row and the checkpoint log as before. A checkpoint appended for a commit that fails is truncated as now.
+
+### Transition
+
+`v1 -> v2` is the only state change and has no reverse. All of it, including DDL, is one transaction:
+
+1. classify again inside the lock;
+2. run the full v1 audit and collect chain hashes and stored revocations;
+3. authenticate the revocations through the host's function;
+4. verify the checkpoint log at the canonical path, if present, with the host's witness registry;
+5. create the new tables, copy `receipts` and `revocations` rows with their `seq`, insert the carried rows from `quota_calls` and `quota_sums` and the boundary, drop the old tables and create the views;
+6. run the v2 audit;
+7. commit.
+
+A killed process leaves a rollback journal. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
+
+### Checkpoints
+
+`LedgerCheckpoint.ledger_tip_hash` is optional. When set, it is `boundary_hash` if `receipt_seq` equals `v1_count`, or the `entry_hash` at that global position.
+
+| Ledger | Checkpoint without the field | Checkpoint with the field |
+| --- | --- | --- |
+| v1 | Verified as now | Refused |
+| v2 | Accepted only if `v1_count > 0` and `receipt_seq <= v1_count` | Position must be at least `v1_count` and the tip must match |
+
+In a log, a record without the field may not follow one with it. Digest with the field: `SHA-256("handfest-v2-checkpoint\0", the present fields, ledger_tip_hash)`. Without it the present digest is unchanged, and so are stored record hashes.
+
+### Transient types
+
+| Type | Content |
+| --- | --- |
+| `RecordedDecision` | A core `VerifiedReceipt` and the optional reason. `Debug` omits the reason. |
+| `LedgerCoverage` | Layout, history state, boundary position and per-key carried, committed and stored values. See the [interface](contracts/README.md). |
+| `LedgerChainHashes` | Adds, for v2, `v1_count`, `boundary_hash` and the entry hashes. |
