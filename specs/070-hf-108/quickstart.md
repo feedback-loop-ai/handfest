@@ -68,6 +68,24 @@ With a disposable grant issued by a key you control, write a policy naming that 
 
 Run `handfest check` with `--trust-policy`, then with another owner key, then with `"require":[{"evidence":"user_presence","hop":"root"}]` on the Ed25519 grant, then with neither option.
 
+### 4. Documentation checks
+
+Run from the repository root on the candidate. Each command fails on this design revision and must exit 0 after the [documentation corrections](plan.md#documentation-corrections). They detect stale statements only; read the rewritten text for accuracy.
+
+```bash
+! grep -qF 'multi-tenant root allowlists and minimum' docs/security-model.md
+grep -qF -e '--unpinned' docs/security-model.md
+grep -qE '^ *CLI --> PEP$' ARCHITECTURE.md
+grep -qE '^ *CLI --> PEP$' README.md
+grep -F 'command-specific structured JSON errors' docs/reference/cli.md | grep -qF trust_config_failed
+(for code in trust_choice_missing trust_choice_conflict trust_tenant_forbidden \
+    trust_tenant_invalid trust_policy_unreadable trust_policy_too_large \
+    trust_policy_version trust_policy_invalid trust_tenant_required; do
+  test "$(grep -E '"error":"(startup_failed|exec_error)","code":"' docs/reference/cli.md \
+    | grep -cF "$code")" -eq 3 || { echo "missing $code"; exit 1; }
+done)
+```
+
 ## Expected results
 
 | Run | Expected |
@@ -76,6 +94,7 @@ Run `handfest check` with `--trust-policy`, then with another owner key, then wi
 | Any one requirement added to the compatible policy | Steps 8 and 10 deny with `unmet_evidence hop=0`; calls used stays 0. Step 11 then also denies for evidence, because no quota was consumed, so its reason differs from the baseline |
 | Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
 | Candidate commands | All exit 0 |
+| Documentation checks | Every command exits 0; the code loop names the first missing code |
 | Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
 
 ### Guard removal

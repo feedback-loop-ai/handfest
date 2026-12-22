@@ -6,7 +6,7 @@
 
 One pure rule in `handfest-core` wraps the existing evaluator. It runs the existing gate first and, only when that gate permits, applies the trust policy and may replace the permit with a denial receipt. The ledger calls the wrapped rule inside the same exclusive transaction that loads revocations and quotas. Every surface installs the same validated binding of policy and tenant. Existing signatures, receipt bytes and schema do not change.
 
-This was designed on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus the specification commits, and corrected at `a2c91a2` after the first analysis. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
+This was designed on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus the specification commits, corrected at `a2c91a2` after the first analysis and at `6c0825b` after the second. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
 
 ### Current behavior and planned change
 
@@ -66,7 +66,7 @@ An agent that can edit the launcher configuration or the policy file controls th
 | FR-011 | One core rule, one format and one flag resolver. The engine only accepts a binding when its ledger implements `TrustPolicyLedger`, so an unsupporting backend fails to compile. The binding is held by the engine and survives chain replacement. MCP discovery omits a tool when the outcome is already certain. The hook enforces the exactly-one rule itself, so an older binary cannot make it unpinned. |
 | FR-012 | All additions are new items. No existing type gains a field and no existing enum gains a variant. Receipts, schema and stored rows are untouched. An admitted request returns the gate's own receipt. |
 | FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. |
-| FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, CLI reference, security model, architecture, status and plugin guides link to it and add the setting to their commands. |
+| FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, CLI reference, security model, architecture, status and plugin guides link to it and add the setting to their commands. Adding is not enough: the security model's root-pinning statement, the two dependency graphs and the CLI reference's error and code lists become false and are rewritten, as under [Documentation corrections](#documentation-corrections). |
 
 ### Hook suite
 
@@ -80,6 +80,33 @@ The existing suite depends on today's invocations in three places. Each needs a 
 
 The template rule has its own self-tests. Every literal argument list there gains `--trust-policy`, including the lists that must be rejected. Otherwise each of those would be rejected for the missing flag and no longer test the guard it names. In `base_valid` the flag goes directly before `--`, so the existing index slices keep their meaning. Three new rejected lists cover a missing policy flag, a repeated one and `--unpinned`.
 
+### Documentation corrections
+
+Besides the new reference, links and added settings, these existing statements stop being true. Line numbers are those of this revision.
+
+| Where | Statement today | Correction |
+| --- | --- | --- |
+| `docs/security-model.md:124` | Multi-tenant root allowlists and minimum `AssuranceLevel` requirements are not yet enforced by the gate | With a trust policy, a root signer that is not a listed owner is refused and an action can require verified evidence. Keep the part that stays true: no requirement over `AssuranceLevel` labels is enforced, and unpinned operation and the policy-free library entry points check neither owner nor evidence |
+| `ARCHITECTURE.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 52 to 55) | `handfest-cli` depends on approver, anchors, ledger and core | Add `CLI --> PEP` |
+| `README.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 384 to 387) | The same | Add `CLI --> PEP` |
+| `docs/reference/cli.md:5` | The structured JSON errors of `handfest check` are the mapping failure and the ledger failure | Add `trust_config_failed` |
+| `docs/reference/cli.md:225`, `:252`, `:276` | Closed startup code lists for MCP, exec and HTTP | Add to each list, on its existing line, the nine codes of the [resolution table](contracts/README.md#binaries) |
+
+The list of trusted operator inputs at `docs/security-model.md:17` becomes incomplete; add the trust policy, the tenant and the unpinned choice. The four command synopses and flag descriptions of `docs/reference/cli.md` gain the new flags as part of adding the setting. [Documentation checks](quickstart.md#4-documentation-checks) fail while a false statement remains; the documentation proof runs them beside the documented commands.
+
+These came from a keyword search of the architecture, README, security model, status, CLI reference, evidence reference and plugin guides, and a reading of the matched passages. The evidence reference has no statement that this change falsifies. The retrospective records under `specs/001` to `specs/062` describe their own snapshot and stay unchanged. All the files above are already in [repos.yaml](repos.yaml).
+
+### Existing unit fixtures
+
+Two unit test files inside product source directories build the argument structs that gain the new fields. They would stop compiling, and once the fields exist a fixture without a choice refuses with `trust_choice_missing` before the refusal it asserts.
+
+| File | What it builds | Edit | Lands with |
+| --- | --- | --- | --- |
+| `crates/handfest-cli/src/main_tests.rs` | `CheckArgs` literals at lines 1338 and 1480, passed to `cmd_check` | Choose unpinned. Assertions unchanged, also for a test that moves to `check_tests.rs` | Step 4 |
+| `crates/handfest-http/src/main.rs`, `mod tests` | `StartupFixture::base_cli`, whose `Cli` literal is at line 403, passed to `build_proxy` and `run` | Choose unpinned. Assertions unchanged | Step 6 |
+
+The unit tests of `handfest-mcp` and `handfest-exec` `main.rs` build no `Cli` value and call neither `build_proxy` nor `run`. Both edited files are already in `repos.yaml`.
+
 ### Order of work
 
 `.github/workflows/ci.yml` runs the Rust gates and the hook suite. Adding the required choice breaks existing callers at once, so each step below is one commit that carries the change and every edit it forces.
@@ -87,9 +114,9 @@ The template rule has its own self-tests. Every literal argument list there gain
 1. On the integrated parent, before any edit, run the recheck list below and capture the twelve-step baseline.
 2. Core policy types, decoder and ruling with their tests. Additive.
 3. Ledger, then engine and flag resolution, with their tests. Additive.
-4. `check`: the CLI split, its flags, the existing CLI callers, the hook script and the hook-case edit of the suite. The suite builds `handfest` and drives the hook, so binary, hook and suite cannot be separated.
+4. `check`: the CLI split, its flags, the existing CLI callers including the unit fixtures, the hook script and the hook-case edit of the suite. The suite builds `handfest` and drives the hook, so binary, hook and suite cannot be separated.
 5. `handfest-mcp`: its flags, the existing MCP test callers and the two direct calls in the suite.
-6. `handfest-exec` and `handfest-http` with their existing test callers.
+6. `handfest-exec` and `handfest-http` with their existing test callers, including the HTTP unit fixture.
 7. Templates, example policy, installer and the template rule in the suite. A template with the new flag fails the old rule, and an old template fails the new one. Between steps 5 and 7 the shipped templates refuse to start, which fails closed and fails no gate.
 8. New surface proofs, compatibility, benchmark scripts and documentation.
 9. Coverage and guard-removal evidence.
@@ -147,17 +174,20 @@ The specification's RA-1 to RA-11 and its recheck list still apply. The design a
 | DA-4 | `AtomicEvalRequest`, `TransactionalLedger` hooks and `AnchoredLedger` staging have their present shapes | HF-109 and HF-110 both edit these transactions; redo the two splits against them |
 | DA-5 | `build_receipt` produces the only receipt format | With HF-109 present, the policy denial must use the producer and version that the gate used |
 | DA-6 | Line counts listed under House rules | Recount before and after; adjust splits |
-| DA-7 | The callers to update are those in `repos.yaml` | Repeat the search for `check`, `handfest-mcp`, `handfest-exec` and `handfest-http` invocations across tests, scripts, plugins and documents |
+| DA-7 | The callers to update are those in `repos.yaml`, including the [unit fixtures](#existing-unit-fixtures) | Repeat the search for `check`, `handfest-mcp`, `handfest-exec` and `handfest-http` invocations across tests, scripts, plugins and documents, and for `CheckArgs` and `Cli` literals and `cmd_check`, `build_proxy` and `run` calls in product source directories |
 | DA-8 | The fixture grant and `UNIX_O_NONBLOCK` in `handfest-pep` exist | Digest and symbol |
 | DA-9 | FIDO2 and SSH security keys verify presence; WebAuthn verifies presence and verification; no shipped scheme verifies the other four | Reread verifiers and the evidence reference |
 | DA-10 | CI runs the hook suite; the suite starts `handfest-mcp` directly twice and holds templates to the closed flag sets of `assert_mcp_args_safe`, and it has no other direct call of a gated binary | Repeat the search, and recheck the flag sets and CI steps |
 | DA-11 | `check_retained_projection` is the only source of a binding error at decision time, `VerifiedMandate` exposes `ast` and `proof`, and no binary accepts an already verified chain | Recheck the error source, the field visibility and each binary's inputs |
+| DA-12 | The statements under [Documentation corrections](#documentation-corrections) are the ones this change falsifies, at the lines given. The brief and specification cite `docs/security-model.md#L123`; the root-pinning text is on line 124 here | Search the documents again, relocate each statement and the cited line |
 
 A difference that changes a requirement returns to specification. A difference in paths or interfaces returns to design. Analysis is rerun either way.
 
 ### What must be rechecked before implementation
 
 1. The seven steps under [Recheck after HF-107 merges](spec.md#recheck-after-hf-107-merges).
-2. DA-1 to DA-11 above, recording each result.
+2. DA-1 to DA-12 above, recording each result.
 3. Capture the twelve-step baseline on that parent before any edit.
 4. Check `repos.yaml` against the parent tree: each path listed as existing must exist, and each proposed path must still be free.
+
+The task list at `6c0825b` predates the [documentation corrections](#documentation-corrections), the [unit fixtures](#existing-unit-fixtures) and DA-12. Regenerated tasks must carry all three: the CLI and HTTP product tasks name their fixtures, the text task names each correction, its proof runs the documentation checks, and the caller inventory assumption includes both unit test files.
