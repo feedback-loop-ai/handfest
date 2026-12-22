@@ -270,6 +270,60 @@ fn tmux_command_observations_share_absolute_cutoffs() {
     }
 }
 
+/// Runs a command whose wait and both ends are observed at the origin, and moves the clock to `now`
+/// with the final selection. Also returns how many samples the caller took after the last wait.
+fn select_at(now: u64) -> (BoundedCommandOutcome, u64) {
+    let source = Clock::controlled(ORIGIN, false);
+    let [reaps, captured, samples] = [(); 3].map(|()| Arc::new(AtomicU64::new(0)));
+    let caller = std::thread::current().id();
+    let (clock, reaped, taken) = (source.clone(), Arc::clone(&reaps), Arc::clone(&samples));
+    let watched = source.watched(move |thread| {
+        if std::thread::current().id() != caller {
+            captured.fetch_add(
+                u64::from(thread.starts_with("handfest-std")),
+                Ordering::SeqCst,
+            );
+        } else if reaped.load(Ordering::SeqCst) > 0 {
+            if taken.fetch_add(1, Ordering::SeqCst) == 0 {
+                // This sample stamps the wait. It is held until both replies are on their way.
+                eventually("both ends", || captured.load(Ordering::SeqCst) == 2);
+                std::thread::sleep(Duration::from_millis(20));
+            } else {
+                clock.set_ns(now);
+            }
+        }
+    });
+    let event = Event {
+        clock: source,
+        at: 0,
+        released: Arc::new(AtomicBool::new(true)),
+    };
+    let stream = |bytes| Stream {
+        bytes,
+        ends: event.clone(),
+        closed: Arc::default(),
+    };
+    let pipes: CapturePipes = (Box::new(stream(b"out")), Box::new(stream(b"err")));
+    let child = Child {
+        exits: event.clone(),
+        is_terminated: Arc::default(),
+        reaps,
+    };
+    let outcome = OrdinaryCommand {
+        program: "fixture",
+        clock: watched,
+        deadline: tick(BUDGET),
+        spawn: Box::new(move || {
+            Ok(Spawned {
+                child: Box::new(child),
+                pipes,
+            })
+        }),
+    }
+    .run();
+    (outcome, samples.load(Ordering::SeqCst))
+}
+
 #[test]
 fn tmux_command_selects_its_outcome_strictly_before_the_deadline() {
     let deadline = (ORIGIN + BUDGET) * MS;
@@ -279,39 +333,24 @@ fn tmux_command_selects_its_outcome_strictly_before_the_deadline() {
         (deadline, false),
         (deadline + MS, false),
     ] {
-        let clock = Clock::controlled(ORIGIN, false);
-        clock.set_ns(now);
-        let ready = Arc::new(AtomicBool::new(true));
-        let event = Event {
-            clock: Clock::controlled(ORIGIN, false),
-            at: 0,
-            released: ready,
+        // A reply that is still on its way costs another sample inside a wait. Such a trial never
+        // reached the selection with complete evidence and says nothing.
+        let outcome = loop {
+            match select_at(now) {
+                (outcome, 2) => break outcome,
+                (_, samples) => assert!(samples > 2, "the clock was never moved"),
+            }
         };
-        let stream = || Stream {
-            bytes: b"x",
-            ends: event.clone(),
-            closed: Arc::default(),
-        };
-        let child = Child {
-            exits: event.clone(),
-            is_terminated: Arc::default(),
-            reaps: Arc::default(),
-        };
-        let pipes: CapturePipes = (Box::new(stream()), Box::new(stream()));
-        let outcome = OrdinaryCommand {
-            program: "fixture",
-            clock,
-            deadline: Tick::from_ns(deadline),
-            spawn: Box::new(move || {
-                Ok(Spawned {
-                    child: Box::new(child),
-                    pipes,
-                })
-            }),
+        match outcome {
+            BoundedCommandOutcome::Completed(Ok(output)) if is_timely => {
+                assert_eq!(
+                    (&output.stdout[..], &output.stderr[..]),
+                    (&b"out"[..], &b"err"[..])
+                );
+            }
+            BoundedCommandOutcome::TimedOut if !is_timely => {}
+            other => panic!("{now}: selected {other:?}"),
         }
-        .run();
-        let is_completed = matches!(outcome, BoundedCommandOutcome::Completed(Ok(_)));
-        assert_eq!(is_completed, is_timely, "{now}: {outcome:?}");
     }
 }
 

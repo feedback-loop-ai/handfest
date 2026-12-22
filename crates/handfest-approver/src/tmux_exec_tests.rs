@@ -8,7 +8,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -511,6 +511,7 @@ struct Faulty {
     distorts_at: Option<usize>,
     attribute_calls: AtomicUsize,
     flag_changes: AtomicUsize,
+    flag_reads: AtomicUsize,
     /// Numbered attribute call that panics.
     panics_at: Option<usize>,
     /// Blocks every attribute call while it is set.
@@ -531,6 +532,7 @@ impl Faulty {
             stalled: None,
             attribute_calls: AtomicUsize::new(0),
             flag_changes: AtomicUsize::new(0),
+            flag_reads: AtomicUsize::new(0),
             counts_in: None,
         }
     }
@@ -569,6 +571,11 @@ impl DescriptorAdapter for Faulty {
     fn set_attributes(&self, fd: &OwnedFd, attributes: &Termios) -> Result<(), Errno> {
         self.enter()?;
         SystemDescriptors.set_attributes(fd, attributes)
+    }
+
+    fn flags(&self, fd: &OwnedFd) -> Result<OFlags, Errno> {
+        self.flag_reads.fetch_add(1, Ordering::SeqCst);
+        SystemDescriptors.flags(fd)
     }
 
     fn set_flags(&self, fd: &OwnedFd, flags: OFlags) -> Result<(), Errno> {
@@ -850,10 +857,7 @@ fn tmux_managed_stages_record_each_decision() {
 
 #[test]
 fn tmux_timely_cancellation_is_not_expiry() {
-    let cancelled = RoleExit {
-        status: 1,
-        diagnostic: Some("handfest popup cancelled".to_string()),
-    };
+    let cancelled = failed(CANCELLED);
     type Cancel = fn(&Family) -> Box<dyn FnOnce() + Send>;
     let dismiss: Cancel = |family| {
         let flag = Arc::clone(&family.dismissal.cancelled);
@@ -885,11 +889,7 @@ fn tmux_timely_cancellation_is_not_expiry() {
     let expiring = family
         .terminal
         .at_question(move |_| clock.set_ns(limit.ns()));
-    let expired = RoleExit {
-        status: 143,
-        diagnostic: None,
-    };
-    assert_eq!(family.run(faultless()), expired);
+    assert_eq!(family.run(faultless()), EXPIRED);
     expiring.join().unwrap();
     family.attempt.require_no_proposal();
     assert_eq!(family.attempt.state(), "Z");
@@ -955,70 +955,66 @@ fn tmux_activation_expiry_returns_timeout() {
     let attempt = Attempt::new(clock.clone(), limit);
     let env = attempt.env(Arc::new(SystemDescriptors));
     let started = Arc::clone(&spawned);
-    let io = ForegroundIo {
-        streams: terminal.streams(),
-        spawn_recovery: Box::new(move |_| {
-            Box::new(move |channel| {
-                started.store(true, Ordering::SeqCst);
-                Ok(thread_role(move || until_hangup(channel)))
-            })
-        }),
-        process: std::process::id(),
-    };
+    let play = Box::new(move |peer: &Peer| {
+        started.store(true, Ordering::SeqCst);
+        peer.await_hangup()
+    });
+    let io = foreground_of(&terminal, played(&attempt, false, play));
     let expiring = std::thread::spawn(move || {
         eventually("recovery start", || spawned.load(Ordering::SeqCst));
         clock.set_ns(limit.ns());
     });
     let exit = serve_foreground(env, io, Ok(Dismissal::default()));
     expiring.join().unwrap();
-    assert_eq!(
-        exit,
-        RoleExit {
-            status: 143,
-            diagnostic: None
-        }
-    );
+    assert_eq!(exit, EXPIRED);
     attempt.require_no_proposal();
     assert_eq!(attempt.state(), "Z", "nothing was activated");
 }
 
-/// Keeps a role alive until its parent closed the channel.
-fn until_hangup(channel: OwnedFd) -> u8 {
-    let mut buffer = [0; 64];
-    while !matches!(
-        rustix::io::read(&channel, &mut buffer),
-        Ok(0) | Err(Errno::CONNRESET)
-    ) {}
-    1
+/// Failed role that notes at each wait whether its parent already closed the channel.
+struct Awaited {
+    channel: Channel,
+    was_closed: Arc<Mutex<Vec<bool>>>,
+}
+
+impl RoleChild for Awaited {
+    fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+        let mut seen = self.channel.receive(64);
+        while matches!(seen, Ok(Received::Bytes(_))) {
+            seen = self.channel.receive(64);
+        }
+        let is_closed = seen == Ok(Received::Closed);
+        self.was_closed.lock().unwrap().push(is_closed);
+        Ok(Some(ExitStatus::from_raw(1 << 8)))
+    }
+
+    fn terminate(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
 fn tmux_failed_recovery_closes_before_wait() {
-    // The failed role ends only when it observes the hangup, so an earlier wait would never end.
-    let (done, finished) = mpsc::channel();
-    std::thread::spawn(move || {
-        let (attempt, terminal) = (Attempt::ample(), Terminal::open());
-        let env = attempt.env(Arc::new(SystemDescriptors));
-        let io = ForegroundIo {
-            streams: terminal.streams(),
-            spawn_recovery: Box::new(|_| {
-                Box::new(|channel| {
-                    Ok(thread_role(move || {
-                        assert_eq!(rustix::io::write(&channel, b"E\x01"), Ok(2));
-                        until_hangup(channel)
-                    }))
-                })
-            }),
-            process: std::process::id(),
-        };
-        let exit = serve_foreground(env, io, Ok(Dismissal::default()));
-        done.send((exit, attempt.state())).unwrap();
-        attempt.require_no_proposal();
+    let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+    let was_closed = Arc::new(Mutex::new(Vec::new()));
+    let noted = Arc::clone(&was_closed);
+    let failing: RoleFactory = Box::new(|_| {
+        Box::new(move |channel| {
+            assert_eq!(rustix::io::write(&channel, b"E\x01"), Ok(2));
+            fcntl_setfl(&channel, OFlags::RDWR | OFlags::NONBLOCK).unwrap();
+            Ok(Box::new(Awaited {
+                channel: Channel::new(channel),
+                was_closed: noted,
+            }))
+        })
     });
-    let (exit, state) = finished.recv_timeout(PATIENCE).expect("closed first");
-    let detail = "popup role failed".to_string();
-    assert_eq!((exit.status, exit.diagnostic), (1, Some(detail)));
-    assert_eq!(state, "Z");
+    let io = foreground_of(&terminal, failing);
+    let env = attempt.env(Arc::new(SystemDescriptors));
+    let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+    assert_eq!(*was_closed.lock().unwrap(), [true], "closed at wait entry");
+    assert_eq!(exit, failed("popup role failed"));
+    assert_eq!(attempt.state(), "Z");
+    attempt.require_no_proposal();
 }
 
 #[test]
@@ -1035,9 +1031,12 @@ fn tmux_failed_termios_still_restores_flags() {
     let faults = snapshot.put_back();
     assert_eq!(terminal.flags(), before, "flags came back without termios");
     lost.store(false, Ordering::SeqCst);
+    let earlier = adapter.flag_reads.load(Ordering::SeqCst);
     let Restoration::Failed(detail) = snapshot.verify(faults) else {
         panic!("a failed termios restore is never verified");
     };
+    let reads = adapter.flag_reads.load(Ordering::SeqCst) - earlier;
+    assert_eq!(reads, 2, "both flags are read back after the failure");
     assert!(detail.contains(&Errno::PERM.to_string()), "{detail}");
     assert!(matches!(
         snapshot.verify(snapshot.put_back()),
