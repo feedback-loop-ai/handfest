@@ -360,7 +360,7 @@ Every operation that can affect a decision returns `Observed<T>`: the value and 
 
 This covers each returned read slice, the closing probe, `EINTR` and would-block results, a regular-file probe, the activation record read, every lock attempt, the lifetime, binding and process probes, file read-back, the child handle transfer, the direct wait and each capture EOF. A read slice has exactly one tick, passed to every byte in it. While a decision is pending, an observation at or after the limit is expiry, whatever it says, including invalid evidence, an interruption or a read error. The child then exits 143 and the caller returns its timeout denial. A first cause already fixed before the limit stays. Later observations of its command and cleanup evidence follow their own limits and never replace it.
 
-The native command-evidence limit C − 50 ms uses the same strict comparison. `tmux_outcome.rs` holds its only implementation, used by the production submission outcome.
+The native command-evidence limit C − 50 ms uses the same strict comparison. The portable deadline comparison in `tmux_deadline.rs` is available from T002. T008 owns one library-only command evidence selector in `tmux_command.rs`. It applies the comparison to all three returned observations using the checked cutoff. T014 consumes that same typed selection in `tmux_outcome.rs`. Never recompute the cutoff against a fresh clock or duplicate the comparison.
 
 Budgets only shrink. A child receives a deadline no later than D and a `--timeout-ms` equal to the floor of D minus now at its final handoff. Zero means timeout without a launch. Sample again before the W to N write. The launch slot checks the deadline before giving up a handle. A late or abandoned ready child stays in the slot, is terminated and is reaped there. The ordinary runner reports its own expiry as `BoundedCommandOutcome::TimedOut` and never as a command I/O error.
 
@@ -456,7 +456,7 @@ Each stage is one function within the ceilings. It consumes the carried state by
 | Caller decision | `tmux_outcome.rs` | collect command, evaluate proposal, await release, publish outer, dispose and consume | `Resolution` |
 | Ordinary command | `tmux_capture.rs` | dispatch launch, take child, await exit, drain, select outcome | `OrdinaryRun` |
 | Native submission | `tmux_submission.rs`, `tmux_protocol.rs` | open client, read preamble, send program, await start, admit, drain transcript, verify return | `Submission` |
-| Direct decision | `tmux_stream_owner.rs` | admit streams, arm, render and ask, observe, restore, publish | `DirectRun` |
+| Direct decision | `tmux_stream_owner.rs` | admit streams, render and flush the mandate, arm once, ask and flush, observe, restore, publish | `DirectRun` |
 | Input observation | `tmux_input.rs` | next slice, apply slice, quiet sample, closing probe | `Observation` |
 | Reply grammar | `tmux_reply.rs`, with the standalone drain in `prompt.rs` | accept slice, end line, classify, drain | `ReplyBuffer` |
 | Foreground | `tmux_foreground.rs` | bind ownership, check, claim or refuse, start recovery, supervise, publish proposal | `Foreground` |

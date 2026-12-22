@@ -33,13 +33,13 @@ Review 3175 in `hf-103-v0-1-make-approval-deadli-806b2211` recorded high `popup-
 | `crates/handfest-approver/src/tmux_input.rs` | Own nonblocking reads, packet retention, source-specific evidence, observation timing and the popup input decision. |
 | `crates/handfest-approver/src/tmux_terminal.rs` | Own verified terminal and pipe admission, descriptor snapshots, mode changes, rendering transport and restoration. |
 | `crates/handfest-approver/src/tmux_reply.rs` | Share the bounded reply grammar and classifications between TTY and popup, with transport decoding at the adapter. |
-| `crates/handfest-approver/src/tmux_deadline.rs` | Own monotonic deadline arithmetic and the managed path codec, including the scoped runner limit. |
-| `crates/handfest-approver/src/tmux_control.rs` | Own the private byte codecs for role records and the caller control lease. |
-| `crates/handfest-approver/src/tmux_attempt.rs` | Own caller publication authority, private staging and retained filesystem cleanup. |
-| `crates/handfest-approver/src/tmux_command.rs` | Own bounded command launch, capture, direct child wait and retained handoff. Share the ordinary command deadline and outcome policy on Unix and non-Unix. Keep native tmux transport in its Unix path. Preserve the runner trait and public result type. |
+| `crates/handfest-approver/src/tmux_deadline.rs` | Own portable Tick, Observed and the single strict comparison. Gate the shared managed path codec to Unix. Keep library-only scope state in tmux_command.rs. |
+| `crates/handfest-approver/src/tmux_control.rs` | Own only the token draw and the shared caller lease, authority and revocation record codecs. Use the core lowercase encoder. Keep executable-only frames in tmux_managed.rs. |
+| `crates/handfest-approver/src/tmux_attempt.rs` | Own caller-only base validation, caller publication authority, private staging coordination and retained filesystem cleanup. |
+| `crates/handfest-approver/src/tmux_command.rs` | Own bounded command launch, capture, direct child wait and retained handoff. Own the library-only scoped runner limit and the command evidence selector. Share the ordinary command deadline and outcome policy on Unix and non-Unix. Keep native tmux transport in its Unix path. Preserve the runner trait and public result type. |
 | `crates/handfest-approver/src/tmux_submission.rs` | Own one-shot tmux command encoding, admission framing, protected sender and transfer accounting. |
 | `crates/handfest-approver/src/tmux_reservation.rs` | Own server reservation states, original namespace and process identity checks, and proof for returning capacity. |
-| `crates/handfest-approver/src/tmux_managed.rs` | Own binary-private managed role dispatch, supervision and staged role confirmation. |
+| `crates/handfest-approver/src/tmux_managed.rs` | Own binary-private dispatch, supervision and staged role confirmation, including the deadline and identity prelude, activation and the private S/L/R/F/E frames. |
 | `crates/handfest-approver/src/tmux_managed_cleanup.rs` | Own binary-private worker recovery, retained stream restoration and final family release. |
 | `crates/handfest-approver/src/tmux_input_tests.rs` | Prove decisions, event order and time boundaries with scripted sources and clocks. |
 | `crates/handfest-approver/src/tmux_terminal_tests.rs` | Prove descriptor and source behavior with disposable terminals, packet pipes, FIFOs and regular files. |
@@ -64,7 +64,7 @@ The additional modules below divide the existing responsibilities into bounded u
 
 | Additional path | Responsibility |
 | --- | --- |
-| `crates/handfest-approver/src/tmux_namespace.rs` | Validate canonical private base and directory handles, implement bounded no-follow private reads and own staging and removal operations invoked by the retained filesystem owner. |
+| `crates/handfest-approver/src/tmux_namespace.rs` | Own shared directory identity and bounded no-follow, nonblocking handle reads. Caller base checks belong in tmux_attempt.rs. Shared staging and removal belong in tmux_stage.rs. |
 | `crates/handfest-approver/src/tmux_lifetime.rs` | Own the foreground record codec, kernel binding and lock primitives that both targets use. Release temporary locks on every probe exit. |
 | `crates/handfest-approver/tests/tmux_native_attachment_tests.rs` | Exercise both production callers with stock multi-client selection, attachment replacement and mutable eligibility at each applicable sample. |
 | `crates/handfest-approver/tests/tmux_native_lifetime_tests.rs` | Exercise both real native preclaim foregrounds and the separate paired undispatched reservation trials, including each exit and credit. |
@@ -73,7 +73,7 @@ The additional modules below divide the existing responsibilities into bounded u
 | `crates/handfest-approver/src/tmux_protocol.rs` | Keep the typed native submission exchange separate from transport, capture, waiting and the caller decision. |
 | `crates/handfest-approver/src/tmux_stream_owner.rs` | Own acquisition, writes, output, restoration and completion for direct popup streams under the original budget. |
 | `crates/handfest-approver/src/tmux_foreground.rs` | Hold the executable-private managed foreground, its claim and registration and its independent wait and lifetime evidence. |
-| `crates/handfest-approver/src/tmux_exec_tests.rs` | Receive the existing executable tests in a test-only module with the same names and assertions. |
+| `crates/handfest-approver/src/tmux_exec_tests.rs` | Receive the existing executable tests with the original names and assertions. Exercise the real activation wait and status mapping here after T012 and T013. |
 
 The tests above are the tracked proof paths. Place execution results, mutation failure and restored pass, host coverage and review pin in local delivery run notes. [Delivery guide](../../docs/guides/spec-delivery.md) Perform the [coverage reconciliation](quickstart.md#production-coverage) for all changed production paths. Bind each reachable outcome to a named executing check and justify genuinely unreachable paths individually.
 
@@ -146,7 +146,8 @@ A source file compiled into both targets contains only items that both targets u
 | Set | Files | Compiled into |
 | --- | --- | --- |
 | Portable | `prompt.rs`, `tmux.rs`, `tmux_command.rs`, `tmux_launch.rs`, `tmux_capture.rs`, `tmux_reply.rs` | Library on every platform. Native submission items inside them are Unix-gated. The executable also includes `tmux_reply.rs`. |
-| Shared Unix | `tmux_deadline.rs`, `tmux_control.rs`, `tmux_input.rs`, `tmux_terminal.rs`, `tmux_modes.rs`, `tmux_stream_identity.rs`, `tmux_stream_owner.rs`, `tmux_stage.rs`, `tmux_namespace.rs`, `tmux_lifetime.rs` | Library and executable |
+| Shared timing | `tmux_deadline.rs` | Library on every platform and executable on Unix. Keep the path codec and Unix imports behind Unix configuration. Both targets use the time types and strict comparison. |
+| Shared Unix | `tmux_control.rs`, `tmux_input.rs`, `tmux_terminal.rs`, `tmux_modes.rs`, `tmux_stream_identity.rs`, `tmux_stream_owner.rs`, `tmux_stage.rs`, `tmux_namespace.rs`, `tmux_lifetime.rs` | Library and executable |
 | Library Unix | `tmux_popup.rs`, `tmux_attempt.rs`, `tmux_outcome.rs`, `tmux_protocol.rs`, `tmux_submission.rs`, `tmux_reservation.rs`, `tmux_retirement.rs` | Library only |
 | Executable roles | `tmux_managed.rs`, `tmux_foreground.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs` | Declared by `main.rs` only |
 
@@ -154,7 +155,7 @@ No shared source declares a test module, so no unit test runs once per target. T
 
 `tmux_stream_owner.rs` holds the direct decision sequence that both front ends call. `tmux_popup.rs` is the public library entry over it and `tmux_managed.rs` holds the ordinary executable entry. Foreground claim and registration live in `tmux_foreground.rs`, the completion probe in `tmux_retirement.rs`, and only the record codec, kernel binding and lock primitives in `tmux_lifetime.rs`.
 
-`tmux_control.rs` owns the fresh random token and its hex encoding for private parent names, challenges and submission tags. `protocol.rs` keeps the forbidden-character predicate. The private roles never revalidate display characters and carry no copy. `tmux_stream_identity.rs` owns file and device identity conversion. `tmux_reply.rs` owns the reply grammar, and the standalone drain stays in `prompt.rs` as its only user.
+`tmux_control.rs` draws the fresh random token for private parent names, challenges and submission tags. Use [the existing lowercase encoder](../../crates/handfest-core/src/ast/mod.rs#L109) for every spelling. Keep one encoder. `protocol.rs` keeps the forbidden-character predicate. The private roles never revalidate display characters and carry no copy. `tmux_stream_identity.rs` owns file and device identity conversion. `tmux_reply.rs` owns the reply grammar, and the standalone drain stays in `prompt.rs` as its only user.
 
 ### Findings returned from analysis at `57b8f08`
 
@@ -260,7 +261,7 @@ Each row has its own entry in the [check matrix](quickstart.md#review-2624-check
 | A5 · high | Lease released before retirement, one E and C record, typed faults, parent-loss polling, later-than-D refusal, listed-entry disposal, base and mode rules. | `tmux_attempt.rs`, `tmux_control.rs`, `tmux_recovery.rs`, `tmux_namespace.rs`, `tmux_stage.rs` |
 | A6 · high | Guard released only by proof, direct work on retained owners, probe errors pending, observed time, denial reaches the outer result, stderr kept. | `tmux_stream_owner.rs`, `tmux_popup.rs`, `tmux_retirement.rs`, `tmux_outcome.rs`, `main.rs` |
 | A7 · medium | Per-platform identity and binding, non-Unix `PromptError::Io`, ordinary expiry `TimedOut`, submission through the owned launch with fresh time and budget. | `tmux_stream_identity.rs`, `tmux_lifetime.rs`, `tmux.rs`, `tmux_capture.rs`, `tmux_submission.rs` |
-| A8 · medium | One time per read slice, negative CR tail, bare-CR quiet window, expiry over EINTR and probes, no FIFO spin, activation expiry 143. | `tmux_input.rs`, `tmux_reply.rs`, `tmux_recovery.rs` |
+| A8 · medium | One time per read slice, negative CR tail, bare-CR quiet window, expiry over EINTR and probes, no FIFO spin, activation expiry 143. | `tmux_input.rs`, `tmux_reply.rs`, `tmux_recovery.rs`, `tmux_managed.rs`, `tmux_exec_tests.rs` |
 | A9 · medium | Causal checks through production paths with one-change controls and complete coverage. | All declared test files |
 | A10 · low | Inclusion sets, one helper owner, named stages and the audit. | All changed Rust files |
 | C1 · high | Descriptor-based pipe classification and owner-only named FIFO. | `tmux_stream_identity.rs`, `tmux_terminal.rs` |

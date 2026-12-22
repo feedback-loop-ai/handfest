@@ -165,3 +165,5 @@ The [15 ms executable](../quickstart.md#observe-the-short-budget-child) must its
 ## Behavior changes from the prepare tree
 
 These are intentional and need no new public control. A named FIFO that other accounts can read or write is now refused. A relative or dotted temporary directory setting now refuses the tmux prompt. A custom runner that returns an error or times out after receiving an attempt keeps one of two reservations until independent disposition or the end of the process, so a library host can need a restart after two such failures. Test fixtures that use a custom runner run each case in a fresh process. Terminal prompts on a host that cannot prove faithful input now refuse before the question.
+
+Use the [observed time](../data-model.md#observed-time) rule in ordinary and managed decisions. Flush the rendered mandate before arming a direct decision and asking the question. Activation expiry uses the managed status 143 and empty diagnostic. Timely cooperative cancellation uses status 1 and `error: handfest popup cancelled` followed by LF. Confirm both under [the executable checks](../quickstart.md#additional-review-observations).

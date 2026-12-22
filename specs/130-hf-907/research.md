@@ -170,3 +170,4 @@ These were run in this design phase on Linux `7.0.0-38-generic` with disposable 
 
 The macOS classification relies on Darwin returning `EINVAL` from `fstatfs` for a descriptor without a vnode. That was not run natively. A different answer refuses pipe input, so the failure direction is closed, and native macOS pipe success stays unverified until run.
 
+The [existing encoder](../../crates/handfest-core/src/ast/mod.rs#L109) is already available through handfest-core. The library must compile the observed timing comparison for both native and portable command capture. Only the executable can exercise the managed activation wait. Assign its status check to T022 after both production owners exist. Keep the time comparison independent of Unix imports and the executable-only records independent of the public library.
