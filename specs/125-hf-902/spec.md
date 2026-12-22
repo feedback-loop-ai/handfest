@@ -37,8 +37,8 @@ After HF-107 merges into main, every row below is rechecked on the merged revisi
 | ID | Assumption from `3581cdd17` | Recheck on merged main |
 | --- | --- | --- |
 | RD-01 | The shared definitions are in `handfest-core` and have the names, signatures and error variants observed here. | The merged HF-107 result kept, moved or renamed them after its review. |
-| RD-02 | Ledger revocation reads and writes delegate to them, with the error texts and check order in FR-004. | Delegation, every message and the order of checks. |
-| RD-03 | Anchor codecs and decoders delegate to them, and the two signing paths are the only shipping writers of signature text. | Delegation, public entry points and any added writer or parser. |
+| RD-02 | Ledger revocation reads and writes delegate to them, with the current error texts and the ledger check orders under FR-004. | Delegation, every message and the order of checks. |
+| RD-03 | Anchor codecs and decoders delegate to them, the two signing paths are the only shipping writers of signature text, and the anchor check orders under FR-004 hold. | Delegation, public entry points, any added writer or parser, and every place that decides an order, including each scheme verifier. |
 | RD-04 | The other consumers are the CLI revocation paths, the approver and the HF-107 evidence views. | Search the merged tree for every consumer and every literal spelling. |
 | RD-05 | The HF-107 JSON and SQL fixtures exist with the values in SC-004. | Fixture paths, bytes, revocation ID, entry hash and signing input. |
 | RD-06 | The stored row layout, entry-hash input and signing-byte layout are unchanged by the pending merge. | Compare schema, hash input and payload construction. |
@@ -76,7 +76,7 @@ Given findings A31 and C8 of review `04a41978`, when a reviewer reads the delive
 | Invalid `--by-kind` value | The existing CLI refusal, with no signature, output file or ledger row. |
 | Empty, odd-length or non-lowercase-hex signature text on a ledger write | The existing ledger integrity error, with rows and chain tip unchanged. |
 | Signature text refused by a scheme | The existing anchor signature error for that scheme and fault. |
-| Several faulty fields at once | The same field is reported first as before the change, at each consumer. |
+| Several faulty fields at once | The same field is reported first as before the change, at each consumer, as listed under FR-004. |
 | Well-spelled but inauthentic record | Structural loading stays distinct from verification. Verification refuses. |
 | A cross-revision value differs from its expectation | The delivery stays open. The expectation is not adjusted to the observed value. |
 
@@ -85,25 +85,42 @@ Given findings A31 and C8 of review `04a41978`, when a reviewer reads the delive
 - **FR-001** (US1) Actor-kind spelling, assurance spelling and signature-text syntax each have one canonical definition. Every in-scope reader of these fields, and every writer of the two labels, in anchors, ledger and their callers takes its result from that definition. Signature text from both signing paths conforms to the canonical syntax, proven under SC-003, with no new encoder or signing-time check required. The exact-length and bounded-length validators in core are scheme rules under FR-004 and keep their own check order. No second independent definition remains in shipping code.
 - **FR-002** (US1) The accepted actor kinds are exactly `human`, `org`, `agent` and `service`. The accepted assurance labels are exactly `local_key`, `crypto_wallet`, `passkey`, `substantial_eidas` and `qualified_qes`. Matching is case-sensitive with no trimming, aliases or normalization, and formatting each value yields the same text that parsing accepts.
 - **FR-003** (US1) Canonical signature text is a non-empty, even number of bytes, each `0`–`9` or `a`–`f`. A syntax fault is classified as empty, then odd length, then the offset of the first invalid byte. Everything signing produces satisfies this rule. Exact and maximum lengths required by a scheme remain that verifier's rule.
-- **FR-004** (US1) Each consumer keeps its typed error variant, its message and its order of checks. Anchor envelope validation reports actor kind before assurance. Stored-row decoding reports assurance before actor kind. Scheme decoders keep their length-before-digit or digit-after-bound order. A shared definition does not force the consumers' errors to become the same.
+- **FR-004** (US1) Each consumer keeps its typed error variant, its message and its order of checks, including the orders listed under the requirements below. A shared definition does not force the consumers' errors to become the same.
 - **FR-005** (US2) Preserve the exact v1 signing input for both acts, serialized spellings, envelope JSON codecs, public encoding entry points and their source-level contracts, the stored row layout, revocation IDs, entry hashes, and duplicate and conflict outcomes. No migration is introduced.
 - **FR-006** (US2) Crate layering stays acyclic. The shared definitions sit where both consumers can use them without the ledger depending on anchors. Core stays free of I/O, clock and randomness, and no external dependency is added.
 - **FR-007** (US2) A signed record written on either side of the change is read identically on the other. The evidence names both tested revisions. The pre-change revision is the implementation's prepared revision, which contains the merged HF-107, and the new revision is the reviewed candidate.
 - **FR-008** (US3) Accepting a spelling, decoding a row or finding a correctly shaped signature never yields a verified signature, verified attribute or authenticated claim. HF-107 claim, evidence and binding behavior is unchanged.
-- **FR-009** (US4) The delivery evidence reconciles A31 and C8, keeping each original severity (medium) and observation. For each it states where the definitions live, how ledger and anchor consumers use them, the test, the revision and the remaining limitation. It records verifier selection as open work for HF-903 and makes no claim on other findings of the review.
+- **FR-009** (US4) The delivery evidence reconciles A31 and C8, keeping each original severity (medium) and observation. Their recorded text is preserved under [Review observations](#review-observations), so a checkout without the untracked review file can complete the quotation. For each it states where the definitions live, how ledger and anchor consumers use them, the test, the revision and the remaining limitation. It records verifier selection as open work for HF-903 and makes no claim on other findings of the review.
 - **FR-010** (US4) Record the evidence for each of the brief's four acceptance criteria, preserve existing tests and assertions, and meet the repository's house rules. [House rules](../../docs/house-rules.md)
+
+### Check orders preserved by FR-004
+
+Source observations on `3581cdd17`, rechecked under RD-02 and RD-03. "Signature" means reading the signature text and then verifying it.
+
+| Consumer | First reported comes first |
+| --- | --- |
+| Direct envelope verification, both acts | After canonical words and proof shape: actor kind, assurance, signer key, signature. Each scheme verifier reads the signature itself, after the shared envelope checks. |
+| Registry verification, both acts | Signer key syntax and scheme support before the direct order. |
+| Verifier postconditions, both acts | Signer key (it parses and matches the proof), actor kind, assurance. |
+| Evidence attachment, both acts | Signer key syntax, actor kind, assurance, signature text. |
+| Stored-row load | After the row's earlier chain, identity and words checks: assurance, actor kind, signer key, signature text, entry-hash comparison. |
+| Ledger write | Proof validation, then signature text. |
+| Exact-length decoder | Length, then digits. |
+| Bounded decoder | Empty, odd length, limit, digits. |
+| Canonical syntax check | Empty, odd length, first invalid byte. |
 
 ## Success criteria
 
 - **SC-001** (US1) All four actor kinds and all five assurance labels are compared, in both directions, against literal expectations written independently of the code under test, at the shared definition, at the anchor boundary and in the stored column text and reload at the ledger boundary. All four actor kinds are also accepted by `handfest revoke --by-kind`. Changing any one spelling makes a named test fail.
 - **SC-002** (US1) Both consumers refuse, for each field, at least an empty value, a case variant, leading and trailing whitespace, an embedded NUL, a hyphen or truncated variant, a non-ASCII lookalike and a label of the other category. Each refusal asserts the exact variant and literal input or message, and shows no verified result or changed row. `handfest revoke --by-kind` also refuses every actor-kind case that a process argument can carry, which excludes an embedded NUL, with `invalid --by-kind: ` followed by the anchor actor-kind error, and writes no output file or ledger row.
-- **SC-003** (US1) Syntax checks cover accepted text of two bytes and longer, empty, odd length, uppercase, a non-hex letter, surrounding whitespace and a multibyte character, asserting the classification and offset. Ledger writes and reloads assert the exact integrity refusal. For the exact-length schemes, lengths either side of 128 are covered. For FIDO2 and WebAuthn, the decoded limit of 16,710 and 20,816 bytes and one byte over are covered. Each variable-length scheme's refusals are covered for grants and revocations. Signature text produced by both signing paths passes the shared rule. Removing a guard breaks a test.
+- **SC-003** (US1) Syntax checks cover accepted text of two bytes and longer, empty, odd length, uppercase, a non-hex letter, surrounding whitespace and a multibyte character, asserting the classification and offset. Ledger writes and reloads assert the exact integrity refusal. For the exact-length schemes, lengths either side of 128 are covered. For FIDO2 and WebAuthn, the decoded limit of 16,710 and 20,816 bytes and one byte over are covered. Each variable-length scheme's refusals are covered for grants and revocations. Signature text produced by both signing paths passes the shared rule. An input that shows odd length reported ahead of a byte limit has at least 33,423 characters for FIDO2 and 41,635 for WebAuthn, so that its decoded byte count exceeds the limit. Removing a guard breaks a test.
 - **SC-004** (US2) The public record matches these fixed values: actor `human`, assurance `local_key`, validity `1795543200` to `1795568400`, revocation ID `sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7`, entry hash `sha256:c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0`, a 455-byte signing input with SHA-256 `3a9d4e47f9b8cee3cfb8943a1de2ab20274834cf73ddf90fdbf82af15fb5d85f`, and the fixture's anchor ID, signer key, canonical words and signature text unchanged.
-- **SC-005** (US2) Offline, with disposable databases, the pre-change revision writes and the new revision reads, and the reverse. In both directions every signed field, identity (revocation ID, actor kind, name and key), signature text, signing bytes and entry hash equal the SC-004 expectations, the existing row and stored chain verify after reopening, and reading leaves database content unchanged. The same record is also checked with `f49a673` as a historical control. The evidence names the full commit of every revision tested.
-- **SC-006** (US2) All 20 combinations of actor kind and assurance are written and reloaded in both directions between the pre-change and new revisions, with identical column text, decoded proof, revocation ID and entry hash. These records use placeholder signature text and are reported as encoding evidence alone.
+- **SC-005** (US2) Offline, with disposable databases, the pre-change revision writes and the new revision reads, and the reverse. In both directions every signed field, identity (revocation ID, actor kind, name and key), signature text, signing bytes and entry hash equal the SC-004 expectations, the existing row and stored chain verify after reopening, and reading leaves database content unchanged. The same record is also checked with `f49a673` as a historical control. That run exercises `human` and `local_key` alone, so the evidence claims no run comparison with `f49a673` for the other seven spellings. Any statement about those rests on reading that revision's sources and says so. The evidence names the full commit of every revision tested.
+- **SC-006** (US2) All 20 combinations of actor kind and assurance are written and reloaded in both directions between the pre-change and new revisions, with identical column text, decoded proof, revocation ID and entry hash. These records use placeholder signature text and are reported as encoding evidence alone. Their expected revocation IDs and entry hashes are pinned from a run in a disposable copy of the pre-change revision with only the new test source added, never from a candidate run.
 - **SC-007** (US3) A well-spelled stored record with an inauthentic, well-shaped signature loads as stored data and is refused by verification with the typed cryptographic error. The valid public record verifies only through a verifier call. A decoded row reports no HF-107 verified or claimed property. The existing HF-107 evidence tests pass with their assertions unchanged.
 - **SC-008** (US4) The reconciliation has one complete entry each for A31 and C8 with every item in FR-009, and each named test or command reproduces on the reviewed candidate.
-- **SC-009** (US4) On the reviewed candidate, formatting, locked all-target Clippy, and locked workspace tests with default and with all features succeed. The dependency graph shows no new edge from ledger to anchors and no new external dependency. Affected guards meet the line and branch coverage rule, existing tests are all present, and changed files stay within the size ceilings. Each acceptance criterion of the brief has recorded evidence.
+- **SC-009** (US4) On the reviewed candidate, formatting, locked all-target Clippy, and locked workspace tests with default and with all features succeed. The dependency graph shows no new edge from ledger to anchors and no new external dependency. Affected guards meet the line and branch coverage rule, existing tests are all present, and changed files stay within the size ceilings. From the pre-change revision to the candidate, no line of an existing test file or in-source test module is removed or changed, and none is added inside an existing function. Each acceptance criterion of the brief has recorded evidence.
+- **SC-010** (US1) In the FR-004 orders, every adjacent pair of listed steps that involves actor kind, assurance or signature text (an opening "After …" clause is context and adds no step) has an input faulty in both that yields exactly the first fault's variant and message. Reversing such a pair in a disposable copy, at any place in shipping code that decides it, makes a named test fail. Labels ahead of the signature are shown for every scheme on both acts with a faulty label and malformed signature text, so that reading the signature first is seen. Signer key ahead of actor kind is shown at both postcondition functions, with a key that does not parse and with one that differs from the proof, and at both evidence attachment functions.
 
 ## Clarifications
 
@@ -145,9 +162,32 @@ Source: [review evidence](../../.brokkr/state/tasks/handfest-roadmap/REVOCATION-
 | --- | --- |
 | Actor and authority | The story changes no one's authority to sign, record or revoke. |
 | Trust inputs | Envelope JSON, stored rows and command arguments stay untrusted. A spelling or a consistent row proves no signature (FR-008). |
-| Normal and refusal paths | Check order was compared with the envelope validators and the stored-row decoder, and matches FR-004. |
+| Normal and refusal paths | The orders under FR-004 were compared with the envelope validators, scheme verifiers, postconditions, evidence attachment and stored-row decoder. |
 | Boundaries | The FIDO2 and WebAuthn limits in SC-003 match the constants in the two verifiers. |
 | Concurrency | The codecs are pure. A revocation write stays inside one exclusive [ledger transaction](../../crates/handfest-ledger/src/sqlite.rs). The story changes neither the schema nor the stored format. |
 | Compatibility | The row layout, entry-hash input and signing-byte layout are preserved (FR-005). |
 | Delivery prerequisites | HF-107 merged, then the RD rows rechecked. Delivery uses `delivery/125-hf-902` with all nine artifacts and independent analysis first. |
 | Measurable success | The SC-004 signing-input length, digest and entry hash were recomputed from the public fixture and match. The coverage bar is house rule 10; design chooses how to measure it. |
+
+## Review observations
+
+Decision 164 of review `04a41978` followed the 22 observations of event 163. A31 is the adversarial reviewer's note line 31 and C8 the correctness reviewer's note line 8. The [review evidence](../../.brokkr/state/tasks/handfest-roadmap/REVOCATION-REVIEW.md) is not tracked by Git, so its two entries are copied here. The quoted text is that file's "Evidence and remaining work" column, a recorded summary and not the reviewers' original wording. The source lines are in the HF-102 checkout at `c303d44`.
+
+| ID | Severity | Subject and cited source | Recorded text | Cited test |
+| --- | --- | --- | --- | --- |
+| A31 | medium | Canonical codecs. Ledger `revocations.rs` lines 76 and 120, CLI `revoke.rs` line 221 | "Open. Ledger and anchor spellings have separate implementations. Require common canonical behavior for actor kind, assurance and signature spelling. Handle verifier selection in the stored-verification work." | `ed25519_revocation_round_trip_and_serde_deny_unknown_fields` |
+| C8 | medium | Canonical codecs. Ledger `revocations.rs` lines 76 and 120, CLI `revoke.rs` line 221 | "Open. Ledger and anchor spellings have separate implementations. Require common canonical behavior for actor kind, assurance and signature spelling. Handle verifier selection in the stored-verification work." | `ed25519_revocation_round_trip_and_serde_deny_unknown_fields` |
+
+## Spec review return
+
+The review of commit `f297351` found no specification defect and seven gaps in proof and wording. Each is now stated as a requirement here. The design and tasks artifacts still carry the gaps until their phases regenerate them.
+
+| Finding | Severity | Required by | Still to change |
+| --- | --- | --- | --- |
+| `anchor-postcondition-signer-key-order-unbound` | medium | FR-004, SC-010 | Plan, contracts check-order table, T004 and mutation controls |
+| `anchor-validation-labels-before-signature-unbound` | medium | FR-004, SC-010 | Plan, contracts check-order table, T004, T005 and mutation controls |
+| `historical-control-claim-overbroad` | low | SC-005 | Plan approach and the closing note of the task list |
+| `existing-assertion-preservation-unchecked` | low | SC-009 | Quickstart checks and T016 |
+| `odd-over-limit-char-count-trap` | info | SC-003 | Quickstart inputs and T005 |
+| `a31-c8-quote-source-untracked` | info | FR-009 | Plan and T015 |
+| `pair-id-capture-sequencing-wording` | info | SC-006 | Quickstart capture wording and T008 |
