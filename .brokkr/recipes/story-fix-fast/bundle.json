@@ -1,0 +1,25 @@
+{
+  "name": "story-fix-fast",
+  "description": "Helium leads implementation with Sonnet, Sol and Flash as fallbacks.",
+  "extends": "story-deliver-core",
+  "override": {
+    "bundle": [
+      "description"
+    ],
+    "seats": [
+      "implement"
+    ]
+  },
+  "seats": {
+    "implement": {
+      "results": [
+        "complete",
+        "broken",
+        "blocked",
+        "oversized"
+      ],
+      "class": "work",
+      "agent": "story-implementer-helium-sonnet-sol"
+    }
+  }
+}

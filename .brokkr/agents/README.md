@@ -2,12 +2,10 @@
 
 The [delivery guide](../../docs/guides/spec-delivery.md) describes the starter, spec-only and story paths, validation commands and return rules.
 
-- `specify` and `clarify` use Astra 6.3 at high effort in separate sessions to draft the requirements and resolve open questions.
-- `design` and `tasks` use Sol at high effort in separate authoring sessions.
-- `analyze` uses Astra 6.3 at high effort in a read-only gate. The final script combines the judge's verdict with deterministic evidence.
-- `implementer` serves the starter. Neon, Hydrogen, Sol or Fable implements in the corresponding story variant.
-- The spec recipe and most stories use independent Carbon and Sol reviewers with Astra as chief. The Claude variant uses Fable and Opus reviewers with Qwen 4.0-max as chief. The starter retains its own reviewer.
-- Paper review and prepared-branch landing keep their dedicated entry conditions.
+- Sonnet 5.6 drafts the specification, clarifications, design and tasks in separate sessions. Astra 6.3 backs up the first two roles and Sol 6.2 backs up the other two.
+- Opus 5.6 analyzes the plan in an independent read-only session with Astra 6.3 as fallback. The gate requires both the judgment and the deterministic checks.
+- `story-deliver-core` is the default for new stories. The [route table](../../docs/guides/spec-delivery.md#story-models) gives the full implementation and review order for each delivery recipe. Each candidate runs at high effort.
+- The starter keeps its single reviewer. Specification, paper and landing routes retain their own entry conditions and review rules.
 
 Agent files bind model aliases and charters. The [SpecKit dialect](../dialects/speckit.json) supplies phase instructions. Brokkr owns the transitions. The validators operate offline and read committed files from the current workspace.
 

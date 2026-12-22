@@ -24,7 +24,8 @@
     "agy-argon": "gemini-4-argon",
     "agy-carbon": "gemini-4-carbon",
     "agy-hydrogen": "gemini-4-hydrogen",
-    "agy-neon": "gemini-4-neon"
+    "agy-neon": "gemini-4-neon",
+    "agy-helium": "gemini-helium"
   },
   "judges": [
     "agy-carbon",

@@ -1,0 +1,17 @@
+{
+  "feature": "064-hf-102",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-core/src/revocation.rs",
+        "crates/handfest-core/tests/revocation_tests.rs",
+        "crates/handfest-cli/tests/revocation_cli_tests.rs",
+        "crates/handfest-ledger/tests/revocation_tests.rs",
+        "crates/handfest-mcp/tests/revocation_mcp_tests.rs"
+      ]
+    }
+  ]
+}

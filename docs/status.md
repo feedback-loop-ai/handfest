@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv paper v2 ([`docs/paper/handfest-ricardian-mandates.pdf`](paper/handfest-ricardian-mandates.pdf)) describes the earlier 5-crate milestone at commit `344df89`; this table reflects the current 9-crate workspace.
+This inventory covers the nine-crate workspace at `38cb248`. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
