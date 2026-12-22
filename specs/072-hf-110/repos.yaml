@@ -25,6 +25,7 @@
         "crates/handfest-ledger/src/transition.rs",
         "crates/handfest-ledger/src/transition_tests.rs",
         "crates/handfest-ledger/src/witness.rs",
+        "crates/handfest-ledger/src/witness_audit.rs",
         "crates/handfest-ledger/src/write.rs",
         "crates/handfest-ledger/src/write_tests.rs",
         "crates/handfest-ledger/tests/common/mod.rs",

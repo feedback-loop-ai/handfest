@@ -4,7 +4,7 @@
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (one revocation, no receipt) and the two checkpoint logs with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` holds a permit, a denial, sum totals and one revocation with a real test-key signature. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
 The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `873183a6e` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
 
@@ -21,6 +21,7 @@ cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
 cargo test --locked -p handfest-ledger --lib -- write_tests transition_tests
 cargo test --locked -p handfest-cli --test transition_cli_tests
+cargo test --locked -p handfest-cli --test witness_cli_tests
 for crate in handfest-exec handfest-http handfest-mcp; do
     cargo test --locked -p "$crate" --test transition_required_tests
 done
@@ -49,6 +50,25 @@ bash plugins/tests/test-hooks.sh
 
 The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `873183a6e` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
+### Named checkpoint cases
+
+`write_tests` kills a child process or injects a fault at each point, with a mock witness, for a new and an existing log, a permit and a revocation:
+
+| Test | Kill or fault | Expected |
+| --- | --- | --- |
+| `abort_after_staging_leaves_log_unchanged` | After the staged sync, before `COMMIT` | Log bytes and ledger unchanged. The next write removes the staged file |
+| `abort_after_commit_is_published_by_next_write` | After `COMMIT`, before the append | Audit reports an uncovered tail, then passes after the next witnessed write |
+| `abort_during_append_is_completed` | Part of the line appended | Recovery appends the remainder only |
+| `abort_before_staged_removal_publishes_once` | After the append | One record, no duplicate |
+| `failed_publication_returns_checkpoint_unpublished` | Append error | Typed error, charge kept, later write publishes |
+| `reader_never_observes_commit_without_record` | Reader during publication | Blocks, then sees both |
+| `log_ahead_of_ledger_is_refused_and_not_truncated` | Older ledger, with and without a staged file | Rollback refusal, log bytes unchanged |
+| `torn_log_without_matching_staged_record_is_refused` | Partial line, absent or other staged file | Present integrity error, both files unchanged |
+
+`transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log` and `transition_refuses_log_ahead_of_ledger`.
+
+`coverage_witness_tests` covers the audit side: `audit_without_log`, `audit_reports_position_before_trailing_denials`, `audit_refuses_uncovered_permit_with_position`, `audit_refuses_uncovered_revocation_with_position`, `audit_refuses_empty_log`, `audit_refuses_log_ahead_without_coverage` and `audit_withholds_coverage_on_pin_mismatch`. The existing CLI test `audit_verify_witness_detects_sidecar_tail_truncation_after_two_ots_permits` keeps its assertions and also checks `through_seq` 1.
+
 ### Coverage
 
 Follow the instrumented LLVM procedure in the [HF-109 quickstart](../071-hf-109/quickstart.md#affected-production-coverage) with branch coverage, applied to every changed production file. Report line and branch counts separately. Report MCP failures caused by client session shutdown timing apart from ledger outcomes. Name each uncovered line with its reason, including Windows-only quoting that a Linux run cannot reach.
@@ -69,6 +89,12 @@ Apply each mutation to a disposable copy, run the named test, expect failure and
 | Omit `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` | pre-revocation and v1 cases with frames left by a killed child |
 | Remove the mode restore from the transition | write-ahead-log source case |
 | Evaluate the reason separately from the frame using an altered snapshot | stored reason case |
+| Append to the log before `COMMIT` | `write_tests` abort between staged sync and commit |
+| Release the write lock before publishing | `write_tests` concurrent reader case |
+| Truncate the log during recovery, or publish a staged record that does not match the ledger | `write_tests` rollback cases |
+| Skip recovery | `write_tests` abort after commit |
+| Verify the transition's log without the strict tail | `transition_boundary_tests` uncovered cases |
+| Attach coverage to a rollback or mismatch refusal | `coverage_witness_tests` |
 
 Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
 
@@ -86,6 +112,8 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - All 48 races on each filesystem stay within budget and equal the committed charges. Any lock or hot-journal refusal is printed and counted with no retry, and leaves no partial state.
 - Each injected failure leaves prior counts, tip, counters and log bytes. The next accepted record links to the prior tip.
 - Each alteration returns `LedgerError::Integrity` and leaves the file digest unchanged. The unaltered control passes.
+- A writer killed before commit leaves the checkpoint log byte-identical, and no case truncates a log.
+- Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
 - Old programs from `873183a6e` are refused and every file digest is unchanged.

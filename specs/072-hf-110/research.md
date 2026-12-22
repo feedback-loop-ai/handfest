@@ -2,7 +2,7 @@
 
 ## Decision
 
-Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. [Plan](plan.md) · [Data](data-model.md)
+Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
 
 The evidence is in the code at `873183a6e`:
 
@@ -12,6 +12,8 @@ The evidence is in the code at `873183a6e`:
 - `ReceiptCursor` in `receipt/mod.rs` already refuses a v1 record after a v2 record and links across the two.
 - `record_revocation_atomic` inserts into `revocations` without touching `receipts`, so renaming only the receipt table would leave an unchecked write path open to a build that skips the layout check.
 - `SqliteLedger::init` with `allow_create_schema` runs `PRAGMA journal_mode = DELETE` before any layout check. FR-012 and FR-013 need the opposite order.
+- `append_checkpoint_to_file` in `checkpoint_store.rs` syncs the record before `commit_tx_or_rollback_guard` runs `COMMIT`. Only `PendingSidecarAppend::drop` removes it, and a killed process runs no drop. SC-003 cannot pass with that order, and the extra record then reads as rollback.
+- `audit_snapshot_with_witness` in the CLI passes `require_strict_tail=true`, so a permit or revocation after the last record fails. `witness_cli_tests.rs` requires that failure for a truncated log, which looks the same as a log that never covered those records.
 
 The main tradeoff is cost against what an auditor can rely on. The design changes a public receipt type across four hosts, adds a checkpoint field and rebuilds the layout. In return an earlier program cannot quietly keep writing, and one retained checkpoint covers carried amounts, later charges and refusal text.
 
@@ -39,6 +41,40 @@ Run with Python's SQLite 3.46.1 on disposable files holding the two counter tabl
 - Reading `sqlite_master` of a write-ahead-log file with an empty log left its bytes unchanged.
 - With frames left by a killed writer, an ordinary open, read and close changed the main file, because closing checkpoints. With `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` set it stayed byte-identical.
 - While one write-ahead-log connection was open, `PRAGMA journal_mode=DELETE` on a second one failed with `database is locked`.
+
+### Holding the lock past commit
+
+Publication after commit is safe only if no one can read between them. This replay, on SQLite 3.46.1, shows the lock behavior the design relies on. It is not a run of the bundled library or of Handfest.
+
+```sh
+python3 -I - <<'EOF'
+import sqlite3, os, tempfile
+p = os.path.join(tempfile.mkdtemp(), "l.sqlite")
+def other(tag):
+    c = sqlite3.connect(p, isolation_level=None, timeout=0.2)
+    try:
+        print(tag, c.execute("SELECT count(*) FROM t").fetchall())
+    except sqlite3.OperationalError as e:
+        print(tag, e)
+    c.close()
+c = sqlite3.connect(p, isolation_level=None)
+c.execute("CREATE TABLE t(x)")
+c.execute("BEGIN EXCLUSIVE")
+c.execute("INSERT INTO t VALUES (1)")
+c.execute("PRAGMA locking_mode=EXCLUSIVE").fetchall()
+c.execute("COMMIT")
+with open(p + "-journal", "rb") as j:
+    print("journal header", j.read(8).hex())
+other("after commit:")
+c.execute("PRAGMA locking_mode=NORMAL").fetchall()
+other("after pragma:")
+c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+other("after read:")
+print("journal exists", os.path.exists(p + "-journal"))
+EOF
+```
+
+It prints a zeroed journal header, `database is locked` after the commit and again after the pragma alone, one row after the read and no journal. A second run killed the writer while it held the lock: the zeroed journal stayed, a read-only connection saw the committed row and `read_rollback_journal_from_file` in `preflight.rs` classifies an all-zero header as clean.
 
 ### The FR-011 mode sequence
 
@@ -106,3 +142,27 @@ Run with SQLite 3.46.1, the content digest is the same on every line. The first 
 **Classify with an ordinary open.** One connection setting fewer, but a killed writer's log would be checkpointed into a ledger that FR-012 requires to stay unchanged. Rejected.
 
 **Refuse a write-ahead-log v1 ledger.** Simpler than restoring its mode, but FR-007 names it as a source and no other program path could then repair it. Rejected.
+
+### Checkpoint publication
+
+**Keep the append before commit and trim the log at the next start (simplest).** A log ahead of its ledger is also what a rollback looks like, so trimming it would hide one. Rejected.
+
+**Keep the append before commit and record an intent to trim.** Truncation would be limited to one named record, but the log would stop being append-only and an intent left after a commit would authorize removing a real record. Rejected.
+
+**Queue the record in a ledger table and append it after commit.** Atomic with the decision without comparing chains. It adds a table to the new layout and ties the queue to one log, while a host chooses the log path. Rejected.
+
+**Replace the log by renaming a new copy over it.** No partial line can occur, but every publication rewrites existing records, which FR-019 forbids. Rejected.
+
+**Publish after releasing the lock, taking it again.** No locking-mode change, but a reader or writer can see a commit without its record, so a concurrent audit would report truncation. Present tests guard against that. Rejected.
+
+**Return SC-003 to specification.** Not needed; the staged order meets it as written.
+
+The chosen order costs a second file, one recovery step and a new failure after commit. It gives up one detection: a writer that dies between commit and publication leaves a decision that a later restore can remove unnoticed. No caller was told of that decision.
+
+### Witness tail rule
+
+**Report success with the covered position for any log that verifies.** It reads SC-013 most directly, but a truncated log would then pass audit and transition. That weakens a present refusal, which needs a decision this change does not have. Rejected.
+
+**Keep the refusal and report nothing more.** No output change, but a partly witnessed ledger would get no position, which SC-013 and FR-020 require. Rejected.
+
+**Keep the refusal for audit and let the transition accept a verified prefix.** A partly witnessed v1 ledger would move without a manual step. A history rewritten after the last retained record, with the log cut to match, would become carried amounts unreported. Rejected; the operator moving the log aside is a visible act with the same stated result as a ledger never witnessed.
