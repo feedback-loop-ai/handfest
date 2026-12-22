@@ -4,9 +4,9 @@
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `77b81c18d`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
-The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `873183a6e` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
+The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
 
 Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
 
@@ -20,6 +20,9 @@ cargo test --locked -p handfest-ledger --test transition_boundary_tests
 cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
 cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
+cargo test --locked -p handfest-ledger --test lost_checkpoint_tests
+cargo test --locked -p handfest-ledger --test lost_checkpoint_tests \
+    lost_published_revocation_refuses_writes_and_witnessed_audit -- --exact --list | grep -c ': test$'
 # SC-019 holds without the witness feature; the witnessed refusal lines need it.
 cargo test --locked -p handfest-cli --test repair_cli_tests
 cargo test --locked -p handfest-cli --features witness-ots --test repair_cli_tests
@@ -28,7 +31,9 @@ cargo test --locked -p handfest-ledger --test checkpoint_repair_tests \
 cargo test --locked -p handfest-cli --test transition_cli_tests \
     upgrade_warning_precedes_install_step -- --exact --list | grep -c ': test$'
 cargo test --locked -p handfest-cli --test repair_cli_tests \
-    documentation_states_failed_sync_exception -- --exact --list | grep -c ': test$'
+    documentation_describes_lost_checkpoint -- --exact --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --features witness-ots --bin handfest repair::tests:: -- --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --features witness-ots --bin handfest repair::tests::
 # A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
 for module in write::tests:: transition::tests:: repair::tests::; do
     cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
@@ -37,6 +42,7 @@ cargo test --locked -p handfest-ledger --lib -- write::tests:: transition::tests
 cargo test --locked -p handfest-cli --test transition_cli_tests
 cargo test --locked -p handfest-cli --test witness_cli_tests
 cargo test --locked -p handfest-cli --test revocation_cli_tests
+cargo test --locked -p handfest-cli --test revocation_pair_cli_tests
 for crate in handfest-exec handfest-http handfest-mcp; do
     cargo test --locked -p "$crate" --test transition_required_tests
 done
@@ -56,7 +62,7 @@ for dir in "$disk_tmp" "$mem_tmp"; do
 done
 
 python3 -I scripts/check-hf110-prior-program.py \
-    --prior 873183a6ef778cfbb07e911806e718e6e95fcade \
+    --prior 77b81c18d7a02b0979e6d5b4a2559ae901d36a36 \
     --wal-prior 04f08b8815fd377af64281e6550fe104ab2a7696
 
 cargo fmt --all -- --check
@@ -71,7 +77,7 @@ bash scripts/test-packaging.sh
 
 If `scripts/test-packaging.sh` lacks a tool it needs, report it as not run.
 
-The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `873183a6e` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
+The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `77b81c18d` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `77b81c18d` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
 ### Named checkpoint cases
 
@@ -111,7 +117,30 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 
 The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append, between the syncs and around moving the staged file, and requires the files of one uninterrupted run after a second run. `sync_failure_keeps_the_staged_record` fails the log sync and then the directory sync, once after repair appends the line and once on a line it finds published, and requires `storage_error` with the staged file at its path and the log unchanged beyond that line. Every successful status that moves a record leaves a byte-identical copy. It also runs two repairs at once, and a third after them, which changes nothing. A set-aside name that already holds other bytes refuses `invalid_staged_record`.
 
-`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads the [eight pages](contracts/README.md#compatibility) and requires the warning sentence before the first line of each Markdown page that contains `cargo build`, `cargo install` or `README.md#install`, and before the APT heading of the HTML page. A page with no such line or heading fails, so a renamed step cannot pass unnoticed. `documentation_states_failed_sync_exception` in `repair_cli_tests` requires the [exception sentence](contracts/README.md#the-failed-sync-exception) in `docs/security-model.md` and `docs/reference/cli.md`.
+`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads the [eight pages](contracts/README.md#compatibility) and requires the warning sentence before the first line of each Markdown page that contains `cargo build`, `cargo install` or `README.md#install`, and before the APT heading of the HTML page. A page with no such line or heading fails, so a renamed step cannot pass unnoticed. `documentation_describes_lost_checkpoint` in `repair_cli_tests` requires the heading that the refusal names, with the [way out](contracts/README.md#way-out), in `docs/reference/cli.md` and the statement of what stays unprotected in `docs/security-model.md`.
+
+### Named lost-record cases
+
+`lost_checkpoint_tests` uses the public API and a mock witness. An unpublished record is made by the files a writer leaves when it is killed after its mark. A case starts with a witnessed permit, so that a shortened log is never empty unless the case wants it.
+
+| Test | Setup | Expected |
+| --- | --- | --- |
+| `lost_published_revocation_refuses_writes_and_witnessed_audit` | Permit, copy the ledger, leave a revocation unpublished, repair it, check that writes and audit pass, remove its line, restore the ledger copy | Permit, both denial kinds, revocation and repeated revocation return `PublishedRecordLost`; witnessed audit returns it; every file keeps its bytes. With the check removed all are accepted, so the test fails |
+| `current_ledger_with_a_removed_line_refuses` | Line removed, ledger current, under `SyncStrict` and under `BatchEvery(2)` without revocation anchoring | The same error. It precedes the tail rule under `SyncStrict` and is the only refusal under `BatchEvery` |
+| `older_log_with_older_ledger_refuses` | Copy ledger and log, then publish a revocation, once by repair and once by its writer; restore both | `not_in_log`; a control without writer retention fails the second |
+| `missing_or_empty_log_refuses` | Log removed, then emptied, also beside a ledger with no permit or revocation | `not_in_log`, not `missing_sidecar` and not zero checkpoints |
+| `restored_v1_copy_refuses_audit_and_transition` | A v1 ledger beside a retained copy its log lacks | Witnessed audit and transition return the error; writers return `TransitionRequired` |
+| `damaged_copy_refuses` | Changed byte, truncated, empty, two lines, wrong suffix, mode 000, symlink, directory | The named fault for each, also while the log still holds the record. Run the mode case as a user that the mode binds |
+| `lost_record_comes_before_unpublished_record` | A faulty copy and a staged file | Writers return `PublishedRecordLost`; repair returns it and leaves the staged file |
+| `set_aside_record_is_not_required` | Set aside a partly staged and a complete unconfirmed record | Writes and audit pass. A control that requires them fails |
+| `repair_never_restores_a_lost_line` | Line removed, nothing staged | Repair refuses, not `nothing_to_repair`; the log is unchanged. A control that appends from the copy fails |
+| `unwitnessed_write_and_plain_audit_do_not_refuse` | The restored older ledger | A `SqliteLedger` write succeeds; plain audit lists the copy and changes nothing; witnessed audit still fails |
+| `appending_the_copy_restores_the_record` | Log ending before the record, and ending in part of its line | After the append, writes and audit pass, the revocation is enforced and the copy is unchanged |
+| `moving_the_copy_gives_the_record_up` | Older ledger and log | After the move, writes and audit pass, the copy bytes are unchanged, and the revocation recorded again is enforced and retained |
+| `log_moved_with_its_copies_leaves_no_refusal` | Move log and copies together, then back | No lost-record refusal either way |
+| `many_copies_are_all_checked` | At least 64 witnessed revocations | All present passes; removing any one line names that copy |
+
+The command-line suite repeats the refusal lines, exit statuses, the `lost_checkpoints` array and the repair and transition codes.
 
 ### Commit errors without a checkpoint
 
@@ -168,7 +197,16 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Unlink a published record instead of retaining it | the retained-copy assertions of `repair_tests` |
 | Publish, mark, move or remove the record from read-only audit | `audit_reports_every_unpublished_state` |
 | Remove the warning from any of the eight pages, or move it below the step | `upgrade_warning_precedes_install_step` |
-| Remove the failed-sync sentence from either document | `documentation_states_failed_sync_exception` |
+| Remove the retained-copy check | `lost_published_revocation_refuses_writes_and_witnessed_audit` |
+| Skip the check in witnessed verification only, then in writers only | the audit and the write assertions of the same test |
+| Remove the staged revocation record instead of retaining it | the writer-published case of `older_log_with_older_ledger_refuses` |
+| Retain a published record under the set-aside name | `lost_published_revocation_refuses_writes_and_witnessed_audit` |
+| Require set-aside records in the log | `set_aside_record_is_not_required` |
+| Skip a copy that is not a regular file or cannot be read | `damaged_copy_refuses` |
+| Treat a missing log as nothing to compare | `missing_or_empty_log_refuses` |
+| Let repair or a write append the line from the copy | `repair_never_restores_a_lost_line` |
+| Check the copies after the log policy checks | `missing_or_empty_log_refuses` |
+| Remove the lost-record procedure heading or the statement of what stays unprotected | `documentation_describes_lost_checkpoint` |
 | Truncate the log, or publish a record that does not match the ledger | `checkpoint_repair_tests` restore and partial-line cases |
 | Let audit succeed with a staged file | `repair_refuses_older_ledger_after_unpublished_revocation` |
 | Delete instead of retaining a set-aside record | `abort_after_staging_needs_explicit_set_aside` |
@@ -204,11 +242,11 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
-- Old programs from `873183a6e` are refused and every file digest is unchanged.
-- The `04f08b8` program is refused with every row and schema object unchanged. The `873183a6e` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
+- Old programs from `77b81c18d` are refused and every file digest is unchanged.
+- The `04f08b8` program is refused with every row and schema object unchanged. The `77b81c18d` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
-- Every record that repair published or found published has an unchanged copy, and both documents state the failed-sync exception.
+- Every record that repair published or found published, and every published revocation, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 

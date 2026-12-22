@@ -4,16 +4,16 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 
 ## Scope and stories
 
-- [X] All five stories have a priority, a Given/When/Then example and failure cases, and each owns its own requirements and success criteria.
-- [X] The non-goals bound the change: no change to authorization, charging rules, mandate language or v2 receipt bytes, and no replay, new witnessing, recovery of historical amounts, automatic recovery of an interrupted write or rebuilding of a lost ledger.
-- [X] Both operator rulings of 2026-12-22 are recorded with their consequences, and the other answers and the planning choices made under the rulings are marked as not operator approvals.
-- [X] The assumptions that depend on revision 873183a6e are numbered R1 to R16 and each is paired with what to recheck if HF-107 or HF-910 merges first.
+- [X] All six stories have a priority, a Given/When/Then example and failure cases, and each owns its own requirements and success criteria.
+- [X] The non-goals bound the change: no change to authorization, charging rules, mandate language or v2 receipt bytes, and no replay, new witnessing, recovery of historical amounts, automatic recovery of an interrupted write, rebuilding of a lost ledger or protection against someone who can delete the retained checkpoint copies.
+- [X] All three operator rulings of 2026-12-22 are recorded with their consequences, and the other answers and the planning choices made under the rulings are marked as not operator approvals.
+- [X] The assumptions that depend on revision 77b81c18d are numbered R1 to R17, the recheck against the merged HF-105 and HF-107 is recorded and each assumption that HF-910 can change is paired with what to recheck.
 
 ## Functional requirements
 
 - [X] FR-001 names the receipt version for permits and both kinds of denial and the four effects that take place together against one ledger state.
 - [X] FR-002 fixes the counter change per distinct mandate and declared sum, including a declared zero, and an unchanged result for every denial.
-- [X] FR-003 limits unchanged verdicts, first refusal, reason text and typed errors to the new format and names the added refusals and outcomes: FR-013, FR-021 and FR-026.
+- [X] FR-003 limits unchanged verdicts, first refusal, reason text and typed errors to the new format and names the added refusals and outcomes: FR-013, FR-021, FR-026 and FR-027.
 - [X] FR-004 states where each expected total comes from, requires equality in both directions and separates a missing row from a stored zero and requires a reason exactly on denials.
 - [X] FR-005 lists the histories that audit refuses and requires one snapshot with no writes.
 - [X] FR-006 gives a comparable result: track-record counts do not depend on the receipt version.
@@ -32,11 +32,13 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-019 requires old checkpoints to keep verifying and existing records to stay unwritten.
 - [X] FR-020 requires the covered position and boundary inclusion, forbids claims beyond them or about historical correctness and keeps the failure for a later permit or revocation.
 - [X] FR-021 states which writes are refused, when, until what, that no later write, opening or audit changes the unpublished record and that the command line prints one exact line.
-- [X] FR-022 lists what repair checks, the one case in which it publishes and what it must never do to the log, the ledger or a committed record. It requires durable publication before a record that may have committed is removed, states the one case that confirmation cannot prove, requires a retained copy and documentation for it, and lets a writer remove a record it knows did not persist.
-- [X] FR-023 separates a known commit, refused with no override, from a partly staged record, set aside unasked, and a complete unconfirmed one, which needs an explicit operator choice. It keeps every set-aside record and limits what a caller may be told about a stored revocation.
+- [X] FR-022 lists what repair checks, the one case in which it publishes and what it must never do to the log, the ledger or a committed record. It requires durable publication before a record that may have committed is removed, requires each published record to stay under its own name for FR-027, and lets a writer remove a record it knows did not persist.
+- [X] FR-023 separates a known commit, refused with no override, from a partly staged record, set aside unasked, and a complete unconfirmed one, which needs an explicit operator choice. It keeps every set-aside record, which the log need not hold, and limits what a caller may be told about a stored revocation.
 - [X] FR-024 orders a repair one at a time with other writes and repairs and gives a comparable result for an interrupted and a repeated one.
 - [X] FR-025 states what read-only audit reports and that witnessed verification does not succeed; FR-007 states that the transition refuses.
 - [X] FR-026 forbids inferring failure from a commit error, fixes what the outcome may claim and names the writes it binds. For a write that leaves no unpublished record, the outcome names none and no repair command, and each host that can make it reports it.
+- [X] FR-027 names the saved records, the comparison, what each witnessed write, witnessed audit, repair and transition does when one is missing or its copy fails, the order against the staged-record refusal, that nothing recovers on its own, the way out and what it does not apply to.
+- [X] FR-028 requires documentation of the way out under the heading that the refusal names and of what removes the protection.
 
 ## Success criteria
 
@@ -56,7 +58,10 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] SC-014 covers every write entry point, unchanged files, no tool or credential use, a printed command that completes the transition and works under `sh` and a check of each of the eight pages for the warning before its first step.
 - [X] SC-015 fixes the write kinds, log states, policies and interruption points, the form of the refusal on each surface and the state after one repair.
 - [X] SC-016 names the restored-ledger case that must be refused three ways, forbids an unmarked result that says no new revoke is needed and names the two controls that must fail it.
-- [X] SC-017 fixes the kill-before-commit result, the unasked set-aside of a partly staged record, resumability, two runs at once, repetition, unchanged files on every refusal, a failed sync that keeps the unpublished record with a control that must fail, a retained copy of every published record and a documentation check for the exception.
+- [X] SC-017 fixes the kill-before-commit result, the unasked set-aside of a partly staged record, resumability, two runs at once, repetition, unchanged files on every refusal, a failed sync that keeps the unpublished record with a control that must fail, a retained copy of every published record.
 - [X] SC-018 pairs a persisted and an unpersisted commit error with a control that must fail, and repeats the persisted case on each host where a write without a checkpoint can report it.
 - [X] SC-019 fixes the exit status and typed output of every repair result, refusal and usage error, in a build without the witness feature.
 - [X] SC-020 names the staged states and both ledger answers that read-only audit reports with every file unchanged, and a control that must fail.
+- [X] SC-021 names the test that publishes a revocation by repair, removes its line, restores an older ledger and requires refused writes and witnessed audit, with a control that removes the check.
+- [X] SC-022 covers the current ledger, an older log restored with the older ledger, missing and empty logs, a restored v1 copy, damaged copies, records set aside that must not refuse and unaffected unwitnessed writes, with controls that must fail.
+- [X] SC-023 proves both ways out, the moved log with its copies, a ledger with many copies and the documentation that the refusal points to.

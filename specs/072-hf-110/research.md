@@ -2,9 +2,9 @@
 
 ## Decision
 
-Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
+Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep the record of every published revocation, and every record that repair publishes, as a copy beside the log, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
 
-The evidence is in the code at `873183a6e`:
+The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below:
 
 - `quotas.rs` computes new totals from request facts while `sqlite.rs` records a v1 receipt that holds no amount. `audit.rs` can therefore check sum rows for shape only.
 - `LedgerCheckpoint` in `witness.rs` holds receipt and revocation tips. Sum rows are outside both.
@@ -30,7 +30,7 @@ Read from each revision's source. None of these programs was built or run. The t
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
-| `4400ae3` to `873183a6e` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
+| `4400ae3` to `77b81c18d` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
 | `ea58445` (rollback journal, writes unchecked) | Reads check the layout. `evaluate_and_record*` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. `record_revocation` first selects by ID from `revocations`: `no such column`. It never reaches the `COUNT(*)` that a view would answer. |
 | `60f105e`, `631936b` (rollback journal, no revocations, writes unchecked) | Reads and opening check the layout. An already open writer's `evaluate_and_record` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. |
 | `04f08b8` (write-ahead log, no layout check) | Opening switches the journal mode, skips `CREATE TABLE IF NOT EXISTS receipts`, then fails at `CREATE INDEX`: `views may not be indexed`. Its read-only audit fails at `SELECT seq`. |
@@ -174,7 +174,7 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 - **Remove it once the line can be read (simplest).** A readable line can still be only in the page cache, and the record would then have no copy. Rejected; FR-022 excludes it.
 - **Sync the log and its directory, then unlink.** It covers a line never synced. After a failed sync, Linux can mark the pages clean, so a later sync can succeed without writing them. This is recalled kernel behavior, not looked up or tested here. Rejected as the only guard.
 - **Rewrite the line, then sync.** It would dirty the pages again, but rewrites bytes of the log, which the commission forbids. Rejected.
-- **Sync, then move the staged file to a retained name.** Chosen. A sync error keeps the record at its staged path, and an unnoticed loss still leaves a copy. The cost is one small file for each repair. Nothing reads it, so it does not restore protection by itself: a log that lost the line is only seen as behind its ledger, and an older ledger restored as well would go unnoticed. That takes a failed sync, a loss of cached data and a restore together, and no test here produces it.
+- **Sync, then move the staged file to a retained name.** Chosen. A sync error keeps the record at its staged path, and an unnoticed loss still leaves a copy. The cost is one small file for each repair. The copy protects only because it is read: see [a log that loses a saved record](#a-log-that-loses-a-saved-record). No test here produces a real loss of cached data; the tests remove the line.
 
 **Matching a staged record.** Repair compares the record with the ledger at the record's own positions. Requiring it to be the current tip would be simpler, but a host that does not witness moves the tip and would leave repair refusing for good.
 
@@ -190,9 +190,34 @@ FR-026 reaches these writes only if the bundled SQLite can report a commit error
 
 The outcome is separate from `CheckpointUnpublished`, whose states tell an operator to repair. Reporting a persisted transition as success was rejected: it claims durability that was not confirmed.
 
-### The failed-sync exception
+### A log that loses a saved record
 
-The specification states the case that repair cannot detect. A state that refuses writes while a retained published record is missing from the log would narrow it, but adds a refusal that no operator ruling requires and rules for an operator who moves a log aside. The design documents one sentence, tests that both documents carry it and keeps every copy.
+A line that repair synced can still be lost, after a failed sync, and a restored older ledger then agrees with the shortened log. An earlier draft stated that case in the documentation and kept a copy that nothing read. The operator rejected that on 2026-12-22: every witnessed write and audit must refuse until someone has investigated, and a revocation reported as stored must not go unenforced under a passing witnessed audit, with or without an older log. The retained copy is now read. The choices left were what else to remember, where, and how the refusal ends.
+
+**Which records must stay.**
+
+- **Those that repair published or found published (simplest).** It covers the failed sync. A revocation that its own writer published and reported as stored would still vanish when an older ledger and an older log are restored together. Rejected.
+- **Those, and the record of every published revocation.** Chosen. It costs a rename in place of a removal, one small file for each revocation, and reading those files on each witnessed operation.
+- **Every published record.** It would also detect the loss of permits, and so spent budget, after such a restore. One file and one read for each permit ever witnessed grows without bound on the path of every write. Restored budget stays the planning revision's boundary, found by a head kept elsewhere. Rejected; the ruling speaks of records that repair published and of revocations.
+
+**Where it is remembered.**
+
+- **A copy beside the log.** Chosen. It is the staged file, already synced, under a new name; no new bytes are written and it survives a restore of the ledger or of the log.
+- **A list in the ledger.** One place to read, but restoring an older ledger removes the list with the revocation. Rejected.
+- **One append-only list beside the log.** Fewer files, but another file whose torn or unsynced tail needs rules of its own, and it can itself be restored older with the log. Rejected.
+- **A head kept in another directory or host.** It would also survive a restore of the whole directory, but it needs a configured location that no host has. `--expected-checkpoint` remains the operator's tool for that. Rejected.
+
+**Telling the kinds apart.** A name of its own was chosen over reading the record against the log or the ledger: a set-aside record and a lost saved record can look identical to both. A field inside the file would change the record's bytes.
+
+**What is compared.** Each copy's bytes against the complete lines of the log. Comparing only positions or record hashes would accept a rewritten line with a copied hash until a later check; comparing with the ledger would repeat the present record checks and would accept a ledger that holds the write beside a log that does not.
+
+**How the refusal ends.**
+
+- **Repair writes the line back.** The record is in the copy, but a restore or an edit would then be undone by a routine command, and nothing recovers on its own. Rejected.
+- **A command that releases a copy.** Typed and checkable, but it is one more thing to run when writes stop, and it would look like a second repair. Rejected.
+- **A documented manual procedure.** Chosen. Appending the copy keeps the protection. Moving the copy out gives it up, visibly, with the file kept. Both need only the authority that could delete the copy anyway.
+
+**What this does not solve.** Deleting or renaming the copies, restoring the whole directory, and copying ledger and log elsewhere without them all remove the protection. Records published before this change have none, earlier programs read none, and a copy holds hashes, so it shows that a write is missing and cannot restore the ledger.
 
 ### Checkpoint publication
 

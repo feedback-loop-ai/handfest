@@ -19,6 +19,7 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 | `pre_revocation_ledger` | No revocation history |
 | `invalid_ledger` | Unknown layout, failed audit or checkpoint mismatch |
 | `uncovered_checkpoint_tail` | The checkpoint log verifies but a permit or revocation is later than its last record, or it is empty while one exists. The message gives the covered and local positions and says that a host which batches must use its library call and keep its log |
+| `published_record_lost` | A retained copy beside the ledger fails its [check](#lost-saved-record), for example because an older copy of the ledger and its log were restored |
 | `unpublished_checkpoint` | A staged file is beside the ledger. The message gives the `repair-checkpoint` command, quoted as above; repair accepts a v1 ledger and applies its own refusals |
 | `revocation_rejected` | A stored signature fails |
 | `witness_error` | Unsupported kind, pending or invalid proof or unavailable verifier |
@@ -60,7 +61,7 @@ A revocation that arrives before the transition can still be signed: run `revoke
 
 ### Output path of `revoke`
 
-With `--ledger`, `--out` keeps refusing the ledger, `<log>` and the SQLite sidecars, and also refuses `<log>.pending`, `<log>.committed` and every name that starts with `<log>.set-aside-`, with the present message. Direct, symlinked and hard-linked forms are refused before anything is signed or written. To find a hard link to a set-aside file the check lists the log's directory, and a listing error refuses.
+With `--ledger`, `--out` keeps refusing the ledger, `<log>` and the SQLite sidecars, and also refuses `<log>.pending`, `<log>.committed` and every name that starts with `<log>.published-` or `<log>.set-aside-`, with the present message. Direct, symlinked and hard-linked forms are refused before anything is signed or written. To find a hard link to a retained file the check lists the log's directory, and a listing error refuses.
 
 ### Audit output
 
@@ -79,7 +80,8 @@ The present fields stay. `handfest audit` adds:
   },
   "external_coverage": {"verified": false, "through_seq": 0, "through_revocation_seq": 0,
                         "includes_boundary": false},
-  "unpublished_checkpoint": null
+  "unpublished_checkpoint": null,
+  "lost_checkpoints": []
 }
 ```
 
@@ -92,6 +94,7 @@ The present fields stay. `handfest audit` adds:
 - `through_seq` and `through_revocation_seq` are the positions of the last verified checkpoint, or 0. `verified` is true only if at least one checkpoint verified. `includes_boundary` is true only if a verified checkpoint carries the ledger tip. All are false or zero without `--verify-witness`.
 - Trailing denials do not fail a witnessed audit. `through_seq` is then smaller than `verified_receipts`.
 - `unpublished_checkpoint` is `null`, or for example `{"staged": "committed", "in_ledger": false}`. `staged` is `pending`, `committed`, `partial`, `both` or `unreadable`. `in_ledger` is `true`, `false` or `null` where audit cannot tell ([types](../data-model.md#transient-types)). Plain `audit` reports it and exits 0 when the ledger checks pass. `audit --verify-witness` then exits 1 with the new code `unpublished_checkpoint`, or with the present code and the same object when something else fails first. Audit changes no file.
+- `lost_checkpoints` lists every retained copy that fails its [check](#lost-saved-record), in name order, for example `{"copy": "3f9c...", "fault": "not_in_log"}`. `copy` is the part of the file name after `.published-`. It is empty on a healthy ledger. Plain `audit` still exits 0 when the ledger checks pass; `audit --verify-witness` exits 1 with `published_record_lost`, and its stderr object carries the same array.
 
 ### Witnessed audit refusal
 
@@ -103,7 +106,7 @@ The present fields stay. `handfest audit` adds:
                        "includes_boundary": false}}
 ```
 
-A partly witnessed ledger is therefore reported with its exact position and still fails. A log that is ahead of its ledger, a mismatch or a bad proof carries no `external_coverage`.
+A partly witnessed ledger is therefore reported with its exact position and still fails. A log that is ahead of its ledger, a mismatch, a bad proof or a lost saved record carries no `external_coverage`. A lost record is reported as `published_record_lost` ahead of every log error, including `missing_sidecar`; only the ledger's own checks come first.
 
 ### Witnessed writes
 
@@ -115,9 +118,9 @@ A witnessed `handfest check` or `handfest revoke` refused for that reason record
 error: ledger '<path>' has an unpublished checkpoint; witnessed writes are refused until it is repaired; run: handfest repair-checkpoint --ledger '<path>'
 ```
 
-The layout check comes first. A v1 copy restored beside a staged file is refused with the transition message, and the transition's `unpublished_checkpoint` refusal then names the repair command.
+The layout check comes first, then the [lost-record check](#lost-saved-record), then this one. A v1 copy restored beside a staged file is refused with the transition message, and the transition's `unpublished_checkpoint` refusal then names the repair command.
 
-With `--out`, `revoke` has signed and written the file by then, and it can be enforced at once with `check --revocation`. Without `--out` nothing is written or printed, so the operator signs again after the repair. Recording it with `revoke --ledger` without `--witness` also enforces it, but leaves an uncovered revocation, after which strict witnessed writes are refused by their present rule. Run the repair first where possible.
+With `--out`, `revoke` has signed and written the file by then, and it can be enforced at once with `check --revocation`. Without `--out` nothing is written or printed, so the operator signs again after the repair. Recording it with `revoke --ledger` without `--witness` also enforces it, but leaves an uncovered revocation, after which strict witnessed writes are refused by their present rule. Run the repair first where possible. A revocation that its writer publishes keeps a retained copy without any command; `check` and `revoke` output is otherwise unchanged.
 
 The write that fails after its commit exits 1 with one of these lines, followed by `; run: handfest repair-checkpoint --ledger '<path>'`. For the typed states see the [data model](../data-model.md#unpublished-states).
 
@@ -129,6 +132,39 @@ The write that fails after its commit exits 1 with one of these lines, followed 
 | `Unknown` | `error: the commit reported an error and the ledger could not be read; the write may or may not be recorded; nothing ran` | `error: the commit reported an error and the ledger could not be read; revocation <id> may or may not be stored; check with handfest audit after repair, and revoke it again if it is absent or after any restore of the ledger` |
 
 The `<time>` is the later of the effective and valid-from times. The command line selects these lines, and the refusal line, from the typed error variant before any message formatting, never from message text. Only the `Committed` line says that no new revoke is needed. Retrying a `check` after repair is a new decision with a new charge. Only an identical revocation envelope is stored once. A retry with `--effective now` in a later second is a different statement with a new ID and is stored as another entry. The same statement with other signature or proof bytes, as a randomized signature scheme produces, is refused as conflicting envelope metadata.
+
+### Lost saved record
+
+A saved record is one that repair published or found published, or the record of a revocation that its writer published. Its retained copy `<log>.published-<64 hex>` must be in the log ([rule and check](../data-model.md#saved-records-and-retained-copies)). When a copy fails, the library returns `LedgerError::PublishedRecordLost` with each faulty copy. The message is one line and names the first in name order, with the path written by the [quoting](#refusal-on-writable-opening) function:
+
+```
+checkpoint copy '<path>' fails its check (<fault>): a saved checkpoint record must be in its log; witnessed writes and witnessed audit are refused; keep every file and follow "Lost saved checkpoint record" in docs/reference/cli.md
+```
+
+`<fault>` is `not_in_log`, `unreadable`, `not_regular_file` or `malformed`. The message names no command: nothing clears this by being run.
+
+| Entry point | Report |
+| --- | --- |
+| Witnessed `handfest check` and `revoke` | Exit 1, nothing on stdout, `error: <message>` on stderr, not prefixed with `ledger evaluation failed` or `failed to record revocation in ledger`. Nothing is recorded. `revoke --out` has written the signed file by then |
+| `handfest audit --verify-witness` | Exit 1, `"code": "published_record_lost"`, the message after the present `audit witness checkpoint verification failed: ` prefix |
+| `handfest audit` | Exit 0 when the ledger checks pass; the copy is listed in `lost_checkpoints` |
+| `handfest repair-checkpoint` | Exit 1, code `published_record_lost`, nothing changed, also with nothing staged |
+| `handfest transition-ledger` | Exit 1, code `published_record_lost`, nothing changed |
+| Library: anchored write methods, `checkpoint_count`, both witnessed verifiers, `repair_checkpoint`, `SqliteLedger::transition` | `LedgerError::PublishedRecordLost` |
+
+Not refused: every `SqliteLedger` write and every host with `WitnessPolicy::Disabled`, including `handfest check` and `revoke` without `--witness ots` and the command, HTTP and MCP proxies as shipped; in-memory checkpoint storage; `handfest verify` and `init`. These read no checkpoint file. A host without a witness can therefore permit on an older ledger while witnessed audit fails.
+
+### Way out
+
+There is no command for this. The documentation gives the steps under the heading `Lost saved checkpoint record`:
+
+1. Stop every program that uses the ledger. Copy the ledger, the log and every `<log>.*` file to a safe place. Delete nothing.
+2. Find out why the record is gone: a failed sync or lost disk cache, a restored older log or ledger, or an edit. `handfest audit` lists every faulty copy.
+3. **Put the record back** where possible. Restore a ledger and a log that hold it. Or, where the ledger holds the write and the log's complete lines end with the record just before the lost one, append the copy's bytes to the log, or the rest of them where the log ends in part of that line, and sync the log. No existing byte changes and the copy stays, so the record stays required. Confirm with `audit --verify-witness`.
+4. **Give the protection up** only where the record cannot be put back. Move the faulty copy, unchanged, into a new folder beside the ledger, such as `<log>.investigated/`, under any name that does not start with `<log>.published-`, with a note of the reason. A damaged copy of a record that the log still holds is moved the same way. Before any caller resumes, record again every lost revocation with the same target, effective time and signer, with `revoke --ledger --witness ots`; the copy holds hashes, not the revocation, so keep the signed files.
+5. Confirm with `audit --verify-witness`, then restart the callers.
+
+After step 4 the present rules still apply. An older ledger with its older log verifies and takes witnessed writes. A ledger that holds writes its log does not cover stays refused by the strict tail rule, as at the planning revision; only step 3 changes that.
 
 ### Commit errors without a checkpoint
 
@@ -167,7 +203,7 @@ It takes no other option and needs no witness build, network or signing key. It 
 Success exits 0 and prints
 
 ```json
-{"status": "published", "record_hash": "sha256:...", "set_aside_file": null,
+{"status": "published", "record_hash": "sha256:...", "retained_file": "/path/l.sqlite.checkpoints.jsonl.published-...",
  "through_seq": 3, "through_revocation_seq": 1, "uncovered_tail": false}
 ```
 
@@ -175,7 +211,7 @@ Success exits 0 and prints
 | --- | --- |
 | `status` | `published`, `already_published`, `set_aside` or `nothing_to_repair` |
 | `record_hash` | The staged record's hash; `null` with nothing to repair or a partly written file |
-| `set_aside_file` | The retained file for `published`, `already_published` and `set_aside`; `null` for `nothing_to_repair`. Repair deletes no record |
+| `retained_file` | The file that now holds the record: `<log>.published-...` for `published` and `already_published`, `<log>.set-aside-...` for `set_aside`; `null` for `nothing_to_repair`. Repair deletes no record |
 | `through_seq`, `through_revocation_seq` | Positions of the last record in the log, 0 with none |
 | `uncovered_tail` | A permit or revocation is later than that record, so strict witnessed writes stay refused |
 
@@ -189,6 +225,7 @@ A failure exits 1 and prints `{"error":"checkpoint_repair_failed","code":"...","
 | `invalid_ledger` | Unknown or pre-revocation layout, or a failed ledger audit |
 | `invalid_log` | A broken log chain, a record the ledger does not match, or bytes that the staged record does not explain |
 | `invalid_staged_record` | Two staged files, one that is complete or marked but not well formed or not a regular file, or a set-aside name that holds other bytes |
+| `published_record_lost` | A retained copy fails its [check](#lost-saved-record). Repair never writes the record back |
 | `committed_record_not_in_ledger` | The ledger lacks a write known to have committed. No option overrides it |
 | `unconfirmed_record_not_in_ledger` | The ledger lacks a write whose commit is not known, and the option is absent |
 | `storage_error` | Lock, permission or I/O failure |
@@ -207,36 +244,27 @@ After `committed_record_not_in_ledger`, the way out is a ledger copy that holds 
 | Surface | Change |
 | --- | --- |
 | `gate::authorize_v2_with_reason` (new) | Same inputs as `authorize_v2_with_revocations`, returns `(Verdict, ReceiptV2)`. |
-| `repair_checkpoint` (new) | Takes the ledger path, the log path and the set-aside choice, and returns `RepairOutcome`. A host with its own log path uses it. |
-| `audit_snapshot_with_checkpoint_path` (new) | Takes the ledger, the optional actor and the log path and returns the `AuditSnapshot` with `Option<UnpublishedCheckpoint>`, read inside the audit's own read transaction. Plain `handfest audit` uses it with the canonical log. |
+| `repair_checkpoint` (new) | Takes the ledger path, the log path and the set-aside choice, and returns `RepairOutcome`. A host with its own log path uses it. It applies the retained-copy check first. |
+| `audit_snapshot_with_checkpoint_path` (new) | Takes the ledger, the optional actor and the log path and returns the `AuditSnapshot` with `Option<UnpublishedCheckpoint>` and the list of faulty retained copies, both read inside the audit's own read transaction. Plain `handfest audit` uses it with the canonical log. |
 | Core receipt timestamp check (new) | The one source of the pre-gate invalid-timestamp error, used by core and ledger. |
 | `ReceiptLedger`, `TransactionalLedger`, `SqliteLedger` | `DecisionReceipt` becomes `ReceiptV2` in results. Arguments are unchanged. The pre-commit hook also receives the new entry hash. |
 | `SqliteLedger::list_receipts` | Returns `Vec<RecordedDecision>`. |
 | `SqliteLedger::transition` (new) | Takes the path, a witness registry, a revocation authentication function and the host's tail policy, `SyncStrict` or `BatchEvery`. |
 | `AuditSnapshot` | Adds `coverage`. |
 | `verify_audit_snapshot_with_witness` | Returns `(AuditSnapshot, WitnessCoverage)` or `WitnessAuditFailure`, which keeps the present `LedgerError` and adds coverage. |
-| `verify_ledger_witness_checkpoints`, `AnchoredLedger::verify_witness_checkpoints` | Unchanged signatures. Both now also refuse with `RepairRequired` while a staged file exists, including where the log is missing or empty and they would otherwise return 0. `checkpoint_count` counts records and verifies no proof; it is unchanged. |
+| `verify_ledger_witness_checkpoints`, `AnchoredLedger::verify_witness_checkpoints` | Unchanged signatures. Both now refuse with `PublishedRecordLost` for a faulty retained copy and then with `RepairRequired` while a staged file exists, including where the log is missing or empty and they would otherwise return 0. |
+| `AnchoredLedger::checkpoint_count` | Unchanged signature. It counts records and verifies no proof, and now also refuses with `PublishedRecordLost`. |
 | `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe a successful commit before the hook returns. A failed `COMMIT` is reported to the hook as persisted, absent or unknown, from a new reading under a new exclusive lock. |
-| `checkpoint_staged_paths` (new) | Takes the log path and returns the two staged paths and the set-aside prefix. |
+| `checkpoint_staged_paths` (new) | Takes the log path and returns the two staged paths and the two retained prefixes. |
 | `LedgerCheckpoint` | Adds `ledger_tip_hash: Option<[u8; 32]>`. |
-| `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `RepairRequired`, `CheckpointUnpublished` (with its state), `RepairRefused` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail, unpublished checkpoint). Adds `CommitUnconfirmed` only if T002 requires it. |
+| `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `RepairRequired`, `CheckpointUnpublished` (with its state), `PublishedRecordLost` (with the faulty copies), `RepairRefused` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail, unpublished checkpoint). Adds `CommitUnconfirmed` only if T002 requires it. |
 | `GateDecision`, `PreGateDenial`, `ExecOutcome` | Carry `ReceiptV2`. |
 
 Each caller still receives the same verdict and reason text. `receipt_hash` fields in CLI, HTTP, MCP and command output keep their names and form; their values are v2 hashes.
 
-### The failed-sync exception
-
-A sync that succeeds after a failed one does not prove that the earlier bytes reached the disk. Repair keeps a copy of every record it moves, and no program reads that copy. `docs/security-model.md` and the repair section of `docs/reference/cli.md` each carry this sentence, which a test requires:
-
-```
-After a failed sync of the checkpoint log, `handfest repair-checkpoint` may report a record as published that the log later loses; if an older ledger is also restored, a revocation reported as stored can go unenforced while witnessed audit passes.
-```
-
-The documentation adds that it takes a failed sync, a loss of cached data and, for the last consequence, a restore together, and that storage which reports a flush it did not make has the same effect.
-
 ### Trust boundaries
 
-Writing the ledger file and its directory is the authority to transition and to repair. It is also enough to delete a staged file or a log, which the ledger cannot detect. The ledger trusts proof metadata already verified by the host. Stored frames are untrusted input and pass the bounded core decoder. Local hashes detect partial changes only. A checkpoint retained elsewhere detects a rewrite up to its position. Nothing proves carried amounts were right, and a restored older copy restores spent budget.
+Writing the ledger file and its directory is the authority to transition and to repair. It is also enough to delete a staged file, a retained copy or a log. Deleting a retained copy removes its protection, and the ledger cannot detect it. So does restoring the whole directory to an earlier state, or moving ledger and log elsewhere without their copies. The ledger trusts proof metadata already verified by the host. Stored frames are untrusted input and pass the bounded core decoder. Local hashes detect partial changes only. A checkpoint retained elsewhere detects a rewrite up to its position. Nothing proves carried amounts were right, and a restored older copy restores spent budget.
 
 ## Compatibility
 
@@ -257,6 +285,9 @@ Writing the ledger file and its directory is the authority to transition and to 
 | Witnessed writes | Hosts | The log's directory must be writable to stage, mark and set aside a record. The canonical log shares the ledger's directory, which already has to be. |
 | A witnessed write that fails or is killed after commit | Hosts | A change from today, where a returned error trims the log and later writes go on: witnessed writes now stop until the repair command runs. |
 | New checkpoint records | Earlier programs | Refused as an unknown field. |
+| Retained copies | Earlier programs | Not read. A restored v1 ledger that an earlier program runs on is not protected by them. |
+| Existing logs, with no retained copy | New programs | No change until a record is retained. Records published before this change have none. |
+| Restoring an older ledger or log on purpose | Hosts that witness | Refused while a retained copy is not in the log; the [way out](#way-out) is deliberate. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 
 There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Eight pages give a build or install step, and each carries the sentence below above the first one. A test reads all eight. In the seven Markdown pages it requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`. In the HTML page it requires the same sentence, with the command in a `code` element in place of the backticks, before the heading `<h2>Debian / Ubuntu (APT)</h2>`, which opens the first install recipe. The packaging test reads both recipes of that page by heading, so their headings and blocks stay unchanged.
@@ -270,7 +301,7 @@ There is no downgrade and no automatic transition. Upgrading stops every agent t
 | `plugins/codex/README.md` | 17, `cargo build` |
 | `plugins/dsh/README.md` | 13, `cargo build` |
 | `packaging/README.md` | 20, the release build's `cargo build`, ahead of the user install commands |
-| `packaging/pages/index.html` | 60, the heading of the APT recipe, ahead of the DNF recipe |
+| `packaging/pages/index.html` | 59, the heading of the APT recipe, ahead of the DNF recipe |
 
 ```
 Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`.
@@ -278,6 +309,6 @@ Upgrading stops every agent that uses a v1 ledger until you run `handfest transi
 
 The documentation gives, together with it: back up the file, expect the transition to refuse a ledger that fails audit, record any revocation received meanwhile before resuming work, and note that nothing external covers the boundary until a later witnessed permit or revocation is retained. There is no checkpoint-only command, and neither the transition nor the repair anchors one. Under SyncStrict a ledger holding a permit or revocation that its log does not cover cannot gain a later checkpoint, because witnessed writes refuse it today and still do.
 
-The command refuses a ledger whose log is present but leaves a permit or revocation uncovered, and this is a cost: it stays unwritable until the operator acts. The documentation states the step. After establishing why the log is short, move the log aside, keep it and run the transition again, which then claims no coverage. Put back at its canonical path, the kept log still verifies against the preserved records, and a witnessed audit reports the position it covers in its refusal. A log that is ahead of its ledger or disagrees with it is evidence of rollback or of an earlier program's killed write; no procedure here removes it automatically.
+The command refuses a ledger whose log is present but leaves a permit or revocation uncovered, and this is a cost: it stays unwritable until the operator acts. The documentation states the step. After establishing why the log is short, move the log aside together with every `<log>.published-*` file, into one folder, keep them and run the transition again, which then claims no coverage. Put back at its canonical path with its copies, the kept log still verifies against the preserved records, and a witnessed audit reports the position it covers in its refusal. This step is never the answer to `published_record_lost`, which is refused before the tail rule and has its own [way out](#way-out). A log that is ahead of its ledger or disagrees with it is evidence of rollback or of an earlier program's killed write; no procedure here removes it automatically.
 
 That step is for strictly witnessed ledgers only. A host that batches under `BatchEvery` has healthy logs that leave permits uncovered, and uncovered revocations where it does not anchor them. It runs `SqliteLedger::transition` with its own policy and keeps the log, and its writers go on gaining checkpoints. Its operator must not move the log aside after the command refuses: once the latest permit's position reaches N, a batched writer refuses a missing log. After an interrupted anchoring write every write by that host is refused, including permits that would not anchor, until the repair, which applies no policy, has run. The Rust API change is breaking within the unreleased workspace; all in-tree callers move in the same delivery.
