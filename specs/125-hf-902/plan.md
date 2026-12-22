@@ -2,11 +2,13 @@
 
 ## Approach
 
-Deliver proof and records. Change no shipping source, manifest, schema or fixture. At the planning revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, HF-107 has already placed the three field encodings in one core module, and both consumers delegate to it. What is missing is evidence that pins the spellings independently, exercises the refusals at every boundary, compares revisions and reconciles the two review findings. [Brief](../../.brokkr/state/tasks/handfest-roadmap/HF-902.md) · [Requirements](spec.md) · [Alternatives](research.md)
+Deliver proof and records. Change no shipping source, manifest, schema, fixture or existing test file. At the planning revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, HF-107 has already placed the three field encodings in one core module, and both consumers delegate to it. What is missing is evidence that pins the spellings independently, exercises the refusals and check orders at every boundary, compares revisions and reconciles the two review findings. [Brief](../../.brokkr/state/tasks/handfest-roadmap/HF-902.md) · [Requirements](spec.md) · [Alternatives](research.md)
 
-The tradeoff: consistency stays proven by tests and mutation controls rather than enforced by new types. The ledger keeps two one-line formatter wrappers, and the two signing functions keep their own `hex::encode` calls. In return there is no new public surface, no change to any signed or stored byte and no added conflict with the pending HF-107 merge. A second consequence must be stated in the evidence: the prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the run that compares two independent implementations of the spellings.
+The tradeoff: consistency and check order stay proven by tests and mutation controls rather than enforced by new types or one shared validator. The check orders are decided in many functions, so that proof is wide: see [Check orders](#check-orders). In return there is no new public surface, no change to any signed or stored byte or reported error, and no added conflict with the pending HF-107 merge.
 
-This design rests on source reading and Git queries. No compiler was available in the planning environment, so nothing here was built or tested. The searches and the diff controls of the [quickstart](quickstart.md) were run at the planning revision.
+A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run against independently written spellings, and it exercises `human` and `local_key` alone. No run compares the other seven spellings with `f49a673`; any statement about them rests on reading that revision's sources and says so.
+
+This design rests on source reading and Git queries. No compiler was available in the planning environment, so nothing here was built or tested. The searches and the diff controls of the [quickstart](quickstart.md) were run against this checkout.
 
 ### Existing source
 
@@ -14,26 +16,30 @@ This design rests on source reading and Git queries. No compiler was available i
 | --- | --- |
 | Canonical definitions | [`envelope.rs`](../../crates/handfest-core/src/envelope.rs): `format_actor_kind`, `parse_actor_kind`, `format_assurance`, `parse_assurance`, `validate_signature_hex`. Scheme rules in the same module: `validate_lower_hex_exact`, `validate_lower_hex_bounded`, sharing `decode_lower_hex_nibble`. |
 | Ledger consumer | [`revocations.rs`](../../crates/handfest-ledger/src/revocations.rs): private wrappers of the same five names, used by `record_revocation_tx` and `reconstruct_and_verify_revocation_row`. |
-| Anchor codecs | [`lib.rs`](../../crates/handfest-anchors/src/lib.rs): public `parse_actor_kind`, `format_actor_kind`, `parse_assurance`, `format_assurance`, used by grant and revocation validation and postconditions. [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs) and [`evidence.rs`](../../crates/handfest-anchors/src/evidence.rs) import them; `parse_signed_header_fields` in the latter reads both labels for the two evidence attachment functions. |
+| Anchor codecs | [`lib.rs`](../../crates/handfest-anchors/src/lib.rs): public `parse_actor_kind`, `format_actor_kind`, `parse_assurance`, `format_assurance`, used by grant validation and postconditions; `AnchorRegistry`. [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs): the revocation counterparts. |
+| Evidence path | [Anchor `evidence.rs`](../../crates/handfest-anchors/src/evidence.rs): `parse_signed_header_fields`, the two `authenticate_*_evidence` and two `attach_*_evidence` functions. [Core `evidence.rs`](../../crates/handfest-core/src/evidence.rs): `CheckedMandateEnvelopeView::new` and `CheckedRevocationEnvelopeView::new` apply the signature syntax. |
 | Signature decoders | [`lower_hex.rs`](../../crates/handfest-anchors/src/lower_hex.rs): `decode_lower_hex_fixed`, `decode_lower_hex_vec`, `decode_lower_hex_var`, each validating through core before decoding. |
 | Signature writers | [`signer.rs`](../../crates/handfest-anchors/src/signer.rs) `sign_mandate_with` and [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs) `sign_revocation_with`. |
-| Other consumers | [CLI revoke](../../crates/handfest-cli/src/revoke.rs) (`--by-kind`, stored-record reconstruction), [approver daemon](../../crates/handfest-approver/src/daemon.rs) (response size probe), [core CNL](../../crates/handfest-core/src/cnl.rs) and [core evidence views](../../crates/handfest-core/src/evidence.rs). |
+| Other consumers | [CLI revoke](../../crates/handfest-cli/src/revoke.rs) (`--by-kind`, stored-record reconstruction), [approver daemon](../../crates/handfest-approver/src/daemon.rs) (response size probe), [core CNL](../../crates/handfest-core/src/cnl.rs). |
 
 A search of shipping code found the nine label literals in `envelope.rs` alone. Other occurrences sit in test code or name something else. [Search and classification](research.md)
 
-### Proposed and changed paths
+### Proposed paths
 
-| Path | Status | Content |
-| --- | --- | --- |
-| `crates/handfest-core/tests/hf902_encoding_tests.rs` | New | Literal label tables, label refusals and signature syntax classification at the shared definition. |
-| `crates/handfest-anchors/tests/hf902_encoding_tests.rs` | New | Envelope writes and reads, refusals, check order at validation, postconditions and attachment, exact and variable length schemes, both signing paths. |
-| `crates/handfest-ledger/tests/hf902_encoding_tests.rs` | New | Row label refusals, signature write and reload refusals, check order, unchanged rows and tip. |
-| `crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs` | New | Cross-revision driver for the 20 actor and assurance pairs, with literal column text and pinned IDs and hashes. |
-| `crates/handfest-cli/tests/hf902_revocation_compat_tests.rs` | New | Cross-revision driver for the public signed record, portable to `f49a673`. |
-| [`crates/handfest-cli/tests/revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs) | Existing, extended | `--by-kind` acceptance and refusal, and the inauthentic stored record. |
-| `docs/reference/revocation-field-encoding.md` | New | Definition and consumer map, A31 and C8 reconciliation, acceptance evidence, limitations and reproduction commands. |
+All eight are new files. The [delivery manifest](repos.yaml) lists them.
 
-These seven paths form the [delivery manifest](repos.yaml). Existing tests and assertions stay as they are. The existing public fixtures are read and left unchanged.
+| Path | Content |
+| --- | --- |
+| `crates/handfest-core/tests/hf902_encoding_tests.rs` | Literal label tables, label refusals and signature syntax classification at the shared definition. |
+| `crates/handfest-anchors/tests/hf902_encoding_tests.rs` | Envelope writes and reads, label refusals, exact and variable length schemes, both signing paths. |
+| `crates/handfest-anchors/tests/hf902_check_order_tests.rs` | Anchor check orders: direct, registry, postcondition, evidence attachment, evidence binding, and every scheme on both acts. |
+| `crates/handfest-ledger/tests/hf902_encoding_tests.rs` | Row label refusals, signature write and reload refusals, load order, unchanged rows and tip. |
+| `crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the 20 actor and assurance pairs, with literal column text and pinned IDs and hashes. |
+| `crates/handfest-cli/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the public signed record, portable to `f49a673`. |
+| `crates/handfest-cli/tests/hf902_revocation_cli_tests.rs` | `--by-kind` acceptance and refusal, and the inauthentic stored record. |
+| `docs/reference/revocation-field-encoding.md` | Definition and consumer map, A31 and C8 reconciliation, acceptance evidence, limitations and reproduction commands. |
+
+The CLI cases get their own file so that no existing file under `crates/` changes at all. That makes the SC-009 preservation rule checkable by one diff, at the price of repeating two small test helpers from [`revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs). The existing public fixtures are read and left unchanged.
 
 ### Requirement coverage
 
@@ -42,13 +48,39 @@ These seven paths form the [delivery manifest](repos.yaml). Existing tests and a
 | FR-001 | Keep the one definition in core. Show delegation by changing one spelling or guard in a disposable copy and observing failures at core, anchor, ledger and CLI boundaries. The exact and bounded validators stay scheme rules. No encoder or signing-time check is added. Search shipping sources for a second definition, requiring hits in the canonical module and, as a control, the old copies at `f49a673`. |
 | FR-002 | Literal tables written by hand in the tests, never produced by a formatter, fix the four actor kinds and five assurance labels in both directions. |
 | FR-003 | Assert `SignatureHexError` variants and offsets in core, the single ledger message and each decoder message in anchors. |
-| FR-004 | Assert exact variants and messages, plus multi-fault inputs for anchor order (actor kind first, at validation, postconditions and evidence attachment), ledger load order (each adjacent pair, assurance first) and decoder order (length or bound before digits). The existing HF-107 CLI test binds the ledger write order. Each order has a reordering control. |
+| FR-004 | Assert exact variants and messages and supply a two-fault input for every order, as mapped under [Check orders](#check-orders). |
 | FR-005 | Shipping sources and manifests are identical between the prepared revision and the candidate, shown by an empty diff whose pathspecs first report the HF-107 changes since `f49a673`. Fixed values and cross-revision runs cover bytes, hashes, codecs, duplicate and conflict outcomes. No migration. |
 | FR-006 | No dependency edge changes. The ledger tests use no anchor crate. Record the ledger dependency tree and the empty manifest diff. |
 | FR-007 | Two environment-driven test drivers write on one revision and read on another. The evidence names the prepared revision, the tested code revision and, in run notes, the reviewed candidate. |
 | FR-008 | An inauthentic well-shaped record loads structurally, reports every evidence property as absent and is refused by the verifier. HF-107 evidence tests run unchanged. |
-| FR-009 | One reconciliation entry each for A31 and C8 in the new reference document, quoting the observation, since the review file is not tracked by Git. |
+| FR-009 | One reconciliation entry each for A31 and C8 in the new reference document, quoting the observation. The review file is not tracked by Git, so a checkout without it completes the quotation from [Review observations](spec.md#review-observations) and says so. |
 | FR-010 | The same document maps the four acceptance criteria to tests and commands. Run the house-rule gates and compare test inventories. |
+
+### Check orders
+
+Each row is an order listed under FR-004. "Places" are the shipping functions that decide it; each place gets its own reversing control in the [quickstart](quickstart.md#mutation-controls). Every two-fault input is paired with an assertion that the second fault alone yields its own error, so a second fault that cannot fire does not pass for proof.
+
+| Order | Places | Two-fault input |
+| --- | --- | --- |
+| Direct: actor kind, assurance | `validate_envelope_metadata`, `validate_revocation_metadata` | Both labels invalid |
+| Direct: assurance, signer key | The same two | Invalid assurance and a signer key that does not parse |
+| Direct: labels and signer key, then signature | The twelve verifier functions: grant and revocation for Ed25519 (shared with PIV), OpenPGP, ssh-sk Ed25519, ssh-sk P-256, FIDO2 and WebAuthn | Signature text `0G` with, in turn, an invalid actor kind, an invalid assurance and a signer key that parses and matches the words but has the undecodable value `00`. All seven schemes, both acts. |
+| Direct: P-256 key, then signature | `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, WebAuthn `verify_envelope` | The `00` key with `0G`, as above |
+| Registry: signer key, then the direct order | `AnchorRegistry::verify`, `AnchorRegistry::verify_revocation` | Invalid actor kind with a key that does not parse, and with an unsupported scheme |
+| Postconditions: signer key, actor kind | The two `..._postconditions_header` functions (key parse) and the two `enforce_..._identity_postconditions` functions (key match) | Invalid actor kind with a key that does not parse, and with a key that differs from the proof |
+| Postconditions: actor kind, assurance | The two `enforce_..._identity_postconditions` functions | Both labels invalid |
+| Evidence attachment: signer key, actor kind, assurance | `parse_signed_header_fields` | Each adjacent pair invalid, on both attach functions |
+| Evidence attachment: assurance, signature text | `attach_mandate_evidence`, `attach_revocation_evidence` | Invalid assurance and `0G` |
+| Evidence binding: assurance, signature text | The two `authenticate_..._evidence` functions and the two `..._postconditions_header` functions | Invalid assurance and `0G`: at authentication with an unattached result, and at the postconditions with a result that carries an attachment |
+| Stored-row load: assurance, actor kind, signer key, signature text, entry hash | `reconstruct_and_verify_revocation_row` | Each adjacent pair |
+| Ledger write: proof, signature text | `record_revocation_tx` | The existing HF-107 CLI test supplies a malformed proof with `0G` |
+| Exact decoder: length, digits | `validate_lower_hex_exact` | 126 characters holding `g` |
+| Bounded decoder: odd length, limit, digits | `validate_lower_hex_bounded` | Odd text of at least 33,423 characters (FIDO2) or 41,635 (WebAuthn); even over-limit text holding `g` |
+| Canonical syntax: odd length, first invalid byte | `validate_signature_hex` | `0G0` |
+
+The pair empty then odd length is exempt in the canonical syntax check and the bounded decoder: empty text has even length, so no input is faulty in both. Removal controls still prove each guard.
+
+An evidence token sealed with no verified property and no claim yields no attachment. The binding tests therefore seal one verified property, and first assert that the result carries an attachment.
 
 ### Boundaries and interfaces
 
@@ -61,11 +93,12 @@ The `RD-01` to `RD-10` rows of the [specification](spec.md) apply to this design
 | ID | Assumption | Recheck on merged main | If it changed |
 | --- | --- | --- | --- |
 | DA-01 | No shipping code holds a second label or signature-text definition. | Repeat the searches in [quickstart](quickstart.md). | Return to design: the manifest needs a product path. |
-| DA-02 | The public APIs used by the drivers exist with these signatures, including `VerifiedRevocation::legacy`, `inspect` and the ledger read methods. | Compile both drivers on the prepared revision and the public driver on `f49a673`. | Return to design for the affected driver. |
+| DA-02 | The public APIs used by the tests and drivers exist with these signatures, including `VerifiedRevocation::legacy`, `inspect`, the two postcondition functions, the authenticate and attach functions, every per-scheme verify function and the ledger read methods. | Compile the tests on the prepared revision and the public driver on `f49a673`. | Return to design for the affected test. |
 | DA-03 | The public driver builds on `f49a673` with that tree's own manifests, and a ledger written by the candidate opens there. Manifests, lockfile and schema DDL are identical at `f49a673` and `3581cdd17`, and the [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) read across pending HF-109 work. | Diff `schema.rs` and ledger opening checks against `f49a673`, then run both historical directions. | Report upstream: the historical control of SC-005 cannot then be met as written. |
 | DA-04 | The 20 pinned IDs and entry hashes are captured from the prepared revision. | Capture there, never from a candidate. | Stop: a changed value is an HF-902 failure or a merge change to explain first. |
-| DA-05 | The seven planned paths are free or extendable within size limits; the CLI test file has 1,352 lines here. | Check names and line counts. | Return to design. |
-| DA-06 | Refusal texts and check order are as listed in [contracts](contracts/README.md). | Compare with merged sources. | Return to the phase owning the changed row. |
+| DA-05 | The eight planned paths are free. | Check the names. | Return to design. |
+| DA-06 | Refusal texts and check orders are as listed in [contracts](contracts/README.md), and the places in [Check orders](#check-orders) are all that decide them. | Compare with merged sources, including every scheme verifier. | A changed text or order returns to the phase owning that row; a new deciding place returns to design for its control. |
+| DA-07 | The HF-107 test `hf107_authenticated_writes_fido2_and_claims_only` supplies a malformed proof with malformed signature text. | Read the merged test. | Return to design: the write order needs its own case. |
 
 ## House rules
 
@@ -88,10 +121,11 @@ Commands, mutation controls and the cross-revision procedure are in [quickstart]
 | --- | --- |
 | SC-001 | 4 actor kinds and 5 assurance labels against literals in core, in anchor envelopes written and read for both acts, and in the stored column text and reload. 4 accepted `--by-kind` runs. Each of 9 single-spelling edits fails a named test. |
 | SC-002 | For each label field and consumer, at least empty, case variant, leading and trailing whitespace, embedded NUL, hyphen or truncated variant, non-ASCII lookalike and other-category label, each with exact variant and input. CLI cases without NUL produce `error: invalid --by-kind: unknown actor kind '<raw>'`, empty stdout and neither output file nor ledger. |
-| SC-003 | Core classification table; ledger write and reload refusals with unchanged count and tip; 126, 127, 129 and 130 characters for `ed25519` and `piv-ed25519`, and for both schemes on both acts an uppercased copy of a valid signature and a 128-character non-hex text, each with the exact digit message; one removal control for each guard of the three validators; refusals for the five variable-length schemes on both acts; 16,710 and 16,711 bytes for FIDO2 and 20,816 and 20,817 for WebAuthn; both signing functions' output and empty-signature refusal. |
+| SC-003 | Core classification table; ledger write and reload refusals with unchanged count and tip; 126, 127, 129 and 130 characters for `ed25519` and `piv-ed25519`, and for both schemes on both acts an uppercased copy of a valid signature and a 128-character non-hex text, each with the exact digit message; one removal control for each guard of the three validators; refusals for the five variable-length schemes on both acts; 16,710 and 16,711 bytes for FIDO2 and 20,816 and 20,817 for WebAuthn; odd over-limit text of at least 33,423 and 41,635 characters; both signing functions' output and empty-signature refusal. |
 | SC-004 | The public driver asserts every fixed value as a literal, including the 455-byte signing input and its SHA-256. |
-| SC-005 | Public record written and read across prepared and candidate revisions, and across `f49a673` and candidate, in both directions, with database bytes unchanged by reads and full commit IDs recorded. |
-| SC-006 | 20 pairs across prepared and candidate revisions in both directions, against literal column text and pinned IDs and hashes, labelled as encoding evidence alone. |
+| SC-005 | Public record written and read across prepared and candidate revisions, and across `f49a673` and candidate, in both directions, with database bytes unchanged by reads and full commit IDs recorded. The `f49a673` result is claimed for `human` and `local_key` alone. |
+| SC-006 | 20 pairs across prepared and candidate revisions in both directions, against literal column text and against IDs and hashes captured from a disposable copy of the prepared revision with only the pair driver added, labelled as encoding evidence alone. |
 | SC-007 | Inauthentic record loads, inspects as absent for all six requirements and fails verification with `AnchorError::InvalidSignature`; the valid record verifies through the verifier call; existing HF-107 evidence tests pass unchanged. |
 | SC-008 | Each A31 and C8 entry has severity, observation, definitions, both uses, test names, revision and limitation, and its commands reproduce on the candidate. |
-| SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty and its source and fixture controls report differences; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |
+| SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty; from the prepared revision the only changes under `crates/` are added files, and both diffs have controls that report differences; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |
+| SC-010 | Every row of [Check orders](#check-orders) passes, and reversing its pair at each listed place, in a disposable copy, fails a named test. The exempt pair has removal controls alone. |

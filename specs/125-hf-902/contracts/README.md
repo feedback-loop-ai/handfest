@@ -28,15 +28,22 @@ No signature, type, command or option is added or changed. The delivery pins the
 
 ### Check order
 
-| Boundary | First reported |
+Where several fields are faulty, the first one listed is reported. "Signature" means reading the signature text and then verifying it.
+
+| Boundary | Order |
 | --- | --- |
-| Anchor envelope validation | Actor kind before assurance, both before signature verification |
-| Anchor verifier postconditions (`verify_verifier_postconditions`, `verify_revocation_verifier_postconditions`) | Signer key, actor kind, then assurance |
-| Evidence attachment (`attach_mandate_evidence`, `attach_revocation_evidence`) | Signer key, actor kind, then assurance |
-| Ledger row load | Assurance, actor kind, signer key, signature text, then entry hash |
-| Exact-length decoder | Length before digits |
-| Bounded decoder | Empty, odd length, limit, then digits |
+| Direct envelope verification, both acts | After canonical words and proof shape: actor kind, assurance, signer key, signature. Each scheme verifier reads the signature itself, after the shared envelope checks. |
+| Registry verification (`AnchorRegistry`), both acts | Signer key syntax and scheme support, then the direct order |
+| Verifier postconditions (`verify_verifier_postconditions`, `verify_revocation_verifier_postconditions`) | Signer key (it parses and matches the proof), actor kind, assurance |
+| Evidence attachment (`attach_mandate_evidence`, `attach_revocation_evidence`) | Signer key syntax, actor kind, assurance, signature text |
+| Evidence binding (`authenticate_mandate_evidence`, `authenticate_revocation_evidence`, and the postconditions of a result with an attachment) | Assurance, then signature text. Authentication always reads the text; the postconditions read it only for a result that carries an attachment. |
+| Ledger row load | After the row's chain, identity and words checks: assurance, actor kind, signer key, signature text, entry hash |
 | Ledger write | Proof validation, then signature text |
+| Exact-length decoder | Length, then digits |
+| Bounded decoder | Empty, odd length, limit, digits |
+| Canonical syntax check | Empty, odd length, first invalid byte |
+
+Empty text has even length, so the order of the empty and odd-length checks has no observable effect.
 
 ### Trust boundary
 
@@ -58,6 +65,6 @@ The evidence covers these pairs. The first two are required by the clarified req
 | --- | --- |
 | Prepared revision and candidate, both directions | Public signed record; duplicate and conflict outcomes on a copy |
 | Prepared revision and candidate, both directions | 20 actor and assurance pairs with placeholder signature text, encoding evidence alone |
-| `f49a673` and candidate, both directions | Public signed record |
+| `f49a673` and candidate, both directions | Public signed record, so `human` and `local_key` alone. No run compares the other seven spellings with that revision. |
 
 Accepted text such as `00` remains storable by the ledger although every scheme refuses it at verification. That difference between syntax and scheme rules is existing behavior and is preserved.

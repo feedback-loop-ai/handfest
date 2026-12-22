@@ -49,7 +49,28 @@ echo 'search controls passed'
 )
 ```
 
-The block must end with `search controls passed`. Classify every printed hit as in [research](research.md#search-for-a-second-definition). Capture the 20 revocation IDs and entry hashes for the pair driver from P by running its write role with `--nocapture`, before any other edit, and keep that output.
+The block must end with `search controls passed`. Classify every printed hit as in [research](research.md#search-for-a-second-definition).
+
+### Capture the pair values
+
+The 20 expected revocation IDs and entry hashes come from the prepared revision. Write the pair driver with placeholder pins, then run it in a disposable copy of P to which only that new source file is added. The driver prints `HF902_PAIR <index> <revocation_id> <entry_hash>` for all 20 rows before its first assertion, so this run is expected to fail at the pins. Take nothing from it but those lines, and never capture from the candidate.
+
+```bash
+(
+set -e
+hf902_p=$(cat "$hf902_out/prepared")
+cap=$(mktemp -d)
+mkdir "$cap/tree"
+git archive "$hf902_p" | tar -xf - -C "$cap/tree"
+pairs=crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs
+test ! -e "$cap/tree/$pairs"
+cp "$pairs" "$cap/tree/$pairs"
+(cd "$cap/tree" && HF902_PAIRS_WRITE_DB="$cap/pairs.sqlite" CARGO_TARGET_DIR="$cap/target" \
+    cargo test --locked -p handfest-ledger --test hf902_revocation_compat_tests \
+    hf902_pairs_round_trip -- --exact --nocapture) > "$hf902_out/pairs-capture" 2>&1 || true
+test "$(grep -c '^HF902_PAIR ' "$hf902_out/pairs-capture")" -eq 20
+)
+```
 
 ### Focused tests
 
@@ -58,10 +79,11 @@ Each selection must run a nonzero number of tests.
 ```bash
 cargo test --locked -p handfest-core --test hf902_encoding_tests
 cargo test --locked -p handfest-anchors --test hf902_encoding_tests
+cargo test --locked -p handfest-anchors --test hf902_check_order_tests
 cargo test --locked -p handfest-ledger --test hf902_encoding_tests
 cargo test --locked -p handfest-ledger --test hf902_revocation_compat_tests
 cargo test --locked -p handfest-cli --test hf902_revocation_compat_tests
-cargo test --locked -p handfest-cli --test revocation_cli_tests hf902_
+cargo test --locked -p handfest-cli --test hf902_revocation_cli_tests
 cargo test --locked -p handfest-cli --test revocation_cli_tests hf107_authenticated_writes
 cargo test --locked -p handfest-core --lib hf107_
 cargo test --locked -p handfest-core --test evidence_tests
@@ -72,12 +94,14 @@ cargo test --locked -p handfest-ledger --test revocation_tests
 | Test | Proves |
 | --- | --- |
 | core `hf902_labels_match_literal_tables`, `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification` | The shared definition against literals and the refusal matrix. |
-| anchors `hf902_envelope_labels_written_and_read`, `hf902_envelope_labels_refused`, `hf902_envelope_check_order` | Both acts, direct and registry paths; check order also at the two postcondition functions and the two evidence attachment functions. A non-`local_key` label read by the Ed25519 verifier is shown by `UnsupportedAssurance` carrying the parsed level. |
+| anchors `hf902_envelope_labels_written_and_read`, `hf902_envelope_labels_refused` | Both acts, direct and registry paths. A non-`local_key` label read by the Ed25519 verifier is shown by `UnsupportedAssurance` carrying the parsed level. |
+| anchors `hf902_envelope_check_order`, `hf902_scheme_fault_order` | Direct and registry orders; labels and signer key ahead of the signature for every scheme on both acts. |
+| anchors `hf902_postcondition_check_order`, `hf902_attachment_check_order`, `hf902_binding_check_order` | Orders at the two postcondition functions, the two attachment functions and evidence binding. |
 | anchors `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_signing_paths_produce_canonical_signature_text` | Every scheme on both acts, and both writers. P-256 schemes use the public NIST base point as a well-formed key; refusal occurs before any verification. |
 | ledger `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`, `hf902_row_check_order` | Exact messages, no records returned, corrupted row left as set, count and tip unchanged on refused writes, and no receipt from an evaluation over a corrupted row. |
 | ledger `hf902_pairs_round_trip` | Literal column text, decoded proof, pinned IDs and entry hashes for 20 pairs. |
 | CLI `hf902_public_record_round_trip` | Fixed values, all signed fields, actor identity, signing input, chain after reopening, unchanged database bytes on read, and duplicate and conflict outcomes on a copy. |
-| CLI `hf902_by_kind_accepts_canonical_actor_kinds`, `hf902_by_kind_refuses_noncanonical_actor_kinds`, `hf902_inauthentic_row_loads_but_never_verifies` | The argument boundary and the separation of loading from verification. |
+| CLI `hf902_revocation_cli_tests`: `hf902_by_kind_accepts_canonical_actor_kinds`, `hf902_by_kind_refuses_noncanonical_actor_kinds`, `hf902_inauthentic_row_loads_but_never_verifies` | The argument boundary and the separation of loading from verification. |
 
 ### Inputs the controls depend on
 
@@ -88,9 +112,15 @@ A control can fail only if its test supplies the input that separates the two be
 | Label refusals at core, anchors, ledger and CLI | The case variants include `Human` for actor kind and `LOCAL_KEY` for assurance. |
 | `hf902_signature_syntax_classification` | An odd-length text holding a non-hex byte, `0G0`, classified as odd length; a text with two invalid bytes, classified at the first offset. |
 | `hf902_exact_length_signature_schemes` | For `ed25519` and `piv-ed25519`, on a grant and a revocation: an uppercased copy of the envelope's valid signature, asserted to differ from the original, and that signature with one character replaced by `g`. Both are 128 characters and give `expected lowercase hexadecimal digits only`. A 126-character text holding `g` gives the length message. |
-| `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length; even text over the limit holding `g`, which reports the limit. For `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519`, on both acts: empty, odd, uppercase and non-hex text, each with its exact message, so that a private copy of the shared rule in the anchor decoder is detected. |
-| `hf902_envelope_check_order` | Both labels invalid, on both acts, at three places. Direct verification reaches validation. `verify_verifier_postconditions` and `verify_revocation_verifier_postconditions` are called directly with the proof of the unaltered envelope, because verification would refuse first. `attach_mandate_evidence` and `attach_revocation_evidence` each take a fresh token from the unaltered envelope. All report the actor kind. |
+| `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length and needs at least 33,423 characters for FIDO2 and 41,635 for WebAuthn so that the decoded byte count exceeds the limit; even text over the limit holding `g`, which reports the limit. For `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519`, on both acts: empty, odd, uppercase and non-hex text, each with its exact message, so that a private copy of the shared rule in the anchor decoder is detected. |
+| `hf902_envelope_check_order` | On both acts: both labels invalid; invalid assurance with `signer_key` `not-a-key`; through the registry, invalid actor kind with `not-a-key` (`InvalidPublicKey`) and with `nope:00` (`UnsupportedKeyScheme`). |
+| `hf902_scheme_fault_order` | A table of all seven schemes on both acts with `signature_hex` `0G` and, in turn, an invalid actor kind, an invalid assurance, and a signer key `<scheme>:00` that the canonical words also name (`InvalidPublicKey`). Label rows expect the label error. |
+| `hf902_postcondition_check_order` | The two postcondition functions, called directly with the result of the unaltered envelope, because verification would refuse first. Invalid actor kind with `not-a-key` (`InvalidPublicKey`); invalid actor kind with a second valid key (`ProofSignerMismatch`); both labels invalid (actor kind). |
+| `hf902_attachment_check_order` | Each attach function with a fresh token from the unaltered envelope: `not-a-key` with invalid actor kind; both labels invalid; invalid assurance with `0G` (assurance). |
+| `hf902_binding_check_order` | Invalid assurance with `0G` reports assurance at `authenticate_mandate_evidence` and `authenticate_revocation_evidence`, whose callback returns the unattached result of the unaltered envelope, and at both postcondition functions with a result that carries one verified property. The same calls with `0G` alone report `EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 }))`; the postconditions of an unattached result accept it. |
 | `hf902_row_check_order` | Two faults in each adjacent pair of the load order: assurance and actor kind, actor kind and signer key, signer key and signature text, then signature text with the now stale entry hash. |
+
+Every two-fault case above also asserts that its second fault alone yields its own error.
 
 ### Cross-revision runs
 
@@ -136,7 +166,7 @@ As a negative control, change one pinned value in a disposable copy of the reade
 
 ### Scope and layering checks
 
-The diff over shipping paths must be empty. An empty diff proves this only if its pathspecs select files, so the block first requires the source and fixture pathspecs to report the HF-107 changes since `f49a673`, and every pathspec to select tracked files. The control ends at the planning revision `3581cdd17`, or at the prepared revision, which contains HF-107, if the merge left that commit unavailable.
+The diff over shipping paths must be empty, and the only change under `crates/` must be added files, so that no existing test file or in-source test module changes. An empty diff proves this only if its pathspecs select files, so the block first requires the source and fixture pathspecs to report the HF-107 changes since `f49a673`, and every pathspec to select tracked files. The control ends at the planning revision `3581cdd17`, or at the prepared revision, which contains HF-107, if the merge left that commit unavailable.
 
 ```bash
 (
@@ -149,10 +179,12 @@ src=':(glob)crates/*/src/**'
 fixtures=':(glob)crates/*/tests/fixtures/**'
 test -n "$(git diff --name-only "$hf902_h" "$hf902_k" -- "$src")"
 test -n "$(git diff --name-only "$hf902_h" "$hf902_k" -- "$fixtures")"
+test -n "$(git diff --name-only --diff-filter=a "$hf902_h" "$hf902_k" -- ':(glob)crates/*/tests/**')"
 for spec in "$src" "$fixtures" Cargo.toml 'crates/*/Cargo.toml' Cargo.lock deny.toml; do
     test -n "$(git ls-files -- "$spec")"
 done
 git diff --exit-code "$hf902_p" HEAD -- "$src" "$fixtures" Cargo.toml 'crates/*/Cargo.toml' Cargo.lock deny.toml
+git diff --exit-code --diff-filter=a "$hf902_p" HEAD -- crates
 echo 'scope check passed'
 )
 ```
@@ -164,11 +196,11 @@ cargo tree -p handfest-ledger -e normal,dev,build --all-features --locked
 cargo test --workspace --all-features --locked -- --list > "$hf902_out/tests-candidate"
 ```
 
-The tree lists no `handfest-anchors`. Every line naming a test in the prepared inventory appears in the candidate inventory. Rerun the four gate commands on the candidate. Check line counts of the changed test files against 2,000.
+The tree lists no `handfest-anchors`. Every line naming a test in the prepared inventory appears in the candidate inventory. Rerun the four gate commands on the candidate. Check line counts of the new test files against 2,000.
 
 ### Mutation controls
 
-Use a disposable copy of the candidate. Show the named tests passing, apply one edit, record the diff and the assertion failure, then restore and show them passing. A compile error, an empty selection or an earlier refusal that hides the target check leaves the control open.
+Use a disposable copy of the candidate. Show the named tests passing, apply one edit, record the diff and the assertion failure, then restore and show them passing. A compile error, an empty selection or an earlier refusal that hides the target check leaves the control open. A row that names several functions is one control per function. Where an edit inserts a check, it uses that function's own decoder, parser or syntax rule with its own error mapping. No edit exists for the order of the empty and odd-length checks, which has no observable effect.
 
 | Edit, one at a time | Must fail |
 | --- | --- |
@@ -197,9 +229,19 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 | Move the ledger's load signature check below the entry-hash comparison | `hf902_row_check_order` |
 | Swap actor-kind and assurance parsing in `validate_revocation_metadata` | `hf902_envelope_check_order` |
 | Swap them in `validate_envelope_metadata` | `hf902_envelope_check_order` |
-| Swap them in `enforce_proof_identity_postconditions` | `hf902_envelope_check_order` |
-| Swap them in `enforce_revocation_identity_postconditions` | `hf902_envelope_check_order` |
-| Swap them in `parse_signed_header_fields` | `hf902_envelope_check_order` |
+| Swap them in `enforce_proof_identity_postconditions` | `hf902_postcondition_check_order` |
+| Swap them in `enforce_revocation_identity_postconditions` | `hf902_postcondition_check_order` |
+| Swap them in `parse_signed_header_fields` | `hf902_attachment_check_order` |
+| Move the `KeyId` parse above the assurance parse in `validate_envelope_metadata`, then in `validate_revocation_metadata` | `hf902_envelope_check_order` |
+| Parse the actor kind before the `KeyId` parse in `AnchorRegistry::verify`, then in `AnchorRegistry::verify_revocation` | `hf902_envelope_check_order` |
+| Parse the actor kind before the `KeyId` parse in `verify_verifier_postconditions_header`, then in its revocation counterpart | `hf902_postcondition_check_order` |
+| Move the actor-kind parse above the two signer checks in `enforce_proof_identity_postconditions`, then in the revocation counterpart | `hf902_postcondition_check_order` |
+| Move the actor-kind parse above the `KeyId` parse in `parse_signed_header_fields` | `hf902_attachment_check_order` |
+| Check the signature syntax before `parse_signed_header_fields` in `attach_mandate_evidence`, then in `attach_revocation_evidence` | `hf902_attachment_check_order` |
+| Check the signature syntax before the postconditions in `authenticate_mandate_evidence`, then in `authenticate_revocation_evidence` | `hf902_binding_check_order` |
+| For an attached result, check the signature syntax before the identity postconditions in `verify_verifier_postconditions_header`, then in its revocation counterpart | `hf902_binding_check_order` |
+| Decode the signature as the first statement of each verifier function, one at a time: `verify_ed25519_for_scheme`, `verify_revocation_ed25519_for_scheme`, `verify_openpgp_ed25519`, `verify_revocation_openpgp_ed25519`, `verify_ssh_sk_ed25519`, `verify_revocation_ssh_sk_ed25519`, `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, `verify_fido2_ed25519`, `verify_revocation_fido2_ed25519`, and WebAuthn `verify` and `verify_revocation` | `hf902_scheme_fault_order`, on the label rows of that scheme and act |
+| Move the signature decode above the P-256 key parse in `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256` and WebAuthn `verify_envelope`, one at a time | `hf902_scheme_fault_order`, on the `00` key rows |
 | Make `--by-kind` trim or lowercase its input | CLI refusal test |
 | Remove the empty-output guard of `sign_mandate_with` | `hf902_signing_paths_produce_canonical_signature_text` |
 | Remove the empty-output guard of `sign_revocation_with` | `hf902_signing_paths_produce_canonical_signature_text` |
@@ -212,10 +254,10 @@ Use a locally installed `cargo-llvm-cov` with a branch-instrumented toolchain an
 cargo +nightly llvm-cov --branch --workspace --all-features --locked --json --output-path "$hf902_out/coverage.json"
 ```
 
-Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm in `cli/src/revoke.rs`. Justify only the arms listed in the [plan](plan.md#house-rules).
+Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the authenticate and attach functions in `anchors/src/evidence.rs`, the signature check of both envelope views in `core/src/evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm in `cli/src/revoke.rs`. Justify only the arms listed in the [plan](plan.md#house-rules).
 
 ## Expected results
 
-All focused tests and gates pass. The public record shows revocation ID `sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7`, entry hash `sha256:c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0` and a 455-byte signing input with SHA-256 `3a9d4e47f9b8cee3cfb8943a1de2ab20274834cf73ddf90fdbf82af15fb5d85f` on every revision and direction. The shipping diff is empty, the ledger has no anchor dependency and each mutation control fails before restoration and passes after it.
+All focused tests and gates pass. The public record shows revocation ID `sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7`, entry hash `sha256:c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0` and a 455-byte signing input with SHA-256 `3a9d4e47f9b8cee3cfb8943a1de2ab20274834cf73ddf90fdbf82af15fb5d85f` on every revision and direction. The shipping diff is empty, `crates/` gains files and changes none, the ledger has no anchor dependency and each mutation control fails before restoration and passes after it.
 
-The reference document holds the definition map, the A31 and C8 entries with their medium severity, the four acceptance criteria and the limitations: stored records are not authenticated by loading (HF-903), placeholder pairs show encoding alone, and the prepared and candidate revisions share their shipping code.
+The reference document holds the definition map, the A31 and C8 entries with their medium severity, the four acceptance criteria and the limitations: stored records are not authenticated by loading (HF-903), placeholder pairs show encoding alone, `f49a673` was compared by run for `human` and `local_key` alone, and the prepared and candidate revisions share their shipping code.
