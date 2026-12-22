@@ -16,6 +16,8 @@ The brief asks for one canonical definition used by anchor envelopes and stored 
 | The anchor round-trip test compares each formatter with its own parser, so a changed spelling passes it. | [`multi_hop_verify_chain_and_wire_helpers`](../../crates/handfest-anchors/tests/anchors_tests.rs) |
 | The 20-pair ledger test compares decoded values. Stored column literals are pinned for `human` and `local_key` alone. | [`hf107_row_compatibility_20_pairs_and_corrupt_precedence` and the SQL fixture](../../crates/handfest-ledger/tests/revocation_tests.rs) |
 | Ledger refusals exist for one bad actor kind, one bad assurance and one bad signature, with assurance reported first. | `assert_corrupt_precedence` in the same file |
+| HF-107's CLI row tests already write and reread the public record and a `passkey` FIDO2 record, pin the identity and entry hash of each, assert that the decoded row carries no evidence and accept another tree's database through `HF107_NEW_DB`. The `passkey` column text is pinned there as part of a digest, not as a compared literal. | `hf107_write_and_read_row` and `hf107_prepare_reads_candidate` in [`revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs) |
+| The binary already refuses a stored `human` record whose well-shaped signature does not verify. | `valid_file_cannot_hide_corrupt_history_or_unauthenticated_stored_signature` in the same file, on main since HF-102 |
 | FIDO2 and WebAuthn limit refusals already have tests. The at-limit and full per-scheme matrix is not collected for this story. | [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs), [`webauthn_p256_tests.rs`](../../crates/handfest-anchors/src/webauthn_p256_tests.rs) |
 | The signing-input length and digest are pinned in a core unit test against a hand-built payload. | [`evidence/tests.rs`](../../crates/handfest-core/src/evidence/tests.rs) |
 | The `hex` crate used after validation also accepts uppercase, so the core digit checks are what refuse an uppercased copy of a valid signature. | [`lower_hex.rs`](../../crates/handfest-anchors/src/lower_hex.rs) |
@@ -56,13 +58,15 @@ The search looks for text, so it does not show where a typed field value is writ
 
 One integration test source per record set, driven by environment variables, is copied into disposable `git archive` trees and built offline there. This is the method the [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) used. The baseline runs are observations and are repeated on the real revisions.
 
+HF-107's row tests are not reused as the driver. They call evidence functions that `f49a673` does not have, so they cannot build there, and they compare neither signing bytes, unchanged database bytes nor duplicate and conflict outcomes. They stay unchanged and run as existing tests.
+
 The public driver lives in the CLI tests because it needs both anchors and the ledger without adding a dependency. It obtains its `VerifiedRevocation` from `verify_revocation_ed25519`, since the legacy constructor does not exist at `f49a673`. The 20-pair driver lives in the ledger tests because it reads column text with `rusqlite` and runs between revisions that both have the constructor.
 
 ## Alternatives
 
 | Alternative | Tradeoff | Ruling |
 | --- | --- | --- |
-| Simplest: records alone, citing existing HF-107 tests | Smallest diff and no new code. It leaves the label spellings unpinned in stored text, has no `--by-kind` or full refusal evidence and no cross-revision run, so acceptance criteria 2 and 3 fail. | Rejected. The chosen design is the smallest that measures them. |
+| Simplest: records alone, citing existing HF-107 tests | Smallest diff and no new code. It leaves the label spellings unpinned in stored text and has no `--by-kind` or full refusal evidence. The HF-107 row tests could be run across the prepared and candidate revisions, but not on `f49a673`, and compare no signing bytes. Acceptance criteria 2 and 3 fail. | Rejected. The chosen design is the smallest that measures them. |
 | Remove the ledger's `format_actor_kind` and `format_assurance` wrappers and call core directly | Slightly less indirection. No observable change, and it edits shipping code for no requirement. The wrappers delegate, so they define nothing. | Rejected. |
 | Add `encode_signature_hex` in core and use it in both signing functions | Makes writer and reader symmetrical in source. New public surface, identical output, already excluded by clarification Q3. | Rejected. |
 | Newtypes for signature text and labels on `SignedRevocation` and `StoredRevocation` | Invalid text becomes unrepresentable. Public fields are strings by contract, so this breaks FR-005 and moves errors to decode time. | Rejected. |

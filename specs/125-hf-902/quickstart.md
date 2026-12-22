@@ -84,7 +84,8 @@ cargo test --locked -p handfest-ledger --test hf902_encoding_tests
 cargo test --locked -p handfest-ledger --test hf902_revocation_compat_tests
 cargo test --locked -p handfest-cli --test hf902_revocation_compat_tests
 cargo test --locked -p handfest-cli --test hf902_revocation_cli_tests
-cargo test --locked -p handfest-cli --test revocation_cli_tests hf107_authenticated_writes
+cargo test --locked -p handfest-cli --test revocation_cli_tests hf107_
+cargo test --locked -p handfest-cli --test revocation_cli_tests valid_file_cannot_hide
 cargo test --locked -p handfest-core --lib hf107_
 cargo test --locked -p handfest-core --test evidence_tests
 cargo test --locked -p handfest-anchors --test verified_evidence_tests
