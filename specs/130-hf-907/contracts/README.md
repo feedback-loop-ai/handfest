@@ -9,7 +9,7 @@ The `ApprovalPrompt` implementations `TmuxPrompt` and the tmux branch of `AutoPr
 | Bounded exact `yes\n` or `yes\r\n` followed by proven quiet even at pipe EOF, with initial full-window budget | `InternalPopupOutcome::Approved`, status 0, exactly `approved\n` |
 | Negative, malformed or oversized reply, EOF before completion, ambiguity or interruption | `InternalPopupOutcome::Denied`, status 0, exactly `denied\n`. Preserve the parser's denial reason. A trailing byte gives `ambiguous multi-line TTY input rejected`, and an interrupted read gives `operator interrupted prompt`. |
 | Unavailable or uncertain admission, failed or lost reader, terminal hangup alone after the affirmative line, or completed but inconclusive source check such as quiet regular-file input | `PromptError::Io`, direct child status 1, no result. A tail already buffered or returned with hangup uses the ambiguity row while time remains. |
-| Terminal setup or restoration failure, or result I/O failure | `PromptError::Io`, error exit, no accepted confirmation. Verify any staged bytes are disposed of or remain private under failed cleanup. |
+| Terminal setup failure, unverified restoration or result I/O failure | `PromptError::Io`, error exit, no accepted confirmation, except the ambiguity denial in [restoration outcomes](#restoration-outcomes). Verify any staged bytes are disposed of or remain private under failed cleanup. |
 | Expiry or a full 25 ms window that cannot fit after affirmative parsing | `InternalPopupOutcome::TimedOut`, status 143, no accepted confirmation. See the [rollback outcomes](#rollback-outcomes). |
 
 | Caller event | Outcome |
@@ -34,6 +34,37 @@ The `ApprovalPrompt` implementations `TmuxPrompt` and the tmux branch of `AutoPr
 | Discovery returns a valid client at or after the deadline, or the remaining launch budget floors to zero | Both routes give `ApprovalOutcome::Denied` with `tmux approval prompt timed out`. Skip popup launch. |
 
 Classify by the first revocation before applying popup status and stderr mappings. A recorded submission failure bypasses both empty-stderr popup mappings, including status 143. Use the existing command error formatting for complete unsuccessful status and captures. For the EPIPE fallback convert the recorded transport error via `AnchorError::CommandIo` as specified by the [decision owner](../data-model.md#single-decision-owner). Expiry wins over any positive observation or candidate result at equality or later. A timely file write alone has no authority if tmux failed, the caller timed out, or the attempt was cancelled. The confirmation reader must check a bounded regular file at both metadata and open boundaries. Refuse nonregular and symbolic-link results without blocking. The existing 64-byte limit remains. [Private result handling](../../../crates/handfest-approver/src/tmux.rs)
+
+### Restoration outcomes
+
+Expiry wins at or after the deadline in every row. No row publishes `approved\n` without verified restoration of input and output, including through a capture pipe.
+
+| Classified reply | Restoration | Child outcome | Stream guard |
+| --- | --- | --- | --- |
+| Affirmative and quiet | Every changed surviving setting verified | `approved\n`, status 0 | Released |
+| Affirmative and quiet | Any part unverified, including `EIO`, `ENXIO` or `EBADF` | `PromptError::Io`, status 1, no result | Held |
+| Buffered tail | Terminal lost, all other descriptors verified | Ambiguity denial, `denied\n`, status 0 | Held, loss recorded |
+| Disconnect alone | Any | `PromptError::Io`, status 1, no result | Held unless verified |
+| Any | Any other failure | `PromptError::Io`, status 1, no result | Held |
+
+After a failed restoration a second direct call returns `Err(PromptError::Io("internal popup prompt process input unavailable after failed restoration"))` and touches no descriptor.
+
+### Admission and launch refusals
+
+| Input | Refusal |
+| --- | --- |
+| Named FIFO with another owner or any group or other permission bit, or an unclassifiable FIFO | `PromptError::Io` before any byte is consumed, no result |
+| A terminal input setting that cannot be cleared and read back | `PromptError::Io` before the question, no result |
+| Uppercase `YES` on a host that could fold it | `denied\n` within budget, or the setup refusal above. Never `approved\n`. |
+| Scoped `display-popup` without the selected binding | `AnchorError::CommandIo`, nothing launched |
+| Relative or `.` storage base, untrusted resolved base, or reserved path that is unresolved, relative or dotted | `PromptError::Io` before a private write |
+| Launch handle ready at or after D | `BoundedCommandOutcome::TimedOut` for the ordinary runner, timeout denial for the caller. The child is killed and reaped by its owner. |
+| Third prompt with two unproved charges, including two custom runner errors or timeouts | `Err(PromptError::Io("tmux server reservation capacity exhausted"))` |
+| Valid F with invalid evidence first observed at or after D | `Ok(ApprovalOutcome::Denied { reason: "tmux approval prompt timed out" })` |
+| Private attempt directory holding a foreign entry | Entry kept, disposal incomplete, charge kept |
+| Any tmux prompt on non-Unix | `PromptError::Io` with no launch or file work |
+
+The child status and diagnostic for each cause follow [managed role ordering](../data-model.md#managed-role-ordering-and-exit-status). Status 143 with empty stderr means only that the role reached its own deadline. A nonzero tmux CLI diagnostic is never replaced by `no attached tmux client found`. That detail is used only when the connected list is valid, lacks the bound client and the CLI left no diagnostic.
 
 ## Compatibility
 
@@ -130,3 +161,7 @@ Keep raw EPIPE, other numeric errno including 104, zero progress and uncoded fai
 Distinguish [confirmed invalidity and pending completion](../quickstart.md#foreground-and-unsubmitted-attempts) on both callers. Proving no handoff for a custom runner requires its initial N, unlike native W. In either case verify the locked closure and disposal. A handoff already made requires independent disposition. Track each release once.
 
 The [15 ms executable](../quickstart.md#observe-the-short-budget-child) must itself reach the affirmative branch with positive time less than the full quiet window remaining. A no-input timeout cannot satisfy that row. The [ordinary command](../quickstart.md#one-ordinary-command-budget) uses one absolute deadline, including both captures. Keep [strict partial submission separate from managed cutoff propagation](../quickstart.md#separate-sender-and-live-managed-observations).
+
+## Behavior changes from the prepare tree
+
+These are intentional and need no new public control. A named FIFO that other accounts can read or write is now refused. A relative or dotted temporary directory setting now refuses the tmux prompt. A custom runner that returns an error or times out after receiving an attempt keeps one of two reservations until independent disposition or the end of the process, so a library host can need a restart after two such failures. Test fixtures that use a custom runner run each case in a fresh process. Terminal prompts on a host that cannot prove faithful input now refuse before the question.

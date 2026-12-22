@@ -59,7 +59,7 @@ T024 runs the same split test against the elapsed-time approval mutation. Keep t
 ## Additional paired traces
 
 1. Instrument the production render/parse sequence with private test adapters, one ordered log, a preloaded pipe-like source and a recording output sink. Require final prompt byte, successful flush, then first consuming read, followed by exact approval. On a final flush error require I/O failure, zero consuming reads of the preloaded pipe and no file. Keep the real pipe EOF success.
-2. Before spawning, queue a complete affirmative line on a canonical PTY. Observe the actual prompt and write a fresh negative answer. Require exact denial and reap. Pair with preloaded refusal and a fresh affirmative for approval. Retain the master. Separately enable and verify IUCLC on Linux before launch, send uppercase YES plus LF after the prompt and assert exit 0 and exact denial, with restored initial flags. Exercise an initially active supported mapping on other hosts. Confirm the input flush happens only once after the complete mandate flush and immediately before the question.
+2. Before spawning, queue a complete affirmative line on a canonical PTY. Observe the actual prompt and write a fresh negative answer. Require exact denial and reap. Pair with preloaded refusal and a fresh affirmative for approval. Retain the master. Separately enable `IUCLC` together with `IEXTEN` on Linux before launch and verify both, since folding needs both, send uppercase YES plus LF after the prompt and assert exit 0 and exact denial, with restored initial flags. Exercise an initially active supported mapping on other hosts. Confirm the input flush happens only once after the complete mandate flush and immediately before the question.
 3. Through the actual managed supervision and decision routines with controlled child/input seams, order a buffered tail before terminal loss. Separately supply loss alone after a complete answer. Advance supervisor polling before and after worker classification with time remaining and no cancellation. Assert both exact contract outcomes, managed bytes or absence, exit and restoration. Repeat with external cancellation winning before publication and require no live result.
 4. Trigger an early command failure while a publisher is ready. Stop the runner at its first teardown step after the revoker and let the filesystem owner complete retirement under a controlled barrier. Release the supervisor before D and observe a missing live pathname, failed staging and missing outer file before allowing reap. Independently test no completed retirement below. Reverse the installation order and prove retirement hides the earlier result. Force a rename failure and observe explicit incomplete cleanup, denial, bounded retry and no acceptance. Keep the D + 180 ms expiry-only trace separately.
 5. Exercise pending at C minus 50 ms and a wait error separately using the real ownership logic with controlled time. Verify the specific failure, the same reserved slot and child through recovery, no dropped handle, no new synchronous budget and the exact eventual status. Include real child reap under delayed polling, exhausted slot before spawn and unwinding cleanup. Observe terminal and pipe flags independently. In the existing forced-stop harness retain duplicates of both pipe ends used by the worker, prove mode change before forcing termination, check actual reap and compare all restored status flags after supervisor exit. Repeat for surviving terminal state and aliased descriptors. Use bounded harness recovery and report any failure separately.
@@ -176,7 +176,7 @@ Use the [retained state](data-model.md#server-reservations) and the separate [fo
 
 ### Managed refusal before claim
 
-Run `tmux_managed_preclaim_refusal_retains_capacity_until_foreground_exit` in `tmux_native_lifetime_tests.rs` for FR-005 and SC-004 in one disposable caller with two separate managed submissions, one on each native route. Start each actual foreground once. Record the full program handoff and matching targeted start followed by the caller's locked W → N transition. Use a test-owned barrier to trigger the managed failure after the foreground sees N and before B. Bind each barrier to its original job and repeat with route order reversed. Keep test coordination at the fixture boundary or in the disposable instrumented build used for evidence. At the original inodes observe verified N → X and X → Y writes under the state lock with lifetime exclusion held by the foreground. Require no B, recovery or worker launch, stream access, proposal, outer result or approval.
+Use the [preclaim refusal mechanics](#trial-mechanics-for-these-checks) so the unmodified executable refuses and stays alive in Y. Run `tmux_managed_preclaim_refusal_retains_capacity_until_foreground_exit` in `tmux_native_lifetime_tests.rs` for FR-005 and SC-004 in one disposable caller with two separate managed submissions, one on each native route. Start each actual foreground once. Record the full program handoff and matching targeted start followed by the caller's locked W → N transition. Use a test-owned barrier to trigger the managed failure after the foreground sees N and before B. Bind each barrier to its original job and repeat with route order reversed. Keep test coordination at the fixture boundary or in the disposable instrumented build used for evidence. At the original inodes observe verified N → X and X → Y writes under the state lock with lifetime exclusion held by the foreground. Require no B, recovery or worker launch, stream access, proposal, outer result or approval.
 
 Hold both after Y with their original lifetime locks through refusal. Record that neither slot has been credited, and that another timely call fails before dispatch with the existing capacity I/O error. Release one foreground at a time. Record actual process completion from the fixture's independent wait and the production owner's independent registered-process proof, lifetime exclusion and recheck of Y on the original records. Confirm all CLI waits and completed disposal. Require exactly one credit after each disposal with the other live foreground continuing to hold its slot. Verify normal reuse with a fresh timely third prompt. In separate negative trials suppress Y, hold exit unverified or allow a free lifetime lock while the process remains live. Each prevents credit. Mutating the production release rule to credit on Y alone must fail the held-live assertion.
 
@@ -255,31 +255,30 @@ T025 follows [house rule 10](../../docs/house-rules.md#10-100-test-coverage-on-a
 
 ```bash
 set -euo pipefail
-hf907_cov=$(mktemp -d)
-mkdir "$hf907_cov/raw"
-hf907_host=$(rustc -vV | sed -n 's/^host: //p')
-hf907_llvm="$(rustc --print sysroot)/lib/rustlib/$hf907_host/bin"
+hf907_root=$(mktemp -d)
+hf907_host=$(rustc +1.98.0 -vV | sed -n 's/^host: //p')
+hf907_llvm="$(rustc +1.98.0 --print sysroot)/lib/rustlib/$hf907_host/bin"
 test -x "$hf907_llvm/llvm-profdata"
 test -x "$hf907_llvm/llvm-cov"
-git rev-parse HEAD > "$hf907_cov/revision.txt"
-rustc -vV > "$hf907_cov/tools.txt"
-cargo -V >> "$hf907_cov/tools.txt"
-"$hf907_llvm/llvm-cov" --version >> "$hf907_cov/tools.txt"
-"$hf907_llvm/llvm-profdata" --version >> "$hf907_cov/tools.txt"
 
-(
-    unset CARGO_ENCODED_RUSTFLAGS
-    export CARGO_TARGET_DIR="$hf907_cov/target"
-    export LLVM_PROFILE_FILE="$hf907_cov/raw/%m-%p.profraw"
-    export RUSTC_BOOTSTRAP=1
-    export RUSTFLAGS="-C instrument-coverage -Zcoverage-options=branch"
-    cargo test --workspace --all-features --locked --target "$hf907_host" \
-        --no-run --message-format=json > "$hf907_cov/artifacts.jsonl"
-    cargo test --workspace --all-features --locked --target "$hf907_host" \
-        2>&1 | tee "$hf907_cov/tests.log"
-)
-
-python3 -I - "$hf907_cov/artifacts.jsonl" <<'PY' > "$hf907_cov/executables.txt"
+hf907_collect() {
+    local out="$hf907_root/$1"
+    shift
+    mkdir -p "$out/raw"
+    git rev-parse HEAD > "$out/revision.txt"
+    { rustc +1.98.0 -vV; cargo +1.98.0 -V; "$hf907_llvm/llvm-cov" --version; } > "$out/tools.txt"
+    (
+        unset CARGO_ENCODED_RUSTFLAGS
+        export CARGO_TARGET_DIR="$out/target"
+        export LLVM_PROFILE_FILE="$out/raw/%m-%p.profraw"
+        export RUSTC_BOOTSTRAP=1
+        export RUSTFLAGS="-C instrument-coverage -Zcoverage-options=branch"
+        cargo +1.98.0 test --workspace "$@" --locked --target "$hf907_host" \
+            --no-run --message-format=json > "$out/artifacts.jsonl"
+        cargo +1.98.0 test --workspace "$@" --locked --target "$hf907_host" \
+            2>&1 | tee "$out/tests.log"
+    )
+    python3 -I - "$out/artifacts.jsonl" <<'PY' > "$out/executables.txt"
 import json
 from pathlib import Path
 import sys
@@ -293,25 +292,26 @@ executables = sorted({
 assert executables, "no instrumented executables found"
 print(*executables, sep="\n")
 PY
+    "$hf907_llvm/llvm-profdata" merge -sparse "$out"/raw/*.profraw -o "$out/merged.profdata"
+    local bins objects bin
+    mapfile -t bins < "$out/executables.txt"
+    objects=("${bins[0]}")
+    for bin in "${bins[@]:1}"; do
+        objects+=(-object "$bin")
+    done
+    local profile="-instr-profile=$out/merged.profdata"
+    "$hf907_llvm/llvm-cov" report -show-branch-summary "$profile" "${objects[@]}" > "$out/summary.txt"
+    "$hf907_llvm/llvm-cov" show -show-branches=count -show-line-counts-or-regions \
+        "$profile" "${objects[@]}" > "$out/locations.txt"
+    "$hf907_llvm/llvm-cov" export "$profile" "${objects[@]}" > "$out/coverage.json"
+}
 
-"$hf907_llvm/llvm-profdata" merge -sparse "$hf907_cov"/raw/*.profraw \
-    -o "$hf907_cov/merged.profdata"
-mapfile -t hf907_bins < "$hf907_cov/executables.txt"
-hf907_objects=("${hf907_bins[0]}")
-for hf907_bin in "${hf907_bins[@]:1}"; do
-    hf907_objects+=(-object "$hf907_bin")
-done
-hf907_profile="-instr-profile=$hf907_cov/merged.profdata"
-"$hf907_llvm/llvm-cov" report "$hf907_profile" "${hf907_objects[@]}" \
-    > "$hf907_cov/summary.txt"
-"$hf907_llvm/llvm-cov" show -show-branches=count -show-line-counts-or-regions \
-    "$hf907_profile" "${hf907_objects[@]}" > "$hf907_cov/locations.txt"
-"$hf907_llvm/llvm-cov" export "$hf907_profile" "${hf907_objects[@]}" \
-    > "$hf907_cov/coverage.json"
-printf '%s\n' "$hf907_cov"
+hf907_collect default
+hf907_collect all-features --all-features
+printf '%s\n' "$hf907_root"
 ```
 
-Record the exact revision, tools, target, features, workspace outcomes and test object list. Run the same collection in a distinct directory without `--all-features` in both Cargo invocations to expose default-only guards. Export and account for any additional test-only binaries or platform-specific execution separately. Compare the manifest against the Git diff from the approved planning revision. For every changed production file, including the executable and library entry points, attach raw LLVM line and branch totals, hits and each missing location. Check for missing modules, uninstrumented child binaries and absent profiles explicitly. Map each production region to named unit, parser boundary, property, integration, refusal and end-to-end child or PTY checks as applicable. Include every timer, dispatch, failure, cleanup, restoration and result guard. Keep test-only code, cfg ranges and generic instantiations identifiable in the raw export. A zero denominator or an unbuilt target is no evidence of coverage.
+Record the exact revision, tools, target, features, workspace outcomes and test object list. The two collections keep separate target and profile directories and expose default-only guards. Export and account for any additional test-only binaries or platform-specific execution separately. Compare the manifest against the Git diff from the approved planning revision. For every changed production file, including the executable and library entry points, attach raw LLVM line and branch totals, hits and each missing location. Check for missing modules, uninstrumented child binaries and absent profiles explicitly. Map each production region to named unit, parser boundary, property, integration, refusal and end-to-end child or PTY checks as applicable. Include every timer, dispatch, failure, cleanup, restoration and result guard. Keep test-only code, cfg ranges and generic instantiations identifiable in the raw export. A zero denominator or an unbuilt target is no evidence of coverage.
 
 Close each reachable gap with an executing test, then repeat collection at the final commit. For every production guard or refusal record a one-change negative control in a disposable checkout, the exact failing assertion, and the same check passing after restoration. Record any genuinely unreachable branch individually with the invariant, source location and boundary evidence that exclude it. Keep the raw totals visible. Require every reachable line and both outcomes of every reachable branch. A remaining unexplained miss, unobserved guard or omitted production path fails T025. Report Linux and macOS separately. Never infer one host's result from the other.
 
@@ -557,3 +557,244 @@ Retain the original approval history and both complete reports from review 2624.
 For T005, T008, T010, T012, T019 and T025 check both `cargo check -p handfest-approver --locked --target aarch64-apple-darwin --lib` and the same command with `--all-targets` in place of `--lib` when the target is installed. Preserve the Windows and native host checks above. Use all three stock server versions on separate private sockets. Verify client and server versions independently. Verify each fixture reached the intended observation before counting it. A generic failure, a local write with no confirmed receiver, a planned delay with no event, or a compile alone cannot stand in for the required runtime outcome.
 
 Run the existing coverage procedure in fresh directories per configuration. Inventory every changed function and its physical span. Record actual production coverage separately from test code. Attach the exact named failed and restored checks for each required control, plus a location and justification for each remaining uncovered region or branch. Only mark tasks complete when their evidence is present. Retain a clean independent review before HF-103 proceeds.
+
+## Size and complexity audit
+
+For SC-008 audit every changed Rust file at the delivered revision. Set `HF907_APPROVED` to the newly approved planning revision and `HF907_EVIDENCE` to a private directory outside Git. The script measures every function in each file, which covers every changed function. Span runs from the `fn` line to the closing brace. Parameters include a receiver. Depth counts nested braces inside the body, struct literals included, so it never under-reports. Complexity is one plus each `if`, `while`, `for`, `let`-`else`, `&&`, `||`, `?` and `matches!`, plus each match arm beyond the first. Closures count toward their enclosing function. A nonzero exit is a failure. Also keep the locked Clippy run and search changed files for `#[allow` and `#[expect` that name a size, nesting, argument, complexity or dead-code lint.
+
+```bash
+awk '/^## Size and complexity audit/{s=1} s && /^```python$/{f=1; next} f && /^```$/{exit} f' \
+    specs/130-hf-907/quickstart.md > "$HF907_EVIDENCE/audit.py"
+git diff --name-only --diff-filter=d "$HF907_APPROVED" HEAD -- '*.rs' \
+    | xargs python3 -I "$HF907_EVIDENCE/audit.py" | tee "$HF907_EVIDENCE/audit.tsv"
+```
+
+```python
+import re
+import sys
+
+TOKEN = re.compile(
+    r'(?P<comment>//[^\n]*)|(?P<block>/\*)'
+    r'|(?P<raw>\b[bc]?r(?P<hash>#*)")'
+    r'|(?P<string>(?:\b[bc])?"(?:\\.|[^"\\])*")'
+    r"|(?P<char>(?:\bb)?'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])')"
+    r"|(?P<life>'[A-Za-z_]\w*)"
+    r'|(?P<word>[A-Za-z_]\w*|\d\w*)'
+    r'|(?P<punct>&&|\|\||=>|->|::|[^\s])', re.S)
+NOT_OPERAND = {"if", "return", "in", "while", "match", "else", "move", "let", "break"}
+
+
+def block_end(text, pos):
+    depth = 1
+    while depth:
+        step = re.compile(r'/\*|\*/').search(text, pos)
+        if not step:
+            raise SystemExit("unterminated block comment")
+        depth += 1 if step.group() == "/*" else -1
+        pos = step.end()
+    return pos
+
+
+def tokens(text):
+    out, pos = [], 0
+    while (m := TOKEN.search(text, pos)):
+        pos = m.end()
+        line = text.count("\n", 0, m.start()) + 1
+        if m["comment"]:
+            continue
+        if m["block"]:
+            pos = block_end(text, pos)
+        elif m["raw"]:
+            close = '"' + m["hash"]
+            pos = text.index(close, pos) + len(close)
+            out.append(("lit", line))
+        elif m["string"] or m["char"]:
+            out.append(("lit", line))
+        elif not m["life"]:
+            out.append((m.group(), line))
+    return out
+
+
+def matching(toks, start, opener, closer):
+    depth = 0
+    for i in range(start, len(toks)):
+        depth += (toks[i][0] == opener) - (toks[i][0] == closer)
+        if not depth:
+            return i
+    raise SystemExit(f"unbalanced {opener} at line {toks[start][1]}")
+
+
+def parameters(toks, open_paren, close_paren):
+    depth, count, pending = 0, 0, False
+    for word, _ in toks[open_paren + 1:close_paren]:
+        depth += (word in ("(", "[", "{", "<")) - (word in (")", "]", "}", ">"))
+        if word == "," and not depth:
+            count, pending = count + 1, False
+        else:
+            pending = True
+    return count + pending
+
+
+def functions(toks):
+    for i, (word, line) in enumerate(toks[:-1]):
+        if word != "fn" or not re.match(r"[A-Za-z_]", toks[i + 1][0]):
+            continue
+        j = i + 2
+        if toks[j][0] == "<":
+            j = matching(toks, j, "<", ">") + 1
+        close = matching(toks, j, "(", ")")
+        depth, k = 0, close + 1
+        while depth or toks[k][0] not in ("{", ";"):
+            depth += (toks[k][0] in ("(", "[", "<")) - (toks[k][0] in (")", "]", ">"))
+            k += 1
+        if toks[k][0] == ";":
+            continue
+        end = matching(toks, k, "{", "}")
+        yield {"name": toks[i + 1][0], "at": i, "body": k, "end": end, "line": line,
+               "lines": toks[end][1] - line + 1, "params": parameters(toks, j, close)}
+
+
+def measure(toks, fn, inner):
+    skip = {n for other in inner for n in range(other["at"], other["end"] + 1)}
+    score, depth, deepest = 1, 0, 0
+    for i in range(fn["body"] + 1, fn["end"]):
+        if i in skip:
+            continue
+        word, before, after = toks[i][0], toks[i - 1][0], toks[i + 1][0]
+        depth += (word == "{") - (word == "}")
+        deepest = max(deepest, depth)
+        operand = (re.match(r"\w", before) and before not in NOT_OPERAND) or before in (")", "]", "}", "?")
+        score += (word in ("if", "while")) + (word == "=>") - (word == "match")
+        score += word == "for" and after != "<"
+        score += word in ("&&", "||") and bool(operand)
+        score += word == "?" and before not in (":", "+", "<", ",")
+        score += word == "else" and before != "}"
+        score += word == "matches" and after == "!"
+    return score, deepest
+
+
+def main(paths):
+    over = 0
+    print("path\tline\tfunction\tlines\tdepth\tparams\tcomplexity\tverdict")
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        toks = tokens(text)
+        found = list(functions(toks))
+        for fn in found:
+            inner = [o for o in found if fn["body"] < o["at"] < fn["end"]]
+            score, deepest = measure(toks, fn, inner)
+            bad = fn["lines"] > 100 or deepest > 5 or fn["params"] > 7 or score > 15
+            over += bad
+            print(path, fn["line"], fn["name"], fn["lines"], deepest, fn["params"], score,
+                  "OVER" if bad else "ok", sep="\t")
+        test = "/tests/" in path or path.endswith("_tests.rs")
+        physical = len(text.splitlines())
+        if physical > (2000 if test else 800):
+            over += 1
+            print(path, 0, "<file>", physical, "-", "-", "-", "OVER", sep="\t")
+    print(f"violations\t{over}")
+    return 1 if over else 0
+
+
+sys.exit(main(sys.argv[1:]))
+```
+
+## Stock server trials
+
+For SC-009 check the digests first. Build the test executables with the ordinary environment, then give the private directory to the test process and its children only, so Cargo and the compiler never see it. Each trial verifies the client version and the private server's `#{version}` against `HF907_TMUX_RELEASE`, uses a fresh private socket and configuration, keeps an eligible synthetic peer attached, runs both caller routes and asserts server exit and removal of the socket. Run 3.6 with `/usr/bin/tmux` and the ordinary environment.
+
+```bash
+set -euo pipefail
+stock=.brokkr/state/tasks/handfest-roadmap/HF-907-stock-870
+python3 -I - "$stock" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+stock = Path(sys.argv[1])
+for release, entry in json.loads((stock / "versions.json").read_text()).items():
+    for row in [entry] if "file" in entry else entry["packages"].values():
+        path = Path(row["local"]) if row["local"].startswith("/") else stock / row["local"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == row["file"], (release, row["local"])
+print("digests match")
+PY
+
+cargo test -p handfest-approver --locked --no-run --message-format=json \
+    --test tmux_native_tests --test tmux_native_attachment_tests \
+    --test tmux_native_lifetime_tests > "$HF907_EVIDENCE/native.jsonl"
+mapfile -t trials < <(python3 -I -c 'import json,sys
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if r.get("executable") and r.get("target", {}).get("kind") == ["test"]:
+        print(r["executable"])' "$HF907_EVIDENCE/native.jsonl")
+test "${#trials[@]}" -eq 3
+
+for release in 3.3a 3.4; do
+    dir=$(mktemp -d)
+    chmod 700 "$dir"
+    cp "$stock/tmux-$release" "$dir/tmux"
+    chmod 500 "$dir/tmux"
+    cp "$stock/libtinfo.so.6" "$stock/libutempter.so.0" "$dir/"
+    for trial in "${trials[@]}"; do
+        PATH="$dir:$PATH" LD_LIBRARY_PATH="$dir" HF907_TMUX_RELEASE="$release" \
+            "$trial" --nocapture --test-threads=1
+    done
+    rm -rf -- "$dir"
+done
+for trial in "${trials[@]}"; do
+    HF907_TMUX_RELEASE=3.6 "$trial" --nocapture --test-threads=1
+done
+```
+
+## Compile evidence
+
+With the targets installed, run all of these on the delivered revision and keep each result.
+
+```bash
+cargo check -p handfest-approver --offline --locked --target aarch64-apple-darwin --lib
+cargo check -p handfest-approver --offline --locked --target aarch64-apple-darwin --all-targets
+cargo check -p handfest-approver --offline --locked --all-targets
+cargo check -p handfest-approver --offline --locked --all-targets --target x86_64-pc-windows-gnu
+```
+
+Full `u64` device and inode comparison stays on every platform. Linux-only trials such as packet pipes are gated by `target_os`, and descriptor ownership has its own portable or per-platform case. A compile result is never reported as a native run.
+
+## Review 2624 check matrix
+
+Each row is one evidence entry with revision, paths, named check, the one-change control's failed assertion, the restored pass and the observed outcome. A stands for adversarial and C for correctness. A label after `::` names a case inside the filter. A setup failure, a watchdog or a missing observation closes no row. [Positions](spec.md#positions-from-review-2624) · [Design owners](plan.md#review-2624-and-retained-obligations)
+
+| Position | Named check | Control and the assertion that must fail |
+| --- | --- | --- |
+| A1 | `tmux_reply_bytes_reach_parser_as_typed`, `tmux_restoration_failure_keeps_exclusive_ownership::shared_terminal_tail` and `::capture_pipe` | Leave `IUCLC` uncleared: the effective-image bit assertion fails. Leave `IEXTEN` uncleared too: uppercase `YES` approves and the outcome assertion fails. Skip the flow check for capture output, or publish after failed input restoration: the outcome assertion fails. |
+| A2 | `tmux_handed_off_attempt_stays_charged`, `tmux_disposal_removes_only_listed_entries::retry` | Release on runner error: the third prompt no longer returns capacity exhaustion. Give the watcher an expiry, or unlink a lock file and reopen it by name on retry: disposal completion fails. |
+| A3 | `tmux_scoped_popup_requires_binding`, `tmux_command_observations_share_absolute_cutoffs::late_handle` | Fall through to the ordinary runner: the no-launch assertion fails. Hand off before the deadline check, or drop an abandoned child: the reap assertion fails. |
+| A4 | `tmux_preclaim_retirement_still_acknowledges`, `tmux_managed_cleanup_requires_reap_and_restoration` | Open the attempt root first: no X to Y is seen. Record K after failed verification, or map a worker I/O error to denial: the state or status assertion fails. Write the lifetime record before reading state: the empty-record assertion fails. |
+| A5 | `tmux_private_namespace_requires_original_handles`, `tmux_first_revocation_reaches_managed_cleanup` | One change each: hold the lease across rename, write E and C separately, match a fault by message, skip parent-loss polling, accept H above D, remove recursively, drop the sticky or dot check, omit the mode reset under a restrictive umask. Each fails its own assertion. |
+| A6 | `tmux_restoration_failure_keeps_exclusive_ownership::setup`, `tmux_observation_time_decides_expiry`, `tmux_failed_staging_unlink_is_reported` | Release on open failure: the second call's exact refusal fails. Treat lock contention as invalid, or drop the diagnostic: outcome or stderr assertion fails. |
+| A7 | Compile evidence, `tmux_prompt_is_unsupported_on_non_unix`, `tmux_command_observations_share_absolute_cutoffs`, `tmux_submission_checks_live_authority_at_each_operation` | Restore a narrow identity type: Apple check fails. Map launch expiry to I/O, reuse the pre-connection time for W to N, or overwrite CLI stderr: the exact result assertion fails. |
+| A8 | `tmux_terminal_delimiter_uses_one_slice_time`, `popup_observation_classifies_refusal_error_and_expiry::hung_fifo` and `::activation_expiry` | Resample per byte, accept a negative CR tail, measure the quiet window from CR, classify `EINTR` at the limit as denial, poll a hung-up FIFO (probe count bound fails), or exit 1 at activation expiry. |
+| A9 | Every check in this table, `tmux_first_send_epipe_preserves_command_error_across_deadline` | Include equality at C − 50 ms: the equality rotation fails. Vary real diagnostic text: outcome and credit stay equal. Add the embedding veto byte at S + 10 ms: accepting it fails. |
+| A10 | Size and complexity audit, Clippy, suppression search | Any over-limit function, file over its limit, private-role item in the library or second helper copy is reported. |
+| C1 | `tmux_named_fifo_admission_requires_private_owner` | Treat every FIFO as anonymous: the mode 0644 case consumes a byte. Pair with mode 0600 admission and a real writer reconnect. |
+| C2 | `tmux_caller_returns_by_cutoff_with_held_owner` | Hold acquisition, render, restore, install, allocation, staging and disposal one at a time. Run one of them on the caller: the return-by-C assertion fails. |
+| C3 | `tmux_restoration_failure_keeps_exclusive_ownership::partial_apply` and `::unwind` | Discard the restoration result: the next call enters and the exact refusal assertion fails. |
+| C4 | `tmux_observation_time_decides_expiry::probe_at_deadline` | Sample before the probe: the caller returns invalid confirmation instead of timeout. |
+| C5 | `tmux_failed_staging_unlink_is_reported::direct` and `::managed` | Ignore the unlink result: the cleanup-failure assertion fails with the staged file present. |
+| C6 | `tmux_first_send_epipe_preserves_command_error_across_deadline` in a fresh process | Release wait or an EOF before D: the post-D stamp assertion fails. Accept a timeout for the third prompt: the success assertion fails. |
+| C7 | `tmux_command_observations_share_absolute_cutoffs::held_child` and `::held_eof` | Use a child that exits before the hold, or skip the final wait: the alive or reap assertion fails. |
+| C8 | `tmux_managed_preclaim_refusal_retains_capacity_until_foreground_exit` | Credit on Y, or on a free lock: the third prompt is admitted while the foreground is alive. |
+| C9 | `tmux_native_attachment_samples_control_actual_dispatch` | Drop one sample comparison: that stock or scripted row approves. A scripted row whose sample was not served fails. |
+| C10 | `tmux_first_revocation_reaches_managed_cleanup`, `tmux_managed_cleanup_requires_reap_and_restoration` | Never register a worker: the held worker-lock witness fails. Discard the wait result, or skip a pending wait or failed restore: the state assertion fails. |
+| C11 | `popup_observation_rejects_buffered_and_delayed_trailing_byte` | Accept silence at B: the delayed case itself approves and fails. |
+| C12 | `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining`, `tmux_reply_bytes_reach_parser_as_typed::interrupt` | Give no input: the write, flush and consumed-bytes assertions fail. Exclude 0 and 255 by rule: the active witness fails. |
+| C13 | T024 and T025 records | Each control, including renewal of the second capture wait, has its own failed assertion and restored pass. A missing record holds the task open. |
+| C14 | Size and complexity audit | `run_flow`, launch resolution or any other flow over a ceiling is reported. |
+
+### Trial mechanics for these checks
+
+- **Preclaim refusal.** Configure the popup executable as a test-owned script. It waits on a test barrier, makes the attempt's display file unreadable and replaces itself with the real executable, sending stderr to a FIFO the test has filled. The same process registers in `foreground.lock`, fails its check after the caller's W to N write, records X and Y and then blocks on its diagnostic. The test reads the product's own records, confirms the process is alive, gets the capacity refusal from a further call, then drains the FIFO, observes exit and gets exactly one credit. Do this for two foregrounds in one fresh process. tmux opens one popup per client, so attach two synthetic clients and make the other one the most recently active before the second submission. The test writes no record it later reads. Run as a non-root user.
+- **Delayed byte.** The scripted source records availability when the test adds bytes and reports them only when the observer's wait is released. Add the byte at S + 10 ms and release at S + 27 ms. The availability record is independent of the read.
+- **15 ms child.** Require both write and flush to succeed and, through a retained duplicate of the read end, zero unread bytes after the child exits. Keep the same-invocation branch witness from [the short budget trial](#observe-the-short-budget-child).
+- **Restoration faults.** Inject the failing terminal or flag operation at the descriptor adapter, not the decision. Run each case in a fresh process, since a held guard lasts for the process.
+- **Umask and storage base.** Set the umask and temporary directory on a freshly spawned test child, never on the parent process.
+- **Active interrupt on this host.** The design-phase PTY reported disabled value 0, so 255 is the real witness and 0 is controlled. Query again at delivery.
+

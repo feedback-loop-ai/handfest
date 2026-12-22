@@ -144,3 +144,29 @@ A single invalid-result branch would be simpler. It would classify a valid F wit
 With ISIG enabled, printable x and the disabled sentinel both give the same classifications under a rule that incorrectly disables 0 and 255 everywhere. A disposable Linux terminal with disabled value 0 preserved an active 255 byte in eight-bit mode. Record the actual host value before choosing the fixture. The carriage test established the input bytes and restoration only. The product still needs to demonstrate the exact reason.
 
 An ordinary call can report timeout yet keep the caller waiting for the launch worker after the deadline. In an isolated harness with real child processes and an 800 ms budget, a deadline wait selected timeout before release at 970 ms. A wait for handoff selected the same outcome only after release. These harness observations motivate the order assertions in the [ordinary command trials](quickstart.md#one-ordinary-command-budget). Repeat on the actual candidate.
+
+## Review 2624 decisions
+
+The refused candidate broke rules that earlier artifacts already stated: a case-folding setting stayed on, a guard reopened after failed restoration, stale clock samples decided outcomes, and early returns freed capacity. The reports describe each failure. This design was written without reading the rejected patch. [Adversarial report](../../.brokkr/state/tasks/handfest-roadmap/HF-907-review-870/adversarial.md) · [Correctness report](../../.brokkr/state/tasks/handfest-roadmap/HF-907-review-870/correctness.md)
+
+| Choice | Simpler alternative | Why the chosen design |
+| --- | --- | --- |
+| Proof values for giving up a guard, charge or child, and observed values for decisions | Add the missing condition at each reported line | Two reviews found the same classes again at new lines. A missing proof then fails to compile or keeps the resource held. It costs more private types. |
+| Classify FIFOs from the descriptor and admit private named FIFOs | Refuse every named FIFO | Refusal is smaller, but FR-002 requires named FIFO observation and position C1 requires an admitted private FIFO with writer reconnect. |
+| Apply the owner and permission rule to named FIFOs only | Apply it to anonymous pipes too | On Linux an anonymous pipe reports mode 0600 and the creator's owner, but a launcher under another account would be refused, and no Darwin mode is established here. |
+| Compile each private source only where all of it is used | Keep shared files and allow dead code | FR-009 and house rule 6 rule out the overrides the candidate needed. |
+| Count cyclomatic complexity with a short recorded script | Use Clippy's `cognitive_complexity` lint | That lint measures a different quantity and the house ceiling is cyclomatic. An external analyzer would add a tool that is not installed. |
+| Hold a refusing foreground alive with a full stderr pipe | An instrumented pause or a substitute sleeping process | The tracked test then runs the unmodified executable and its real registered process. A substitute process proves nothing. |
+
+### Host observations for this renewal
+
+These were run in this design phase on Linux `7.0.0-38-generic` with disposable local objects. They inform the design and give no delivery credit. No Rust toolchain was available to this seat, so nothing was compiled and no test of the product ran.
+
+- An anonymous pipe reported filesystem type `pipefs` (`0x50495045`). A named FIFO, linked and after unlink, reported the filesystem that held it (`ext`, `0xef53`). File type alone did not separate them. The anonymous pipe had mode 0600 and the current user as owner.
+- On a disposable PTY with `IUCLC` set, writing `YES` and CR read back `yes` only when `IEXTEN` was also set, in canonical and noncanonical mode. With `IEXTEN` or `IUCLC` clear the uppercase bytes survived. The same PTY reported disabled `VINTR` value 0, so 255 is its active real-terminal witness.
+- A child whose stderr was a filled 65536-byte FIFO stayed alive on its diagnostic write until the reader drained it, then exited 0. This is the hold used by the preclaim trial.
+- The host `env --block-signal=HUP` (uutils 0.10.0) left the child's blocked mask empty. A fixture must verify a mask it sets. The preclaim trial uses an unreadable display file instead.
+- The audit script in the quickstart ran over the approver sources on the prepare tree. Among planned files it reported one excess, `prompt.rs::read_bounded_tty_reply` with cyclomatic count 17.
+
+The macOS classification relies on Darwin returning `EINVAL` from `fstatfs` for a descriptor without a vnode. That was not run natively. A different answer refuses pipe input, so the failure direction is closed, and native macOS pipe success stays unverified until run.
+
