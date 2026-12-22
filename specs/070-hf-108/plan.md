@@ -6,7 +6,7 @@
 
 One pure rule in `handfest-core` wraps the existing evaluator. It runs the existing gate first and, only when that gate permits, applies the trust policy and may replace the permit with a denial receipt. The ledger calls the wrapped rule inside the same exclusive transaction that loads revocations and quotas. Every surface installs the same validated binding of policy and tenant. Existing signatures, receipt bytes and schema do not change.
 
-The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus three specification commits. `b4efefd` and `7b5c7f9` corrected it. `b958006` and `31d2a27` then carried into it the discovery rule of specification commit `69e2cfa` and the shared case table. This revision follows the review of the nine artifacts at `ba9aab6` and the specification commits `039f131`, `7724978` and `bd5797c`; [First review findings](#first-review-findings) records where each finding is settled. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
+The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus three specification commits. `b4efefd` and `7b5c7f9` corrected it. `b958006` and `31d2a27` then carried into it the discovery rule of specification commit `69e2cfa` and the shared case table. This revision follows the review of the nine artifacts at `ba9aab6` and the specification commits `039f131`, `7724978` and `bd5797c`; [First review findings](#first-review-findings) records where each finding is settled. `12d3409` answered the review at `bbb4b0e`, `f13a1c1` rechecked the design against merged HF-107, and this revision answers the [analysis at `47e9542`](#analysis-findings-at-47e9542). No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
 
 The planning revision is `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merges main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906. The commits after it change only this change directory. The design was rechecked against that source by reading it and the Git history; [Recheck on the planning revision](#recheck-on-the-planning-revision) records what changed. Between the draft revision `3581cdd17` and main `77b81c1` no ledger, CLI, PEP or proxy product source differs, the witness and revocation forwarding code included. The one change to revocation behavior is the HF-102 cutoff rule in core.
 
@@ -17,7 +17,7 @@ The planning revision is `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merge
 | `crates/handfest-core/src/gate.rs` `authorize_with_revocations`, private `build_receipt`; `gate/evaluation.rs` `evaluate_decision` | The evaluator checks chain, revocations, syntax and each hop's terms. No owner or evidence rule. `gate.rs` holds the entry points for both receipt formats; the ledger's two calls, `authorize_with_revocations` and `build_denial_receipt`, produce v1 through `build_receipt`. `authorize_v2` and `authorize_v2_with_revocations` produce `ReceiptV2` and no ledger or surface calls them | Widen `build_receipt` to `pub(crate)` and add the unpinned note to the public rustdoc, the two v2 evaluators included. The rule itself goes in a new module and leaves `gate/evaluation.rs` unedited |
 | `crates/handfest-core/src/evidence.rs` `VerifiedMandate::satisfies`; `evidence/properties.rs` `EvidenceRequirement` | Answers six inquiries. The derived order of the enum equals the order under Terms in the specification | Consumed unchanged |
 | `crates/handfest-core/src/ast/mod.rs` `ActionPat`, `ResourceSel`, `KeyId`; `exact_json.rs` `parse_exact_json`, `reject_unknown_keys` | Grant matching and strict JSON with duplicate-key refusal | Reused to decode and match the policy |
-| `crates/handfest-ledger/src/sqlite.rs` `evaluate_and_record_atomic` | Runs the gate inside `BEGIN EXCLUSIVE`, inserts the receipt and charges on permit | Move the transaction body to a child module `sqlite_eval.rs`, declared by `#[path]` as `sqlite_tests.rs` is, that takes an optional binding |
+| `crates/handfest-ledger/src/sqlite.rs` `evaluate_and_record_atomic` | Runs the gate inside `BEGIN EXCLUSIVE`, inserts the receipt and charges on permit | Move the transaction body to a child module `sqlite_eval.rs`, declared by `#[path]` as `sqlite_tests.rs` is, that takes an optional binding and holds the [policy methods](#policy-methods-of-the-sqlite-ledger) |
 | `crates/handfest-ledger/src/anchored.rs` `AnchoredLedger` | Witnessed evaluation through `TransactionalLedger`. With `WitnessPolicy::Disabled` it returns early through the inner ledger's policy-free method | Add the policy path in a child module `anchored_trust.rs`, declared the same way, whose disabled return calls the inner policy method, and share the staging step |
 | `crates/handfest-pep/src/engine.rs` `GateEngine::authorize_at` | Records actor mismatch before the gate, otherwise calls the ledger | Add an installable binding and a method that returns the typed cause |
 | `crates/handfest-cli/src/main.rs` `run`, `cmd_check` and `witness.rs` `evaluate_with_witness` | Calls the ledger directly, without `handfest-pep`. `run` is 100 lines, at the function limit. The `ots` branch is compiled only with `witness-ots` | [Extract the `check` arm](#check-command-split) into `check.rs`, add the three flags, depend on `handfest-pep` for flag resolution and apply the binding in both witness modes |
@@ -30,7 +30,7 @@ The planning revision is `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merge
 | Purpose | Paths |
 | --- | --- |
 | Pure policy types, matching, ruling and decoding | `crates/handfest-core/src/trust.rs`, `crates/handfest-core/src/trust/decode.rs` |
-| Ledger paths under a policy | `crates/handfest-ledger/src/sqlite_eval.rs`, `crates/handfest-ledger/src/anchored_trust.rs` |
+| Shared transaction and ledger paths under a policy | `crates/handfest-ledger/src/sqlite_eval.rs`, `crates/handfest-ledger/src/anchored_trust.rs` |
 | Flag resolution and bounded file load, one home for four binaries | `crates/handfest-pep/src/trust.rs` |
 | CLI split | `crates/handfest-cli/src/check.rs`, `crates/handfest-cli/src/check_tests.rs` |
 | Core, ledger and engine proofs | `crates/handfest-core/tests/trust_policy_tests.rs`, `crates/handfest-core/tests/trust_gate_tests.rs`, `crates/handfest-ledger/tests/trust_ledger_tests.rs`, `crates/handfest-pep/tests/trust_engine_tests.rs`, `crates/handfest-pep/tests/common/trust_cases.rs` |
@@ -129,6 +129,17 @@ For a permit of the existing gate, the policy asks each hop in order, `0` to the
 
 The enforcement points construct no witnessed ledger on this revision. The witnessed `check` tests are compiled under `cfg(all(feature = "witness-ots", unix))`, run only with `--features witness-ots` or `--all-features`, and put a disposable `ots` stub on `PATH`. The stub is the script that `install_fake_ots_path` in `witness_cli_tests.rs` writes today. It moves to `tests/common/fake_ots.rs`, included by both test files through `#[path]`, so it has one home. `witness.rs` is inside coverage and guard removal.
 
+### Policy methods of the SQLite ledger
+
+`sqlite_eval.rs` holds one private transaction function, which takes the `AtomicEvalRequest`, an optional binding and the two existing hooks. It also implements both policy traits for `SqliteLedger`, which adds no inherent policy method. So a policy request takes exactly two steps to the transaction, and each passes the request on whole:
+
+1. `evaluate_and_record_with_trust` calls `evaluate_and_record_atomic_with_trust` with hooks that do nothing.
+2. `evaluate_and_record_atomic_with_trust` calls the transaction function with the binding.
+
+The existing `evaluate_and_record_atomic` calls the same function without a binding. The request's fields are public, so either step could replace the supplied revocations with an empty set and still compile. Each step is therefore its own forwarding call with its own control.
+
+`TransactionalTrustPolicyLedger` is implemented by `SqliteLedger` alone, as `TransactionalLedger` is today. `AnchoredLedger` implements `TrustPolicyLedger` over an inner `TransactionalTrustPolicyLedger`.
+
 ### Revocation forwarding
 
 A call that passes an empty set on a policy-bound path would permit and charge a revoked grant while every other check stays green. These are the calls that carry revocations toward a permit, at their lines on the planning revision. Each has a control in the [guard table](quickstart.md#guard-removal). Pre-gate denials and the discovery status check cannot permit, and no surface uses the v2 evaluators.
@@ -148,6 +159,9 @@ A call that passes an empty set on a policy-bound path would permit and charge a
 | 10 | MCP proxy builder and binary | `crates/handfest-mcp/src/proxy.rs:123`, `main.rs:259` | `hf108_mcp_forwards_revocations`, `hf108_mcp_binary_forwards_revocations` |
 | 10 | Exec binary | `crates/handfest-exec/src/main.rs:223` | `hf108_exec_binary_forwards_revocations` |
 | 10 | HTTP proxy builder and binary | `crates/handfest-http/src/proxy.rs:148`, `main.rs:228` | `hf108_http_forwards_revocations`, `hf108_http_binary_forwards_revocations` |
+| 11 | Supplied set passed on inside `SqliteLedger`'s policy methods, one control for each of the [two steps](#policy-methods-of-the-sqlite-ledger) | planned in `sqlite_eval.rs`; the policy-free analog rebuilds the request at `sqlite.rs:208-216` | `hf108_ledger_static_revocation_refused`, on the direct path |
+
+The direct-path run of that test calls `evaluate_and_record_with_trust` on a `SqliteLedger` with no decorator, so it passes through both steps of call 11. Numbers follow the specification's [forwarding calls](spec.md#forwarding-calls), where 11 was added after analysis.
 
 ### Check command split
 
@@ -329,7 +343,7 @@ The specification's [design rows](spec.md#design-rows) are settled as follows.
 | D-3 | `docs/guides/folder.md` in the manifest, the documentation corrections and a documentation check |
 | D-4 | The `README.md` graph correction and its check are dropped, the `ARCHITECTURE.md` lines are corrected and both diagrams that show enforcement name the policy |
 | D-5 | [Binding on every hop](#binding-on-every-hop) and [research](research.md#choices-added-after-the-first-review) give the present reason for leaving `evidence.rs` unedited |
-| D-6 | [Revocation forwarding](#revocation-forwarding): a control for every call, with those for calls 6, 7, 8 and 10 added |
+| D-6 | [Revocation forwarding](#revocation-forwarding): a control for every call, with those for calls 6, 7, 8 and 10 added, and call 11 added after analysis |
 | D-7 | [Shared case table](#shared-case-table) |
 | D-8 | The [resolution table](contracts/README.md#binaries) has one row for each place `trust_tenant_forbidden` is found |
 | D-9 | The planning revision is named under [Approach](#approach), in research and in the quickstart |
@@ -344,12 +358,23 @@ HF-110, HF-910, HF-907 and HF-904 are not merged. The plan assumes their absence
 
 | Story | Plan statements that depend on it | If it lands first |
 | --- | --- | --- |
-| HF-110, persisted charge commitments | The unchanged schema, rows and v1 receipts under [Approach](#approach), FR-009, FR-010 and FR-012; the `sqlite_eval.rs` and `anchored_trust.rs` splits; DA-4, DA-5 and DA-6; calls 3 to 7 of [revocation forwarding](#revocation-forwarding); the baseline hashes of SC-005 | The policy path must persist charge commitments in the same transaction, none for a denial. Redo both splits and recheck every forwarding call. Return to specification if the ledger then writes v2 receipts, which cannot carry the policy cause |
+| HF-110, persisted charge commitments | The unchanged schema, rows and v1 receipts under [Approach](#approach), FR-009, FR-010 and FR-012; the `sqlite_eval.rs` and `anchored_trust.rs` splits; DA-4, DA-5 and DA-6; calls 3 to 7 and 11 of [revocation forwarding](#revocation-forwarding); the baseline hashes of SC-005 | The policy path must persist charge commitments in the same transaction, none for a denial. Redo both splits and recheck every forwarding call. Return to specification if the ledger then writes v2 receipts, which cannot carry the policy cause |
 | HF-910, ledger lock and journal errors on slow storage | The [concurrency trial](#concurrency-trial), where a ledger error fails the trial, the workspace tests of SC-006 and the test run at each step of the [order of work](#order-of-work) | Recheck the trial and its timeout. Until then these can fail on a slow disk for reasons outside this story |
 | HF-907, popup confirmation | No planned product path | `Cargo.lock` or a shared document may need merging, and documentation line numbers may move |
 | HF-904, installed guidance for a custom home | Step 7 of the order of work: `plugins/install.sh`, the templates, the plugin guides, the hook suite's template rule and the installed-template statement of [contract compatibility](contracts/README.md#migration) | Recheck those files and the installed `SKILL.md` files. The policy path that templates name must follow the selected home |
 
 The task list carries the [shared case table](#shared-case-table) and its reach per surface, DA-13, DA-14 and the full guard table. It also carries the [documentation corrections](#documentation-corrections), the [unit fixtures](#existing-unit-fixtures) and DA-12: the CLI and HTTP product tasks name their fixtures, the text task names each correction, its proof runs the documentation checks, and the caller inventory assumption includes both unit test files.
+
+## Analysis findings at 47e9542
+
+The specification records [these findings](spec.md#analysis-findings-at-47e9542). Source product files equal those of the planning revision, so no path or line changed.
+
+| Finding | Design | Carried by the tasks |
+| --- | --- | --- |
+| `sqlite-ledger-wrapper-forwarding-control` | [Policy methods](#policy-methods-of-the-sqlite-ledger), call 11 of [revocation forwarding](#revocation-forwarding), two [guard rows](quickstart.md#guard-removal) and the HF-110 row | Name both steps in T009; add call 11 to the revocation controls and both controls to T041, in `sqlite_eval.rs` |
+| `forwarding-status-stale-in-spec` | Nothing: the statement is in the specification | Nothing |
+| `hook-empty-variable-precedence` | The order of the hook's refusals in the [hook contract](contracts/README.md#hook) | State the order in T017; `hf108 empty variables` in T029 asserts `missing_config` for an empty policy variable with and without unpinned, and for an empty tenant variable |
+| `quickstart-witnessed-revocation-name` | The [quickstart](quickstart.md#2-candidate) lists the third witnessed test | Nothing: T025 already requires all three names |
 
 ## First review findings
 

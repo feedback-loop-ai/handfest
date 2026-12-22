@@ -49,7 +49,13 @@ Decision outputs keep their present shapes. A policy refusal appears as the exis
 | `HANDFEST_TENANT` | Forwarded as `--tenant` |
 | `HANDFEST_UNPINNED` | `1` forwards `--unpinned`; unset, empty or `0` does not; any other value, including one that is not UTF-8, blocks with `trust_unpinned_invalid` |
 
-The hook checks the unpinned value first, with or without a policy, and then itself requires exactly one of policy and unpinned, with the same two choice codes, naming the variables. Both checks precede the `handfest check` call. A set but empty policy or tenant variable blocks with `missing_config`. It recognizes `trust_config_failed` with the codes above and reports that code. Every failure exits 2.
+The hook makes its trust checks in this order, all before the `handfest check` call, and the first failure wins:
+
+1. An unrecognized unpinned value blocks with `trust_unpinned_invalid`, with or without a policy.
+2. A set but empty policy or tenant variable blocks with `missing_config`, with or without the unpinned setting.
+3. Not exactly one of policy and unpinned blocks with the same two choice codes, naming the variables.
+
+It recognizes `trust_config_failed` with the codes above and reports that code. Every failure exits 2.
 
 ### Cause grammar
 
@@ -73,7 +79,7 @@ TenantId::parse(&str) -> Result<TenantId, TrustPolicyError>
 TrustBinding::authorize(&self, GateInputs<'_>) -> TrustRuling
 TrustBinding::forecloses(&self, &[VerifiedMandate], action, resource_kind, Option<&str>) -> bool
 
-// handfest_ledger, implemented by SqliteLedger and AnchoredLedger
+// handfest_ledger: SqliteLedger implements both traits; AnchoredLedger implements TrustPolicyLedger
 trait TrustPolicyLedger: ReceiptLedger {
     fn evaluate_and_record_with_trust(&mut self, AtomicEvalRequest<'_>, &TrustBinding)
         -> Result<TrustRuling, LedgerError>;

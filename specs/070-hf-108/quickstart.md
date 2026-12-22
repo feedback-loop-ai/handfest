@@ -55,7 +55,7 @@ cargo +nightly llvm-cov --branch --workspace --all-features --locked \
     --json --output-path "$hf108_cov/coverage.json"
 ```
 
-The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence. The witnessed `check` tests exist only in a `witness-ots` build on Unix, and `ci.yml` enables no such feature, so the `-p handfest-cli --features witness-ots` run must list `hf108_check_witnessed_permit` and `hf108_check_witnessed_refusal`. They put the disposable `ots` stub of `tests/common/fake_ots.rs` on `PATH`; no real `ots` client or calendar is used.
+The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence. The witnessed `check` tests exist only in a `witness-ots` build on Unix, and `ci.yml` enables no such feature, so the `-p handfest-cli --features witness-ots` run must list `hf108_check_witnessed_permit`, `hf108_check_witnessed_refusal` and `hf108_check_witnessed_forwards_revocations`. They put the disposable `ots` stub of `tests/common/fake_ots.rs` on `PATH`; no real `ots` client or calendar is used.
 
 ### 3. Operator walkthrough
 
@@ -167,6 +167,8 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Recorded revocations loaded in the policy transaction, replaced by the supplied ones alone | `hf108_ledger_revocation_refused`, on `revoked_ledger` in every witness setting |
 | Supplied revocations merged with the recorded ones in the policy transaction (call 6), merge removed | `hf108_ledger_static_revocation_refused`, on `revoked_static` in every witness setting |
 | Merged set passed from the policy transaction to the rule (call 7), replaced by an empty snapshot | `hf108_ledger_revocation_refused` and `hf108_ledger_static_revocation_refused` |
+| Supplied set passed by `SqliteLedger`'s non-atomic policy method to its atomic one (call 11), replaced by an empty snapshot | `hf108_ledger_static_revocation_refused`, on `revoked_static` on the direct path |
+| Supplied set passed by the atomic policy method into the shared transaction (call 11), replaced by an empty snapshot | `hf108_ledger_static_revocation_refused`, on `revoked_static` on the direct path |
 | Strict UTF-8, replaced by lossy decoding | `hf108_non_utf8_refused` |
 | Tenancy declaration mandatory | `hf108_tenancy_declaration_mandatory` |
 | Rule tenant required in `multi` and forbidden in `single` | `hf108_rule_tenant_declaration_refused` |
