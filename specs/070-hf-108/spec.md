@@ -58,6 +58,7 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 | Multi-tenant policy with no tenant, single-tenant policy with a tenant, or a tenant with no policy | The same refusal as above |
 | `handfest check`, an enforcement point or the hook started with neither a policy nor the explicit unpinned option, or with both | Refused with its own typed error that names the two choices, before any ledger write, upstream start or credential load. The hook blocks the tool call |
 | The hook's unpinned setting holds a value that is not one of its documented on or off values, with or without a policy | The hook blocks the tool call with its own typed error, before `handfest check` runs |
+| The hook's policy or tenant setting is set but empty, with or without the unpinned setting | The hook blocks the tool call with its missing-configuration error, before `handfest check` runs. Only an unrecognized unpinned value is reported ahead of it; it is reported ahead of the neither-or-both refusal |
 | Well-formed tenant, resource or action with no applicable rule | Recorded denial, uncharged |
 | Root signer is not an owner under every applicable rule, including an owner key that appears only at a later hop | Recorded denial, uncharged |
 | Required evidence is claimed only or absent on a selected hop, including a result decoded without fresh verification | Recorded denial, uncharged |
@@ -140,15 +141,17 @@ Before implementation starts, on the main revision that contains the shipped HF-
 
 ### Planning-time results of 2026-12-22
 
+This table and the design and task rows below record what specification found before design and tasks revisited their artifacts. Counts and "today" statements in them are of that state. Design has since settled its rows in the [plan's settlement table](plan.md#recheck-on-the-planning-revision), and tasks carried theirs in `aa6f67a`. What is still owed is under [Analysis findings at 47e9542](#analysis-findings-at-47e9542).
+
 | Step | Result on the planning revision | State |
 | --- | --- | --- |
 | 1 | RA-1, RA-2 and RA-4 hold. The evidence module is the one the draft read, so no review repair changed it | Done |
 | 2 | RA-3 and RA-13 hold | Done |
-| 3 | No ledger, CLI, PEP, MCP, exec, HTTP, anchor, hook or workflow product source differs from the draft revision. The differences are in core: the gate split, the v2 receipts of HF-109, revocation precedence of HF-102 and interval work of HF-104. RA-6 and RA-7 changed as shown, RA-12 holds. Planned paths: 50 exist and 24 proposed ones are free. The documents changed, see the [design rows](#design-rows) | Done |
+| 3 | No ledger, CLI, PEP, MCP, exec, HTTP, anchor, hook or workflow product source differs from the draft revision. The differences are in core: the gate split, the v2 receipts of HF-109, revocation precedence of HF-102 and interval work of HF-104. RA-6 and RA-7 changed as shown, RA-12 holds. Planned paths: 50 exist and 24 proposed ones are free; with the three documents design then added, 53 exist. The documents changed, see the [design rows](#design-rows) | Done |
 | 4 | RA-5 and RA-9 changed. HF-102 keeps the order of causes and changes which revocation copy applies. HF-109 leaves ledger receipts, attribution and quotas on v1. HF-110 is absent | Done |
 | 5 | The fixture digest matches. The twelve-step baseline needs a build | Digest done. **Baseline open for the implementer** |
 | 6 | RA-10 holds, RA-11 changed | Done |
-| 7 | The analysis of this planning run judges these corrections. The task list asks for a new one if the delivery parent differs | **Open** |
+| 7 | Analysis ran at `47e9542` and returned the [findings below](#analysis-findings-at-47e9542). A new run judges their corrections, and the task list asks for another if the delivery parent differs | **Open** |
 
 The commission says that HF-107 changed the revocation and witness paths after the draft revision. This checkout does not show that for product source: between `3581cdd17` and `77b81c1` the ledger and CLI witness code is identical, and the one revocation change is HF-102 in `crates/handfest-core/src/revocation.rs`. Any HF-107 change to those paths was therefore already in the draft revision. Clarification repeated the comparison and agrees: the commits after `3581cdd17` change revocation tests under the ledger, CLI and MCP crates, but no ledger, CLI, PEP or proxy product source.
 
@@ -168,7 +171,7 @@ Design owns these. DA-1, DA-3, DA-4, DA-8 to DA-11 and DA-14 hold by reading. DA
 | D-8 | Contracts resolution table | The single-tenant case of `trust_tenant_forbidden` is listed above `trust_tenant_invalid`, which wins for it. Split that row |
 | D-9 | Revision text | Plan, research and quickstart still describe the draft revision. Name the planning revision |
 
-The documentation checks of the quickstart were run on the unchanged planning revision. All six statement checks and the code loop fail. The `README.md` graph check fails because the graph is gone (D-4), not because a correction is missing.
+The six statement checks and the code loop that the quickstart then held were run on the unchanged planning revision, and all failed. The `README.md` graph check failed because the graph is gone (D-4), not because a correction is missing. Design has since dropped that check and added others; the quickstart now holds thirteen statement checks and the code loop, and analysis found that each fails on the unchanged tree.
 
 ### Task rows
 
@@ -250,7 +253,7 @@ Commits `12d3409` and `2834f36` answer the five points. Each answer was read aga
 
 | Point | Answer on the planning revision |
 | --- | --- |
-| 1, medium, security: revoked chains on policy-bound paths | The shared cases `revoked_ledger` and `revoked_static` run on every surface that accepts them and in every witness setting; the hook accepts only recorded revocations. HF-109 adds no forwarding call, since no surface uses the v2 evaluators. SC-003 and SC-006 now state the outcome. **Not complete:** controls are missing for some forwarding calls (D-6) |
+| 1, medium, security: revoked chains on policy-bound paths | The shared cases `revoked_ledger` and `revoked_static` run on every surface that accepts them and in every witness setting; the hook accepts only recorded revocations. HF-109 adds no forwarding call, since no surface uses the v2 evaluators. SC-003 and SC-006 now state the outcome. Design and tasks added the controls for calls 6, 7, 8 and 10 (D-6). **Not complete:** call 11 of the [forwarding calls](#forwarding-calls), found by analysis at `47e9542`, has no listed control |
 | 2, low: fixed resource ID in tool listing | Confirmed. With the ID dropped, the omitted example of the data model is listed, so the control can fail |
 | 3, low: bounded read | Confirmed. The counting reader makes an unbounded read return another error and take more bytes |
 | 4, info: invalid tenant with a single-tenant policy | Confirmed: the invalid tenant wins, stated in the contracts and tested by T013. Table wording in D-8 |
@@ -258,7 +261,7 @@ Commits `12d3409` and `2834f36` answer the five points. Each answer was read aga
 
 #### Forwarding calls
 
-Every call that carries revocations toward a permit on a planned policy-bound path, read on the planning revision. Controls are those of the [guard table](quickstart.md#guard-removal). Pre-gate denials and the discovery status check do not consult the policy and cannot permit, so they are not listed.
+Every call that carries revocations toward a permit on a planned policy-bound path, read on the planning revision. Controls are those of the [guard table](quickstart.md#guard-removal). Numbers 1 to 10 keep the order of the first list; 11 was added after analysis. Pre-gate denials and the discovery status check do not consult the policy and cannot permit, so they are not listed.
 
 | Call | Forwarding call | Source today | Listed control |
 | --- | --- | --- | --- |
@@ -267,11 +270,23 @@ Every call that carries revocations toward a permit on a planned policy-bound pa
 | 3 | Witnessed ledger, `Disabled` return | `crates/handfest-ledger/src/anchored.rs:172` | Yes |
 | 4 | Witnessed ledger, atomic evaluation | `anchored.rs`, the `AtomicEvalRequest` of the same method | Yes |
 | 5 | Recorded revocations loaded in the transaction | `crates/handfest-ledger/src/sqlite.rs:251` | Yes |
-| 6 | Supplied revocations merged with the recorded ones | `sqlite.rs:252` | **No** |
-| 7 | Merged set passed from the transaction to the rule | `sqlite.rs:254`, planned as `TrustBinding::authorize` | **No** |
-| 8 | Policy rule into the existing gate | planned in `crates/handfest-core/src/trust.rs` | **No** |
+| 6 | Supplied revocations merged with the recorded ones | `sqlite.rs:252` | Yes |
+| 7 | Merged set passed from the transaction to the rule | `sqlite.rs:254`, planned as `TrustBinding::authorize` | Yes |
+| 8 | Policy rule into the existing gate | planned in `crates/handfest-core/src/trust.rs` | Yes |
 | 9 | Engine into the ledger | `crates/handfest-pep/src/engine.rs:176` | Yes |
-| 10 | Revocation option of each enforcement binary and `with_revocations` of the engine and proxies | `handfest-mcp` `main.rs:259`, `proxy.rs:123`; `handfest-exec` `main.rs:223`; `handfest-http` `main.rs:228`, `proxy.rs:148`; `engine.rs:82` | **No** |
+| 10 | Revocation option of each enforcement binary and `with_revocations` of the engine and proxies | `handfest-mcp` `main.rs:259`, `proxy.rs:123`; `handfest-exec` `main.rs:223`; `handfest-http` `main.rs:228`, `proxy.rs:148`; `engine.rs:82` | Yes |
+| 11 | Supplied set passed on inside `SqliteLedger`'s policy methods, from the non-atomic method toward the shared transaction | planned; the policy-free analog rebuilds the request at `sqlite.rs:208-216` | **No** |
+
+### Analysis findings at 47e9542
+
+Independent analysis returned one low and three informational findings, none a security gap, and confirmed the answers to review points 2 to 5. It found point 1's detection gap closed and its list of controls one call short. Each finding was read again against the source; nothing was run.
+
+| Finding | Settled here | Left for a later phase |
+| --- | --- | --- |
+| `sqlite-ledger-wrapper-forwarding-control` (low) | Call 11 is in the [forwarding calls](#forwarding-calls). SC-006 already requires its control | Design adds it to its forwarding table and guard table, with one control for each step the design makes between the policy method and the shared transaction: emptying the supplied set there fails `hf108_ledger_static_revocation_refused` on the direct path. It names call 11 beside calls 3 to 7 for HF-110. Tasks add it to the revocation controls and T041, with its file (`sqlite_eval.rs`, or `sqlite.rs` if the implementation stays there) |
+| `forwarding-status-stale-in-spec` (info) | The status, the control column and the dated recheck records above | Nothing |
+| `hook-empty-variable-precedence` (info) | The order of the refusals, under [Failure cases](#failure-cases). A specification choice, not an operator ruling | Design states the order in the hook contract. Tasks carry it in T017, and `hf108 empty variables` asserts `missing_config` for an empty policy variable with and without unpinned, and for an empty tenant variable |
+| `quickstart-witnessed-revocation-name` (info) | Nothing: the statement is in the quickstart | Design adds `hf108_check_witnessed_forwards_revocations` to the names that the `witness-ots` run must list |
 
 ### Checked
 
