@@ -1,0 +1,365 @@
+# P-256 verifier: packet for an independent review
+
+This packet lets an outside reviewer identify, build and check Handfest's P-256 verifier from a clone of this repository and the public sources named here. It contains no review. **No independent review of this code exists yet.** Everything the project has run is an internal test result.
+
+The [decision record](p256-dependency-decision.md) explains why the review is wanted. The reviewer does not need it.
+
+## Claim classes
+
+| Class | Meaning |
+| --- | --- |
+| `checked` | Compared with a tracked file or a named copy while this packet was written |
+| `internal` | Result of a test or Brokkr review run by the project. Never an audit |
+| `upstream` | What an upstream party declares. Not shown to be true or still current |
+| `external` | Evidence from a party independent of the project. There is none today |
+| `unverified U<n>` | Not established. The [register](#unverified) holds the command or source |
+
+## Content under review
+
+* The reviewed files are those of `552f6662922a54398e3e20124a4b0cbf60648f4e`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file.
+
+```text
+git clone https://github.com/feedback-loop-ai/handfest.git
+cd handfest
+revision=$(git log -1 --format=%H -- docs/reference/p256-review-packet.md scripts/check-review-packet.py)
+git checkout --detach "$revision"
+```
+
+* Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=8 failed=0 not_verified=5`, the revision and the umask (`internal`).
+* The runner is a convenience. Each block also runs by hand with `bash` from the repository root. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
+
+## Scope
+
+| In scope | Files |
+| --- | --- |
+| Field, scalar and point arithmetic, key validation, ECDSA verification | [p256.rs](../../crates/handfest-anchors/src/p256.rs) |
+| OpenSSH security-key signatures (`ssh-sk-p256`) | [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs), [ssh_sk.rs](../../crates/handfest-anchors/src/ssh_sk.rs) |
+| WebAuthn assertions (`webauthn-p256`) and their signer | [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs), [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs), [fido2.rs](../../crates/handfest-anchors/src/fido2.rs) |
+| Shared code on the verification path | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs) |
+| Tests, fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
+
+Out of scope:
+
+* All other workspace code. The commands compile some of it, but the packet asks for no opinion on it.
+* Mandate canonicalization and the policy gate. The adapters receive a mandate or revocation and return a verified signer. What that signer may do is decided elsewhere.
+* Ed25519, SHA-256 and every other registry dependency.
+* Authenticator hardware and key generation. The verifier handles public inputs only.
+
+### Open questions
+
+No independent party has answered these. A reviewer may add others.
+
+1. **Arithmetic.** Are the carries and the final reductions right in `u256_add`, `u256_sub`, `Modulus::add`, `Modulus::sub`, `mont_mul`, `mac_row` and `reduce_row`? Are the constants for `p`, `n`, `R`, `R²`, the Montgomery inverses, `b` and the generator right?
+2. **Exceptional points.** Do `JacobianPoint::add` and `double` handle infinity, equal points and inverse points in every order that `mul_add` can reach, including a key equal to `G` or `-G`, where `G + Q` is precomputed?
+3. **`x_R` at or above `n`.** `verify_prehash` reduces the affine x-coordinate once modulo `n` before comparing it with `r`. Is that right for every value in `[n, p)`?
+4. **Key and scalar validation.** Does `from_sec1_uncompressed` refuse every encoding except a 65-byte point on the curve? Are `r` and `s` outside `1..n` always refused?
+5. **Encoding strictness.** Do the SSH mpint and DER parsers accept exactly one encoding of each scalar and refuse trailing bytes, wrong lengths and negative values?
+6. **Two S forms.** SSH-SK accepts low-S and high-S signatures, so a signature can be re-encoded without the key. WebAuthn refuses high-S. Is either rule a risk for how Handfest stores and compares signed mandates?
+7. **Constant-time comment.** The module comment in `p256.rs` says "constant-time", yet `mul_add` branches on scalar bits (`checked` in the source). The inputs are public in verification. Is the comment misleading, and does anything secret reach this code?
+8. **Signed transcript.** Does each adapter bind the domain, the mandate or revocation text and all envelope metadata into the bytes it verifies? For SSH-SK, that includes the namespace, application, flags and counter. For WebAuthn, it includes the challenge, relying party, origin, type and flags.
+
+### Known limits of the internal tests
+
+| Limit | Severity | State | Class |
+| --- | --- | --- | --- |
+| No selected NIST `Qx`, `Qy`, `R` or `S` value is shorter than 32 bytes | low | open | `checked` in the fixture |
+| The fixture loader `parse_corpus` treats every suite other than NIST as Wycheproof | low | open | `checked` in [p256_conformance.rs](../../crates/handfest-anchors/tests/p256_conformance.rs) |
+| 21 Wycheproof signatures are not 64 bytes long. `verify_prehash` cannot receive them, so they say nothing about it | not rated | by design | `internal` |
+
+## Environment
+
+| Item | Value | Class |
+| --- | --- | --- |
+| Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.88 | `checked` |
+| Features | None selected. `handfest-anchors` declares none | `checked` in its [manifest](../../crates/handfest-anchors/Cargo.toml) |
+| Platform | Linux on x86_64 is the only platform with internal test results | `internal` |
+| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform, 143 tests | `internal` |
+| Other platforms | No result | `unverified U3` |
+| Tools | `git`, `bash`, GNU coreutils, `awk`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
+| Dependencies | Registry packages at the versions and checksums in [Cargo.lock](../../Cargo.lock) | `checked` |
+
+## Public sources
+
+| Source | Identifier | SHA-256 |
+| --- | --- | --- |
+| NIST CAVP `186-4ecdsatestvectors.zip` | [Archive](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/dss/186-4ecdsatestvectors.zip) | `fe47cc92b4cee418236125c9ffbcd9bb01c8c34e74a4ba195d954bcb72824752` |
+| `186-4ecdsatestvectors/SigVer.rsp` in it | Retained as `nist-cavp-fips186-4-sigver.rsp` | `e9841c3d12e323042751460d0b8ef4bc59c2640105ec7da4852775f80ab10191` |
+| Wycheproof `ecdsa_secp256r1_sha256_p1363_test.json` | [Commit `c0cfeee0654850a5f407628a00381e6e685227cd`](https://github.com/C2SP/wycheproof/blob/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json) | `c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986` |
+| Wycheproof `LICENSE` | The same commit. Retained as `LICENSE.wycheproof` | `58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd` |
+| `p256` 0.14.0 `README.md` | [Commit `27e62fdf973ef5f1b0a81d4577bec0aa323cde5f`](https://github.com/RustCrypto/elliptic-curves/blob/27e62fdf973ef5f1b0a81d4577bec0aa323cde5f/p256/README.md) | `b555f21e306f2a7e12b3db3fa1e9ebbfe8fd25713c0a3e9485ecb51f9c67b2a6` |
+| `p256` 0.14.0 `Cargo.toml` | [The same commit](https://github.com/RustCrypto/elliptic-curves/blob/27e62fdf973ef5f1b0a81d4577bec0aa323cde5f/p256/Cargo.toml) | `b6d6adebb746b9b3d90bde1deafbfe541240807e36e13d282dcaa49923b6b388` |
+| `p256-0.14.0.crate` | [crates.io](https://static.crates.io/crates/p256/p256-0.14.0.crate) | `d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a` |
+| `p256-0.13.2.crate` | [crates.io](https://static.crates.io/crates/p256/p256-0.13.2.crate) | `c9863ad85fa8f4460f9c48cb909d38a0d689dba1f6f6988a5e3e0d31071bcd4b` |
+
+The digests of the three retained fixtures were compared with the tracked files (`checked`). The NIST archive digest is repeated from the [HF-105 record](p256-conformance.md#sources) (`internal`). The two `p256` files were compared with copies taken on 20 December 2026, and the two archive checksums with a copy of the registry index of that date (`checked`). Nothing was downloaded for this packet. Whether upstream serves the same bytes today is `unverified U1` and `unverified U2`.
+
+If a source cannot be reached, this stays unreproduced:
+
+| Unreachable | Not reproduced | What still holds |
+| --- | --- | --- |
+| NIST archive | That the retained NIST file is upstream's | Its digest above, and the block `corpora` |
+| Wycheproof | That the retained corpus and license are upstream's | Their digests above, and the block `corpora` |
+| `p256` commit or archives | The statements about `p256` in the decision record | The digests above. Nothing about Handfest's own verifier changes |
+
+The case format, the terms and how the expectations were computed are in the [HF-105 record](p256-conformance.md#sources). Its own reproduction steps need another revision and inputs that are not in Git, so this packet does not use them.
+
+## Commands
+
+Every result named under `expect` is `internal`. It was observed on Linux x86_64 and shows what the project's own tests do. It does not show that the code is correct.
+
+### 0. Fill the Cargo cache
+
+```sh packet:fetch tools:cargo network
+cargo fetch --locked
+```
+
+### 1. Reviewed files
+
+```sh packet:reviewed-files tools:sha256sum
+sha256sum --check --strict <<'DIGESTS'
+dc7f0eb44aadbc98cdb1ee5dcb906aeabdc8702894138357553386a5b5465036  crates/handfest-anchors/src/p256.rs
+7efe4792dabb7cc4c410f5816400f9bcac75a73baa27152ebca62ca7af3daca7  crates/handfest-anchors/src/p256_tests.rs
+6e9d6276396bf4f4b635cca00c36eebe398bfdd3db238a13889fbe387c5a6387  crates/handfest-anchors/src/ssh_sk_p256.rs
+1790986f80e7ce6733ffbed1a21da53e79e1dc178d0357fad3928c812eee6948  crates/handfest-anchors/src/ssh_sk_p256_tests.rs
+3c4630a3f55679618e009ef24516e15b56099ed4d3a6642e080d534d3628b5a4  crates/handfest-anchors/src/ssh_sk.rs
+8c3534c9459d4a390798ef410ab0db95a53d602e87ee7b3a8ed1f8d6ee3b851b  crates/handfest-anchors/src/webauthn_p256.rs
+da45cb7ec2e8e832c71248f800889b8c25a085cac2bae99f75fda7d366a3d805  crates/handfest-anchors/src/webauthn_p256_tests.rs
+81c5d82cb5a262fa083275427f15b6e6c35795f11e05efa7c470081741e4e3e2  crates/handfest-anchors/src/webauthn_p256_signer.rs
+1d4cd2eb5e1fd7be390736945311b258345831dedd47cd7428ad1808c6caaf52  crates/handfest-anchors/src/webauthn_p256_signer_tests.rs
+d10de486e8f65b9699067605e72335b66a690123668c1e43280a53173c5f35c5  crates/handfest-anchors/src/fido2.rs
+41a6592722826d954170d3d3d21338aa0a90e15a6489443b8bf72a9ade1ff0f6  crates/handfest-anchors/src/lib.rs
+6a136aa16cc3a9f02661418ac2da073c526a309bdab69f193a78ea736a715173  crates/handfest-anchors/src/revocation.rs
+dfc3a3417d7d048a7d459fc91ab85ed8ab8e9d67f98ccfc978358e2cc84132c4  crates/handfest-anchors/src/error.rs
+30bb690fea2f7ef672e5b9da7d6cbcd7958b6910e25c1ebf0723761c66ca4104  crates/handfest-anchors/src/lower_hex.rs
+dc4f4e3649a549031a64c628242bde4de8dea785c8d49bb78d05d24b2abcec26  crates/handfest-core/src/base64.rs
+8514853f9cf89edcc0c9534c8a1179bb14fb8a40303f76993dad428c862b3516  crates/handfest-core/src/exact_json.rs
+c16e237198d3a95289ebfdeba829eccc39135de07053da7efeae76aaf664ab35  crates/handfest-anchors/tests/p256_conformance.rs
+e9841c3d12e323042751460d0b8ef4bc59c2640105ec7da4852775f80ab10191  crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp
+c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json
+58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd  crates/handfest-anchors/tests/fixtures/p256/LICENSE.wycheproof
+079d984d348978a4921a1a690f4f9e2b9620ef13b4c71460b1564351aa86a499  crates/handfest-anchors/tests/fixtures/p256/manifest.json
+3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
+86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
+5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
+cef73e70a762d9b5afa5b909f4187c4200722a81224c2f1c0a962429f3469bbc  Cargo.toml
+af9afa25895c9360df608b7fd964f1484799e8a3e82c6a35f3004b41356dca21  Cargo.lock
+ebd7cf07fa16805e447ad31aea3cc310d83e967358348fa15ffcb00d7b8e9de2  crates/handfest-anchors/Cargo.toml
+3826ed994c9168dd7e5a2ec0004b2da9e24f2a1f655a6f60d36b44787c18caa1  deny.toml
+2d4ec63fa017442c601706b110ad05a05a7a075714832a9eb7f0914565fa30ad  rust-toolchain.toml
+DIGESTS
+```
+
+```expect:reviewed-files
+1 crates/handfest-anchors/src/p256.rs: OK
+1 crates/handfest-anchors/src/p256_tests.rs: OK
+1 crates/handfest-anchors/src/ssh_sk_p256.rs: OK
+1 crates/handfest-anchors/src/ssh_sk_p256_tests.rs: OK
+1 crates/handfest-anchors/src/ssh_sk.rs: OK
+1 crates/handfest-anchors/src/webauthn_p256.rs: OK
+1 crates/handfest-anchors/src/webauthn_p256_tests.rs: OK
+1 crates/handfest-anchors/src/webauthn_p256_signer.rs: OK
+1 crates/handfest-anchors/src/webauthn_p256_signer_tests.rs: OK
+1 crates/handfest-anchors/src/fido2.rs: OK
+1 crates/handfest-anchors/src/lib.rs: OK
+1 crates/handfest-anchors/src/revocation.rs: OK
+1 crates/handfest-anchors/src/error.rs: OK
+1 crates/handfest-anchors/src/lower_hex.rs: OK
+1 crates/handfest-core/src/base64.rs: OK
+1 crates/handfest-core/src/exact_json.rs: OK
+1 crates/handfest-anchors/tests/p256_conformance.rs: OK
+1 crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp: OK
+1 crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json: OK
+1 crates/handfest-anchors/tests/fixtures/p256/LICENSE.wycheproof: OK
+1 crates/handfest-anchors/tests/fixtures/p256/manifest.json: OK
+1 crates/handfest-anchors/tests/fixtures/p256/.gitattributes: OK
+1 crates/handfest-mcp/tests/p256_revocation_conformance.rs: OK
+1 crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json: OK
+1 Cargo.toml: OK
+1 Cargo.lock: OK
+1 crates/handfest-anchors/Cargo.toml: OK
+1 deny.toml: OK
+1 rust-toolchain.toml: OK
+```
+
+### 2. Toolchain
+
+```sh packet:toolchain tools:cargo,rustc
+cargo --version
+rustc --version
+```
+
+```expect:toolchain
+1 cargo 1.98.0 (
+1 rustc 1.98.0 (
+```
+
+### 3. Primitive corpora
+
+15 NIST cases: 3 accepted, 12 refused. 262 Wycheproof cases: 173 accepted, 68 refused, 21 unsupported. The third line counts five digest and accounting checks of the fixtures, not signatures. The other tests in this target check that the fixture loader refuses malformed input.
+
+```sh packet:corpora tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --show-output
+```
+
+```expect:corpora
+1 HF105 {"check":"p256_conformance_nist_sigver","counts":{"accepted":3,"declared":15,"executed":15,"refused":12,"unsupported":0}}
+1 HF105 {"check":"p256_conformance_wycheproof_p1363","counts":{"accepted":173,"declared":262,"executed":241,"refused":68,"unsupported":21}}
+1 HF105 {"check":"p256_conformance_fixture_integrity","counts":{"accepted":5,"declared":5,"executed":5,"refused":0,"unsupported":0}}
+1 test result: ok. 28 passed; 0 failed; 0 ignored;
+```
+
+### 4. Primitive unit tests
+
+RFC 6979 vectors in both S forms, key and scalar bounds, the point at infinity and an affine x-coordinate above `n`.
+
+```sh packet:primitive tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --lib -- --exact \
+  p256::tests::affine_x_greater_than_n_reduces_modulo_n \
+  p256::tests::normalize_low_s_maps_both_twins_to_the_lower_and_refuses_non_scalars \
+  p256::tests::public_key_validation_rejects_length_prefix_range_and_off_curve \
+  p256::tests::rfc6979_a25_sample_and_test_vectors_verify_both_low_and_high_s \
+  p256::tests::scalar_bounds_infinity_and_edge_cases_are_strictly_enforced
+```
+
+```expect:primitive
+1 test result: ok. 5 passed; 0 failed; 0 ignored;
+```
+
+### 5. SSH-SK adapter
+
+Four cases: both S forms are accepted, a redundant zero byte before `r` or `s` is refused.
+
+```sh packet:adapter-ssh-sk tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --lib \
+  ssh_sk_p256::tests::p256_conformance_ssh_sk -- --exact --show-output
+```
+
+```expect:adapter-ssh-sk
+1 HF105 {"check":"p256_conformance_ssh_sk","counts":{"accepted":2,"declared":4,"executed":4,"refused":2,"unsupported":0}}
+1 test result: ok. 1 passed; 0 failed; 0 ignored;
+```
+
+### 6. WebAuthn adapter
+
+Six cases: low-S is accepted. High-S, a redundant zero byte in either integer and a trailing byte inside or outside the DER sequence are refused.
+
+```sh packet:adapter-webauthn tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --lib \
+  webauthn_p256::tests::p256_conformance_webauthn -- --exact --show-output
+```
+
+```expect:adapter-webauthn
+1 HF105 {"check":"p256_conformance_webauthn","counts":{"accepted":1,"declared":6,"executed":6,"refused":5,"unsupported":0}}
+1 test result: ok. 1 passed; 0 failed; 0 ignored;
+```
+
+### 7. Signed revocation through MCP
+
+One signed SSH-SK revocation is accepted with its pinned identifiers. The same envelope with one bit of `s` flipped is refused.
+
+```sh packet:mcp-revocation tools:cargo,cc
+cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance
+```
+
+```expect:mcp-revocation
+1 test result: ok. 1 passed; 0 failed; 0 ignored;
+```
+
+### 8. Packages locked at two versions
+
+[deny.toml](../../deny.toml) denies duplicate versions. The lockfile already holds two names twice.
+
+```sh packet:duplicate-versions tools:awk,sort,uniq,paste
+awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -
+```
+
+```expect:duplicate-versions
+1 getrandom,syn
+```
+
+### 9. Public sources
+
+These four blocks need the network. They write only to a new temporary directory and execute nothing they download. Each is expected to exit 0. None was run against its real source while this packet was written (`unverified U1`, `unverified U2`).
+
+```sh packet:nist-upstream tools:curl,sha256sum,python3,cmp network
+work=$(mktemp -d)
+curl --fail --location --proto '=https' --output "$work/nist.zip" \
+  'https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/dss/186-4ecdsatestvectors.zip'
+sha256sum --check --strict <<DIGESTS
+fe47cc92b4cee418236125c9ffbcd9bb01c8c34e74a4ba195d954bcb72824752  $work/nist.zip
+DIGESTS
+python3 -I -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))' \
+  "$work/nist.zip" 186-4ecdsatestvectors/SigVer.rsp |
+  cmp - crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp
+```
+
+```sh packet:wycheproof-upstream tools:curl,cmp network
+work=$(mktemp -d)
+base=https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd
+corpus=ecdsa_secp256r1_sha256_p1363_test.json
+curl --fail --location --proto '=https' --output "$work/corpus" "$base/testvectors_v1/$corpus"
+curl --fail --location --proto '=https' --output "$work/license" "$base/LICENSE"
+cmp "$work/corpus" "crates/handfest-anchors/tests/fixtures/p256/$corpus"
+cmp "$work/license" crates/handfest-anchors/tests/fixtures/p256/LICENSE.wycheproof
+```
+
+A mismatch in the next block withdraws every statement the decision record draws from the copies.
+
+```sh packet:upstream-statements tools:curl,sha256sum network
+work=$(mktemp -d)
+base=https://raw.githubusercontent.com/RustCrypto/elliptic-curves/27e62fdf973ef5f1b0a81d4577bec0aa323cde5f/p256
+curl --fail --location --proto '=https' --output "$work/README.md" "$base/README.md"
+curl --fail --location --proto '=https' --output "$work/Cargo.toml" "$base/Cargo.toml"
+sha256sum --check --strict <<DIGESTS
+b555f21e306f2a7e12b3db3fa1e9ebbfe8fd25713c0a3e9485ecb51f9c67b2a6  $work/README.md
+b6d6adebb746b9b3d90bde1deafbfe541240807e36e13d282dcaa49923b6b388  $work/Cargo.toml
+DIGESTS
+```
+
+```sh packet:crate-archives tools:curl,sha256sum network
+work=$(mktemp -d)
+for version in 0.14.0 0.13.2; do
+  curl --fail --location --proto '=https' --output "$work/p256-$version.crate" \
+    "https://static.crates.io/crates/p256/p256-$version.crate"
+done
+sha256sum --check --strict <<DIGESTS
+d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a  $work/p256-0.14.0.crate
+c9863ad85fa8f4460f9c48cb909d38a0d689dba1f6f6988a5e3e0d31071bcd4b  $work/p256-0.13.2.crate
+DIGESTS
+```
+
+## What the commands do not cover
+
+* Any input outside the two corpora, the ten adapter cases, the one revocation and the unit tests.
+* Any library in place of the verifier. No library has been run against these corpora.
+* Timing, power or other side channels, and the compiled code.
+* Slow disks. No packet command tests storage.
+* The open questions above. A green run answers none of them.
+
+## Unverified
+
+Numbers are local to this packet.
+
+| Entry | Not established | Command or source |
+| --- | --- | --- |
+| U1 | NIST and Wycheproof serve the retained bytes today | The blocks `nist-upstream` and `wycheproof-upstream` |
+| U2 | The `p256` files and archives match the digests above today | The blocks `upstream-statements` and `crate-archives` |
+| U3 | Results on other platforms | `python3 scripts/check-review-packet.py` on each Linux target. Other systems need the blocks run by hand |
+| U4 | Timing behavior of the compiled code | `cargo rustc --release --offline --locked -p handfest-anchors --lib -- --emit asm`, then read the code of `verify_prehash` in the `.s` file. The compiler inlines most of the smaller functions |
+| U5 | The steps under [Content under review](#content-under-review) work from the public repository | Run them once this packet is published. They were followed against a local clone only (`internal`) |
+| U6 | An independent party has reviewed this code | No command exists. It needs a report with the fields below |
+
+## Reviewer report
+
+An independent review is outstanding. A report needs all of these fields. The project fills in none of them.
+
+| Field | Entry |
+| --- | --- |
+| Reviewer, and how they are independent of the project | *left blank for the reviewer* |
+| Revision reviewed, and the result of the `reviewed-files` block | *left blank for the reviewer* |
+| What was covered | *left blank for the reviewer* |
+| What was not covered | *left blank for the reviewer* |
+| Method | *left blank for the reviewer* |
+| Findings, each with severity and reproduction | *left blank for the reviewer* |
+| Date | *left blank for the reviewer* |
