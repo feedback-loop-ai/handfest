@@ -513,7 +513,8 @@ fn popup_direct_expiry_wins_at_every_observation() {
                 }
                 sample += 1;
             }
-            assert!(sample > 2, "{thread}: {sample}");
+            // How often the caller samples depends on the speed of the owners.
+            assert!(thread == CALLER || sample > 2, "{thread}: {sample}");
         }
     }
 }

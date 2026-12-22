@@ -772,8 +772,19 @@ fn tmux_attempt_retires_with_one_complete_cancellation_record() {
 
 #[test]
 fn tmux_expired_attempt_keeps_its_timeout() {
-    let trial = trial_within(Duration::from_millis(60), ServerState::Waiting);
-    std::thread::sleep(Duration::from_millis(70));
+    let expired = || {
+        let clock = Clock::controlled(1_000, false);
+        let trial = trial_on(clock, Duration::from_secs(1), ServerState::Waiting);
+        trial.clock.advance_to(2_000_000_000);
+        trial
+    };
+    // An event that is recorded only after the deadline is the expiry itself.
+    let late = expired();
+    let cutoff = late.attempt.revoke(denied("late event"));
+    assert_eq!(cutoff, Cutoff::at(late.attempt.limit()));
+    assert_eq!(late.attempt.conclude(), timed_out());
+
+    let trial = expired();
     assert!(!trial.attempt.is_live());
     let cutoff = trial.attempt.cutoff().unwrap();
     assert_eq!(

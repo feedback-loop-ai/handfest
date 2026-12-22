@@ -364,7 +364,7 @@ pub(super) struct Attempt {
     pub(super) paths: AttemptPaths,
     clock: Clock,
     limit: Tick,
-    lease: File,
+    pub(super) lease: File,
 }
 
 impl Attempt {
@@ -1601,8 +1601,10 @@ fn watched_family(
     };
     let was_raised = AtomicBool::new(false);
     family.attempt.clock = clock.watched(move |name| {
-        let installed = watched.paths.role(Role::Foreground).join("result.txt");
-        let is_late = name == "handfest-job-files" && was_raised.load(Ordering::SeqCst);
+        let is_worker = name == "handfest-worker-files";
+        let role = [Role::Foreground, Role::Worker][usize::from(is_worker)];
+        let installed = watched.paths.role(role).join("result.txt");
+        let is_late = name.ends_with("-files") && was_raised.load(Ordering::SeqCst);
         assert!(!is_late || !installed.exists(), "installed late");
         let is_raised = name == thread
             && !was_raised.load(Ordering::SeqCst)
@@ -1677,17 +1679,13 @@ fn tmux_managed_authority_is_checked_at_each_installation() {
 
 #[test]
 fn tmux_managed_worker_publishes_only_below_live_authority() {
-    let failed_worker = |family: &Family| {
-        family.attempt.require_no_proposal();
-        assert_eq!(family.attempt.state(), "Z");
-        assert_eq!(Family::completion(&family.worker), Some(Record::Failed(1)));
-    };
-    // Another role ended the lease. Foreground, recovery and worker all observe it.
+    // The end of the lease reaches every role, so recovery may end the worker before its report.
     let family = watched_family("handfest-worker-files", WORKER_STAGED, END_LEASE);
     let typing = answer_in_time(&family, b"yes\r");
     assert_eq!(family.run(faultless()).status, 1);
     typing.join().unwrap();
-    failed_worker(&family);
+    family.attempt.require_no_proposal();
+    assert_eq!(family.attempt.state(), "Z");
 
     // An existing entry is never replaced, whichever of the two files it blocks.
     for name in ["result.txt", "confirmed.v1"] {
@@ -1703,7 +1701,9 @@ fn tmux_managed_worker_publishes_only_below_live_authority() {
             "{name}"
         );
         typing.join().unwrap();
-        failed_worker(&family);
+        family.attempt.require_no_proposal();
+        assert_eq!(family.attempt.state(), "Z");
+        assert_eq!(Family::completion(&family.worker), Some(Record::Failed(1)));
     }
 
     // A worker directory that was moved away is no destination any more.

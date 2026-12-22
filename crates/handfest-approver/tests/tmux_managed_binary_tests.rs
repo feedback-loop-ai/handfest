@@ -311,8 +311,10 @@ fn tmux_managed_binary_records_each_decision() {
 fn tmux_managed_binary_reports_expiry_without_a_diagnostic() {
     // The relative argument and the deadline in the attempt name both bound the job.
     for (budget_ms, timeout_ms) in [(AMPLE_MS, 900), (900, AMPLE_MS)] {
+        let started = Instant::now();
         let mut job = Job::at_question(budget_ms, timeout_ms);
         assert_eq!(job.finish(), (Some(143), String::new()));
+        assert!(started.elapsed() < Duration::from_millis(AMPLE_MS / 3));
         job.require_restored("Z", NOTHING);
     }
 }
@@ -699,7 +701,7 @@ mod daemon {
 
     /// Runs `converse` against a listening daemon and then ends it through a failing accept.
     fn serve(host: &Host, mut command: Command, converse: impl FnOnce()) -> (Option<i32>, String) {
-        let child = command.spawn().unwrap();
+        let mut child = command.spawn().unwrap();
         let socket = host.root.join("approver.sock");
         // The name appears before the daemon listens. The final mode follows afterwards.
         let is_final = |found: fs::Metadata| found.permissions().mode() & 0o777 == 0o600;
@@ -708,7 +710,12 @@ mod daemon {
         // next accept fails, and the end of the listener still leaves room for the exit itself.
         let open = format!("/proc/{}/fd", child.id());
         let first_free = (0..).find(|number| !Path::new(&open).join(number.to_string()).exists());
-        converse();
+        // A failed expectation must not leave the daemon behind.
+        let conversation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(converse));
+        if let Err(cause) = conversation {
+            child.kill().unwrap();
+            std::panic::resume_unwind(cause);
+        }
         let process = Pid::from_child(&child);
         let limit = Rlimit {
             current: first_free,

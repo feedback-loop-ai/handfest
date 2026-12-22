@@ -1515,6 +1515,7 @@ fn tmux_submission_arguments_and_program_are_exact() {
         let argv: Vec<&str> = argv.trim_end_matches('\0').split('\0').collect();
         let tag = argv[4].strip_suffix("-hello-#{version}").unwrap();
         assert_eq!(argv, submission_args(tag).unwrap());
+        assert_eq!(argv[0], "-N", "the client never starts a server");
         assert_eq!(argv[8], NATIVE_CLIENT_FORMAT);
         let packed: usize = argv[1..].iter().map(|arg| arg.len() + 1).sum();
         assert!(packed <= 380, "{packed}");
@@ -1600,7 +1601,9 @@ fn tmux_transcript_accepts_one_exact_sequence() {
         missing.remove(index);
         let mut repeated = lines.clone();
         repeated.insert(index, lines[index]);
-        for altered in [missing, repeated] {
+        let mut foreign = lines.clone();
+        foreign[index] = "t-foreign\n";
+        for altered in [missing, repeated, foreign] {
             let mut transcript = sample_transcript();
             let accepted = transcript.accept(altered.concat().as_bytes());
             assert!(

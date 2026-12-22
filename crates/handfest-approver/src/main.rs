@@ -395,18 +395,19 @@ mod tests;
 mod boundary_tests {
     use std::fs;
     use std::io::{self, BufReader};
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
     use std::sync::Arc;
 
     use handfest_core::ast::KeyId;
     use handfest_core::cnl::{parse_mandate, try_render_canonical};
+    use rustix::fs::{flock, FlockOperation};
     use rustix::io::Errno;
     use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
     use super::tests::{Attempt, RefusedLaunch};
-    use super::tmux::tmux_control::connected_pair;
+    use super::tmux::tmux_control::{connected_pair, Cutoff};
     use super::tmux::tmux_deadline::{Clock, Tick};
     use super::tmux::tmux_input::PopupDecision;
     use super::tmux::tmux_managed::{withheld, Channel, Prelude, Received, RoleFailure};
@@ -522,12 +523,23 @@ mod boundary_tests {
         let original = fs::read(&control).unwrap();
         let mut renamed = original.clone();
         *renamed.last_mut().unwrap() ^= 1;
-        for changed in [&original[..original.len() - 1], &renamed, b""] {
+        let longer = [&original[..], b"x"].concat();
+        for changed in [&original[..original.len() - 1], &renamed, &longer, b""] {
             fs::write(&control, changed).unwrap();
             assert_eq!(probe.observe(), Lease::Revoked(None));
         }
         fs::write(&control, original).unwrap();
         assert!(probe.is_live());
+
+        // Only a complete consistent slot behind a released lock names the cutoff.
+        let cutoff = Cutoff::at(Tick::from_ns(7));
+        for (slot, seen) in [(cutoff.encode(), Some(cutoff)), ([1; 16], None)] {
+            flock(&attempt.lease, FlockOperation::NonBlockingLockExclusive).unwrap();
+            attempt.lease.write_all_at(&slot, 16).unwrap();
+            assert_eq!(probe.observe(), Lease::Revoked(None), "still locked");
+            flock(&attempt.lease, FlockOperation::Unlock).unwrap();
+            assert_eq!(probe.observe(), Lease::Revoked(seen));
+        }
     }
 
     #[test]
