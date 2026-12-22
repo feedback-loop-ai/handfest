@@ -352,7 +352,9 @@ mod tests {
         dir.capture_signer(input.path(), "first").unwrap();
         dir.owner += 1;
         dir.capture_signer(input.path(), "second").unwrap_err();
-        assert_eq!(dir.files.len(), 2);
+        // The stream files of a child are checked at their creation alone.
+        dir.create_file("stream").unwrap_err();
+        assert_eq!(dir.files.len(), 3);
         dir.remove().unwrap();
         assert!(is_empty(&parent));
     }

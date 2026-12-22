@@ -309,11 +309,16 @@ fn both_records_are_closed_at_every_level() {
         let meaning = "\"meaning\":\"merge a change\",";
         let entry = text.find(meaning).unwrap();
         assert!(text[..entry].contains(&mapping));
-        for (at, member) in [
+        let mut members = vec![
             (text.len() - 1, format!(",{profile}")),
             (text.find(hop).unwrap(), hop.into()),
             (entry, meaning.into()),
-        ] {
+        ];
+        if record == "approved" {
+            let pinned = "\"id\":\"review.local.v1\"";
+            members.push((text.find(pinned).unwrap(), format!("{pinned},")));
+        }
+        for (at, member) in members {
             let unknown = if member.starts_with(',') {
                 ",\"extra\":0"
             } else {

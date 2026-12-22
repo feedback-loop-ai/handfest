@@ -300,6 +300,8 @@ fn the_released_set_is_exactly_what_was_signed() {
         ("rm \"$file\"", None),
         ("chmod 640 \"$file\"", None),
         ("chmod 400 \"$file\"", None),
+        // Refused before the first read, which would find no envelope.
+        ("chmod 640 \"$file\"; : > \"$file\"", None),
         (
             "mv \"$file\" \"$moved\"; cp -p \"$moved\" \"$file\"",
             Some("hop-1.json"),
