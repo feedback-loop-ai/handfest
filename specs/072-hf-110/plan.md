@@ -116,7 +116,7 @@ The recheck after HF-105 and HF-107 merged found no change to the ledger layout,
 - HF-107 added `hf107_downstream_ledger_error_example` in `main_tests.rs`, which compiles the exhaustive `LedgerError` match printed in `docs/reference/verified-evidence.md`. The new variants break it until that page gains their arms. The page also says that `SqliteLedger` callers keep v1 receipts and need no database change. It is now a planned path ([arms](contracts/README.md#exhaustive-matches)).
 - HF-107's cases in `revocation_cli_tests.rs` read `list_receipts()` as `DecisionReceipt`s and call `verify_hash` on them. The results become `RecordedDecision`s, whose core `VerifiedReceipt` has no such method, so those assertions are restated.
 
-The review of the planning set at `81b6da2` returned one medium, four low and two informational points, and Specify and Clarify [answered](spec.md#clarifications) them in the specification. This revision carries all seven into the design. No operator ruling changes, and no requirement or finding above is dropped.
+The review of the planning set at `81b6da2` returned one medium, three low and three informational points, and Specify and Clarify [answered](spec.md#clarifications) them in the specification. This revision carries all seven into the design. No operator ruling changes, and no requirement or finding above is dropped.
 
 | Point | Design |
 | --- | --- |
