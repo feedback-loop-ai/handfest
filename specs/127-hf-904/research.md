@@ -6,6 +6,8 @@ Stamp the installer’s selected spelling and independently captured physical ro
 
 Use one checked publication procedure and explicit success ordering in the published instructions. A standalone audit and the hook exports sit inside their applicable guards. The support cost is extra operator checks, refusal on ambiguous filesystem state and more demanding fixture proof. In return, the procedure can show why a specific file, ledger or consumer is safe to hand over in a fresh ordinary shell. The expected signed kind comes from the requested operation. The two envelopes share their JSON shape, so the exact canonical version line carries the kind. Capture the old target’s bytes as well as identity when seeking replacement consent. Both matter when the same inode survives an edit. The existing direct MCP command preserves consumer compatibility and limits this assurance to the operator handoff. [Publication](contracts/README.md#mandate-outputs) · [Audit](contracts/README.md#ordinary-ledger-use) · [Direct server handoff](contracts/README.md#direct-server-handoff)
 
+Keep a single procedure body in the operator guide and pin its exact reviewed bytes in the installer after the body is final. A pinned body makes accidental interior omissions detectable even when delimiters, slots and the final LF are present. The pin must be updated with reviewed body edits. The release installer already selects the GNU or macOS system checksum utility. Adopting that selection for stdin preserves the Bash installer path, including hosts without Python. [Release installer](../../packaging/install-release.sh#L139) · [Exact-byte contract](contracts/README.md#installed-operator-procedure) · [Install and refusal evidence](quickstart.md#installed-procedure-and-validity-observations)
+
 ## Alternatives
 
 | Alternative | Tradeoff |
@@ -14,6 +16,7 @@ Use one checked publication procedure and explicit success ordering in the publi
 | Normalize every template when installing | Makes comparisons simpler and changes the templates’ existing representation for supported aliases. Preserve format-specific rendering. Eliminate independent aliases at the public reader output by reconstructing verified operands under the physical installation root. |
 | Use `set -e` and replace after a successful writer exit | Shortens guide snippets. Ordinary Bash and compound command contexts require explicit guards. A success with empty output, a late destination collision or a writer failure with a valid old target can still reach adoption without the independent checks. |
 | Add a runtime wrapper around the direct server | Can extend checking to automatic starts. Changes the packaged command line and startup boundary and requires separate commissioning. |
+| Check only the guide delimiters and the template slots | Simpler preflight accepts a nonempty block after an interior approval instruction has been deleted. A trusted pin detects the deletion even with all template slots intact. |
 | Assert separately computed expected paths in tests | Gives a small fixture but misses a mutated published source or dropped guard. Compare independently established expected facts with operands and observed transitions obtained from the actual published procedure. |
 
 ## Evidence
