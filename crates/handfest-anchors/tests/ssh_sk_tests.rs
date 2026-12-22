@@ -1194,6 +1194,282 @@ fn ssh_sk_signer_signs_and_verifies_revocation_via_registry() {
     );
 }
 
+mod hf107_ssh_sk_ed25519 {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use handfest_anchors::{
+        revocation_signing_payload, verify_revocation_ssh_sk_ed25519, SignedRevocation,
+        SSHSIG_REVOCATION_NAMESPACE,
+    };
+    use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, ResourceSel, Scalar};
+    use handfest_core::evidence::{
+        check_mandate_binding, check_revocation_binding, CheckedMandateEnvelopeView,
+        CheckedRevocationEnvelopeView, ClaimSource, EnvelopeProofView, EvidenceBindingError,
+        EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+
+    const APP: &str = "ssh:";
+
+    fn mk_envelopes(
+        sk: &SigningKey,
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        flags: u8,
+        counter: u32,
+        swap_ns: bool,
+    ) -> (ActorDecl, SignedMandate, SignedRevocation) {
+        let pub_line = format_openssh_pub(sk, APP, None);
+        let key = SshSkPublicKey::parse_openssh_pub(&pub_line)
+            .unwrap()
+            .key_id();
+        let subj = ActorDecl::new(kind, "Signer", key.clone(), attrs).unwrap();
+        let agent = Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
+        let g_ast = HandfestAstBuilder {
+            parent: None,
+            from: subj.clone(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", agent, BTreeMap::new()).unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.read").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let r_ast = RevocationAst::new(
+            subj.clone(),
+            RevocationTarget::Mandate(g_ast.mandate_id()),
+            1_795_543_200,
+            None,
+        )
+        .unwrap();
+        let kind_str = handfest_core::envelope::format_actor_kind(kind);
+        let mut g = SignedMandate {
+            canonical_words: render_canonical(&g_ast),
+            anchor_id: "ssh-sk-ed".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let mut g_spec = SshSigSpec::valid(sk, APP);
+        g_spec.flags = flags;
+        g_spec.counter = counter;
+        if swap_ns {
+            g_spec.namespace = SSHSIG_REVOCATION_NAMESPACE;
+        }
+        g.signature_hex = hex::encode(sign_sk_sshsig(sk, &signing_payload(&g), &g_spec));
+
+        let mut r = SignedRevocation {
+            canonical_words: render_canonical_revocation(&r_ast),
+            anchor_id: "ssh-sk-ed".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let mut r_spec = SshSigSpec::valid(sk, APP);
+        r_spec.namespace = if swap_ns {
+            SSHSIG_REVOCATION_NAMESPACE
+        } else {
+            SSHSIG_NAMESPACE
+        };
+        r_spec.flags = flags;
+        r_spec.counter = counter;
+        r.signature_hex = hex::encode(sign_sk_sshsig(sk, &revocation_signing_payload(&r), &r_spec));
+        (subj, g, r)
+    }
+
+    fn assert_grant_evidence(
+        reg: &AnchorRegistry,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
+    ) {
+        for vm in [verify_ssh_sk_ed25519(ga).unwrap(), reg.verify(ga).unwrap()] {
+            assert_eq!(vm.ast.from(), subj);
+            let va = CheckedMandateEnvelopeView::new(
+                &ga.canonical_words,
+                EnvelopeProofView::from_proof(&vm.proof),
+                &ga.signature_hex,
+            )
+            .unwrap();
+            let vb = CheckedMandateEnvelopeView::new(
+                &gb.canonical_words,
+                EnvelopeProofView::from_proof(&vm.proof),
+                &gb.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(check_mandate_binding(&va, &vm), Ok(()));
+            assert_eq!(
+                check_mandate_binding(&vb, &vm),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+            assert_eq!(
+                vm.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vm.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
+            );
+            assert_eq!(
+                vm.inspect(EvidenceRequirement::UserVerification),
+                Ok(uv_exp.clone())
+            );
+            assert_eq!(
+                vm.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+
+    fn assert_revocation_evidence(
+        reg: &AnchorRegistry,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
+    ) {
+        for vr in [
+            verify_revocation_ssh_sk_ed25519(ra).unwrap(),
+            reg.verify_revocation(ra).unwrap(),
+        ] {
+            assert_eq!(vr.ast.by(), subj);
+            let va = CheckedRevocationEnvelopeView::new(
+                &ra.canonical_words,
+                EnvelopeProofView::from_proof(&vr.proof),
+                &ra.signature_hex,
+            )
+            .unwrap();
+            let vb = CheckedRevocationEnvelopeView::new(
+                &rb.canonical_words,
+                EnvelopeProofView::from_proof(&vr.proof),
+                &rb.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(check_revocation_binding(&va, &vr), Ok(()));
+            assert_eq!(
+                check_revocation_binding(&vb, &vr),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+            assert_eq!(
+                vr.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vr.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
+            );
+            assert_eq!(
+                vr.inspect(EvidenceRequirement::UserVerification),
+                Ok(uv_exp.clone())
+            );
+            assert_eq!(
+                vr.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+
+    fn assert_pair(
+        reg: &AnchorRegistry,
+        sk: &SigningKey,
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        flags: u8,
+        has_uv: bool,
+    ) {
+        let (subj, ga, ra) = mk_envelopes(sk, kind, attrs.clone(), flags, 1, false);
+        let (_, gb, rb) = mk_envelopes(sk, kind, attrs, flags, 2, false);
+        let uv_exp = if has_uv {
+            EvidenceStatus::ClaimedOnly {
+                source: ClaimSource::SignedAuthenticatorFlag {
+                    signer_key: subj.key().clone(),
+                    anchor_id: "ssh-sk-ed".into(),
+                },
+            }
+        } else {
+            EvidenceStatus::Absent
+        };
+        assert_grant_evidence(reg, &ga, &gb, &subj, &uv_exp);
+        assert_revocation_evidence(reg, &ra, &rb, &subj, &uv_exp);
+    }
+
+    #[test]
+    fn hf107_ssh_sk_ed25519_human_org_attributed_flags_binding_and_namespaces() {
+        let sk = SigningKey::from_bytes(&[0x61; 32]);
+        let reg = AnchorRegistry::default_registry();
+        let attr_sets = [
+            BTreeMap::new(),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))]),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Str("true".into()))]),
+        ];
+        for kind in [ActorKind::Human, ActorKind::Org] {
+            for (flags, has_uv) in [
+                (0x01u8, false),
+                (0x09u8, false),
+                (0x05u8, true),
+                (0x0du8, true),
+            ] {
+                assert_pair(&reg, &sk, kind, attr_sets[0].clone(), flags, has_uv);
+            }
+            for attrs in &attr_sets[1..] {
+                for (flags, has_uv) in [(0x01u8, false), (0x05u8, true)] {
+                    assert_pair(&reg, &sk, kind, attrs.clone(), flags, has_uv);
+                }
+            }
+            for bad_flags in [0x00u8, 0x04u8] {
+                let (_, g_bad, r_bad) =
+                    mk_envelopes(&sk, kind, BTreeMap::new(), bad_flags, 1, false);
+                let expected = AnchorError::InvalidSignature(format!(
+                    "SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{bad_flags:02x})"
+                ));
+                for err in [
+                    verify_ssh_sk_ed25519(&g_bad).unwrap_err(),
+                    reg.verify(&g_bad).unwrap_err(),
+                    verify_revocation_ssh_sk_ed25519(&r_bad).unwrap_err(),
+                    reg.verify_revocation(&r_bad).unwrap_err(),
+                ] {
+                    assert_eq!(err, expected);
+                }
+            }
+            let (_, g_ns, r_ns) = mk_envelopes(&sk, kind, BTreeMap::new(), 0x05, 1, true);
+            assert!(
+                matches!(verify_ssh_sk_ed25519(&g_ns), Err(AnchorError::InvalidSignature(ref s)) if s.contains("namespace"))
+            );
+            assert!(
+                matches!(verify_revocation_ssh_sk_ed25519(&r_ns), Err(AnchorError::InvalidSignature(ref s)) if s.contains("namespace"))
+            );
+        }
+    }
+}
+
 // The valid fixture exercises the verifier at runtime, but cannot distinguish
 // verify from verify_strict. Pin the complete normalized entry and verifier
 // functions so no earlier branch (such as an UP+UV fast path using ordinary
@@ -1227,7 +1503,7 @@ fn ssh_sk_mandate_propagates_strict_verification_errors() {
 
     let entry_early_bypass = source.replace(
         "    let payload = signing_payload(signed);",
-        "    if signed.anchor_id == \"yubikey-ssh-sk\" {\n             return Ok(VerifiedMandate {\n                 ast: header.ast,\n                 proof: VerifiedAnchorProof {\n                     anchor_id: signed.anchor_id.clone(),\n                     assurance: header.assurance,\n                     signer_key: header.signer_key,\n                     actor_kind: header.actor_kind,\n                     valid_from: signed.valid_from,\n                     valid_until: signed.valid_until,\n                 },\n             });\n         }\n         let payload = signing_payload(signed);",
+        "    if signed.anchor_id == \"yubikey-ssh-sk\" {\n             return Ok(VerifiedMandate::legacy(\n                 header.ast,\n                 VerifiedAnchorProof {\n                     anchor_id: signed.anchor_id.clone(),\n                     assurance: header.assurance,\n                     signer_key: header.signer_key,\n                     actor_kind: header.actor_kind,\n                     valid_from: signed.valid_from,\n                     valid_until: signed.valid_until,\n                 },\n             ));\n         }\n         let payload = signing_payload(signed);",
     );
     assert_ne!(entry_early_bypass, source);
     assert!(!has_strict_ssh_sk_verification_path(&entry_early_bypass));
@@ -1288,8 +1564,8 @@ fn has_strict_ssh_sk_verification_path(source: &str) -> bool {
         let sshsig_bytes =
             decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
         let payload = signing_payload(signed);
-        let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
-
+        let parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
+        let uv_claimed = (parsed.flags & 0x04) != 0;
         let proof = VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
@@ -1298,11 +1574,9 @@ fn has_strict_ssh_sk_verification_path(source: &str) -> bool {
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         };
-
-        Ok(VerifiedMandate {
-            ast: header.ast,
-            proof,
-        })
+        crate::evidence::attach_authenticator_flags_mandate(
+            signed, header.ast, proof, false, uv_claimed,
+        )
     }";
     const EXPECTED_VERIFIER: &str = "fn verify_sshsig_blob(
         sshsig_bytes: &[u8],

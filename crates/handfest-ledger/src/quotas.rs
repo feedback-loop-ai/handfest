@@ -205,7 +205,7 @@ mod tests {
             valid_from: parse_rfc3339_utc("2026-11-24T00:00:00Z").unwrap(),
             valid_until: parse_rfc3339_utc("2026-11-26T00:00:00Z").unwrap(),
         };
-        VerifiedMandate { ast, proof }
+        VerifiedMandate::legacy(ast, proof)
     }
 
     #[test]

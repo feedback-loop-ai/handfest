@@ -53,9 +53,9 @@ fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId
     let raw = format!(
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {actor_key})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\n"
     );
-    let chain = vec![VerifiedMandate {
-        ast: parse_mandate(&raw).unwrap(),
-        proof: VerifiedAnchorProof {
+    let chain = vec![VerifiedMandate::legacy(
+        parse_mandate(&raw).unwrap(),
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -63,7 +63,7 @@ fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }];
+    )];
     let req = ActionRequest {
         actor_key: actor_key.clone(),
         action: "git.pr.merge".to_string(),
@@ -79,8 +79,8 @@ fn make_revocation(
     effective_at: i64,
     reason: &str,
 ) -> VerifiedRevocation {
-    VerifiedRevocation {
-        ast: RevocationAst::new(
+    VerifiedRevocation::legacy(
+        RevocationAst::new(
             ActorDecl::new(
                 ActorKind::Human,
                 "alice".to_string(),
@@ -93,7 +93,7 @@ fn make_revocation(
             Some(reason.to_string()),
         )
         .unwrap(),
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: signer.clone(),
@@ -101,7 +101,7 @@ fn make_revocation(
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }
+    )
 }
 
 struct CommitFailingLedger {
@@ -420,10 +420,10 @@ fn batch_every_10_pre_insert_rejects_single_row_rollback_and_identical_10th_repl
         "HANDFEST v1\nFROM human \"alice\" (key: {root_key})\nTO agent \"bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 10 calls\n",
         req.actor_key
     );
-    let limit10_chain = vec![VerifiedMandate {
-        ast: parse_mandate(&raw).unwrap(),
-        proof: chain[0].proof.clone(),
-    }];
+    let limit10_chain = vec![VerifiedMandate::legacy(
+        parse_mandate(&raw).unwrap(),
+        chain[0].proof.clone(),
+    )];
     let mid_str = limit10_chain[0].ast.mandate_id().to_string();
 
     let mut ledger = AnchoredLedger::with_checkpoint_file(

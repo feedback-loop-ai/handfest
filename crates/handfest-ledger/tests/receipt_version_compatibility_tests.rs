@@ -43,7 +43,7 @@ fn load_fixture() -> Value {
 }
 
 fn make_verified_mandate(proof: VerifiedAnchorProof, ast: HandfestAst) -> VerifiedMandate {
-    VerifiedMandate { ast, proof }
+    VerifiedMandate::legacy(ast, proof)
 }
 
 fn decode_lower_hex_strict(hex: &str) -> Result<Vec<u8>, String> {

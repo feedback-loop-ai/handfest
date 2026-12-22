@@ -5,6 +5,7 @@ use std::fmt;
 
 use handfest_core::ast::{MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP};
 use handfest_core::cnl::ParseError;
+use handfest_core::evidence::EvidenceBindingError;
 use handfest_core::{ActorKind, AssuranceLevel};
 
 use crate::signer::SignerRefusal;
@@ -96,6 +97,7 @@ pub enum AnchorError {
         reason: SignerRefusal,
         detail: String,
     },
+    EvidenceBinding(EvidenceBindingError),
 }
 
 impl fmt::Display for AnchorError {
@@ -185,6 +187,7 @@ impl fmt::Display for AnchorError {
             Self::SignerRefused { reason, detail } => {
                 write!(f, "signer refused ({}): {detail}", reason.code())
             }
+            Self::EvidenceBinding(err) => write!(f, "evidence binding error: {err}"),
         }
     }
 }
@@ -194,6 +197,7 @@ impl std::error::Error for AnchorError {
         match self {
             Self::NonCanonicalMandate(err) | Self::NonCanonicalRevocation(err) => Some(err),
             Self::ChainHop { source, .. } => Some(source.as_ref()),
+            Self::EvidenceBinding(err) => Some(err),
             _ => None,
         }
     }

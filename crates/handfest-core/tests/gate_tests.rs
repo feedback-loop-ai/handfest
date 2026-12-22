@@ -89,23 +89,23 @@ fn fixture_chain_req_facts() -> (
     let child = seat_child(root_id);
     let child_id = child.mandate_id();
     let chain = vec![
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &root,
                 AssuranceLevel::QualifiedQes,
                 "2026-11-24T17:00:00Z",
                 "2026-11-25T02:00:00Z",
-            ),
-            ast: root,
+            );
+            VerifiedMandate::legacy(root, proof)
         },
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &child,
                 AssuranceLevel::LocalKey,
                 "2026-11-24T17:59:00Z",
                 "2026-11-24T18:05:00Z",
-            ),
-            ast: child,
+            );
+            VerifiedMandate::legacy(child, proof)
         },
     ];
     let req = ActionRequest {
@@ -292,23 +292,23 @@ fn gate_sum_quota_anti_splitting_and_fail_closed() {
     let child = cb.build().unwrap();
 
     let chain = vec![
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &root,
                 AssuranceLevel::QualifiedQes,
                 "2026-11-24T17:00:00Z",
                 "2026-11-25T02:00:00Z",
-            ),
-            ast: root,
+            );
+            VerifiedMandate::legacy(root, proof)
         },
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &child,
                 AssuranceLevel::LocalKey,
                 "2026-11-24T17:59:00Z",
                 "2026-11-24T18:05:00Z",
-            ),
-            ast: child,
+            );
+            VerifiedMandate::legacy(child, proof)
         },
     ];
 
@@ -353,14 +353,14 @@ fn gate_rejects_negative_prior_quota_snapshot_sums() {
     ))
     .unwrap();
     let root_id = root.mandate_id();
-    let chain = vec![VerifiedMandate {
-        proof: proof_for(
+    let chain = vec![{
+        let proof = proof_for(
             &root,
             AssuranceLevel::QualifiedQes,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast: root,
+        );
+        VerifiedMandate::legacy(root, proof)
     }];
     let req = ActionRequest {
         actor_key: k("ed25519:7f01aa99"),
@@ -415,23 +415,23 @@ fn gate_rejects_actor_kind_reclassification_on_handoff() {
     .unwrap();
 
     let chain = vec![
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &m0,
                 AssuranceLevel::QualifiedQes,
                 "2026-11-24T17:00:00Z",
                 "2026-11-25T02:00:00Z",
-            ),
-            ast: m0,
+            );
+            VerifiedMandate::legacy(m0, proof)
         },
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &m1,
                 AssuranceLevel::LocalKey,
                 "2026-11-24T17:59:00Z",
                 "2026-11-24T18:05:00Z",
-            ),
-            ast: m1,
+            );
+            VerifiedMandate::legacy(m1, proof)
         },
     ];
     let req = ActionRequest {
@@ -475,23 +475,23 @@ fn gate_canonical_determinism_and_byte_for_byte_receipt_replay() {
     let canon_text = render_canonical(&raw_ast);
     let canon_ast = parse_canonical(&canon_text).unwrap();
 
-    let raw_chain = vec![VerifiedMandate {
-        proof: proof_for(
+    let raw_chain = vec![{
+        let proof = proof_for(
             &raw_ast,
             AssuranceLevel::QualifiedQes,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast: raw_ast,
+        );
+        VerifiedMandate::legacy(raw_ast, proof)
     }];
-    let canon_chain = vec![VerifiedMandate {
-        proof: proof_for(
+    let canon_chain = vec![{
+        let proof = proof_for(
             &canon_ast,
             AssuranceLevel::QualifiedQes,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast: canon_ast,
+        );
+        VerifiedMandate::legacy(canon_ast, proof)
     }];
 
     let req = ActionRequest {
@@ -584,14 +584,14 @@ fn gate_permits_exact_representable_boundary_sum_quota() {
     ))
     .unwrap();
     let root_id = root.mandate_id();
-    let chain = vec![VerifiedMandate {
-        proof: proof_for(
+    let chain = vec![{
+        let proof = proof_for(
             &root,
             AssuranceLevel::QualifiedQes,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast: root,
+        );
+        VerifiedMandate::legacy(root, proof)
     }];
     let req = ActionRequest {
         actor_key: k("ed25519:7f01aa99"),
@@ -676,14 +676,14 @@ fn gate_decimal_predicate_denial_replays_identically_across_scales() {
         "WHERE tx.amount <= 10.0\n",
     ))
     .unwrap();
-    let chain = vec![VerifiedMandate {
-        proof: proof_for(
+    let chain = vec![{
+        let proof = proof_for(
             &root,
             AssuranceLevel::QualifiedQes,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast: root,
+        );
+        VerifiedMandate::legacy(root, proof)
     }];
     let req = ActionRequest {
         actor_key: k("ed25519:7f01aa99"),
@@ -799,13 +799,7 @@ fn settle_timestamp_fixture(op: &str) -> (Vec<VerifiedMandate>, ActionRequest) {
         resource_kind: "account".into(),
         resource_id: "acct-1".into(),
     };
-    (
-        vec![VerifiedMandate {
-            ast: root,
-            proof: proof_wide,
-        }],
-        req,
-    )
+    (vec![VerifiedMandate::legacy(root, proof_wide)], req)
 }
 
 #[test]
@@ -882,6 +876,48 @@ fn gate_fails_closed_on_out_of_range_now_timestamps() {
     assert!(r_ok.verify_hash());
 }
 
+fn assert_widened_interval_denied(
+    parent_id: MandateId,
+    chain: &[VerifiedMandate],
+    req: &ActionRequest,
+    facts: &VerifiedFacts,
+    now: i64,
+) {
+    // Widened interval (`<= 44`) fails attenuation check at gate
+    let widened_child = parse_mandate(&format!(
+        concat!(
+            "HANDFEST v1\n",
+            "PARENT {parent_id}\n",
+            "FROM agent \"brokkr:dispatcher\" (key: ed25519:3c8d19f2)\n",
+            "TO agent \"brokkr:seat:ship\" (key: ed25519:7f01aa99)\n",
+            "DELEGATION max 0 hops\n",
+            "ALLOW git.pr.merge\n",
+            "ON repo \"feedback-loop-ai/handfest\"\n",
+            "WHERE resource.pr_number >= 41\n",
+            "  AND resource.pr_number <= 44\n",
+            "  AND tx.amount >= 0.0\n",
+            "  AND tx.amount <= 0.0000000000000000000000000001\n",
+        ),
+        parent_id = parent_id
+    ))
+    .unwrap();
+    let widened_chain = vec![chain[0].clone(), {
+        let proof = proof_for(
+            &widened_child,
+            AssuranceLevel::LocalKey,
+            "2026-11-24T17:59:00Z",
+            "2026-11-24T18:10:00Z",
+        );
+        VerifiedMandate::legacy(widened_child, proof)
+    }];
+    let (v_wide, r_wide) = authorize(&widened_chain, req, facts, &QuotaSnapshot::new(), now, None);
+    assert!(matches!(
+        v_wide,
+        Verdict::Deny { ref reason } if reason.contains("attenuation check failed")
+    ));
+    assert!(r_wide.verify_hash());
+}
+
 #[test]
 fn gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set() {
     let parent = parse_mandate(concat!(
@@ -915,23 +951,23 @@ fn gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set() {
     .unwrap();
 
     let chain = vec![
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &parent,
                 AssuranceLevel::QualifiedQes,
                 "2026-11-24T17:00:00Z",
                 "2026-11-25T02:00:00Z",
-            ),
-            ast: parent.clone(),
+            );
+            VerifiedMandate::legacy(parent.clone(), proof)
         },
-        VerifiedMandate {
-            proof: proof_for(
+        {
+            let proof = proof_for(
                 &child,
                 AssuranceLevel::LocalKey,
                 "2026-11-24T17:59:00Z",
                 "2026-11-24T18:10:00Z",
-            ),
-            ast: child,
+            );
+            VerifiedMandate::legacy(child, proof)
         },
     ];
     let req = ActionRequest {
@@ -952,49 +988,7 @@ fn gate_permits_bounded_discrete_interval_attenuated_from_parent_in_set() {
     assert_eq!(v, Verdict::Permit);
     assert!(r.verify_hash());
 
-    // Widened interval (`<= 44`) fails attenuation check at gate
-    let widened_child = parse_mandate(&format!(
-        concat!(
-            "HANDFEST v1\n",
-            "PARENT {parent_id}\n",
-            "FROM agent \"brokkr:dispatcher\" (key: ed25519:3c8d19f2)\n",
-            "TO agent \"brokkr:seat:ship\" (key: ed25519:7f01aa99)\n",
-            "DELEGATION max 0 hops\n",
-            "ALLOW git.pr.merge\n",
-            "ON repo \"feedback-loop-ai/handfest\"\n",
-            "WHERE resource.pr_number >= 41\n",
-            "  AND resource.pr_number <= 44\n",
-            "  AND tx.amount >= 0.0\n",
-            "  AND tx.amount <= 0.0000000000000000000000000001\n",
-        ),
-        parent_id = parent_id
-    ))
-    .unwrap();
-    let widened_chain = vec![
-        chain[0].clone(),
-        VerifiedMandate {
-            proof: proof_for(
-                &widened_child,
-                AssuranceLevel::LocalKey,
-                "2026-11-24T17:59:00Z",
-                "2026-11-24T18:10:00Z",
-            ),
-            ast: widened_child,
-        },
-    ];
-    let (v_wide, r_wide) = authorize(
-        &widened_chain,
-        &req,
-        &facts,
-        &QuotaSnapshot::new(),
-        now,
-        None,
-    );
-    assert!(matches!(
-        v_wide,
-        Verdict::Deny { ref reason } if reason.contains("attenuation check failed")
-    ));
-    assert!(r_wide.verify_hash());
+    assert_widened_interval_denied(parent_id, &chain, &req, &facts, now);
 }
 
 #[test]
@@ -1141,9 +1135,9 @@ fn make_runtime_vm(
     kind: handfest_core::ActorKind,
     win: (i64, i64),
 ) -> VerifiedMandate {
-    VerifiedMandate {
-        ast: parse_mandate(text).unwrap(),
-        proof: VerifiedAnchorProof {
+    VerifiedMandate::legacy(
+        parse_mandate(text).unwrap(),
+        VerifiedAnchorProof {
             anchor_id: "test-anchor".into(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: k(&format!("ed25519:{signer}")),
@@ -1151,7 +1145,7 @@ fn make_runtime_vm(
             valid_from: win.0,
             valid_until: win.1,
         },
-    }
+    )
 }
 
 fn make_child_vm(parent_id: &str, allow: &str, max_hops: u32) -> VerifiedMandate {
@@ -1691,9 +1685,9 @@ fn verify_proofs_checks_signer_and_actor_kind_before_proof_shape_bounds() {
     let wrong_signer = KeyId::parse("ed25519:cccc").unwrap();
 
     // Signer mismatch MUST take precedence over inverted proof bounds and invalid anchor_id.
-    let signer_and_inverted = vec![VerifiedMandate {
-        ast: ast.clone(),
-        proof: VerifiedAnchorProof {
+    let signer_and_inverted = vec![VerifiedMandate::legacy(
+        ast.clone(),
+        VerifiedAnchorProof {
             anchor_id: String::new(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: wrong_signer.clone(),
@@ -1701,7 +1695,7 @@ fn verify_proofs_checks_signer_and_actor_kind_before_proof_shape_bounds() {
             valid_from: 500,
             valid_until: 100,
         },
-    }];
+    )];
     assert_eq!(
         verify_chain_runtime(&signer_and_inverted, &req.actor_key, 200),
         Err(RuntimeChainError::ProofSignerMismatch {
@@ -1729,9 +1723,9 @@ fn verify_proofs_checks_signer_and_actor_kind_before_proof_shape_bounds() {
     assert!(receipt.verify_hash());
 
     // Actor-kind mismatch MUST also take precedence over inverted proof bounds.
-    let actor_kind_and_inverted = vec![VerifiedMandate {
+    let actor_kind_and_inverted = vec![VerifiedMandate::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: String::new(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: KeyId::parse("ed25519:aaaa").unwrap(),
@@ -1739,7 +1733,7 @@ fn verify_proofs_checks_signer_and_actor_kind_before_proof_shape_bounds() {
             valid_from: 500,
             valid_until: 100,
         },
-    }];
+    )];
     assert_eq!(
         verify_chain_runtime(&actor_kind_and_inverted, &req.actor_key, 200),
         Err(RuntimeChainError::ProofActorKindMismatch {
@@ -1783,14 +1777,14 @@ fn gate_wide_integer_interval_attenuation() {
     ))
     .unwrap();
     let parent_id = parent.mandate_id();
-    let bind = |ast: HandfestAst, assurance| VerifiedMandate {
-        proof: proof_for(
+    let bind = |ast: HandfestAst, assurance| {
+        let proof = proof_for(
             &ast,
             assurance,
             "2026-11-24T17:00:00Z",
             "2026-11-25T02:00:00Z",
-        ),
-        ast,
+        );
+        VerifiedMandate::legacy(ast, proof)
     };
     let root = bind(parent, AssuranceLevel::QualifiedQes);
     let req = ActionRequest {

@@ -12,10 +12,10 @@ use handfest_core::ActorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    build_envelope_signing_payload, decode_lower_hex_fixed, format_actor_kind, format_assurance,
-    map_proof_shape_error, parse_actor_kind, parse_assurance,
-    parse_canonical_ed25519_verifying_key, AnchorError, AnchorRegistry, AnchorVerifier,
-    AssuranceLevel, EnvelopeFields, MandateSigner, ProofIdentitySource,
+    decode_lower_hex_fixed, format_actor_kind, format_assurance, map_proof_shape_error,
+    parse_actor_kind, parse_assurance, parse_canonical_ed25519_verifying_key, AnchorError,
+    AnchorRegistry, AnchorVerifier, AssuranceLevel, MandateSigner, PostconditionHeader,
+    ProofIdentitySource,
 };
 
 /// Domain-separation prefix prepended to length-prefixed envelope metadata and canonical
@@ -23,7 +23,8 @@ use crate::{
 ///
 /// Strictly disjoint from [`crate::SIGNING_DOMAIN_PREFIX`] (`b"handfest-v1-envelope\0"`) so a
 /// mandate signature can never be replayed as a revocation or vice versa.
-pub const REVOCATION_SIGNING_DOMAIN_PREFIX: &[u8] = b"handfest-v1-revoke\0";
+pub const REVOCATION_SIGNING_DOMAIN_PREFIX: &[u8] =
+    handfest_core::envelope::REVOCATION_SIGNING_DOMAIN_PREFIX;
 
 /// JSON envelope carrying canonical `HANDFEST REVOKE v1` text and a trust-anchor signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,9 +47,9 @@ pub struct SignedRevocation {
 /// and `canonical_words` under [`REVOCATION_SIGNING_DOMAIN_PREFIX`].
 #[must_use]
 pub fn revocation_signing_payload(signed: &SignedRevocation) -> Vec<u8> {
-    build_envelope_signing_payload(
+    handfest_core::envelope::build_v1_signing_payload(
         REVOCATION_SIGNING_DOMAIN_PREFIX,
-        EnvelopeFields {
+        handfest_core::envelope::RawEnvelopeFields {
             anchor_id: &signed.anchor_id,
             assurance: &signed.assurance,
             actor_kind: &signed.actor_kind,
@@ -113,19 +114,42 @@ pub fn verify_revocation_verifier_postconditions(
     signed: &SignedRevocation,
     vr: &VerifiedRevocation,
 ) -> Result<(), AnchorError> {
-    let expected_key = KeyId::parse(&signed.signer_key).map_err(|err| {
+    verify_revocation_verifier_postconditions_header(signed, vr).map(|_| ())
+}
+
+/// Enforces the revocation postconditions and returns the validated header parsed once.
+pub(crate) fn verify_revocation_verifier_postconditions_header(
+    signed: &SignedRevocation,
+    vr: &VerifiedRevocation,
+) -> Result<PostconditionHeader, AnchorError> {
+    let signer_key = KeyId::parse(&signed.signer_key).map_err(|err| {
         AnchorError::InvalidPublicKey(format!("invalid KeyId '{}': {err}", signed.signer_key))
     })?;
-    enforce_revocation_identity_postconditions(signed, &expected_key, vr)?;
+    let (actor_kind, assurance) =
+        enforce_revocation_identity_postconditions(signed, &signer_key, vr)?;
     enforce_revocation_window_and_ast_postconditions(signed, vr)?;
-    Ok(())
+    let header = PostconditionHeader {
+        signer_key,
+        actor_kind,
+        assurance,
+    };
+    if vr.has_evidence_attachment() {
+        crate::evidence::verify_attached_revocation_binding(
+            signed,
+            &header.signer_key,
+            header.actor_kind,
+            header.assurance,
+            vr,
+        )?;
+    }
+    Ok(header)
 }
 
 fn enforce_revocation_identity_postconditions(
     signed: &SignedRevocation,
     expected_key: &KeyId,
     vr: &VerifiedRevocation,
-) -> Result<(), AnchorError> {
+) -> Result<(ActorKind, AssuranceLevel), AnchorError> {
     if &vr.proof.signer_key != expected_key {
         return Err(AnchorError::ProofSignerMismatch {
             source: ProofIdentitySource::Envelope,
@@ -174,7 +198,7 @@ fn enforce_revocation_identity_postconditions(
             vr.proof.anchor_id, signed.anchor_id
         )));
     }
-    Ok(())
+    Ok((expected_actor_kind, expected_assurance))
 }
 
 fn enforce_revocation_window_and_ast_postconditions(
@@ -307,9 +331,9 @@ pub(crate) fn verify_revocation_ed25519_for_scheme(
         .verify_strict(&payload, &signature)
         .map_err(|err| AnchorError::InvalidSignature(err.to_string()))?;
 
-    Ok(VerifiedRevocation {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    Ok(VerifiedRevocation::legacy(
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -317,7 +341,7 @@ pub(crate) fn verify_revocation_ed25519_for_scheme(
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+    ))
 }
 
 /// Verifies a single [`SignedRevocation`] using a pluggable [`AnchorVerifier`] and enforces
@@ -378,9 +402,9 @@ pub fn verify_revocation_openpgp_ed25519(
         &sig_packet,
     )?;
 
-    Ok(VerifiedRevocation {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    Ok(VerifiedRevocation::legacy(
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -388,5 +412,5 @@ pub fn verify_revocation_openpgp_ed25519(
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+    ))
 }
