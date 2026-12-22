@@ -68,14 +68,15 @@ The second analysis returned three points of wording, none about security. No re
 | The quickstart gave the injected faults of `refused_transition_leaves_no_copy` to the integration suite | That suite runs the refusals of a check; the test of the same name in `transition::tests` injects the faults ([proof](quickstart.md#command-line-transition-and-audit-cases)) |
 | A missing comma in T047 joins two warning placements | A task correction, below |
 
-The task list is the tasks phase's file. These corrections are for it:
+The task corrections that followed from these three points are in the task list since `6c7297a`.
 
-| Tasks | Correction |
+The third analysis returned one low and two informational points, none about security. No requirement, path or mechanism changes.
+
+| Point | Answer |
 | --- | --- |
-| T007 | The quoting function writes every path that a message of the contract names, not only one in a printed command |
-| T040 | Require the whole transition refusal to be one line, from the library message and from `check`, `revoke` and `init` |
-| T057 | Require the two ledger messages of repair to be one line for a path ending in a newline |
-| T047 | Put a comma after "plugin pages" |
+| The quickstart asked `init` for a whole one-line refusal, which its unchanged prefix cannot give | The [proof](quickstart.md#command-line-transition-and-audit-cases) now states the limit that T040 states |
+| The task corrections of the second analysis still read as outstanding | The table is replaced by the sentence above |
+| The encoding of a file name in a JSON field was not stated for a name that is not UTF-8 | The rule for [names in JSON fields](contracts/README.md#refusal-on-writable-opening), a named test and its control, carried by T053, T057, T069 and T071 |
 
 These changes need this work and proof:
 

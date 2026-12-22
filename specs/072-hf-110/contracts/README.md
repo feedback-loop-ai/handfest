@@ -47,7 +47,11 @@ Command substitution drops trailing newlines, and a literal newline would break 
 nl=$(printf '\012_'); handfest repair-checkpoint --ledger "$(printf '...')${nl%_}"
 ```
 
-Every form stays on one line and gives the same bytes under `dash` and `bash`. On Windows the path is double-quoted. `LedgerError::PreRevocation(path)` says that the ledger has no revocation history, that it cannot be transitioned and that a new ledger starts quota usage at zero.
+Every form stays on one line and gives the same bytes under `dash` and `bash`. On Windows the path is double-quoted.
+
+**Names in JSON fields.** The quoting function writes messages and commands. `retained_file` of a repair report and `copy` of a `lost_checkpoints` entry are data: a name that is valid UTF-8 is the exact name as an ordinary JSON string, with no quoting. A name that is not UTF-8 cannot be a JSON string. On Unix the field then holds the word that the quoting function writes for it, and the object that holds the field also has `"encoding": "shell"`. On Windows a name that is not valid Unicode is written with replacement characters and `"encoding": "lossy"`. `encoding` is absent otherwise, so a name that merely looks quoted is not mistaken for one. Such a name never suppresses the report or changes its status or exit code.
+
+`LedgerError::PreRevocation(path)` says that the ledger has no revocation history, that it cannot be transitioned and that a new ledger starts quota usage at zero.
 
 | Entry point | Report |
 | --- | --- |
@@ -96,7 +100,7 @@ The present fields stay. `handfest audit` adds:
 - `through_seq` and `through_revocation_seq` are the positions of the last verified checkpoint, or 0. `verified` is true only if at least one checkpoint verified. `includes_boundary` is true only if a verified checkpoint carries the ledger tip. All are false or zero without `--verify-witness`.
 - Trailing denials do not fail a witnessed audit. `through_seq` is then smaller than `verified_receipts`.
 - `unpublished_checkpoint` is `null`, or for example `{"staged": "committed", "in_ledger": false}`. `staged` is `pending`, `committed`, `partial`, `both` or `unreadable`. `in_ledger` is `true`, `false` or `null` where audit cannot tell ([types](../data-model.md#transient-types)). Plain `audit` reports it and exits 0 when the ledger checks pass. `audit --verify-witness` then exits 1 with the new code `unpublished_checkpoint`, or with the present code and the same object when something else fails first. Audit changes no file.
-- `lost_checkpoints` lists every retained copy that fails its [check](#lost-saved-record), in name order, for example `{"copy": "3f9c...", "fault": "not_in_log"}`. `copy` is the part of the file name after `.published-`. It is empty on a healthy ledger. It is `null` where audit cannot check: the log's directory cannot be listed, or copies exist and the log cannot be read. Plain `audit` still exits 0 when the ledger checks pass, in both cases; `audit --verify-witness` exits 1 with `published_record_lost`, and its stderr object carries the same array, or with `storage_error` or the log's present error where it cannot check.
+- `lost_checkpoints` lists every retained copy that fails its [check](#lost-saved-record), in name order, for example `{"copy": "3f9c...", "fault": "not_in_log"}`. `copy` is the part of the file name after `.published-`, written by the rule for [names in JSON fields](#refusal-on-writable-opening). The list is empty on a healthy ledger. It is `null` where audit cannot check: the log's directory cannot be listed, or copies exist and the log cannot be read. Plain `audit` still exits 0 when the ledger checks pass, in both cases; `audit --verify-witness` exits 1 with `published_record_lost`, and its stderr object carries the same array, or with `storage_error` or the log's present error where it cannot check.
 
 ### Witnessed audit refusal
 
@@ -213,7 +217,7 @@ Success exits 0 and prints
 | --- | --- |
 | `status` | `published`, `already_published`, `set_aside` or `nothing_to_repair` |
 | `record_hash` | The staged record's hash; `null` with nothing to repair or a partly written file |
-| `retained_file` | The file that now holds the record: `<log>.published-...` for `published` and `already_published`, `<log>.set-aside-...` for `set_aside`; `null` for `nothing_to_repair`. Repair deletes no record |
+| `retained_file` | The file that now holds the record: `<log>.published-...` for `published` and `already_published`, `<log>.set-aside-...` for `set_aside`; `null` for `nothing_to_repair`. Written by the rule for [names in JSON fields](#refusal-on-writable-opening). Repair deletes no record |
 | `through_seq`, `through_revocation_seq` | Positions of the last record in the log, 0 with none |
 | `uncovered_tail` | A permit or revocation is later than that record, so strict witnessed writes stay refused |
 
