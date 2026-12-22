@@ -980,6 +980,11 @@ fn tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_rem
     let files = DirectFiles::new();
     let (reader, writer) = preloaded(&[b"yes\n"]);
     let retained = reader.try_clone().expect("retain the read end");
+    assert_eq!(
+        rustix::io::ioctl_fionread(&retained),
+        Ok(4),
+        "the affirmative line must wait for the child"
+    );
     let child = files
         .command("022", 15)
         .stdin(reader)
