@@ -4,7 +4,7 @@
 
 After fresh independent approval, use the checkout's pinned Rust toolchain, local Cargo registry/cache and Python 3 (3.11 or newer for package checks). Run the blocks from the repository root, offline. The planned report pins the full final test SHA as its default replay input. Set `HF105_TEST_SHA` to that full SHA and run from a clean checkout at exactly that commit. During implementation, a candidate SHA used for development runs carries provisional evidence. Only a complete replay on the final test SHA qualifies. [Pinned toolchain](../../rust-toolchain.toml) · [Planned evidence record](../../docs/reference/p256-conformance.md)
 
-Only the ten-path tests-only patch is eligible for selective reuse. Use its archive as data and run this read-only check after approval. Review the content before reusing verified fixture bytes or tests. The older candidate and preview pins remain historical references. Build the public signed specimen inventory first, including its provenance and exact signed bytes. Any missing specimen or incompatible patch hunk leaves the corresponding work pending until reviewed. [Reuse decision](spec.md#clarifications)
+Only the ten-path tests-only patch is eligible for selective reuse. Use its archive as data and run this read-only check after approval. Review the content before reusing verified fixture bytes or tests. The older candidate and preview pins remain historical references. Build the public signed specimen inventory first, including its provenance and exact signed bytes, from the [committed specimens](contracts/README.md#committed-specimens). Any missing specimen or incompatible patch hunk leaves the corresponding work pending until reviewed. [Reuse decision](spec.md#clarifications)
 
 ```bash
 set -euo pipefail
@@ -167,7 +167,7 @@ PY
 check_source_bytes
 ```
 
-For NIST, inspect the staged source extract, the verified archive readme, the `SigVer.rsp` header and the terms extract. Record the source attribution, the applicable non-SRD notice including the foreign copyright caveat, and any third-party terms before retaining the member. For Wycheproof, set `HF105_WYCHEPROOF_CHECKOUT` to independently held offline Git material containing the pinned commit. Resolve the corpus and license as paths in that commit and compare their raw bytes with the staged originals before copying or reusing either file. Inspect the pinned license, attribution and any applicable notices before copying. The Git tree listing helps locate notices. Record the specific commit, blob, byte-comparison or attribution evidence that is unavailable and keep the affected retention pending and the suite open. [Research](research.md)
+For NIST, inspect the staged source extract, the verified archive readme, the `SigVer.rsp` header and the terms extract. Record the source attribution, the applicable non-SRD notice including the foreign copyright caveat, and any third-party terms before retaining the member. For Wycheproof, set `HF105_WYCHEPROOF_CHECKOUT` to independently held offline Git material containing the pinned commit. The supplied bare repository `.brokkr/state/tasks/handfest-roadmap/HF-105-inputs/wycheproof.git` is that material. Resolve the corpus and license as paths in that commit and compare their raw bytes with the staged originals before copying or reusing either file. Inspect the pinned license, attribution and any applicable notices before copying. The Git tree listing helps locate notices. Record the specific commit, blob, byte-comparison or attribution evidence that is unavailable and keep the affected retention pending and the suite open. [Research](research.md)
 
 ```bash
 set -euo pipefail
@@ -658,7 +658,7 @@ Record any part of a historical trial whose result would require changing a chec
 
 ### Workspace revocation proof
 
-Run the unchanged inherited signer test and the new pre-signed emitter by separate exact selectors. The inherited test sets the fake runner to UP+UV and checks `uv_runner.calls.borrow()[0].args[5]` against `SSHSIG_REVOCATION_NAMESPACE` before verifying the revocation. The emitter verifies a traceable public pre-signed revocation with a synthetic actor name and emits the complete envelope. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Compare the emitter's object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
+Run the unchanged inherited signer test and the new pre-signed emitter by separate exact selectors. The inherited test sets the fake runner to UP+UV and checks `uv_runner.calls.borrow()[0].args[5]` against `SSHSIG_REVOCATION_NAMESPACE` before verifying the revocation. The emitter verifies the [committed public revocation](contracts/README.md#committed-specimens), whose signed actor is `Valentin`, and emits the complete envelope. Compute and pin the revocation ID using SHA-256 of the UTF-8 bytes of the exact canonical text, including its final newline. Record the calculation independently of the snapshot result. Compare the emitter's object with the fixture before running MCP. The comparison uses all signed fields, including the signature bytes. Store the fixture as one public envelope. [Interface contract](contracts/README.md#workspace-and-package-revocation-proof)
 
 ```bash
 set -euo pipefail
@@ -675,6 +675,7 @@ cargo test --offline --locked -p handfest-anchors --lib "$ssh_case" \
   -- --exact --show-output --format pretty --color never 2>&1 | tee "$logs/anchor"
 grep -Fx "test $ssh_case ... ok" "$logs/anchor"
 python3 - "$logs/anchor" <<'PY'
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -700,6 +701,13 @@ expected = json.loads(fixture.read_bytes(), object_pairs_hook=unique_object)
 if (type(actual) is not dict or type(expected) is not dict
         or json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True)):
     raise SystemExit("anchor and MCP signed revocations differ")
+words = expected["canonical_words"]
+target = "sha256:47641d53dd56806a770430f7e3af5f2d755fcc132ca20994af191486eb351207"
+revocation_id = "sha256:d594a48ecde02fbe6b07f4f25286b60b37c634f2c520f2b5a276c1fcfcd4c9e9"
+if ("sha256:" + sha256(words.encode("utf-8")).hexdigest() != revocation_id
+        or words.splitlines()[2] != f"TARGET mandate {target}"):
+    raise SystemExit("revocation text differs from the pinned ID or target")
+print("revocation ID and target match the pinned canonical text")
 print("anchor and MCP signed revocations match")
 PY
 cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance "$mcp_case" \

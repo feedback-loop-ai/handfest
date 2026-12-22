@@ -10,7 +10,7 @@ The production boundaries below take untrusted key, signature and envelope bytes
 | `P256PublicKey::verify_prehash` | Validated key, 32-byte SHA-256 prehash and two 32-byte big-endian scalar inputs. Expect `Ok(())` for a valid signature in either S form. | Compare the precise `InvalidSignatureScalar`, `PointAtInfinity` or `SignatureMismatch` variant when called for by the case. |
 | `verify_ssh_sk_p256` | A `SignedMandate` with the correct signer, Passkey metadata, canonical SSHSIG namespace and key/curve/application, and signed UP flag and counter. Expect a verified mandate with the intended signer, assurance, validity window and canonical mandate for both canonical S twins. | The redundant r or s sign byte reaches the SSH-SK mpint reader. Expect `AnchorError::InvalidSignature` with the exact non-canonical-leading-zero diagnostic for that integer. |
 | `verify_webauthn_p256` | A `SignedMandate` with the same metadata bindings, plus valid RP ID/hash, origin, `webauthn.get`, challenge, UP and UV and canonical low-S DER. Expect the intended verified mandate and proof fields. | Expect `AnchorError::InvalidSignature` with the exact diagnostic for high S, redundant r/s sign bytes, sequence-length mismatch or trailing bytes within the sequence. Each negative must reach the intended DER or low-S guard. |
-| `handfest_mcp::verify_revocations` | One deterministic SSH-SK P-256 `SignedRevocation` through the public MCP/PEP/registry path. Expect one verified snapshot entry with the precomputed canonical revocation ID and exact mandate target `MandateId::sha256(b"ssh-sk-p256-rev-target")`. | Change one byte of an in-range ECDSA scalar while preserving the original canonical framing and all other fields. Check that lengths, headers and scalar range still admit the changed envelope, and require `ProxyError::Anchor(AnchorError::InvalidSignature(message))` with the exact `P256Error::SignatureMismatch` diagnostic `P-256 ECDSA signature verification failed`. |
+| `handfest_mcp::verify_revocations` | One deterministic SSH-SK P-256 `SignedRevocation` through the public MCP/PEP/registry path. Expect one verified snapshot entry with the revocation ID and mandate target pinned under [committed specimens](#committed-specimens). | Change one byte of an in-range ECDSA scalar while preserving the original canonical framing and all other fields. Check that lengths, headers and scalar range still admit the changed envelope, and require `ProxyError::Anchor(AnchorError::InvalidSignature(message))` with the exact `P256Error::SignatureMismatch` diagnostic `P-256 ECDSA signature verification failed`. |
 | Fixture checks and evidence | Pinned files, their integrity manifest and case decisions. Successful runs emit every case and one summary for each of the five checks. | File integrity, parser and accounting errors each fail at their own boundary and identify the affected input, suite or case. An unexpected verifier result identifies the case and expected and actual results. |
 
 An upstream `acceptable` result is a request to apply the verified boundary policy. Record an explicit case decision with a nonblank `rationale` string on the expectation entry before execution. Decision validation identifies a missing decision separately from a missing or blank rationale on a present decision. For example, high S is admissible at the primitive if the source identifies a mathematically valid equivalent signature. It is intentionally refused for WebAuthn even when the primitive accepts the bound twin. Exact adapter diagnostic assertions only distinguish which existing typed refusal branch returned. [Primitive](../../../crates/handfest-anchors/src/p256.rs) · [SSH-SK verifier](../../../crates/handfest-anchors/src/ssh_sk_p256.rs) · [WebAuthn verifier](../../../crates/handfest-anchors/src/webauthn_p256.rs)
@@ -59,7 +59,44 @@ The fixed integrity records use `sha256-match` after an exact digest match or `a
 
 ### Adapter case construction
 
-Use already signed public specimens whose byte provenance can be recorded. Check the passing baseline before testing an encoding variation. Retain the two canonical S forms from qualified public test data and verify the specified high-S WebAuthn input at the primitive boundary as a separate assertion. The ten adapter outcomes come from the production adapter entry points. If an applicable specimen is unavailable, identify the missing bytes and every dependent case.
+Use the committed public specimens below. Check the passing baseline before testing an encoding variation. Derive the other canonical S form as n − s from the committed signature with test-local data code, such as the existing `scalar_complement` helper, and verify the high-S WebAuthn input at the primitive boundary as a separate assertion. The ten adapter outcomes come from the production adapter entry points. A variation that would verify only after a fresh signature stays unproved. If a specimen fails its baseline, identify the input and every dependent case.
+
+#### Committed specimens
+
+Copy the constants from `crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs` and `crates/handfest-cli/tests/webauthn_p256_cli_tests.rs`. Both are read-only. `valid_from` and `valid_until` are Unix seconds. Every envelope has assurance `passkey` and actor kind `human`, and its `signer_key` is the source file's key constant.
+
+| Specimen | Signed canonical text | `anchor_id`, window |
+| --- | --- | --- |
+| SSH-SK mandate, `MANDATE_SSHSIG_B64` | The `mandate_raw` text of `cli_ssh_sk_p256_end_to_end_sign_verify_check_revoke_and_audit` in canonical form, with each `AND` line indented two spaces | `yubikey-ssh-sk`, 1795539600 to 1795568400 |
+| WebAuthn mandate, `MANDATE_SIGNATURE_B64` | The `write_root_mandate` text | `biometric-webauthn`, 1795539600 to 1795568400 |
+| SSH-SK revocation, `REVOCATION_SSHSIG_B64` | The revocation text below | `yubikey-ssh-sk`, 1795546800 to 253402300799 |
+
+The revocation's canonical text ends with a newline. `<key>` stands for the value of `P256_KEY_ID`.
+
+```text
+HANDFEST REVOKE v1
+BY human "Valentin" (key: <key>)
+TARGET mandate sha256:47641d53dd56806a770430f7e3af5f2d755fcc132ca20994af191486eb351207
+EFFECTIVE 2026-11-24T19:00:00Z
+REASON "p256 compromised"
+```
+
+The target is the SHA-256 of the canonical SSH-SK mandate above. The revocation ID is `sha256:d594a48ecde02fbe6b07f4f25286b60b37c634f2c520f2b5a276c1fcfcd4c9e9`, the SHA-256 of the full revocation text. `signature_hex` is the lowercase hex of the decoded `REVOCATION_SSHSIG_B64` bytes. The blob ends with one flags byte and four counter bytes, so the byte before them is the last byte of s. Flip its low bit for the mismatch control and keep every length unchanged.
+
+#### Derived cases
+
+| Adapter case | Edit to the committed signature |
+| --- | --- |
+| SSH-SK `high-s` | None. |
+| SSH-SK `low-s` | Replace s with n − s as a minimal 32-byte mpint and update every enclosing length. This is the passing baseline for the two sign-byte cases. |
+| SSH-SK `redundant-r`, `redundant-s` | On the low-S form prefix one `00` to that mpint and update every enclosing length. |
+| WebAuthn `low-s` | None. The DER signature is 70 bytes. |
+| WebAuthn `high-s` | Replace s with n − s, which takes a DER sign byte. The DER signature is 71 bytes. |
+| WebAuthn `redundant-r`, `redundant-s` | Prefix one `00` to that INTEGER and update its length, the sequence length and the envelope field length. |
+| WebAuthn `trailing-outside` | Append one byte after the sequence and update only the envelope field length. |
+| WebAuthn `trailing-inside` | Append one byte and raise the sequence and envelope field lengths by one. |
+
+The inherited signer test keeps its own `ssh-sk-p256-rev-target` and synthetic key. The two restored refusal tests feed the committed armor to a fake runner that returns recorded output, and derive each refusal by editing data.
 
 - **SSH-SK** Document the literal `SSHSIG` magic and four SSH strings for namespace, empty reserved field, `sha512` and the SHA-512 payload hash. Each string has a four-byte big-endian length. Record those lengths, the fixed application and its SHA-256 hash, flags byte, four-byte counter and SHA-256 of the SSHSIG preimage. This describes the existing 69-byte transcript checked by the adapter. Keep the signed envelope fixed and feed the four specified signatures unchanged into its verification entry point. The redundant sign-byte fixtures carry their original integer bytes intact through the outer framing.
 - **WebAuthn** Document the fixed mandate challenge, RP ID, origin, type, UP and UV, counter, authenticator data and client data byte hash. Record the prehash of `authenticatorData || SHA-256(clientDataJSON)`. Hold those bytes fixed for all six signatures. The two trailing-data cases exercise the outside and inside locations independently. Keep each signature within the existing 72-byte field limit so the intended DER or low-S refusal is observable.
@@ -68,7 +105,7 @@ The replay uses the fixed IDs and expected results in the quickstart. The report
 
 ### Workspace and package revocation proof
 
-After verifying the crate-local public specimen, `ssh_sk_p256::tests::ssh_sk_p256_presigned_revocation_emits_envelope` emits one `HF105-REVOCATION ` JSON object with every field of that envelope. The workspace proof requires one object and a passing line from the emitter, rejects duplicate JSON keys, and compares the complete object to the fixture read by MCP. Validate the comparison with a missing record and a changed field in disposable log inputs. Independently pin the expected snapshot ID and target from the synthetic canonical text. Run the unchanged `ssh_sk_p256::tests::ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace` separately in workspace replay. It checks the namespace argument passed to the signing runner, the UP+UV fixture's verified Passkey assurance and the registry result. The unfiltered extracted anchors library suite runs with packaged core and the checkout's pinned toolchain and requires a passing line for each of the two exact test names. Workspace equality uses the public emitter's object. [Recorded replay scope](../plan.md#approved-scope-for-inherited-offline-replay)
+After verifying the crate-local public specimen, `ssh_sk_p256::tests::ssh_sk_p256_presigned_revocation_emits_envelope` emits one `HF105-REVOCATION ` JSON object with every field of that envelope. The workspace proof requires one object and a passing line from the emitter, rejects duplicate JSON keys, and compares the complete object to the fixture read by MCP. Validate the comparison with a missing record and a changed field in disposable log inputs. Pin the expected snapshot ID and target from the canonical text under [committed specimens](#committed-specimens), independently of the snapshot result. Run the unchanged `ssh_sk_p256::tests::ssh_sk_p256_revocation_with_uv_flag_and_revocation_namespace` separately in workspace replay. It checks the namespace argument passed to the signing runner, the UP+UV fixture's verified Passkey assurance and the registry result. The unfiltered extracted anchors library suite runs with packaged core and the checkout's pinned toolchain and requires a passing line for each of the two exact test names. Workspace equality uses the public emitter's object. [Recorded replay scope](../plan.md#approved-scope-for-inherited-offline-replay)
 
 ## Compatibility
 
