@@ -227,7 +227,7 @@ fn count_and_release(after: Duration) -> bool {
     false
 }
 
-fn read_past_blocker(fx: &Fixture, caller: ReadCaller, handler: fn(i32) -> bool) -> u32 {
+fn read_past_blocker(fx: &mut Fixture, caller: ReadCaller, handler: fn(i32) -> bool) -> u32 {
     let writer = Connection::open(&fx.db).unwrap();
     writer.execute_batch("BEGIN EXCLUSIVE;").unwrap();
     BLOCKER.set(Some(writer));
@@ -241,16 +241,16 @@ fn read_past_blocker(fx: &Fixture, caller: ReadCaller, handler: fn(i32) -> bool)
 
 #[test]
 fn reader_retries_a_busy_ledger_until_the_writer_releases_it() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
     for caller in [ReadCaller::Open, ReadCaller::Reader] {
-        let attempts = read_past_blocker(&fx, caller, |_| count_and_release(Duration::ZERO));
+        let attempts = read_past_blocker(&mut fx, caller, |_| count_and_release(Duration::ZERO));
         assert_eq!(attempts, 1, "the writer released on the first busy answer");
     }
 }
 
 #[test]
 fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
     let writer = Connection::open(&fx.db).unwrap();
     writer
         .execute_batch(
@@ -280,8 +280,8 @@ fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
 
 #[test]
 fn reader_polls_often_enough_to_meet_short_gaps_between_writers() {
-    let fx = Fixture::new();
-    let attempts = read_past_blocker(&fx, ReadCaller::Reader, |_| {
+    let mut fx = Fixture::new();
+    let attempts = read_past_blocker(&mut fx, ReadCaller::Reader, |_| {
         count_and_release(Duration::from_millis(200))
     });
     assert!(attempts >= 10, "only {attempts} attempts in 200 ms");

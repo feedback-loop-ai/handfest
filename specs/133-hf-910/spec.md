@@ -118,12 +118,20 @@ This is evidence for the revisions named and no other. SC-002, SC-003 and the FR
 
 ## Integration
 
-HF-109 and HF-105 have merged into main and HF-107 is still in review. This story was specified and measured against `4e64623`, and none of those merged sources is in this checkout, so nothing here is claimed for them. At integration, and again if HF-107 merges first, recheck:
+This story was specified and measured against `4e64623`. On 2026-12-23 the operator merged main `c529404` into this checkout before the correction was implemented. It brings HF-105, HF-107, HF-109 and HF-908 and, by operator decision, SQLite 3.54.1 through `rusqlite` 0.41.1, `serde_json` 1.0.157 and a minimum Rust version of 1.89. The dependency changes belong to main and not to this story. The operator then read the merged ledger source against the five points below and found:
+
+- The crate differs from every measured revision, so no campaign record carries over (point 1). The base `4e64623` still builds the older SQLite, and a campaign comparison must say so.
+- Strict Clippy with all features passed and 1,156 workspace tests passed with all features on tmpfs. The default feature set was not run (point 2).
+- HF-105, HF-107 and HF-109 add no read operation, writable open or lock wait to the ledger and do not touch `preflight.rs` (point 3).
+- In the four preserved test files main changed only how a verified value is built and one cleared busy handler, and added one HF-107 test. No assertion changed, and the retry helper of `5c1d37e` was not merged (point 4).
+- HF-107 adds the error `RevocationEvidenceBindingMismatch`, which only a revocation write returns, so none of the six changed reports is affected (point 5).
+
+These are observations before the correction. Recheck at integration, against main as it then stands:
 
 1. `crates/handfest-ledger` against the measured revision. Any difference voids the campaign record, so SC-002, SC-003 and the FR-004 measurement are repeated at the merged revision. Where the merged crate is already known to differ before the campaign starts, measuring the merged revision avoids measuring twice.
 2. Workspace formatting, Clippy and tests with default and all features at the merged revision (SC-008), including any fixtures and test dependencies that HF-105 added.
 3. The brief's statement that HF-109 and HF-107 change neither the preflight nor the locking code. Every read operation of a read-only handle that a merged story adds or changes must pass through the same waiting and journal rules (FR-001, FR-002, FR-006, FR-015). Any new writable open or lock wait must keep the bound (FR-004), and no new disk work may make another ledger wait (FR-016).
-4. The preserved assertions in the four test files (FR-012), and that the four SC-003 tests still exist under those names. An HF-107 candidate (`5c1d37e` in LEDGER-OBSERVATIONS) replaced two direct calls in the concurrent hardening test with a helper that retries storage errors. FR-012 forbids that, so its presence in the merged tree is a conflict for the operator, not something to absorb.
+4. The preserved assertions in the four test files (FR-012), and that the four SC-003 tests still exist under those names. FR-012 forbids a helper that retries storage errors, such as the one in the HF-107 candidate `5c1d37e`.
 5. New ledger error variants, schema or receipt changes and command-line error classification, against the six changed reports listed under Clarifications (FR-005, FR-009, FR-015).
 
 ## Assumptions

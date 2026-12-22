@@ -225,11 +225,12 @@ pub fn verify_revocation_ssh_sk_ed25519(
     let sshsig_bytes =
         decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
     let payload = revocation_signing_payload(signed);
-    let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
-
-    Ok(VerifiedRevocation {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    let parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
+    let uv_claimed = (parsed.flags & 0x04) != 0;
+    crate::evidence::attach_authenticator_flags_revocation(
+        signed,
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -237,7 +238,9 @@ pub fn verify_revocation_ssh_sk_ed25519(
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+        false,
+        uv_claimed,
+    )
 }
 
 /// Verifies a single OpenSSH `sk-ssh-ed25519@openssh.com` `SSHSIG` [`SignedMandate`] envelope
@@ -247,8 +250,8 @@ pub fn verify_ssh_sk_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate, 
     let sshsig_bytes =
         decode_lower_hex_vec(&signed.signature_hex).map_err(AnchorError::InvalidSignature)?;
     let payload = signing_payload(signed);
-    let _parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
-
+    let parsed = verify_sshsig_blob(&sshsig_bytes, &header.verifying_key, &payload)?;
+    let uv_claimed = (parsed.flags & 0x04) != 0;
     let proof = VerifiedAnchorProof {
         anchor_id: signed.anchor_id.clone(),
         assurance: header.assurance,
@@ -257,11 +260,9 @@ pub fn verify_ssh_sk_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate, 
         valid_from: signed.valid_from,
         valid_until: signed.valid_until,
     };
-
-    Ok(VerifiedMandate {
-        ast: header.ast,
-        proof,
-    })
+    crate::evidence::attach_authenticator_flags_mandate(
+        signed, header.ast, proof, false, uv_claimed,
+    )
 }
 
 struct ParsedSshSig {

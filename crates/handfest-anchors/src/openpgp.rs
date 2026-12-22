@@ -79,10 +79,7 @@ pub fn verify_openpgp_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate,
         valid_until: signed.valid_until,
     };
 
-    Ok(VerifiedMandate {
-        ast: header.ast,
-        proof,
-    })
+    Ok(VerifiedMandate::legacy(header.ast, proof))
 }
 
 /// Hardware-backed OpenPGP / GPG smartcard [`MandateSigner`] (`AssuranceLevel::Passkey`).

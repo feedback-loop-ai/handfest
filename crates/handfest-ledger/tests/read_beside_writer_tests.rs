@@ -78,7 +78,7 @@ fn fixture() -> (VerifiedMandate, ActionRequest, VerifiedFacts) {
         "resource.amount",
         Scalar::Decimal(Decimal::parse("0.0").unwrap()),
     );
-    (VerifiedMandate { ast, proof }, req, facts)
+    (VerifiedMandate::legacy(ast, proof), req, facts)
 }
 
 fn record_permit(ledger: &mut SqliteLedger, offset: i64) {

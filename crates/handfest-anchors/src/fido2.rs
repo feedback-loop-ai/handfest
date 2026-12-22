@@ -26,6 +26,7 @@ pub const FIDO2_ENVELOPE_VERSION: u8 = 1;
 
 /// CTAP2 / WebAuthn `authenticatorData` User Presence (`UP`) flag bit (bit 0).
 pub const FIDO2_FLAG_UP: u8 = 0x01;
+const FIDO2_FLAG_UV: u8 = 0x04;
 
 /// Minimum byte length of raw CTAP2 / WebAuthn `authenticatorData`:
 /// 32-byte `rpIdHash` + 1-byte `flags` + 4-byte `signCount`.
@@ -188,9 +189,11 @@ pub fn verify_revocation_fido2_ed25519(
         &envelope.signature,
     )?;
 
-    Ok(VerifiedRevocation {
-        ast: header.ast,
-        proof: VerifiedAnchorProof {
+    let uv_claimed = (envelope.auth_data[32] & FIDO2_FLAG_UV) != 0;
+    crate::evidence::attach_authenticator_flags_revocation(
+        signed,
+        header.ast,
+        VerifiedAnchorProof {
             anchor_id: signed.anchor_id.clone(),
             assurance: header.assurance,
             signer_key: header.signer_key,
@@ -198,7 +201,9 @@ pub fn verify_revocation_fido2_ed25519(
             valid_from: signed.valid_from,
             valid_until: signed.valid_until,
         },
-    })
+        false,
+        uv_claimed,
+    )
 }
 
 /// Verifies a single FIDO2 / WebAuthn Ed25519 [`SignedMandate`] envelope offline in pure Rust.
@@ -228,10 +233,10 @@ pub fn verify_fido2_ed25519(signed: &SignedMandate) -> Result<VerifiedMandate, A
         valid_until: signed.valid_until,
     };
 
-    Ok(VerifiedMandate {
-        ast: header.ast,
-        proof,
-    })
+    let uv_claimed = (envelope.auth_data[32] & FIDO2_FLAG_UV) != 0;
+    crate::evidence::attach_authenticator_flags_mandate(
+        signed, header.ast, proof, false, uv_claimed,
+    )
 }
 
 /// Auto-discovers a single connected FIDO2 authenticator device via `fido2-token -L`.

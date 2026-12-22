@@ -1,0 +1,10 @@
+{
+  "canonical_words": "HANDFEST v1\nFROM human \"Élodie🌲\" (key: ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc)\nTO agent \"brokkr:hf107-agent\" (key: ed25519:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565)\nDELEGATION max 1 hop\nALLOW git.pr.merge\nON repo \"feedback-loop-ai/*\"\nWHERE context.time >= 2026-11-24T17:00:00Z\n  AND context.time < 2026-11-25T01:00:00Z\n  AND resource.author == \"valentin\"\nLIMIT 2 calls\n",
+  "anchor_id": "hf107-anchor-é🌲",
+  "assurance": "local_key",
+  "actor_kind": "human",
+  "signer_key": "ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
+  "valid_from": 1795539600,
+  "valid_until": 1795568400,
+  "signature_hex": "077987016ec1d28a5692cb8f8efdf4fca3deb8007fef42665c26ec344c3c209b76060d3d49ad273c34240042784d80b6e111432c41eae6f12a1ba3e644a92200"
+}

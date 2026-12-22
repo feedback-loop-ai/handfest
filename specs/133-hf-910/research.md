@@ -10,7 +10,7 @@ SQLite already separates a hot journal from a writer's journal: it needs a non-e
 
 ### Evidence gathered in design
 
-Disposable databases on ext4, Linux 7.0, Python's SQLite 3.46.1. The crate bundles SQLite through `libsqlite3-sys` 0.30.1, so the Rust controls must repeat these observations.
+Disposable databases on ext4, Linux 7.0, Python's SQLite 3.46.1. The crate then bundled SQLite 3.46.0 through `libsqlite3-sys` 0.30.1; since main `c529404` it bundles 3.54.1. The Rust controls must repeat these observations on the bundled build.
 
 | State | Journal header | `/proc/locks` on the database | Read-only new or open connection |
 | --- | --- | --- | --- |

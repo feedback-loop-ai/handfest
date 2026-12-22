@@ -57,6 +57,7 @@ pub enum LedgerError {
     Storage(String),
     Json(serde_json::Error),
     Integrity(String),
+    RevocationEvidenceBindingMismatch,
     QuotaAccounting(String),
     Witness(WitnessError),
 }
@@ -68,6 +69,9 @@ impl fmt::Display for LedgerError {
             Self::Storage(msg) => write!(f, "ledger storage error: {msg}"),
             Self::Json(err) => write!(f, "json serialization error: {err}"),
             Self::Integrity(msg) => write!(f, "ledger integrity error: {msg}"),
+            Self::RevocationEvidenceBindingMismatch => {
+                f.write_str("ledger integrity error: revocation evidence binding mismatch")
+            }
             Self::QuotaAccounting(msg) => write!(f, "quota accounting error: {msg}"),
             Self::Witness(err) => write!(f, "witness error: {err}"),
         }
@@ -82,6 +86,7 @@ impl std::error::Error for LedgerError {
             Self::NotFound(_)
             | Self::Storage(_)
             | Self::Integrity(_)
+            | Self::RevocationEvidenceBindingMismatch
             | Self::QuotaAccounting(_) => None,
         }
     }

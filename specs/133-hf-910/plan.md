@@ -368,12 +368,12 @@ A base writable figure is the whole statement and is an upper bound. The candida
 
 ### Integration
 
-HF-109 and HF-105 have merged into main and HF-107 is in review. None of their sources is in this checkout, so nothing is claimed for them. At integration, and again if HF-107 merges first:
+Main `c529404`, with HF-105, HF-107, HF-109, HF-908 and SQLite 3.54.1, was merged into this checkout before the correction was implemented. The [specification](spec.md#integration) records what that changed. In `rusqlite` 0.41 `Connection::busy_handler` takes `&mut self`, so a test that sets a handler owns its fixture mutably, and `is_readonly` takes `MAIN_DB`. The observations of the bundled library in [research](research.md) were made on 3.46; the Rust controls repeat them on 3.54.1. At integration:
 
 1. `git diff --exit-code <measured> <merged> -- crates/handfest-ledger`. Any difference voids the campaign record: repeat SC-002, SC-003 and FR-004 at the merged revision. If a difference is known beforehand, measure the merged revision.
 2. Run format, Clippy and tests with default and all features at the merged revision, with HF-105's fixtures and test dependencies.
 3. Every read a merged story adds or changes on a read-only handle starts through `begin_read`; a writable open goes through `open_writable_guarded` and `SqliteLedger::init`; any new raw open of a ledger or journal goes through the slot of its inode. No new disk call under the registry mutex.
-4. The four preserved test files keep their assertions and the SC-003 tests their names. The HF-107 candidate `5c1d37e` adds a storage-error retry helper to the concurrent hardening test; FR-012 forbids it, so its presence goes to the operator.
+4. The four preserved test files keep their assertions and the SC-003 tests their names. A storage-error retry helper, as in the HF-107 candidate `5c1d37e`, is forbidden by FR-012.
 5. Check new ledger error variants, schema or receipt changes and command-line error classification against the six changed reports in [contracts](contracts/README.md#compatibility).
 
 No Rust was compiled or run for this revision of the plan. Statements about the checkout come from reading the source and the earlier runs' logs. One Python probe checked that opening a connection takes no file lock ([research](research.md#findings-of-the-tasks-phase)).

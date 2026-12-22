@@ -118,14 +118,19 @@ pub fn encode_lower_hex(bytes: &[u8]) -> String {
 
 /// Decodes exactly 64 lowercase hexadecimal ASCII characters into a 32-byte digest.
 pub fn decode_lower_hex_32(input: &str) -> Result<[u8; 32], &'static str> {
-    if input.len() != 64 {
-        return Err("expected 64 lowercase hex characters");
-    }
+    use crate::envelope::{decode_lower_hex_nibble, validate_lower_hex_exact, ExactHexError};
+
+    validate_lower_hex_exact(input, 32).map_err(|err| match err {
+        ExactHexError::LengthNotRepresentable { .. } | ExactHexError::WrongLength { .. } => {
+            "expected 64 lowercase hex characters"
+        }
+        ExactHexError::InvalidDigit { .. } => "digest must contain only lowercase hex digits",
+    })?;
     let mut bytes = [0u8; 32];
     let raw = input.as_bytes();
     for (i, slot) in bytes.iter_mut().enumerate() {
-        let hi = decode_lower_hex(raw[i * 2])?;
-        let lo = decode_lower_hex(raw[i * 2 + 1])?;
+        let hi = decode_lower_hex_nibble(raw[i * 2]).expect("validated hex hi nibble");
+        let lo = decode_lower_hex_nibble(raw[i * 2 + 1]).expect("validated hex lo nibble");
         *slot = (hi << 4) | lo;
     }
     Ok(bytes)
@@ -136,14 +141,6 @@ pub(crate) fn parse_sha256_digest(input: &str) -> Result<[u8; 32], String> {
         return Err("must start with 'sha256:'".to_string());
     };
     decode_lower_hex_32(hex).map_err(str::to_string)
-}
-
-fn decode_lower_hex(b: u8) -> Result<u8, &'static str> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        _ => Err("digest must contain only lowercase hex digits"),
-    }
 }
 
 pub(crate) fn fmt_sha256_digest(bytes: &[u8; 32], f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -1071,3 +1071,177 @@ fn gate_engine_record_chain_unavailable_denial_uses_empty_chain_ids_and_exact_re
         0
     );
 }
+
+#[expect(
+    dead_code,
+    reason = "issuer statements and bounded workers run in the anchors, MCP and approver targets; the cutoff cases run in the CLI targets; the Cargo artifact resolver runs in the anchors, approver and CLI unit targets"
+)]
+#[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
+mod shared_fixtures;
+
+fn hf107_check_fido_binding(
+    sm: &handfest_anchors::SignedMandate,
+    key: &handfest_core::ast::KeyId,
+    vm: &handfest_core::gate::VerifiedMandate,
+) -> Result<(), handfest_core::evidence::EvidenceBindingError> {
+    let view = handfest_core::evidence::CheckedMandateEnvelopeView::new(
+        &sm.canonical_words,
+        handfest_core::evidence::EnvelopeProofView {
+            anchor_id: &sm.anchor_id,
+            assurance: handfest_core::AssuranceLevel::Passkey,
+            actor_kind: handfest_core::ActorKind::Human,
+            signer_key: key,
+            valid_from: sm.valid_from,
+            valid_until: sm.valid_until,
+        },
+        &sm.signature_hex,
+    )?;
+    handfest_core::evidence::check_mandate_binding(&view, vm)
+}
+
+mod hf107_pep_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use handfest_anchors::{
+        format_fido2_ed25519_key_id, signing_payload, verify_fido2_ed25519, SignedMandate,
+        DEFAULT_FIDO2_RP_ID,
+    };
+    use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, ResourceSel};
+    use handfest_core::cnl::render_canonical;
+    use handfest_core::evidence::{
+        ClaimSource, EvidenceBindingError, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::gate::ChainStructureError;
+    use handfest_core::ActorKind;
+    use handfest_pep::PepError;
+
+    fn assert_stored_fido_evidence(
+        engine: &GateEngine<FixedClock, SqliteLedger>,
+        signed_a: &SignedMandate,
+        signed_b: &SignedMandate,
+        fido_key: &KeyId,
+        expected_id: &handfest_core::ast::MandateId,
+        uv_src: &ClaimSource,
+    ) {
+        assert_eq!(engine.chain_ids(), &[*expected_id]);
+        assert_eq!(engine.verified_chain().len(), 1);
+        let stored = &engine.verified_chain()[0];
+        assert_eq!(hf107_check_fido_binding(signed_a, fido_key, stored), Ok(()));
+        assert_eq!(
+            hf107_check_fido_binding(signed_b, fido_key, stored),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        assert_eq!(
+            stored.inspect(EvidenceRequirement::UserPresence),
+            Ok(EvidenceStatus::Verified)
+        );
+        assert_eq!(
+            stored.satisfies(EvidenceRequirement::UserPresence),
+            Ok(EvidenceDecision::Satisfied)
+        );
+        assert_eq!(
+            stored.inspect(EvidenceRequirement::UserVerification),
+            Ok(EvidenceStatus::ClaimedOnly {
+                source: uv_src.clone()
+            })
+        );
+        assert_eq!(
+            stored.satisfies(EvidenceRequirement::UserVerification),
+            Ok(EvidenceDecision::Unsatisfied)
+        );
+    }
+
+    #[test]
+    fn hf107_replacement_preserves_attached_evidence_and_recovers_on_empty_chain() {
+        let dir = tempdir().unwrap();
+        let ledger = SqliteLedger::open(dir.path().join("hf107_pep.sqlite")).unwrap();
+        let (human, fido, actor) = (
+            Ed25519Keypair::from_secret_bytes([71u8; 32]),
+            Ed25519Keypair::from_secret_bytes([72u8; 32]),
+            Ed25519Keypair::from_secret_bytes([73u8; 32]),
+        );
+
+        let initial_chain =
+            verify_mandate_chain(&[make_signed_mandate(&human, &actor.key_id(), 5).1]).unwrap();
+        let mut engine =
+            GateEngine::new(initial_chain, actor.key_id(), ledger, FixedClock::new(NOW)).unwrap();
+
+        let fido_key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
+        let fido_ast = HandfestAstBuilder {
+            parent: None,
+            from: ActorDecl::new(ActorKind::Human, "Alice", fido_key.clone(), BTreeMap::new())
+                .unwrap(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", actor.key_id(), BTreeMap::new()).unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.pr.merge").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let mk_fido = |counter: u32| {
+            let mut sm = SignedMandate {
+                canonical_words: render_canonical(&fido_ast),
+                anchor_id: "fido-pep".into(),
+                assurance: "passkey".into(),
+                actor_kind: "human".into(),
+                signer_key: fido_key.to_string(),
+                valid_from: VALID_FROM,
+                valid_until: VALID_UNTIL,
+                signature_hex: String::new(),
+            };
+            sm.signature_hex = shared_fixtures::build_fido2_assertion_hex(
+                &fido,
+                DEFAULT_FIDO2_RP_ID,
+                0x05,
+                counter,
+                &signing_payload(&sm),
+            );
+            sm
+        };
+        let signed_a = mk_fido(1);
+        let signed_b = mk_fido(2);
+        let verified_a = verify_fido2_ed25519(&signed_a).unwrap();
+        let verified_b = verify_fido2_ed25519(&signed_b).unwrap();
+        assert_eq!(verified_a.ast, verified_b.ast);
+        assert_eq!(verified_a.proof, verified_b.proof);
+        assert_eq!(verified_a, verified_b);
+        assert_eq!(
+            hf107_check_fido_binding(&signed_a, &fido_key, &verified_a),
+            Ok(())
+        );
+        assert_eq!(
+            hf107_check_fido_binding(&signed_b, &fido_key, &verified_b),
+            Ok(())
+        );
+        let expected_id = verified_a.ast.mandate_id();
+        engine.replace_verified_chain(vec![verified_a]).unwrap();
+
+        let uv_src = ClaimSource::SignedAuthenticatorFlag {
+            signer_key: fido_key.clone(),
+            anchor_id: "fido-pep".into(),
+        };
+        assert_stored_fido_evidence(
+            &engine,
+            &signed_a,
+            &signed_b,
+            &fido_key,
+            &expected_id,
+            &uv_src,
+        );
+        assert!(matches!(
+            engine.replace_verified_chain(vec![]).unwrap_err(),
+            PepError::ChainStructure(ChainStructureError::EmptyChain)
+        ));
+        assert_stored_fido_evidence(
+            &engine,
+            &signed_a,
+            &signed_b,
+            &fido_key,
+            &expected_id,
+            &uv_src,
+        );
+    }
+}
