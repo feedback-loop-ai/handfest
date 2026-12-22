@@ -49,6 +49,20 @@ impl Tick {
 pub(crate) struct Clock {
     #[cfg(test)]
     controlled: Option<Controlled>,
+    #[cfg(test)]
+    watcher: Option<Watcher>,
+}
+
+/// Test-only hook that runs before each sample with the name of the sampling thread.
+#[cfg(test)]
+#[derive(Clone)]
+struct Watcher(std::sync::Arc<dyn Fn(&str) + Send + Sync>);
+
+#[cfg(test)]
+impl std::fmt::Debug for Watcher {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Watcher")
+    }
 }
 
 /// Test-only tick source. `stepping` advances by each pause, otherwise only the test advances it.
@@ -63,6 +77,10 @@ struct Controlled {
 
 impl Clock {
     pub(crate) fn now(&self) -> Tick {
+        #[cfg(test)]
+        if let Some(Watcher(watch)) = &self.watcher {
+            watch(thread::current().name().unwrap_or_default());
+        }
         #[cfg(test)]
         if let Some(controlled) = &self.controlled {
             let now = controlled.now.load(std::sync::atomic::Ordering::SeqCst);
@@ -111,12 +129,29 @@ impl Clock {
                 samples: std::sync::Arc::default(),
                 stepping,
             }),
+            watcher: None,
+        }
+    }
+
+    /// Same clock with a hook that decides from the sampling thread what happens before a sample.
+    pub(crate) fn watched(&self, watch: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self {
+            watcher: Some(Watcher(std::sync::Arc::new(watch))),
+            ..self.clone()
         }
     }
 
     pub(crate) fn samples(&self) -> u64 {
         let controlled = self.controlled.as_ref().expect("controlled clock");
         controlled.samples.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Moves the clock forward to `ns`. It never goes back.
+    pub(crate) fn advance_to(&self, ns: u64) {
+        let controlled = self.controlled.as_ref().expect("controlled clock");
+        controlled
+            .now
+            .fetch_max(ns, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub(crate) fn set_ns(&self, ns: u64) {

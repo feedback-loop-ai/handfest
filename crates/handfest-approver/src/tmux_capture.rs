@@ -7,7 +7,7 @@ use std::time::Duration;
 use handfest_anchors::{AnchorError, CommandOutput};
 
 use super::tmux_command::BoundedCommandOutcome;
-use super::tmux_deadline::{Clock, Owner, Pending, Tick, Waited};
+use super::tmux_deadline::{Clock, Observed, Owner, Pending, Tick, Waited};
 use super::tmux_launch::{spawn_with, Launch, OwnedChild, Spawned, Taken};
 
 /// Maximum bytes captured from one subprocess stream.
@@ -121,15 +121,12 @@ impl OrdinaryCommand<'_> {
         let outcome = self
             .take_child()
             .and_then(|running| running.collect(&clock, deadline));
-        if !clock.now().is_before(deadline) {
-            return BoundedCommandOutcome::TimedOut;
-        }
-        match outcome {
-            Err(Stopped::Expired) => BoundedCommandOutcome::TimedOut,
-            Err(Stopped::Failed(detail)) => {
+        match Observed::after(&clock, || outcome).admit(deadline) {
+            Err(_) | Ok(Err(Stopped::Expired)) => BoundedCommandOutcome::TimedOut,
+            Ok(Err(Stopped::Failed(detail))) => {
                 BoundedCommandOutcome::Completed(Err(capture_error(program, detail)))
             }
-            Ok((status, output)) => {
+            Ok(Ok((status, output))) => {
                 BoundedCommandOutcome::Completed(command_result(program, status, output))
             }
         }
@@ -216,6 +213,8 @@ pub(crate) fn command_result(
     })
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use self::native::classify_read;
 #[cfg(unix)]
 pub(crate) use self::native::{Drain, DrainStep};
 
@@ -248,6 +247,20 @@ mod native {
         end: Option<Observed<DrainStep>>,
     }
 
+    /// Meaning of one read behind `captured` bytes.
+    pub(crate) fn classify_read(read: Result<usize, Errno>, captured: usize) -> DrainStep {
+        match read {
+            Err(Errno::AGAIN) => DrainStep::Empty,
+            Err(Errno::INTR) => DrainStep::Bytes(0),
+            Ok(0) => DrainStep::End,
+            Err(err) => DrainStep::Failed(err.to_string()),
+            Ok(count) if captured + count > MAX_CAPTURE_BYTES => {
+                DrainStep::Failed(oversized().to_string())
+            }
+            Ok(count) => DrainStep::Bytes(count),
+        }
+    }
+
     impl Drain {
         pub(crate) fn new(pipe: OwnedFd) -> io::Result<Self> {
             fcntl_setfl(&pipe, fcntl_getfl(&pipe)? | OFlags::NONBLOCK)?;
@@ -263,15 +276,9 @@ mod native {
             let start = self.bytes.len();
             while let Some(pipe) = &self.pipe {
                 let mut chunk = [0; 8192];
-                let read = Observed::after(clock, || match rustix::io::read(pipe, &mut chunk) {
-                    Err(Errno::AGAIN) => DrainStep::Empty,
-                    Err(Errno::INTR) => DrainStep::Bytes(0),
-                    Ok(0) => DrainStep::End,
-                    Err(err) => DrainStep::Failed(err.to_string()),
-                    Ok(count) if self.bytes.len() + count > MAX_CAPTURE_BYTES => {
-                        DrainStep::Failed(oversized().to_string())
-                    }
-                    Ok(count) => DrainStep::Bytes(count),
+                let captured = self.bytes.len();
+                let read = Observed::after(clock, || {
+                    classify_read(rustix::io::read(pipe, &mut chunk), captured)
                 });
                 match read.value() {
                     DrainStep::Empty => break,

@@ -425,6 +425,15 @@ impl RecordReader {
     }
 }
 
+/// Failure of a decision that may not publish a result.
+pub(crate) fn withheld(decision: &PopupDecision) -> RoleFailure {
+    match decision {
+        PopupDecision::TimedOut => RoleFailure::Expired,
+        PopupDecision::Io(detail) => RoleFailure::Failed(detail.clone()),
+        _ => RoleFailure::Cancelled,
+    }
+}
+
 /// Exact private evidence that accompanies an approval of `role`.
 pub(crate) fn confirmation(paths: &AttemptPaths, role: &str) -> Vec<u8> {
     format!(
@@ -470,9 +479,14 @@ pub(crate) fn stage_decision(
 /// Files of the worker on their retained owner.
 struct WorkerFiles {
     ledger: Ledger,
-    /// Keeps the release lock of this description until the process ends.
-    release: Option<File>,
-    lease: Option<LeaseProbe>,
+    held: Option<Held>,
+}
+
+/// Release lock and authority of the worker, both taken before the activation.
+struct Held {
+    /// Keeps the lock of this description until the process ends.
+    _release: File,
+    lease: LeaseProbe,
 }
 
 /// Process resources of the worker. Tests connect them to local fixtures.
@@ -539,8 +553,7 @@ impl Worker {
             "handfest-worker-files",
             WorkerFiles {
                 ledger: Ledger::default(),
-                release: None,
-                lease: None,
+                held: None,
             },
         )
         .map_err(RoleFailure::failed)?;
@@ -604,12 +617,7 @@ impl Worker {
     }
 
     fn complete(&self, decision: PopupDecision, settled: &Settled) -> Result<Record, RoleFailure> {
-        let bytes = match (&decision, decision.bytes()) {
-            (_, Some(bytes)) => bytes,
-            (PopupDecision::TimedOut, None) => return Err(RoleFailure::Expired),
-            (PopupDecision::Io(detail), None) => return Err(RoleFailure::Failed(detail.clone())),
-            (_, None) => return Err(RoleFailure::Cancelled),
-        };
+        let bytes = decision.bytes().ok_or_else(|| withheld(&decision))?;
         let evidence =
             (decision == PopupDecision::Approved).then(|| confirmation(&self.env.paths, "worker"));
         let (clock, limit) = (self.env.clock.clone(), self.env.limit);
@@ -639,14 +647,16 @@ impl WorkerFiles {
         }
         // Only the end of this process releases the lock, after its last stream access.
         std::mem::forget(lock);
-        self.release = Some(release);
-        self.lease = Some(LeaseProbe::open(paths)?);
+        self.held = Some(Held {
+            _release: release,
+            lease: LeaseProbe::open(paths)?,
+        });
         Ok(())
     }
 
     fn require_live(&self) -> Result<(), RoleFailure> {
-        match &self.lease {
-            Some(lease) if self.release.is_some() && lease.is_live() => Ok(()),
+        match &self.held {
+            Some(held) if held.lease.is_live() => Ok(()),
             _ => Err(RoleFailure::Cancelled),
         }
     }
@@ -660,11 +670,12 @@ impl WorkerFiles {
         limit: Tick,
     ) -> Result<(), RoleFailure> {
         let directory = Arc::new(open_private(directory)?);
-        let Self { ledger, lease, .. } = self;
+        let Self { ledger, held } = self;
         let mut permit = || {
             if !clock.now().is_before(limit) {
                 Err(Refusal::Expired)
-            } else if directory.is_live() && lease.as_ref().is_some_and(LeaseProbe::is_live) {
+            } else if directory.is_live() && held.as_ref().is_some_and(|held| held.lease.is_live())
+            {
                 Ok(())
             } else {
                 Err(Refusal::Revoked)

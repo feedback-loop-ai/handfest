@@ -132,11 +132,17 @@ fn storage_error(action: &str, err: impl std::fmt::Display) -> PromptError {
     PromptError::Io(format!("failed to {action} private tmux storage: {err}"))
 }
 
+/// Whether nobody but `user` and the superuser can replace an entry of a directory.
+pub(crate) const fn is_trusted_base(owner: u32, mode: RawMode, user: u32) -> bool {
+    const WRITABLE_BY_OTHERS: RawMode = 0o022;
+    const STICKY: RawMode = 0o1000;
+    let is_trusted_owner = owner == 0 || owner == user;
+    is_trusted_owner && (mode & WRITABLE_BY_OTHERS == 0 || mode & STICKY != 0)
+}
+
 /// Opens the configured temporary directory after resolving trusted system aliases.
 fn open_base(configured: &Path) -> Result<Arc<Directory>, PromptError> {
     use std::os::unix::ffi::OsStrExt;
-    const WRITABLE_BY_OTHERS: RawMode = 0o022;
-    const STICKY: RawMode = 0o1000;
     let raw = configured.as_os_str().as_bytes();
     if !raw.starts_with(b"/") || raw.split(|&byte| byte == b'/').any(|part| part == b".") {
         return Err(storage_error("use", "base must be absolute without dots"));
@@ -145,12 +151,37 @@ fn open_base(configured: &Path) -> Result<Arc<Directory>, PromptError> {
         .canonicalize()
         .map_err(|err| storage_error("resolve", err))?;
     let (base, stat) = Directory::open(&resolved).map_err(|err| storage_error("open", err))?;
-    let is_trusted_owner = stat.st_uid == 0 || stat.st_uid == rustix::process::geteuid().as_raw();
-    let is_protected = stat.st_mode & WRITABLE_BY_OTHERS == 0 || stat.st_mode & STICKY != 0;
-    if is_trusted_owner && is_protected {
+    let user = rustix::process::geteuid().as_raw();
+    if is_trusted_base(stat.st_uid, stat.st_mode, user) {
         Ok(Arc::new(base))
     } else {
         Err(storage_error("use", "base is not trusted"))
+    }
+}
+
+/// Creates the private parent under a drawn name that nobody uses yet.
+pub(crate) fn create_parent(
+    ledger: &mut Ledger,
+    base: &Arc<Directory>,
+    mut draw: impl FnMut() -> Result<[u8; 16], PromptError>,
+) -> Result<Arc<Directory>, PromptError> {
+    for _ in 0..MAX_PARENT_ATTEMPTS {
+        let name = format!("{PARENT_PREFIX}{}", encode_lower_hex(&draw()?));
+        match ledger.create_directory(base, &name) {
+            Err(Errno::EXIST) => {}
+            result => return result.map_err(|err| storage_error("create", err)),
+        }
+    }
+    Err(storage_error("create", "no unused name found"))
+}
+
+/// Public reason for a result file that supplied no content.
+pub(crate) const fn unread_result(fault: ReadFault) -> &'static str {
+    match fault {
+        ReadFault::Absent => "tmux approval prompt completed without confirmation",
+        ReadFault::Invalid => "tmux approval prompt produced invalid confirmation file",
+        ReadFault::Unreadable => "tmux approval prompt confirmation file unreadable",
+        ReadFault::ReadFailed => "tmux approval prompt confirmation file read failed",
     }
 }
 
@@ -178,17 +209,6 @@ impl AttemptFiles {
         }
     }
 
-    fn create_parent(&mut self, base: &Arc<Directory>) -> Result<Arc<Directory>, PromptError> {
-        for _ in 0..MAX_PARENT_ATTEMPTS {
-            let name = format!("{PARENT_PREFIX}{}", encode_lower_hex(&fresh_token()?));
-            match self.ledger.create_directory(base, &name) {
-                Err(Errno::EXIST) => {}
-                result => return result.map_err(|err| storage_error("create", err)),
-            }
-        }
-        Err(storage_error("create", "no unused name found"))
-    }
-
     /// Creates the parent, the live tree with its lease and the ownership records. Returns the
     /// directory of the foreground role.
     fn prepare(
@@ -198,7 +218,7 @@ impl AttemptFiles {
         initial: ServerState,
     ) -> Result<PathBuf, PromptError> {
         let base = open_base(configured_base)?;
-        let parent = self.create_parent(&base)?;
+        let parent = create_parent(&mut self.ledger, &base, fresh_token)?;
         let basename = format!(
             "{ATTEMPT_PREFIX}{}-{}-{}",
             self.limit.ns(),
@@ -237,17 +257,12 @@ impl AttemptFiles {
 
     /// Reads the proposal and, for an approval, its confirmation record.
     fn evaluate(&self) -> Result<Proposal, &'static str> {
-        let invalid = "tmux approval prompt produced invalid confirmation file";
+        let invalid = unread_result(ReadFault::Invalid);
         let tree = self.tree.as_ref().ok_or(invalid)?;
         let directory = tree.proposal.as_ref().ok_or(invalid)?;
         let bytes = directory
             .read_private(RESULT_FILE, MAX_RESULT_BYTES)
-            .map_err(|fault| match fault {
-                ReadFault::Absent => "tmux approval prompt completed without confirmation",
-                ReadFault::Invalid => invalid,
-                ReadFault::Unreadable => "tmux approval prompt confirmation file unreadable",
-                ReadFault::ReadFailed => "tmux approval prompt confirmation file read failed",
-            })?;
+            .map_err(unread_result)?;
         match bytes.as_slice() {
             b"denied\n" => return Ok(Proposal::Denied),
             b"approved\n" => {}

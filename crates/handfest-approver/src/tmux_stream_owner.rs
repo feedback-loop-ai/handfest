@@ -170,7 +170,7 @@ pub(crate) struct StreamJob {
     pub(crate) settled: Pending<Settled>,
 }
 
-fn decision_of(err: PromptError) -> PopupDecision {
+pub(crate) fn decision_of(err: PromptError) -> PopupDecision {
     match err {
         PromptError::Io(detail) => PopupDecision::Io(detail),
         err => PopupDecision::Io(err.to_string()),
@@ -288,6 +288,14 @@ fn resolve_result(result: &Path) -> Result<(Arc<Directory>, String), PromptError
     let resolved = parent.canonicalize().map_err(|err| failed(&err))?;
     let (directory, _) = Directory::open(&resolved).map_err(|err| failed(&err))?;
     Ok((Arc::new(directory), name.to_string()))
+}
+
+/// Public outcome of a publication that was rolled back.
+pub(crate) fn rolled_back(refusal: Refusal) -> Result<InternalPopupOutcome, PromptError> {
+    match refusal {
+        Refusal::Failed(detail) => Err(PromptError::Io(detail)),
+        Refusal::Expired | Refusal::Revoked => Ok(InternalPopupOutcome::TimedOut),
+    }
 }
 
 /// Outcome of a direct request together with the state of its private files.
@@ -425,10 +433,7 @@ impl DirectRun {
         match publication.wait(&self.clock, self.limit) {
             Waited::Ready(Ok(Publication::Installed)) => DirectReport::clean(Ok(outcome)),
             Waited::Ready(Ok(Publication::RolledBack(refusal, rollback))) => DirectReport {
-                outcome: match refusal {
-                    Refusal::Failed(detail) => Err(PromptError::Io(detail)),
-                    Refusal::Expired | Refusal::Revoked => Ok(InternalPopupOutcome::TimedOut),
-                },
+                outcome: rolled_back(refusal),
                 cleanup: Some(rollback),
             },
             Waited::Ready(Err(err)) => DirectReport::clean(Err(err)),

@@ -1,26 +1,34 @@
 //! Retained owners, revocation, rollback, retirement, state transitions and capacity.
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use nix::sys::signal::{SigSet, Signal};
 use rustix::fs::{flock, FlockOperation};
+use rustix::io::Errno;
+use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
-use super::tests::{free_slots, isolated_in, registration, Job};
-use super::tmux_attempt::{denied, pause_after, timed_out, Attempt, Disposal, Outer, Proposal};
+use super::tests::{free_slots, isolated_in, registration, unlock, Job};
+use super::tmux_attempt::{
+    create_parent, denied, is_trusted_base, pause_after, timed_out, unread_result, Attempt,
+    Disposal, Outer, Proposal,
+};
 use super::tmux_control::{Cutoff, CLEANUP_GRACE};
-use super::tmux_deadline::Clock;
+use super::tmux_deadline::{Clock, Pending, Tick};
 use super::tmux_launch::{Disposition, DispositionSource};
 use super::tmux_lifetime::{
     BindingEvidence, KernelBinding, RecordAccess, ServerState, StateLock, TransitionFault,
     STATE_FILE,
 };
-use super::tmux_namespace::{Directory, Fault};
+use super::tmux_namespace::{Directory, Fault, ReadFault};
 use super::tmux_reservation::{Ownership, ServerPool};
 use super::tmux_retirement::{
     probe_release, Dispatch, ProcessView, Release, ReleaseProof, SubmissionFacts,
@@ -49,9 +57,12 @@ fn trial(initial: ServerState) -> Trial {
 }
 
 fn trial_within(budget: Duration, initial: ServerState) -> Trial {
+    trial_on(Clock::default(), budget, initial)
+}
+
+fn trial_on(clock: Clock, budget: Duration, initial: ServerState) -> Trial {
     let base = tempfile::TempDir::new().unwrap();
     let pool = new_pool();
-    let clock = Clock::default();
     let attempt = Attempt::begin(&clock, clock.now().plus(budget).unwrap()).unwrap();
     let paths = attempt.prepare(base.path().to_path_buf(), "view\n".to_string(), initial);
     let (display, _) = paths.unwrap().unwrap();
@@ -66,8 +77,12 @@ fn trial_within(budget: Duration, initial: ServerState) -> Trial {
 }
 
 impl Trial {
+    fn root(&self) -> PathBuf {
+        self.display.ancestors().nth(2).unwrap().to_path_buf()
+    }
+
     fn outer(&self) -> PathBuf {
-        self.display.ancestors().nth(2).unwrap().join("result.txt")
+        self.root().join("result.txt")
     }
 }
 
@@ -377,10 +392,10 @@ fn tmux_release_evidence_is_pending_until_every_part_is_present() {
     };
     let lifetime = exclusive("foreground.lock");
     assert_eq!(probe_absent(&held, REGISTERED), Release::Pending);
-    drop(lifetime);
+    unlock(lifetime);
     let state = exclusive(STATE_FILE);
     assert_eq!(probe_absent(&held, REGISTERED), Release::Pending);
-    drop(state);
+    unlock(state);
     assert!(matches!(
         probe_absent(&held, REGISTERED),
         Release::Proven(_)
@@ -649,7 +664,7 @@ fn tmux_publication_rechecks_exclusion() {
     );
     assert!(!trial.outer().exists(), "no outer result without exclusion");
     assert_eq!(free_slots(trial.pool), 1, "no credit");
-    drop(lifetime);
+    unlock(lifetime);
     assert_eq!(
         trial.attempt.publish(Proposal::Approved),
         Some(Outer::Installed(ServerState::Finished))
@@ -937,4 +952,516 @@ fn tmux_attempt_files_are_checked_before_their_bytes_count() {
         );
     };
     assert_eq!(evaluate(&foreign_confirmation), Err(invalid));
+}
+
+#[test]
+fn tmux_storage_base_must_exclude_other_writers() {
+    for (owner, mode, trusted) in [
+        (1_000, 0o700, true),
+        (0, 0o755, true),
+        (0, 0o1777, true),
+        (1_000, 0o1770, true),
+        (0, 0o777, false),
+        (1_000, 0o720, false),
+        (1_000, 0o702, false),
+        (1_001, 0o700, false),
+        (1_001, 0o1777, false),
+    ] {
+        assert_eq!(
+            is_trusted_base(owner, mode, 1_000),
+            trusted,
+            "{owner} {mode:o}"
+        );
+    }
+}
+
+#[test]
+fn tmux_private_parent_uses_only_an_unused_name() {
+    let base = tempfile::TempDir::new().unwrap();
+    let (directory, _) = Directory::open(base.path()).unwrap();
+    let directory = Arc::new(directory);
+    let taken = format!("handfest-private-{}", "07".repeat(16));
+    fs::create_dir(base.path().join(&taken)).unwrap();
+    let mut ledger = Ledger::default();
+
+    let mut draws = [[9; 16], [7; 16], [7; 16]].to_vec();
+    let created = create_parent(&mut ledger, &directory, || Ok(draws.pop().unwrap())).unwrap();
+    assert!(created
+        .path()
+        .ends_with(format!("handfest-private-{}", "09".repeat(16))));
+
+    let mut drawn = 0;
+    let exhausted = create_parent(&mut ledger, &directory, || {
+        drawn += 1;
+        Ok([7; 16])
+    });
+    assert!(format!("{exhausted:?}").contains("no unused name found"));
+    assert_eq!(drawn, 64);
+    let failed = PromptError::Io("no entropy".to_string());
+    let refused = create_parent(&mut ledger, &directory, || {
+        Err(PromptError::Io("no entropy".to_string()))
+    });
+    assert_eq!(refused.unwrap_err().to_string(), failed.to_string());
+    assert_eq!(ledger.dispose(None), Rollback::Complete);
+    // The name that somebody else holds is never touched.
+    assert!(base.path().join(taken).exists());
+}
+
+#[test]
+fn tmux_storage_faults_keep_their_meaning() {
+    for (errno, fault, read) in [
+        (Errno::NOENT, Fault::Absent, ReadFault::Absent),
+        (Errno::EXIST, Fault::Foreign, ReadFault::Unreadable),
+        (Errno::NOTEMPTY, Fault::Foreign, ReadFault::Unreadable),
+        (Errno::NOTDIR, Fault::Foreign, ReadFault::Unreadable),
+        (Errno::LOOP, Fault::Foreign, ReadFault::Invalid),
+        (Errno::INTR, Fault::Transient, ReadFault::Unreadable),
+        (Errno::AGAIN, Fault::Transient, ReadFault::Unreadable),
+        (Errno::BUSY, Fault::Transient, ReadFault::Unreadable),
+        (Errno::NFILE, Fault::Transient, ReadFault::Unreadable),
+        (Errno::MFILE, Fault::Transient, ReadFault::Unreadable),
+        (Errno::NXIO, Fault::Fatal, ReadFault::Invalid),
+        (Errno::ACCESS, Fault::Fatal, ReadFault::Unreadable),
+    ] {
+        assert_eq!(
+            (Fault::from(errno), ReadFault::from(errno)),
+            (fault, read),
+            "{errno}"
+        );
+    }
+    let reasons = [
+        (ReadFault::Absent, "completed without confirmation"),
+        (ReadFault::Invalid, "produced invalid confirmation file"),
+        (ReadFault::Unreadable, "confirmation file unreadable"),
+        (ReadFault::ReadFailed, "confirmation file read failed"),
+    ];
+    for (fault, reason) in reasons {
+        assert_eq!(
+            unread_result(fault),
+            format!("tmux approval prompt {reason}")
+        );
+    }
+}
+
+#[test]
+fn tmux_attempt_without_files_proves_nothing() {
+    let clock = Clock::default();
+    let limit = clock.now().plus(Duration::from_secs(10)).unwrap();
+    let attempt = Attempt::begin(&clock, limit).unwrap();
+    let invalid = "tmux approval prompt produced invalid confirmation file";
+    assert_eq!(attempt.evaluate(), Some(Err(invalid)));
+    assert_eq!(attempt.probe_release(), Some(Release::Pending));
+    assert_eq!(attempt.publish(Proposal::Approved), Some(Outer::Invalid));
+    // A result exists only after a terminal event.
+    let Err(PromptError::Io(detail)) = attempt.conclude() else {
+        panic!("a live attempt has no result");
+    };
+    assert!(detail.contains("no recorded result"), "{detail}");
+    assert_eq!(attempt.dispose(), Some(Disposal::Complete));
+    attempt.revoke(denied("operator denied tmux prompt"));
+    assert_eq!(attempt.conclude(), denied("operator denied tmux prompt"));
+}
+
+#[test]
+fn tmux_lost_file_owner_ends_the_attempt_with_an_error() {
+    let trial = trial(ServerState::Admitted);
+    trial.attempt.observe(Box::new(|_| panic!("fixture panic")));
+    trial.attempt.record_dispatch(Dispatch::Possible);
+    assert_eq!(trial.attempt.probe_release(), None);
+    let Err(PromptError::Io(detail)) = trial.attempt.conclude() else {
+        panic!("a lost owner is an error");
+    };
+    assert_eq!(detail, "tmux popup file owner ended unexpectedly");
+    assert_eq!(
+        free_slots(trial.pool),
+        1,
+        "a lost owner returns no capacity"
+    );
+}
+
+/// Runs `raise` once, when the file owner samples the clock while `due` holds.
+fn raised(clock: &Clock, due: impl Fn() -> bool + Send + Sync + 'static, raise: Raise) -> Clock {
+    let fired = AtomicBool::new(false);
+    let source = clock.clone();
+    clock.watched(move |thread| {
+        if thread == "handfest-attempt" && due() && !fired.swap(true, Ordering::SeqCst) {
+            raise(&source);
+        }
+    })
+}
+
+type Raise = Box<dyn Fn(&Clock) + Send + Sync>;
+
+#[test]
+fn tmux_admission_needs_live_authority() {
+    let ended = |clock: &Clock| clock.advance_to(2_000_000_000);
+    // The clock moves on the owner thread, inside the wait for the contended record.
+    let clock = Clock::controlled(1_000, false);
+    let contended = Arc::new(AtomicBool::new(false));
+    let due = Arc::clone(&contended);
+    let watched = raised(&clock, move || due.load(Ordering::SeqCst), Box::new(ended));
+    let waiting = trial_on(watched, Duration::from_secs(1), ServerState::Waiting);
+    let job = Job::of(&waiting.display);
+    let record = job.open(STATE_FILE);
+    let held = StateLock::try_acquire(&record).unwrap();
+    contended.store(true, Ordering::SeqCst);
+    let admitted = waiting.attempt.request_admission();
+    let answer = eventual_reply(&admitted);
+    assert!(
+        format!("{answer:?}").contains("admission expired"),
+        "{answer:?}"
+    );
+    drop(held);
+    assert!(job.is_state(ServerState::Waiting));
+
+    // Revocation before the request leaves the record closed.
+    let trial = trial(ServerState::Waiting);
+    let job = Job::of(&trial.display);
+    let record = job.open(STATE_FILE);
+    trial.attempt.revoke(denied("ended"));
+    let answer = eventual_reply(&trial.attempt.request_admission());
+    assert!(
+        format!("{answer:?}").contains("admission was revoked"),
+        "{answer:?}"
+    );
+    assert_eq!(
+        StateLock::try_acquire(&record).unwrap().state(),
+        Some(ServerState::Closed)
+    );
+}
+
+/// Waits in real time, whatever clock the attempt uses.
+fn eventual_reply<T>(pending: &Pending<T>) -> T {
+    let clock = Clock::default();
+    let limit = clock.now().plus(Duration::from_secs(10)).unwrap();
+    loop {
+        if let Some(observed) = pending.poll().expect("the owner lives") {
+            return observed.admit(Tick::from_ns(u64::MAX)).unwrap();
+        }
+        assert!(clock.now().is_before(limit), "no reply");
+        clock.pause(limit);
+    }
+}
+
+/// Finished approval whose publication meets `raise` once, when the file owner samples the clock
+/// while `entry` exists in the tree.
+fn publish_against(entry: &'static str, raise: fn(&Clock, &Path)) -> (Option<Outer>, Trial) {
+    let clock = Clock::controlled(1_000, false);
+    let root = Arc::new(OnceLock::<PathBuf>::new());
+    let (exists, raised_in) = (Arc::clone(&root), Arc::clone(&root));
+    let watched = raised(
+        &clock,
+        move || exists.get().is_some_and(|root| root.join(entry).exists()),
+        Box::new(move |clock| raise(clock, raised_in.get().unwrap())),
+    );
+    let trial = trial_on(watched, Duration::from_secs(1), ServerState::Admitted);
+    trial.attempt.record_dispatch(Dispatch::Possible);
+    Job::of(&trial.display).finish(b"approved\n");
+    root.set(trial.root()).unwrap();
+    (trial.attempt.publish(Proposal::Approved), trial)
+}
+
+#[test]
+fn tmux_publication_rechecks_authority_around_its_installation() {
+    for entry in [".stage-result.txt", "result.txt"] {
+        let (outer, trial) = publish_against(entry, |clock, _| clock.advance_to(2_000_000_000));
+        assert_eq!(outer, None, "{entry}");
+        assert!(!trial.outer().exists(), "{entry}");
+        assert_eq!(trial.attempt.conclude(), timed_out());
+        let Trial { base, attempt, .. } = trial;
+        drop(attempt);
+        eventually("late disposal", || {
+            fs::read_dir(base.path()).unwrap().next().is_none()
+        });
+    }
+}
+
+#[test]
+fn tmux_publication_requires_its_live_tree_and_exact_bytes() {
+    // An overwritten result is removed again and never counts.
+    let (outer, trial) = publish_against("result.txt", |_, root| {
+        fs::write(root.join("result.txt"), "approved!").unwrap();
+    });
+    let detail = "popup result differs after its installation".to_string();
+    let differs = Outer::Failed(Refusal::Failed(detail), Rollback::Complete);
+    assert_eq!(outer, Some(differs));
+    assert!(!trial.outer().exists());
+    assert_eq!(trial.attempt.dispose(), Some(Disposal::Complete));
+
+    // A moved tree receives no result, even while its original handle stays valid.
+    let (outer, trial) = publish_against(".stage-result.txt", |_, root| {
+        fs::rename(root, root.with_file_name("moved")).unwrap();
+    });
+    let expired = Outer::Failed(Refusal::Expired, Rollback::Complete);
+    assert_eq!(outer, Some(expired));
+    let moved = trial.root().with_file_name("moved");
+    for name in ["result.txt", ".stage-result.txt"] {
+        assert!(!moved.join(name).exists(), "{name}");
+    }
+    let absent = Disposal::Faulted(Fault::Absent);
+    assert_eq!(trial.attempt.dispose(), Some(absent));
+    fs::rename(moved, trial.root()).unwrap();
+    assert_eq!(trial.attempt.dispose(), Some(Disposal::Complete));
+}
+
+#[test]
+fn tmux_disposal_stops_at_a_foreign_record() {
+    let trial = trial(ServerState::Admitted);
+    let beside = |suffix: &str| {
+        let name = trial.root().file_name().unwrap().to_owned();
+        let name = format!("{}.{suffix}", name.to_str().unwrap());
+        trial.root().with_file_name(name)
+    };
+    let (retired, ownership) = (beside("retired"), beside("ownership"));
+    let kept = trial.base.path().join("kept");
+    let foreign = Some(Disposal::Faulted(Fault::Foreign));
+
+    fs::rename(trial.root().join("control"), &kept).unwrap();
+    super::tests::write_private(&trial.root().join("control"), b"foreign");
+    let mut job = Job::of(&trial.display);
+    job.propose(b"denied\n");
+    job.exit();
+    assert_eq!(trial.attempt.dispose(), foreign);
+    assert_eq!(fs::read(retired.join("control")).unwrap(), b"foreign");
+    fs::rename(&kept, retired.join("control")).unwrap();
+
+    fs::rename(ownership.join(STATE_FILE), &kept).unwrap();
+    super::tests::write_private(&ownership.join(STATE_FILE), b"X");
+    assert_eq!(trial.attempt.dispose(), foreign);
+    assert!(!retired.exists(), "the tree is gone");
+    let second = trial.pool.reserve().unwrap();
+    assert!(trial.pool.reserve().is_err(), "no credit yet");
+    fs::rename(&kept, ownership.join(STATE_FILE)).unwrap();
+    assert_eq!(trial.attempt.dispose(), Some(Disposal::Complete));
+    assert_eq!(fs::read_dir(trial.base.path()).unwrap().count(), 0);
+    assert_eq!(free_slots(trial.pool), 1, "one credit");
+    drop(second);
+}
+
+/// Creates nested directories up to a path of exactly `length` bytes.
+fn nested(base: &Path, length: usize) -> PathBuf {
+    let mut path = base.to_str().unwrap().to_string();
+    while path.len() < length {
+        let missing = length - path.len() - 1;
+        // The rest must stay long enough for one more segment.
+        let segment = if missing > 200 { 100 } else { missing };
+        path = format!("{path}/{}", "p".repeat(segment));
+    }
+    fs::create_dir_all(&path).unwrap();
+    PathBuf::from(path)
+}
+
+#[test]
+fn tmux_refused_preparation_leaves_no_entry() {
+    let test = "tmux::attempt_tests::tmux_refused_preparation_leaves_no_entry";
+    isolated_in(test, "path_limit", |fixture| {
+        const TOO_LONG: usize = 4_096;
+        let fixture = fixture.canonicalize().unwrap();
+        let sample = prepare_below(&fixture).unwrap();
+        let length = |level| sample.ancestors().nth(level).unwrap().as_os_str().len();
+        let (parent, root) = (length(3) - length(4), length(2) - length(4));
+        let storage = "failed to create private tmux storage";
+        for (what, added, detail) in [
+            ("parent", parent, storage),
+            ("root", root, storage),
+            ("proposal", root + "/proposal".len(), storage),
+            (
+                "ownership",
+                root + ".ownership".len(),
+                "failed to create popup ownership directory",
+            ),
+        ] {
+            let base = nested(&fixture, TOO_LONG - added);
+            let clock = Clock::default();
+            let limit = clock.now().plus(Duration::from_secs(10)).unwrap();
+            let attempt = Attempt::begin(&clock, limit).unwrap();
+            let paths = attempt.prepare(base.clone(), "view\n".into(), ServerState::Waiting);
+            let refusal = paths.unwrap().unwrap_err().to_string();
+            let expected = [detail, "name too long"].map(|part| refusal.contains(part));
+            assert_eq!(expected, [true; 2], "{what}: {refusal}");
+            assert_eq!(attempt.dispose(), Some(Disposal::Complete), "{what}");
+            let mut left = fs::read_dir(&base).unwrap().map(|entry| entry.unwrap());
+            let is_private = |name: OsString| name.to_str().unwrap().starts_with("handfest");
+            assert!(!left.any(|entry| is_private(entry.file_name())), "{what}");
+        }
+    });
+}
+
+#[test]
+fn tmux_release_requires_unchanged_records_after_the_process_wait() {
+    for changed in [STATE_FILE, "foreground.lock"] {
+        let records = records(ServerState::Finished);
+        write_lifetime(&records, &registration(4_242, LOCAL));
+        let path = records.path.join(changed);
+        let view = FixedView {
+            binding: LOCAL,
+            established: true,
+            queries: Cell::new(0),
+            during_query: &|| {
+                let record = File::options().write(true).open(&path).unwrap();
+                record.write_all_at(b"Z", 0).unwrap();
+            },
+        };
+        let release = probe_release(&records.ownership, REGISTERED, &view);
+        assert_eq!(release, Release::Pending, "{changed}");
+        assert_eq!(view.queries.get(), 1);
+    }
+}
+
+#[test]
+fn tmux_undispatched_release_requires_the_recorded_closure() {
+    let test = "tmux::attempt_tests::tmux_undispatched_release_requires_the_recorded_closure";
+    isolated_in(test, "unwritable", |_| {
+        let records = records(ServerState::Admitted);
+        let facts = SubmissionFacts {
+            dispatch: Dispatch::Withheld,
+            client: Disposition::NeverSpawned,
+        };
+        // The refused write would otherwise end this process with a signal.
+        let mut blocked = SigSet::empty();
+        blocked.add(Signal::SIGXFSZ);
+        blocked.thread_block().unwrap();
+        let before = getrlimit(Resource::Fsize);
+        let current = Some(0);
+        setrlimit(Resource::Fsize, Rlimit { current, ..before }).unwrap();
+        let release = probe_absent(&records, facts);
+        setrlimit(Resource::Fsize, before).unwrap();
+        assert_eq!(release, Release::Pending);
+        assert_eq!(fs::read(records.path.join(STATE_FILE)).unwrap(), b"N");
+        let release = probe_absent(&records, facts);
+        let is_proven = matches!(release, Release::Proven(ReleaseProof::Undispatched(_)));
+        assert!(is_proven, "{release:?}");
+    });
+}
+
+/// Empty directory with the ledger of its entries.
+fn listed() -> (tempfile::TempDir, Arc<Directory>, Ledger) {
+    let base = tempfile::TempDir::new().unwrap();
+    let (directory, _) = Directory::open(base.path()).unwrap();
+    (base, Arc::new(directory), Ledger::default())
+}
+
+#[test]
+fn tmux_failed_installation_names_its_cause() {
+    let publish = |occupant: &[u8], arrange: &dyn Fn(&Path)| {
+        let (base, directory, mut ledger) = listed();
+        if !occupant.is_empty() {
+            fs::write(base.path().join(".stage-result.txt"), occupant).unwrap();
+        }
+        let mut permit = || {
+            arrange(base.path());
+            Ok(())
+        };
+        let draft = Draft {
+            name: "result.txt",
+            bytes: b"approved\n",
+        };
+        let publication = ledger.publish(&directory, &draft, &mut permit);
+        fs::set_permissions(base.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let Publication::RolledBack(Refusal::Failed(detail), rollback) = publication else {
+            panic!("unexpected {publication:?}");
+        };
+        let staged = fs::read(base.path().join(".stage-result.txt"));
+        (detail, rollback, staged.ok())
+    };
+    let install = |cause: &str| format!("failed to install private popup entry: {cause}");
+    let staged = Some(b"approved\n".to_vec());
+
+    let occupied = |base: &Path| fs::write(base.join("result.txt"), "").unwrap();
+    let cause = install("the name is already in use");
+    assert_eq!(publish(b"", &occupied), (cause, Rollback::Complete, None));
+
+    let vanished = |base: &Path| fs::remove_file(base.join(".stage-result.txt")).unwrap();
+    let cause = install("the directory is no longer live");
+    assert_eq!(publish(b"", &vanished), (cause, Rollback::Complete, None));
+
+    let protected = |base: &Path| {
+        fs::set_permissions(base, fs::Permissions::from_mode(0o500)).unwrap();
+    };
+    let fatal = Rollback::Incomplete(Fault::Fatal);
+    let cause = install("the rename failed");
+    assert_eq!(publish(b"", &protected), (cause, fatal, staged));
+
+    // A staging name of somebody else is neither overwritten nor removed.
+    let refused = publish(b"foreign", &|_| panic!("nothing was staged"));
+    assert!(refused.0.contains("failed to create private popup entry"));
+    let foreign = Some(b"foreign".to_vec());
+    assert_eq!((refused.1, refused.2), (Rollback::Complete, foreign));
+}
+
+/// Repeats `attempt` until it yields a value while another thread repeats `interfere`.
+fn raced<T>(interfere: impl Fn() + Send + 'static, mut attempt: impl FnMut() -> Option<T>) -> T {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let other = std::thread::spawn(move || {
+        while !stopped.load(Ordering::SeqCst) {
+            interfere();
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let value = loop {
+        if let Some(value) = attempt() {
+            break value;
+        }
+        assert!(Instant::now() < deadline, "the interference was never seen");
+    };
+    stop.store(true, Ordering::SeqCst);
+    other.join().unwrap();
+    value
+}
+
+#[test]
+fn tmux_created_directory_must_be_the_opened_one() {
+    // The verified name leads into another tree than the held handle.
+    let (base, _, mut ledger) = listed();
+    let (original, moved) = (base.path().join("a"), base.path().join("b"));
+    fs::create_dir(&original).unwrap();
+    let within = Arc::new(Directory::open(&original).unwrap().0);
+    fs::rename(&original, &moved).unwrap();
+    let other = original.join("tree");
+    fs::create_dir_all(&other).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+    let created = ledger.create_directory(&within, "tree");
+    assert_eq!(created.unwrap_err(), Errno::EXIST);
+    assert_eq!(ledger.dispose(None), Rollback::Complete);
+    assert!(!moved.join("tree").exists() && other.exists());
+
+    // Somebody opens the directory to others between its protection and its verification.
+    let (base, directory, mut ledger) = listed();
+    let tree = base.path().join("tree");
+    let widen = move || {
+        drop(fs::set_permissions(
+            &tree,
+            fs::Permissions::from_mode(0o755),
+        ))
+    };
+    let refused = raced(widen, || {
+        let created = ledger.create_directory(&directory, "tree");
+        assert_eq!(ledger.dispose(None), Rollback::Complete);
+        created.err()
+    });
+    assert_eq!(refused, Errno::EXIST);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn tmux_private_read_needs_a_readable_stable_file() {
+    // The memory of this process is a private regular file whose first byte cannot be read.
+    let own = PathBuf::from(format!("/proc/{}", std::process::id()));
+    let (own, _) = Directory::open(&own).unwrap();
+    assert_eq!(own.read_private("mem", 64), Err(ReadFault::ReadFailed));
+
+    let (base, directory, _) = listed();
+    let [first, second] = ["first", "second"].map(|name| base.path().join(name));
+    for path in [&first, &second] {
+        super::tests::write_private(path, b"same");
+    }
+    let exchange = move || {
+        let flags = rustix::fs::RenameFlags::EXCHANGE;
+        rustix::fs::renameat_with(rustix::fs::CWD, &first, rustix::fs::CWD, &second, flags)
+            .unwrap();
+    };
+    let refused = raced(exchange, || directory.read_private("first", 64).err());
+    assert_eq!(refused, ReadFault::Invalid);
+    assert_eq!(directory.read_private("first", 64), Ok(b"same".to_vec()));
 }

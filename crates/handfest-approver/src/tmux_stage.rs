@@ -230,7 +230,8 @@ impl Entry {
     /// A replaced name is foreign and stays.
     fn require_identity(&self) -> Result<(), Fault> {
         let stat = statat(self.directory(), &self.name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileId::of(&stat) == self.id && FileType::from_raw_mode(stat.st_mode) == self.kind {
+        let found = (FileId::of(&stat), FileType::from_raw_mode(stat.st_mode));
+        if found == (self.id, self.kind) {
             Ok(())
         } else {
             Err(Fault::Foreign)

@@ -63,10 +63,16 @@ pub(crate) fn protect_output(output: StreamClass, _policy: HostPolicy) -> Result
     // This runs on the single-use stream thread, which keeps the signal blocked until it ends.
     let mut blocked = SigSet::empty();
     blocked.add(Signal::SIGPIPE);
-    let mask = blocked
-        .thread_block()
-        .and_then(|()| SigSet::thread_get_mask());
-    if mask.is_ok_and(|mask| mask.contains(Signal::SIGPIPE)) {
+    let mask = blocked.thread_block();
+    require_blocked(mask.and_then(|()| SigSet::thread_get_mask()))
+}
+
+/// Requires a readable mask that really withholds the signal of a broken pipe.
+#[cfg(target_os = "linux")]
+pub(crate) fn require_blocked(
+    mask: nix::Result<nix::sys::signal::SigSet>,
+) -> Result<(), PromptError> {
+    if mask.is_ok_and(|mask| mask.contains(nix::sys::signal::Signal::SIGPIPE)) {
         Ok(())
     } else {
         Err(unprotected_output())
@@ -96,6 +102,14 @@ fn unprotected_output() -> PromptError {
     PromptError::Io("popup capture pipe output cannot be protected on this host".to_string())
 }
 
+/// A successful write without progress is an error. It must never be repeated in a loop.
+pub(crate) const fn progress(written: Result<usize, Errno>) -> Result<usize, Errno> {
+    match written {
+        Ok(0) => Err(Errno::IO),
+        written => written,
+    }
+}
+
 /// Writes all of `bytes` before `limit` on a nonblocking descriptor.
 pub(crate) fn write_bounded(
     fd: &OwnedFd,
@@ -108,8 +122,7 @@ pub(crate) fn write_bounded(
         let written = Observed::after(clock, || rustix::io::write(fd, rest))
             .admit(limit)
             .map_err(|_| PopupDecision::TimedOut)?;
-        let blocked = match written {
-            Ok(0) => Err(Errno::IO),
+        let blocked = match progress(written) {
             Ok(count) => {
                 rest = &rest[count..];
                 continue;

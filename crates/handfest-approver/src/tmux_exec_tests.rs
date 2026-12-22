@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, flock, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
+use rustix::net::{shutdown, Shutdown};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcgetattr, LocalModes, Termios};
 
-use super::tmux::tmux_control::{connected_pair, encode_control};
+use super::tmux::tmux_control::{connected_pair, encode_control, send_protected};
 use super::tmux::tmux_deadline::{AttemptPaths, Clock, Role, Tick};
 use super::tmux::tmux_foreground::{serve_foreground, ForegroundIo};
 use super::tmux::tmux_managed::{
@@ -26,7 +27,7 @@ use super::tmux::tmux_managed::{
 };
 use super::tmux::tmux_managed_cleanup::{Dismissal, RoleChild, SpawnRole};
 use super::tmux::tmux_modes::{DescriptorAdapter, Restoration, StreamSnapshot, SystemDescriptors};
-use super::tmux::tmux_recovery::{serve_recovery, RecoveryIo};
+use super::tmux::tmux_recovery::{serve_recovery, RecoveryIo, RoleFactory};
 use super::tmux::tmux_stream_owner::{OpenStreams, StreamSlot};
 use super::*;
 
@@ -358,16 +359,16 @@ fn private_directory(path: &Path) {
 }
 
 /// Caller side files of one admitted attempt with their held lease.
-struct Attempt {
+pub(super) struct Attempt {
     _base: tempfile::TempDir,
-    paths: AttemptPaths,
+    pub(super) paths: AttemptPaths,
     clock: Clock,
     limit: Tick,
     lease: File,
 }
 
 impl Attempt {
-    fn new(clock: Clock, limit: Tick) -> Self {
+    pub(super) fn new(clock: Clock, limit: Tick) -> Self {
         let base = tempfile::TempDir::new().unwrap();
         let parent = base.path().canonicalize().unwrap();
         let parent = parent.join("handfest-private-fixture");
@@ -395,13 +396,13 @@ impl Attempt {
     }
 
     /// Attempt with ample real time.
-    fn ample() -> Self {
+    pub(super) fn ample() -> Self {
         let clock = Clock::default();
         let limit = clock.now().plus(PATIENCE).unwrap();
         Self::new(clock, limit)
     }
 
-    fn env(&self, adapter: Arc<dyn DescriptorAdapter>) -> RoleEnv {
+    pub(super) fn env(&self, adapter: Arc<dyn DescriptorAdapter>) -> RoleEnv {
         RoleEnv {
             clock: self.clock.clone(),
             limit: self.limit,
@@ -415,8 +416,12 @@ impl Attempt {
         root.with_file_name(self.paths.ownership_name())
     }
 
-    fn state(&self) -> String {
+    pub(super) fn state(&self) -> String {
         fs::read_to_string(self.ownership().join("server.state")).unwrap()
+    }
+
+    pub(super) fn registered(&self) -> Vec<u8> {
+        fs::read(self.ownership().join("foreground.lock")).unwrap()
     }
 
     /// Names below the proposal directory with the content of the result.
@@ -1038,4 +1043,957 @@ fn tmux_failed_termios_still_restores_flags() {
         snapshot.verify(snapshot.put_back()),
         Restoration::Verified(_)
     ));
+}
+
+/// Test side of one private channel. It plays a role that departs from the protocol.
+struct Peer {
+    channel: OwnedFd,
+    paths: AttemptPaths,
+}
+
+impl Peer {
+    fn send(&self, bytes: &[u8]) {
+        // A production role that already refused the peer may have closed the channel.
+        let _ = send_protected(&self.channel, bytes);
+    }
+
+    /// Reads exactly `length` bytes, or less at a hangup.
+    fn receive(&self, length: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while bytes.len() < length {
+            let mut chunk = vec![0; length - bytes.len()];
+            match rustix::io::read(&self.channel, &mut chunk) {
+                Ok(count @ 1..) => bytes.extend_from_slice(&chunk[..count]),
+                Err(Errno::AGAIN) => std::thread::sleep(Duration::from_micros(200)),
+                _ => break,
+            }
+        }
+        bytes
+    }
+
+    /// Keeps the channel open until the parent gave it up, then fails.
+    fn await_hangup(&self) -> u8 {
+        self.receive(usize::from(u8::MAX));
+        1
+    }
+
+    fn record(&self, name: &str) -> PathBuf {
+        let root = self.paths.root();
+        root.with_file_name(self.paths.ownership_name()).join(name)
+    }
+
+    fn set_state(&self, state: &[u8]) {
+        fs::write(self.record("server.state"), state).unwrap();
+    }
+
+    /// Binding record of the claimed state.
+    fn state_record(&self) -> Vec<u8> {
+        identified(b'S', &self.record("server.state"))
+    }
+
+    /// Follows the protocol of recovery up to its ready record.
+    fn reach_ready(&self) {
+        assert_eq!(self.receive(24).len(), 24, "prelude");
+        self.send(&self.state_record());
+        let activation = self.receive(17);
+        assert_eq!(activation.first(), Some(&b'A'));
+        self.send(&[b"R", &activation[1..]].concat());
+    }
+
+    /// Leaves the files of a worker with `decision` and `confirmation`.
+    fn leave_worker_files(&self, decision: &[u8], confirmation: Option<&str>) {
+        let worker = self.paths.role(Role::Worker);
+        write_private(&worker.join("result.txt"), decision);
+        if let Some(confirmation) = confirmation {
+            write_private(&worker.join("confirmed.v1"), confirmation.as_bytes());
+        }
+    }
+
+    fn worker_confirmation(&self) -> String {
+        let basename = self.paths.basename();
+        format!("handfest-confirm-v1\n{basename}\nworker\napproved\n")
+    }
+
+    /// Completes a cooperative denial up to the completion record.
+    fn deny(&self) {
+        self.reach_ready();
+        self.leave_worker_files(b"denied\n", None);
+        self.set_state(b"K");
+    }
+}
+
+/// Record `tag` with the identity of the file at `path`.
+fn identified(tag: u8, path: &Path) -> Vec<u8> {
+    let metadata = fs::metadata(path).unwrap();
+    let mut record = vec![tag];
+    record.extend(metadata.dev().to_be_bytes());
+    record.extend(metadata.ino().to_be_bytes());
+    record
+}
+
+/// Child whose status the operating system lost.
+struct Vanished(ThreadRole);
+
+impl RoleChild for Vanished {
+    fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self.0.poll_status()? {
+            Some(_) => Err(Errno::CHILD.into()),
+            None => Ok(None),
+        }
+    }
+
+    fn terminate(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+type Play = Box<dyn FnOnce(&Peer) -> u8 + Send>;
+
+/// Role process that is played by `play`.
+fn spawned(attempt: &Attempt, vanishes: bool, play: Play) -> SpawnRole {
+    let paths = attempt.paths.clone();
+    Box::new(move |channel| {
+        let peer = Peer { channel, paths };
+        let role = ThreadRole {
+            running: Some(std::thread::spawn(move || play(&peer))),
+            status: None,
+        };
+        Ok(if vanishes {
+            Box::new(Vanished(role))
+        } else {
+            Box::new(role)
+        })
+    })
+}
+
+fn played(attempt: &Attempt, vanishes: bool, play: Play) -> RoleFactory {
+    let role = spawned(attempt, vanishes, play);
+    Box::new(move |_| role)
+}
+
+fn foreground_of(terminal: &Terminal, spawn_recovery: RoleFactory) -> ForegroundIo {
+    ForegroundIo {
+        streams: terminal.streams(),
+        spawn_recovery,
+        process: std::process::id(),
+    }
+}
+
+/// Runs the foreground against a played recovery on a terminal that has to come back unchanged.
+fn against_recovery(attempt: &Attempt, vanishes: bool, play: Play) -> RoleExit {
+    let terminal = Terminal::open();
+    let before = terminal.settings();
+    let io = foreground_of(&terminal, played(attempt, vanishes, play));
+    let env = attempt.env(Arc::new(SystemDescriptors));
+    let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+    assert_eq!(terminal.settings(), before);
+    exit
+}
+
+fn failed(detail: &str) -> RoleExit {
+    RoleExit {
+        status: 1,
+        diagnostic: Some(detail.to_string()),
+    }
+}
+
+const EXPIRED: RoleExit = RoleExit {
+    status: 143,
+    diagnostic: None,
+};
+const OUT_OF_ORDER: &str = "popup role reported out of order";
+const CANCELLED: &str = "handfest popup cancelled";
+
+/// Runs `play` as recovery and requires a refusal without any proposal.
+fn require_refusal(label: &str, play: Play, expected: &RoleExit, state: &str) {
+    let attempt = Attempt::ample();
+    let exit = against_recovery(&attempt, false, play);
+    assert_eq!(exit, *expected, "{label}");
+    assert_eq!(attempt.state(), state, "{label}");
+    let proposal = attempt.paths.role(Role::Foreground);
+    for name in ["result.txt", "confirmed.v1"] {
+        assert!(!proposal.join(name).exists(), "{label}: {name}");
+    }
+}
+
+#[test]
+fn tmux_foreground_accepts_only_the_exact_recovery_transcript() {
+    let disordered = failed(OUT_OF_ORDER);
+    let unread = |detail: &str| failed(&format!("popup control channel failed: {detail}"));
+    // What the peer sends in place of, or behind, its binding record. It stays connected.
+    for (label, is_bound, bytes, expected) in [
+        ("record behind", true, &b"F\0\x01"[..], &disordered),
+        ("started record behind", true, b"F", &disordered),
+        ("other first record", false, b"F\0\x01", &disordered),
+        ("reported expiry", false, b"E\x8f", &EXPIRED),
+        ("unknown record", false, b"Q", &unread("unknown record")),
+        (
+            "invalid record",
+            false,
+            b"F\0\x02",
+            &unread("invalid record"),
+        ),
+    ] {
+        let play = move |peer: &Peer| {
+            let binding = peer.state_record();
+            peer.send(&[if is_bound { &binding[..] } else { b"" }, bytes].concat());
+            peer.await_hangup()
+        };
+        require_refusal(label, Box::new(play), expected, "Z");
+    }
+    let other_file = |peer: &Peer| {
+        let mut record = peer.state_record();
+        record[16] ^= 1;
+        peer.send(&record);
+        peer.await_hangup()
+    };
+    require_refusal("other file", Box::new(other_file), &disordered, "Z");
+    let lost_claim = |peer: &Peer| {
+        peer.set_state(b"X");
+        peer.send(&peer.state_record());
+        peer.await_hangup()
+    };
+    let lost = failed("popup job lost its claim");
+    require_refusal("lost claim", Box::new(lost_claim), &lost, "X");
+    let other_challenge = |peer: &Peer| {
+        peer.receive(24);
+        peer.send(&peer.state_record());
+        peer.receive(17);
+        peer.send(&[b'R'; 17]);
+        peer.await_hangup()
+    };
+    require_refusal("challenge", Box::new(other_challenge), &disordered, "B");
+    let unknown_state = |peer: &Peer| {
+        peer.reach_ready();
+        peer.set_state(b"?");
+        peer.send(b"E\x01");
+        1
+    };
+    let role_failed = failed("popup role failed");
+    require_refusal("state", Box::new(unknown_state), &role_failed, "?");
+
+    // What follows a cooperative denial that is ready to be completed.
+    let unsuccessful = failed("popup role exited without success");
+    for (label, bytes, status, expected) in [
+        ("second ready record", &[b'R'; 17][..], 0, &disordered),
+        ("record behind", b"F\0\x01T\x01", 0, &disordered),
+        ("started record behind", b"F\0\x01T", 0, &disordered),
+        ("expired exit", b"F\0\x01", 143, &EXPIRED),
+        ("failed exit", b"F\0\x01", 1, &unsuccessful),
+    ] {
+        let play = move |peer: &Peer| {
+            peer.deny();
+            peer.send(bytes);
+            status
+        };
+        require_refusal(label, Box::new(play), expected, "Z");
+    }
+    // The same peer without a deviation finishes the job. A record may arrive in two parts.
+    let attempt = Attempt::ample();
+    let honest = Box::new(|peer: &Peer| {
+        peer.deny();
+        peer.send(b"F");
+        std::thread::sleep(Duration::from_millis(20));
+        peer.send(b"\0\x01");
+        0
+    });
+    assert_eq!(against_recovery(&attempt, false, honest), SUCCESS);
+    assert_eq!(attempt.proposal().1, "denied\n");
+    assert_eq!(attempt.state(), "F");
+}
+
+#[test]
+fn tmux_foreground_checks_the_worker_evidence_itself() {
+    let invalid = failed("popup worker files are invalid");
+    for (label, role, completion) in [
+        ("approval with a tail", "worker", &b"T\x01"[..]),
+        ("evidence of another role", "supervisor", b"F\0\x01"),
+    ] {
+        let play = move |peer: &Peer| {
+            peer.reach_ready();
+            let evidence = peer.worker_confirmation().replace("worker", role);
+            peer.leave_worker_files(b"approved\n", Some(&evidence));
+            peer.set_state(b"K");
+            peer.send(completion);
+            0
+        };
+        require_refusal(label, Box::new(play), &invalid, "Z");
+    }
+    let foreign_entry = |peer: &Peer| {
+        peer.deny();
+        fs::create_dir(peer.paths.role(Role::Worker).join("foreign")).unwrap();
+        peer.send(b"F\0\x01");
+        0
+    };
+    let incomplete = failed("popup role cleanup: Foreign");
+    require_refusal("foreign", Box::new(foreign_entry), &incomplete, "Z");
+    // The own readback of the foreground is good. It cannot give back what recovery withheld.
+    let attempt = Attempt::ample();
+    let lost = Box::new(|peer: &Peer| {
+        peer.reach_ready();
+        peer.leave_worker_files(b"denied\n", None);
+        peer.send(b"T\x02");
+        0
+    });
+    assert_eq!(against_recovery(&attempt, false, lost), SUCCESS);
+    assert_eq!(attempt.proposal().1, "denied\n");
+    assert_eq!(attempt.state(), "B");
+
+    // Neither lost nor restored: the readback decides against both tails.
+    for (tail, state) in [(b"T\x01", "K"), (b"T\x02", "B")] {
+        let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+        let adapter = Faulty {
+            distorts_at: Some(3),
+            ..Faulty::new(&Arc::new(AtomicBool::new(false)), Errno::IO)
+        };
+        let play = Box::new(move |peer: &Peer| {
+            peer.reach_ready();
+            peer.leave_worker_files(b"denied\n", None);
+            peer.set_state(state.as_bytes());
+            peer.send(tail);
+            0
+        });
+        let io = foreground_of(&terminal, played(&attempt, false, play));
+        let env = attempt.env(Arc::new(adapter));
+        let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+        assert_eq!(exit, failed("popup restoration is unverified"));
+        assert_eq!(attempt.state(), state, "no release without the readback");
+        attempt.require_no_proposal();
+    }
+}
+
+#[test]
+fn tmux_foreground_keeps_its_claim_without_a_final_recovery_status() {
+    // The status of recovery is unknown, so its complete record is no completion.
+    let attempt = Attempt::ample();
+    let play = Box::new(|peer: &Peer| {
+        peer.reach_ready();
+        peer.leave_worker_files(b"denied\n", None);
+        peer.send(b"F\0\x01");
+        0
+    });
+    let exit = against_recovery(&attempt, true, play);
+    assert_eq!(exit, failed("popup recovery status is missing"));
+    assert_eq!(attempt.state(), "B");
+    attempt.require_no_proposal();
+
+    // Recovery is gone and a worker still holds the release lock. The streams wait for it.
+    let attempt = Attempt::ample();
+    let lock = attempt.paths.role(Role::Foreground).join("worker.lock");
+    let released = Arc::new(AtomicBool::new(false));
+    let releasing = Arc::clone(&released);
+    let play = Box::new(move |peer: &Peer| {
+        peer.reach_ready();
+        let held = File::open(&lock).unwrap();
+        flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            releasing.store(true, Ordering::SeqCst);
+            drop(held);
+        });
+        1
+    });
+    let exit = against_recovery(&attempt, false, play);
+    assert!(
+        released.load(Ordering::SeqCst),
+        "returned before the release"
+    );
+    assert_eq!(exit, failed("popup role ended early"));
+    assert_eq!(attempt.state(), "B");
+
+    // A role that was never created activated nothing.
+    let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+    let refuse: RoleFactory = Box::new(|_| Box::new(|_| Err(io::Error::other("no process"))));
+    let io = foreground_of(&terminal, refuse);
+    let env = attempt.env(Arc::new(SystemDescriptors));
+    let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+    assert_eq!(exit, failed("popup role ended early"));
+    assert_eq!(attempt.state(), "Z");
+    attempt.require_no_proposal();
+}
+
+/// Exclusive lock on `path` that ends after a while.
+fn contended(path: &Path) -> JoinHandle<()> {
+    let held = File::open(path).unwrap();
+    flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        drop(held);
+    })
+}
+
+#[test]
+fn tmux_foreground_waits_out_contention_of_its_records() {
+    for name in ["server.state", "foreground.lock"] {
+        let family = Family::new(Attempt::ample());
+        let releasing = contended(&family.attempt.ownership().join(name));
+        let typing = family.terminal.answer(b"no\r");
+        assert_eq!(family.run(faultless()), SUCCESS, "{name}");
+        typing.join().unwrap();
+        releasing.join().unwrap();
+        assert_eq!(family.attempt.state(), "F", "{name}");
+    }
+    // The same holds while the job checks its own claim.
+    let attempt = Attempt::ample();
+    let play = Box::new(|peer: &Peer| {
+        let releasing = contended(&peer.record("server.state"));
+        peer.reach_ready();
+        releasing.join().unwrap();
+        peer.leave_worker_files(b"denied\n", None);
+        peer.set_state(b"K");
+        peer.send(b"F\0\x01");
+        0
+    });
+    assert_eq!(against_recovery(&attempt, false, play), SUCCESS);
+    assert_eq!(attempt.state(), "F");
+}
+
+/// Runs at the moment at which a role is about to be created.
+pub(super) type RefusedLaunch = Box<dyn FnOnce() + Send>;
+
+impl Attempt {
+    /// Runs a foreground that must neither start a role nor touch a stream.
+    pub(super) fn refuse_claim(&self, process: u32) -> RoleExit {
+        let io = ForegroundIo {
+            streams: Box::new(|| panic!("streams stay untouched")),
+            spawn_recovery: Box::new(|_| panic!("no role starts")),
+            process,
+        };
+        let env = self.env(Arc::new(SystemDescriptors));
+        let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+        self.require_no_proposal();
+        exit
+    }
+
+    /// Runs an activated recovery between `lower` and `lift`. No worker may be created. Returns
+    /// the status and the recorded state.
+    pub(super) fn recover_without_worker(
+        lower: RefusedLaunch,
+        lift: impl FnOnce(),
+    ) -> (u8, String) {
+        let (attempt, terminal) = (claimed(), Terminal::open());
+        let before = terminal.settings();
+        let (env, streams) = (attempt.env(Arc::new(SystemDescriptors)), terminal.streams());
+        let child = Child::start(&attempt, move |channel| {
+            let io = RecoveryIo {
+                channel,
+                streams,
+                spawn_worker: Box::new(move |_| {
+                    lower();
+                    Box::new(|_| panic!("no worker without a channel"))
+                }),
+            };
+            serve_recovery(env, io, &Dismissal::default())
+        });
+        let lock = attempt.paths.root().join("control");
+        child.parent.send(&prelude(attempt.limit.ns(), &lock));
+        child.parent.receive(17);
+        child.parent.send(&[b'A'; 17]);
+        let (records, status) = child.finish();
+        lift();
+        assert_eq!(records, [Record::Failed(1)]);
+        assert_eq!(terminal.settings(), before);
+        (status, attempt.state())
+    }
+}
+
+#[test]
+fn tmux_foreground_registers_once_with_a_usable_identity() {
+    // The refusal cannot register a second time, so it leaves the admission to the caller.
+    let attempt = Attempt::ample();
+    fs::write(attempt.ownership().join("foreground.lock"), b"x").unwrap();
+    let earlier = failed("popup job registration found an earlier record");
+    assert_eq!(attempt.refuse_claim(std::process::id()), earlier);
+    assert_eq!(
+        (attempt.state(), attempt.registered()),
+        ("N".into(), b"x".into())
+    );
+
+    for (process, detail) in [
+        (0, "has no usable process identity"),
+        (1, "has no usable process identity"),
+        (u32::MAX, "out of range integral type conversion attempted"),
+    ] {
+        let attempt = Attempt::ample();
+        let detail = format!("popup job registration {detail}");
+        assert_eq!(attempt.refuse_claim(process), failed(&detail), "{process}");
+        assert_eq!(
+            (attempt.state(), attempt.registered()),
+            ("N".into(), vec![])
+        );
+    }
+
+    // Somebody ignores the lock and changes the record between its check and its transition.
+    let started = Instant::now();
+    let unrecorded = failed("popup job registration could not be recorded");
+    loop {
+        assert!(started.elapsed() < PATIENCE, "never changed in between");
+        let attempt = Attempt::ample();
+        let state = attempt.ownership().join("server.state");
+        let state = File::options().write(true).open(state).unwrap();
+        let ended = Arc::new(AtomicBool::new(false));
+        let ending = Arc::clone(&ended);
+        let changing = std::thread::spawn(move || {
+            while !ending.load(Ordering::SeqCst) {
+                state.write_all_at(b"F", 0).unwrap();
+                state.write_all_at(b"N", 0).unwrap();
+            }
+        });
+        let family = Family::new(attempt);
+        let io = foreground_of(
+            &family.terminal,
+            played(&family.attempt, false, Box::new(|_| 1)),
+        );
+        let env = family.attempt.env(Arc::new(SystemDescriptors));
+        let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+        ended.store(true, Ordering::SeqCst);
+        changing.join().unwrap();
+        assert_eq!(exit.status, 1);
+        if exit == unrecorded {
+            break;
+        }
+    }
+}
+
+#[test]
+fn tmux_foreground_ends_its_claim_when_its_entries_cannot_be_created() {
+    let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+    let occupied = attempt.paths.role(Role::Recovery);
+    private_directory(&occupied);
+    let io = foreground_of(&terminal, Box::new(|_| panic!("no role starts")));
+    let env = attempt.env(Arc::new(SystemDescriptors));
+    let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+    assert_eq!(exit.status, 1);
+    assert_eq!(attempt.state(), "Z", "nothing used the streams");
+    assert!(occupied.exists(), "a foreign entry stays");
+}
+
+/// What a hook on a sampling thread can change.
+struct Watched {
+    clock: Clock,
+    limit: Tick,
+    paths: AttemptPaths,
+    lease: File,
+    cancelled: Arc<AtomicBool>,
+}
+
+type Raise = fn(&Watched);
+
+const EXPIRE: Raise = |watched| watched.clock.advance_to(watched.limit.ns());
+const DISMISS: Raise = |watched| watched.cancelled.store(true, Ordering::SeqCst);
+const END_LEASE: Raise = |watched| flock(&watched.lease, FlockOperation::Unlock).unwrap();
+const PANIC: Raise = |_| panic!("fixture panic");
+
+/// Family that raises `event` once, at the first sample of `thread` at which `is_due` holds.
+fn watched_family(
+    thread: &'static str,
+    is_due: impl Fn(&AttemptPaths) -> bool + Send + Sync + 'static,
+    event: Raise,
+) -> Family {
+    let clock = Clock::controlled(1_000, false);
+    let limit = Tick::from_ns(2_000_000_000);
+    let mut family = Family::new(Attempt::new(clock.clone(), limit));
+    let watched = Watched {
+        clock: clock.clone(),
+        limit,
+        paths: family.attempt.paths.clone(),
+        lease: family.attempt.lease.try_clone().unwrap(),
+        cancelled: Arc::clone(&family.dismissal.cancelled),
+    };
+    let was_raised = AtomicBool::new(false);
+    family.attempt.clock = clock.watched(move |name| {
+        let is_raised = name == thread
+            && !was_raised.load(Ordering::SeqCst)
+            && is_due(&watched.paths)
+            && !was_raised.swap(true, Ordering::SeqCst);
+        if is_raised {
+            event(&watched);
+        }
+    });
+    family
+}
+
+type Due = fn(&AttemptPaths) -> bool;
+
+/// Types `answer` at the question of a family on a controlled clock and lets the time pass that a
+/// reply needs. Half of the budget stays.
+fn answer_in_time(family: &Family, answer: &'static [u8]) -> JoinHandle<()> {
+    let clock = family.attempt.clock.clone();
+    family.terminal.at_question(move |master| {
+        assert_eq!(rustix::io::write(master, answer), Ok(answer.len()));
+        for step in 1..=100 {
+            std::thread::sleep(Duration::from_millis(1));
+            clock.advance_to((1_000 + step * 5) * 1_000_000);
+        }
+    })
+}
+
+const WORKER_STAGED: Due = |paths| {
+    let worker = paths.role(Role::Worker);
+    worker.join(".stage-result.txt").exists()
+};
+
+#[test]
+fn tmux_managed_authority_is_checked_at_each_installation() {
+    // Each event happens exactly between the staging of a file and its installation, or right
+    // before the final record.
+    let proposing: Due = |paths| {
+        let proposal = paths.role(Role::Foreground);
+        proposal.join(".stage-result.txt").exists()
+    };
+    let finishing: Due = |paths| {
+        let record = paths.root().with_file_name(paths.ownership_name());
+        let is_cleaned = fs::read(record.join("server.state")).is_ok_and(|state| state == b"K");
+        is_cleaned && paths.role(Role::Foreground).join("result.txt").exists()
+    };
+    let (files, records) = ("handfest-job-files", "handfest-job-records");
+    let worker = "handfest-worker-files";
+    for (thread, is_due, event, expected) in [
+        (files, proposing, EXPIRE, EXPIRED),
+        (files, proposing, DISMISS, failed(CANCELLED)),
+        (files, proposing, END_LEASE, failed(CANCELLED)),
+        (records, finishing, EXPIRE, EXPIRED),
+        (worker, WORKER_STAGED, EXPIRE, EXPIRED),
+    ] {
+        for answer in [&b"yes\r"[..], b"no\r"] {
+            let family = watched_family(thread, is_due, event);
+            let before = family.terminal.settings();
+            let typing = answer_in_time(&family, answer);
+            assert_eq!(family.run(faultless()), expected, "{thread} {answer:?}");
+            typing.join().unwrap();
+            family.attempt.require_no_proposal();
+            assert_eq!(family.attempt.state(), "Z", "{thread} {answer:?}");
+            assert_eq!(family.terminal.settings(), before);
+        }
+    }
+    // A signal behind the last check cannot undo the record. The exit still withholds success.
+    let family = watched_family(records, finishing, DISMISS);
+    let typing = answer_in_time(&family, b"yes\r");
+    assert_eq!(family.run(faultless()), failed(CANCELLED));
+    typing.join().unwrap();
+    assert_eq!(family.attempt.state(), "F");
+}
+
+#[test]
+fn tmux_managed_worker_publishes_only_below_live_authority() {
+    let failed_worker = |family: &Family| {
+        family.attempt.require_no_proposal();
+        assert_eq!(family.attempt.state(), "Z");
+        assert_eq!(Family::completion(&family.worker), Some(Record::Failed(1)));
+    };
+    // Another role ended the lease. Foreground, recovery and worker all observe it.
+    let family = watched_family("handfest-worker-files", WORKER_STAGED, END_LEASE);
+    let typing = answer_in_time(&family, b"yes\r");
+    assert_eq!(family.run(faultless()).status, 1);
+    typing.join().unwrap();
+    failed_worker(&family);
+
+    // An existing entry is never replaced, whichever of the two files it blocks.
+    for name in ["result.txt", "confirmed.v1"] {
+        let family = Family::new(Attempt::ample());
+        let occupied = family.attempt.paths.role(Role::Worker).join(name);
+        let typing = family.terminal.at_question(move |master| {
+            write_private(&occupied, b"foreign");
+            assert_eq!(rustix::io::write(master, b"yes\r"), Ok(4));
+        });
+        assert_eq!(
+            family.run(faultless()),
+            failed("popup role failed"),
+            "{name}"
+        );
+        typing.join().unwrap();
+        failed_worker(&family);
+    }
+
+    // A worker directory that was moved away is no destination any more.
+    let family = watched_family("handfest-worker-files", WORKER_STAGED, |watched| {
+        let worker = watched.paths.role(Role::Worker);
+        fs::rename(&worker, worker.with_file_name("moved")).unwrap();
+    });
+    let typing = answer_in_time(&family, b"yes\r");
+    assert_eq!(family.run(faultless()), failed("popup role failed"));
+    typing.join().unwrap();
+    assert_eq!(Family::completion(&family.worker), Some(Record::Failed(1)));
+    let moved = family.attempt.paths.role(Role::Foreground).join("moved");
+    assert!(!moved.join("result.txt").exists());
+}
+
+#[test]
+fn tmux_managed_roles_fail_closed_when_an_owner_is_lost() {
+    // Without its records the job can neither claim nor refuse.
+    let family = watched_family("handfest-job-records", |_| true, PANIC);
+    let exit = family.run(faultless());
+    assert_eq!(exit, failed("popup job record owner ended"));
+    assert_eq!(family.attempt.state(), "B", "the claim itself was recorded");
+    family.attempt.require_no_proposal();
+
+    // The stream thread of the worker is gone after its restoration, before it could report it.
+    let terminal = Arc::new(Mutex::new(None::<OwnedFd>));
+    let (observed, was_changed) = (Arc::clone(&terminal), AtomicBool::new(false));
+    let restored = move |_: &AttemptPaths| {
+        let slave = observed.lock().unwrap();
+        let flags = slave.as_ref().map(|slave| fcntl_getfl(slave).unwrap());
+        let is_changed = flags.is_some_and(|flags| flags.contains(OFlags::NONBLOCK));
+        was_changed.fetch_or(is_changed, Ordering::SeqCst) && !is_changed
+    };
+    let family = watched_family("handfest-worker-streams", restored, PANIC);
+    *terminal.lock().unwrap() = Some(family.terminal.slave.try_clone().unwrap());
+    let typing = answer_in_time(&family, b"yes\r");
+    assert_eq!(family.run(faultless()), failed("popup role failed"));
+    typing.join().unwrap();
+    family.attempt.require_no_proposal();
+    assert_eq!(family.attempt.state(), "Z", "recovery restored on its own");
+
+    // A lost lease observer is a revocation.
+    let asked = Arc::new(AtomicBool::new(false));
+    let is_asked = Arc::clone(&asked);
+    let family = watched_family(
+        "handfest-lease",
+        move |_| is_asked.load(Ordering::SeqCst),
+        PANIC,
+    );
+    let losing = family
+        .terminal
+        .at_question(move |_| asked.store(true, Ordering::SeqCst));
+    assert_eq!(family.run(faultless()).status, 1);
+    losing.join().unwrap();
+    family.attempt.require_no_proposal();
+    assert_eq!(family.attempt.state(), "Z");
+}
+
+#[test]
+fn tmux_foreground_leaves_the_streams_when_their_lock_owner_is_lost() {
+    // Recovery ended without a record and nothing can prove that its worker stopped.
+    let family = watched_family("handfest-job-files", |_| true, PANIC);
+    let play = Box::new(|peer: &Peer| {
+        peer.reach_ready();
+        1
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let adapter = Faulty {
+        counts_in: Some(Arc::clone(&calls)),
+        ..Faulty::new(&Arc::new(AtomicBool::new(false)), Errno::IO)
+    };
+    let io = foreground_of(&family.terminal, played(&family.attempt, false, play));
+    let env = family.attempt.env(Arc::new(adapter));
+    let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+    assert_eq!(exit, failed("popup role ended early"));
+    assert_eq!(family.attempt.state(), "B");
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "only the capture");
+}
+
+/// Child role of a test on its own thread with the parent end of its channel.
+struct Child {
+    parent: Peer,
+    running: JoinHandle<u8>,
+}
+
+impl Child {
+    /// Starts `serve` with the child end of a fresh channel.
+    fn start(attempt: &Attempt, serve: impl FnOnce(Channel) -> u8 + Send + 'static) -> Self {
+        let (near, far) = connected_pair().unwrap();
+        fcntl_setfl(&far, fcntl_getfl(&far).unwrap() | OFlags::NONBLOCK).unwrap();
+        Self {
+            parent: Peer {
+                channel: near,
+                paths: attempt.paths.clone(),
+            },
+            running: std::thread::spawn(move || serve(Channel::new(far))),
+        }
+    }
+
+    /// Worker that must not touch any stream.
+    fn worker(attempt: &Attempt) -> Self {
+        let env = attempt.env(Arc::new(SystemDescriptors));
+        Self::start(attempt, move |channel| {
+            let io = WorkerIo {
+                channel,
+                streams: Box::new(|| panic!("streams stay untouched")),
+                slot: Box::leak(Box::new(StreamSlot::new())),
+            };
+            serve_worker(env, io)
+        })
+    }
+
+    /// Recovery on `terminal` whose worker is played by `play`.
+    fn recovery(attempt: &Attempt, terminal: &Terminal, vanishes: bool, play: Play) -> Self {
+        let env = attempt.env(Arc::new(SystemDescriptors));
+        let (streams, worker) = (terminal.streams(), spawned(attempt, vanishes, play));
+        Self::start(attempt, move |channel| {
+            let io = RecoveryIo {
+                channel,
+                streams,
+                spawn_worker: Box::new(move |_| worker),
+            };
+            serve_recovery(env, io, &Dismissal::default())
+        })
+    }
+
+    /// Everything that the role reported and its exit status.
+    fn finish(self) -> (Vec<Record>, u8) {
+        let status = self.running.join().unwrap();
+        let (mut bytes, mut chunk) = (Vec::new(), [0; 64]);
+        while let Ok(count @ 1..) = rustix::io::read(&self.parent.channel, &mut chunk) {
+            bytes.extend_from_slice(&chunk[..count]);
+        }
+        let records = RecordReader::default().accept(&bytes).unwrap();
+        (records, status)
+    }
+}
+
+/// Prelude with the attempt deadline and the lock at `path`.
+fn prelude(limit: u64, path: &Path) -> Vec<u8> {
+    let mut prelude = limit.to_be_bytes().to_vec();
+    prelude.extend(&identified(b'L', path)[1..]);
+    prelude
+}
+
+#[test]
+fn tmux_managed_worker_requires_its_exact_start() {
+    let failed = |child: Child, label: &str| {
+        let (records, status) = child.finish();
+        assert_eq!(status, 1, "{label}");
+        assert_eq!(records.last(), Some(&Record::Failed(1)), "{label}");
+    };
+    let locked = || {
+        let attempt = Attempt::ample();
+        let lock = attempt.paths.role(Role::Foreground).join("worker.lock");
+        write_private(&lock, b"");
+        (attempt, lock)
+    };
+    let (attempt, lock) = locked();
+    for (label, limit) in [("missing", 0), ("later", attempt.limit.ns() + 1)] {
+        let child = Child::worker(&attempt);
+        child.parent.send(&prelude(limit, &lock));
+        failed(child, label);
+    }
+    // The parent is gone before it sent anything.
+    let child = Child::worker(&attempt);
+    let Child { parent, running } = child;
+    drop(parent);
+    assert_eq!(running.join().unwrap(), 1);
+
+    let deadline = attempt.limit.ns();
+    let child = Child::worker(&attempt);
+    let other = attempt.paths.root().join("control");
+    child.parent.send(&prelude(deadline, &other));
+    failed(child, "identity of another file");
+    let held = File::open(&lock).unwrap();
+    flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
+    let child = Child::worker(&attempt);
+    child.parent.send(&prelude(deadline, &lock));
+    failed(child, "lock in use");
+    drop(held);
+
+    // Authority ended between the binding of the worker and its activation.
+    let child = Child::worker(&attempt);
+    child.parent.send(&prelude(deadline, &lock));
+    assert_eq!(child.parent.receive(17), identified(b'L', &lock));
+    flock(&attempt.lease, FlockOperation::Unlock).unwrap();
+    child.parent.send(&[b'A'; 17]);
+    failed(child, "revoked lease");
+
+    let (attempt, lock) = locked();
+    let child = Child::worker(&attempt);
+    child.parent.send(&prelude(attempt.limit.ns(), &lock));
+    child.parent.receive(17);
+    child.parent.send(&[b'B'; 17]);
+    failed(child, "invalid activation");
+}
+
+/// Runs an activated recovery with a played worker. `more` follows the activation at once.
+fn activated_recovery(
+    attempt: &Attempt,
+    vanishes: bool,
+    more: &[u8],
+    play: Play,
+) -> (Vec<Record>, u8) {
+    let terminal = Terminal::open();
+    let before = terminal.settings();
+    let child = Child::recovery(attempt, &terminal, vanishes, play);
+    let lock = attempt.paths.root().join("control");
+    child.parent.send(&prelude(attempt.limit.ns(), &lock));
+    child.parent.receive(17);
+    child.parent.send(&[&[b'A'; 17][..], more].concat());
+    let finished = child.finish();
+    assert_eq!(terminal.settings(), before);
+    finished
+}
+
+fn claimed() -> Attempt {
+    let attempt = Attempt::ample();
+    fs::write(attempt.ownership().join("server.state"), b"B").unwrap();
+    attempt
+}
+
+#[test]
+fn tmux_recovery_reports_only_the_cleanup_it_can_prove() {
+    let ready = Record::Ready([b'A'; 16]);
+    let lost = Record::Tail(TailProof::TerminalLost);
+    // The other state is what the played worker leaves in the record.
+    for (label, completion, other, reported, state) in [
+        ("clean", &b"F\0\x01"[..], None, Record::Finished, "K"),
+        ("tail without a terminal", b"T\x02", None, lost, "B"),
+        ("foreign", b"F\0\x01", Some("Z"), Record::Failed(1), "Z"),
+    ] {
+        let attempt = claimed();
+        let play = move |peer: &Peer| {
+            let prelude = peer.receive(24);
+            peer.send(&[b"L", &prelude[8..]].concat());
+            let activation = peer.receive(17);
+            peer.send(&[b"R", &activation[1..]].concat());
+            peer.send(completion);
+            if let Some(other) = other {
+                peer.set_state(other.as_bytes());
+            }
+            // Contention only delays the final record.
+            drop(contended(&peer.record("server.state")));
+            0
+        };
+        let finished = activated_recovery(&attempt, false, b"", Box::new(play));
+        let status = u8::from(reported == Record::Failed(1));
+        assert_eq!(finished, (vec![ready, reported], status), "{label}");
+        assert_eq!(attempt.state(), state, "{label}");
+    }
+    let other_lock = |peer: &Peer| {
+        peer.receive(24);
+        peer.send(&[b'L'; 17]);
+        peer.await_hangup()
+    };
+    for (vanishes, play, state) in [
+        (true, Box::new(|_: &Peer| 1_u8) as Play, "B"),
+        (false, Box::new(other_lock), "K"),
+    ] {
+        let attempt = claimed();
+        let finished = activated_recovery(&attempt, vanishes, b"", play);
+        assert_eq!(finished, (vec![Record::Failed(1)], 1));
+        assert_eq!(attempt.state(), state, "unknown status: {vanishes}");
+    }
+    // A byte behind the activation revokes before any stream or worker is used.
+    let attempt = claimed();
+    let unused = Box::new(|_: &Peer| panic!("no worker starts"));
+    let finished = activated_recovery(&attempt, false, b"A", unused);
+    assert_eq!(finished, (vec![Record::Failed(1)], 1));
+    assert_eq!(attempt.state(), "K", "nothing used the streams");
+}
+
+#[test]
+fn tmux_recovery_opens_only_a_claimed_job() {
+    for (state, is_contended) in [("N", false), ("X", false), ("B", true)] {
+        let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+        let record = attempt.ownership().join("server.state");
+        fs::write(&record, state).unwrap();
+        let releasing = is_contended.then(|| contended(&record));
+        let play = Box::new(|_: &Peer| panic!("no worker starts"));
+        let child = Child::recovery(&attempt, &terminal, false, play);
+        let lock = attempt.paths.root().join("control");
+        child.parent.send(&prelude(attempt.limit.ns(), &lock));
+        if let Some(releasing) = releasing {
+            assert_eq!(child.parent.receive(17), child.parent.state_record());
+            releasing.join().unwrap();
+            shutdown(&child.parent.channel, Shutdown::Write).unwrap();
+        }
+        assert_eq!(child.finish(), (vec![Record::Failed(1)], 1), "{state}");
+        assert_eq!(attempt.state(), state);
+    }
 }

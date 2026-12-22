@@ -53,7 +53,7 @@ pub(crate) struct Endpoint {
 
 /// Host evidence that tells an anonymous pipe from a named FIFO.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PipeEvidence {
+pub(crate) enum PipeEvidence {
     Anonymous,
     Named,
     Unavailable,
@@ -129,7 +129,7 @@ fn access_mode(fd: &OwnedFd) -> Result<OFlags, PromptError> {
 
 /// A named FIFO is admitted only as a private object of the effective user. A restrictive parent
 /// directory does not admit a permissive FIFO.
-fn admit_pipe(stat: &Stat, evidence: PipeEvidence) -> Result<(), PromptError> {
+pub(crate) fn admit_pipe(stat: &Stat, evidence: PipeEvidence) -> Result<(), PromptError> {
     let private = stat.st_uid == rustix::process::geteuid().as_raw() && stat.st_mode & 0o077 == 0;
     match evidence {
         PipeEvidence::Anonymous => Ok(()),
@@ -176,14 +176,19 @@ fn require_terminal_slave(fd: &OwnedFd, stat: &Stat) -> Result<(), PromptError> 
         .map_err(|err| refused(format_args!("device is not a terminal slave: {err}")))?;
     let node = rustix::fs::lstat(name.as_str())
         .map_err(|err| refused(format_args!("terminal node unavailable: {err}")))?;
-    let same_node = FileId::of(&node) == FileId::of(stat)
-        && node.st_rdev == stat.st_rdev
-        && node.st_mode == stat.st_mode;
-    if same_node && is_slave_device(&name, stat) {
+    if is_native_slave(&name, &node, stat) {
         Ok(())
     } else {
         Err(refused("terminal is not a native slave device"))
     }
+}
+
+/// Whether the node behind `name` is exactly the opened device and a pseudo terminal slave.
+pub(crate) fn is_native_slave(name: &str, node: &Stat, opened: &Stat) -> bool {
+    FileId::of(node) == FileId::of(opened)
+        && node.st_rdev == opened.st_rdev
+        && node.st_mode == opened.st_mode
+        && is_slave_device(name, opened)
 }
 
 fn terminal_name(fd: &OwnedFd) -> Result<String, Errno> {

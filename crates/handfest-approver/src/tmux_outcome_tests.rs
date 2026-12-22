@@ -6,18 +6,20 @@ use std::fs;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, CommandOutput, CommandRunner};
 
-use super::tests::{finished_process, free_slots, isolated_in, sample_view, Job};
+use super::caller::{run_tmux_prompt, CallerFlow};
+use super::tests::{finished_process, free_slots, isolated_in, sample_view, write_private, Job};
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner};
-use super::tmux_deadline::Clock;
+use super::tmux_deadline::{Clock, Tick};
 use super::tmux_lifetime::{ServerState, LIFETIME_FILE, STATE_FILE};
 use super::tmux_outcome::resolve;
-use super::tmux_reservation::SERVERS;
+use super::tmux_reservation::{ServerPool, SERVERS};
 use super::tmux_retirement::Dispatch;
 use super::{AutoPrompt, DisplayDetector, TmuxPrompt};
 use crate::prompt::{ApprovalOutcome, ApprovalPrompt, DesktopBackend, PromptError};
@@ -224,19 +226,27 @@ fn tmux_affirmative_requires_complete_current_attempt_proof() {
     for (label, withhold, reason, free) in withheld {
         on_both_routes(test, label, |route| {
             let held = RefCell::new(None);
-            let outcome = prompt_with(route, Duration::from_millis(300), |display| {
+            // Only a missing release has to wait for its deadline.
+            let budget = if reason == INVALID {
+                AMPLE
+            } else {
+                Duration::from_secs(2)
+            };
+            let outcome = prompt_with(route, budget, |display| {
                 let mut job = Job::of(display);
                 job.finish(b"approved\n");
                 withhold(&mut job);
                 held.replace(Some(job));
                 output("")
             });
+            assert!(held.borrow().is_some(), "the popup ran");
             assert_eq!(outcome, denied(reason));
-            assert_eq!(
-                free_slots(&SERVERS),
-                free,
-                "charge follows the release proof"
-            );
+            let (mut credited, started) = (0, Instant::now());
+            while credited < free && started.elapsed() < AMPLE {
+                credited += free_slots(&SERVERS);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(credited, free, "charge follows the release proof");
         });
     }
 }
@@ -309,13 +319,21 @@ fn tmux_permission_error_keeps_diagnostic() {
 
 /// Attempt that waits for the result of an injected popup on `clock`.
 fn submitted_attempt(clock: &Clock, budget: Duration) -> (tempfile::TempDir, Rc<Attempt>, Job) {
+    attempt_in(&SERVERS, clock, budget)
+}
+
+fn attempt_in(
+    pool: &'static ServerPool,
+    clock: &Clock,
+    budget: Duration,
+) -> (tempfile::TempDir, Rc<Attempt>, Job) {
     let base = tempfile::TempDir::new().unwrap();
     let limit = clock.now().plus(budget).unwrap();
     let attempt = Rc::new(Attempt::begin(clock, limit).unwrap());
     let storage = base.path().to_path_buf();
     let paths = attempt.prepare(storage, "view\n".to_string(), ServerState::Admitted);
     let (display, _) = paths.unwrap().unwrap();
-    attempt.reserve(&SERVERS).unwrap();
+    attempt.reserve(pool).unwrap();
     attempt.record_dispatch(Dispatch::Possible);
     let job = Job::of(&display);
     (base, attempt, job)
@@ -542,4 +560,163 @@ fn auto_prompt_spends_detection_time_from_its_own_deadline() {
     let (outcome, launched) = prompt(slow, true, Duration::from_secs(7));
     assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
     assert_eq!(launched, [("zenity".to_string(), Duration::MAX)]);
+}
+
+/// Answers the discovery and lets `popup` act as the popup command of one flow on `clock`.
+fn flow_on(clock: Clock, popup: impl Fn(&Path) -> BoundedCommandOutcome) -> Verdict {
+    let storage = tempfile::TempDir::new().unwrap();
+    let limit = Tick::from_ns(2_000_000_000);
+    let (view, calls) = (sample_view(), Cell::new(0));
+    let runner = Injected {
+        popup: Box::new(popup),
+        calls: &calls,
+    };
+    let flow = CallerFlow {
+        popup_bin: Some(Path::new("/fixture/handfest-approver")),
+        storage: storage.path().to_path_buf(),
+        pool: Box::leak(Box::new(ServerPool::new())),
+        ..CallerFlow::new(&runner, None, &view, clock, limit)
+    };
+    run_tmux_prompt(&flow, |err| err)
+}
+
+/// Clock that reaches the deadline at sample `due` of the calling thread and then moves on with
+/// every further sample. The counter tells how many samples saw an expired clock.
+fn expiring_at(due: usize) -> (Clock, Arc<AtomicUsize>) {
+    let clock = Clock::controlled(1_000, false);
+    let (late, taken) = (Arc::new(AtomicUsize::new(0)), AtomicUsize::new(0));
+    let (expired, source) = (Arc::clone(&late), clock.clone());
+    let caller = std::thread::current().id();
+    let watched = clock.watched(move |_| {
+        if std::thread::current().id() != caller {
+            return;
+        }
+        // Real time for the owner keeps the number of samples of each wait small.
+        std::thread::sleep(Duration::from_millis(2));
+        if taken.fetch_add(1, Ordering::SeqCst) >= due {
+            let past = u64::try_from(expired.fetch_add(1, Ordering::SeqCst)).unwrap();
+            source.advance_to(2_000_000_000 + past * 5_000_000);
+        }
+    });
+    (watched, late)
+}
+
+#[test]
+fn tmux_prompt_expiry_wins_at_every_observation() {
+    let approved = Ok(ApprovalOutcome::Approved);
+    for (decision, decided) in [
+        (b"approved\n".as_slice(), approved),
+        (b"denied\n", denied(DENIED)),
+    ] {
+        let mut sample = 0;
+        loop {
+            let (clock, late) = expiring_at(sample);
+            let outcome = flow_on(clock, |display| {
+                Job::of(display).finish(decision);
+                output("")
+            });
+            // The one sample behind the decision is taken when the attempt is dropped.
+            if outcome == decided {
+                assert!(
+                    late.load(Ordering::SeqCst) <= 1,
+                    "decided after the deadline"
+                );
+                break;
+            }
+            assert_eq!(outcome, timed_out(), "expired at sample {sample}");
+            sample += 1;
+        }
+        // Selection, preparation, launch, evaluation, publication and disposal all sample.
+        assert!(sample > 10, "{sample}");
+    }
+}
+
+/// Finished job of a fresh attempt with its own pool.
+fn finished_attempt(decision: &[u8]) -> (tempfile::TempDir, Rc<Attempt>, Job) {
+    let pool = Box::leak(Box::new(ServerPool::new()));
+    let (base, attempt, mut job) = attempt_in(pool, &Clock::default(), AMPLE);
+    job.finish(decision);
+    (base, attempt, job)
+}
+
+/// Moves the lease record away and leaves a file of somebody else under its name.
+fn replace_control(base: &tempfile::TempDir, job: &Job) {
+    let control = job.root.join("control");
+    fs::rename(&control, base.path().join("kept")).unwrap();
+    write_private(&control, b"foreign");
+}
+
+#[test]
+fn tmux_disposal_fault_refuses_only_an_approval() {
+    for (decision, expected) in [
+        (
+            b"approved\n".as_slice(),
+            Err(PromptError::Io(
+                "failed to dispose of the private tmux attempt: Faulted(Foreign)".to_string(),
+            )),
+        ),
+        (b"denied\n", denied(DENIED)),
+    ] {
+        let (base, attempt, job) = finished_attempt(decision);
+        replace_control(&base, &job);
+        assert_eq!(resolve(&attempt, output("")), expected);
+    }
+    // A record that can never prove its release does not take a published denial back.
+    let (_base, attempt, job) = finished_attempt(b"denied\n");
+    let record = job.open(STATE_FILE);
+    attempt.observe(Box::new(move |event| {
+        if event == "published" {
+            record.write_all_at(b"B", 0).unwrap();
+        }
+    }));
+    assert_eq!(resolve(&attempt, output("")), denied(DENIED));
+}
+
+#[test]
+fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
+    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    job.register(finished_process());
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        job.exit();
+    });
+    let started = Instant::now();
+    assert_eq!(resolve(&attempt, output("")), denied(DENIED));
+    assert!(started.elapsed() >= Duration::from_millis(50));
+    ends.join().unwrap();
+    assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+
+    let mut process = std::process::Command::new("sleep").arg("30").spawn();
+    let process = process.as_mut().unwrap();
+    let (base, attempt, mut job) = finished_attempt(b"denied\n");
+    job.register(i32::try_from(process.id()).unwrap());
+    job.exit();
+    let killer = std::thread::scope(|scope| {
+        let killer = scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(60));
+            process.kill().unwrap();
+            process.wait().unwrap();
+            Instant::now()
+        });
+        assert_eq!(resolve(&attempt, output("")), denied(DENIED));
+        killer.join().unwrap()
+    });
+    assert!(killer <= Instant::now());
+    assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn tmux_result_needs_an_unused_name_in_the_live_tree() {
+    for decision in [b"approved\n".as_slice(), b"denied\n"] {
+        let (_base, attempt, job) = finished_attempt(decision);
+        let outer = job.root.join("result.txt");
+        write_private(&outer, b"approved\n");
+        let detail = "failed to install private popup entry: the name is already in use";
+        let refused = Err(PromptError::Io(detail.to_string()));
+        assert_eq!(resolve(&attempt, output("")), refused);
+
+        let (_base, attempt, job) = finished_attempt(decision);
+        fs::rename(&job.root, job.root.with_file_name("moved")).unwrap();
+        assert_eq!(resolve(&attempt, output("")), timed_out());
+    }
 }

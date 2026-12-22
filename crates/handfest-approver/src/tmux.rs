@@ -325,10 +325,13 @@ mod caller {
             .ok_or_else(|| PromptError::Io(format!("tmux {label} path is not valid UTF-8")))
     }
 
-    fn resolve_popup_bin(configured: Option<&Path>) -> Result<PathBuf, PromptError> {
+    pub(super) fn resolve_popup_bin(
+        configured: Option<&Path>,
+        current: impl FnOnce() -> std::io::Result<PathBuf>,
+    ) -> Result<PathBuf, PromptError> {
         match configured {
             Some(path) => Ok(path.to_path_buf()),
-            None => std::env::current_exe().map_err(|err| {
+            None => current().map_err(|err| {
                 PromptError::Io(format!(
                     "failed to resolve handfest-approver binary path for tmux popup: {err}"
                 ))
@@ -348,7 +351,8 @@ mod caller {
         /// Creates the private files and charges the reservation. The inner error is a result that
         /// the attempt recorded itself.
         fn prepare(&self, route: Route) -> Result<Result<Prepared, Verdict>, PromptError> {
-            let popup_bin = utf8_path(&resolve_popup_bin(self.popup_bin)?, "popup binary")?;
+            let popup_bin = resolve_popup_bin(self.popup_bin, std::env::current_exe)?;
+            let popup_bin = utf8_path(&popup_bin, "popup binary")?;
             let attempt = Rc::new(Attempt::begin(&self.clock, self.limit)?);
             // An injected runner is trusted for its attachment, so its job may claim at once.
             let initial = if route.binding.is_some() {

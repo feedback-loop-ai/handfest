@@ -236,14 +236,21 @@ enum RuntimePrompt {
 }
 
 #[cfg(unix)]
+impl RuntimePrompt {
+    fn selected(&mut self) -> &mut dyn ApprovalPrompt {
+        match self {
+            Self::Auto(prompt) => prompt,
+            Self::Tty(prompt) => prompt,
+            Self::Desktop(prompt) => prompt,
+            Self::Tmux(prompt) => prompt,
+        }
+    }
+}
+
+#[cfg(unix)]
 impl ApprovalPrompt for RuntimePrompt {
     fn prompt(&mut self, view: &WysiwysPromptView) -> Result<ApprovalOutcome, PromptError> {
-        match self {
-            Self::Auto(prompt) => prompt.prompt(view),
-            Self::Tty(prompt) => prompt.prompt(view),
-            Self::Desktop(prompt) => prompt.prompt(view),
-            Self::Tmux(prompt) => prompt.prompt(view),
-        }
+        self.selected().prompt(view)
     }
 
     fn prompt_with_timeout(
@@ -251,12 +258,7 @@ impl ApprovalPrompt for RuntimePrompt {
         view: &WysiwysPromptView,
         timeout: Duration,
     ) -> Result<ApprovalOutcome, PromptError> {
-        match self {
-            Self::Auto(prompt) => prompt.prompt_with_timeout(view, timeout),
-            Self::Tty(prompt) => prompt.prompt_with_timeout(view, timeout),
-            Self::Desktop(prompt) => prompt.prompt_with_timeout(view, timeout),
-            Self::Tmux(prompt) => prompt.prompt_with_timeout(view, timeout),
-        }
+        self.selected().prompt_with_timeout(view, timeout)
     }
 }
 
@@ -300,10 +302,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         cli.prompt,
         cli.timeout_secs
     );
-    daemon
-        .serve_forever(bound.listener())
-        .map_err(|err| err.to_string())?;
-    Ok(ExitCode::SUCCESS)
+    let served = daemon.serve_forever(bound.listener());
+    served
+        .map(|()| ExitCode::SUCCESS)
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(unix)]
@@ -387,3 +389,228 @@ fn main() -> ExitCode {
 #[cfg(all(test, unix))]
 #[path = "tmux_exec_tests.rs"]
 mod tests;
+
+/// Single decisions of the executable at process limits and on faulty private objects.
+#[cfg(all(test, unix))]
+mod boundary_tests {
+    use std::fs;
+    use std::io::{self, BufReader};
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::process::ExitStatus;
+    use std::sync::Arc;
+
+    use handfest_core::ast::KeyId;
+    use handfest_core::cnl::{parse_mandate, try_render_canonical};
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+
+    use super::tests::{Attempt, RefusedLaunch};
+    use super::tmux::tmux_control::connected_pair;
+    use super::tmux::tmux_deadline::{Clock, Tick};
+    use super::tmux::tmux_input::PopupDecision;
+    use super::tmux::tmux_managed::{withheld, Channel, Prelude, Received, RoleFailure};
+    use super::tmux::tmux_managed_cleanup::{
+        distinct_challenge, open_private, FinalWait, Lease, LeaseProbe, RoleChild, Supervised,
+    };
+    use super::tmux::tmux_modes::SystemDescriptors;
+    use super::tmux::tmux_stream_identity::FileId;
+    use super::*;
+
+    fn sample_view() -> WysiwysPromptView {
+        let [signer, agent] = ["1", "2"].map(|key| KeyId::new("ed25519", key.repeat(64)).unwrap());
+        let draft = format!(
+            "HANDFEST v1\nFROM human \"V\" (key: {signer})\nTO agent \"B\" (key: {agent})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/app\"\n"
+        );
+        let ast = parse_mandate(&draft).unwrap();
+        let (text, id) = (try_render_canonical(&ast), ast.try_mandate_id());
+        let anchor = "local-ed25519".to_string();
+        WysiwysPromptView::new(text.unwrap(), id.unwrap(), 1, 2, signer, anchor).unwrap()
+    }
+
+    /// Runs the exact `test` again in its own process, where `body` may change process limits.
+    fn alone(test: &str, body: impl FnOnce()) {
+        const VARIABLE: &str = "HF907_LIMITED";
+        if std::env::var_os(VARIABLE).is_some() {
+            return body();
+        }
+        let test = format!("boundary_tests::{test}");
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", &test, "--test-threads=1"]);
+        let output = command.env(VARIABLE, "1").output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
+    }
+
+    /// Lowers one soft limit of this process while `work` runs.
+    fn limited<T>(resource: Resource, current: u64, work: impl FnOnce() -> T) -> T {
+        let before = getrlimit(resource);
+        let maximum = before.maximum;
+        let lowered = Rlimit {
+            current: Some(current),
+            maximum,
+        };
+        setrlimit(resource, lowered).unwrap();
+        let result = work();
+        setrlimit(resource, before).unwrap();
+        result
+    }
+
+    #[test]
+    fn tmux_registration_requires_its_complete_record() {
+        alone("tmux_registration_requires_its_complete_record", || {
+            let attempt = Attempt::ample();
+            let exit = limited(Resource::Fsize, 10, || {
+                attempt.refuse_claim(std::process::id())
+            });
+            let detail = "popup job registration could not be verified".to_string();
+            assert_eq!((exit.status, exit.diagnostic), (1, Some(detail)));
+            assert_eq!(
+                (attempt.registered().len(), attempt.state()),
+                (10, "N".into())
+            );
+        });
+    }
+
+    #[test]
+    fn tmux_recovery_without_a_worker_restores_and_records() {
+        alone(
+            "tmux_recovery_without_a_worker_restores_and_records",
+            || {
+                let before = getrlimit(Resource::Nofile);
+                let lower: RefusedLaunch = Box::new(move || {
+                    let current = Some(3);
+                    setrlimit(Resource::Nofile, Rlimit { current, ..before }).unwrap();
+                });
+                let (reported, state) = Attempt::recover_without_worker(lower, move || {
+                    setrlimit(Resource::Nofile, before).unwrap();
+                });
+                assert_eq!((reported, state.as_str()), (1, "K"));
+            },
+        );
+    }
+
+    #[test]
+    fn popup_private_directory_has_its_exact_name_owner_and_mode() {
+        let base = tempfile::TempDir::new().unwrap();
+        let base = base.path().canonicalize().unwrap();
+        let (private, alias, file) = (base.join("a"), base.join("b"), base.join("c"));
+        fs::create_dir(&private).unwrap();
+        fs::write(&file, "").unwrap();
+        symlink(&private, &alias).unwrap();
+        let detail = |path| match open_private(path) {
+            Ok(_) => String::new(),
+            Err(RoleFailure::Failed(detail)) => detail,
+            Err(failure) => panic!("{failure:?}"),
+        };
+        for (mode, is_open) in [(0o700, true), (0o750, false), (0o701, false)] {
+            fs::set_permissions(&private, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(detail(&private).is_empty(), is_open, "{mode:o}");
+        }
+        assert_eq!(detail(&alias), "private popup path is not resolved");
+        assert!(detail(&file).contains("Not a directory"));
+        assert!(detail(&base.join("d")).contains("No such file"));
+    }
+
+    #[test]
+    fn popup_lease_requires_the_complete_original_record() {
+        let attempt = Attempt::ample();
+        let control = attempt.paths.root().join("control");
+        let probe = LeaseProbe::open(&attempt.paths).unwrap();
+        assert_eq!(probe.observe(), Lease::Live);
+        let original = fs::read(&control).unwrap();
+        let mut renamed = original.clone();
+        *renamed.last_mut().unwrap() ^= 1;
+        for changed in [&original[..original.len() - 1], &renamed, b""] {
+            fs::write(&control, changed).unwrap();
+            assert_eq!(probe.observe(), Lease::Revoked(None));
+        }
+        fs::write(&control, original).unwrap();
+        assert!(probe.is_live());
+    }
+
+    #[test]
+    fn popup_role_failures_keep_their_kind() {
+        let failed = |detail: &str| RoleFailure::Failed(detail.to_string());
+        let io = "cause".to_string();
+        assert_eq!(withheld(&PopupDecision::TimedOut), RoleFailure::Expired);
+        assert_eq!(withheld(&PopupDecision::Cancelled), RoleFailure::Cancelled);
+        assert_eq!(withheld(&PopupDecision::Io(io.clone())), failed("cause"));
+        assert_eq!(
+            RoleFailure::from(PromptError::Io(io.clone())),
+            failed("cause")
+        );
+        let command = PromptError::CommandFailed {
+            program: "tmux".to_string(),
+            detail: io,
+        };
+        let text = command.to_string();
+        assert_eq!(RoleFailure::from(command), failed(&text));
+        // The parent of recovery and recovery itself never share a challenge.
+        let draw = || Ok([7; 16]);
+        assert_eq!(distinct_challenge(None, draw), Ok([7; 16]));
+        assert_eq!(distinct_challenge(Some([8; 16]), draw), Ok([7; 16]));
+        let twice = failed("popup challenge was drawn twice");
+        assert_eq!(distinct_challenge(Some([7; 16]), draw), Err(twice));
+    }
+
+    #[test]
+    fn popup_channel_refuses_partial_records_and_other_descriptors() {
+        let (near, far) = connected_pair().unwrap();
+        let near = Channel::new(near);
+        let partial = near.send(&vec![0; 1 << 24]).unwrap_err();
+        assert!(format!("{partial:?}").contains("sent partially"));
+        drop(far);
+        assert!(matches!(near.send(b"x"), Err(RoleFailure::Failed(_))));
+        let directory = Channel::new(fs::File::open("/").unwrap().into());
+        assert!(matches!(directory.receive(1), Err(RoleFailure::Failed(_))));
+        let closed = Channel::new(fs::File::open("/dev/null").unwrap().into());
+        assert_eq!(closed.receive(1), Ok(Received::Closed));
+    }
+
+    /// Child whose observation itself breaks.
+    struct Broken;
+
+    impl RoleChild for Broken {
+        fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+            panic!("fixture panic")
+        }
+
+        fn terminate(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn popup_role_launch_ends_with_known_ownership() {
+        let clock = Clock::controlled(1_000, false);
+        let limit = Tick::from_ns(2_000_000_000);
+        let attempt = Attempt::new(clock.clone(), limit);
+        let env = attempt.env(Arc::new(SystemDescriptors));
+        let lock = FileId {
+            device: 1,
+            inode: 1,
+        };
+        let launch = |spawn| Supervised::launch(&env, Prelude { limit, lock }, spawn, None);
+        // The slot thread is gone together with its child, so the status is unknown.
+        let broken = launch(Box::new(|_| Ok(Box::new(Broken) as _))).unwrap();
+        assert_eq!(broken.finish(true), FinalWait::Missing);
+        clock.set_ns(limit.ns());
+        let late = launch(Box::new(|_| panic!("no process at the deadline"))).unwrap();
+        assert_eq!(late.finish(false), FinalWait::NeverSpawned);
+    }
+
+    #[test]
+    fn runtime_prompt_keeps_the_terminal_reply() {
+        let directory = tempfile::TempDir::new().unwrap();
+        for (reply, approves) in [("yes\n", true), ("no\n", false)] {
+            let (answers, shown) = (directory.path().join("in"), directory.path().join("out"));
+            fs::write(&answers, reply).unwrap();
+            let reader = BufReader::new(fs::File::open(answers).unwrap());
+            let writer = fs::File::create(&shown).unwrap();
+            let mut prompt = RuntimePrompt::Tty(TtyPrompt::new(reader, writer));
+            let outcome = prompt.prompt(&sample_view()).unwrap();
+            assert_eq!(outcome == ApprovalOutcome::Approved, approves);
+            assert!(fs::read_to_string(shown).unwrap().contains("HANDFEST v1"));
+        }
+    }
+}

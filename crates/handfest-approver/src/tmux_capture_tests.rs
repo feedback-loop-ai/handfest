@@ -11,7 +11,7 @@ use handfest_anchors::{AnchorError, CommandOutput};
 use super::{CapturePipes, OrdinaryCommand};
 use crate::tmux::tmux_command::BoundedCommandOutcome;
 use crate::tmux::tmux_deadline::{Clock, Tick};
-use crate::tmux::tmux_launch::{Spawned, Waitable};
+use crate::tmux::tmux_launch::{Launch, OwnedChild, Spawned, Taken, Waitable};
 
 const MS: u64 = 1_000_000;
 const ORIGIN: u64 = 1_000;
@@ -333,6 +333,244 @@ fn tmux_command_reports_a_failed_launch_with_its_cause() {
         (program.as_str(), detail.as_str()),
         ("fixture", "no process")
     );
+}
+
+/// Result of an ordinary command with the given child and standard output.
+fn run_with(child: Unobserved, stdout: impl Read + Send + 'static) -> String {
+    let pipes: CapturePipes = (Box::new(stdout), Box::new(io::empty()));
+    let clock = Clock::default();
+    let outcome = OrdinaryCommand {
+        program: "fixture",
+        deadline: clock.now().plus(Duration::from_secs(20)).unwrap(),
+        clock,
+        spawn: Box::new(move || {
+            Ok(Spawned {
+                child: Box::new(child),
+                pipes,
+            })
+        }),
+    }
+    .run();
+    match outcome {
+        BoundedCommandOutcome::Completed(Ok(output)) => format!("{} bytes", output.stdout.len()),
+        BoundedCommandOutcome::Completed(Err(AnchorError::CommandIo { detail, .. })) => detail,
+        outcome => panic!("{outcome:?}"),
+    }
+}
+
+/// Child that reports `failures` wait errors with `code` before its status.
+#[derive(Clone, Default)]
+struct Unobserved {
+    failures: u64,
+    code: i32,
+    terminations: Arc<AtomicU64>,
+}
+
+impl Waitable for Unobserved {
+    fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.failures == 0 {
+            return Ok(Some(succeeded()));
+        }
+        self.failures -= 1;
+        Err(io::Error::from_raw_os_error(self.code))
+    }
+
+    fn terminate(&mut self) -> io::Result<()> {
+        self.terminations.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn tmux_command_reports_a_failed_capture_or_wait() {
+    struct Panicking;
+    impl Read for Panicking {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("fixture panic")
+        }
+    }
+    struct Failing;
+    impl Read for Failing {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("fixture read"))
+        }
+    }
+    let exited = Unobserved::default;
+    let zeros = |length| io::repeat(0).take(length);
+    let maximum = 1024 * 1024;
+    assert_eq!(run_with(exited(), zeros(maximum)), "1048576 bytes");
+    let exceeded = "subprocess output exceeded maximum size of 1048576 bytes";
+    assert_eq!(run_with(exited(), zeros(maximum + 1)), exceeded);
+    assert_eq!(run_with(exited(), Failing), "fixture read");
+    assert_eq!(
+        run_with(exited(), Panicking),
+        "subprocess stdout reader panicked"
+    );
+
+    let unobserved = Unobserved {
+        failures: 2,
+        code: 5,
+        ..exited()
+    };
+    let detail = io::Error::from_raw_os_error(5).to_string();
+    assert_eq!(run_with(unobserved.clone(), io::empty()), detail);
+    assert_eq!(unobserved.terminations.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn tmux_launch_hands_its_child_over_once() {
+    let clock = Clock::default();
+    let limit = clock.now().plus(Duration::from_secs(20)).unwrap();
+    let child = Unobserved::default();
+    let offered = child.clone();
+    let spawn = move || {
+        let child = Box::new(offered) as _;
+        Ok(Spawned { child, pipes: () })
+    };
+    let launch = Launch::start(&clock, limit, spawn).unwrap();
+    let Taken::Child(mut owned, ()) = launch.take(&clock, limit) else {
+        panic!("no child");
+    };
+    assert!(matches!(launch.take(&clock, limit), Taken::Expired));
+    let status = |owned: &mut OwnedChild<()>| owned.poll_status(&clock).admit(limit).unwrap();
+    assert_eq!(status(&mut owned).unwrap(), Some(succeeded()));
+    // A reaped process is neither observed nor signalled again.
+    let repeated = status(&mut owned).unwrap_err().to_string();
+    assert_eq!(repeated, "child status was already observed");
+    owned.terminate();
+    assert_eq!(child.terminations.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn tmux_launch_creates_or_keeps_nothing_after_its_limit() {
+    let clock = Clock::controlled(ORIGIN, false);
+    clock.set_ns(tick(BUDGET).ns());
+    let launch = Launch::<()>::start(&clock, tick(BUDGET), || panic!("a late process")).unwrap();
+    assert!(matches!(launch.take(&clock, tick(BUDGET)), Taken::Expired));
+
+    // An offer that is seen only at the limit stays with the slot, which ends the child.
+    let clock = Clock::controlled(ORIGIN, false);
+    let (offered, samples) = (Arc::new(AtomicBool::new(false)), AtomicU64::new(0));
+    let is_offered = Arc::clone(&offered);
+    let watched = clock.watched(move |thread| {
+        // The slot samples once before the creation and then only behind its offer.
+        if thread == "handfest-launch" && samples.fetch_add(1, Ordering::SeqCst) == 1 {
+            is_offered.store(true, Ordering::SeqCst);
+        }
+    });
+    let child = Unobserved::default();
+    let kept = child.clone();
+    let spawn = move || {
+        let child = Box::new(kept) as _;
+        Ok(Spawned { child, pipes: () })
+    };
+    let launch = Launch::start(&watched, tick(BUDGET), spawn).unwrap();
+    eventually("offer", || offered.load(Ordering::SeqCst));
+    assert!(matches!(launch.take(&watched, tick(0)), Taken::Expired));
+    let is_ended = || child.terminations.load(Ordering::SeqCst) == 1;
+    eventually("termination by the slot", is_ended);
+}
+
+#[cfg(unix)]
+mod native {
+    use std::process::{Command, Stdio};
+
+    use rustix::io::Errno;
+
+    use super::*;
+    use crate::tmux::tests::isolated_in;
+    use crate::tmux::tmux_capture::{classify_read, take_pipes, DrainStep};
+    use crate::tmux::tmux_launch::{spawn_with, Disposition};
+
+    #[test]
+    fn tmux_drain_classifies_each_read() {
+        let failed = |detail: &str| DrainStep::Failed(detail.to_string());
+        let maximum = 1024 * 1024;
+        let exceeded = failed("subprocess output exceeded maximum size of 1048576 bytes");
+        for (read, captured, step) in [
+            (Err(Errno::AGAIN), 0, DrainStep::Empty),
+            (Err(Errno::INTR), 0, DrainStep::Bytes(0)),
+            (Err(Errno::IO), 0, failed(&Errno::IO.to_string())),
+            (Ok(0), maximum, DrainStep::End),
+            (Ok(1), maximum - 1, DrainStep::Bytes(1)),
+            (Ok(1), maximum, exceeded),
+        ] {
+            assert_eq!(classify_read(read, captured), step, "{read:?}");
+        }
+    }
+
+    #[test]
+    fn tmux_launch_records_a_process_without_a_waitable_child() {
+        let clock = Clock::default();
+        let limit = clock.now().plus(Duration::from_secs(20)).unwrap();
+        let child = Unobserved {
+            failures: 2,
+            code: Errno::CHILD.raw_os_error(),
+            ..Unobserved::default()
+        };
+        let (abandoned, created) = (child.clone(), Arc::new(AtomicBool::new(false)));
+        let is_created = Arc::clone(&created);
+        let spawn = move || {
+            is_created.store(true, Ordering::SeqCst);
+            let child = Box::new(abandoned) as _;
+            Ok(Spawned { child, pipes: () })
+        };
+        let launch = Launch::start(&clock, limit, spawn).unwrap();
+        let disposition = launch.disposition();
+        eventually("creation", || created.load(Ordering::SeqCst));
+        drop(launch);
+        let is_final = || disposition.disposition() != Disposition::Pending;
+        eventually("final knowledge", is_final);
+        assert_eq!(disposition.disposition(), Disposition::NotWaitable);
+        assert_eq!(child.terminations.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn tmux_launch_without_pipes_leaves_no_process() {
+        for is_stdout_piped in [false, true] {
+            let mut command = Command::new("sleep");
+            command
+                .arg("30")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            if is_stdout_piped {
+                command.stdout(Stdio::piped());
+            }
+            let mut process = 0;
+            let spawned = spawn_with(command, |child| {
+                process = child.id();
+                take_pipes(child)
+            });
+            let refusal = spawned.err().unwrap().to_string();
+            assert_eq!(refusal, "subprocess pipe is missing");
+            assert!(!std::path::Path::new(&format!("/proc/{process}")).exists());
+        }
+    }
+
+    #[test]
+    fn tmux_launch_capacity_is_bounded() {
+        let test = "tmux::tmux_capture::tests::native::tmux_launch_capacity_is_bounded";
+        isolated_in(test, "blocked", |_| {
+            let clock = Clock::default();
+            let limit = clock.now().plus(Duration::from_secs(20)).unwrap();
+            let release = Arc::new(AtomicBool::new(false));
+            let start = || {
+                let released = Arc::clone(&release);
+                Launch::<()>::start(&clock, limit, move || {
+                    eventually("release", || released.load(Ordering::SeqCst));
+                    Err(io::Error::other("no process"))
+                })
+            };
+            let launches: Vec<_> = (0..64).map(|_| start().unwrap()).collect();
+            let refusal = start().err().unwrap().to_string();
+            assert_eq!(refusal, "launch capacity exhausted");
+            release.store(true, Ordering::SeqCst);
+            for launch in &launches {
+                assert!(matches!(launch.take(&clock, limit), Taken::Failed(_)));
+            }
+            eventually("returned capacity", || start().is_ok());
+        });
+    }
 }
 
 /// Only the exact last observation before the limit completes the evidence of a native client.

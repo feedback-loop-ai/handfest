@@ -364,7 +364,11 @@ impl DesktopBackend {
     /// Selects the native desktop modal backend for the current OS target.
     #[must_use]
     pub const fn platform_default() -> Self {
-        if cfg!(target_os = "macos") {
+        Self::of_host(cfg!(target_os = "macos"))
+    }
+
+    const fn of_host(is_macos: bool) -> Self {
+        if is_macos {
             Self::Osascript
         } else {
             Self::Zenity

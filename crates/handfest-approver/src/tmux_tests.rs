@@ -346,6 +346,12 @@ pub(super) struct Job {
     lifetime: Option<File>,
 }
 
+/// Ends a held lock at once. Closing alone would leave it to a child of a parallel test that
+/// still shares the description until it executes its program.
+pub(super) fn unlock(held: File) {
+    flock(&held, FlockOperation::Unlock).unwrap();
+}
+
 /// Process ID that belonged to an already reaped child.
 pub(super) fn finished_process() -> i32 {
     let mut child = Command::new("true").spawn().unwrap();
@@ -427,7 +433,9 @@ impl Job {
 
     /// Ends the exclusion as the exit of the process does.
     pub(super) fn exit(&mut self) {
-        self.lifetime = None;
+        if let Some(lifetime) = self.lifetime.take() {
+            unlock(lifetime);
+        }
     }
 
     pub(super) fn propose(&self, decision: &[u8]) {

@@ -144,11 +144,8 @@ fn dispose(attempt: &Attempt, proposal: Proposal) -> Stage<()> {
             Disposal::Quarantined(_) | Disposal::Faulted(_) if proposal == Proposal::Denied => {
                 Step::Done(())
             }
-            Disposal::Quarantined(reason) => Step::Refused(Err(PromptError::Io(format!(
-                "failed to dispose of the private tmux attempt: {reason}"
-            )))),
-            Disposal::Faulted(fault) => Step::Refused(Err(PromptError::Io(format!(
-                "failed to dispose of the private tmux attempt: {fault:?}"
+            unfinished => Step::Refused(Err(PromptError::Io(format!(
+                "failed to dispose of the private tmux attempt: {unfinished:?}"
             )))),
         })
     })

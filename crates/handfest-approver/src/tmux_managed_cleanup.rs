@@ -26,6 +26,7 @@ use super::tmux_managed::{
 };
 use super::tmux_namespace::{is_private, Directory};
 use super::tmux_stream_identity::FileId;
+use crate::prompt::PromptError;
 
 /// Longest pause between two observations of a child after the role failed.
 const WAIT_BACKOFF: Duration = Duration::from_millis(25);
@@ -326,6 +327,18 @@ pub(crate) struct Supervised {
 /// Reasons of the supervising role to stop, checked around every wait.
 pub(crate) type Check<'a> = &'a mut dyn FnMut() -> Result<(), RoleFailure>;
 
+/// Draws the challenge of one activation. It has to differ from the one of the parent role.
+pub(crate) fn distinct_challenge(
+    used: Option<[u8; 16]>,
+    draw: impl FnOnce() -> Result<[u8; 16], PromptError>,
+) -> Result<[u8; 16], RoleFailure> {
+    let challenge = draw()?;
+    if used == Some(challenge) {
+        return Err(RoleFailure::failed("popup challenge was drawn twice"));
+    }
+    Ok(challenge)
+}
+
 fn out_of_order() -> RoleFailure {
     RoleFailure::failed("popup role reported out of order")
 }
@@ -338,10 +351,7 @@ impl Supervised {
         spawn: SpawnRole,
         used: Option<[u8; 16]>,
     ) -> Result<Self, RoleFailure> {
-        let challenge = fresh_token()?;
-        if used == Some(challenge) {
-            return Err(RoleFailure::failed("popup challenge was drawn twice"));
-        }
+        let challenge = distinct_challenge(used, fresh_token)?;
         let owner = Owner::start("handfest-role", Slot::Empty).map_err(RoleFailure::failed)?;
         let (near, far) = connected_pair().map_err(RoleFailure::failed)?;
         let channel = Channel::new(near);

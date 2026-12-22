@@ -11,7 +11,7 @@ use std::time::Duration;
 use handfest_anchors::{AnchorError, CommandOutput};
 use rustix::io::Errno;
 
-use super::tmux_attempt::{timed_out, Attempt};
+use super::tmux_attempt::{timed_out, Attempt, Verdict};
 use super::tmux_capture::{command_result, take_pipes, Drain};
 use super::tmux_command::{BoundedCommandOutcome, CommandEvidence};
 use super::tmux_control::{connected_pair, send_protected};
@@ -85,19 +85,19 @@ impl Stop {
         )
     }
 
-    /// Public error of this event when the client supplies no better one.
-    fn error(&self) -> PromptError {
+    /// Public result of this event when the client supplies no better one.
+    fn verdict(&self) -> Verdict {
         let detail = match self {
-            Self::Expired => "popup submission expired".to_string(),
+            Self::Expired => return timed_out(),
             Self::Mismatch(Mismatch::ClientGone) => {
-                return command_failed("no attached tmux client found".to_string());
+                return Err(command_failed("no attached tmux client found".to_string()));
             }
             Self::Send(failure) => failure.detail(),
             Self::Exited => UNCAPTURED.to_string(),
             Self::Mismatch(Mismatch::Malformed(detail)) => (*detail).to_string(),
             Self::Failed(detail) => detail.clone(),
         };
-        command_failed(command_io(detail).to_string())
+        Err(command_failed(command_io(detail).to_string()))
     }
 }
 
@@ -175,12 +175,9 @@ pub(crate) fn submit(
 ) -> BoundedCommandOutcome {
     let mut submission = match Submission::open(attempt, binding, args) {
         Ok(submission) => submission,
-        Err(Stop::Expired) => {
-            attempt.revoke(timed_out());
-            return BoundedCommandOutcome::TimedOut;
-        }
         Err(stop) => {
-            attempt.revoke(Err(stop.error()));
+            // The attempt keeps the result. At its deadline that is the timeout, whatever stopped.
+            attempt.revoke(stop.verdict());
             return failed_submission();
         }
     };
@@ -403,10 +400,7 @@ impl<'a> Submission<'a> {
     /// evidence up to its limit. A client that is already gone keeps its own status.
     fn abort(mut self, stop: &Stop) -> BoundedCommandOutcome {
         let (attempt, clock) = (self.attempt, self.attempt.clock());
-        let cutoff = attempt.revoke(match stop {
-            Stop::Expired => timed_out(),
-            stop => Err(stop.error()),
-        });
+        let cutoff = attempt.revoke(stop.verdict());
         self.sender.socket = None;
         let is_expired = !cutoff.ended.is_before(attempt.limit());
         if let Some(child) = &mut self.child {
