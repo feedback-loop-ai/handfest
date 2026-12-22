@@ -1,7 +1,9 @@
 //! Domain-separated signing, cross-domain replay rejection, hardware-anchor verification,
 //! and Liskov postcondition tests for `HANDFEST REVOKE v1`.
 
-use ed25519_dalek::{Signer as _, SigningKey};
+use std::cell::Cell;
+
+use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use handfest_anchors::{
     format_fido2_ed25519_key_id, piv_ed25519_key_id, revocation_signing_payload,
     sign_revocation_with, signing_payload, verify_ed25519, verify_revocation,
@@ -12,8 +14,9 @@ use handfest_anchors::{
     REVOCATION_SIGNING_DOMAIN_PREFIX, SIGNING_DOMAIN_PREFIX,
 };
 use handfest_core::ast::{parse_rfc3339_utc, KeyId, MandateId};
+use handfest_core::cnl::ParseError;
 use handfest_core::gate::{VerifiedMandate, VerifiedRevocation};
-use handfest_core::revocation::{parse_canonical_revocation, RevocationTarget};
+use handfest_core::revocation::{parse_canonical_revocation, parse_revocation, RevocationTarget};
 use handfest_core::ActorKind;
 use sha2::{Digest, Sha256};
 
@@ -412,5 +415,161 @@ fn registry_enforces_liskov_postconditions_on_revocation_verifiers() {
         reg.register("ed25519", SpoofingRevVerifier(spoof, other_key.clone()));
         let err = reg.verify_revocation(&signed).unwrap_err();
         assert!(check(err.clone()), "unexpected error: {err:?}");
+    }
+}
+
+/// Counts signing calls and answers each one with a fixed result.
+struct ScriptedSigner {
+    key_id: KeyId,
+    calls: Cell<u32>,
+    answer: Result<Vec<u8>, AnchorError>,
+}
+
+impl MandateSigner for ScriptedSigner {
+    fn key_id(&self) -> KeyId {
+        self.key_id.clone()
+    }
+    fn assurance(&self) -> AssuranceLevel {
+        AssuranceLevel::LocalKey
+    }
+    fn sign_payload(&self, _payload: &[u8]) -> Result<Vec<u8>, AnchorError> {
+        self.calls.set(self.calls.get() + 1);
+        self.answer.clone()
+    }
+}
+
+#[test]
+fn revocation_signing_refuses_bad_input_before_the_signer_and_keeps_its_error() {
+    let key_id = Ed25519Keypair::from_secret_bytes([0x66; 32]).key_id();
+    let words = canonical_revocation_text(&key_id, &MandateId::sha256(b"signing-guards"));
+    let (vf, vu) = (ts("2026-11-26T17:00:00Z"), ts("2026-11-26T18:00:00Z"));
+    let signer = ScriptedSigner {
+        key_id: key_id.clone(),
+        calls: Cell::new(0),
+        answer: Ok(vec![0xab; 64]),
+    };
+
+    // The lenient parser accepts these words, so only the canonical check can refuse them.
+    let crlf = words.replace('\n', "\r\n");
+    assert!(parse_revocation(&crlf).is_ok());
+    assert_eq!(
+        sign_revocation_with(&signer, &crlf, "local-ed25519", vf, vu),
+        Err(AnchorError::NonCanonicalRevocation(
+            ParseError::NonCanonical {
+                expected: words.clone()
+            }
+        ))
+    );
+
+    for (anchor_id, from, until, refusal) in [
+        (
+            "",
+            vf,
+            vu,
+            AnchorError::InvalidAnchorId("anchor_id must not be empty".to_string()),
+        ),
+        (
+            "line\nbreak",
+            vf,
+            vu,
+            AnchorError::InvalidAnchorId(
+                "anchor_id must not contain control characters".to_string(),
+            ),
+        ),
+        (
+            "local-ed25519",
+            i64::MIN,
+            vu,
+            AnchorError::InvalidTimestamp(i64::MIN),
+        ),
+        (
+            "local-ed25519",
+            vf,
+            i64::MAX,
+            AnchorError::InvalidTimestamp(i64::MAX),
+        ),
+        (
+            "local-ed25519",
+            vu,
+            vf,
+            AnchorError::InvalidValidityWindow {
+                valid_from: vu,
+                valid_until: vf,
+            },
+        ),
+    ] {
+        assert_eq!(
+            sign_revocation_with(&signer, &words, anchor_id, from, until),
+            Err(refusal)
+        );
+    }
+    assert_eq!(signer.calls.get(), 0, "a refused input reached the signer");
+
+    // The same signer is called exactly once for good input.
+    let signed = sign_revocation_with(&signer, &words, "local-ed25519", vf, vu).unwrap();
+    assert_eq!(signed.signature_hex, "ab".repeat(64));
+    assert_eq!(signer.calls.get(), 1);
+
+    // The signer's own typed error reaches the caller unchanged.
+    let cause = AnchorError::CommandFailed {
+        program: "token".to_string(),
+        status: Some(7),
+        stderr: "touch timed out".to_string(),
+    };
+    let refusing = ScriptedSigner {
+        key_id,
+        calls: Cell::new(0),
+        answer: Err(cause.clone()),
+    };
+    assert_eq!(
+        sign_revocation_with(&refusing, &words, "local-ed25519", vf, vu),
+        Err(cause)
+    );
+    assert_eq!(refusing.calls.get(), 1);
+}
+
+#[test]
+fn ed25519_verifiers_refuse_weak_and_non_canonical_signer_keys_by_type() {
+    let (vf, vu) = (ts("2026-11-26T17:00:00Z"), ts("2026-11-26T18:00:00Z"));
+    // y = p + 3 is a second encoding of y = 3.
+    let mut non_canonical = [0xff_u8; 32];
+    non_canonical[0] = 0xf0;
+    non_canonical[31] = 0x7f;
+    for (public_key, refusal) in [
+        ([0_u8; 32], "weak small-order Ed25519 public key"),
+        (non_canonical, "non-canonical Ed25519 public key encoding"),
+    ] {
+        // The plain curve parser accepts both keys, so only the strict parser can refuse them.
+        assert!(VerifyingKey::from_bytes(&public_key).is_ok(), "{refusal}");
+        let key_id = KeyId::new("ed25519", hex::encode(public_key)).unwrap();
+        let expected = AnchorError::InvalidPublicKey(refusal.to_string());
+
+        let revocation = SignedRevocation {
+            canonical_words: canonical_revocation_text(&key_id, &MandateId::sha256(b"key")),
+            anchor_id: "local-ed25519".to_string(),
+            assurance: "local_key".to_string(),
+            actor_kind: "human".to_string(),
+            signer_key: key_id.to_string(),
+            valid_from: vf,
+            valid_until: vu,
+            signature_hex: "00".repeat(64),
+        };
+        assert_eq!(
+            verify_revocation_ed25519(&revocation),
+            Err(expected.clone())
+        );
+
+        let to_key = Ed25519Keypair::from_secret_bytes([0x33; 32]).key_id();
+        let mandate = SignedMandate {
+            canonical_words: canonical_mandate_text(&key_id, &to_key),
+            anchor_id: revocation.anchor_id,
+            assurance: revocation.assurance,
+            actor_kind: revocation.actor_kind,
+            signer_key: revocation.signer_key,
+            valid_from: vf,
+            valid_until: vu,
+            signature_hex: revocation.signature_hex,
+        };
+        assert_eq!(verify_ed25519(&mandate), Err(expected));
     }
 }

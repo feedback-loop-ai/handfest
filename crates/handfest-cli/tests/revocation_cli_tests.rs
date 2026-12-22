@@ -1663,3 +1663,31 @@ mod duplicate_cutoffs {
         );
     }
 }
+
+#[test]
+fn cli_revoke_refuses_absent_ledger_and_sidecar_out_paths_before_any_write() {
+    let f = CliFixture::new();
+    let ledger = f.ledger_path.to_str().unwrap();
+    for suffix in ["", ".checkpoints.jsonl", "-wal", "-shm", "-journal"] {
+        // An absent file has no inode to compare, so only the path comparison can refuse it early.
+        let forbidden = format!("{ledger}{suffix}");
+        assert!(!Path::new(&forbidden).exists());
+        let refused = handfest_bin()
+            .args(["revoke", "--mandate", f.root_signed.to_str().unwrap()])
+            .args(["--key", f.alice_key_path.to_str().unwrap()])
+            .args(["--effective", "2026-11-26T14:00:00Z"])
+            .args(["--ledger", ledger, "--out", &forbidden])
+            .output()
+            .unwrap();
+        assert_eq!(refused.status.code(), Some(1));
+        assert!(refused.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(refused.stderr).unwrap(),
+            format!(
+                "error: --out '{forbidden}' must not point to --ledger '{ledger}' or its sidecar files\n"
+            )
+        );
+        assert!(!Path::new(&forbidden).exists(), "created '{forbidden}'");
+        assert!(!f.ledger_path.exists(), "'{suffix}' touched the ledger");
+    }
+}
