@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::tmux_deadline::{Clock, Observed, Tick, POLL_INTERVAL};
-use super::tmux_reply::{ambiguous, interrupted, ReplyBuffer};
+use super::tmux_reply::{interrupted, ReplyBuffer, INTERRUPTED};
 use crate::prompt::ApprovalOutcome;
 
 /// Interval that must stay empty after an affirmative line, and the CR to LF cutoff.
@@ -48,7 +48,8 @@ pub(crate) trait InputSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PopupDecision {
     Approved,
-    /// Input followed the reply line. Kept apart because only this denial survives a lost terminal.
+    /// Ambiguous input followed the reply line. Kept apart because only this denial survives a lost
+    /// terminal.
     DeniedTail,
     Denied(String),
     TimedOut,
@@ -63,14 +64,6 @@ impl PopupDecision {
             Self::Approved => Some(b"approved\n"),
             Self::DeniedTail | Self::Denied(_) => Some(b"denied\n"),
             Self::TimedOut | Self::Cancelled | Self::Io(_) => None,
-        }
-    }
-
-    fn from_reply(outcome: ApprovalOutcome) -> Self {
-        match outcome {
-            ApprovalOutcome::Approved => Self::Approved,
-            outcome if outcome == ambiguous() => Self::DeniedTail,
-            ApprovalOutcome::Denied { reason } => Self::Denied(reason),
         }
     }
 }
@@ -132,7 +125,9 @@ impl<S: InputSource> Observation<'_, S> {
             Err(_) => Err(PopupDecision::TimedOut),
             Ok(Ok(value)) => Ok(Some(value)),
             Ok(Err(InputFailure::WouldBlock)) => Ok(None),
-            Ok(Err(InputFailure::Interrupted)) => Err(PopupDecision::from_reply(interrupted())),
+            Ok(Err(InputFailure::Interrupted)) => {
+                Err(PopupDecision::Denied(INTERRUPTED.to_string()))
+            }
             Ok(Err(InputFailure::Failed(detail))) => Err(PopupDecision::Io(detail)),
         }
     }
@@ -173,7 +168,7 @@ impl<S: InputSource> Observation<'_, S> {
             let sample = self.next_slice()?;
             if sample.bytes.is_empty() {
                 if !sample.open {
-                    return Err(PopupDecision::from_reply(reply.closed()));
+                    return self.end_line(reply.closed(), sample.at, false);
                 }
                 self.wait(true, self.limit)?;
                 continue;
@@ -213,7 +208,7 @@ impl<S: InputSource> Observation<'_, S> {
         };
         reply.push(&sample.bytes[..end]);
         if Some(sample.bytes[end]) == interrupt {
-            return Err(PopupDecision::from_reply(interrupted()));
+            return self.end_line(interrupted(), sample.at, false).map(Some);
         }
         let bare_return = &sample.bytes[end..] == b"\r";
         let complete = bare_return || matches!(&sample.bytes[end..], b"\n" | b"\r\n");
@@ -226,8 +221,8 @@ impl<S: InputSource> Observation<'_, S> {
 
     /// A refusal needs no quiet. An affirmative needs a complete window before the limit.
     fn end_line(&self, outcome: ApprovalOutcome, at: Tick, bare_return: bool) -> Step<Quiet> {
-        if outcome != ApprovalOutcome::Approved {
-            return Err(PopupDecision::from_reply(outcome));
+        if let ApprovalOutcome::Denied { reason } = outcome {
+            return Err(PopupDecision::Denied(reason));
         }
         self.window_after(at)?;
         Ok(Quiet {

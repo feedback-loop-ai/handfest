@@ -18,12 +18,10 @@ pub(crate) fn denied(reason: &str) -> ApprovalOutcome {
     }
 }
 
-pub(crate) fn ambiguous() -> ApprovalOutcome {
-    denied("ambiguous multi-line TTY input rejected")
-}
+pub(crate) const INTERRUPTED: &str = "operator interrupted prompt";
 
 pub(crate) fn interrupted() -> ApprovalOutcome {
-    denied("operator interrupted prompt")
+    denied(INTERRUPTED)
 }
 
 impl ReplyBuffer {

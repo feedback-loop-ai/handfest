@@ -165,6 +165,8 @@ struct Terminal {
 impl Terminal {
     fn open() -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        // No child may inherit it. The daemon trial counts free descriptor numbers.
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
@@ -535,6 +537,30 @@ mod processes {
     }
 
     #[test]
+    fn tmux_managed_recovery_reports_blocked_dismissal_signals() {
+        let attempt = Attempt::new(b"B", AMPLE_MS);
+        let role = attempt.command("proposal/recovery", AMPLE_MS);
+        let (mut near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut child = Command::new("env")
+            .arg("--block-signal=TERM")
+            .arg(role.get_program())
+            .args(role.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(OwnedFd::from(far))
+            .spawn()
+            .unwrap();
+        near.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut reported = Vec::new();
+        near.read_to_end(&mut reported).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        assert_eq!(
+            (reported.as_slice(), attempt.state()),
+            (&b"E\x01"[..], "B".into())
+        );
+    }
+
+    #[test]
     fn tmux_managed_foreground_refuses_blocked_dismissal_signals() {
         for name in ["HUP", "TERM", "INT", "QUIT"] {
             let attempt = Attempt::new(b"N", AMPLE_MS);
@@ -640,13 +666,20 @@ mod daemon {
     fn serve(host: &Host, mut command: Command, converse: impl FnOnce()) -> (Option<i32>, String) {
         let child = command.spawn().unwrap();
         let socket = host.root.join("approver.sock");
-        eventually("socket", || socket.exists());
+        // The name appears before the daemon listens. The final mode follows afterwards.
+        let is_final = |found: fs::Metadata| found.permissions().mode() & 0o777 == 0o600;
+        eventually("socket", || fs::metadata(&socket).is_ok_and(is_final));
+        // Each accepted connection takes the first free number of the idle daemon. Without it the
+        // next accept fails, and the end of the listener still leaves room for the exit itself.
+        let open = format!("/proc/{}/fd", child.id());
+        let first_free = (0..).find(|number| !Path::new(&open).join(number.to_string()).exists());
         converse();
         let process = Pid::from_child(&child);
-        let before = prlimit(Some(process), Resource::Nofile, limit_of(4_096)).unwrap();
-        assert!(before.current.is_none_or(|current| current > 16));
-        prlimit(Some(process), Resource::Nofile, limit_of(0)).unwrap();
-        // The accept that already waits still returns. The next one finds no descriptor.
+        let limit = Rlimit {
+            current: first_free,
+            maximum: Some(4_096),
+        };
+        prlimit(Some(process), Resource::Nofile, limit).unwrap();
         drop(std::os::unix::net::UnixStream::connect(&socket));
         ended(child)
     }
@@ -666,13 +699,6 @@ mod daemon {
             output.status.code(),
             String::from_utf8(output.stderr).unwrap(),
         )
-    }
-
-    const fn limit_of(descriptors: u64) -> Rlimit {
-        Rlimit {
-            current: Some(descriptors),
-            maximum: Some(4_096),
-        }
     }
 
     #[test]

@@ -503,26 +503,33 @@ mod native {
     fn tmux_launch_records_a_process_without_a_waitable_child() {
         let clock = Clock::default();
         let limit = clock.now().plus(Duration::from_secs(20)).unwrap();
-        let child = Unobserved {
-            failures: 2,
-            code: Errno::CHILD.raw_os_error(),
-            ..Unobserved::default()
-        };
-        let (abandoned, created) = (child.clone(), Arc::new(AtomicBool::new(false)));
-        let is_created = Arc::clone(&created);
-        let spawn = move || {
-            is_created.store(true, Ordering::SeqCst);
-            let child = Box::new(abandoned) as _;
-            Ok(Spawned { child, pipes: () })
-        };
-        let launch = Launch::start(&clock, limit, spawn).unwrap();
-        let disposition = launch.disposition();
-        eventually("creation", || created.load(Ordering::SeqCst));
-        drop(launch);
-        let is_final = || disposition.disposition() != Disposition::Pending;
-        eventually("final knowledge", is_final);
-        assert_eq!(disposition.disposition(), Disposition::NotWaitable);
-        assert_eq!(child.terminations.load(Ordering::SeqCst), 1);
+        // Any other wait error keeps the child, which is terminated again until its status arrives.
+        for (code, terminations, expected) in [
+            (Errno::CHILD, 1, Disposition::NotWaitable),
+            (Errno::IO, 3, Disposition::Reaped(succeeded())),
+        ] {
+            let child = Unobserved {
+                failures: 2,
+                code: code.raw_os_error(),
+                ..Unobserved::default()
+            };
+            let (abandoned, created) = (child.clone(), Arc::new(AtomicBool::new(false)));
+            let is_created = Arc::clone(&created);
+            let spawn = move || {
+                is_created.store(true, Ordering::SeqCst);
+                let child = Box::new(abandoned) as _;
+                Ok(Spawned { child, pipes: () })
+            };
+            let launch = Launch::start(&clock, limit, spawn).unwrap();
+            let disposition = launch.disposition();
+            eventually("creation", || created.load(Ordering::SeqCst));
+            drop(launch);
+            let is_final = || disposition.disposition() != Disposition::Pending;
+            eventually("final knowledge", is_final);
+            assert_eq!(disposition.disposition(), expected, "{code:?}");
+            let repeated = child.terminations.load(Ordering::SeqCst);
+            assert_eq!(repeated, terminations, "{code:?}");
+        }
     }
 
     #[test]

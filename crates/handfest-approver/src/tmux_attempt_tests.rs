@@ -532,6 +532,24 @@ fn tmux_disposal_removes_only_listed_entries() {
 }
 
 #[test]
+fn tmux_adopted_entry_is_listed_once() {
+    let base = tempfile::TempDir::new().unwrap();
+    let (directory, _) = Directory::open(&base.path().canonicalize().unwrap()).unwrap();
+    let directory = Arc::new(directory);
+    let mut ledger = Ledger::default();
+    ledger.create_file(&directory, "result.txt", b"").unwrap();
+    // A repeated disposal pass finds the entry that the previous one could not remove.
+    ledger.adopt(&directory, "result.txt");
+    assert_eq!(ledger.remove(&directory, "result.txt"), Rollback::Complete);
+    fs::write(directory.path().join("result.txt"), "foreign").unwrap();
+    assert_eq!(ledger.dispose(None), Rollback::Complete);
+    assert_eq!(
+        fs::read(directory.path().join("result.txt")).unwrap(),
+        b"foreign"
+    );
+}
+
+#[test]
 fn tmux_retained_disposal_backs_off_by_its_cause() {
     let pauses = |disposal: &Disposal| {
         let mut pause = Duration::ZERO;

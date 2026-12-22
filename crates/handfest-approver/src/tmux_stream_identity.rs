@@ -142,9 +142,17 @@ pub(crate) fn admit_pipe(stat: &Stat, evidence: PipeEvidence) -> Result<(), Prom
 /// Linux reports `pipefs` for a descriptor without a filesystem name.
 #[cfg(target_os = "linux")]
 fn pipe_evidence(fd: &OwnedFd) -> PipeEvidence {
+    filesystem_evidence(
+        rustix::fs::fstatfs(fd).map(|filesystem| u64::try_from(filesystem.f_type).ok()),
+    )
+}
+
+/// Meaning of the filesystem type that a pipe descriptor reports.
+#[cfg(target_os = "linux")]
+pub(crate) const fn filesystem_evidence(kind: Result<Option<u64>, Errno>) -> PipeEvidence {
     const PIPEFS_MAGIC: u64 = 0x5049_5045;
-    match rustix::fs::fstatfs(fd).map(|filesystem| u64::try_from(filesystem.f_type)) {
-        Ok(Ok(PIPEFS_MAGIC)) => PipeEvidence::Anonymous,
+    match kind {
+        Ok(Some(PIPEFS_MAGIC)) => PipeEvidence::Anonymous,
         Ok(_) => PipeEvidence::Named,
         Err(_) => PipeEvidence::Unavailable,
     }

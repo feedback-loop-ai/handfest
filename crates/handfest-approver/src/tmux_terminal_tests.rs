@@ -25,7 +25,7 @@ use super::tmux_stream_owner::{
 };
 #[cfg(target_os = "linux")]
 use super::tmux_terminal::require_blocked;
-use super::tmux_terminal::{is_broken, progress, write_bounded, HostPolicy};
+use super::tmux_terminal::{progress, require_readable, write_bounded, HostPolicy};
 use super::InternalPopupOutcome;
 use crate::prompt::PromptError;
 
@@ -777,9 +777,12 @@ fn popup_hangup_during_the_wait_is_a_disconnect() {
     use rustix::event::PollFlags;
     let hangup = PollFlags::HUP;
     for ready in [PollFlags::IN, hangup, hangup | PollFlags::ERR] {
-        assert!(!is_broken(ready), "{ready:?}");
+        assert_eq!(require_readable(ready), Ok(()), "{ready:?}");
     }
-    assert!(is_broken(PollFlags::ERR) && is_broken(PollFlags::NVAL | PollFlags::IN));
+    for ready in [PollFlags::ERR, PollFlags::NVAL | PollFlags::IN] {
+        let failed = InputFailure::Failed("popup input descriptor failed".to_string());
+        assert_eq!(require_readable(ready), Err(failed), "{ready:?}");
+    }
 
     // The reader already polls, with and without an incomplete answer, when the other end leaves.
     for answer in [b"".as_slice(), b"yes"] {
@@ -830,6 +833,19 @@ fn popup_named_streams_need_every_part_of_their_evidence() {
     assert!(!is_admitted(&shared, PipeEvidence::Named));
     assert!(!is_admitted(&own, PipeEvidence::Unavailable));
     assert!(is_admitted(&foreign, PipeEvidence::Anonymous));
+    #[cfg(target_os = "linux")]
+    for (kind, evidence) in [
+        (Ok(Some(0x5049_5045)), PipeEvidence::Anonymous),
+        (Ok(Some(0x5049_5046)), PipeEvidence::Named),
+        (Ok(None), PipeEvidence::Named),
+        (Err(Errno::IO), PipeEvidence::Unavailable),
+    ] {
+        assert_eq!(
+            super::tmux_stream_identity::filesystem_evidence(kind),
+            evidence,
+            "{kind:?}"
+        );
+    }
 
     let terminal = Terminal::open(|_| {});
     let name = rustix::termios::ttyname(&terminal.slave, Vec::new()).unwrap();

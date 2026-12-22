@@ -14,7 +14,7 @@ use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use handfest_core::gate::validate_proof_shape;
 
 use crate::protocol::{find_forbidden_mandate_char, validate_single_line_text};
-use crate::tmux::tmux_reply::{ambiguous, interrupted, ReplyBuffer};
+use crate::tmux::tmux_reply::{denied, interrupted, ReplyBuffer};
 pub use crate::tmux::{
     run_internal_popup_prompt, AutoPrompt, BoundedCommandOutcome, BoundedCommandRunner,
     DisplayDetector, InternalPopupOutcome, SystemDisplayDetector, TmuxPrompt,
@@ -348,7 +348,7 @@ fn drain_ambiguous_tail<R: BufRead>(
         unfinished = length > 0 && !chunk.ends_with(b"\n");
         reader.consume(length);
     }
-    Ok(ambiguous())
+    Ok(denied("ambiguous multi-line TTY input rejected"))
 }
 
 /// Supported native desktop modal backends.

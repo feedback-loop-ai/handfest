@@ -9,7 +9,7 @@ use super::tmux_deadline::{Clock, Tick};
 use super::tmux_input::{
     observe_reply, InputFailure, InputKind, InputSource, PopupDecision, READ_BYTES,
 };
-use super::tmux_reply::{ambiguous, denied, ReplyBuffer};
+use super::tmux_reply::{denied, ReplyBuffer};
 use crate::prompt::ApprovalOutcome;
 
 const MS: u64 = 1_000_000;
@@ -553,9 +553,4 @@ fn popup_observation_interrupt_byte_follows_the_saved_mode() {
         let mut script = Script::typed(kind, &[(0, bytes)]);
         assert_eq!(script.decide(500), expected, "{active:?} {bytes:?}");
     }
-    assert_eq!(
-        ambiguous(),
-        denied("ambiguous multi-line TTY input rejected"),
-        "the reason that a tail carries"
-    );
 }

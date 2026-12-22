@@ -177,10 +177,15 @@ impl<'a> DescriptorSource<'a> {
     }
 }
 
-/// Whether no read can explain the event. A hung up terminal reports an error as well. The next
-/// read resolves that, because it still returns a retained tail.
-pub(crate) fn is_broken(ready: PollFlags) -> bool {
-    !ready.contains(PollFlags::HUP) && ready.intersects(PollFlags::ERR | PollFlags::NVAL)
+/// Refuses an event that no read can explain. A hung up terminal reports an error as well. The
+/// next read resolves that, because it still returns a retained tail.
+pub(crate) fn require_readable(ready: PollFlags) -> Result<(), InputFailure> {
+    if !ready.contains(PollFlags::HUP) && ready.intersects(PollFlags::ERR | PollFlags::NVAL) {
+        return Err(InputFailure::Failed(
+            "popup input descriptor failed".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn failure_decision(failure: InputFailure) -> PopupDecision {
@@ -222,14 +227,12 @@ impl InputSource for DescriptorSource<'_> {
     }
 
     fn wait_readable(&mut self, clock: &Clock, limit: Tick) -> Result<(), InputFailure> {
-        let ready = wait_ready(self.snapshot.input(), PollFlags::IN, clock, limit)?;
-        if is_broken(ready) {
-            Err(InputFailure::Failed(
-                "popup input descriptor failed".to_string(),
-            ))
-        } else {
-            Ok(())
-        }
+        require_readable(wait_ready(
+            self.snapshot.input(),
+            PollFlags::IN,
+            clock,
+            limit,
+        )?)
     }
 
     fn has_foreign_bytes(&mut self) -> Result<bool, InputFailure> {

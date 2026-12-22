@@ -396,11 +396,13 @@ mod boundary_tests {
     use std::fs;
     use std::io::{self, BufReader};
     use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
     use std::sync::Arc;
 
     use handfest_core::ast::KeyId;
     use handfest_core::cnl::{parse_mandate, try_render_canonical};
+    use rustix::io::Errno;
     use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
     use super::tests::{Attempt, RefusedLaunch};
@@ -580,6 +582,22 @@ mod boundary_tests {
         }
     }
 
+    /// Child whose first wait fails before its status arrives.
+    struct Failing(Option<Errno>, ExitStatus);
+
+    impl RoleChild for Failing {
+        fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+            match self.0.take() {
+                Some(code) => Err(code.into()),
+                None => Ok(Some(self.1)),
+            }
+        }
+
+        fn terminate(&mut self) -> io::Result<()> {
+            panic!("this child must not be terminated")
+        }
+    }
+
     #[test]
     fn popup_role_launch_ends_with_known_ownership() {
         let clock = Clock::controlled(1_000, false);
@@ -594,6 +612,16 @@ mod boundary_tests {
         // The slot thread is gone together with its child, so the status is unknown.
         let broken = launch(Box::new(|_| Ok(Box::new(Broken) as _))).unwrap();
         assert_eq!(broken.finish(true), FinalWait::Missing);
+        // A wait error other than a missing child keeps the child up to its real status.
+        let ended = ExitStatus::from_raw(3 << 8);
+        for (code, expected) in [
+            (Errno::IO, FinalWait::Exited(ended)),
+            (Errno::CHILD, FinalWait::Missing),
+        ] {
+            let failing = Failing(Some(code), ended);
+            let failing = launch(Box::new(move |_| Ok(Box::new(failing) as _))).unwrap();
+            assert_eq!(failing.finish(false), expected, "{code:?}");
+        }
         clock.set_ns(limit.ns());
         let late = launch(Box::new(|_| panic!("no process at the deadline"))).unwrap();
         assert_eq!(late.finish(false), FinalWait::NeverSpawned);
