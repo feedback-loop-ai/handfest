@@ -2,20 +2,25 @@
 """Exercise the review packet runner on temporary repositories and disposable clones."""
 
 from collections import Counter
+import hashlib
 import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/check-review-packet.py"
 PACKET = "docs/reference/p256-review-packet.md"
 P256 = "crates/handfest-anchors/src/p256.rs"
+FIXTURES = "crates/handfest-anchors/tests/fixtures/p256"
+JSON_NUM = "crates/handfest-core/src/json_num.rs"  # in scope, outside the digest block
 OFFLINE = {  # rules in each expect block
     "reviewed-files": 29,
     "toolchain": 2,
@@ -58,6 +63,8 @@ REVIEWED = (
     "deny.toml",
     "rust-toolchain.toml",
 )
+UMASK = os.umask(0o077)
+os.umask(UMASK)
 sys.dont_write_bytecode = True
 PARSE = runpy.run_path(str(RUNNER))["parse"]
 IDENTITY = ("-c", "user.name=packet-test", "-c", "user.email=none",
@@ -82,10 +89,10 @@ def commit(repo, files):
     return git(repo, "rev-parse", "HEAD")
 
 
-def run(repo, umask=0o022, **extra):
+def run(repo, umask=UMASK, stdin="", **extra):
     return subprocess.run(
         [sys.executable, str(RUNNER), "--repo", str(repo)], text=True, capture_output=True,
-        env={**os.environ, **extra}, umask=umask,
+        env={**os.environ, **extra}, umask=umask, input=stdin,
     )
 
 
@@ -118,7 +125,7 @@ class Scratch(unittest.TestCase):
         passed, failed = (sum(line.startswith(word) for line in lines) for word in ("PASS", "FAIL"))
         self.assertEqual(results, lines, done.stderr)
         self.assertEqual(summary, f"SUMMARY passed={passed} failed={failed} not_verified="
-                         f"{len(lines) - passed - failed} revision={revision} umask=0022")
+                         f"{len(lines) - passed - failed} revision={revision} umask={UMASK:04o}")
         self.assertEqual(done.returncode, status, done.stderr)
         return done
 
@@ -188,6 +195,25 @@ class Outcomes(Scratch):
         self.assertFalse(marker.exists())
         self.check(absent + command("bad", "exit 1", "1 ready"), 1,
                    [line, "FAIL bad: exit status 1"])
+
+    def test_missing_bash_is_not_a_pass(self):
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git"))
+        self.check(command("block", "echo ready", "1 ready", tools="cat"), 2,
+                   ["NOT-VERIFIED block: tool 'bash' not available"], PATH=str(tools))
+
+    def test_clone_shares_no_file_with_the_repository(self):
+        script = "stat --format='links %h' .git/objects/??/* | sort --unique"
+        self.check(command("links", script, "1 links 1", "1 links"), 0, ["PASS links"])
+
+    def test_commands_cannot_read_the_callers_input(self):
+        commit(self.repo, {PACKET: command("input", "read -r line || echo empty", "1 empty")})
+        done = run(self.repo, stdin="from the caller\n")
+        self.assertEqual(done.stdout.splitlines()[0], "PASS input", done.stderr)
+
+    def test_output_that_is_not_utf8_is_still_compared(self):
+        self.check(command("bytes", "printf '\\377\\n'; echo ready", "1 ready"), 0, ["PASS bytes"])
 
     def test_commands_see_only_the_contract_environment(self):
         names = ("LC_ALL", "CARGO_NET_OFFLINE", "CARGO_TERM_COLOR", "RUSTUP_AUTO_INSTALL",
@@ -283,6 +309,12 @@ class Refusals(Scratch):
         self.repo = self.scratch
         self.refuse("cannot clone committed content")
 
+    def test_missing_git_is_refused(self):
+        commit(self.repo, {PACKET: GOOD})
+        done = run(self.repo, PATH=str(self.scratch))
+        self.assertEqual((done.stdout, done.returncode), ("REFUSED: tool 'git' not available\n", 1),
+                         done.stderr)
+
     def test_unknown_argument_is_refused(self):
         done = subprocess.run([sys.executable, str(RUNNER), "--skip"], text=True, capture_output=True)
         self.assertEqual((done.stdout, done.returncode),
@@ -311,9 +343,41 @@ def inventory(text):
     return problems
 
 
+def json_num_matches(root):
+    """Compare the reviewed file outside the digest block with the digest the packet states."""
+    stated = re.findall(rf"^([0-9a-f]{{64}})  {re.escape(JSON_NUM)}$",
+                        (root / PACKET).read_text(encoding="utf-8"), re.MULTILINE)
+    return stated == [hashlib.sha256((root / JSON_NUM).read_bytes()).hexdigest()]
+
+
 class PacketInventory(unittest.TestCase):
     def test_real_packet_holds_every_block_rule_and_reviewed_file(self):
         self.assertEqual(inventory((ROOT / PACKET).read_text(encoding="utf-8")), [])
+
+    def test_reviewed_file_outside_the_block_matches_its_digest(self):
+        self.assertTrue(json_num_matches(ROOT), JSON_NUM)
+
+    def test_network_checks_stop_at_a_mismatch_under_plain_bash(self):
+        """Feed wrong downloads to each block, as a reviewer without the runner would see them."""
+        commands = {c.name: c for c in PARSE((ROOT / PACKET).read_text(encoding="utf-8"))}
+        with tempfile.TemporaryDirectory() as scratch:
+            curl = Path(scratch) / "curl"
+            curl.write_text('#!/bin/bash\nwhile [ "$1" != --output ]; do shift; done\n'
+                            'case "$2" in\n'
+                            f"*/license) cp '{ROOT / FIXTURES / 'LICENSE.wycheproof'}' \"$2\" ;;\n"
+                            f"*.zip) cp '{scratch}/wrong.zip' \"$2\" ;;\n"
+                            '*) echo wrong > "$2" ;;\nesac\n', encoding="utf-8")
+            curl.chmod(0o755)
+            with zipfile.ZipFile(Path(scratch) / "wrong.zip", "w") as archive:
+                archive.write(ROOT / FIXTURES / "nist-cavp-fips186-4-sigver.rsp",
+                              "186-4ecdsatestvectors/SigVer.rsp")
+            for name in NETWORK[1:]:
+                with self.subTest(name=name):
+                    done = subprocess.run(
+                        ["bash", "-c", commands[name].script], cwd=ROOT, text=True, capture_output=True,
+                        env={"PATH": f"{scratch}:{os.environ['PATH']}", "TMPDIR": scratch})
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertRegex(done.stdout, "FAILED|differ")
 
 
 class PacketControls(unittest.TestCase):
@@ -360,6 +424,12 @@ class PacketControls(unittest.TestCase):
         commit(self.repo, {P256: source + "// altered\n"})
         done = self.full_run("reviewed-files", "exit status 1")
         self.assertIn(f"{P256}: FAILED", done.stderr.splitlines())
+
+    def test_altered_reviewed_file_outside_the_block_is_noticed(self):
+        self.assertTrue(json_num_matches(self.repo))
+        source = (self.repo / JSON_NUM).read_text(encoding="utf-8")
+        commit(self.repo, {JSON_NUM: source + "// altered\n"})
+        self.assertFalse(json_num_matches(self.repo))
 
     def test_wrong_expected_count_is_named(self):
         self.edit(('"accepted":3,', '"accepted":4,'))

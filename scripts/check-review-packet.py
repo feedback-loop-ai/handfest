@@ -121,6 +121,8 @@ def clone_committed(repository, clone, env):
                         str(repository.resolve()), str(clone)], env=env, check=True)
         revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=clone, env=env,
                                   check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+    except FileNotFoundError as error:
+        raise Refused("tool 'git' not available") from error
     except subprocess.CalledProcessError as error:
         raise Refused("cannot clone committed content") from error
     packet = clone / PACKET
@@ -153,7 +155,7 @@ def check(command, clone, env):
     """Return the result word and the output line of one command."""
     if command.network:
         return "NOT-VERIFIED", f"NOT-VERIFIED {command.name}: needs network"
-    for tool in command.tools:
+    for tool in ("bash", *command.tools):
         if shutil.which(tool, path=env.get("PATH")) is None:
             return "NOT-VERIFIED", f"NOT-VERIFIED {command.name}: tool '{tool}' not available"
     reason = failure(command, clone, env)

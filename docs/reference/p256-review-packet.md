@@ -17,7 +17,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 ## Content under review
 
 * The reviewed files are those of `552f6662922a54398e3e20124a4b0cbf60648f4e`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
-* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
+* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. The query does not follow `scripts/test-review-packet.py`, so a later commit that changes only those tests is left out. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
 git clone https://github.com/feedback-loop-ai/handfest.git
@@ -28,7 +28,7 @@ git checkout --detach "$revision"
 
 * Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=8 failed=0 not_verified=5`, the revision and the umask (`internal`).
 * The runner alone does not notice a block or file that was removed from this packet. `python3 scripts/test-review-packet.py` does. It also damages disposable clones to show that the runner fails (`internal`).
-* The runner is a convenience. Each block also runs by hand with `bash` from the repository root. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
+* The runner is a convenience. To run a block by hand, save its lines to a file outside the clone and run `bash -euo pipefail <file>` from the repository root. Without these options a failed comparison in the middle of a block can go unnoticed. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
 
 ## Scope
 
@@ -37,8 +37,14 @@ git checkout --detach "$revision"
 | Field, scalar and point arithmetic, key validation, ECDSA verification | [p256.rs](../../crates/handfest-anchors/src/p256.rs) |
 | OpenSSH security-key signatures (`ssh-sk-p256`) | [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs), [ssh_sk.rs](../../crates/handfest-anchors/src/ssh_sk.rs) |
 | WebAuthn assertions (`webauthn-p256`) and their signer | [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs), [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs), [fido2.rs](../../crates/handfest-anchors/src/fido2.rs) |
-| Shared code on the verification path | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs) |
+| Shared code on the verification path | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs), [json_num.rs](../../crates/handfest-core/src/json_num.rs) |
 | Tests, fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
+
+`json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`. It is in scope but not in the `reviewed-files` block, so the runner does not check it. `python3 scripts/test-review-packet.py` does. Its SHA-256 at the base revision (`checked`):
+
+```text
+a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs
+```
 
 Out of scope:
 
@@ -281,9 +287,10 @@ awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -
 
 ### 9. Public sources
 
-These four blocks need the network. They write only to a new temporary directory and execute nothing they download. Each is expected to exit 0. None was run against its real source while this packet was written (`unverified U1`, `unverified U2`).
+These four blocks need the network. They write only to a new temporary directory and execute nothing they download. Each is expected to exit 0 and stops at the first failed download or comparison. None was run against its real source while this packet was written (`unverified U1`, `unverified U2`).
 
 ```sh packet:nist-upstream tools:curl,sha256sum,python3,cmp network
+set -euo pipefail
 work=$(mktemp -d)
 curl --fail --location --proto '=https' --output "$work/nist.zip" \
   'https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/dss/186-4ecdsatestvectors.zip'
@@ -296,6 +303,7 @@ python3 -I -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.
 ```
 
 ```sh packet:wycheproof-upstream tools:curl,cmp network
+set -euo pipefail
 work=$(mktemp -d)
 base=https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd
 corpus=ecdsa_secp256r1_sha256_p1363_test.json
@@ -308,6 +316,7 @@ cmp "$work/license" crates/handfest-anchors/tests/fixtures/p256/LICENSE.wychepro
 A mismatch in the next block withdraws every statement the decision record draws from the copies.
 
 ```sh packet:upstream-statements tools:curl,sha256sum network
+set -euo pipefail
 work=$(mktemp -d)
 base=https://raw.githubusercontent.com/RustCrypto/elliptic-curves/27e62fdf973ef5f1b0a81d4577bec0aa323cde5f/p256
 curl --fail --location --proto '=https' --output "$work/README.md" "$base/README.md"
@@ -319,6 +328,7 @@ DIGESTS
 ```
 
 ```sh packet:crate-archives tools:curl,sha256sum network
+set -euo pipefail
 work=$(mktemp -d)
 for version in 0.14.0 0.13.2; do
   curl --fail --location --proto '=https' --output "$work/p256-$version.crate" \
