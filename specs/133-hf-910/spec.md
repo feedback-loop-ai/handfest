@@ -77,7 +77,7 @@ Failure cases that must still be refused:
 
 ## Assumptions
 
-- The distinct busy report uses the existing error categories. A new public error variant would require matching changes in the command-line crate, which this scope excludes. The command line already reports the two categories under different codes.
+- The distinct busy report uses the existing error categories. A new public error variant would require matching changes in the command-line crate, which this scope excludes. FR-005 is a library requirement. The command line gives the two categories different codes only where it emits codes for a read-only ledger, which is `audit` with `--verify-witness`: `storage_error` for busy, and for recovery required `invalid_or_corrupt_ledger` at the open or `integrity_or_rollback_mismatch` during the audit. Plain `audit` and the ledger read in `verify` print text without a code, and plain `audit` puts `audit integrity check failed:` before a busy error too. That wording belongs to the command-line crate and stays as a known residual outside this scope.
 - The existing five-second lock wait and 500 ms grace period remain unless measurements justify a change under FR-004.
 - "Healthy" means a writer that is running and will commit or roll back. Back-to-back short transactions within the declared load must not exhaust the bound. A report of busy is accurate if the total wait does exceed it.
 - The preserved concurrent tests must pass as a whole. A writer step that fails inside one of them counts against SC-002 and SC-003. If its cause cannot be corrected within this scope, work stops upstream.
