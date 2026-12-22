@@ -172,6 +172,7 @@ impl Expectation {
 
 type Source = BTreeMap<String, String>;
 
+#[derive(Debug, Default)]
 struct Suite<S = String> {
     source: Source,
     status: S,
@@ -244,48 +245,13 @@ fn dup_field(suite: &str, kind: ManifestKeyKind) -> impl FnOnce(String) -> Probl
     move |key| dup_key(Some(&suite), kind, key)
 }
 
-fn record_dup_field<E: serde::de::Error>(err: &mut Option<Problem>, suite: &str, key: String) -> E {
-    *err = Some(dup_key(Some(suite), ManifestKeyKind::SuiteField, key));
-    serde::de::Error::custom("duplicate suite field")
-}
-
-fn assign_unique_field<'de, A: serde::de::MapAccess<'de>, T: Deserialize<'de>>(
-    slot: &mut Option<T>,
-    access: &mut A,
-    err: &mut Option<Problem>,
-    suite: &str,
-    key: String,
-) -> Result<(), A::Error> {
-    if slot.is_some() {
-        return Err(record_dup_field(err, suite, key));
-    }
-    *slot = Some(access.next_value()?);
-    Ok(())
-}
-
-fn assign_unique_seeded<
-    'de,
-    A: serde::de::MapAccess<'de>,
-    V: Deserialize<'de>,
-    F: FnOnce(String) -> Problem,
->(
-    slot: &mut Option<BTreeMap<String, V>>,
-    access: &mut A,
-    err: &mut Option<Problem>,
-    suite: &str,
-    key: String,
-    on_dup: F,
-) -> Result<(), A::Error> {
-    if slot.is_some() {
-        return Err(record_dup_field(err, suite, key));
-    }
-    let seed = UniqueMapSeed {
+fn unique<V, F>(err: &mut Option<Problem>, on_dup: F) -> UniqueMapSeed<'_, V, F> {
+    let marker = std::marker::PhantomData;
+    UniqueMapSeed {
         err,
         on_dup,
-        marker: std::marker::PhantomData,
-    };
-    *slot = Some(access.next_value_seed(seed)?);
-    Ok(())
+        marker,
+    }
 }
 
 struct RawSuiteSeed<'a> {
@@ -300,69 +266,49 @@ impl<'de> DeserializeSeed<'de> for RawSuiteSeed<'_> {
     }
 }
 
-#[derive(Default)]
-struct RawSuiteParts {
-    source: Option<Source>,
-    status: Option<Option<String>>,
-    missing_evidence: Option<Vec<String>>,
-    case_ids: Option<Vec<String>>,
-    expectations: Option<BTreeMap<String, Expectation>>,
-    unsupported: Option<BTreeMap<String, String>>,
-    counts: Option<BTreeMap<String, usize>>,
-}
-
-impl RawSuiteParts {
-    fn finish<E: serde::de::Error>(self) -> Result<RawSuite, E> {
-        fn req<T, E: serde::de::Error>(v: Option<T>, f: &'static str) -> Result<T, E> {
-            v.ok_or_else(|| E::missing_field(f))
-        }
-        Ok(RawSuite {
-            source: req(self.source, "source")?,
-            status: self.status.flatten(),
-            missing_evidence: req(self.missing_evidence, "missing_evidence")?,
-            case_ids: req(self.case_ids, "case_ids")?,
-            expectations: req(self.expectations, "expectations")?,
-            unsupported: req(self.unsupported, "unsupported")?,
-            counts: req(self.counts, "counts")?,
-        })
-    }
-}
-
 impl<'de> serde::de::Visitor<'de> for RawSuiteSeed<'_> {
     type Value = RawSuite;
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a suite manifest object")
     }
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
-        let mut p = RawSuiteParts::default();
+        let mut raw = RawSuite::default();
         let (err, s) = (self.err, self.suite);
+        let mut seen = BTreeSet::new();
         while let Some(k) = a.next_key::<String>()? {
+            if !seen.insert(k.clone()) {
+                *err = Some(dup_key(Some(s), ManifestKeyKind::SuiteField, k));
+                return Err(serde::de::Error::custom("duplicate suite field"));
+            }
             match k.as_str() {
                 "source" => {
-                    let f = dup_field(s, ManifestKeyKind::SourceField);
-                    assign_unique_seeded(&mut p.source, &mut a, err, s, k, f)?;
+                    let on_dup = dup_field(s, ManifestKeyKind::SourceField);
+                    raw.source = a.next_value_seed(unique(err, on_dup))?;
                 }
-                "status" => assign_unique_field(&mut p.status, &mut a, err, s, k)?,
-                "missing_evidence" => {
-                    assign_unique_field(&mut p.missing_evidence, &mut a, err, s, k)?
-                }
-                "case_ids" => assign_unique_field(&mut p.case_ids, &mut a, err, s, k)?,
+                "status" => raw.status = a.next_value()?,
+                "missing_evidence" => raw.missing_evidence = a.next_value()?,
+                "case_ids" => raw.case_ids = a.next_value()?,
                 "expectations" => {
-                    let f = dup_disposition(s, DispositionMap::Expectations);
-                    assign_unique_seeded(&mut p.expectations, &mut a, err, s, k, f)?;
+                    let on_dup = dup_disposition(s, DispositionMap::Expectations);
+                    raw.expectations = a.next_value_seed(unique(err, on_dup))?;
                 }
                 "unsupported" => {
-                    let f = dup_disposition(s, DispositionMap::Unsupported);
-                    assign_unique_seeded(&mut p.unsupported, &mut a, err, s, k, f)?;
+                    let on_dup = dup_disposition(s, DispositionMap::Unsupported);
+                    raw.unsupported = a.next_value_seed(unique(err, on_dup))?;
                 }
                 "counts" => {
-                    let f = dup_field(s, ManifestKeyKind::Count);
-                    assign_unique_seeded(&mut p.counts, &mut a, err, s, k, f)?;
+                    let on_dup = dup_field(s, ManifestKeyKind::Count);
+                    raw.counts = a.next_value_seed(unique(err, on_dup))?;
                 }
                 _ => return Err(serde::de::Error::unknown_field(&k, SUITE_FIELDS)),
             }
         }
-        let raw = p.finish()?;
+        // An absent status has its own refusal in `validate_raw_suite`.
+        for &field in SUITE_FIELDS {
+            if field != "status" && !seen.contains(field) {
+                return Err(serde::de::Error::missing_field(field));
+            }
+        }
         for key in raw.expectations.keys() {
             if raw.unsupported.contains_key(key) {
                 *err = Some(dup_disposition(s, DispositionMap::Both)(key.clone()));
@@ -398,6 +344,10 @@ impl<'de> serde::de::Visitor<'de> for SuitesSeed<'_> {
             if suites.contains_key(&key) {
                 *self.err = Some(dup_key(None, ManifestKeyKind::Suite, key));
                 return Err(serde::de::Error::custom("duplicate suite key"));
+            }
+            if key != NIST && key != WYCH {
+                *self.err = Some(malformed(key, "unknown suite"));
+                return Err(serde::de::Error::custom("unknown suite"));
             }
             let raw = match access.next_value_seed(RawSuiteSeed {
                 suite: &key,
@@ -479,6 +429,9 @@ const ARCHIVE_SHA: &str = "fe47cc92b4cee418236125c9ffbcd9bb01c8c34e74a4ba195d954
 const README_SHA: &str = "4f82fd967392f327e29db9318643379cedb760dfea73c249b4f9a1ffd09bb0c8";
 const WYCH_SHA: &str = "c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986";
 const LICENSE_SHA: &str = "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd";
+const WYCH_COMMIT: &str = "c0cfeee0654850a5f407628a00381e6e685227cd";
+const WYCH_BLOB: &str = "d5c41c1d498a69f81e9ddf49bc217217e1ccc2b8";
+const LICENSE_BLOB: &str = "7a4a3ea2424c09fbe48d455aed1eaa94d9124835";
 type Pin = (&'static str, &'static str);
 const NIST_PINS: &[Pin] = &[
     ("source.file", NIST_FILE),
@@ -496,27 +449,27 @@ const WYCH_PINS: &[Pin] = &[
     ("source.upstream_sha256", WYCH_SHA),
     ("source.license_sha256", LICENSE_SHA),
     ("source.upstream_license_sha256", LICENSE_SHA),
-    (
-        "source.revision",
-        "c0cfeee0654850a5f407628a00381e6e685227cd",
-    ),
+    ("source.revision", WYCH_COMMIT),
     (
         "source.corpus_path",
         "testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json",
     ),
-    (
-        "source.corpus_blob_id",
-        "d5c41c1d498a69f81e9ddf49bc217217e1ccc2b8",
-    ),
+    ("source.corpus_blob_id", WYCH_BLOB),
     ("source.license_path", "LICENSE"),
-    (
-        "source.license_blob_id",
-        "7a4a3ea2424c09fbe48d455aed1eaa94d9124835",
-    ),
+    ("source.license_blob_id", LICENSE_BLOB),
 ];
 
+// Descriptive source fields. They are recorded, not pinned. Any other field is refused.
+const NIST_NOTES: &str = "publisher page_url archive_url selection conditional_verdict_rule \
+    terms_url attribution disclaimer foreign_rights";
+const WYCH_NOTES: &str = "publisher repository_url corpus_url selection conditional_verdict_rule \
+    terms attribution";
+
 fn validate_source_identity(id: SuiteId, source: &Source) -> Check<()> {
-    let pins = if id == NIST { NIST_PINS } else { WYCH_PINS };
+    let (pins, notes) = match id {
+        NIST => (NIST_PINS, NIST_NOTES),
+        _ => (WYCH_PINS, WYCH_NOTES),
+    };
     for &(field, expected) in pins {
         let actual = source
             .get(&field["source.".len()..])
@@ -526,7 +479,14 @@ fn validate_source_identity(id: SuiteId, source: &Source) -> Check<()> {
             return Err(Problem::Metadata(id, field, None, expected, actual.clone()));
         }
     }
-    Ok(())
+    let pinned = |key: &str| pins.iter().any(|(path, _)| &path["source.".len()..] == key);
+    match source
+        .keys()
+        .find(|key| !pinned(key) && !notes.split(' ').any(|note| note == *key))
+    {
+        Some(key) => Err(malformed(id, format!("unknown source field {key}"))),
+        None => Ok(()),
+    }
 }
 
 fn validate_raw_suite(id: SuiteId, raw: RawSuite) -> Check<Suite> {
@@ -546,34 +506,35 @@ fn validate_raw_suite(id: SuiteId, raw: RawSuite) -> Check<Suite> {
     })
 }
 
+/// Prefers the typed problem recorded during the visit, and refuses trailing input.
+fn finish_json<T>(
+    owner: &str,
+    mut de: serde_json::Deserializer<serde_json::de::SliceRead<'_>>,
+    parsed: serde_json::Result<T>,
+    problem: Option<Problem>,
+) -> Check<T> {
+    let parsed = parsed.and_then(|value| de.end().map(|()| value));
+    parsed.map_err(|e| problem.unwrap_or_else(|| malformed(owner, e.to_string())))
+}
+
 fn parse_manifest_suite(id: SuiteId, bytes: &[u8]) -> Check<Suite> {
     let mut err = None;
     let mut de = serde_json::Deserializer::from_slice(bytes);
-    let mut suites = match (ManifestSeed { err: &mut err }).deserialize(&mut de) {
-        Ok(suites) => suites,
-        Err(e) => return Err(err.unwrap_or_else(|| malformed("manifest", e.to_string()))),
-    };
-    de.end().map_err(|e| malformed("manifest", e.to_string()))?;
-    let raw = suites
-        .remove(id)
-        .ok_or_else(|| malformed(id, format!("missing suite {id}")))?;
-    validate_raw_suite(id, raw)
+    let parsed = ManifestSeed { err: &mut err }.deserialize(&mut de);
+    let raw = finish_json("manifest", de, parsed, err)?.remove(id);
+    let missing = || malformed(id, format!("missing suite {id}"));
+    validate_raw_suite(id, raw.ok_or_else(missing)?)
 }
 
 fn parse_raw_suite_bytes(id: SuiteId, bytes: &[u8]) -> Check<Suite> {
-    let mut err = None;
+    let (suite, mut err) = (id, None);
     let mut de = serde_json::Deserializer::from_slice(bytes);
-    let raw = match (RawSuiteSeed {
-        suite: id,
+    let seed = RawSuiteSeed {
+        suite,
         err: &mut err,
-    })
-    .deserialize(&mut de)
-    {
-        Ok(raw) => raw,
-        Err(e) => return Err(err.unwrap_or_else(|| malformed(id, e.to_string()))),
     };
-    de.end().map_err(|e| malformed(id, e.to_string()))?;
-    validate_raw_suite(id, raw)
+    let parsed = seed.deserialize(&mut de);
+    validate_raw_suite(id, finish_json(id, de, parsed, err)?)
 }
 
 fn file(name: &str) -> Vec<u8> {
@@ -657,8 +618,7 @@ fn validate_cases(id: SuiteId, cases: Vec<Case>) -> Check<Vec<Case>> {
         }
         let known = match id {
             NIST => matches!(case.label.as_str(), "P" | "F"),
-            WYCH => matches!(case.label.as_str(), "valid" | "invalid" | "acceptable"),
-            _ => false,
+            _ => matches!(case.label.as_str(), "valid" | "invalid" | "acceptable"),
         };
         if !known {
             return Err(unknown_verdict(id, case));
@@ -667,7 +627,8 @@ fn validate_cases(id: SuiteId, cases: Vec<Case>) -> Check<Vec<Case>> {
     Ok(cases)
 }
 
-fn nist_row(id: String, source_line: usize, mut row: BTreeMap<&str, &str>) -> Check<Case> {
+/// Builds a case from its `Result` value and the fields that came before it.
+fn nist_row(id: String, line: usize, result: &str, mut row: BTreeMap<&str, &str>) -> Check<Case> {
     let bad = || malformed(NIST, id.clone());
     let bytes = |x: &str| hex::decode(x).map_err(|_| bad());
     let wide = |x: &str| -> Check<[u8; 32]> {
@@ -692,18 +653,14 @@ fn nist_row(id: String, source_line: usize, mut row: BTreeMap<&str, &str>) -> Ch
     for field in ["R", "S"] {
         sig.extend(wide(row.remove(field).ok_or_else(bad)?)?);
     }
-    let result_raw = row.remove("Result").ok_or_else(bad)?.trim();
-    let (label, reason) = match result_raw.split_once(char::is_whitespace) {
-        Some((code, rest)) if !code.is_empty() => {
-            let rest = rest.trim();
-            (code.to_owned(), (!rest.is_empty()).then(|| rest.to_owned()))
-        }
-        None if !result_raw.is_empty() => (result_raw.to_owned(), None),
-        _ => return Err(bad()),
-    };
-    if !row.is_empty() {
+    let result = result.trim();
+    if result.is_empty() || !row.is_empty() {
         return Err(bad());
     }
+    let (label, reason) = match result.split_once(char::is_whitespace) {
+        Some((code, rest)) => (code.to_owned(), Some(rest.trim().to_owned())),
+        None => (result.to_owned(), None),
+    };
     Ok(Case {
         id,
         key,
@@ -711,10 +668,7 @@ fn nist_row(id: String, source_line: usize, mut row: BTreeMap<&str, &str>) -> Ch
         sig,
         label,
         wycheproof_source: None,
-        nist_source: Some(NistSource {
-            line: source_line,
-            reason,
-        }),
+        nist_source: Some(NistSource { line, reason }),
     })
 }
 
@@ -728,7 +682,7 @@ fn strip_cr(line: &str) -> &str {
 
 fn nist_cases(bytes: &[u8], namespace: &str) -> Check<Vec<Case>> {
     let (mut occurrence, mut ordinal, mut selected) = (0, 0, false);
-    let mut start_line = None;
+    let mut start_line = 0;
     let mut cases = Vec::new();
     let mut row = BTreeMap::new();
     let lines = bytes.split_inclusive(|&c| c == b'\n');
@@ -751,7 +705,6 @@ fn nist_cases(bytes: &[u8], namespace: &str) -> Check<Vec<Case>> {
                 return Err(bad());
             }
             selected = raw == GROUP;
-            start_line = None;
             if selected {
                 occurrence += 1;
                 ordinal = 0;
@@ -759,18 +712,14 @@ fn nist_cases(bytes: &[u8], namespace: &str) -> Check<Vec<Case>> {
         } else if selected && !raw.is_empty() {
             let (field, value) = raw.split_once(" = ").ok_or_else(bad_case)?;
             if row.is_empty() {
-                start_line = Some(line + 1);
-            }
-            if row.insert(field, value).is_some() {
-                return Err(bad_case());
+                start_line = line + 1;
             }
             if field == "Result" {
                 ordinal += 1;
-                cases.push(nist_row(
-                    format!("{namespace}/{occurrence}/{ordinal}"),
-                    start_line.take().ok_or_else(bad_case)?,
-                    std::mem::take(&mut row),
-                )?);
+                let id = format!("{namespace}/{occurrence}/{ordinal}");
+                cases.push(nist_row(id, start_line, value, std::mem::take(&mut row))?);
+            } else if row.insert(field, value).is_some() {
+                return Err(bad_case());
             }
         }
     }
@@ -1025,14 +974,16 @@ fn report(check: &str, ids: &[String], results: &[ObservedVerdict]) {
     );
 }
 
+fn parse_corpus(id: SuiteId, bytes: &[u8]) -> Vec<Case> {
+    let cases = match id {
+        NIST => nist(bytes),
+        _ => wyche(bytes),
+    };
+    cases.unwrap()
+}
+
 fn load(id: SuiteId, s: &Suite) -> Vec<Case> {
-    let input = checked_corpus_file(id, &s.source).unwrap();
-    match id {
-        NIST => nist(&input),
-        WYCH => wyche(&input),
-        _ => unreachable!(),
-    }
-    .unwrap()
+    parse_corpus(id, &checked_corpus_file(id, &s.source).unwrap())
 }
 
 fn run(check: &str, id: SuiteId) {
@@ -1069,11 +1020,7 @@ fn raw_inventory(id: SuiteId, bytes: &[u8]) -> Vec<(String, usize)> {
 }
 
 fn account(id: SuiteId, s: &Suite, bytes: &[u8], size: usize) {
-    let cases = match id {
-        NIST => nist(bytes),
-        _ => wyche(bytes),
-    }
-    .unwrap();
+    let cases = parse_corpus(id, bytes);
     let raw = raw_inventory(id, bytes);
     assert_eq!(raw.len(), size, "{id} source inventory");
     let loaded: Vec<_> = cases.iter().map(|c| (c.id.clone(), c.sig.len())).collect();
@@ -1085,9 +1032,11 @@ fn account(id: SuiteId, s: &Suite, bytes: &[u8], size: usize) {
 #[test]
 fn p256_conformance_fixture_integrity() {
     let check = "p256_conformance_fixture_integrity";
-    let emit = |case: &str, outcome: &str| {
+    let mut emitted = Vec::new();
+    let mut emit = |case: &'static str, outcome: &str| {
         let row = json!({"check": check, "case": case, "status": "accept", "outcome": outcome});
         println!("HF105 {row}");
+        emitted.push(case);
     };
     let (n, w) = (suite(NIST), suite(WYCH));
     let nist_bytes = checked_corpus_file(NIST, &n.source).unwrap();
@@ -1100,9 +1049,30 @@ fn p256_conformance_fixture_integrity() {
     emit("nist-accounting", "accounting-match");
     account(WYCH, &w, &wyche_bytes, 262);
     emit("wycheproof-accounting", "accounting-match");
+    let inventory = "nist-member-sha256 wycheproof-vectors-sha256 wycheproof-license-sha256 \
+        nist-accounting wycheproof-accounting";
+    assert_eq!(emitted.join(" "), inventory);
+    let n = emitted.len();
     let counts =
-        json!({"declared": 5, "executed": 5, "accepted": 5, "refused": 0, "unsupported": 0});
+        json!({"declared": n, "executed": n, "accepted": n, "refused": 0, "unsupported": 0});
     println!("HF105 {}", json!({"check": check, "counts": counts}));
+}
+
+/// Asserts a `Malformed` refusal by its exact owner and the start of its parser message.
+fn assert_malformed<T: std::fmt::Debug>(got: Check<T>, owner: &str, start: &str) {
+    match got {
+        Err(Problem::Malformed(id, message)) if id == owner && message.starts_with(start) => {}
+        other => panic!("expected {owner} refusal {start:?}, got {other:?}"),
+    }
+}
+
+/// Asserts the refusal that stops this suite before any case is verified.
+fn assert_refused(id: SuiteId, s: &Suite, cases: &[Case], problem: Problem) {
+    assert_eq!(decisions(id, s, cases), Err(problem));
+}
+
+fn parse_raw_suite(id: SuiteId, raw: &Value) -> Check<Suite> {
+    parse_raw_suite_bytes(id, &serde_json::to_vec(raw).unwrap())
 }
 
 fn wyche_input() -> Value {
@@ -1161,10 +1131,8 @@ fn fixture_validation_rejects_duplicate_case_id() {
     let cases = parse_wyche(&input).unwrap();
     let tests = &mut input["testGroups"][0]["tests"];
     tests[1]["tcId"] = tests[0]["tcId"].clone();
-    assert_eq!(
-        parse_wyche(&input).unwrap_err(),
-        Problem::DuplicateCaseId(WYCH, cases[0].id.clone())
-    );
+    let duplicate = Problem::DuplicateCaseId(WYCH, cases[0].id.clone());
+    assert_eq!(parse_wyche(&input).err(), Some(duplicate));
 }
 
 #[test]
@@ -1172,29 +1140,22 @@ fn fixture_validation_rejects_unknown_verdict_label() {
     let mut input = wyche_input();
     let cases = parse_wyche(&input).unwrap();
     input["testGroups"][0]["tests"][0]["result"] = json!("other");
-    assert_eq!(
-        parse_wyche(&input).unwrap_err(),
-        Problem::UnknownVerdict(WYCH, cases[0].id.clone(), "other".into())
-    );
+    let unknown = Problem::UnknownVerdict(WYCH, cases[0].id.clone(), "other".into());
+    assert_eq!(parse_wyche(&input).err(), Some(unknown));
     let source = suite(NIST).source;
     let bytes = checked_corpus_file(NIST, &source).unwrap();
     let cases = nist(&bytes).unwrap();
-    let (head, tail) = std::str::from_utf8(&bytes)
-        .unwrap()
-        .split_once(GROUP)
-        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let (head, tail) = text.split_once(GROUP).unwrap();
     let altered = tail.replacen("Result = F ", "Result = other ", 1);
-    assert_eq!(
-        nist(format!("{head}{GROUP}{altered}").as_bytes()).unwrap_err(),
-        Problem::UnknownVerdict(NIST, cases[0].id.clone(), "other".into())
-    );
+    let altered = nist(format!("{head}{GROUP}{altered}").as_bytes());
+    let unknown = Problem::UnknownVerdict(NIST, cases[0].id.clone(), "other".into());
+    assert_eq!(altered.err(), Some(unknown));
 }
 #[test]
 fn fixture_validation_rejects_empty_selection() {
-    assert_eq!(
-        nist(b"[P-384,SHA-384]\n").unwrap_err(),
-        malformed(NIST, "empty selection")
-    );
+    let empty = malformed(NIST, "empty selection");
+    assert_eq!(nist(b"[P-384,SHA-384]\n").err(), Some(empty));
 }
 #[test]
 fn fixture_validation_rejects_unmatched_decision() {
@@ -1205,9 +1166,11 @@ fn fixture_validation_rejects_unmatched_decision() {
         "extra".into(),
         Expectation::new("accept", "verify:Ok(())", None),
     );
-    assert_eq!(
-        decisions(NIST, &s, &cases),
-        Err(Problem::ExtraDecision(NIST, "extra".into()))
+    assert_refused(
+        NIST,
+        &s,
+        &cases,
+        Problem::ExtraDecision(NIST, "extra".into()),
     );
 }
 
@@ -1216,10 +1179,7 @@ fn fixture_validation_rejects_missing_decision() {
     let (mut s, cases, id) = make_conditional_case();
     decisions(WYCH, &s, &cases).unwrap();
     s.expectations.remove(&id).unwrap();
-    assert_eq!(
-        decisions(WYCH, &s, &cases),
-        Err(Problem::MissingDecision(WYCH, id))
-    );
+    assert_refused(WYCH, &s, &cases, Problem::MissingDecision(WYCH, id));
 }
 
 #[test]
@@ -1228,14 +1188,18 @@ fn fixture_validation_rejects_missing_conditional_rationale() {
     decisions(WYCH, &s, &cases).unwrap();
     audit(WYCH, &s, &cases);
     s.expectations.get_mut(&id).unwrap().rationale = None;
-    assert_eq!(
-        decisions(WYCH, &s, &cases),
-        Err(Problem::MissingConditionalRationale(WYCH, id.clone()))
+    assert_refused(
+        WYCH,
+        &s,
+        &cases,
+        Problem::MissingConditionalRationale(WYCH, id.clone()),
     );
     s.expectations.get_mut(&id).unwrap().rationale = Some(" \t\n ".into());
-    assert_eq!(
-        decisions(WYCH, &s, &cases),
-        Err(Problem::MissingConditionalRationale(WYCH, id))
+    assert_refused(
+        WYCH,
+        &s,
+        &cases,
+        Problem::MissingConditionalRationale(WYCH, id),
     );
 }
 
@@ -1252,11 +1216,11 @@ fn fixture_validation_rejects_ineligible_wycheproof_exclusion() {
             required_len: REQUIRED_P1363_LEN,
         })
     };
-    let idx2 = cases.iter().position(|c| c.id == "2").unwrap();
-    assert_eq!(
-        (cases[idx2].label.as_str(), cases[idx2].sig.len()),
-        ("invalid", 66)
-    );
+    let position = |id: &str| cases.iter().position(|c| c.id == id).unwrap();
+    let (idx2, idx4) = (position("2"), position("4"));
+    let source = |i: usize| (cases[i].label.as_str(), cases[i].sig.len());
+    assert_eq!(source(idx2), ("invalid", 66));
+    assert_eq!(source(idx4), ("invalid", REQUIRED_P1363_LEN));
     decisions(WYCH, &s, &cases).unwrap();
     cases[idx2].label = "valid".into();
     assert_eq!(decisions(WYCH, &s, &cases), ineligible("2", "valid", 66));
@@ -1276,23 +1240,20 @@ fn fixture_validation_rejects_ineligible_wycheproof_exclusion() {
     s.expectations.remove("2").unwrap();
     s.unsupported.insert("2".into(), reason2);
     decisions(WYCH, &s, &cases).unwrap();
-    let idx4 = cases.iter().position(|c| c.id == "4").unwrap();
-    assert_eq!(
-        (cases[idx4].label.as_str(), cases[idx4].sig.len()),
-        ("invalid", REQUIRED_P1363_LEN)
-    );
-    assert_eq!(
-        observe(&cases[idx4]),
-        ObservedVerdict::VerifyRefuse(P256Error::SignatureMismatch)
-    );
+    let mismatch = ObservedVerdict::VerifyRefuse(P256Error::SignatureMismatch);
+    assert_eq!(observe(&cases[idx4]), mismatch);
     let original_exp = s.expectations.remove("4").unwrap();
-    s.unsupported
-        .insert("4".into(), unsupported_reason(REQUIRED_P1363_LEN));
+    let width_reason = unsupported_reason(REQUIRED_P1363_LEN);
+    s.unsupported.insert("4".into(), width_reason.clone());
     let original_counts = s.counts.clone();
     assert_eq!((s.counts["declared"], s.counts["accepted"]), (262, 173));
-    s.counts.insert("executed".into(), 240);
-    s.counts.insert("refused".into(), 67);
-    s.counts.insert("unsupported".into(), 22);
+    for (field, count) in [("executed", 240), ("refused", 67), ("unsupported", 22)] {
+        s.counts.insert(field.into(), count);
+    }
+    // The counts balance, so accounting alone would accept this exclusion.
+    let mut claimed: Vec<_> = cases.iter().map(observe).collect();
+    claimed[idx4] = ObservedVerdict::Unsupported(width_reason);
+    reconcile(WYCH, &s, &claimed).unwrap();
     assert_eq!(
         decisions(WYCH, &s, &cases),
         ineligible("4", "invalid", REQUIRED_P1363_LEN)
@@ -1339,21 +1300,18 @@ fn fixture_validation_rejects_duplicate_raw_disposition() {
             case_id: case_id.clone(),
             maps: DispositionMap::Both,
         });
-        let single = serde_json::to_vec(&m["suites"][owner]).unwrap();
-        assert_eq!(parse_raw_suite_bytes(owner, &single).err(), expected);
+        let direct = parse_raw_suite(owner, &m["suites"][owner]);
+        assert_eq!(direct.err(), expected);
         let bytes = serde_json::to_vec(&m).unwrap();
         for asked in [NIST, WYCH] {
             assert_eq!(parse_manifest_suite(asked, &bytes).err(), expected);
         }
-        m["suites"][owner]["unsupported"]
-            .as_object_mut()
-            .unwrap()
-            .remove(&case_id);
-        let ok_single = serde_json::to_vec(&m["suites"][owner]).unwrap();
-        assert!(parse_raw_suite_bytes(owner, &ok_single).is_ok());
-        let ok_bytes = serde_json::to_vec(&m).unwrap();
+        let map = m["suites"][owner]["unsupported"].as_object_mut().unwrap();
+        map.remove(&case_id).unwrap();
+        parse_raw_suite(owner, &m["suites"][owner]).unwrap();
+        let restored = serde_json::to_vec(&m).unwrap();
         for asked in [NIST, WYCH] {
-            assert!(parse_manifest_suite(asked, &ok_bytes).is_ok());
+            parse_manifest_suite(asked, &restored).unwrap();
         }
     }
 }
@@ -1366,11 +1324,7 @@ fn fixture_validation_rejects_trailing_json() {
     let check = |owner: &str, mut bytes: Vec<u8>, parse: Parse| {
         parse(NIST, &bytes).unwrap();
         bytes.extend_from_slice(b"\n{}");
-        let error = parse(NIST, &bytes).err().expect("trailing JSON accepted");
-        assert!(
-            matches!(&error, Problem::Malformed(id, m) if id == owner && m.starts_with("trailing characters")),
-            "{error:?}"
-        );
+        assert_malformed(parse(NIST, &bytes), owner, "trailing characters");
     };
     check("manifest", manifest, parse_manifest_suite);
     check(NIST, raw, parse_raw_suite_bytes);
@@ -1429,6 +1383,17 @@ fn fixture_validation_rejects_invalid_expected_outcome() {
     let mut s = suite(NIST);
     let cases = load(NIST, &s);
     decisions(NIST, &s, &cases).unwrap();
+    let refuse_outcome = |s: &mut Suite, case_id: &String, outcome: &str| {
+        let entry = s.expectations.get_mut(case_id).unwrap();
+        entry.outcome = outcome.into();
+        let expected = Problem::InvalidOutcome {
+            suite: NIST,
+            case_id: case_id.clone(),
+            status: entry.status.clone(),
+            outcome: outcome.into(),
+        };
+        assert_refused(NIST, s, &cases, expected);
+    };
     let refuse_id = format!("{GROUP}/1/1");
     assert_eq!(s.expectations[&refuse_id].status, "refuse");
     for bad_outcome in [
@@ -1437,20 +1402,12 @@ fn fixture_validation_rejects_invalid_expected_outcome() {
         "key:SignatureMismatch",
         "verify:NotOnCurve",
         "key:InvalidLength(064)",
+        "key:InvalidLength(x)",
         "key:InvalidPrefix(256)",
         "other:SignatureMismatch",
         "   ",
     ] {
-        s.expectations.get_mut(&refuse_id).unwrap().outcome = bad_outcome.into();
-        assert_eq!(
-            decisions(NIST, &s, &cases),
-            Err(Problem::InvalidOutcome {
-                suite: NIST,
-                case_id: refuse_id.clone(),
-                status: "refuse".into(),
-                outcome: bad_outcome.into(),
-            })
-        );
+        refuse_outcome(&mut s, &refuse_id, bad_outcome);
     }
     use ObservedVerdict::{KeyRefuse as K, VerifyRefuse as V};
     use P256Error as E;
@@ -1474,65 +1431,47 @@ fn fixture_validation_rejects_invalid_expected_outcome() {
     let accept_id = format!("{GROUP}/1/4");
     assert_eq!(s.expectations[&accept_id].status, "accept");
     for bad_outcome in ["verify:Typo", "verify:SignatureMismatch", "key:NotOnCurve"] {
-        s.expectations.get_mut(&accept_id).unwrap().outcome = bad_outcome.into();
-        assert_eq!(
-            decisions(NIST, &s, &cases),
-            Err(Problem::InvalidOutcome {
-                suite: NIST,
-                case_id: accept_id.clone(),
-                status: "accept".into(),
-                outcome: bad_outcome.into(),
-            })
-        );
+        refuse_outcome(&mut s, &accept_id, bad_outcome);
     }
+    // No corpus case has a bad key, so the key refusal is observed on a changed one.
+    let mut off_curve = cases;
+    off_curve[0].key[64] ^= 1;
+    assert_eq!(observe(&off_curve[0]), K(E::NotOnCurve));
 }
 #[test]
 fn fixture_validation_rejects_invalid_suite_evidence() {
     let s = suite(NIST);
     let results = audit(NIST, &s, &load(NIST, &s));
     let pin = manifest_value(NIST);
-    let verified = parse_raw_suite_bytes(NIST, &serde_json::to_vec(&pin).unwrap()).unwrap();
+    let verified = parse_raw_suite(NIST, &pin).unwrap();
     reconcile(NIST, &verified, &results).unwrap();
     let mut open = pin.clone();
     open["status"] = json!("open");
-    open["missing_evidence"] = json!(["upstream-blob-check"]);
-    let open_suite = parse_raw_suite_bytes(NIST, &serde_json::to_vec(&open).unwrap()).unwrap();
+    let (me, gap) = ("missing_evidence", "upstream-blob-check");
+    open[me] = json!([gap]);
+    let open_suite = parse_raw_suite(NIST, &open).unwrap();
     assert_eq!(s.counts, open_suite.counts);
-    assert_eq!(
-        reconcile(NIST, &open_suite, &results),
-        Err(Problem::Open(NIST, vec!["upstream-blob-check".into()]))
-    );
-    let set = |base: &Value, k: &str, v: Value| {
-        let mut x = base.clone();
-        x[k] = v;
-        x
-    };
+    let incomplete = Problem::Open(NIST, vec![gap.into()]);
+    assert_eq!(reconcile(NIST, &open_suite, &results), Err(incomplete));
     let mut missing = pin.clone();
     missing.as_object_mut().unwrap().remove("status");
+    let mut other = pin.clone();
+    other["status"] = json!("other");
+    let named = |base: &Value, names: &[&str]| {
+        let mut trial = base.clone();
+        trial[me] = json!(names);
+        trial
+    };
     use Problem as P;
-    let me = "missing_evidence";
     for (trial, expected) in [
         (missing, P::MissingStatus(NIST, "status")),
-        (
-            set(&pin, "status", json!("other")),
-            P::UnknownStatus(NIST, "status", "other".into()),
-        ),
-        (
-            set(&pin, me, json!(["review"])),
-            P::UnexpectedEvidence(NIST, me),
-        ),
-        (set(&open, me, json!([])), P::MissingEvidence(NIST, me)),
-        (
-            set(&open, me, json!(["   "])),
-            P::BlankEvidence(NIST, me, 0),
-        ),
-        (
-            set(&open, me, json!(["upstream-blob-check", "\t \n"])),
-            P::BlankEvidence(NIST, me, 1),
-        ),
+        (other, P::UnknownStatus(NIST, "status", "other".into())),
+        (named(&pin, &["review"]), P::UnexpectedEvidence(NIST, me)),
+        (named(&open, &[]), P::MissingEvidence(NIST, me)),
+        (named(&open, &["   "]), P::BlankEvidence(NIST, me, 0)),
+        (named(&open, &[gap, "\t \n"]), P::BlankEvidence(NIST, me, 1)),
     ] {
-        let bytes = serde_json::to_vec(&trial).unwrap();
-        assert_eq!(parse_raw_suite_bytes(NIST, &bytes).err(), Some(expected));
+        assert_eq!(parse_raw_suite(NIST, &trial).err(), Some(expected));
     }
 }
 #[test]
@@ -1546,10 +1485,8 @@ fn fixture_validation_rejects_inconsistent_counts() {
     assert_eq!(fail(&s), malformed(NIST, "counts has an extra field"));
     s.counts.remove("unsupported").unwrap();
     assert_eq!(s.counts.len(), original.len());
-    assert_eq!(
-        fail(&s),
-        malformed(NIST, "counts missing field unsupported")
-    );
+    let absent = malformed(NIST, "counts missing field unsupported");
+    assert_eq!(fail(&s), absent);
     s.counts.clone_from(&original);
     reconcile(NIST, &s, &results).unwrap();
     let last = s.case_ids.pop().unwrap();
@@ -1571,9 +1508,7 @@ fn nist_explicit_digest_passes_verbatim() {
     let s = suite(NIST);
     let cases = load(NIST, &s);
     let passing = cases.iter().find(|c| c.label == "P").unwrap();
-    let Input::Message(msg) = &passing.input else {
-        panic!("expected retained NIST case to supply Msg");
-    };
+    let msg = nist_message(passing);
     // SHA-256 of the message of [P-256,SHA-256]/1/4, computed outside this crate.
     let digest_hex = "d1b8ef21eb4182ee270638061063a3f3c16c114e33937f69fb232cc833965a94";
     let expected_digest: [u8; 32] = hex::decode(digest_hex).unwrap().try_into().unwrap();
@@ -1634,21 +1569,24 @@ fn nist_explicit_digest_passes_verbatim() {
     let g_err = Problem::Malformed(NIST.into(), format!("{GROUP}/1/1"));
     let clean = row(&m_hdr);
     let crlf = nist(clean.replace('\n', "\r\n").as_bytes()).unwrap();
-    assert_eq!(
-        crlf[0].nist_source,
-        nist(clean.as_bytes()).unwrap()[0].nist_source
-    );
-    assert_eq!(
-        nist(format!("{clean}\r").as_bytes()).unwrap_err(),
-        malformed(NIST, format!("{GROUP}/1/2"))
-    );
+    let plain = nist(clean.as_bytes()).unwrap();
+    assert_eq!(crlf[0].nist_source, plain[0].nist_source);
+    let next = malformed(NIST, format!("{GROUP}/1/2"));
+    assert_eq!(nist(format!("{clean}\r").as_bytes()).err(), Some(next));
     let extra = clean.replace("Result =", "Comment = unexpected\nResult =");
-    assert_eq!(nist(clean.as_bytes()).unwrap()[0].label, "P");
+    assert_eq!(plain[0].label, "P");
     assert_eq!(nist(extra.as_bytes()).unwrap_err(), g_err);
     for hdr in ["Digest = \n", "Digest =xyz\n"] {
         assert_eq!(nist(row(hdr).as_bytes()).unwrap_err(), g_err);
     }
     assert_incomplete_nist_rows(&m_hdr, &d_hdr, &body);
+}
+
+fn nist_message(case: &Case) -> &[u8] {
+    match &case.input {
+        Input::Message(message) => message,
+        Input::Digest(_) => panic!("expected retained NIST case to supply Msg"),
+    }
 }
 
 fn nist_key_sig_lines(case: &Case) -> String {
@@ -1659,6 +1597,13 @@ fn nist_key_sig_lines(case: &Case) -> String {
         hex::encode(&case.sig[..32]),
         hex::encode(&case.sig[32..64]),
     )
+}
+
+/// One selected group holding the message row of `case` with another result.
+fn nist_row_text(case: &Case, result: &str) -> String {
+    let message = hex::encode(nist_message(case));
+    let key_sig = nist_key_sig_lines(case);
+    format!("{GROUP}\nMsg = {message}\n{key_sig}Result = {result}\n")
 }
 
 fn assert_incomplete_nist_rows(msg_hdr: &str, dig_hdr: &str, body: &str) {
@@ -1731,33 +1676,31 @@ fn fixture_validation_rejects_mismatched_source_file_identity() {
     let parse = |id, source: Value| {
         let mut raw = manifest_value(id);
         raw["source"] = source;
-        parse_raw_suite_bytes(id, &serde_json::to_vec(&raw).unwrap()).err()
+        parse_raw_suite(id, &raw).err()
     };
-    for (id, field, sha, expected, other, digest) in [
+    for (id, path, expected, other, digest) in [
         (
             WYCH,
-            "license_file",
-            "license_sha256",
+            "source.license_file",
             WYCH_LICENSE_FILE,
             WYCH_FILE,
             WYCH_SHA,
         ),
-        (WYCH, "file", "sha256", WYCH_FILE, NIST_FILE, NIST_SHA),
-        (NIST, "file", "sha256", NIST_FILE, WYCH_FILE, WYCH_SHA),
+        (WYCH, "source.file", WYCH_FILE, NIST_FILE, NIST_SHA),
+        (NIST, "source.file", NIST_FILE, WYCH_FILE, WYCH_SHA),
     ] {
+        let field = &path["source.".len()..];
         let mut source = manifest_value(id)["source"].take();
         source[field] = json!(other);
-        source[sha] = json!(digest);
-        let path = if field == "file" {
-            "source.file"
-        } else {
-            "source.license_file"
-        };
+        source[field.replace("file", "sha256")] = json!(digest);
         let expected = Some(Problem::Metadata(id, path, None, expected, other.into()));
-        if field == "license_file" {
-            let swap: Source = serde_json::from_value(source.clone()).unwrap();
-            assert_eq!(checked_wycheproof_license(&swap).err(), expected);
-        }
+        let swap: Source = serde_json::from_value(source.clone()).unwrap();
+        let read = if field == "file" {
+            checked_corpus_file(id, &swap)
+        } else {
+            checked_wycheproof_license(&swap)
+        };
+        assert_eq!(read.err(), expected);
         assert_eq!(parse(id, source), expected);
     }
 }
@@ -1765,6 +1708,10 @@ fn fixture_validation_rejects_mismatched_source_file_identity() {
 fn fixture_validation_binds_source_digests() {
     for (id, pins, size) in [(NIST, NIST_PINS, 7), (WYCH, WYCH_PINS, 11)] {
         assert_eq!(pins.len(), size);
+        let mut raw = manifest_value(id);
+        raw["source"]["licence_sha256"] = json!("0");
+        let unknown = malformed(id, "unknown source field licence_sha256");
+        assert_eq!(parse_raw_suite(id, &raw).err(), Some(unknown));
         for &(path, pin) in pins {
             let name = &path["source.".len()..];
             let parse = |claim: Option<&str>| {
@@ -1774,17 +1721,15 @@ fn fixture_validation_binds_source_digests() {
                 if let Some(claim) = claim {
                     source.insert(name.into(), json!(claim));
                 }
-                parse_raw_suite_bytes(id, &serde_json::to_vec(&raw).unwrap()).err()
+                parse_raw_suite(id, &raw).err()
             };
             let other = if pin == WYCH_SHA {
                 LICENSE_SHA
             } else {
                 WYCH_SHA
             };
-            assert_eq!(
-                parse(Some(other)),
-                Some(Problem::Metadata(id, path, None, pin, other.into()))
-            );
+            let changed = Problem::Metadata(id, path, None, pin, other.into());
+            assert_eq!(parse(Some(other)), Some(changed));
             for absent in [None, Some(" ")] {
                 let missing = Problem::MissingSourceField(id, path);
                 assert_eq!(parse(absent), Some(missing));
@@ -1860,17 +1805,10 @@ fn fixture_validation_preserves_nist_source_location_and_reason() {
     ];
     assert_eq!(cases.len(), expected.len());
     for (i, (case, (line, label, reason))) in cases.iter().zip(expected).enumerate() {
-        assert_eq!(
-            (&case.id, case.label.as_str()),
-            (&format!("{GROUP}/1/{}", i + 1), label)
-        );
-        assert_eq!(
-            case.nist_source,
-            Some(NistSource {
-                line,
-                reason: Some(reason.to_owned())
-            })
-        );
+        let reason = Some(reason.to_owned());
+        assert_eq!(case.id, format!("{GROUP}/1/{}", i + 1));
+        assert_eq!(case.label, label);
+        assert_eq!(case.nist_source, Some(NistSource { line, reason }));
     }
     // Line, verdict and reason each follow their own source text, one change at a time.
     let text = String::from_utf8(file(NIST_FILE)).unwrap();
@@ -1889,23 +1827,9 @@ fn fixture_validation_preserves_nist_source_location_and_reason() {
     let verdict = first(head, "Result = P (3 - S changed)");
     assert_eq!(verdict, row(1294, "P", "(3 - S changed)"));
     assert_eq!(first(head, "Result = F (9)"), row(1294, "F", "(9)"));
-    let passing = &cases[3];
-    let Input::Message(msg) = &passing.input else {
-        panic!("expected retained NIST case to supply Msg");
-    };
-    let bare_result = format!(
-        "{GROUP}\nMsg = {}\n{}Result = P\n",
-        hex::encode(msg),
-        nist_key_sig_lines(passing),
-    );
-    let parsed_bare = nist(bare_result.as_bytes()).unwrap();
-    assert_eq!(
-        parsed_bare[0].nist_source,
-        Some(NistSource {
-            line: 2,
-            reason: None,
-        })
-    );
+    let bare = nist(nist_row_text(&cases[3], "P").as_bytes()).unwrap();
+    let (line, reason) = (2, None);
+    assert_eq!(bare[0].nist_source, Some(NistSource { line, reason }));
 }
 
 #[test]
@@ -1916,18 +1840,112 @@ fn fixture_validation_attributes_malformed_manifest_suite() {
     for (id, other, value) in [(NIST, WYCH, json!(123)), (WYCH, NIST, json!(true))] {
         let mut bad: Value = serde_json::from_slice(&raw_manifest).unwrap();
         bad["suites"][other]["status"] = value;
-        let err = parse_manifest_suite(id, &serde_json::to_vec(&bad).unwrap())
-            .err()
-            .unwrap();
-        match err {
-            Problem::Malformed(suite, msg) => {
-                assert_eq!(suite, other);
-                assert!(
-                    msg.contains("invalid type"),
-                    "expected serde type error detail, got: {msg}"
-                );
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        assert_malformed(parse_manifest_suite(id, &bytes), other, "invalid type");
+    }
+}
+
+#[test]
+fn fixture_validation_rejects_malformed_manifest_structure() {
+    let raw: Value = serde_json::from_slice(&file("manifest.json")).unwrap();
+    // Sets one field of the object at `path`, or removes it when the value is null.
+    let edit = |path: &str, field: &str, value: Value| {
+        let mut m = raw.clone();
+        let map = m.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        map.insert(field.into(), value);
+        map.retain(|_, value| !value.is_null());
+        serde_json::to_vec(&m).unwrap()
+    };
+    // Every refusal names the damaged part, whichever suite was requested.
+    let check = |bytes: &[u8], owner: &str, start: &str| {
+        for asked in [NIST, WYCH] {
+            assert_malformed(parse_manifest_suite(asked, bytes), owner, start);
+        }
+    };
+    let (root, eof, number) = ("manifest", "EOF while parsing", "invalid type: integer");
+    check(b"[]", root, "invalid type: sequence");
+    check(b"{", root, eof);
+    check(br#"{"suites": {"#, root, eof);
+    check(&edit("", "suites", json!(null)), root, "missing field");
+    check(&edit("", "suites", json!(1)), root, number);
+    check(&edit("", "extra", json!(1)), root, "unknown field `extra`");
+    let mut third = raw["suites"][NIST].clone();
+    third["status"] = json!("open");
+    third["missing_evidence"] = json!(["never-run"]);
+    let third = edit("/suites", "third_suite", third);
+    check(&third, "third_suite", "unknown suite");
+    for (id, other) in [(NIST, WYCH), (WYCH, NIST)] {
+        let absent = edit("/suites", id, json!(null));
+        let missing = malformed(id, format!("missing suite {id}"));
+        assert_eq!(parse_manifest_suite(id, &absent).err(), Some(missing));
+        parse_manifest_suite(other, &absent).unwrap();
+        let open = format!(r#"{{"suites": {{"{id}": {{"#);
+        check(open.as_bytes(), id, eof);
+        check((open + r#""counts": {"#).as_bytes(), id, eof);
+        assert_malformed(parse_raw_suite_bytes(id, b"{"), id, eof);
+        check(&edit("/suites", id, json!(1)), id, number);
+        let edit = |field: &str, value| edit(&format!("/suites/{id}"), field, value);
+        check(
+            &edit("unsuported", json!({})),
+            id,
+            "unknown field `unsuported`",
+        );
+        for field in ["counts", "case_ids", "missing_evidence"] {
+            check(&edit(field, json!(1)), id, number);
+        }
+        let text = json!({"declared": "x"});
+        check(&edit("counts", text), id, "invalid type: string");
+        for field in SUITE_FIELDS.iter().filter(|field| **field != "status") {
+            let start = format!("missing field `{field}`");
+            check(&edit(field, json!(null)), id, &start);
+        }
+    }
+}
+
+#[test]
+fn fixture_validation_rejects_malformed_wycheproof_fields() {
+    let input = wyche_input();
+    assert_malformed(wyche(b"{"), WYCH, "EOF while parsing");
+    let mut bad = input.clone();
+    bad["testGroups"][0].as_object_mut().unwrap().remove("sha");
+    assert_malformed(parse_wyche(&bad), WYCH, "missing field `sha`");
+    let group_case = input["testGroups"][1]["tests"][0]["tcId"].to_string();
+    for (path, id) in [
+        ("/testGroups/1/publicKey/uncompressed", group_case.as_str()),
+        ("/testGroups/0/tests/2/msg", "3"),
+        ("/testGroups/0/tests/2/sig", "3"),
+    ] {
+        for text in ["0", "zz"] {
+            let mut bad = input.clone();
+            *bad.pointer_mut(path).unwrap() = json!(text);
+            assert_eq!(parse_wyche(&bad).err(), Some(malformed(WYCH, id)));
+        }
+    }
+}
+
+#[test]
+fn fixture_validation_rejects_malformed_nist_fields() {
+    let passing = &load(NIST, &suite(NIST))[3];
+    let row = nist_row_text(passing, "P (0 )");
+    for ns in [GROUP, "local-digest"] {
+        assert_eq!(nist_cases(row.as_bytes(), ns).unwrap()[0].sig, passing.sig);
+        for field in ["Msg", "Qx", "Qy", "R", "S", "Result"] {
+            let start = row.find(&format!("\n{field} = ")).unwrap() + 1;
+            let line = row[start..].split_inclusive('\n').next().unwrap();
+            let wide = line.replacen("= ", "= 00", 1);
+            let [empty, odd, text] = ["", "0", "zz"].map(|v| format!("{field} = {v}\n"));
+            let mut changes = vec![String::new()];
+            match field {
+                "Msg" => changes.extend([odd, text]),
+                "Result" => changes.push(empty),
+                _ => changes.extend([empty, odd, text, wide]),
             }
-            other => panic!("expected malformed suite, got {other:?}"),
+            for changed in changes {
+                let input = row.replacen(line, &changed, 1);
+                let refused = nist_cases(input.as_bytes(), ns).err();
+                let expected = Some(malformed(NIST, format!("{ns}/1/1")));
+                assert_eq!(refused, expected, "{field}: {changed:?}");
+            }
         }
     }
 }
@@ -1941,17 +1959,11 @@ fn fixture_validation_rejects_reordered_inventory() {
     assert_eq!((&s.case_ids[0], &s.case_ids[1]), (&id0, &id1));
     assert_eq!(s.expectations[&id0], s.expectations[&id1]);
     s.case_ids.swap(0, 1);
-    assert_eq!(
-        decisions(NIST, &s, &cases),
-        Err(Problem::Inventory(NIST, 0))
-    );
+    assert_refused(NIST, &s, &cases, Problem::Inventory(NIST, 0));
     s.case_ids.swap(0, 1);
     s.case_ids.pop();
     let end = cases.len() - 1;
-    assert_eq!(
-        decisions(NIST, &s, &cases),
-        Err(Problem::Inventory(NIST, end))
-    );
+    assert_refused(NIST, &s, &cases, Problem::Inventory(NIST, end));
 }
 #[test]
 fn fixture_validation_rejects_label_status_mismatch() {

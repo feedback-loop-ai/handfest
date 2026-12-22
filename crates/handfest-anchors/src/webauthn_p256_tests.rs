@@ -943,7 +943,10 @@ impl AdapterRecorder {
         }));
     }
 
-    pub(crate) fn finish(self) {
+    /// Requires exactly the named cases in order, then prints them with their totals.
+    pub(crate) fn finish(self, inventory: &[&str]) {
+        let recorded: Vec<_> = self.records.iter().map(|row| &row["case"]).collect();
+        assert_eq!(recorded, inventory, "{} case inventory", self.check);
         for row in &self.records {
             println!("HF105 {row}");
         }
@@ -1069,5 +1072,12 @@ fn p256_conformance_webauthn() {
     ] {
         run(case, der, Some((outcome, message)));
     }
-    records.finish();
+    records.finish(&[
+        "low-s",
+        "high-s",
+        "redundant-r",
+        "redundant-s",
+        "trailing-outside",
+        "trailing-inside",
+    ]);
 }

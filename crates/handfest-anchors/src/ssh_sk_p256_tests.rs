@@ -1004,7 +1004,7 @@ fn p256_conformance_ssh_sk() {
             "non-canonical leading zero byte in ECDSA s mpint",
         )),
     );
-    records.finish();
+    records.finish(&["low-s", "high-s", "redundant-r", "redundant-s"]);
 }
 
 #[test]
