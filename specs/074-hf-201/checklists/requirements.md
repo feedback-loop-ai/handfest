@@ -18,3 +18,5 @@ SC-005 requires an independently supplied candidate pin before build and replay 
 SC-005 includes signed decision-connection events and primed same-value controls for every revision and grant pair. SC-006 requires actual same-number descriptor reuse to break the lifetime assertion and an independent lookup error after successful removal to prevent release. T028, T029, T032 and T036 specify the restored observations.
 
 SC-005 preserves all 48 original signed decisions with additional same-chain legacy and distinct-chain profiled calibrations in T028 and T029. T032 and T036 cover SC-006 continuity after the last read and immediate refusal of an occupied name at each absence check.
+
+SC-005 measures actual legacy CLI decision writes and calibrates the hook on both revisions. SC-006 rejects an authenticated profiled source at hop 0 in review and issue and proves private descriptor closure separately from removal at publication.
