@@ -126,6 +126,25 @@ fn listed_writer_excuses_its_journal_even_after_a_recovery_observation() {
 }
 
 #[test]
+fn listed_writer_is_waited_for_when_sqlite_asks_for_a_rollback() {
+    let fx = Fixture::new();
+    fx.write_journal(SYNCED_JOURNAL);
+    let mut lookups = 0;
+    let rows = fx.rows(ReadCaller::Reader, |_| {
+        lookups += 1;
+        match lookups {
+            1 => {}
+            // The same journal has now been there for the whole grace.
+            2 => std::thread::sleep(RECOVERY_GRACE),
+            _ => fs::remove_file(fx.journal()).unwrap(),
+        }
+        Ok(WriterLock::Held)
+    });
+    assert_eq!(rows.unwrap(), 1);
+    assert_eq!(lookups, 3);
+}
+
+#[test]
 fn journal_replaced_or_removed_during_the_lookup_is_not_refused() {
     let fx = Fixture::new();
     for replacement in [Some(unsynced_journal(8)), None] {

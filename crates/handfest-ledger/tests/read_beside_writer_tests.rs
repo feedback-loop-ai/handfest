@@ -543,6 +543,10 @@ fn writer_that_commits_or_rolls_back_during_a_read_leaves_its_snapshot_whole() {
         // The commit waits for this read's lock, and completes once the snapshot is returned.
         writer.send("COMMIT;");
         std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            journal_of(&db).exists(),
+            "the writer must not commit while the snapshot holds its lock"
+        );
         Ok(hashes.receipt_hashes.len())
     });
     assert_eq!(receipts.unwrap(), 1);
@@ -551,34 +555,33 @@ fn writer_that_commits_or_rolls_back_during_a_read_leaves_its_snapshot_whole() {
     assert_eq!(open_and_audit(&db).unwrap(), 2);
 }
 
+/// The writer runs a fixed number of transactions without a pause. SQLite queues no reader, so an
+/// endless writer could keep any bounded read waiting.
 #[test]
-fn back_to_back_transactions_never_starve_repeated_opens_and_audits() {
+fn opens_and_audits_during_back_to_back_transactions_stay_consistent() {
+    const TRANSACTIONS: i64 = 40;
     let dir = TempDir::new().unwrap();
     let db = seeded_ledger(&dir);
     let reader = SqliteLedger::open_read_only(&db).unwrap();
-    let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let (first_commit, committed) = std::sync::mpsc::channel();
     let writer_db = db.clone();
     let writer = std::thread::spawn(move || {
         let mut ledger = SqliteLedger::open_existing(&writer_db).unwrap();
-        let mut written = 0;
-        while stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
-            written += 1;
-            record_permit(&mut ledger, written);
+        for offset in 1..=TRANSACTIONS {
+            record_permit(&mut ledger, offset);
             let _ = first_commit.send(());
         }
-        usize::try_from(written).unwrap()
     });
     committed.recv().unwrap();
     let mut last = 1;
-    for _ in 0..25 {
+    while !writer.is_finished() {
         for count in [open_and_audit(&db).unwrap(), audit(&reader).unwrap()] {
             assert!(count >= last, "receipts went from {last} to {count}");
             last = count;
         }
     }
-    stop.send(()).unwrap();
-    assert_eq!(audit(&reader).unwrap(), writer.join().unwrap() + 1);
+    writer.join().unwrap();
+    assert_eq!(audit(&reader).unwrap(), 41);
 }
 
 #[test]
@@ -724,17 +727,11 @@ fn every_read_operation_of_a_read_only_handle_checks_the_journal() {
     }
 }
 
-#[test]
-fn blocked_writable_handle_takes_the_lock_soon_after_it_is_free() {
-    let dir = TempDir::new().unwrap();
-    let db = seeded_ledger(&dir);
-    let (_, req, _) = fixture();
-    let mut ledger = SqliteLedger::open_existing(&db).unwrap();
-    // SQLite's own busy handler sleeps 100 ms from its twelfth attempt on, so after 340 ms its next
-    // attempt comes about 88 ms late in every round.
-    let fastest = (0..5)
-        .map(|round| {
-            let holder = Connection::open(&db).unwrap();
+/// Shortest time between a writer's release and the moment `take_lock` reports, over five rounds.
+fn fastest_lock_after_release(db: &Path, mut take_lock: impl FnMut() -> Instant) -> Duration {
+    (0..5)
+        .map(|_| {
+            let holder = Connection::open(db).unwrap();
             holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
             let (started, has_started) = std::sync::mpsc::channel();
             let release = std::thread::spawn(move || {
@@ -744,20 +741,43 @@ fn blocked_writable_handle_takes_the_lock_soon_after_it_is_free() {
                 Instant::now()
             });
             started.send(()).unwrap();
-            let mut locked = None;
-            let now = ts("2026-11-24T19:00:00Z") + round;
-            let denial = ledger.record_denial_atomic(Vec::new(), &req, now, "x".into(), |_| {
-                locked = Some(Instant::now());
-                Ok(())
-            });
-            denial.unwrap();
-            let released = release.join().unwrap();
-            locked.unwrap().saturating_duration_since(released)
+            let locked = take_lock();
+            locked.saturating_duration_since(release.join().unwrap())
         })
         .min()
-        .unwrap();
-    println!("fastest lock after release: {fastest:?}");
-    assert!(fastest < Duration::from_millis(40), "took {fastest:?}");
+        .unwrap()
+}
+
+#[test]
+fn blocked_handles_take_the_lock_soon_after_it_is_free() {
+    // SQLite's own busy handler sleeps 100 ms from its twelfth attempt on, so 340 ms after the first
+    // one its next attempt comes about 88 ms late in every round.
+    const LATE: Duration = Duration::from_millis(40);
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let read = fastest_lock_after_release(&db, || {
+        let locked = reader.with_read_snapshot(|_| Ok(Instant::now()));
+        locked.unwrap()
+    });
+    let (_, req, _) = fixture();
+    let mut ledger = SqliteLedger::open_existing(&db).unwrap();
+    let mut now = ts("2026-11-24T19:00:00Z");
+    let write = fastest_lock_after_release(&db, || {
+        let mut locked = None;
+        now += 1;
+        let denial = ledger.record_denial_atomic(Vec::new(), &req, now, "x".into(), |_| {
+            locked = Some(Instant::now());
+            Ok(())
+        });
+        denial.unwrap();
+        locked.unwrap()
+    });
+    println!("fastest lock after release: read {read:?}, write {write:?}");
+    assert!(
+        read < LATE && write < LATE,
+        "read {read:?}, write {write:?}"
+    );
 }
 
 #[test]

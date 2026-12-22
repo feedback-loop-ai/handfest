@@ -1049,6 +1049,52 @@ fn reader_journal_at_the_full_cap_is_retained_while_linked_and_released_once_unl
 
 #[cfg(unix)]
 #[test]
+fn journal_retained_by_an_open_reader_is_reused_and_never_closed_early() {
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = write_valid_header_file(&dir.path().join("kept.sqlite"));
+    let journal = dir.path().join("kept.sqlite-journal");
+    let retained = || {
+        let state = reg.lock().unwrap();
+        let journals = state.reader_journal_fds.values().map(Vec::len).sum();
+        (state.total_deferred_fds(), journals)
+    };
+
+    let ((), writer_guard) = open_writable_guarded_in(reg, &db, || Ok(())).unwrap();
+    let ((), ro) = open_read_only_guarded_in(reg, &db, |_| Ok(())).unwrap();
+    fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (0, 1));
+    drop(writer_guard);
+    assert_eq!(retained(), (0, 1), "another handle is still open");
+
+    let calls_before = raw_open_calls();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
+    assert_eq!(raw_open_calls(), calls_before);
+
+    // A path swapped to the retained journal between lookup and open yields a second descriptor of
+    // that inode. No writer is active, so only the reader set keeps it from being closed.
+    for (caller, journals) in [(ReadCaller::Open, 2), (ReadCaller::Reader, 3)] {
+        let swapped = dir.path().join("swapped.sqlite-journal");
+        fs::write(&swapped, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+        probe_rollback_journal_open_with_opener(reg, &swapped, false, caller, |path| {
+            fs::remove_file(path)?;
+            fs::hard_link(&journal, path)?;
+            open_no_follow_read_only(path)
+        })
+        .unwrap();
+        fs::remove_file(&swapped).unwrap();
+        assert_eq!(retained(), (0, journals), "{caller:?}");
+    }
+
+    drop(ro);
+    assert_eq!(retained(), (0, 0));
+}
+
+#[cfg(unix)]
+#[test]
 fn cached_rollback_journal_probe_succeeds_at_deferred_fd_ceiling() {
     static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
     let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
