@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use handfest_core::ast::encode_lower_hex;
 
 use super::tmux_control::fresh_token;
+use super::tmux_deadline::paths::canonical;
 use super::validate_tmux_client_name;
 use crate::prompt::PromptError;
 
@@ -39,11 +40,6 @@ pub(crate) struct ClientRow {
     readonly: bool,
     activity: u64,
     pub(crate) binding: ClientBinding,
-}
-
-fn canonical(field: &str) -> Option<u64> {
-    let value = field.parse::<u64>().ok()?;
-    (value.to_string() == field).then_some(value)
 }
 
 fn process_id(field: &str) -> Option<u32> {

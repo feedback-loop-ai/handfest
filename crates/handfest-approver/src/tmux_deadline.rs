@@ -453,7 +453,8 @@ pub(crate) mod paths {
         PromptError::Io(format!("reserved popup path refused: {detail}"))
     }
 
-    fn canonical(field: &str) -> Option<u64> {
+    /// Parses a decimal number that is written in its only accepted form.
+    pub(crate) fn canonical(field: &str) -> Option<u64> {
         let value = field.parse::<u64>().ok()?;
         (value.to_string() == field).then_some(value)
     }
