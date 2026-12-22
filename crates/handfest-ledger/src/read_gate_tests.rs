@@ -249,6 +249,36 @@ fn reader_retries_a_busy_ledger_until_the_writer_releases_it() {
 }
 
 #[test]
+fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
+    let fx = Fixture::new();
+    let writer = Connection::open(&fx.db).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;",
+        )
+        .unwrap();
+    BLOCKER.set(Some(writer));
+    BLOCKED_SINCE.set(None);
+    ATTEMPTS.set(0);
+    let release: fn(i32) -> bool = |_| count_and_release(Duration::ZERO);
+    fx.conn.busy_handler(Some(release)).unwrap();
+    let res = fx.rows(ReadCaller::Open, |_| unreachable!("no rollback journal"));
+    assert_eq!(
+        ATTEMPTS.get(),
+        1,
+        "the writer released on the first busy answer"
+    );
+    let expected = format!(
+        "read-only ledger '{}' uses WAL mode; rollback-journal mode required",
+        fx.db.display()
+    );
+    assert!(
+        matches!(&res, Err(LedgerError::Integrity(m)) if *m == expected),
+        "expected Integrity '{expected}', got: {res:?}"
+    );
+}
+
+#[test]
 fn reader_polls_often_enough_to_meet_short_gaps_between_writers() {
     let fx = Fixture::new();
     let attempts = read_past_blocker(&fx, ReadCaller::Reader, |_| {

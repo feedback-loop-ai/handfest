@@ -790,8 +790,17 @@ fn blocked_writable_handle_gives_up_after_the_measured_wait() {
     let now = ts("2026-11-24T19:00:00Z");
     let mut deny = || ledger.record_denial(Vec::new(), &req, now, "x".to_string());
     let blocked = observe("blocked writable handle", &db, &mut deny);
-    holder.execute("ROLLBACK;");
     assert_waited_out_bound(&blocked, "database is locked");
+
+    // The next wait on this thread has its own 5 s, although the first one used all of them.
+    let (started, has_started) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        has_started.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        holder.execute("ROLLBACK;");
+    });
+    started.send(()).unwrap();
     deny().unwrap();
+    release.join().unwrap();
     assert_eq!(open_and_audit(&db).unwrap(), 2);
 }

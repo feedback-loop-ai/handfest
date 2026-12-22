@@ -157,24 +157,24 @@ impl ReadGate {
         caller: ReadCaller,
     ) -> Result<SharedLock<Transaction<'c>>, LedgerError> {
         let tx = conn.unchecked_transaction()?;
-        if caller == ReadCaller::Open {
-            let mode = tx.query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0));
-            match shared_lock(mode)? {
-                SharedLock::Taken(mode) if mode.eq_ignore_ascii_case("wal") => {
-                    return Err(LedgerError::Integrity(format!(
-                        "read-only ledger '{}' uses WAL mode; rollback-journal mode required",
-                        self.ledger.display()
-                    )));
-                }
-                SharedLock::Taken(_) => {}
-                SharedLock::Busy => return Ok(SharedLock::Busy),
-                SharedLock::RollbackRequired => return Ok(SharedLock::RollbackRequired),
-            }
+        let mode = match caller {
+            ReadCaller::Open => tx
+                .query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
+                .map(Some),
+            ReadCaller::Reader => Ok(None),
+        };
+        if matches!(&mode, Ok(Some(mode)) if mode.eq_ignore_ascii_case("wal")) {
+            return Err(LedgerError::Integrity(format!(
+                "read-only ledger '{}' uses WAL mode; rollback-journal mode required",
+                self.ledger.display()
+            )));
         }
-        let schema = tx
-            .query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |_| Ok(()))
-            .optional();
-        Ok(match shared_lock(schema)? {
+        // A mode that could not be read ends the pass, so no ledger is admitted with it unchecked.
+        let read = mode.and_then(|_| {
+            tx.query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |_| Ok(()))
+                .optional()
+        });
+        Ok(match shared_lock(read)? {
             SharedLock::Taken(_) => SharedLock::Taken(tx),
             SharedLock::Busy => SharedLock::Busy,
             SharedLock::RollbackRequired => SharedLock::RollbackRequired,
