@@ -1,6 +1,6 @@
 # HF-910 requirement quality
 
-Checked against the source brief, the specification and clarifications as of af3d94c, the plan, data model and contract as of 8bb3f5b, the operator decisions of 2026-12-22 and the checkout at 8bb3f5b. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
+Checked against the source brief, the specification and clarifications as of af3d94c, the data model and contract as of 8bb3f5b, the plan, research and quickstart as of f29cb33, the operator decisions of 2026-12-22 and the checkout at f29cb33. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
 
 - [X] FR-001 names the callers, the writer's location, the expected snapshot and the bound, and says how a new open beside an unestablished writer falls under FR-007; it traces to AC2 and tasks cover it.
 - [X] FR-002 names a forbidden report and its observation, age, size and timing cases, and agrees with FR-007, which gives an unestablished writer a different report.
