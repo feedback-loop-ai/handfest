@@ -486,7 +486,8 @@ fn tmux_stream_owner_restores_before_release() {
         terminal.duplicate(),
         LIMIT,
     );
-    assert!(matches!(wrong_input.finish().0, PopupDecision::Io(_)));
+    let unreadable = "popup stream refused: input is not readable".to_string();
+    assert_eq!(wrong_input.finish().0, PopupDecision::Io(unreadable));
     let aliased = Talk::start(new_slot(), system(), reader, writer, LIMIT);
     assert!(matches!(aliased.finish().0, PopupDecision::Io(_)));
 

@@ -1601,6 +1601,9 @@ fn watched_family(
     };
     let was_raised = AtomicBool::new(false);
     family.attempt.clock = clock.watched(move |name| {
+        let installed = watched.paths.role(Role::Foreground).join("result.txt");
+        let is_late = name == "handfest-job-files" && was_raised.load(Ordering::SeqCst);
+        assert!(!is_late || !installed.exists(), "installed late");
         let is_raised = name == thread
             && !was_raised.load(Ordering::SeqCst)
             && is_due(&watched.paths)
@@ -1634,8 +1637,7 @@ const WORKER_STAGED: Due = |paths| {
 
 #[test]
 fn tmux_managed_authority_is_checked_at_each_installation() {
-    // Each event happens exactly between the staging of a file and its installation, or right
-    // before the final record.
+    // Each event comes between the staging and the installation of a file or before the record.
     let proposing: Due = |paths| {
         let proposal = paths.role(Role::Foreground);
         proposal.join(".stage-result.txt").exists()

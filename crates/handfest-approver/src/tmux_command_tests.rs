@@ -938,6 +938,16 @@ fn tmux_popup_status_is_separate_from_a_failed_submission() {
             assert_eq!(STAMPS.take(), stamps, "as in the failed submission");
             assert!(fake.is_disposed(), "a finished job returns its files");
         }
+        // The same silent exits before the program was sent are failures of the client.
+        for (status, detail) in [
+            ("1", "'tmux' exited with status 1"),
+            ("143", "'tmux' exited with status 143"),
+        ] {
+            let ends = vec![("exit", 100), ("stdout", 190), ("stderr", 210)];
+            let mut failure = Failure::new(Fault::Unconnected, 1_000, ends);
+            (failure.status, failure.diagnostic) = (status, "");
+            assert_eq!(failure.run(route, fixture.clone()), command_failed(detail));
+        }
     });
 }
 

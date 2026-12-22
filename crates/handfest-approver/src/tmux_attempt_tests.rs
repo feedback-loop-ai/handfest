@@ -16,7 +16,7 @@ use rustix::fs::{flock, FlockOperation};
 use rustix::io::Errno;
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
-use super::tests::{free_slots, isolated_in, registration, unlock, Job};
+use super::tests::{free_slots, isolated_in, make_fifo, registration, unlock, Job};
 use super::tmux_attempt::{
     create_parent, denied, is_trusted_base, pause_after, timed_out, unread_result, Attempt,
     Disposal, Outer, Proposal,
@@ -965,6 +965,12 @@ fn tmux_attempt_files_are_checked_before_their_bytes_count() {
         symlink("../target", job.proposal.join("result.txt")).unwrap();
     };
     assert_eq!(evaluate(&linked), Err(invalid));
+    let fifo = |job: &Job| {
+        let path = job.proposal.join("result.txt");
+        make_fifo(&path);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    assert_eq!(evaluate(&fifo), Err(invalid), "no regular file");
     let foreign_confirmation = |job: &Job| {
         job.propose(b"approved\n");
         super::tests::write_private(
@@ -1195,6 +1201,18 @@ fn tmux_publication_rechecks_authority_around_its_installation() {
             fs::read_dir(base.path()).unwrap().next().is_none()
         });
     }
+
+    // A revoked attempt installs nothing, even while an occupied name keeps its tree in place.
+    let trial = trial(ServerState::Admitted);
+    trial.attempt.record_dispatch(Dispatch::Possible);
+    Job::of(&trial.display).finish(b"approved\n");
+    let retired = format!("{}.retired", trial.root().to_str().unwrap());
+    fs::write(&retired, "foreign").unwrap();
+    trial.attempt.revoke(denied("fixture"));
+    assert_eq!(trial.attempt.publish(Proposal::Approved), None);
+    assert!(trial.root().exists() && !trial.outer().exists());
+    fs::remove_file(retired).unwrap();
+    assert_eq!(trial.attempt.conclude(), denied("fixture"));
 }
 
 #[test]
