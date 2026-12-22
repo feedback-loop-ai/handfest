@@ -6,9 +6,9 @@ Deliver proof and records. Change no shipping source, manifest, schema, fixture 
 
 The tradeoff: consistency and check order stay proven by tests and mutation controls rather than enforced by new types or one shared validator. The check orders are decided in many functions, so that proof is wide: see [Check orders](#check-orders). In return there is no new public surface, no change to any signed or stored byte or reported error, and no added conflict with the pending HF-107 merge.
 
-A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run against independently written spellings, and it exercises `human` and `local_key` alone. No run compares the other seven spellings with `f49a673`; any statement about them rests on reading that revision's sources and says so.
+A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run of this delivery against independently written spellings, and it exercises `human` and `local_key` alone. This delivery compares the other seven spellings with `f49a673` by no run of its own. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier test-only probes of the anchor and ledger codecs on that revision, covering all nine spellings and 49 refusals. The evidence may cite them as baseline observations, not as delivery evidence. Any other statement about the seven rests on reading that revision's sources and says so.
 
-This design rests on source reading and Git queries. No compiler was available in the planning environment, so nothing here was built or tested. The searches and the diff controls of the [quickstart](quickstart.md) were run against this checkout.
+This design rests on source reading and Git queries. The planning runs built and tested nothing. Rust 1.98.0 is installed on this host, and a planning review compiled the affected crates offline from an archive of the planning revision; the gates on the prepared revision remain delivery work. The searches and the diff controls of the [quickstart](quickstart.md) were run against this checkout.
 
 ### Existing source
 
@@ -36,7 +36,7 @@ All eight are new files. The [delivery manifest](repos.yaml) lists them.
 | `crates/handfest-ledger/tests/hf902_encoding_tests.rs` | Literal labels written to and read from rows, row label refusals, signature write and reload refusals, load order, unchanged rows and tip. |
 | `crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the 20 actor and assurance pairs, with literal column text and pinned IDs and hashes. |
 | `crates/handfest-cli/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the public signed record, portable to `f49a673`. |
-| `crates/handfest-cli/tests/hf902_revocation_cli_tests.rs` | `--by-kind` acceptance and refusal, and the inauthentic stored record. |
+| `crates/handfest-cli/tests/hf902_revocation_cli_tests.rs` | `--by-kind` acceptance and refusal, reconstruction of stored records through the binary, and the inauthentic stored record. |
 | `docs/reference/revocation-field-encoding.md` | Definition and consumer map, A31 and C8 reconciliation, acceptance evidence, limitations and reproduction commands. |
 
 The CLI cases get their own file so that no existing file under `crates/` changes at all. That makes the SC-009 preservation rule checkable by one diff, at the price of repeating two small test helpers from [`revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs). The existing public fixtures are read and left unchanged.
@@ -52,7 +52,7 @@ The CLI cases get their own file so that no existing file under `crates/` change
 | FR-005 | Shipping sources and manifests are identical between the prepared revision and the candidate, shown by an empty diff whose pathspecs first report the HF-107 changes since `f49a673`. Fixed values and cross-revision runs cover bytes, hashes, codecs, duplicate and conflict outcomes. No migration. |
 | FR-006 | No dependency edge changes. The ledger tests use no anchor crate. Record the ledger dependency tree and the empty manifest diff. |
 | FR-007 | Two environment-driven test drivers write on one revision and read on another. The evidence names the prepared revision, the tested code revision and, in run notes, the reviewed candidate. |
-| FR-008 | An inauthentic well-shaped record loads structurally, reports every evidence property as absent and is refused by the verifier. HF-107 evidence tests run unchanged. |
+| FR-008 | An inauthentic well-shaped record loads structurally, reports every evidence property as absent and is refused by the verifier. `verify_stored_revocations_signatures` in CLI `revoke.rs` writes both labels again when it rebuilds an envelope, so `handfest verify --ledger` is run over stored records of all four actor kinds and over the inauthentic record. HF-107 evidence tests run unchanged. |
 | FR-009 | One reconciliation entry each for A31 and C8 in the new reference document, quoting the observation. The review file is not tracked by Git, so a checkout without it completes the quotation from [Review observations](spec.md#review-observations) and says so. |
 | FR-010 | The same document maps the four acceptance criteria to tests and commands. Run the house-rule gates and compare test inventories. |
 
@@ -125,7 +125,7 @@ Commands, mutation controls and the cross-revision procedure are in [quickstart]
 | SC-004 | The public driver asserts every fixed value as a literal, including the 455-byte signing input and its SHA-256. |
 | SC-005 | Public record written and read across prepared and candidate revisions, and across `f49a673` and candidate, in both directions, with database bytes unchanged by reads and full commit IDs recorded. The `f49a673` result is claimed for `human` and `local_key` alone. |
 | SC-006 | 20 pairs across prepared and candidate revisions in both directions, against literal column text and against IDs and hashes captured from a disposable copy of the prepared revision with only the pair driver added, labelled as encoding evidence alone. |
-| SC-007 | Inauthentic record loads, inspects as absent for all six requirements and fails verification with `AnchorError::InvalidSignature`; the valid record verifies through the verifier call; existing HF-107 evidence tests pass unchanged. |
+| SC-007 | Inauthentic record loads, inspects as absent for all six requirements and fails verification with `AnchorError::InvalidSignature`; the valid record verifies through the verifier call; through the binary, stored records of all four actor kinds verify again and the inauthentic one is refused by ID; existing HF-107 evidence tests pass unchanged. |
 | SC-008 | Each A31 and C8 entry has severity, observation, definitions, both uses, test names, revision and limitation, and its commands reproduce on the candidate. |
 | SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty; from the prepared revision the only changes under `crates/` are added files, and both diffs have controls that report differences; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |
 | SC-010 | Every row of [Check orders](#check-orders) passes, and reversing its pair at each listed place, in a disposable copy, fails a named test. The exempt pair has removal controls alone. |

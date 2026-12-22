@@ -65,6 +65,6 @@ The evidence covers these pairs. The first two are required by the clarified req
 | --- | --- |
 | Prepared revision and candidate, both directions | Public signed record; duplicate and conflict outcomes on a copy |
 | Prepared revision and candidate, both directions | 20 actor and assurance pairs with placeholder signature text, encoding evidence alone |
-| `f49a673` and candidate, both directions | Public signed record, so `human` and `local_key` alone. No run compares the other seven spellings with that revision. |
+| `f49a673` and candidate, both directions | Public signed record, so `human` and `local_key` alone. No run of this delivery compares the other seven spellings with that revision; the baseline records earlier codec probes of all nine. |
 
 Accepted text such as `00` remains storable by the ledger although every scheme refuses it at verification. That difference between syntax and scheme rules is existing behavior and is preserved.

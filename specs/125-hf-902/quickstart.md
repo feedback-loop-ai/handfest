@@ -31,7 +31,7 @@ Then search for a second definition. The pathspec needs `:(glob)` and `/**`: wit
 (
 set -e
 labels='"(local_key|crypto_wallet|passkey|substantial_eidas|qualified_qes|human|org|agent|service)"'
-hexrule="b'a'\.\.=b'f'|is_ascii_hexdigit"
+hexrule="b?'a'[[:space:]]*\.\.=[[:space:]]*b?'f'|is_ascii_hexdigit|is_digit\(16\)"
 src=':(glob)crates/*/src/**'
 old=f49a673035cf1cc217d08e74ba1a41781357225f
 git grep -nE "$labels" -- "$src" > "$hf902_out/labels"
@@ -102,7 +102,7 @@ cargo test --locked -p handfest-ledger --test revocation_tests
 | ledger `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`, `hf902_row_check_order` | Exact messages, no records returned, corrupted row left as set, count and tip unchanged on refused writes, and no receipt from an evaluation over a corrupted row. |
 | ledger `hf902_pairs_round_trip` | Literal column text, decoded proof, pinned IDs and entry hashes for 20 pairs. |
 | CLI `hf902_public_record_round_trip` | Fixed values, all signed fields, actor identity, signing input, chain after reopening, unchanged database bytes on read, and duplicate and conflict outcomes on a copy. |
-| CLI `hf902_revocation_cli_tests`: `hf902_by_kind_accepts_canonical_actor_kinds`, `hf902_by_kind_refuses_noncanonical_actor_kinds`, `hf902_inauthentic_row_loads_but_never_verifies` | The argument boundary and the separation of loading from verification. |
+| CLI `hf902_revocation_cli_tests`: `hf902_by_kind_accepts_canonical_actor_kinds`, `hf902_by_kind_refuses_noncanonical_actor_kinds`, `hf902_stored_records_verify_through_binary`, `hf902_inauthentic_row_loads_but_never_verifies` | The argument boundary and the separation of loading from verification. |
 
 ### Inputs the controls depend on
 
@@ -115,7 +115,9 @@ A control can fail only if its test supplies the input that separates the two be
 | `hf902_exact_length_signature_schemes` | For `ed25519` and `piv-ed25519`, on a grant and a revocation: an uppercased copy of the envelope's valid signature, asserted to differ from the original, and that signature with one character replaced by `g`. Both are 128 characters and give `expected lowercase hexadecimal digits only`. A 126-character text holding `g` gives the length message. |
 | `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length and needs at least 33,423 characters for FIDO2 and 41,635 for WebAuthn so that the decoded byte count exceeds the limit; even text over the limit holding `g`, which reports the limit. For `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519`, on both acts: empty, odd, uppercase and non-hex text, each with its exact message, so that a private copy of the shared rule in the anchor decoder is detected. |
 | `hf902_envelope_check_order` | On both acts: both labels invalid; invalid assurance with `signer_key` `not-a-key`; through the registry, invalid actor kind with `not-a-key` (`InvalidPublicKey`) and with `nope:00` (`UnsupportedKeyScheme`). |
-| `hf902_scheme_fault_order` | A table of all seven schemes on both acts with `signature_hex` `0G` and, in turn, an invalid actor kind, an invalid assurance, and a signer key `<scheme>:00` that the canonical words also name (`InvalidPublicKey`). Label rows expect the label error. |
+| `hf902_scheme_fault_order` | A table of all seven schemes on both acts with `signature_hex` `0G` and, in turn, an invalid actor kind, an invalid assurance, and a signer key `<scheme>:00` that the canonical words also name (`InvalidPublicKey`). Label rows expect the label error. The test evaluates every row, collects the mismatches and asserts once at the end that there are none, so that one failed row does not hide another. |
+| `hf902_stored_records_verify_through_binary` | For each of the four actor kinds, a revocation of an unrelated key signed with a disposable Ed25519 key and recorded in a disposable ledger. `handfest verify` with `--ledger` on a valid grant exits 0. All four records are also loaded together from one ledger. |
+| `hf902_inauthentic_row_loads_but_never_verifies` | The same command over a ledger that holds the inauthentic record fails with `stored revocation <id> failed cryptographic verification: ` and the verifier's text. |
 | `hf902_postcondition_check_order` | The two postcondition functions, called directly with the result of the unaltered envelope, because verification would refuse first. Invalid actor kind with `not-a-key` (`InvalidPublicKey`); invalid actor kind with a second valid key (`ProofSignerMismatch`); both labels invalid (actor kind). |
 | `hf902_attachment_check_order` | Each attach function with a fresh token from the unaltered envelope: `not-a-key` with invalid actor kind; both labels invalid; invalid assurance with `0G` (assurance). |
 | `hf902_binding_check_order` | Invalid assurance with `0G` reports assurance at `authenticate_mandate_evidence` and `authenticate_revocation_evidence`, whose callback returns the unattached result of the unaltered envelope, and at both postcondition functions with a result that carries one verified property. The same calls with `0G` alone report `EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 }))`; the postconditions of an unattached result accept it. |
@@ -241,9 +243,12 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 | Check the signature syntax before `parse_signed_header_fields` in `attach_mandate_evidence`, then in `attach_revocation_evidence` | `hf902_attachment_check_order` |
 | Check the signature syntax before the postconditions in `authenticate_mandate_evidence`, then in `authenticate_revocation_evidence` | `hf902_binding_check_order` |
 | For an attached result, check the signature syntax before the identity postconditions in `verify_verifier_postconditions_header`, then in its revocation counterpart | `hf902_binding_check_order` |
-| Decode the signature as the first statement of each verifier function, one at a time: `verify_ed25519_for_scheme`, `verify_revocation_ed25519_for_scheme`, `verify_openpgp_ed25519`, `verify_revocation_openpgp_ed25519`, `verify_ssh_sk_ed25519`, `verify_revocation_ssh_sk_ed25519`, `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, `verify_fido2_ed25519`, `verify_revocation_fido2_ed25519`, and WebAuthn `verify` and `verify_revocation` | `hf902_scheme_fault_order`, on the two label rows and on the `00` key row of that scheme and act. Record each row's failure separately, because the first failed assertion can hide the others. |
+| Decode the signature as the first statement of each verifier function, one at a time: `verify_ed25519_for_scheme`, `verify_revocation_ed25519_for_scheme`, `verify_openpgp_ed25519`, `verify_revocation_openpgp_ed25519`, `verify_ssh_sk_ed25519`, `verify_revocation_ssh_sk_ed25519`, `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, `verify_fido2_ed25519`, `verify_revocation_fido2_ed25519`, and WebAuthn `verify` and `verify_revocation` | `hf902_scheme_fault_order`, on the two label rows and on the `00` key row of that scheme and act. The final assertion lists every mismatched row; record all three. |
 | Move the signature decode above the P-256 key parse in `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256` and WebAuthn `verify_envelope`, one at a time | `hf902_scheme_fault_order`, on the `00` key rows |
 | Make `--by-kind` trim or lowercase its input | CLI refusal test |
+| In `verify_stored_revocations_signatures`, write one actor kind with another spelling, one control for each of the four kinds | `hf902_stored_records_verify_through_binary` |
+| In the same function, write `local_key` with another spelling | `hf902_stored_records_verify_through_binary` |
+| In the same function, return the stored value without the verifier call | `hf902_inauthentic_row_loads_but_never_verifies` |
 | Remove the empty-output guard of `sign_mandate_with` | `hf902_signing_paths_produce_canonical_signature_text` |
 | Remove the empty-output guard of `sign_revocation_with` | `hf902_signing_paths_produce_canonical_signature_text` |
 
@@ -255,7 +260,7 @@ Use a locally installed `cargo-llvm-cov` with a branch-instrumented toolchain an
 cargo +nightly llvm-cov --branch --workspace --all-features --locked --json --output-path "$hf902_out/coverage.json"
 ```
 
-Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the authenticate and attach functions in `anchors/src/evidence.rs`, the signature check of both envelope views in `core/src/evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm in `cli/src/revoke.rs`. Justify only the arms listed in the [plan](plan.md#house-rules).
+Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the authenticate and attach functions in `anchors/src/evidence.rs`, the signature check of both envelope views in `core/src/evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm and `verify_stored_revocations_signatures` in `cli/src/revoke.rs`. No shipped verifier accepts an assurance other than `local_key` or `passkey`, so a stored record with one of the other three is refused whatever this function writes; `passkey` is exercised by the existing `hf107_stored_signature_refusal`. Justify only the arms listed in the [plan](plan.md#house-rules).
 
 ## Expected results
 
