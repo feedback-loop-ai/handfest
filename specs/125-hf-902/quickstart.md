@@ -98,6 +98,7 @@ cargo test --locked -p handfest-ledger --test revocation_tests
 | anchors `hf902_envelope_check_order`, `hf902_scheme_fault_order` | Direct and registry orders; labels and signer key ahead of the signature for every scheme on both acts. |
 | anchors `hf902_postcondition_check_order`, `hf902_attachment_check_order`, `hf902_binding_check_order` | Orders at the two postcondition functions, the two attachment functions and evidence binding. |
 | anchors `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_signing_paths_produce_canonical_signature_text` | Every scheme on both acts, and both writers. P-256 schemes use the public NIST base point as a well-formed key; refusal occurs before any verification. |
+| ledger `hf902_row_labels_written_and_read` | Literal column text on write, and the same typed values on reload, for every actor kind and assurance. |
 | ledger `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`, `hf902_row_check_order` | Exact messages, no records returned, corrupted row left as set, count and tip unchanged on refused writes, and no receipt from an evaluation over a corrupted row. |
 | ledger `hf902_pairs_round_trip` | Literal column text, decoded proof, pinned IDs and entry hashes for 20 pairs. |
 | CLI `hf902_public_record_round_trip` | Fixed values, all signed fields, actor identity, signing input, chain after reopening, unchanged database bytes on read, and duplicate and conflict outcomes on a copy. |
@@ -204,7 +205,7 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 
 | Edit, one at a time | Must fail |
 | --- | --- |
-| Change one of the nine spellings in `format_actor_kind` or `format_assurance` | Core, anchor and ledger literal tests; for actor kinds also the CLI test |
+| Change one of the nine spellings in `format_actor_kind` or `format_assurance` | `hf902_labels_match_literal_tables`, `hf902_envelope_labels_written_and_read` and `hf902_row_labels_written_and_read`; for actor kinds also `hf902_by_kind_accepts_canonical_actor_kinds` |
 | Make the core `parse_actor_kind` also accept `Human` | Core, anchor, ledger and CLI label refusal tests |
 | Make the core `parse_assurance` also accept `LOCAL_KEY` | Core, anchor and ledger label refusal tests |
 | Remove the empty guard of `validate_signature_hex` | Core classification and ledger write and reload tests; `hf902_variable_length_signature_schemes` for `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519` |
@@ -240,7 +241,7 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 | Check the signature syntax before `parse_signed_header_fields` in `attach_mandate_evidence`, then in `attach_revocation_evidence` | `hf902_attachment_check_order` |
 | Check the signature syntax before the postconditions in `authenticate_mandate_evidence`, then in `authenticate_revocation_evidence` | `hf902_binding_check_order` |
 | For an attached result, check the signature syntax before the identity postconditions in `verify_verifier_postconditions_header`, then in its revocation counterpart | `hf902_binding_check_order` |
-| Decode the signature as the first statement of each verifier function, one at a time: `verify_ed25519_for_scheme`, `verify_revocation_ed25519_for_scheme`, `verify_openpgp_ed25519`, `verify_revocation_openpgp_ed25519`, `verify_ssh_sk_ed25519`, `verify_revocation_ssh_sk_ed25519`, `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, `verify_fido2_ed25519`, `verify_revocation_fido2_ed25519`, and WebAuthn `verify` and `verify_revocation` | `hf902_scheme_fault_order`, on the label rows of that scheme and act |
+| Decode the signature as the first statement of each verifier function, one at a time: `verify_ed25519_for_scheme`, `verify_revocation_ed25519_for_scheme`, `verify_openpgp_ed25519`, `verify_revocation_openpgp_ed25519`, `verify_ssh_sk_ed25519`, `verify_revocation_ssh_sk_ed25519`, `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, `verify_fido2_ed25519`, `verify_revocation_fido2_ed25519`, and WebAuthn `verify` and `verify_revocation` | `hf902_scheme_fault_order`, on the two label rows and on the `00` key row of that scheme and act. Record each row's failure separately, because the first failed assertion can hide the others. |
 | Move the signature decode above the P-256 key parse in `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256` and WebAuthn `verify_envelope`, one at a time | `hf902_scheme_fault_order`, on the `00` key rows |
 | Make `--by-kind` trim or lowercase its input | CLI refusal test |
 | Remove the empty-output guard of `sign_mandate_with` | `hf902_signing_paths_produce_canonical_signature_text` |

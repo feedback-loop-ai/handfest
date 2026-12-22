@@ -33,7 +33,7 @@ All eight are new files. The [delivery manifest](repos.yaml) lists them.
 | `crates/handfest-core/tests/hf902_encoding_tests.rs` | Literal label tables, label refusals and signature syntax classification at the shared definition. |
 | `crates/handfest-anchors/tests/hf902_encoding_tests.rs` | Envelope writes and reads, label refusals, exact and variable length schemes, both signing paths. |
 | `crates/handfest-anchors/tests/hf902_check_order_tests.rs` | Anchor check orders: direct, registry, postcondition, evidence attachment, evidence binding, and every scheme on both acts. |
-| `crates/handfest-ledger/tests/hf902_encoding_tests.rs` | Row label refusals, signature write and reload refusals, load order, unchanged rows and tip. |
+| `crates/handfest-ledger/tests/hf902_encoding_tests.rs` | Literal labels written to and read from rows, row label refusals, signature write and reload refusals, load order, unchanged rows and tip. |
 | `crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the 20 actor and assurance pairs, with literal column text and pinned IDs and hashes. |
 | `crates/handfest-cli/tests/hf902_revocation_compat_tests.rs` | Cross-revision driver for the public signed record, portable to `f49a673`. |
 | `crates/handfest-cli/tests/hf902_revocation_cli_tests.rs` | `--by-kind` acceptance and refusal, and the inauthentic stored record. |
