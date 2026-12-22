@@ -115,7 +115,7 @@ A witnessed write does this inside its transaction, after the layout check. Step
 7. Retain or remove. Where the record is the [first to cover a revocation](#saved-records-and-retained-copies), whatever kind of write anchored it, rename the staged file to `<log>.published-<SHA-256 of its bytes>` and sync the directory; the copy counts only when both succeed, and where that name already holds the same bytes the staged file is removed. Otherwise remove the staged file.
 8. Set `locking_mode = NORMAL` and read once, which releases the lock. This runs on every path.
 
-A failed mark does not stop step 6. A failure at step 7 leaves the published write successful, with one exception: a revocation write whose mark at step 5 and retention at step 7 both failed returns `CheckpointUnpublished` with `CommittedUnmarked`, although the log holds the line, because only a mark or a copy lets its caller be told it is plainly stored. Where the staged file is still in place, the next witnessed write is refused until repair, which retains the copy. A failure at step 8 after publication returns the outcome and closes the connection, which releases the lock; the handle refuses further use. A permit is returned as successful only after its record is in the log, and a revocation only after its record is in the log and it is marked or retained.
+A failed mark does not stop step 6. These rules are for a write that anchors a checkpoint. A revocation that a `BatchEvery` host records without anchoring is reported as stored with neither mark nor copy, since no record covers it yet; the record that first covers it later is saved. A failure at step 7 leaves the published write successful, with one exception: a revocation write whose mark at step 5 and retention at step 7 both failed returns `CheckpointUnpublished` with `CommittedUnmarked`, although the log holds the line, because only a mark or a copy lets its caller be told it is plainly stored. Where the staged file is still in place, the next witnessed write is refused until repair, which retains the copy. A failure at step 8 after publication returns the outcome and closes the connection, which releases the lock; the handle refuses further use. A permit is returned as successful only after its record is in the log, and a revocation only after its record is in the log and it is marked or retained.
 
 Nothing but steps 3 to 7 of the write that staged it, the failed-commit rule and the repair command touches a staged file: no later write, no opening and no audit. There is no automatic recovery.
 
@@ -220,6 +220,16 @@ Then the first matching row applies.
 
 The ledger holds S's write when it has at least `receipt_seq` receipts and `revocation_seq` revocations and, at those positions, the same receipt hash, revocation tip hash and `ledger_tip_hash` as S, each under the rules of [checkpoints](#checkpoints). Later entries do not matter: hosts that do not witness may have written since. A shorter or different history lacks the write.
 
+**Which entry can be the write's own.** A permit adds one receipt and no revocation; a revocation write adds one revocation and no receipt. A record holds both positions and both tips, not which of the two wrote it. Call the receipt position with its `ledger_tip_hash` the receipt side and the revocation position the revocation side, and let P be the last record of R, or positions 0 and 0 with none.
+
+- A side is **held** when the ledger has at that position what S records: the receipt or revocation hash and, on the receipt side, the `ledger_tip_hash`. Position 0 has no receipt or revocation hash.
+- A side can be the write's own only if S's position on it is greater than P's. Check 3 has shown that the ledger holds everything up to P.
+- A side is **own and absent** when it can be the write's own, the ledger does not have S's hash at that position and it does have at least the position before it. A receipt whose hash matches under a different `ledger_tip_hash` is not this case: an earlier entry was rewritten.
+
+The ledger **lacks only the write's own entry** when one side is own and absent, the other is held, and the ledger is not a v1 ledger beside an S that carries `ledger_tip_hash`. Every other way of lacking S's write shows that the ledger was restored or altered: both sides absent, a ledger short by more than one entry on a side, a record that disagrees with the ledger at a position that P covers, a rewritten earlier entry, or the v1 format beside a record staged on v2.
+
+What the choice can then drop is bounded. Both chains are hash-linked, so a held side holds every entry up to its position, and where the revocation side is held, setting aside drops no revocation that S commits to. A restore alone that takes the ledger back past an earlier revocation that S commits to removes that revocation and also the receipt or revocation of S's own write, which came after it: more than one entry, so there is no choice. A revocation that a batching host stored and that a later permit's record first covers is the main case. Only entries written after the restore can fill the earlier positions, and on the absent side S shows for them their number alone.
+
 | Staged file and log | Action | Result |
 | --- | --- | --- |
 | No staged file, t empty | Nothing | `nothing_to_repair` |
@@ -231,7 +241,8 @@ The ledger holds S's write when it has at least `receipt_seq` receipts and `revo
 | S does not extend R, or t is not a prefix of S's line | Refuse | `invalid_log` |
 | The ledger holds S's write | Append the rest of S's line, confirm durability, then retain the staged file as a retained copy | `published` |
 | The ledger lacks S's write, and the file is `.committed` or t is not empty | Refuse, with or without the option | `committed_record_not_in_ledger` |
-| The ledger lacks S's write, `.pending`, t empty, without the option | Refuse | `unconfirmed_record_not_in_ledger` |
+| The ledger lacks S's write and more than the write's own entry, `.pending`, t empty | Refuse, with or without the option | `ledger_restored_or_altered` |
+| The ledger lacks only the write's own entry, `.pending`, t empty, without the option | Refuse | `unconfirmed_record_not_in_ledger` |
 | The same with `set_aside_unconfirmed` | Set aside | `set_aside` |
 
 Repair deletes no record. Rows that publish move the staged file to `<log>.published-<SHA-256 of its bytes>`, and rows that set aside move it to `<log>.set-aside-<SHA-256 of its bytes>`; both then sync the directory. Where the target name already holds the same bytes, only the staged file is removed. A set-aside name that holds anything else refuses `invalid_staged_record`; a published name that holds anything else has already failed check 2. The status `set_aside` changes neither log nor ledger. Repair only appends to the log. It never truncates, rewrites or reorders it.
@@ -248,13 +259,17 @@ A storage error during a step ends the run with `storage_error` and leaves what 
 
 The result also gives the covered receipt and revocation positions and whether a permit or revocation is later than the last record. Repair applies no witness policy. Where records stay uncovered, as after permits by a host that does not witness, a strict writer stays refused by its present tail rule.
 
-**What a restore can and cannot hide.** A record is published only against a ledger that holds its write, and a log ahead of its ledger is still refused. An unpublished record whose commit is known is refused for as long as the ledger lacks it, so restoring an older ledger after a caller was told that a revocation is stored leaves witnessed writes refused, witnessed audit failing and repair refusing. A restored copy from before the transition is a v1 ledger. It refuses every write and the transition refuses the staged file, so a lost revocation cannot be recorded in it and no current host permits anything from it. The way out is a ledger copy that holds the write or, for an unmarked record only, the explicit option and then the transition.
+**What a restore can and cannot hide.** A record is published only against a ledger that holds its write, and a log ahead of its ledger is still refused. An unpublished record whose commit is known, and one whose ledger lacks more than that record's own write, is refused for as long as the ledger lacks it, so restoring an older ledger after a caller was told that a revocation is stored leaves witnessed writes refused, witnessed audit failing and repair refusing. A restored copy from before the transition is a v1 ledger. It refuses every write and the transition refuses the staged file, so a lost revocation cannot be recorded in it and no current host permits anything from it. The way out is a ledger copy that holds the write; a complete record staged on v2 gets no choice on a v1 copy.
 
 After publication the same restore is held by the retained copy. Where the log still holds the record, an older ledger is refused as rollback. Where the log has lost it, or an older log is restored with the older ledger, the copy is not in the log and every witnessed operation refuses. This holds a revocation whichever write first covered it, and one published before this change where the transition found its record in the log.
 
-It does not hold what no record covered: a revocation stored without a witness, or waiting for a batch, gives the log nothing to lose. A revocation published before this change has no copy where its log was moved aside or deleted before the transition, or is kept at a library host's own path. Deleting or renaming copies, or restoring the whole directory, removes the protection.
+It does not hold what no record covered: a revocation stored without a witness, or waiting for a batch, gives the log nothing to lose. A revocation published before this change has no copy where its log was moved aside or deleted before the transition, or was not the log that the transition was given, as when the command runs although a host keeps its log elsewhere. Deleting or renaming copies, or restoring the whole directory, removes the protection. A record shows only the position of the entry before its own write's, so another entry written there after a restore satisfies it. Moving an unreadable unpublished file by the documented step ends the refusal that file caused, so a revocation that only it committed to is held again only once it is recorded again.
 
-One case rests on the operator. A writer that died, or could not write the mark, between commit and publication leaves an unmarked record. If an older ledger is then restored and the operator chooses to set that record aside, the only live check on that write is gone. The record is kept. A writer that died returned nothing to its caller; one that returned `CommittedUnmarked` or `Unknown` told a revoker to record the revocation again after any restore. The same override reaches a batched permit's record that first covered revocations and was neither marked nor retained; the callers of those revocations, which had no record of their own, were told nothing about restores.
+One case rests on the operator. A writer that died, or could not write the mark, between commit and publication leaves an unmarked record. If the ledger is then restored to just before that write and the operator chooses to set the record aside, the only live check on that write is gone. The record is kept. A writer that died returned nothing to its caller; one that returned `CommittedUnmarked` or `Unknown` told a revoker to record the revocation again after any restore. The choice does not reach further back. A batched permit's record that first covered revocations, neither marked nor retained, lacks more than its own receipt on a ledger from before those revocations, so it is refused with no override, although their callers were told nothing about restores.
+
+#### An unpublished file that repair cannot read
+
+A staged file that is not one well-formed record, such as one torn or damaged after its line was ended, stops witnessed writes and repair refuses it as `invalid_staged_record`. No writer leaves this: a partly staged record lacks its final newline, which repair sets aside, and a mark follows a synced line. The documented [step](contracts/README.md#unreadable-unpublished-checkpoint) is manual, keeps the file and is never for a record that repair can read. After it the present tail rule still applies: where the moved file was the only record of a committed permit or revocation, strict witnessed writes stay refused, as at the planning revision.
 
 ### Witness coverage rules
 
@@ -278,13 +293,13 @@ Writers keep their present policy checks. A SyncStrict writer accepts no further
 
 ### Transition
 
-`v1 -> v2` is the only state change and has no reverse. First classify as above. For a v1 ledger only, set `journal_mode = DELETE`; this is the one change that may precede the checks, and it fails while another connection holds the file in write-ahead-log mode. Everything after it, including DDL, is one transaction:
+`v1 -> v2` is the only state change and has no reverse. The transition works on one checkpoint log, which its caller names: `handfest transition-ledger` passes the canonical log beside the ledger, and a library host passes the log that its writers use, the canonical path if it has none of its own. Below, `<log>` is that path. Every check, staged path and copy is at or beside it, and no other log is read. An empty path is refused, and a path with no directory part is listed in the current directory. First classify as above. For a v1 ledger only, set `journal_mode = DELETE`; this is the one change that may precede the checks, and it fails while another connection holds the file in write-ahead-log mode. Everything after it, including DDL, is one transaction:
 
 1. classify again inside the lock;
 2. run the full v1 audit and collect chain hashes and stored revocations;
 3. authenticate the revocations through the host's function;
-4. run the [retained-copy check](#saved-records-and-retained-copies) beside the canonical path and refuse `published_record_lost` on any fault; then refuse `unpublished_checkpoint` if a staged file exists at the canonical path, since no writer can have left one on a ledger that stayed v1;
-5. verify the checkpoint log there, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` is not accepted;
+4. run the [retained-copy check](#saved-records-and-retained-copies) beside `<log>` and refuse `published_record_lost` on any fault; then refuse `unpublished_checkpoint` if a staged file exists beside `<log>`, since no writer can have left one on a ledger that stayed v1;
+5. verify `<log>`, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` is not accepted;
 6. create the new tables, copy `receipts` and `revocations` rows with their `seq`, insert the carried rows from `quota_calls` and `quota_sums` and the boundary, drop the old tables and create the views;
 7. run the v2 audit;
 8. make the retained copies, below;
@@ -311,13 +326,13 @@ The first row includes `receipt_seq = 0` with `v1_count = 0`, which a revocation
 
 | Type | Content |
 | --- | --- |
-| `RecordedDecision` | A core `VerifiedReceipt` and the optional reason. `Debug` omits the reason. |
+| `RecordedDecision` | A core `VerifiedReceipt`, read by `receipt()`, and the optional reason, read by `reason()`. It has no hash check of its own: the reader yields it only after the receipt cursor has verified the hash and link. `Debug` omits the reason. |
 | `LedgerCoverage` | Layout, history state, boundary position and per-key carried, committed and stored values. See the [interface](contracts/README.md). |
 | `LedgerChainHashes` | Adds, for v2, `v1_count`, `boundary_hash` and the entry hashes. |
 | `UnpublishedState` | The four states above. Exhaustive. |
 | `CommitReading` | `Present` or `Unreadable`, carried by `CommitUnconfirmed`. Exists only if T002 requires it. Exhaustive. |
 | `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read, is a complete line that is not a well-formed record, or is a `.committed` that is empty or lacks its final newline, which repair refuses as `invalid_staged_record`. The last three always report unknown. |
-| `RepairOutcome` and `RepairRefusal` | The results and refusals of the repair table. Exhaustive. |
+| `RepairOutcome` and `RepairRefusal` | The results and refusals of the repair table, `LedgerRestoredOrAltered` among the refusals. Exhaustive. |
 | `LostRecord` and `RetainedCopyFault` | The path of a faulty retained copy and one of the four faults. `RetainedCopyFault` is exhaustive. `PublishedRecordLost` carries at least one `LostRecord`, in name order. Plain audit's report is an optional list, absent where the directory or, with a copy present, the log cannot be read. |
 | `WitnessCoverage` | Verified checkpoint count, covered receipt and revocation positions and boundary inclusion. |
 | `WitnessAuditFailure` | The `LedgerError` with its present variant and message, and `WitnessCoverage` only in the cases named under the coverage rules. |
