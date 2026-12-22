@@ -113,6 +113,10 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Empty rules, actions or owners | `hf108_empty_sets_refused` |
 | No applicable rule refuses | `hf108_uncovered_refused` |
 | Tenant filter | `hf108_other_tenant_rules_ignored` |
+| Resource-kind filter of a rule | `hf108_rule_kind_filter`, on `uncovered_kind` |
+| Resource-pattern filter of a rule | `hf108_rule_pattern_filter`, on `uncovered_resource` |
+| Action filter of a rule | `hf108_rule_action_filter`, on `uncovered_action` |
+| Resource-kind filter in discovery | `hf108_discovery_kind_filter`, on both kind examples of the data model |
 | Owner compared at the root | `hf108_later_hop_owner_refused` |
 | Every overlapping rule consulted | `hf108_overlap_order_independent` |
 | Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |

@@ -91,6 +91,7 @@ Besides the new reference, links and added settings, these existing statements s
 | --- | --- | --- |
 | `docs/security-model.md:124` | Multi-tenant root allowlists and minimum `AssuranceLevel` requirements are not yet enforced by the gate | With a trust policy, a root signer that is not a listed owner is refused and an action can require verified evidence. Keep the part that stays true: no requirement over `AssuranceLevel` labels is enforced, and unpinned operation and the policy-free library entry points check neither owner nor evidence |
 | `ARCHITECTURE.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 52 to 55) | `handfest-cli` depends on approver, anchors, ledger and core | Add `CLI --> PEP` |
+| `ARCHITECTURE.md:139` | `tools/list` filters by chain, mapped action, resource kind, optional static ID and decidable predicates | Add the trust policy, when one is configured, to the information consulted before a call |
 | `README.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 384 to 387) | The same | Add `CLI --> PEP` |
 | `docs/reference/cli.md:5` | The structured JSON errors of `handfest check` are the mapping failure and the ledger failure | Add `trust_config_failed` |
 | `docs/reference/cli.md:225`, `:252`, `:276` | Closed startup code lists for MCP, exec and HTTP | Add to each list, on its existing line, the nine codes of the [resolution table](contracts/README.md#binaries) |
@@ -157,7 +158,7 @@ Commands and the guard-removal table are in [quickstart.md](quickstart.md). Test
 
 | Criterion | Measurable check |
 | --- | --- |
-| SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders; uncovered resource and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
+| SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders; uncovered resource, resource kind and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
 | SC-002 | Six requirements times verified, claimed and absent times `root`, `leaf`, `every`, with root, middle and leaf differing, plus moved and mis-bound evidence. A result altered after verification is applied to each hop of a three-grant chain, under each selector and under a rule that requires nothing, with an unmet requirement on a lower hop and with two altered hops, and always gives `evidence_binding` at the lowest altered hop. Identity, signature and seal use a disposable verifier built on the public seal and attach functions, labeled as such. Signature cases need a human `FROM` and seal cases an organization `FROM` on the selected hop. |
 | SC-003 | The [shared case table](#shared-case-table) runs through the core rule, `GateEngine`, `check` in direct and policy-map modes and, in a `witness-ots` build, with `--witness ots`, `handfest-mcp`, `handfest-exec` and `handfest-http`, to the reach set out under [Case reach](#case-reach). The table also runs through the shipped hook script: a Rust test in `trust_cli_tests.rs` starts it for every case it reaches and compares verdict, reason and receipt hash with `check` in policy-map mode on a copy of the same ledger. Each denial asserts one new receipt, unchanged counters on every hop, no upstream or credential access and a clean audit. Each witness setting, `Disabled`, `SyncStrict` and `BatchEvery` in the ledger and `none` and `ots` at `check`, has a permitted case and an uncharged refusal. The [concurrency trial](#concurrency-trial) records exactly one permit and one charge. |
 | SC-004 | One test per invalid input and pairing, including an owner entry containing `*` and an unrecognized hook unpinned value with and without a policy, asserts its own typed variant, and at the binaries the code and message, that no ledger file appears or changes and that the upstream sentinel is absent. Identity equality is compared across surfaces; one edit each to owner, requirement, selector, tenant, resource and action changes it; an unknown `schema` is refused. |
@@ -178,6 +179,7 @@ One ledger and one root grant limited to one call, with two leaves delegated fro
 | `permit_two_tenants` | E E | Multi, tenant `acme`. A rule of tenant `globex` for the same resource lists another owner | Permit |
 | `permit_three_overlap` | E E E | Single, two overlapping rules that both list the root signer | Permit |
 | `uncovered_resource` | E | Single, the rule covers another resource | `no_applicable_rule` |
+| `uncovered_kind` | E | Single, the grant allows the same resource ID under two kinds, the rule covers one, the request names the other | `no_applicable_rule` |
 | `uncovered_action` | E E | Single, the rule covers another action | `no_applicable_rule` |
 | `uncovered_tenant` | E E E | Multi, the chosen tenant has no rule for the resource, the other tenant admits it | `no_applicable_rule` |
 | `other_owner` | E | Single, only another key is an owner | `untrusted_owner_root` |
@@ -206,6 +208,19 @@ One ledger and one root grant limited to one call, with two leaves delegated fro
 The last five rows are the altered-result cases: a public proof field of the named hop is changed after verification. Each unmet-evidence denial also asserts its requirement name. Rows for the other four requirements are not repeated here, because no shipped verifier establishes them; SC-002 covers them in core and SC-005 covers all six at `check`. The matched-pair and state matrices of SC-001 and SC-002 remain in `trust_gate_tests.rs`.
 
 The `P` signer is a disposable software key. It uses only existing public items: `Ed25519Keypair` as a `MandateSigner` for the raw signature, `Fido2AssertionEnvelope::encode`, `format_fido2_ed25519_key_id` and `MandateId::sha256` for the two digests. No dependency is added. The label states that no real gesture took place.
+
+### Untrusted inputs
+
+Text that a caller or a grant author controls must not reach the policy inputs. Each surface repeats `other_owner` and `other_tenant_owner` with extra text that names the admitted tenant, the listed owner key and the path of a policy that would permit, and requires the same refusal and cause as the case without it. Where a surface already rejects the extra input, the test asserts that existing refusal.
+
+| Where | Extra text |
+| --- | --- |
+| Core rule and engine | The grant's actor name and attributes |
+| `check` in policy-map mode, MCP and exec | Tool or command arguments named `tenant`, `owner` and `trust_policy` |
+| HTTP | The same names as request headers and query parameters |
+| Hook | The same names inside `tool_input` |
+
+The test is `hf108_untrusted_policy_inputs_ignored` on each surface.
 
 ### Case reach
 
@@ -266,9 +281,9 @@ The task list carries the [shared case table](#shared-case-table) and its reach 
 
 ## First review findings
 
-The review of `ba9aab6` returned nine low and informational findings. This revision settles the design side. The task list and checklist on this branch predate it, and the last column is what the tasks phase must change.
+The review of `ba9aab6` returned nine low and informational findings. This plan settles the design side. The last column names what the task list carries for each item.
 
-| Finding | Design | Tasks must |
+| Finding | Design | Carried by the tasks |
 | --- | --- | --- |
 | `binding-scope-unselected-hop` | [Binding on every hop](#binding-on-every-hop), five altered-result rows, guard rows for the stage, its scope and its order | Replace selected-hop checking in T004; add the matrix to T007 and the rows and exclusions to T013 and T025 to T029 |
 | `disabled-witness-policy-path` | [Witness settings](#witness-settings), `hf108_disabled_witness_refusal` and its guard row | Name `Disabled`, `SyncStrict` and `BatchEvery` in T009 and T010 |
