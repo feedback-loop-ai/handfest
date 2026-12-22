@@ -235,7 +235,7 @@ Earlier findings stay on record and none is waived.
 
 ## Verification
 
-Declare each load and repetition count before running it. Report every failure. Commands are in `quickstart.md`. Record the PID namespace and CPU set of each run.
+Declare each load and repetition count before running it. Report every failure. Every added load is stopped, and shown stopped, before the next run or gate. Commands are in `quickstart.md`. Record the PID namespace and CPU set of each run.
 
 ### Where each check runs
 

@@ -82,29 +82,52 @@ The implementation run uses `ROUNDS=1` for both, to show that the script works.
 
 ### Competing load
 
-Used by SC-003, SC-012 and the FR-004 measurement. Start it in the shell that runs them and stop it afterwards.
+Used by SC-012, SC-003 and the FR-004 measurement. Save this block as `target/hf910-load.sh`. Each block below that adds load sources it, starts the load and stops it again, so that no load runs into the next block. Job control differs between shells (`jobs -p` in a command substitution is empty under dash), so the script keeps the process IDs itself.
 
 ```sh
 CPUS=${CPUS:-0-5}
-mkdir -p target/hf910-disk
-for i in 1 2 3 4 5 6; do taskset -c "$CPUS" sh -c 'while :; do :; done' & done
-for i in 1 2; do
-  sh -c "while :; do dd if=/dev/zero of=target/hf910-disk/load.$i bs=4k count=256 oflag=dsync 2>/dev/null; done" &
-done
-# ... run the measurement, then: kill $(jobs -p)
+LOAD_FILE=$PWD/target/hf910-disk/load
+LOAD_PIDS=
+
+start_load() { # $1: number of busy loops; two synced writers are added
+  mkdir -p target/hf910-disk
+  for i in $(seq 1 "$1"); do
+    taskset -c "$CPUS" sh -c 'while :; do :; done' &
+    LOAD_PIDS="$LOAD_PIDS $!"
+  done
+  for i in 1 2; do
+    sh -c 'while :; do dd if=/dev/zero of="$1" bs=4k count=256 oflag=dsync 2>/dev/null; done' \
+      load "$LOAD_FILE.$i" &
+    LOAD_PIDS="$LOAD_PIDS $!"
+  done
+  echo "load started:$LOAD_PIDS"
+}
+
+stop_load() {
+  [ -n "$LOAD_PIDS" ] || { echo "no load to stop"; return 1; }
+  for p in $LOAD_PIDS; do kill -0 "$p" 2>/dev/null || echo "LOAD DIED EARLY pid=$p"; done
+  kill $LOAD_PIDS
+  wait $LOAD_PIDS 2>/dev/null
+  # A dd that was in flight outlives its loop for a moment.
+  while pgrep -f "of=$LOAD_FILE[.][12]" >/dev/null; do sleep 1; done
+  for p in $LOAD_PIDS; do
+    if kill -0 "$p" 2>/dev/null; then echo "LOAD STILL RUNNING pid=$p"; return 1; fi
+  done
+  LOAD_PIDS=
+  echo "load stopped"
+}
 ```
+
+An interrupted block leaves its load behind: kill the process IDs that `start_load` printed before running anything else.
 
 ### Ceiling rerun under load (SC-012)
 
 Declared in the [plan](plan.md#ceiling-rerun-under-load). The busy loops here are 24, not six. Every log is kept.
 
 ```sh
-CPUS=${CPUS:-0-5}
+. target/hf910-load.sh
 mkdir -p target/hf910-disk/ceiling
-for i in $(seq 1 24); do taskset -c "$CPUS" sh -c 'while :; do :; done' & done
-for i in 1 2; do
-  sh -c "while :; do dd if=/dev/zero of=target/hf910-disk/load.$i bs=4k count=256 oflag=dsync 2>/dev/null; done" &
-done
+start_load 24
 for FEATURES in "" --all-features; do
   for i in $(seq 1 50); do
     tmp=$(mktemp -d "$PWD/target/hf910-disk/one.XXXXXX")
@@ -116,16 +139,18 @@ for FEATURES in "" --all-features; do
     rm -rf "$tmp"
   done
 done
-kill $(jobs -p)
+stop_load
 grep -h -E '^(blocking writer with journal|killed writer, zeroed magic|same, beside a second reader)' \
   target/hf910-disk/ceiling/*.log
 ```
 
 ### Preserved concurrency tests (SC-003)
 
-With the competing load running. The implementation run uses `RUNS=1`.
+With the competing load of six busy loops. The implementation run uses `RUNS=1`.
 
 ```sh
+. target/hf910-load.sh
+start_load 6
 RUNS=${RUNS:-100}
 for FEATURES in "" --all-features; do
 for name in \
@@ -144,21 +169,25 @@ for name in \
   echo "$name $FEATURES failures=$fails/$RUNS"
 done
 done
+stop_load
 ```
 
 ### Wait measurement (FR-004)
 
-The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, value, and for a candidate writable statement the busy handler's time. The value is a time in microseconds, except for `lookup_count`, which is the number of lookups of one call; `lookup_longest` is that call's longest lookup. Apply each patch to its own disposable worktree, start the competing load and run the campaign on disk only:
+The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, value, and for a candidate writable statement the busy handler's time. The value is a time in microseconds, except for `lookup_count`, which is the number of lookups of one call; `lookup_longest` is that call's longest lookup. Apply each patch to its own disposable worktree and run the campaign on disk only, under the competing load of six busy loops:
 
 ```sh
 git worktree add --detach target/hf910-wait-base 4e64623
 git worktree add --detach target/hf910-wait-cand HEAD
 git -C target/hf910-wait-base apply "$PWD/.brokkr/state/hf910/fr004-base.patch"
 git -C target/hf910-wait-cand apply "$PWD/.brokkr/state/hf910/fr004-candidate.patch"
+. target/hf910-load.sh
+start_load 6
 for FEATURES in "" --all-features; do
   HF910_WAITLOG="$PWD/target/hf910-waits$FEATURES.log" FEATURES=$FEATURES ROOTS="$PWD/target/hf910-disk" \
     REVS="base=$PWD/target/hf910-wait-base cand=$PWD/target/hf910-wait-cand" sh target/hf910-campaign.sh
 done
+stop_load
 
 # Count only the measured ledgers: longest successful time, handler time and failures per figure.
 for log in target/hf910-waits*.log; do
@@ -204,6 +233,7 @@ The gate tests also run the zeroed-magic cases with supplied, withheld and inter
 
 - On the campaign host, candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated. Base failures there are reported and do not count against SC-002.
 - On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)). A call that returns the right error a second or more after the bound is not one of these: it is a defect.
+- Every block that starts a load prints `load stopped` before the next block begins. After `LOAD STILL RUNNING`, or an interrupted block, nothing else is measured until the processes are gone. A block that prints `LOAD DIED EARLY` did not run under its declared load and does not count.
 - The `lock_registry` sites each hold the mutex for memory only, and no thread takes a second slot. Reading them is a check beside the held-call tests, not in place of them.
 - The lookup-count test prints its count and elapsed time; the count is at most the elapsed milliseconds plus one.
 - The recorded base stage A holds the required disk failures.

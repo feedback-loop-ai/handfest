@@ -51,7 +51,7 @@ A healthy writer in a second process looped a transaction, one `INSERT` and `ROL
 | `BEGIN IMMEDIATE` | 53,053 | 96 | 96 | 0 |
 | `BEGIN EXCLUSIVE` | 75,983 | 0 (69,643 `SQLITE_BUSY`) | 0 | 0 |
 
-The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal. The design reports recovery only when the same stamp is observed on every pass for 500 ms, which a transient cannot do. The explanation that SQLite's hot check races the journal deletion is recalled, not read from the source. These controls are Python and do not replace the Rust tests.
+The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal. The design reports recovery only from two observations of one journal stamp at least 500 ms apart with nothing against them. Passes between them may keep the record without observing the journal abandoned: an unasked pass that SQLite refused, and, after a proof of absence, an unproven or unasked pass that it granted. Every other pass that is not itself an observation clears it ([pass order](data-model.md#pass-table)). So one transient answer cannot establish recovery. The explanation that SQLite's hot check races the journal deletion is recalled, not read from the source. These controls are Python and do not replace the Rust tests.
 
 ### Poll interval and slow disks
 
@@ -133,7 +133,7 @@ The design relies on `open_conn` taking no file lock, because a writable connect
 
 Read from `preflight.rs` at the starting commit. The mutex is held across the journal `stat`, the `fstat` of every retained descriptor, the open, read and close of the journal and the ledger header, the read-only `open_conn` and the writable `open_conn`.
 
-It is **not** held while `SqliteLedger::init` runs. `PendingWriterGuard::commit` consumes the guard, so its `MutexGuard` drops when `open_writable_guarded` returns, and `open` and `open_existing` (`sqlite.rs`) call `init` after that. The specification's clarification on writable opens says that `init` waits for writer locks inside the locked open; that part is not what the source does. FR-016 and SC-012 are unaffected: the lock is still held across the connection open, and SC-012's case of a writable open waiting for a writer's lock is built with an `open_conn` that waits for one.
+It is **not** held while `SqliteLedger::init` runs. `PendingWriterGuard::commit` consumes the guard, so its `MutexGuard` drops when `open_writable_guarded` returns, and `open` and `open_existing` (`sqlite.rs`) call `init` after that. FR-016 and SC-012 are unaffected: the lock is still held across the connection open, and SC-012's case of a writable open waiting for a writer's lock is built with an `open_conn` that waits for one.
 
 ### Release without a sync
 
@@ -162,12 +162,11 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
-- Recovery always costs 500 ms of observation. A recovery journal first seen less than 500 ms before the deadline is reported busy, which is true of the wait, and the next call reports recovery.
+- Recovery always costs 500 ms of observation. A call that reaches the deadline with a younger observation is named by SQLite's last answer: busy where SQLite still refuses the read, writer not established where it grants it. That covers a proof of absence that arrives with less than 500 ms left. The next call reports recovery of a journal that is still abandoned and can be proven so.
 - An open reader on a filesystem that lists another file identity now waits 500 ms, or until the journal clears, for the snapshot the base returned at once.
 - A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls can leave two. No probability is claimed.
 - A call that had a proof of absence and then only misses refuses a healthy writer at 5 s as writer not established. This takes a table that missed the writer once while listing the reader, then missed the reader for seconds.
 - Passes between lookups take SHARED and probe the journal without learning who holds it. That is the work of `26f7d9c` less the lookup, and it keeps the operator's poll for every waiting reader.
-- A call whose proof of absence arrives with less than 500 ms left ends as writer not established, although the next call reports recovery.
 - The slot per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
 - The release still calls `fstat` for other ledgers on the same filesystem, and the process's last handle drop closes for all of them. Both are stated limits.
 - A descriptor skipped by a drain because its slot was busy stays until a later last drop.
