@@ -10,7 +10,13 @@ After implementation, run from the repository root.
 git rev-parse HEAD
 uname -sm
 tmux -V
-cargo test -p handfest-approver --locked tmux:: -- --nocapture
+cargo test -p handfest-approver --locked --lib tmux -- --nocapture
+cargo test -p handfest-approver --locked --bin handfest-approver -- --nocapture \
+    tmux_failed_recovery_closes_before_wait \
+    tmux_failed_termios_still_restores_flags \
+    tmux_timely_cancellation_is_not_expiry \
+    tmux_activation_expiry_returns_timeout \
+    tmux_managed_lost_terminal_tail_denies_without_release
 cargo test -p handfest-approver --locked --test tmux_and_auto_prompt_tests -- --nocapture
 cargo test -p handfest-approver --locked --test tmux_managed_binary_tests -- --nocapture
 cargo test -p handfest-approver --locked --test tmux_native_tests -- --nocapture
@@ -28,6 +34,7 @@ For the negative control, locally substitute approval on elapsed time without so
 
 ## Expected results
 
+- The `--bin handfest-approver` command selects the five tests it names, and all five pass. A run that selects fewer is a failed check, whatever its exit status. These tests live in `tmux_exec_tests.rs`, which `main.rs` declares, so no library filter reaches them.
 - The binary renders before it reads. A cleanly completed affirmative line followed by EOF, and a single affirmative line on an open quiet PTY, each exit 0 with exactly `approved\n`. The held-open PTY test observes child exit and restored state before closing the input. The caller approves only on timely success and current valid bytes.
 - The split proof records first-line acceptance and readiness observing an empty source, then availability of a trailing byte by the closing boundary, then completion of the delayed observation after that boundary while budget remains. Use a scripted clock and source events for the ordering, with real binary and caller checks as separate proof. Same-buffer input and a split or unterminated tail produce exact ambiguity and denial evidence. The deliberate elapsed-time mutant fails the split assertion. The restored implementation passes it.
 - Exactly check denial, reader error, cancellation, failure to confirm, and the timeout boundary. The real child's no-input expiry exits 143 with no result even while the input writer stays open. Use bounded waits only as failure detectors. Observe terminal restoration, child reaping, pipe closure and directory release on relevant success, failure and unwind paths. Verify that late data or a late result belongs to the revoked attempt and confers zero approvals.
@@ -60,9 +67,28 @@ T024 runs the same split test against the elapsed-time approval mutation. Keep t
 
 1. Instrument the production render/parse sequence with private test adapters, one ordered log, a preloaded pipe-like source and a recording output sink. Require final prompt byte, successful flush, then first consuming read, followed by exact approval. On a final flush error require I/O failure, zero consuming reads of the preloaded pipe and no file. Keep the real pipe EOF success.
 2. Before spawning, queue a complete affirmative line on a canonical PTY. Observe the actual prompt and write a fresh negative answer. Require exact denial and reap. Pair with preloaded refusal and a fresh affirmative for approval. Retain the master. Separately enable `IUCLC` together with `IEXTEN` on Linux before launch and verify both, since folding needs both, send uppercase YES plus LF after the prompt and assert exit 0 and exact denial, with restored initial flags. Exercise an initially active supported mapping on other hosts. Confirm the input flush happens only once after the complete mandate flush and immediately before the question.
-3. Through the actual managed supervision and decision routines with controlled child/input seams, order a buffered tail before terminal loss. Separately supply loss alone after a complete answer. Advance supervisor polling before and after worker classification with time remaining and no cancellation. Assert both exact contract outcomes, managed bytes or absence, exit and restoration. Repeat with external cancellation winning before publication and require no live result.
+3. Through the actual managed supervision and decision routines with controlled child/input seams, order a buffered tail before terminal loss. Separately supply loss alone after a complete answer. Advance supervisor polling before and after worker classification with time remaining and no cancellation. Assert both exact contract outcomes, managed bytes or absence, exit and restoration under the [lost-terminal trials](#lost-terminal-managed-denial). Repeat with external cancellation winning before publication and require no live result.
 4. Trigger an early command failure while a publisher is ready. Stop the runner at its first teardown step after the revoker and let the filesystem owner complete retirement under a controlled barrier. Release the supervisor before D and observe a missing live pathname, failed staging and missing outer file before allowing reap. Independently test no completed retirement below. Reverse the installation order and prove retirement hides the earlier result. Force a rename failure and observe explicit incomplete cleanup, denial, bounded retry and no acceptance. Keep the D + 180 ms expiry-only trace separately.
 5. Exercise pending at C minus 50 ms and a wait error separately using the real ownership logic with controlled time. Verify the specific failure, the same reserved slot and child through recovery, no dropped handle, no new synchronous budget and the exact eventual status. Include real child reap under delayed polling, exhausted slot before spawn and unwinding cleanup. Observe terminal and pipe flags independently. In the existing forced-stop harness retain duplicates of both pipe ends used by the worker, prove mode change before forcing termination, check actual reap and compare all restored status flags after supervisor exit. Repeat for surviving terminal state and aliased descriptors. Use bounded harness recovery and report any failure separately.
+
+## Lost-terminal managed denial
+
+T022 owns `tmux_managed_lost_terminal_tail_denies_without_release` in `tmux_exec_tests.rs`. Drive the production worker, recovery and foreground stages over real private socket pairs and inject `EIO`, then in separate runs `ENXIO` and `EBADF`, at the terminal attribute adapter. Move the first role that observes the loss through worker, recovery and foreground. Require every status 0, empty foreground stderr, exactly `denied\n` with no confirmation entry, the exact T values, restored and read-back status flags, and the final state B or K that the [table](data-model.md#buffered-tail-on-a-lost-terminal) gives, with no F or Z. Pair a fully verified tail denial that ends with T 1, K and F. In separate cases require status 1 and no proposal for loss alone, a plain `no` with the loss, a flag failure with the loss, a mismatched readback and a T beside affirmative bytes or evidence. Cancellation with the loss gives status 1 and expiry gives 143, each with no proposal. Advance supervisor polling before and after classification.
+
+T020 owns `tmux_lost_terminal_denial_publishes_without_credit` in `tmux_outcome_tests.rs`. In one fresh process use the production claim and transition functions to leave one reservation at B and the other at K, the two states this completion leaves, and release each lifetime lock. For each require `ApprovalOutcome::Denied` with `operator denied tmux prompt` before D, exact outer `denied\n`, no credit, and a third call refused with the exact capacity error before submission. Present affirmative bytes and evidence on the same B and K states and require the invalid confirmation denial with no outer file.
+
+Each control is one production change in a disposable copy.
+
+| Production change | Assertion that must fail |
+| --- | --- |
+| The worker sends E code 1 for this case | Status 0 and the denied bytes |
+| Recovery writes K after T 2 | Final state B |
+| The foreground writes F or Z after its own loss | Final state K or B |
+| The worker sends T for a plain `no` with the loss | The paired I/O outcome |
+| `tmux_outcome.rs` requires F for a denial publication | The outer denied bytes |
+| `tmux_outcome.rs` accepts B for an affirmative publication | The invalid confirmation denial |
+
+These trials inject the loss at the adapter. Record a native PTY loss as not exercised.
 
 ## Arming, transport and recovery trials
 
@@ -770,13 +796,13 @@ Each row is one evidence entry with revision, paths, named check, the one-change
 
 | Position | Named check | Control and the assertion that must fail |
 | --- | --- | --- |
-| A1 | `tmux_reply_bytes_reach_parser_as_typed`, `tmux_restoration_failure_keeps_exclusive_ownership::shared_terminal_tail` and `::capture_pipe` | Leave `IUCLC` uncleared: the effective-image bit assertion fails. Leave `IEXTEN` uncleared too: uppercase `YES` approves and the outcome assertion fails. Skip the flow check for capture output, or publish after failed input restoration: the outcome assertion fails. |
-| A2 | `tmux_handed_off_attempt_stays_charged`, `tmux_disposal_removes_only_listed_entries::retry` | Release on runner error: the third prompt no longer returns capacity exhaustion. Give the watcher an expiry, or unlink a lock file and reopen it by name on retry: disposal completion fails. Use the [separate controls](#additional-review-observations) for `tmux_publication_rechecks_final_record`, `tmux_publication_rechecks_exclusion`. |
+| A1 | `tmux_reply_bytes_reach_parser_as_typed`, `tmux_restoration_failure_keeps_exclusive_ownership::shared_terminal_tail` and `::capture_pipe` | Leave `IUCLC` uncleared: the effective-image bit assertion fails. Leave `IEXTEN` uncleared too: uppercase `YES` approves and the outcome assertion fails. Skip the flow check for capture output, or publish after failed input restoration: the outcome assertion fails. Also require `tmux_managed_lost_terminal_tail_denies_without_release` and `tmux_lost_terminal_denial_publishes_without_credit` with the [lost-terminal controls](#lost-terminal-managed-denial). |
+| A2 | `tmux_handed_off_attempt_stays_charged` with its `::failed_wait` case, `tmux_disposal_removes_only_listed_entries::retry` | Release on runner error: the third prompt no longer returns capacity exhaustion. In `tmux_retirement.rs` return without finalizing when the wait fails at the cutoff: the `failed_wait` disposal assertion fails while the child is still retained. Give the watcher an expiry, or unlink a lock file and reopen it by name on retry: disposal completion fails. Use the [separate controls](#additional-review-observations) for `tmux_publication_rechecks_final_record`, `tmux_publication_rechecks_exclusion`. |
 | A3 | `tmux_scoped_popup_requires_binding`, `tmux_command_observations_share_absolute_cutoffs::late_handle` | Fall through to the ordinary runner: the no-launch assertion fails. Hand off before the deadline check, or drop an abandoned child: the reap assertion fails. |
 | A4 | `tmux_preclaim_retirement_still_acknowledges`, `tmux_managed_cleanup_requires_reap_and_restoration` | Open the attempt root first: no X to Y is seen. Record K after failed verification, or map a worker I/O error to denial: the state or status assertion fails. Write the lifetime record before reading state: the empty-record assertion fails. Use the [separate controls](#additional-review-observations) for `tmux_failed_recovery_closes_before_wait`, `tmux_failed_termios_still_restores_flags`. |
 | A5 | `tmux_private_namespace_requires_original_handles`, `tmux_first_revocation_reaches_managed_cleanup` | One change each: hold the lease across rename, write E and C separately, match a fault by message, skip parent-loss polling, accept H above D, remove recursively, drop the sticky or dot check, omit the mode reset under a restrictive umask. Each fails its own assertion. |
 | A6 | `tmux_restoration_failure_keeps_exclusive_ownership::setup`, `tmux_observation_time_decides_expiry`, `tmux_failed_staging_unlink_is_reported` | Release on open failure: the second call's exact refusal fails. Treat lock contention as invalid, or drop the diagnostic: outcome or stderr assertion fails. Use the [separate controls](#additional-review-observations) for `tmux_state_lock_free_at_process_wait`, `tmux_timely_denial_reaches_outer_result`, `tmux_permission_error_keeps_diagnostic`, `tmux_timely_cancellation_is_not_expiry`. |
-| A7 | Compile evidence, `tmux_prompt_is_unsupported_on_non_unix`, `tmux_command_observations_share_absolute_cutoffs`, `tmux_submission_checks_live_authority_at_each_operation` | Restore a narrow identity type: Apple check fails. Map launch expiry to I/O, reuse the pre-connection time for W to N, or overwrite CLI stderr: the exact result assertion fails. |
+| A7 | Compile evidence, `tmux_prompt_is_unsupported_on_non_unix`, `tmux_command_observations_share_absolute_cutoffs`, `tmux_submission_checks_live_authority_at_each_operation`, `tmux_binding_tag_two_requires_exact_local_evidence`, `tmux_submission_carries_floored_remaining_budget` | Restore a narrow identity type: Apple check fails. Map launch expiry to I/O, reuse the pre-connection time for W to N, or overwrite CLI stderr: the exact result assertion fails. Use the [binding and budget controls](#binding-and-budget-checks). |
 | A8 | `tmux_terminal_delimiter_uses_one_slice_time`, `popup_observation_classifies_refusal_error_and_expiry::hung_fifo` and executable `tmux_activation_expiry_returns_timeout` | Resample per byte, accept a negative CR tail, measure the quiet window from CR, classify `EINTR` at the limit as denial, poll a hung-up FIFO (probe count bound fails), or exit 1 at activation expiry. Use the [separate controls](#additional-review-observations) for `tmux_activation_expiry_returns_timeout`. |
 | A9 | Every check in this table, `tmux_first_send_epipe_preserves_command_error_across_deadline` | Include equality at C − 50 ms: the equality rotation fails. Vary real diagnostic text: outcome and credit stay equal. Add the embedding veto byte at S + 10 ms: accepting it fails. |
 | A10 | Size and complexity audit, Clippy, suppression search | Any over-limit function, file over its limit, private-role item in the library or second helper copy is reported. |
@@ -794,6 +820,12 @@ Each row is one evidence entry with revision, paths, named check, the one-change
 | C12 | `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining`, `tmux_reply_bytes_reach_parser_as_typed::interrupt` | Give no input: the write, flush and consumed-bytes assertions fail. Exclude 0 and 255 by rule: the active witness fails. |
 | C13 | T024 and T025 records | Each control, including renewal of the second capture wait, has its own failed assertion and restored pass. A missing record holds the task open. |
 | C14 | Size and complexity audit | `run_flow`, launch resolution or any other flow over a ceiling is reported. |
+
+### Binding and budget checks
+
+T018 owns `tmux_binding_tag_two_requires_exact_local_evidence` in `tmux_attempt_tests.rs`. Drive the production release decision with controlled tag 2 evidence and an existence source that reports absence. The exact match makes one existence query and releases once. Then change one field at a time: the registered tag, the local mount precondition, the device and the inode. Each refusal makes no query, returns no credit and keeps the slot charged. In `tmux_lifetime.rs` make the comparison never match: the matching release assertion fails. Separately drop the inode comparison, and then the precondition: that field's no-query assertion fails. The check runs on Linux and says nothing about native macOS collection, which stays unverified until the explicit route runs there.
+
+T019 owns `tmux_submission_carries_floored_remaining_budget` in `tmux_command_tests.rs`. With a controlled clock advance time after staging and again during the connected preamble. Decode `--timeout-ms` from the program bytes accepted by the sole sender and require the floor of D minus now at final encoding, with a fractional millisecond discarded. With less than 1 ms left require the timeout denial and zero program bytes. In `tmux_submission.rs` send the value computed before the connection: the exact argument assertion fails. Separately round the value up: the same assertion fails.
 
 ### Trial mechanics for these checks
 

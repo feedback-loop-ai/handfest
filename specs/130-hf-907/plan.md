@@ -39,7 +39,7 @@ Review 3175 in `hf-103-v0-1-make-approval-deadli-806b2211` recorded high `popup-
 | `crates/handfest-approver/src/tmux_command.rs` | Own bounded command launch, capture, direct child wait and retained handoff. Own the library-only scoped runner limit and the command evidence selector. Share the ordinary command deadline and outcome policy on Unix and non-Unix. Keep native tmux transport in its Unix path. Preserve the runner trait and public result type. |
 | `crates/handfest-approver/src/tmux_submission.rs` | Own one-shot tmux command encoding, admission framing, protected sender and transfer accounting. |
 | `crates/handfest-approver/src/tmux_reservation.rs` | Own server reservation states, original namespace and process identity checks, and proof for returning capacity. |
-| `crates/handfest-approver/src/tmux_managed.rs` | Own binary-private dispatch, supervision and staged role confirmation, including the deadline and identity prelude, activation and the private S/L/R/F/E frames. |
+| `crates/handfest-approver/src/tmux_managed.rs` | Own binary-private dispatch, supervision and staged role confirmation, including the deadline and identity prelude, activation and the private S/L/R/F/T/E frames. |
 | `crates/handfest-approver/src/tmux_managed_cleanup.rs` | Own binary-private worker recovery, retained stream restoration and final family release. |
 | `crates/handfest-approver/src/tmux_input_tests.rs` | Prove decisions, event order and time boundaries with scripted sources and clocks. |
 | `crates/handfest-approver/src/tmux_terminal_tests.rs` | Prove descriptor and source behavior with disposable terminals, packet pipes, FIFOs and regular files. |
@@ -254,13 +254,13 @@ Each row has its own entry in the [check matrix](quickstart.md#review-2624-check
 
 | Position | Design change | Owners |
 | --- | --- | --- |
-| A1 · high | Full input-setting image with readback, flow check for any output kind, restoration outcomes that never approve. | `tmux_modes.rs`, `tmux_terminal.rs`, `tmux_stream_owner.rs` |
+| A1 · high | Full input-setting image with readback, flow check for any output kind, restoration outcomes that never approve. A managed tail on a lost terminal denies through the [T record](data-model.md#buffered-tail-on-a-lost-terminal) without claiming restoration or releasing capacity. | `tmux_modes.rs`, `tmux_terminal.rs`, `tmux_stream_owner.rs`, `tmux_control.rs`, `tmux_managed.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs`, `tmux_foreground.rs`, `tmux_outcome.rs` |
 | A2 · high | A handed-off charge needs registered proof. Retained owners have no expiry. Disposal stays retryable. Publication rechecks F and exclusion. | `tmux_reservation.rs`, `tmux_retirement.rs`, `tmux_outcome.rs`, `tmux_stage.rs` |
 | A3 · high | Exhaustive scope and binding dispatch, deadline check at handoff, abandoned ready children killed and reaped. | `tmux_command.rs`, `tmux_launch.rs` |
 | A4 · high | Ownership bound first, state read before record write, no K or Z without verification, worker failure never a denial, channel closed before wait. | `tmux_foreground.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs` |
 | A5 · high | Lease released before retirement, one E and C record, typed faults, parent-loss polling, later-than-D refusal, listed-entry disposal, base and mode rules. | `tmux_attempt.rs`, `tmux_control.rs`, `tmux_recovery.rs`, `tmux_namespace.rs`, `tmux_stage.rs` |
 | A6 · high | Guard released only by proof, direct work on retained owners, probe errors pending, observed time, denial reaches the outer result, stderr kept. | `tmux_stream_owner.rs`, `tmux_popup.rs`, `tmux_retirement.rs`, `tmux_outcome.rs`, `main.rs` |
-| A7 · medium | Per-platform identity and binding, non-Unix `PromptError::Io`, ordinary expiry `TimedOut`, submission through the owned launch with fresh time and budget. | `tmux_stream_identity.rs`, `tmux_lifetime.rs`, `tmux.rs`, `tmux_capture.rs`, `tmux_submission.rs` |
+| A7 · medium | Per-platform identity and binding, non-Unix `PromptError::Io`, ordinary expiry `TimedOut`, submission through the owned launch with fresh time and budget. [Controlled tag 2 and floored-budget checks](quickstart.md#binding-and-budget-checks) prove the two decisions, with T010 implementing the release decision and T018 and T019 owning the proofs. Native macOS stays unverified until run. | `tmux_stream_identity.rs`, `tmux_lifetime.rs`, `tmux_reservation.rs`, `tmux_retirement.rs`, `tmux.rs`, `tmux_capture.rs`, `tmux_submission.rs`, `tmux_attempt_tests.rs`, `tmux_command_tests.rs` |
 | A8 · medium | One time per read slice, negative CR tail, bare-CR quiet window, expiry over EINTR and probes, no FIFO spin, activation expiry 143. | `tmux_input.rs`, `tmux_reply.rs`, `tmux_recovery.rs`, `tmux_managed.rs`, `tmux_exec_tests.rs` |
 | A9 · medium | Causal checks through production paths with one-change controls and complete coverage. | All declared test files |
 | A10 · low | Inclusion sets, one helper owner, named stages and the audit. | All changed Rust files |
@@ -282,5 +282,18 @@ Each row has its own entry in the [check matrix](quickstart.md#review-2624-check
 ### Interpretations fixed here
 
 - FR-005 requires the reader to be released before a successful outcome, and FR-006 keeps exclusive ownership after a terminal is lost. In the one case where `denied\n` is published after that loss, the stream owner has finished reading and performs no later access, and the process-wide guard stays held. No approval is possible on that path.
+- A managed tail on a lost terminal ends in state B or K, never F. FR-007 requires terminal state and lifetime exclusion to be rechecked before any outer publication, and position A2 names F and exclusion. The recheck runs for every publication. F is required where publication confers authority, which is `approved\n`. This denial accepts the B or K its own completion leaves, which meets the FR-004 denial and position A6 without a false restoration claim.
+- The same job keeps its reservation. FR-006 keeps exclusive ownership after a lost terminal and FR-007 releases capacity only on proof, so two such denials stop managed prompts until the process restarts. Availability is given up to keep the capacity proof strict.
 - Changed files and functions are those in the diff from the newly approved planning revision to the delivered revision. The audit measures every function in a changed file, which is a superset. Among the planned files on the prepare tree only `prompt.rs::read_bounded_tty_reply` exceeds a ceiling, with a cyclomatic count of 17. Moving that grammar to `tmux_reply.rs` includes splitting it.
 - A native run on an unavailable host is recorded as unverified. It is never claimed from a compile check. Required compile checks, stock trials, coverage and every check that runs on the delivery host stay mandatory.
+
+### Task effects of the analysis corrections
+
+The tasks artifacts are renewed from this design. No planned path is added.
+
+| Correction | Implementation tasks | Proof tasks |
+| --- | --- | --- |
+| [Lost-terminal denial](data-model.md#buffered-tail-on-a-lost-terminal), position rows A1 and A6 | T004 for the T record, T012 and T013 for the three roles, T010 and T014 for the charge and publication | T020, T022, T024 |
+| [Tag 2 binding and floored budget](quickstart.md#binding-and-budget-checks), position row A7 with T010 listed | T009 and T010 | T018, T019, T024 |
+| `failed_wait` control, position row A2 | T010 | T018, T024 |
+| [Executable-side test command](quickstart.md#setup), five selected tests | None | T022, T025 |

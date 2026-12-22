@@ -158,6 +158,17 @@ The refused candidate broke rules that earlier artifacts already stated: a case-
 | Count cyclomatic complexity with a short recorded script | Use Clippy's `cognitive_complexity` lint | That lint measures a different quantity and the house ceiling is cyclomatic. An external analyzer would add a tool that is not installed. |
 | Hold a refusing foreground alive with a full stderr pipe | An instrumented pause or a substitute sleeping process | The tracked test then runs the unmodified executable and its real registered process. A substitute process proves nothing. |
 
+### Managed tail on a lost terminal
+
+Analysis at `128f86a` found that the managed success record attests verified restoration, which a lost terminal cannot give, while the contract required a denial there.
+
+| Choice | Outcome | Cost |
+| --- | --- | --- |
+| Send F anyway | The required denial | A false restoration claim that then releases capacity. FR-006 forbids it. |
+| Send E and fail the role | Refuses approval with no new record | The child gives no `denied\n` and the caller sees a cancelled popup, against FR-004 and position A1. |
+| Limit the denial to direct use | Smallest design | Narrows FR-004, which covers the managed child too. A design cannot make that requirement change. |
+| A denial-only T record with no K, F or Z (chosen) | Exact denial on both paths and an honest record | One more record type, one publication rule and one charged reservation per occurrence. |
+
 ### Host observations for this renewal
 
 These were run in this design phase on Linux `7.0.0-38-generic` with disposable local objects. They inform the design and give no delivery credit. No Rust toolchain was available to this seat, so nothing was compiled and no test of the product ran.
