@@ -1,0 +1,383 @@
+# Revocation field encoding evidence
+
+HF-902 shows that signed envelopes and stored revocations use one definition for three text fields: actor kind, assurance and signature text. It adds tests and this record. No shipping source, manifest, schema or fixture changed, because HF-107 had already moved the definitions into `handfest-core`. The [plan](../../specs/125-hf-902/plan.md) gives the design and the [quickstart](../../specs/125-hf-902/quickstart.md) every command.
+
+| Name | Revision | Full SHA |
+| --- | --- | --- |
+| P | Prepared revision, before any HF-902 test | `b836cce398c67d5d2e2fc6b8633655aa356f9b6e` |
+| T | Test commit, the last change to any test file | `c677b2a35d77a649e68ca2c73392c9519efe8aec` |
+| H | Historical control, before HF-107 | `f49a673035cf1cc217d08e74ba1a41781357225f` |
+
+Results below were observed at T unless a row says otherwise. Later commits may change only this file and the task marks. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. Independent review had not run when this was written.
+
+The work was done on `planning/125-hf-902`. The brief names `delivery/125-hf-902`, which this checkout does not have.
+
+## Result
+
+| Acceptance criterion | Evidence | Outcome |
+| --- | --- | --- |
+| 1. Reconcile A31 and C8: where the definitions live, and how ledger and anchors use them | [Definition and consumer map](#definition-and-consumer-map), [A31 and C8](#a31-and-c8), 24 mutation controls on the shared module | Met. Verifier selection stays open for HF-903. |
+| 2. Pin every label independently, with invalid spellings, signature boundaries and typed errors | The core, anchor and ledger `hf902_encoding_tests`, `hf902_check_order_tests` and the two `hf902_by_kind_` tests | Met |
+| 3. Round-trip a signed record across a pre-change ledger and the new code, in both directions, against fixed values | `hf902_public_record_round_trip` and `hf902_pairs_round_trip` in the [cross-revision runs](#cross-revision-runs) | Met, within the [limits](#limits) stated for H |
+| 4. Keep encoding separate from verification, and keep HF-107 behavior and stored records | `hf902_stored_records_verify_through_binary`, `hf902_inauthentic_row_loads_but_never_verifies`, the unedited HF-107 tests, the [scope check](#scope-and-layering) | Met |
+
+## Definition and consumer map
+
+All definitions are in [`handfest-core/src/envelope.rs`](../../crates/handfest-core/src/envelope.rs).
+
+| Rule | Definition |
+| --- | --- |
+| Actor kind: `human`, `org`, `agent`, `service` | `format_actor_kind`, `parse_actor_kind` |
+| Assurance: `local_key`, `crypto_wallet`, `passkey`, `substantial_eidas`, `qualified_qes` | `format_assurance`, `parse_assurance` |
+| Signature text: not empty, even length, digits `0-9a-f` | `validate_signature_hex` |
+| Scheme rules on top: exact length, or a byte limit | `validate_lower_hex_exact`, `validate_lower_hex_bounded`. They share one digit table, `decode_lower_hex_nibble`. |
+
+Every reader and writer below was read on P.
+
+| Consumer | Reads | Writes |
+| --- | --- | --- |
+| Ledger [`revocations.rs`](../../crates/handfest-ledger/src/revocations.rs), through five private wrappers | `reconstruct_and_verify_revocation_row`: both labels and signature text | `record_revocation_tx`: both labels. It checks the signature text before storing it. |
+| Anchor codecs in [`lib.rs`](../../crates/handfest-anchors/src/lib.rs) | `parse_actor_kind` and `parse_assurance`, called by `validate_envelope_metadata` and `enforce_proof_identity_postconditions` | `format_actor_kind`, `format_assurance` |
+| Anchor [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs) | `validate_revocation_metadata`, `enforce_revocation_identity_postconditions` | `sign_revocation_with`: labels and signature text |
+| Anchor [`signer.rs`](../../crates/handfest-anchors/src/signer.rs) | | `sign_mandate_with`: labels and signature text |
+| Anchor [`evidence.rs`](../../crates/handfest-anchors/src/evidence.rs) | `parse_signed_header_fields`, the two authenticate and two attach functions | |
+| Anchor [`lower_hex.rs`](../../crates/handfest-anchors/src/lower_hex.rs) | Three decoders. Each validates through core, then decodes. All seven schemes use them. | |
+| Core [`evidence.rs`](../../crates/handfest-core/src/evidence.rs) | Both checked envelope views apply `validate_signature_hex`. | `compute_binding_digest` of both views writes both labels. |
+| Core [`evidence/properties.rs`](../../crates/handfest-core/src/evidence/properties.rs) | | The wrong-actor-kind refusal formats the actor kind. |
+| Core [`cnl.rs`](../../crates/handfest-core/src/cnl.rs) | Actor kind in canonical words | Actor kind in canonical words |
+| CLI [`revoke.rs`](../../crates/handfest-cli/src/revoke.rs) | `--by-kind` | `verify_stored_revocations_signatures` writes both labels when it rebuilds an envelope. |
+| Approver [`daemon.rs`](../../crates/handfest-approver/src/daemon.rs) | | Both labels, in its response size probe |
+
+Three neighbours are not second definitions:
+
+* `encode_actor_kind` in the HF-109 [receipt evidence commitment](../../crates/handfest-core/src/receipt/evidence.rs) uses the typed actor kind. It writes a one-byte tag, `0` to `3`, and neither reads nor writes label text.
+* The approver's [`protocol.rs`](../../crates/handfest-approver/src/protocol.rs) checks that these fields are single-line. It accepts no spelling.
+* Some mismatch messages print the typed value with `Debug`, such as `Human`. No consumer parses them as a field.
+
+The quickstart search ended in `search controls passed` on P. It found the definitions in `envelope.rs`, and it found the old ledger and anchor copies at H. Every other hit is test code, a doc comment, an actor name default, a resource kind, a fingerprint or slot rule, or JSON and HTTP parsing, as [research](../../specs/125-hf-902/research.md#search-for-a-second-definition) classifies them. A separate reading of typed uses found no second definition.
+
+## A31 and C8
+
+The two entries come from review `04a41978` at decision 164: A31 is adversarial note line 31 and C8 correctness note line 8. The untracked review file is present in this checkout, and both rows match the copy in the [specification](../../specs/125-hf-902/spec.md#review-observations). The quotation is that file's recorded summary, not the reviewers' original wording. Source lines are from the HF-102 checkout at `c303d44`.
+
+### A31
+
+| Item | Record |
+| --- | --- |
+| Severity | Medium, unchanged |
+| Observation | Canonical codecs. Ledger `revocations.rs` lines 76 and 120, CLI `revoke.rs` line 221. "Open. Ledger and anchor spellings have separate implementations. Require common canonical behavior for actor kind, assurance and signature spelling. Handle verifier selection in the stored-verification work." |
+| Cited test | `ed25519_revocation_round_trip_and_serde_deny_unknown_fields` |
+| Definitions | `format_actor_kind`, `parse_actor_kind`, `format_assurance`, `parse_assurance` and `validate_signature_hex` in core `envelope.rs` |
+| Ledger use | `record_revocation_tx` and `reconstruct_and_verify_revocation_row`, through wrappers that only delegate and map the error |
+| Anchor use | The four label functions in `lib.rs`, the three decoders in `lower_hex.rs` and both signing functions |
+| Tests | `hf902_labels_match_literal_tables`, `hf902_envelope_labels_written_and_read`, `hf902_row_labels_written_and_read`. Changing any one of the nine spellings in core failed all three. |
+| Revision | T |
+| Disposition | The separate implementations are gone, and tests pin the common behavior. |
+| Limitation | Which verifier handles a stored record is not settled here. It stays open for HF-903. |
+
+### C8
+
+| Item | Record |
+| --- | --- |
+| Severity | Medium, unchanged |
+| Observation | Canonical codecs. Ledger `revocations.rs` lines 76 and 120, CLI `revoke.rs` line 221. "Open. Ledger and anchor spellings have separate implementations. Require common canonical behavior for actor kind, assurance and signature spelling. Handle verifier selection in the stored-verification work." |
+| Cited test | `ed25519_revocation_round_trip_and_serde_deny_unknown_fields` |
+| Definitions | The same five functions in core `envelope.rs`, and the scheme rules `validate_lower_hex_exact` and `validate_lower_hex_bounded` beside them |
+| Ledger use | As for A31. Refused text gives one integrity message on write and on reload. |
+| Anchor use | As for A31. Each scheme decoder reports the core rule's refusal as `InvalidSignature` with its own message. |
+| Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. |
+| Revision | T |
+| Disposition | As for A31 |
+| Limitation | As for A31. A row that loads is well formed, not authenticated. |
+
+Both entries reproduce with the first three commands under [Reproduce](#reproduce). This record makes no claim about any other finding of that review.
+
+## Prepared revision
+
+P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P, so there is no earlier failure to separate from HF-902.
+
+| Gate on P | Result |
+| --- | --- |
+| `cargo fmt --all -- --check`, Clippy with `-D warnings` | Exit 0 |
+| Default-feature tests | 1,107 passed, 0 failed, 0 ignored |
+| All-feature tests | 1,119 passed, 0 failed, 0 ignored |
+| All-feature inventory | 1,117 tests, the four guard tests among them |
+
+Pass counts here and below add every `test result` line. They include two child test runs that existing tests start, so they exceed the inventory by two.
+
+| Row | Outcome on P |
+| --- | --- |
+| RD-01 to RD-03 | Hold. The definitions, the ledger and anchor delegation and the two signing paths are as listed. |
+| RD-04, RD-09 | Hold. The consumers are those in the map, with the HF-109 receipt tag as a typed use alone. |
+| RD-05, RD-06 | Hold. The fixtures give the fixed values, and the schema has no difference from H. |
+| RD-07 | Holds. See [scope and layering](#scope-and-layering). |
+| RD-08 | Holds. `evidence_tests.rs` has 1,751 lines and `main_tests.rs` 1,991. The three files with guard tests have 575, 1,693 and 1,359. |
+| RD-10 | Closed by the gates above. |
+| DA-01 | Holds. The search controls passed. |
+| DA-02 | Holds. The new tests compile at T and both drivers compile on P. The public driver compiles on H. |
+| DA-03 | Holds. Manifests, lockfile, `deny.toml`, `schema.rs`, `sqlite.rs`, `preflight.rs` and `preflight_open.rs` have no difference from H, and both historical directions ran. |
+| DA-04 | Done. The pair values were captured from an archive of P. |
+| DA-05 | Holds. All eight paths were free. |
+| DA-06 | Holds. Every function in the mutation table exists and decides its order. No other deciding place was found. |
+| DA-07 | Holds. `exercise_authenticated_pair` supplies a malformed proof with `0G`. |
+
+The `f4ee85b` answers to the review of `dbc81ce` hold on P. The gate and coverage blocks keep temporary files in memory and pass `--no-fail-fast`. The uncovered arm in `record_revocation_tx` is the listed one. `251bf2d` and `dbc81ce` are in the history.
+
+None of the five stories below is in P. If one merges before HF-902, recheck its row.
+
+| Story | Recheck |
+| --- | --- |
+| HF-110 | RD-02, RD-06, DA-03 and DA-06, the ledger write order, both runs against H and the absence of a migration. A ledger that H cannot open is reported upstream. |
+| HF-910 | The gates and every run that uses an on-disk ledger. Where it changes ledger source, also RD-02, RD-06, DA-03 and DA-06. |
+| HF-907 | The approver row of the consumer map |
+| HF-904 | The search hits, because it can touch CLI `init.rs` |
+| HF-908 | RD-08 line counts and the HF-107 evidence tests. Where it changes shipping source, also RD-02, RD-03 and DA-06. |
+
+## Tests and gates
+
+| Gate at T | Result |
+| --- | --- |
+| Format and Clippy | Exit 0 |
+| Default-feature tests | 1,131 passed, 0 failed, 0 ignored |
+| All-feature tests | 1,143 passed, 0 failed, 0 ignored |
+| Inventory | 1,141 tests. All 1,117 from P are present. The 24 added are the HF-902 tests. |
+
+| Selection at T | Passed |
+| --- | --- |
+| core `hf902_encoding_tests` | 3 |
+| anchors `hf902_encoding_tests` | 5 |
+| anchors `hf902_check_order_tests` | 5 |
+| ledger `hf902_encoding_tests` | 5 |
+| ledger `hf902_revocation_compat_tests` | 1 |
+| CLI `hf902_revocation_compat_tests` | 1 |
+| CLI `hf902_revocation_cli_tests` | 4 |
+| CLI `revocation_cli_tests hf107_` | 10 |
+| CLI `revocation_cli_tests valid_file_cannot_hide` | 1 |
+| core library `hf107_` | 6 |
+| core `evidence_tests` | 24 |
+| anchors `verified_evidence_tests` | 50 |
+| ledger `revocation_tests` | 16 |
+
+The new test files have 125 to 570 lines.
+
+## Cross-revision runs
+
+One driver source runs in disposable `git archive` trees. It writes a database on one revision and reads it on the other. Each of the 12 invocations at T printed its role and path and reported `1 passed`.
+
+| Record | Written on | Read on |
+| --- | --- | --- |
+| Public signed record | P, then T | T, then P |
+| Public signed record | H, then T | T, then H |
+| 20 actor and assurance pairs | P, then T | T, then P |
+
+* The public record keeps revocation ID `sha256:b96009e750a23df1c916cf1c350dd68f35cef96bafa71405f8994b6b09084ad7` and entry hash `sha256:c86b5d08377fef7ae391e80344c8cfbbe8c164872e58aeddab71b3753a8c3cb0`. Its signing input is 455 bytes with SHA-256 `3a9d4e47f9b8cee3cfb8943a1de2ab20274834cf73ddf90fdbf82af15fb5d85f`. The test also compares every signed field, the actor identity, the chain after reopening, the database bytes before and after a read, and duplicate and conflict outcomes on a copy.
+* The pairs carry placeholder signatures, so they are evidence of encoding alone. The 20 IDs and entry hashes were captured from an archive of P to which only the driver was added.
+* As a control, one digit of a pinned value was changed in a copy of each reader. All three read runs then failed on that value: the public record from P and from H, and the pairs from P.
+
+## Scope and layering
+
+The scope block ended in `scope check passed` at T. Its controls first reported the source and fixture changes that HF-107 made since H. From P to T:
+
+* shipping sources, manifests, `Cargo.lock`, `deny.toml` and fixtures are identical;
+* the only change under `crates/` is seven added test files, so no existing test changed;
+* there is no migration;
+* the all-feature dependency tree of `handfest-ledger` names `handfest-core` and no `handfest-anchors`.
+
+## Coverage
+
+Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. A dash means the function has no branch.
+
+| File | Function | Lines | Branches |
+| --- | --- | --- | --- |
+| core `envelope.rs` | `format_actor_kind` | 7/7 | - |
+| core `envelope.rs` | `parse_actor_kind` | 11/11 | 8/8 |
+| core `envelope.rs` | `format_assurance` | 8/8 | - |
+| core `envelope.rs` | `parse_assurance` | 13/13 | 10/10 |
+| core `envelope.rs` | `decode_lower_hex_nibble` | 6/6 | - |
+| core `envelope.rs` | `validate_lower_hex_digits` | 7/7 | 2/2 |
+| core `envelope.rs` | `validate_signature_hex` | 9/9 | 4/4 |
+| core `envelope.rs` | `validate_lower_hex_exact` | 12/12 | 2/2 |
+| core `envelope.rs` | `validate_lower_hex_bounded` | 17/17 | 6/6 |
+| ledger `revocations.rs` | `format_actor_kind` | 3/3 | - |
+| ledger `revocations.rs` | `parse_actor_kind` | 4/4 | - |
+| ledger `revocations.rs` | `format_assurance` | 3/3 | - |
+| ledger `revocations.rs` | `parse_assurance` | 4/4 | - |
+| ledger `revocations.rs` | `validate_signature_hex` | 7/7 | - |
+| ledger `revocations.rs` | `record_revocation_tx` | 77/78 | 6/6 |
+| ledger `revocations.rs` | `reconstruct_and_verify_revocation_row` | 84/84 | 6/6 |
+| anchors `lower_hex.rs` | `decode_lower_hex_fixed` | 9/10 | - |
+| anchors `lower_hex.rs` | `decode_lower_hex_vec` | 8/8 | - |
+| anchors `lower_hex.rs` | `decode_lower_hex_var` | 9/9 | - |
+| anchors `lib.rs` | `parse_actor_kind` | 4/4 | - |
+| anchors `lib.rs` | `format_actor_kind` | 3/3 | - |
+| anchors `lib.rs` | `parse_assurance` | 4/4 | - |
+| anchors `lib.rs` | `format_assurance` | 3/3 | - |
+| anchors `lib.rs` | `validate_envelope_metadata` | 44/44 | 8/8 |
+| anchors `lib.rs` | `verify_verifier_postconditions_header` | 25/25 | 2/2 |
+| anchors `lib.rs` | `enforce_proof_identity_postconditions` | 55/55 | 12/12 |
+| anchors `revocation.rs` | `validate_revocation_metadata` | 45/45 | 8/8 |
+| anchors `revocation.rs` | `verify_revocation_verifier_postconditions_header` | 25/25 | 2/2 |
+| anchors `revocation.rs` | `enforce_revocation_identity_postconditions` | 55/55 | 12/12 |
+| anchors `revocation.rs` | `sign_revocation_with` | 37/37 | 4/4 |
+| anchors `signer.rs` | `sign_mandate_with` | 37/37 | 4/4 |
+| anchors `evidence.rs` | `parse_signed_header_fields` | 12/12 | - |
+| anchors `evidence.rs` | `authenticate_mandate_evidence` | 26/26 | - |
+| anchors `evidence.rs` | `authenticate_revocation_evidence` | 26/26 | - |
+| anchors `evidence.rs` | `attach_mandate_evidence` | 20/20 | - |
+| anchors `evidence.rs` | `attach_revocation_evidence` | 20/20 | - |
+| core `evidence.rs` | `CheckedMandateEnvelopeView::new` | 12/12 | - |
+| core `evidence.rs` | `CheckedRevocationEnvelopeView::new` | 12/12 | - |
+| CLI `revoke.rs` | `verify_stored_revocations_signatures` | 22/22 | - |
+
+The `--by-kind` arm of `cmd_revoke` is fully covered. The rest of that function is outside this story and has 11 uncovered lines and one uncovered branch. They are error returns, the `--valid-from` argument arm and the refusal of an empty validity window.
+
+The uncovered parts of the listed functions are the arms the plan names as unreachable:
+
+| Arm | Why it cannot run |
+| --- | --- |
+| `LengthNotRepresentable` in `decode_lower_hex_fixed` | Callers pass small constant sizes, so doubling cannot overflow. |
+| The `hex` crate error closure in each of the three decoders | The core rule has already required an even number of lowercase digits, and the fixed decoder the exact length. |
+| The error closure on `CheckedRevocationEnvelopeView::new` in `record_revocation_tx` | The constructor fails only on signature text, and the same rule has just accepted it. |
+
+## Mutation controls
+
+Each control is one edit in a disposable copy. For all 79, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
+
+* The signature-first control of each scheme verifier failed on both label rows and on the `00` key row, for that scheme and act alone. The Ed25519 functions also serve `piv-ed25519`, so they list six rows.
+* Moving the actor-kind read between the two signer matches failed on the input whose proof matches the envelope key alone, on each act.
+* The order of the empty and odd-length checks has no control, because no text is both. Each guard has a removal control.
+* One control was first logged as open: the ledger write check moved above proof validation. The test had failed as intended, but the driver script expected text that the test does not print. The script's pattern was corrected and the control run again. No test changed.
+
+### Shared module, `envelope.rs`
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| `human` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read`<br>CLI `hf902_by_kind_accepts_canonical_actor_kinds` | `"humanz"` for `"human"` |
+| `org` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read`<br>CLI `hf902_by_kind_accepts_canonical_actor_kinds` | `"orgz"` for `"org"` |
+| `agent` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read`<br>CLI `hf902_by_kind_accepts_canonical_actor_kinds` | `"agentz"` for `"agent"` |
+| `service` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read`<br>CLI `hf902_by_kind_accepts_canonical_actor_kinds` | `"servicez"` for `"service"` |
+| `local_key` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read` | `"local_keyz"` for `"local_key"` |
+| `crypto_wallet` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read` | `"crypto_walletz"` for `"crypto_wallet"` |
+| `passkey` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read` | `"passkeyz"` for `"passkey"` |
+| `substantial_eidas` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read` | `"substantial_eidasz"` for `"substantial_eidas"` |
+| `qualified_qes` respelled | core `hf902_labels_match_literal_tables`<br>anchors `hf902_envelope_labels_written_and_read`<br>ledger `hf902_row_labels_written_and_read` | `"qualified_qesz"` for `"qualified_qes"` |
+| `parse_actor_kind` also accepts `Human` | core `hf902_labels_refuse_noncanonical`<br>anchors `hf902_envelope_labels_refused`<br>ledger `hf902_rows_refuse_noncanonical_labels`<br>CLI `hf902_by_kind_refuses_noncanonical_actor_kinds` | `Some(Human)` for `None` |
+| `parse_assurance` also accepts `LOCAL_KEY` | core `hf902_labels_refuse_noncanonical`<br>anchors `hf902_envelope_labels_refused`<br>ledger `hf902_rows_refuse_noncanonical_labels` | `Some(LocalKey)` for `None` |
+| `validate_signature_hex` without empty guard | core `hf902_signature_syntax_classification`<br>ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text`<br>anchors `hf902_variable_length_signature_schemes` | `Ok(())` for `Err(Empty)` |
+| `validate_signature_hex` without odd-length guard | core `hf902_signature_syntax_classification`<br>ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text`<br>anchors `hf902_variable_length_signature_schemes` | `Ok(())` for `Err(OddLength { bytes: 1 })` |
+| `validate_signature_hex` without digit check | core `hf902_signature_syntax_classification`<br>ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text`<br>anchors `hf902_variable_length_signature_schemes` | `Ok(())` for `Err(InvalidDigit { offset: 1 })` |
+| `validate_signature_hex` digits above odd length | core `hf902_signature_syntax_classification` | `Err(InvalidDigit { offset: 1 })` for `Err(OddLength { bytes: 3 })` |
+| `validate_lower_hex_exact` without length comparison | anchors `hf902_exact_length_signature_schemes` | 28 rows listed, first `ed25519 Grant 00: Err(InvalidSignature("Invalid string length"))` |
+| `validate_lower_hex_exact` without digit check | anchors `hf902_exact_length_signature_schemes` | 8 rows listed, first `ed25519 Grant 5CF94280…: Ok(VerifiedAnchorProof { anchor_id: "hf902", assurance: LocalKey, signer_key: KeyId { scheme: "ed25519", value: "0d755075…" }` |
+| `validate_lower_hex_exact` digits above length | anchors `hf902_exact_length_signature_schemes` | 8 rows listed, first `ed25519 Grant 0A: Err(InvalidSignature("expected lowercase hexadecimal digits only"))` |
+| `validate_lower_hex_bounded` without empty guard | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "" of 0: Err(InvalidSignature("truncated FIDO2 assertion envelope version"))` |
+| `validate_lower_hex_bounded` without odd-length guard | anchors `hf902_variable_length_signature_schemes` | 12 rows listed, first `fido2-ed25519 Grant "0" of 1: Err(InvalidSignature("Odd number of digits"))` |
+| `validate_lower_hex_bounded` without limit | anchors `hf902_variable_length_signature_schemes` | 8 rows listed, first `fido2-ed25519 Grant "00000000" of 33422: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 0"))` |
+| `validate_lower_hex_bounded` without digit check | anchors `hf902_variable_length_signature_schemes` | 8 rows listed, first `fido2-ed25519 Grant "0A" of 2: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 10"))` |
+| `validate_lower_hex_bounded` limit above odd length | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "00000000" of 33423: Err(InvalidSignature("hex payload length 16711 bytes exceeds maximum 16710 bytes"))` |
+| `validate_lower_hex_bounded` digits above limit | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "00000000" of 33422: Err(InvalidSignature("expected lowercase hexadecimal digits only"))` |
+
+### Ledger, `revocations.rs`
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| Ledger write without signature check | ledger `hf902_row_writes_refuse_signature_text` | `expected an integrity refusal, got a result` |
+| Ledger load without signature check | ledger `hf902_row_reloads_refuse_signature_text` | `"revocation seq 1: entry_hash mismatch (stored sha256:6686b2ff…, computed sha256:0628931f…)"…` for `"invalid revocation signature_hex: expected non-empty even lowercase hex"` |
+| Ledger write signature check above proof validation | CLI `hf107_authenticated_writes_fido2_and_claims_only` | `Integrity("invalid revocation signature_hex: expected non-empty even lowercase hex")` |
+| Ledger load actor kind above assurance | ledger `hf902_row_check_order` | `"unknown revocation actor_kind 'robot'"` for `"unknown revocation assurance 'LOCAL_KEY'"` |
+| Ledger load signer key above actor kind | ledger `hf902_row_check_order` | `"revocation seq 1: invalid signer_key: invalid key id: expected '<scheme>:<value>'"` for `"unknown revocation actor_kind 'robot'"` |
+| Ledger load signature check above signer key | ledger `hf902_row_check_order` | `"invalid revocation signature_hex: expected non-empty even lowercase hex"` for `"revocation seq 1: invalid signer_key: invalid key id: expected '<scheme>:<value>'"` |
+| Ledger load signature check below entry hash | ledger `hf902_row_check_order` | `"revocation seq 1: entry_hash mismatch (stored sha256:6686b2ff…, computed sha256:12cb733e…)"…` for `"invalid revocation signature_hex: expected non-empty even lowercase hex"` |
+
+### Anchors
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| `validate_envelope_metadata` assurance above actor kind | anchors `hf902_envelope_check_order` | `InvalidAssurance("LOCAL_KEY")` for `InvalidActorKind("robot")` |
+| `validate_envelope_metadata` signer key above assurance | anchors `hf902_envelope_check_order` | `InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'")` for `InvalidAssurance("LOCAL_KEY")` |
+| `validate_revocation_metadata` assurance above actor kind | anchors `hf902_envelope_check_order` | `InvalidAssurance("LOCAL_KEY")` for `InvalidActorKind("robot")` |
+| `validate_revocation_metadata` signer key above assurance | anchors `hf902_envelope_check_order` | `InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'")` for `InvalidAssurance("LOCAL_KEY")` |
+| `enforce_proof_identity_postconditions` assurance above actor kind | anchors `hf902_postcondition_check_order` | `Err(InvalidAssurance("LOCAL_KEY"))` for `Err(InvalidActorKind("robot"))` |
+| `enforce_proof_identity_postconditions` actor kind above both signer matches | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(ProofSignerMismatch { source: Envelope, expected: "ed25519:8320a519…", actual: "ed25519:750826c2…" })…` |
+| `enforce_proof_identity_postconditions` actor kind between the signer matches | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(ProofSignerMismatch { source: Mandate, expected: "ed25519:750826c2…", actual: "ed25519:8320a519…" })…` |
+| `verify_verifier_postconditions_header` actor kind above `KeyId` parse | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'"))` |
+| `verify_verifier_postconditions_header` signature syntax above identity postconditions | anchors `hf902_binding_check_order` | `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 })))` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `enforce_revocation_identity_postconditions` assurance above actor kind | anchors `hf902_postcondition_check_order` | `Err(InvalidAssurance("LOCAL_KEY"))` for `Err(InvalidActorKind("robot"))` |
+| `enforce_revocation_identity_postconditions` actor kind above both signer matches | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(ProofSignerMismatch { source: Envelope, expected: "ed25519:8320a519…", actual: "ed25519:750826c2…" })…` |
+| `enforce_revocation_identity_postconditions` actor kind between the signer matches | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(ProofSignerMismatch { source: Revocation, expected: "ed25519:750826c2…", actual: "ed25519:8320a519…" })…` |
+| `verify_revocation_verifier_postconditions_header` actor kind above `KeyId` parse | anchors `hf902_postcondition_check_order` | `Err(InvalidActorKind("robot"))` for `Err(InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'"))` |
+| `verify_revocation_verifier_postconditions_header` signature syntax above identity postconditions | anchors `hf902_binding_check_order` | `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 })))` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `AnchorRegistry::verify` actor kind above `KeyId` parse | anchors `hf902_envelope_check_order` | `InvalidActorKind("robot")` for `InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'")` |
+| `AnchorRegistry::verify_revocation` actor kind above `KeyId` parse | anchors `hf902_envelope_check_order` | `InvalidActorKind("robot")` for `InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'")` |
+| `parse_signed_header_fields` assurance above actor kind | anchors `hf902_attachment_check_order` | `InvalidAssurance("LOCAL_KEY")` for `InvalidActorKind("robot")` |
+| `parse_signed_header_fields` actor kind above `KeyId` parse | anchors `hf902_attachment_check_order` | `InvalidActorKind("robot")` for `InvalidPublicKey("invalid KeyId 'not-a-key': invalid key id: expected '<scheme>:<value>'")` |
+| `attach_mandate_evidence` signature syntax first | anchors `hf902_attachment_check_order` | `EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 }))` for `InvalidAssurance("LOCAL_KEY")` |
+| `authenticate_mandate_evidence` signature syntax above postconditions | anchors `hf902_binding_check_order` | `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 })))` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `attach_revocation_evidence` signature syntax first | anchors `hf902_attachment_check_order` | `EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 }))` for `InvalidAssurance("LOCAL_KEY")` |
+| `authenticate_revocation_evidence` signature syntax above postconditions | anchors `hf902_binding_check_order` | `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 1 })))` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `verify_ed25519_for_scheme` decodes the signature first | anchors `hf902_scheme_fault_order` | 6 rows listed, first `ed25519 Grant actor kind: invalid anchor signature: expected 128 lowercase hex chars, got 2` |
+| `verify_revocation_ed25519_for_scheme` decodes the signature first | anchors `hf902_scheme_fault_order` | 6 rows listed, first `ed25519 Revocation actor kind: invalid anchor signature: expected 128 lowercase hex chars, got 2` |
+| `verify_openpgp_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `openpgp-ed25519 Grant actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_revocation_openpgp_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `openpgp-ed25519 Revocation actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_ssh_sk_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `ssh-sk-ed25519 Grant actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_revocation_ssh_sk_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `ssh-sk-ed25519 Revocation actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_ssh_sk_p256` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `ssh-sk-p256 Grant actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_revocation_ssh_sk_p256` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `ssh-sk-p256 Revocation actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_fido2_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `fido2-ed25519 Grant actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_revocation_fido2_ed25519` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `fido2-ed25519 Revocation actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| WebAuthn `verify` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `webauthn-p256 Grant actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| WebAuthn `verify_revocation` decodes the signature first | anchors `hf902_scheme_fault_order` | 3 rows listed, first `webauthn-p256 Revocation actor kind: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_ssh_sk_p256` decodes the signature above the key | anchors `hf902_scheme_fault_order` | `ssh-sk-p256 Grant 00 key: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `verify_revocation_ssh_sk_p256` decodes the signature above the key | anchors `hf902_scheme_fault_order` | `ssh-sk-p256 Revocation 00 key: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| WebAuthn `verify_envelope` decodes the signature above the key | anchors `hf902_scheme_fault_order` | 2 rows listed, first `webauthn-p256 Grant 00 key: invalid anchor signature: expected lowercase hexadecimal digits only` |
+| `sign_mandate_with` without empty-output guard | anchors `hf902_signing_paths_produce_canonical_signature_text` | `Ok(Envelope { act: Grant, fields: SignedMandate { canonical_words: "HANDFEST v1\nFROM human \"Signer\" (key: e…` for `Err(InvalidSignature("signer returned empty signature"))` |
+| `sign_revocation_with` without empty-output guard | anchors `hf902_signing_paths_produce_canonical_signature_text` | `Ok(Envelope { act: Revocation, fields: SignedMandate { canonical_words: "HANDFEST REVOKE v1\nBY human \"Signer…` for `Err(InvalidSignature("signer returned empty signature"))` |
+
+### CLI
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| `--by-kind` trims its input | CLI `hf902_by_kind_refuses_noncanonical_actor_kinds` | exit 0 for 1 |
+| `--by-kind` lowercases its input | CLI `hf902_by_kind_refuses_noncanonical_actor_kinds` | exit 0 for 1 |
+| Stored record rebuilt with `human` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:292f9e239a08467dde97c6a538d07f566c1c307bfa2b2d983a8224a53aa6059c failed cryptographic verification: unknown actor kind 'Human'` |
+| Stored record rebuilt with `org` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:f1a7eeb2c2027aa9354c43d0c381c59f5d17adafdee13bc103064feabd5a4c57 failed cryptographic verification: unknown actor kind 'Org'` |
+| Stored record rebuilt with `agent` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:d8cd862b1b6851f2e9bd725548e259e79775bee59899b9f7f23a382330f02ae7 failed cryptographic verification: unknown actor kind 'Agent'` |
+| Stored record rebuilt with `service` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:c36dcf0289f1c1883a290ba08630c56a571ba9d6a9152c4121b9fd2c939f0b17 failed cryptographic verification: unknown actor kind 'Service'` |
+| Stored record rebuilt with `local_key` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:292f9e239a08467dde97c6a538d07f566c1c307bfa2b2d983a8224a53aa6059c failed cryptographic verification: unknown assurance level 'LOCAL_KEY'` |
+| Stored record returned without the verifier call | CLI `hf902_inauthentic_row_loads_but_never_verifies` | exit 0 for 1 |
+| Test with the valid signature in place of the inauthentic one | CLI `hf902_inauthentic_row_loads_but_never_verifies` | `Ok(VerifiedRevocation { ast: RevocationAst { by: ActorDecl { kind: Human, name: "Élodie🌲", key: KeyId { scheme…` for `Err(InvalidSignature("signature error"))` |
+
+## Limits
+
+* Loading a stored row does not authenticate it. Only a verifier call does. The inauthentic record in `hf902_inauthentic_row_loads_but_never_verifies` loads, reports all six evidence requirements as absent and fails verification.
+* Verifier selection for stored records is open work for HF-903.
+* This delivery compared H by run for `human` and `local_key` alone. The other seven were compared by reading alone: at H the ledger and the anchors each spell all nine labels as core does now, in both directions. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier probes of all nine on H, and those are not results of this delivery.
+* P and T share the same shipping code, so their round trip shows stability, not agreement between two implementations.
+* The 20 pairs show encoding alone.
+* The check-order tests measure the listed steps. Where one step makes several checks, they do not claim to detect another step moved between them. The exception is an actor-kind read between the two signer matches.
+* No shipped verifier accepts `crypto_wallet`, `substantial_eidas` or `qualified_qes`, so no valid stored record can carry them through `verify_stored_revocations_signatures`.
+* Every gate kept temporary files in memory. That says nothing about slow disks, where HF-910 records lock timeouts.
+
+## Reproduce
+
+Use a clean checkout and a populated Cargo cache. Nothing here needs the network, hardware or a live signer. The [quickstart](../../specs/125-hf-902/quickstart.md) has the search, capture, cross-revision, scope, mutation and coverage blocks.
+
+```bash
+export CARGO_NET_OFFLINE=true
+export TMPDIR=$(mktemp -d /dev/shm/hf902.XXXXXX)
+cargo test --locked -p handfest-core --test hf902_encoding_tests
+cargo test --locked -p handfest-anchors --test hf902_encoding_tests
+cargo test --locked -p handfest-ledger --test hf902_encoding_tests
+cargo test --locked -p handfest-anchors --test hf902_check_order_tests
+cargo test --locked -p handfest-ledger --test hf902_revocation_compat_tests
+cargo test --locked -p handfest-cli --test hf902_revocation_compat_tests
+cargo test --locked -p handfest-cli --test hf902_revocation_cli_tests
+cargo test --locked -p handfest-cli --test revocation_cli_tests hf107_
+cargo test --locked -p handfest-cli --test revocation_cli_tests valid_file_cannot_hide
+cargo test --locked -p handfest-core --lib hf107_
+cargo test --locked -p handfest-core --test evidence_tests
+cargo test --locked -p handfest-anchors --test verified_evidence_tests
+cargo test --locked -p handfest-ledger --test revocation_tests
+```
+
+Cargo 1.98.0 (797e8a9bc 2026-08-05) and rustc 1.98.0 (88d9e12ae 2026-08-18) on Linux.
