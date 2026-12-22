@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use handfest_core::ast::{
-    parse_rfc3339_utc, ActionPat, ActorDecl, HandfestAstBuilder, KeyId, MandateId, Quota,
-    ResourceSel,
+    encode_lower_hex, parse_rfc3339_utc, ActionPat, ActorDecl, HandfestAstBuilder, KeyId,
+    MandateId, Quota, ResourceSel,
 };
 use handfest_core::gate::{
     ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
     VerifiedRevocation,
 };
-use handfest_core::revocation::{RevocationAst, RevocationTarget};
+use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
@@ -228,71 +228,104 @@ fn deleting_or_tampering_revocations_fails_audit_and_subsequent_authorization() 
     ));
 }
 
+/// Opens `path` read-only and returns the exact integrity refusal of the audit.
+fn audit_refusal(path: &std::path::Path) -> String {
+    let ro = SqliteLedger::open_read_only(path).unwrap();
+    match ro.verify_integrity() {
+        Err(LedgerError::Integrity(message)) => message,
+        other => panic!("{}: {other:?}", path.display()),
+    }
+}
+
 #[test]
 fn updating_or_deleting_revocation_rows_fails_audit() {
     let dir = tempfile::TempDir::new().unwrap();
     let (alice, _agent, chain, _req) = build_chain_with_quota();
     let m0_id = chain[0].ast.mandate_id();
     let eff = ts("2026-11-26T13:00:00Z");
-    for (name, sql) in [
-        ("sig", "UPDATE revocations SET signature_hex = 'deadbeef' WHERE seq = 1"),
-        ("window", "UPDATE revocations SET valid_until = valid_until + 1 WHERE seq = 1"),
-        ("anchor", "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1"),
-        ("words", "UPDATE revocations SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1"),
-        ("prev", "UPDATE revocations SET prev_entry_hash = 'sha256:0000000000000000000000000000000000000000000000000000000000000000' WHERE seq = 1"),
-    ] {
-        let db_upd = dir.path().join(format!("tamper_{name}.sqlite"));
-        {
-            let mut ledger = SqliteLedger::open(&db_upd).unwrap();
-            let rev = build_verified_revocation(
-                alice.clone(),
-                RevocationTarget::Mandate(m0_id),
-                eff,
-                Some("original"),
-            );
-            ledger.record_revocation(&rev, &"aa".repeat(64)).unwrap();
+    let r1 = build_verified_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("first"),
+    );
+    let r2 = build_verified_revocation(
+        alice,
+        RevocationTarget::Mandate(MandateId::sha256(b"second")),
+        eff,
+        Some("second"),
+    );
+    let entry_hashes = |revocations: &[&VerifiedRevocation]| -> Vec<MandateId> {
+        let mut twin = SqliteLedger::open_in_memory().unwrap();
+        for rev in revocations {
+            twin.record_revocation(rev, &"aa".repeat(64)).unwrap();
         }
-        {
-            let raw = Connection::open(&db_upd).unwrap();
-            raw.execute(sql, []).unwrap();
-        }
-        let ro = SqliteLedger::open_read_only(&db_upd).unwrap();
-        assert!(
-            matches!(ro.verify_integrity(), Err(LedgerError::Integrity(_))),
-            "expected Integrity error for tamper case '{name}'"
-        );
-    }
+        let hashes = twin.verified_chain_hashes().unwrap().revocation_hashes;
+        hashes
+            .iter()
+            .map(|h| MandateId::parse(&format!("sha256:{}", encode_lower_hex(h))).unwrap())
+            .collect()
+    };
+    let chained = entry_hashes(&[&r1, &r2]);
+    let r2_alone = entry_hashes(&[&r2])[0];
+    let zero = MandateId::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
+    let (r1_id, r2_id) = (r1.ast.revocation_id(), r2.ast.revocation_id());
+    let rehashed = format!(
+        "revocation seq 1: entry_hash mismatch (stored {}, computed ",
+        chained[0]
+    );
 
-    // Case 3: Deleting row 1 of 2 breaks seq contiguity & hash chain.
-    let db_mid = dir.path().join("delete_mid.sqlite");
-    {
-        let mut ledger = SqliteLedger::open(&db_mid).unwrap();
-        let r1 = build_verified_revocation(
-            alice.clone(),
-            RevocationTarget::Mandate(m0_id),
-            eff,
-            Some("first"),
-        );
-        let r2 = build_verified_revocation(
-            alice,
-            RevocationTarget::Mandate(MandateId::sha256(b"second")),
-            eff,
-            Some("second"),
-        );
-        ledger.record_revocation(&r1, &"aa".repeat(64)).unwrap();
-        ledger.record_revocation(&r2, &"bb".repeat(64)).unwrap();
-        assert_eq!(ledger.verify_integrity().unwrap(), 0);
+    // Each guard overlaps the entry hash, so only the exact refusal shows which one ran.
+    for (name, sql, refusal) in [
+        ("sig", "UPDATE revocations SET signature_hex = 'deadbeef' WHERE seq = 1".to_string(), rehashed.clone()),
+        ("window", "UPDATE revocations SET valid_until = valid_until + 1 WHERE seq = 1".to_string(), rehashed.clone()),
+        ("anchor", "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1".to_string(), rehashed),
+        (
+            "words",
+            "UPDATE revocations SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1".to_string(),
+            "revocation seq 1: non-canonical or invalid revocation text: line 2: expected 'BY' clause, found end of input".to_string(),
+        ),
+        (
+            "id",
+            format!("UPDATE revocations SET revocation_id = '{}' WHERE seq = 1", RevocationId::sha256(b"other")),
+            format!("revocation seq 1: revocation_id mismatch (stored {}, computed {r1_id})", RevocationId::sha256(b"other")),
+        ),
+        (
+            "other_words",
+            "UPDATE revocations SET canonical_words = (SELECT canonical_words FROM revocations WHERE seq = 2) WHERE seq = 1".to_string(),
+            format!("revocation seq 1: revocation_id mismatch (stored {r1_id}, computed {r2_id})"),
+        ),
+        (
+            "prev",
+            format!("UPDATE revocations SET prev_entry_hash = '{zero}' WHERE seq = 1"),
+            format!("revocation seq 1: broken prev_entry_hash link (expected None, got {:?})", Some(zero)),
+        ),
+        (
+            // Row 2 is self-consistent as the first row of another chain: only the link refuses it.
+            "spliced",
+            format!("UPDATE revocations SET prev_entry_hash = NULL, entry_hash = '{r2_alone}' WHERE seq = 2"),
+            format!("revocation seq 2: broken prev_entry_hash link (expected {:?}, got None)", Some(chained[0])),
+        ),
+        (
+            "delete_first",
+            "DELETE FROM revocations WHERE seq = 1".to_string(),
+            "non-contiguous revocation seq: expected 1, got 2".to_string(),
+        ),
+    ] {
+        let db = dir.path().join(format!("tamper_{name}.sqlite"));
+        {
+            let mut ledger = SqliteLedger::open(&db).unwrap();
+            ledger.record_revocation(&r1, &"aa".repeat(64)).unwrap();
+            ledger.record_revocation(&r2, &"aa".repeat(64)).unwrap();
+            assert_eq!(ledger.verify_integrity().unwrap(), 0);
+        }
+        let raw = Connection::open(&db).unwrap();
+        assert_eq!(raw.execute(&sql, []).unwrap(), 1);
+        drop(raw);
+        let actual = audit_refusal(&db);
+        // Compared whole, except that the recomputed entry hash is left open.
+        assert!(actual.starts_with(&refusal), "{name}: {actual}");
     }
-    {
-        let raw = Connection::open(&db_mid).unwrap();
-        raw.execute("DELETE FROM revocations WHERE seq = 1", [])
-            .unwrap();
-    }
-    let ro = SqliteLedger::open_read_only(&db_mid).unwrap();
-    assert!(matches!(
-        ro.verify_integrity(),
-        Err(LedgerError::Integrity(_))
-    ));
 }
 
 #[test]
@@ -792,5 +825,439 @@ mod hf107_ledger_compat {
         let conn = Connection::open(&db).unwrap();
         assert_corrupt_precedence(&conn, &reopened, &expected[0].3);
         let _ = RevocationId::sha256(b"x");
+    }
+}
+
+// The proofs are disjoint, but withdraw the same authorization permanently.
+mod duplicate_cutoffs {
+    use super::*;
+    use handfest_core::ast::{Decimal, Scalar};
+    use handfest_core::gate::DecisionReceipt;
+    use std::path::{Path, PathBuf};
+
+    const FALLBACK: &str = "unmapped tool";
+    const BEFORE: i64 = 299;
+    const GAP: i64 = 600;
+
+    fn at(seconds: i64) -> i64 {
+        ts("2026-11-26T10:00:00Z") + seconds
+    }
+
+    struct Case {
+        chain: Vec<VerifiedMandate>,
+        req: ActionRequest,
+        facts: VerifiedFacts,
+        proofs: [VerifiedRevocation; 2],
+        reason: String,
+    }
+
+    fn two_hops() -> (Vec<VerifiedMandate>, ActionRequest) {
+        let (alice, agent, _, mut req) = build_chain_with_quota();
+        let worker = actor(ActorKind::Agent, "Worker", key('c'));
+        req.actor_key = worker.key().clone();
+        let grant = |parent: Option<MandateId>, from: ActorDecl, to: ActorDecl| {
+            let proof = proof_for(&from, at(0), at(36_000));
+            let ast = HandfestAstBuilder {
+                parent,
+                from,
+                to,
+                max_hops: u32::from(parent.is_none()),
+                allow: vec![ActionPat::parse("git.pr.merge").unwrap()],
+                on: vec![ResourceSel::new("repo", "feedback-loop-ai/*").unwrap()],
+                where_clauses: vec![],
+                limits: vec![
+                    Quota::Calls(5),
+                    Quota::sum(Decimal::parse("100.0").unwrap(), "USD", "resource.amount").unwrap(),
+                ],
+            }
+            .build()
+            .unwrap();
+            VerifiedMandate::legacy(ast, proof)
+        };
+        let root = grant(None, alice, agent.clone());
+        let child = grant(Some(root.ast.mandate_id()), agent, worker);
+        (vec![root, child], req)
+    }
+
+    impl Case {
+        fn new(by_key: bool) -> Self {
+            let (chain, req) = two_hops();
+            let issuer = chain[0].ast.from().clone();
+            let id = chain[0].ast.mandate_id();
+            let (target, label) = if by_key {
+                (
+                    RevocationTarget::Key(issuer.key().clone()),
+                    format!("key {}", issuer.key()),
+                )
+            } else {
+                (RevocationTarget::Mandate(id), format!("mandate {id}"))
+            };
+            let ast = RevocationAst::new(issuer.clone(), target, at(0), None).unwrap();
+            let reason = format!("hop 0: {label} revoked by {}", ast.revocation_id());
+            let proofs = [(300, 480), (900, 1500)].map(|(start, end)| {
+                VerifiedRevocation::legacy(ast.clone(), proof_for(&issuer, at(start), at(end)))
+            });
+            let facts = VerifiedFacts::new().with(
+                "resource.amount",
+                Scalar::Decimal(Decimal::parse("7.5").unwrap()),
+            );
+            Self {
+                chain,
+                req,
+                facts,
+                proofs,
+                reason,
+            }
+        }
+
+        fn snapshot(
+            &self,
+            ledger: &mut SqliteLedger,
+            first: usize,
+            persist: bool,
+        ) -> RevocationSnapshot {
+            let mut files = RevocationSnapshot::new();
+            if persist {
+                ledger
+                    .record_revocation(&self.proofs[first], &"aa".repeat(64))
+                    .unwrap();
+            } else {
+                files.insert(self.proofs[first].clone()).unwrap();
+            }
+            files.insert(self.proofs[1 - first].clone()).unwrap();
+            files
+        }
+
+        fn decide(
+            &self,
+            ledger: &mut SqliteLedger,
+            files: &RevocationSnapshot,
+            now: i64,
+            early: bool,
+        ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+            if early {
+                let (reason, receipt) = ledger.record_denial_with_revocations(
+                    &self.chain,
+                    &self.req.actor_key,
+                    &self.req,
+                    files,
+                    now,
+                    FALLBACK.to_owned(),
+                )?;
+                Ok((Verdict::Deny { reason }, receipt))
+            } else {
+                ledger.evaluate_and_record_with_revocations(
+                    &self.chain,
+                    &self.req,
+                    &self.facts,
+                    files,
+                    now,
+                )
+            }
+        }
+
+        fn assert_pair(
+            &self,
+            ledger: &mut SqliteLedger,
+            files: &RevocationSnapshot,
+            time: i64,
+            deny: Option<&str>,
+        ) {
+            for early in [false, true] {
+                let (verdict, receipt) = self.decide(ledger, files, at(time), early).unwrap();
+                let expected = match deny.or(early.then_some(FALLBACK)) {
+                    Some(reason) => Verdict::Deny {
+                        reason: reason.into(),
+                    },
+                    None => Verdict::Permit,
+                };
+                assert_eq!(verdict, expected);
+                assert_eq!(receipt.verdict, expected);
+                assert!(receipt.verify_hash());
+            }
+        }
+
+        fn assert_usage(&self, path: &Path, receipts: i64) {
+            let raw = Connection::open(path).unwrap();
+            let count: i64 = raw
+                .query_row("SELECT count(*) FROM receipts", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, receipts);
+            for vm in &self.chain {
+                let (calls, total): (i64, String) = raw
+                    .query_row(
+                        "SELECT calls,total FROM quota_calls JOIN quota_sums USING(mandate_id)
+                     WHERE mandate_id=?1 AND unit='USD' AND field='resource.amount'",
+                        [vm.ast.mandate_id().to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(calls, 1);
+                assert_eq!(
+                    Decimal::parse(&total).unwrap(),
+                    Decimal::parse("7.5").unwrap()
+                );
+            }
+        }
+
+        fn assert_denial_only_receipts(&self, ledger: &SqliteLedger) {
+            let expected = Verdict::Deny {
+                reason: self.reason.clone(),
+            };
+            let receipts = ledger.list_receipts().unwrap();
+            assert_eq!(receipts.len(), 2);
+            for receipt in &receipts {
+                assert_eq!(receipt.verdict, expected);
+                assert!(receipt.verify_hash());
+            }
+        }
+
+        fn denial_only_fixture(&self, file_name: &str) -> (tempfile::TempDir, PathBuf) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file_name);
+            {
+                let mut ledger = SqliteLedger::open(&path).unwrap();
+                let files = self.snapshot(&mut ledger, 0, false);
+                self.assert_pair(&mut ledger, &files, 1500, Some(self.reason.as_str()));
+            }
+            let ledger = SqliteLedger::open_read_only(&path).unwrap();
+            self.assert_denial_only_receipts(&ledger);
+            (dir, path)
+        }
+    }
+
+    #[test]
+    fn both_decisions_share_the_earliest_cutoff_in_either_order_and_source() {
+        for case in [Case::new(false), Case::new(true)] {
+            for (first, persist) in [(0, false), (1, false), (0, true), (1, true)] {
+                for time in [BEFORE, 300, 480, GAP, 900] {
+                    let mut ledger = SqliteLedger::open_in_memory().unwrap();
+                    let files = case.snapshot(&mut ledger, first, persist);
+                    case.assert_pair(
+                        &mut ledger,
+                        &files,
+                        time,
+                        (time != BEFORE).then_some(case.reason.as_str()),
+                    );
+                    assert_eq!(ledger.verify_integrity().unwrap(), 2);
+                }
+                let mut ledger = SqliteLedger::open_in_memory().unwrap();
+                let files = case.snapshot(&mut ledger, first, persist);
+                case.assert_pair(&mut ledger, &files, 1500, Some(case.reason.as_str()));
+                case.assert_denial_only_receipts(&ledger);
+                case.assert_pair(&mut ledger, &files, BEFORE, None);
+                assert_eq!(ledger.verify_integrity().unwrap(), 4);
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_preserves_the_original_envelope_without_promoting_transient_data() {
+        for case in [Case::new(false), Case::new(true)] {
+            for first in [0, 1] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("restart.sqlite");
+                let mut ledger = SqliteLedger::open(&path).unwrap();
+                let files = case.snapshot(&mut ledger, first, true);
+                let stored = &case.proofs[first];
+                let id = stored.ast.revocation_id();
+                assert_eq!(
+                    ledger.record_revocation(stored, &"aa".repeat(64)).unwrap(),
+                    id
+                );
+                let err = ledger
+                    .record_revocation(&case.proofs[1 - first], &"bb".repeat(64))
+                    .unwrap_err();
+                assert!(
+                    matches!(err,LedgerError::Integrity(ref text) if *text==format!("revocation {id} already recorded with conflicting envelope metadata"))
+                );
+                case.assert_pair(&mut ledger, &files, GAP, Some(&case.reason));
+                drop(ledger);
+                let mut reopened = SqliteLedger::open_existing(&path).unwrap();
+                case.assert_pair(&mut reopened, &files, GAP, Some(&case.reason));
+                case.assert_pair(
+                    &mut reopened,
+                    &RevocationSnapshot::new(),
+                    GAP,
+                    (first == 0).then_some(case.reason.as_str()),
+                );
+                let history = reopened.list_stored_revocations().unwrap();
+                assert_eq!(history.len(), 1);
+                assert_eq!(history[0].verified, *stored);
+                assert_eq!(history[0].signature_hex, "aa".repeat(64));
+                assert_eq!(reopened.verify_integrity().unwrap(), 6);
+            }
+        }
+    }
+
+    #[test]
+    fn corrupt_history_rejects_both_decisions_before_any_write() {
+        let case = Case::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("damaged.sqlite");
+        let mut ledger = SqliteLedger::open(&path).unwrap();
+        let files = case.snapshot(&mut ledger, 1, true);
+        assert_eq!(
+            case.decide(&mut ledger, &files, at(BEFORE), false)
+                .unwrap()
+                .0,
+            Verdict::Permit
+        );
+        drop(ledger);
+        case.assert_usage(&path, 1);
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE revocations SET seq=2 WHERE seq=1", [])
+            .unwrap();
+        let mut ledger = SqliteLedger::open_existing(&path).unwrap();
+        for early in [false, true] {
+            let err = case
+                .decide(&mut ledger, &files, at(GAP), early)
+                .unwrap_err();
+            assert!(
+                matches!(&err,LedgerError::Integrity(text) if text=="non-contiguous revocation seq: expected 1, got 2"),
+                "{err}"
+            );
+            case.assert_usage(&path, 1);
+        }
+    }
+
+    #[test]
+    fn each_denial_adds_one_attributed_receipt_and_preserves_every_hops_usage() {
+        let case = Case::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.sqlite");
+        let mut ledger = SqliteLedger::open(&path).unwrap();
+        let files = case.snapshot(&mut ledger, 1, true);
+        assert_eq!(
+            case.decide(&mut ledger, &files, at(BEFORE), false)
+                .unwrap()
+                .0,
+            Verdict::Permit
+        );
+        case.assert_usage(&path, 1);
+        let ids: Vec<_> = case.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
+        let expired = format!(
+            "hop 0: timestamp {} outside anchor proof validity window [{}..{})",
+            at(36_000),
+            at(0),
+            at(36_000)
+        );
+        for (time, early, reason) in [
+            (BEFORE, true, FALLBACK),
+            (GAP, false, &case.reason),
+            (GAP, true, &case.reason),
+            (36_000, false, &expired),
+            (36_000, true, &expired),
+        ] {
+            let count = ledger.list_receipts().unwrap().len();
+            let (verdict, receipt) = case.decide(&mut ledger, &files, at(time), early).unwrap();
+            assert_eq!(
+                verdict,
+                Verdict::Deny {
+                    reason: reason.into()
+                }
+            );
+            assert_eq!(receipt.verdict, verdict);
+            assert_eq!(receipt.chain_ids, ids);
+            assert!(receipt.verify_hash());
+            let rows = ledger.list_receipts().unwrap();
+            assert_eq!(rows.len(), count + 1);
+            assert_eq!(rows.last(), Some(&receipt));
+            case.assert_usage(&path, i64::try_from(count + 1).unwrap());
+        }
+    }
+
+    #[test]
+    fn denial_only_audit_rejects_call_row_without_permit() {
+        let case = Case::new(false);
+        let (_dir, path) = case.denial_only_fixture("call-control.sqlite");
+        let root_id = case.chain[0].ast.mandate_id();
+        let root_id_str = root_id.to_string();
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let inserted = raw
+                .execute(
+                    "INSERT INTO quota_calls (mandate_id, calls) VALUES (?1, ?2)",
+                    (&root_id_str, 1_i64),
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+
+        let err = SqliteLedger::open_read_only(&path)
+            .unwrap()
+            .list_receipts()
+            .unwrap_err();
+        let expected =
+            format!("unexpected quota_calls row for {root_id} (calls=1) with no persisted permits");
+        assert!(
+            matches!(&err, LedgerError::Integrity(msg) if msg == &expected),
+            "expected Integrity({expected:?}), got {err:?}"
+        );
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let deleted = raw
+                .execute(
+                    "DELETE FROM quota_calls WHERE mandate_id = ?1",
+                    [&root_id_str],
+                )
+                .unwrap();
+            assert_eq!(deleted, 1);
+        }
+
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        case.assert_denial_only_receipts(&ledger);
+    }
+
+    #[test]
+    fn denial_only_audit_rejects_sum_row_without_permit() {
+        let case = Case::new(false);
+        let (_dir, path) = case.denial_only_fixture("sum-control.sqlite");
+        let root_id = case.chain[0].ast.mandate_id();
+        let root_id_str = root_id.to_string();
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let call_rows: i64 = raw
+                .query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(call_rows, 0);
+            let inserted = raw
+                .execute(
+                    "INSERT INTO quota_sums (mandate_id, unit, field, total) VALUES (?1, ?2, ?3, ?4)",
+                    (&root_id_str, "USD", "resource.amount", "7.5"),
+                )
+                .unwrap();
+            assert_eq!(inserted, 1);
+        }
+
+        let err = SqliteLedger::open_read_only(&path)
+            .unwrap()
+            .list_receipts()
+            .unwrap_err();
+        let expected = format!(
+            "unexpected quota_sums row for {root_id} (USD, resource.amount) with no persisted permits"
+        );
+        assert!(
+            matches!(&err, LedgerError::Integrity(msg) if msg == &expected),
+            "expected Integrity({expected:?}), got {err:?}"
+        );
+
+        {
+            let raw = Connection::open(&path).unwrap();
+            let deleted = raw
+                .execute(
+                    "DELETE FROM quota_sums WHERE mandate_id = ?1 AND unit = ?2 AND field = ?3",
+                    (&root_id_str, "USD", "resource.amount"),
+                )
+                .unwrap();
+            assert_eq!(deleted, 1);
+        }
+
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        case.assert_denial_only_receipts(&ledger);
     }
 }

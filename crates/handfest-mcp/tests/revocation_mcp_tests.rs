@@ -184,7 +184,7 @@ fn mcp_proxy_enforces_live_ledger_revocation_and_hides_tools() {
 
     drop(client_to_proxy);
     proxy_handle.join().unwrap();
-    up_handle.join().unwrap();
+    assert_eq!(up_handle.join().unwrap(), vec![json!(1)]);
 
     // Verify ledger audit integrity (1 permit + 1 deny).
     let ro = SqliteLedger::open_read_only(&db_path).unwrap();
@@ -275,12 +275,16 @@ fn mcp_binary_enforces_static_revocation_flag_and_fails_closed_on_tampered_file(
 fn spawn_echo_upstream(
     mut up_in: BufReader<common::PipeReader>,
     mut up_to_proxy: common::PipeWriter,
-) -> thread::JoinHandle<()> {
+) -> thread::JoinHandle<Vec<Value>> {
     thread::spawn(move || {
         let mut line = String::new();
+        let mut calls = Vec::new();
         while up_in.read_line(&mut line).unwrap() > 0 {
             let req: Value = serde_json::from_str(line.trim()).unwrap();
             let id = req["id"].clone();
+            if req["method"] == "tools/call" {
+                calls.push(id.clone());
+            }
             let resp = if req["method"] == "tools/list" {
                 json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [{"name": "merge_pr"}]}})
             } else {
@@ -289,6 +293,7 @@ fn spawn_echo_upstream(
             writeln!(up_to_proxy, "{resp}").unwrap();
             line.clear();
         }
+        calls
     })
 }
 
@@ -343,4 +348,158 @@ fn mcp_binary_fails_closed_at_startup_on_tampered_revocation_file() {
     let err_json: Value =
         serde_json::from_str(String::from_utf8_lossy(&bad_out.stderr).trim()).unwrap();
     assert_eq!(err_json["code"], "chain_invalid");
+}
+mod duplicate_cutoffs {
+    use super::*;
+    use handfest_core::Verdict;
+
+    const BEFORE: i64 = 299;
+    const GAP: i64 = 600;
+
+    struct Exchange {
+        responses: Vec<Value>,
+        calls: Vec<Value>,
+        receipts: Vec<handfest_core::gate::DecisionReceipt>,
+        reason: String,
+    }
+
+    fn exchange(first: usize, seconds: i64, requests: &[Value]) -> Exchange {
+        let start = ts("2026-11-26T10:00:00Z");
+        let (alice, agent, mandate, rev) = signed_mandate_and_revocation(start);
+        let proofs = [(300, 480), (900, 1500)].map(|(from, to)| {
+            alice
+                .sign_revocation(
+                    &rev.canonical_words,
+                    "local-ed25519",
+                    start + from,
+                    start + to,
+                )
+                .unwrap()
+        });
+        let signed = &proofs[first];
+        let stored = verify_revocation(signed).unwrap();
+        let chain = verify_mandate_chain(&[mandate]).unwrap();
+        let reason = format!(
+            "hop 0: mandate {} revoked by {}",
+            chain[0].ast.mandate_id(),
+            stored.ast.revocation_id()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxy.sqlite");
+        let mut ledger = SqliteLedger::open(&path).unwrap();
+        ledger
+            .record_revocation(&stored, &signed.signature_hex)
+            .unwrap();
+        let files = verify_revocations(std::slice::from_ref(&proofs[1 - first])).unwrap();
+        let mut proxy = McpProxy::new(
+            chain,
+            agent.key_id(),
+            sample_policy_map(),
+            ledger,
+            FixedClock::new(start + seconds),
+        )
+        .unwrap()
+        .with_revocations(files);
+        let baseline = fs::read(&path).unwrap();
+        let (mut client, input) = common::mem_pipe();
+        let (mut output, mut reader) = common::mem_pipe();
+        let (to_upstream, up_in) = common::mem_pipe();
+        let (up_out, from_upstream) = common::mem_pipe();
+        let upstream = spawn_echo_upstream(up_in, up_out);
+        let worker = thread::spawn(move || {
+            proxy
+                .run(input, &mut output, to_upstream, from_upstream)
+                .unwrap()
+        });
+        let mut responses = Vec::new();
+        for req in requests {
+            writeln!(client, "{req}").unwrap();
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            let response: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(response["id"], req["id"]);
+            responses.push(response);
+        }
+        drop(client);
+        worker.join().unwrap();
+        let calls = upstream.join().unwrap();
+        if requests.iter().all(|req| req["method"] == "tools/list") {
+            assert!(
+                baseline == fs::read(&path).unwrap(),
+                "discovery changed the ledger"
+            );
+        }
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        let receipts = ledger.list_receipts().unwrap();
+        assert_eq!(ledger.verify_integrity().unwrap(), receipts.len());
+        Exchange {
+            responses,
+            calls,
+            receipts,
+            reason,
+        }
+    }
+
+    #[test]
+    fn discovery_honors_either_earlier_proof_without_writing_receipts_or_charges() {
+        let list = json!({"jsonrpc":"2.0","id":9,"method":"tools/list"});
+        for first in [0, 1] {
+            for seconds in [BEFORE, GAP] {
+                let wire = exchange(first, seconds, std::slice::from_ref(&list));
+                assert!(wire.receipts.is_empty());
+                assert!(wire.calls.is_empty());
+                let expected = if seconds == BEFORE {
+                    json!([{"name":"merge_pr"}])
+                } else {
+                    json!([])
+                };
+                assert_eq!(wire.responses[0]["result"]["tools"], expected);
+            }
+        }
+    }
+
+    fn assert_denial(wire: &Exchange, index: usize, reason: &str) {
+        let error = &wire.responses[index]["error"];
+        let receipt = &wire.receipts[index];
+        assert_eq!(error["code"], HANDFEST_DENIED_ERROR_CODE);
+        assert_eq!(error["data"]["reason"], reason);
+        assert_eq!(error["message"], format!("handfest denied: {reason}"));
+        assert_eq!(
+            receipt.verdict,
+            Verdict::Deny {
+                reason: reason.into()
+            }
+        );
+        assert!(receipt.verify_hash());
+        assert_eq!(
+            error["data"]["receipt_hash"],
+            receipt.receipt_hash.to_string()
+        );
+    }
+
+    #[test]
+    fn mapped_and_unmapped_denials_reference_their_receipts_and_never_reach_upstream() {
+        let calls = [(1, "merge_pr"), (2, "other")].map(|(id, name)| {
+            json!({
+                "jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":name,"arguments":{"repo":"feedback-loop-ai/handfest"}}
+            })
+        });
+        for first in [0, 1] {
+            let denied = exchange(first, GAP, &calls);
+            assert!(denied.calls.is_empty());
+            assert_eq!(denied.receipts.len(), 2);
+            assert_denial(&denied, 0, &denied.reason);
+            assert_denial(&denied, 1, &denied.reason);
+            let before = exchange(first, BEFORE, &calls);
+            assert_eq!(before.calls, vec![json!(1)]);
+            assert_eq!(before.receipts.len(), 2);
+            assert_eq!(before.receipts[0].verdict, Verdict::Permit);
+            assert_eq!(
+                before.responses[0]["result"]["content"][0]["text"],
+                "merged"
+            );
+            assert_denial(&before, 1, "unmapped MCP tool 'other'");
+        }
+    }
 }

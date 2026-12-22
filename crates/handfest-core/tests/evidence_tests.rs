@@ -1462,6 +1462,7 @@ fn assert_clause_refusals(cases: &[(&str, &str, ParseError)]) {
 #[test]
 fn hf107_cnl_actor_clause_refusals() {
     assert_clause_refusals(&[
+        ("FROM h", " h", syntax(2, "expected 'FROM'")),
         ("FROM h", "FROMh", syntax(2, "expected space")),
         ("human \"A", "human\"A", syntax(2, "expected space")),
         ("\"A\"", "A", syntax(2, "expected '\"'")),

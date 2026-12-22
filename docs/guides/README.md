@@ -4,6 +4,7 @@ Task-oriented guides for setting up Handfest, signing mandates with hardware key
 
 ## Start Here
 
+* **[Try Handfest with a folder](folder.md)** — sign a read-only permission slip and check one allowed request and one blocked request.
 * **[60-Second Quickstart](quickstart.md)** — end-to-end walkthrough from source build and `handfest init` to out-of-band approval, enforcement, revocation, and witnessed audit.
 
 ## By Task

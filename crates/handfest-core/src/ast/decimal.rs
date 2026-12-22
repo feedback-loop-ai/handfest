@@ -311,8 +311,13 @@ impl Decimal {
         }
     }
 
-    /// Returns the exact number of representable `Decimal` inhabitants in `self..=hi`,
-    /// or `None` if either endpoint has an invalid scale or the count overflows `u128`.
+    /// Checks both scales first (`None` if either is invalid). Valid reversed
+    /// endpoints yield zero. Within one band or across adjacent bands, returns
+    /// the exact inclusive count of distinct values, or `None` on `u128` overflow.
+    ///
+    /// Ordered nonadjacent bands also yield `None`, even if the count fits.
+    /// A complete intervening band contains at least `M - floor(M / 10)`
+    /// values for `M = i128::MAX`, more than any supported parent set can hold.
     #[must_use]
     pub(crate) fn discrete_count_to(&self, hi: &Self) -> Option<u128> {
         if self.scale > MAX_DECIMAL_SCALE || hi.scale > MAX_DECIMAL_SCALE {
@@ -549,5 +554,54 @@ impl FromStr for Decimal {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::parse(s)
+    }
+}
+
+#[cfg(test)]
+mod discrete_count_contract {
+    use super::Decimal;
+
+    const L: i128 = i128::MIN;
+    const M: i128 = i128::MAX;
+
+    fn count((lo, ls): (i128, u8), (hi, hs): (i128, u8)) -> Option<u128> {
+        // Construct directly so the scale checks run even on invalid operands.
+        Decimal {
+            mantissa: lo,
+            scale: ls,
+        }
+        .discrete_count_to(&Decimal {
+            mantissa: hi,
+            scale: hs,
+        })
+    }
+
+    #[test]
+    fn scale_precedes_order_and_equivalent_encodings_count_once() {
+        assert_eq!(count((1, 29), (0, 28)), None);
+        assert_eq!(count((1, 28), (0, 29)), None);
+        assert_eq!(count((1, 28), (0, 28)), Some(0));
+        assert_eq!(count((2, 27), (20, 28)), Some(1));
+        assert_eq!(count((0, 28), (2, 28)), Some(3));
+        assert_eq!(count((0, 28), (1_i128 << 64, 28)), Some((1_u128 << 64) + 1));
+    }
+
+    #[test]
+    fn adjacent_and_skipped_bands() {
+        assert_eq!(count((M, 28), (M / 10 + 1, 27)), Some(2));
+        assert_eq!(count((M, 28), (M / 10 + 1, 26)), None);
+        assert_eq!(count((M, 27), (M / 10 + 1, 26)), Some(2));
+        assert_eq!(count((L / 10 - 1, 26), (L, 27)), Some(2));
+        assert_eq!(count((L / 10 - 2, 27), (L + 2, 28)), Some(5));
+    }
+
+    #[test]
+    fn inclusive_partial_lengths_and_checked_sum() {
+        let next = (M / 10 + 1, 27);
+        assert_eq!(count((L, 28), (M, 28)), None);
+        assert_eq!(count((L, 28), next), None);
+        assert_eq!(count((L / 10 - 1, 27), (M, 28)), None);
+        assert_eq!(count((L + 1, 28), next), None);
+        assert_eq!(count((L + 2, 28), next), Some(u128::MAX));
     }
 }

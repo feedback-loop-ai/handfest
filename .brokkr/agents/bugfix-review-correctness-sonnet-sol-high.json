@@ -1,0 +1,35 @@
+{
+  "description": "Check correctness and test coverage at high effort.",
+  "charter": "charters/review-correctness.md",
+  "models": [
+    "sonnet",
+    "sol"
+  ],
+  "efforts": {
+    "sonnet": "high",
+    "sol": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  },
+  "results": [
+    "clean",
+    "residual",
+    "security-hold"
+  ]
+}

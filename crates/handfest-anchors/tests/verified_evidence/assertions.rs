@@ -1796,6 +1796,7 @@ fn hf107_bulk_and_snapshot_same_id_replacement_and_merge() {
         let v2 = verify_revocation_fido2_ed25519(second).unwrap();
         assert_eq!(v1, v2);
         let id = v1.ast.revocation_id();
+        // Equal cutoffs keep the first admitted value and its own evidence.
         let check = |snap: &RevocationSnapshot, latest: bool| {
             assert_eq!(snap.len(), 1);
             let winner = snap_get(snap, &id);
@@ -1810,21 +1811,37 @@ fn hf107_bulk_and_snapshot_same_id_replacement_and_merge() {
                 Err(EvidenceBindingError::WrongEnvelope)
             );
         };
-        check(&recorded_bulk(first, second).unwrap(), true);
+        check(&recorded_bulk(first, second).unwrap(), false);
         second_refusal(first, second);
-        check(&recorded_bulk(first, second).unwrap(), true);
+        check(&recorded_bulk(first, second).unwrap(), false);
         let mut a = RevocationSnapshot::new();
         let mut b = RevocationSnapshot::new();
         assert_eq!(a.insert(v1).unwrap(), id);
         assert_eq!(b.insert(v2.clone()).unwrap(), id);
         let mut inserted = a.clone();
         assert_eq!(inserted.insert(v2).unwrap(), id);
-        check(&inserted, true);
+        check(&inserted, false);
         let mut merged = a.clone();
         merged.extend_from(&b);
-        check(&merged, true);
+        check(&merged, false);
         check(&a, false);
         check(&b, true);
+    }
+    // A strictly earlier cutoff replaces the value together with its evidence.
+    let sign = crate::shared_fixtures::cutoffs::signed;
+    for (late, early) in [(0x01, 0x05), (0x05, 0x01)] {
+        let (old, new) = (sign((60, 120, late, 1)), sign((0, 120, early, 2)));
+        let [mut target, mut source] = [&old, &new].map(|signed| {
+            let mut snap = RevocationSnapshot::new();
+            let value = verify_revocation_fido2_ed25519(signed).unwrap();
+            snap.insert(value).unwrap();
+            snap
+        });
+        target.extend_from(&source);
+        source.extend_from(&target);
+        for snap in [target, source] {
+            check_flags(&new, snap.iter().next().unwrap().1, early == 0x05);
+        }
     }
 }
 

@@ -1,0 +1,16 @@
+{
+  "feature": "066-hf-104",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-core/src/ast/decimal.rs",
+        "crates/handfest-core/src/lattice/domain.rs",
+        "crates/handfest-core/tests/gate_tests.rs",
+        "crates/handfest-core/tests/lattice_tests.rs"
+      ]
+    }
+  ]
+}

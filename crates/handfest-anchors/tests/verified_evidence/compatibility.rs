@@ -366,61 +366,51 @@ fn hf107_v1_envelopes_noncanonical_labels_postconditions_and_canonical_kinds() {
         verify_revocation_ed25519(&r).unwrap(),
     );
     let reg = AnchorRegistry::default_registry();
-    // LOCAL_KEY and robot round-trip in both object & positional forms; actor wins over assurance in postconditions
-    let mut g_lk = g.clone();
-    g_lk.assurance = "LOCAL_KEY".into();
-    let mut r_lk = r.clone();
-    r_lk.assurance = "LOCAL_KEY".into();
-    for raw in [
-        serde_json::to_string(&g_lk).unwrap(),
-        to_positional_grant(&g_lk),
+    // Unknown labels survive decode, re-encode and re-decode in both JSON forms. Each decoded input is then
+    // refused with its exact string by every verifier path, actor first when both labels are unknown.
+    let unknown_level = AnchorError::InvalidAssurance("LOCAL_KEY".into());
+    let unknown_actor = AnchorError::InvalidActorKind("robot".into());
+    for (level, actor, exp) in [
+        ("LOCAL_KEY", "human", &unknown_level),
+        ("local_key", "robot", &unknown_actor),
+        ("LOCAL_KEY", "robot", &unknown_actor),
     ] {
-        let d: SignedMandate = serde_json::from_str(&raw).unwrap();
-        assert_eq!(d.assurance, "LOCAL_KEY");
-        assert_eq!(
-            verify_ed25519(&d).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
-        assert_eq!(
-            reg.verify(&d).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
-        assert_eq!(
-            verify_verifier_postconditions(&d, &vg).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
+        let relabel = |raw: &str| {
+            raw.replacen("\"local_key\"", &format!("\"{level}\""), 1)
+                .replacen("\"human\"", &format!("\"{actor}\""), 1)
+        };
+        let (g_obj, r_obj) = (relabel(HIST_GRANT_JSON), relabel(HIST_REV_JSON));
+        let (mut mg, mut mr) = (g.clone(), r.clone());
+        (mg.assurance, mg.actor_kind) = (level.into(), actor.into());
+        (mr.assurance, mr.actor_kind) = (level.into(), actor.into());
+        for raw in [g_obj.clone(), to_positional_grant(&mg)] {
+            let decoded: SignedMandate = serde_json::from_str(&raw).unwrap();
+            let encoded = serde_json::to_string_pretty(&decoded).unwrap() + "\n";
+            assert_eq!(encoded, g_obj);
+            let again: SignedMandate = serde_json::from_str(&encoded).unwrap();
+            for d in [&decoded, &again] {
+                assert_eq!(d, &mg);
+                assert_eq!(&verify_ed25519(d).unwrap_err(), exp);
+                assert_eq!(&reg.verify(d).unwrap_err(), exp);
+                assert_eq!(&verify_verifier_postconditions(d, &vg).unwrap_err(), exp);
+            }
+        }
+        for raw in [r_obj.clone(), to_positional_rev(&mr)] {
+            let decoded: SignedRevocation = serde_json::from_str(&raw).unwrap();
+            let encoded = serde_json::to_string_pretty(&decoded).unwrap() + "\n";
+            assert_eq!(encoded, r_obj);
+            let again: SignedRevocation = serde_json::from_str(&encoded).unwrap();
+            for d in [&decoded, &again] {
+                assert_eq!(d, &mr);
+                assert_eq!(&verify_revocation_ed25519(d).unwrap_err(), exp);
+                assert_eq!(&reg.verify_revocation(d).unwrap_err(), exp);
+                assert_eq!(
+                    &verify_revocation_verifier_postconditions(d, &vr).unwrap_err(),
+                    exp
+                );
+            }
+        }
     }
-    for raw in [
-        serde_json::to_string(&r_lk).unwrap(),
-        to_positional_rev(&r_lk),
-    ] {
-        let d: SignedRevocation = serde_json::from_str(&raw).unwrap();
-        assert_eq!(d.assurance, "LOCAL_KEY");
-        assert_eq!(
-            verify_revocation_ed25519(&d).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
-        assert_eq!(
-            reg.verify_revocation(&d).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
-        assert_eq!(
-            verify_revocation_verifier_postconditions(&d, &vr).unwrap_err(),
-            AnchorError::InvalidAssurance("LOCAL_KEY".into())
-        );
-    }
-    let mut g_both = g_lk;
-    g_both.actor_kind = "robot".into();
-    let mut r_both = r_lk;
-    r_both.actor_kind = "robot".into();
-    assert_eq!(
-        verify_verifier_postconditions(&g_both, &vg).unwrap_err(),
-        AnchorError::InvalidActorKind("robot".into())
-    );
-    assert_eq!(
-        verify_revocation_verifier_postconditions(&r_both, &vr).unwrap_err(),
-        AnchorError::InvalidActorKind("robot".into())
-    );
 }
 #[test]
 fn hf107_v1_envelopes_canonical_assurances_and_actor_kinds() {
