@@ -46,7 +46,7 @@ Every row below was rechecked on the planning revision `379b2ac76` by reading so
 | RD-06 | The stored row layout, entry-hash input and signing-byte layout are unchanged by the pending merge. | Compare schema, hash input and payload construction. | Holds. The schema is unchanged since `f49a673`, and hash input and payload construction since `3581cdd17`. |
 | RD-07 | The ledger depends on core and has no dependency on anchors. | The crate dependency graph and feature sets. | Holds by reading manifests and lockfile: the ledger depends on core, not on anchors, and its features add no dependency. No Rust toolchain is reachable from this seat, so the dependency tree stays delivery evidence. |
 | RD-08 | The existing tests named above exist, and the test files that would take new cases are below 2,000 lines. | Test inventory, gap list and file sizes, including `crates/handfest-core/tests/evidence_tests.rs` at 1,751 lines and `crates/handfest-cli/src/main_tests.rs` at 1,991, which has no room for new cases. | Counts corrected from 1,750 and 1,994. The named tests exist, the gap list is corrected above, and the eight planned paths are free. |
-| RD-09 | Main changes absent from this checkout, including the receipt work of HF-109, add no consumer of these fields. | Diff current main against this revision for the files and symbols above. | **Changed.** HF-109 is merged and adds one consumer of the typed actor kind, the receipt commitment above. It adds no reader or writer of label or signature text and no second definition. Requirements are unchanged; the design consumer map and search classification must name it. |
+| RD-09 | Main changes absent from this checkout, including the receipt work of HF-109, add no consumer of these fields. | Diff current main against this revision for the files and symbols above. | **Changed.** HF-109 is merged and adds one consumer of the typed actor kind, the receipt commitment above. It adds no reader or writer of label or signature text and no second definition. Requirements are unchanged. The design consumer map and search classification [now name it](#returned-to-design-and-tasks). |
 | RD-10 | Gate status is unknown: no gate was run for planning. One planning review compiled the affected crates offline, which is not gate evidence, and the baseline refers to compilation and test failures in `POST-65.md`, which this checkout lacks. | Run the SC-009 gates on the prepared revision before any change, and report any failure there separately from HF-902 changes. | **Open** for the implementer. No gate, build or test was run. [HF-105's record](../../docs/reference/p256-conformance.md) says four ledger tests can fail on this host's disk and that HF-910 owns the defect. `POST-65.md` is still absent. |
 
 ### Design assumptions
@@ -59,7 +59,7 @@ The `DA-01` to `DA-07` rows of the [plan](plan.md#assumptions-tied-to-the-planni
 | DA-02 | The named functions are present in source. | Compile the tests and the public driver. |
 | DA-03 | The static premise holds: manifests and lockfile are identical at `f49a673` and `379b2ac76`, and the schema and SQLite ledger sources are unchanged. | Build the driver on `f49a673` and run both historical directions. |
 | DA-04 | Nothing to check without a build. | Capture the pair values from the prepared revision. |
-| DA-05 | Holds: all eight paths are free. | None. |
+| DA-05 | Holds: all eight paths are free. | Repeat on the prepared revision. |
 | DA-06 | Holds: the files that word the refusals and decide the orders are unchanged. | Repeat on the prepared revision. |
 | DA-07 | Holds: `exercise_authenticated_pair` still supplies a malformed proof with `0G`. | Run the test. |
 
@@ -74,11 +74,13 @@ The `DA-01` to `DA-07` rows of the [plan](plan.md#assumptions-tied-to-the-planni
 
 ### Returned to design and tasks
 
-| Owner | Statement to correct |
-| --- | --- |
-| Design | The plan and research call `3581cdd17` the planning revision and the HF-107 merge pending, including two rejected alternatives in the research, and DA-03 compares `f49a673` with that revision. The quickstart calls it the planning revision too; its scope control still runs, because the commit is an ancestor of the planning revision. |
-| Design | The consumer map and search classification omit the HF-109 receipt tag. The evidence list omits the existing proof under [Observed state](#observed-state-at-the-planning-revision). |
-| Tasks | The task list calls HF-107 unmerged, and it and the requirements checklist name `3581cdd17` as the source they were judged on. |
+The specification recheck on `379b2ac76` found these statements before the design and tasks were rechecked. All are corrected and none is left open. The rows are kept as history.
+
+| Owner | Statement found then | Corrected in |
+| --- | --- | --- |
+| Design | The plan and research called `3581cdd17` the planning revision and the HF-107 merge pending, including two rejected alternatives in the research, and DA-03 compared `f49a673` with that revision. The quickstart called it the planning revision too; its scope control still ran, because the commit is an ancestor of the planning revision. | `f5a2cc7` |
+| Design | The consumer map and search classification omitted the HF-109 receipt tag. The evidence list omitted the existing proof under [Observed state](#observed-state-at-the-planning-revision). | `f5a2cc7`, `00021e6` |
+| Tasks | The task list called HF-107 unmerged, and it and the requirements checklist named `3581cdd17` alone as the source they were judged on. | `302361d`, `af5351e` |
 
 ## User scenarios
 
