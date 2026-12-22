@@ -25,6 +25,8 @@ The script replays the [twelve steps](../../.brokkr/state/tasks/handfest-roadmap
 
 ### 2. Candidate
 
+At each commit of the [order of work](plan.md#order-of-work), not only at the end, run the locked workspace tests and the hook suite.
+
 ```bash
 export CARGO_NET_OFFLINE=true
 cargo fmt --all -- --check
@@ -103,4 +105,5 @@ Apply each change in a temporary copy, require the named test to fail, restore, 
 | Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
 | Discovery omits only certain refusals | `hf108_discovery_foreclosure` |
 | Hook exactly-one check | hook case `hf108 hook choice` |
-| Templates name a policy | hook case `hf108 template flags` |
+| Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |
+| Templates name a policy | `assert_mcp_args_safe` on the shipped templates, and hook case `hf108 template flags` on the installed copies |
