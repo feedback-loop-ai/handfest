@@ -1,10 +1,10 @@
 # HF-902 requirements quality checklist
 
-These items judge the written requirements against the brief and the source at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`. A checked box is not implementation or test evidence: no gate was run, and the compile made by one planning review is not gate evidence. The quickstart search and scope blocks were run at that revision. Delivery progress stays in the [task list](../tasks/handfest.md). Source-dependent items are rechecked after HF-107 merges into main.
+These items judge the written requirements against the brief and the source at the planning revision `379b2ac76dbca0d1c0b8dc67ebb93bf40dd015e2`, whose product tree is main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-107 merged. They were first judged on the unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c` and rechecked after the merge. A checked box is not implementation or test evidence: no gate was run, nothing was compiled on the planning revision, and the compile made by one planning review is not gate evidence. The quickstart search and scope blocks passed again on a head that differs from the planning revision by planning files alone, so the scope block's final comparison proves nothing yet. Delivery progress stays in the [task list](../tasks/handfest.md). Source-dependent items are rechecked on the implementation's prepared revision.
 
 ## Functional requirements
 
-- [X] CHK001 FR-001 is bounded: it separates the canonical definitions from the scheme validators, and the ledger wrappers, anchor codecs and decoders read in source delegate as it describes, and the controlled searches run and show the nine label spellings defined in core.
+- [X] CHK001 FR-001 is bounded: it separates the canonical definitions from the scheme validators, and the ledger wrappers, anchor codecs and decoders read in source delegate as it describes, and the controlled searches run and show the nine label spellings defined in core. The HF-109 receipt commitment, found by reading, tags a typed actor kind and reads or writes no label, assurance or signature text.
 - [X] CHK002 FR-002 lists every accepted spelling, and the lists match the core formatter for all four actor kinds and five assurance labels.
 - [X] CHK003 FR-003 states the syntax and fault order unambiguously, matching the core signature check.
 - [X] CHK004 FR-004 and its table name an order for each consumer that matches anchor validation, registry lookup, both postcondition and attachment paths, evidence binding, ledger write, stored-row decoding, all twelve scheme verifier functions and the three validators.
@@ -31,4 +31,4 @@ These items judge the written requirements against the brief and the source at `
 ## Coverage of the set
 
 - [X] CHK020 Every user story has functional requirements, success criteria, implementation tasks and proof tasks.
-- [X] CHK021 Refusal cases, compatibility regressions, out-of-scope work and revision-dependent assumptions are stated, with no unresolved question.
+- [X] CHK021 Refusal cases, compatibility regressions, out-of-scope work, revision-dependent assumptions and the statements that depend on the unmerged HF-110, HF-910, HF-907 and HF-904 are stated, with no unresolved question.
