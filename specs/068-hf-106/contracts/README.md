@@ -1,0 +1,102 @@
+# HF-106 interfaces
+
+## Interface
+
+### Packet blocks
+
+The packet is Markdown. A fence starts at column 0 with three backticks and ends with a line of exactly three backticks. These three info strings are the whole set.
+
+| Info string | Content |
+| --- | --- |
+| `sh packet:<id> tools:<name>,<name>` with an optional final `network` | Commands run as one `bash` script from the repository root |
+| `expect:<id>` | One rule per line: `<count> <prefix>`. Exactly `count` output lines start with `prefix` |
+| `text` | Prose or a template. Never run |
+
+An `<id>` matches `[a-z0-9-]+` and is unique. `count` is a positive integer. An offline command needs exactly one `expect` block with at least one rule. A network command may have one. It documents what the reviewer should see.
+
+Illustrative shape:
+
+````text
+```sh packet:corpora tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --show-output
+```
+
+```expect:corpora
+1 HF105 {"check":"p256_conformance_nist_sigver","counts":{"accepted":3,"declared":15,"executed":15,"refused":12,"unsupported":0}}
+```
+````
+
+### Required commands
+
+| ID | Command | Expected |
+| --- | --- | --- |
+| `fetch` (network) | `cargo fetch --locked` | exit 0 |
+| `reviewed-files` | `sha256sum --check --strict` over a here-document of the [reviewed files](../data-model.md#reviewed-files) | one `<path>: OK` per file |
+| `toolchain` | `cargo --version`, `rustc --version` | `cargo 1.98.0 ` and `rustc 1.98.0 ` |
+| `corpora` | `cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --show-output` | the NIST line above; `p256_conformance_wycheproof_p1363` with 173, 262, 241, 68, 21 and `p256_conformance_fixture_integrity` with 5, 5, 5, 0, 0 (accepted, declared, executed, refused, unsupported); `test result: ok. 28 passed; 0 failed; 0 ignored;` |
+| `primitive` | `cargo test --offline --locked -p handfest-anchors --lib -- --exact` with the five `p256::tests::` names | `test result: ok. 5 passed; 0 failed; 0 ignored;` |
+| `adapter-ssh-sk` | the same package with `--lib ssh_sk_p256::tests::p256_conformance_ssh_sk -- --exact --show-output` | summary 2, 4, 4, 2, 0 and `test result: ok. 1 passed; 0 failed; 0 ignored;` |
+| `adapter-webauthn` | the same with `webauthn_p256::tests::p256_conformance_webauthn` | summary 1, 6, 6, 5, 0 and one passed |
+| `mcp-revocation` | `cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance` | one passed |
+| `duplicate-versions` | `awk -F'"' '/^name = /{print $2}' Cargo.lock \| sort \| uniq -d \| paste -sd, -` | `getrandom,syn` |
+| `nist-upstream` (network) | Download the CAVP archive into a `mktemp -d` directory, check SHA-256, and `cmp` the `186-4ecdsatestvectors/SigVer.rsp` member read with `python3 -I` | exit 0 |
+| `wycheproof-upstream` (network) | `curl` the corpus and `LICENSE` at commit `c0cfeee0654850a5f407628a00381e6e685227cd` and `cmp` | exit 0 |
+| `upstream-statements` (network) | `curl` the `p256` `README.md` and `Cargo.toml` at commit `27e62fdf973ef5f1b0a81d4577bec0aa323cde5f` and check the copy digests in [research](../research.md#earlier-statements) | exit 0. A mismatch withdraws the statements drawn from the copy |
+| `crate-archives` (network) | `curl` the 0.14.0 and 0.13.2 archives from `https://static.crates.io/crates/p256/` and check the index checksums | exit 0 |
+
+The NIST archive URL and every fixture digest are in the [HF-105 sources](../../../docs/reference/p256-conformance.md#sources). The packet repeats the values, so it stands alone. Downloads use `curl --fail --location --proto '=https'`, are never executed and are written only to a new temporary directory.
+
+The packet also states: clone and checkout steps, the revision from `git log -1 --format=%H -- docs/reference/p256-review-packet.md scripts/check-review-packet.py`, the base commit `552f6662922a54398e3e20124a4b0cbf60648f4e`, review scope and open questions, Rust 1.98.0, no crate features selected, Linux x86_64 as the only internally tested platform, what the commands do not cover, and the report fields.
+
+The open questions are at least: arithmetic carries, reductions and constants; exceptional cases of point addition and doubling; `x_R` at or above `n`; SEC1 and scalar validation; SSH mpint and DER strictness; the two S forms accepted by SSH-SK; the constant-time comment; and the signed transcript each adapter builds.
+
+### Runner
+
+`python3 scripts/check-review-packet.py [--repo DIR]`, where `DIR` defaults to the repository holding the script. The packet path is fixed at `docs/reference/p256-review-packet.md`.
+
+#### Execution
+
+Clone `HEAD` of `DIR` with `--no-hardlinks` into a new temporary directory and read the packet from the clone. Git runs with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`. Each block runs as `bash --noprofile --norc -e -u -o pipefail -c <block>` with standard output and error merged, `LC_ALL=C`, `CARGO_NET_OFFLINE=true`, `CARGO_TERM_COLOR=never`, `RUSTUP_AUTO_INSTALL=0` and `CARGO_TARGET_DIR` inside the temporary directory. The runner inherits the umask. Every block is attempted, so one failure does not hide another.
+
+#### Output
+
+One line per command in packet order, then a summary.
+
+```text
+PASS <id>
+FAIL <id>: exit status <n>
+FAIL <id>: expected <count> line(s) starting '<prefix>', found <m>
+NOT-VERIFIED <id>: needs network
+NOT-VERIFIED <id>: tool '<name>' not available
+SUMMARY passed=<n> failed=<n> not_verified=<n> revision=<sha> umask=<octal>
+```
+
+The last 40 output lines of a failed command go to standard error. A digest failure names the file there.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every offline command ran and passed. Network commands are listed as not verified |
+| 1 | A command failed, or the packet or repository was refused |
+| 2 | Nothing failed, and at least one offline command lacked a tool |
+
+#### Refusals
+
+Each prints `REFUSED: <reason>` and exits 1 without running a command: not a Git repository or clone failure; packet absent from committed content; unterminated, indented or tilde fence; unknown info string, including an untagged or plain `sh` fence; malformed or duplicate id; missing `tools`; duplicate or orphan `expect`; offline command without rules; malformed rule or count below 1; no offline command.
+
+### Runner tests
+
+`python3 scripts/test-review-packet.py` uses `unittest`.
+
+- Temporary repositories cover each exit code, each output line form and each refusal with its exact message; a committed file altered under `sha256sum`; an uncommitted edit that must not reach the clone; a network block that would leave a marker and must not run; a missing tool; a canary variable that must not reach a command.
+- One test requires that the network ids of the real packet are exactly `fetch`, `nist-upstream`, `wycheproof-upstream`, `upstream-statements` and `crate-archives`, so no command leaves the offline set unnoticed.
+- `PacketControls` clones this repository, commits one damage at a time and runs the whole packet: a command replaced by `false`, a line added to `p256.rs`, and `"accepted":3,` changed to `"accepted":4,`. Each must exit 1 and name the item. The restored clone must exit 0. These need Cargo and the populated cache, and fail without them.
+
+Test commits use `user.name=packet-test` and `user.email=none`.
+
+## Compatibility
+
+No product interface, wire format, error, receipt, configuration or ledger schema changes, and nothing migrates. The two scripts and two documents are new. They do not join CI, the release workflow or `cargo test`.
+
+The runner needs Linux with Python 3, `git`, `bash`, GNU coreutils, `awk`, the pinned toolchain and a C compiler and linker, which the bundled SQLite of the MCP check needs. Each Cargo command therefore declares `tools:cargo,cc`. A build environment that depends on a variable outside the list above fails rather than passes. Other platforms are not tested. A reviewer without the runner can execute each block by hand and compare the rules.
+
+The expected lines depend on the `HF105` output format of the existing tests and on libtest's summary line. A change to either, or to a reviewed file, fails the runner and calls for a new packet revision.
