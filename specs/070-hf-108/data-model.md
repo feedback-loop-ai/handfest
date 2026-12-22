@@ -98,8 +98,18 @@ Subsumption uses the existing `ResourceSel::subsumes`. The overlap test is a new
 | Tenant `acme` chosen, rule `*` of tenant `globex` owned by Alice, rule `*` of tenant `acme` owned by Bob | Listed, the refusing rule is of another tenant |
 | Rule `*` for another action owned by Bob | Omitted, no rule for that action |
 | Rule `*` for another action owned by Alice, rule `*` for the mapped action owned by Bob | Listed, the refusing rule is for another action |
+| Rule `acme/*` owned by Bob, fixed resource ID `other/x`, grant `ON *` | Omitted, no rule covers the fixed ID |
+| Rule `acme/*` owned by Bob, fixed resource ID `acme/x`, grant `ON *` | Listed, the rule covers the fixed ID |
+| Rule `*` owned by Bob with a requirement the chain does not meet | Omitted, unmet evidence |
+| Rule `*` owned by Bob with a requirement the chain meets | Listed |
+| Rule `*` owned by Bob with no requirement, one hop altered after verification | Omitted, binding failure |
+| Rule `*` owned by Bob with no requirement, the same chain unaltered | Listed |
+| Rule `acme/*` of kind `repo` owned by Bob, grant `ON` `other/*` of kind `repo` and `acme/*` of kind `board`, tool mapped to `repo` | Omitted, the grant pattern of the other kind does not count |
+| Rule `acme/*` of kind `repo` owned by Bob, grant `ON` `acme/*` of kind `repo` and `other/*` of kind `board`, tool mapped to `repo` | Listed |
 
-Three of these rows are the fixtures of the guard controls, because each stays omitted through one clause alone. Removing that clause must list the tool.
+With a fixed resource ID, foreclosure must equal the policy's own refusal in both directions.
+
+Three of the pattern rows are the fixtures of the pattern clause controls, because each stays omitted through one clause alone. Removing that clause must list the tool. The kind, tenant, action, fixed ID, evidence, binding and grant-kind rows are the fixtures of the controls named for them in the [guard table](quickstart.md#guard-removal).
 
 | Clause | Fixture | Test |
 | --- | --- | --- |

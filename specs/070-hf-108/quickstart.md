@@ -120,6 +120,10 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Resource-kind filter in discovery | `hf108_discovery_kind_filter`, on both kind examples of the data model |
 | Tenant filter in discovery | `hf108_discovery_tenant_filter`, on both tenant examples of the data model |
 | Action filter in discovery | `hf108_discovery_action_filter`, on both action examples of the data model |
+| Fixed resource ID used in discovery | `hf108_discovery_static_resource`, on both fixed ID examples |
+| Requirements applied in discovery | `hf108_discovery_unmet_evidence`, on both requirement examples |
+| Binding checked in discovery | `hf108_discovery_binding_failure`, on both binding examples |
+| Grant patterns of another kind ignored in discovery | `hf108_discovery_grant_kind`, on both grant-kind examples |
 | Owner compared at the root | `hf108_later_hop_owner_refused` |
 | Every overlapping rule consulted | `hf108_overlap_order_independent` |
 | Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |
