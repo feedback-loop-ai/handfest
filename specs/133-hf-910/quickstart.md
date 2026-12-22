@@ -99,7 +99,7 @@ done
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
 
-Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists the test's own read lock under the device and inode that `stat` gives for the ledger. A btrfs subvolume or an overlay mount can fail the second condition in the initial namespace.
+Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists the test's own read lock under the device and inode that `stat` gives for the ledger. A btrfs subvolume or an overlay mount can fail the second condition in the initial namespace. If the second condition holds but `/proc` is mounted with `hidepid` and `/proc/2/comm` cannot be read, the test cannot decide. It accepts either candidate outcome when both callers agree, and prints which one it saw. Record that line.
 
 The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
 

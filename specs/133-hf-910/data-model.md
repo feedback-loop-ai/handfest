@@ -74,3 +74,14 @@ So recovery is never reported from one pass, and the deadline adds no shorter pa
 ### Descriptor registry
 
 `ActiveHandleRegistry.deferred_fds` keeps its rules. Added: before a journal raw open, an entry is dropped when its descriptors have link count zero and no handle counts that inode. No path can reach such a file, so closing it releases no lock another opener depends on.
+
+Also added: `reader_journal_fds`, a second set with the same key, for journals opened by an already open reader. The cap of 64 does not count it. The base ran no journal probe there, so the probe must not bring a cap refusal to a read the base accepted.
+
+| Raw open | Order |
+| --- | --- |
+| Journal, `Reader` | reuse a descriptor of that inode from either set; else open without a capacity check, then retain it in `reader_journal_fds` when the base rule would defer it or either set holds the inode, else close it |
+| Journal, `Open`, and every ledger header | reuse from `deferred_fds`; else the unchanged capacity check, which ignores the second set; else reuse from `reader_journal_fds`; else open, and defer by the unchanged rule |
+
+A descriptor opened for an inode that turns out to be in `reader_journal_fds` is retained there and never closed early. The unlinked release applies to both sets, and both are cleared when the last handle drops.
+
+The second set holds at most one linked journal per ledger with an open reader, because SQLite unlinks or reuses its journal. It can grow further only if something with write access to the directory keeps old journals linked under other names. If the process then runs out of descriptors, the probe fails to open the journal and refuses with the existing integrity error.

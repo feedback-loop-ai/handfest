@@ -24,7 +24,7 @@ Documented evidence limit: the writer of a journal that SQLite would read throug
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
 
-`Storage` and `Integrity` tell waiting outcomes from recovery without message text. The command line already reports them as `storage_error` and `invalid_ledger`.
+`Storage` and `Integrity` tell waiting outcomes from recovery without message text. On the command line only `audit --verify-witness` emits codes for a read-only ledger: `storage_error` for waiting outcomes, and for recovery `invalid_or_corrupt_ledger` at the open or `integrity_or_rollback_mismatch` during the audit. Plain `audit` and the ledger read in `verify` print the library message without a code. Plain `audit` puts `audit integrity check failed:` before every ledger error, busy included. This story does not change that text, so its reader must use the `ledger busy:`, `writer not established:` or `requires recovery` part of the message.
 
 No refusal returns a partial snapshot or changes the database or a sidecar.
 
@@ -52,6 +52,8 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Abandoned zero-magic journal, not established, open reader | snapshot | same |
 | Symlinked, non-file, unreadable or database-header journal, new open | `Integrity` | same |
 | Symlinked, non-file, unreadable or database-header journal, open reader | snapshot beside a live writer; otherwise snapshot or `Storage` | `Integrity` |
+| Open reader in a process that retains 64 descriptors beside a writable handle | snapshot | same |
+| New open in that process, uncached file | `Storage`, descriptor cap | same |
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Longest writer wait in one open | about 10.5 s | 5 s |
 
