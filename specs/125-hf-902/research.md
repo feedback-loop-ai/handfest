@@ -40,16 +40,17 @@ Quoted label literals and lowercase-hex predicates were searched with `git grep`
 | `"service"` in `handfest-exec/src/argv.rs` | A resource kind. |
 | Hex handling in `core/src/exact_json.rs`, `http/src/http1_target.rs`, `http/src/http1_wire.rs` | JSON escapes and HTTP framing. |
 | `is_ascii_hexdigit` in `anchors/src/openpgp.rs` and `piv.rs` | Fingerprint and slot identifiers, case-insensitive by their own rules. |
-| `handfest-approver/src/protocol.rs` single-line check on `signature_hex` | Frame safety. It accepts no spelling on its own authority, and verification still applies the syntax. |
+| `handfest-approver/src/protocol.rs` single-line checks on `assurance`, `actor_kind` and `signature_hex` | Frame safety. They accept no spelling on their own authority, and verification still applies the canonical rules. |
 
 None of these is a second definition of the three fields.
 
-The search looks for text, so it does not show where a typed field value is written in another form. The two such uses found by reading are classified here, and the patterns are left as they are.
+The search looks for text, so it does not show where a typed field value is written in another form. The uses below were found by reading, helped by a listing of the `Debug` format strings and variant `match` arms in shipping sources. The search patterns are left as they are. No shipping format string prints a whole proof or verified result with `Debug`.
 
 | Use | Classification |
 | --- | --- |
 | `encode_actor_kind` in [core `receipt/evidence.rs`](../../crates/handfest-core/src/receipt/evidence.rs), added by HF-109 | A one-byte tag, `0` to `3`, of a mandate proof's typed actor kind inside the receipt evidence commitment. It reads and writes no label text, assurance or signature text and is in no anchor envelope or stored revocation. It is not a second definition. |
-| Actor-kind mismatch messages in core [`revocation.rs`](../../crates/handfest-core/src/revocation.rs) and [`gate_errors.rs`](../../crates/handfest-core/src/gate_errors.rs) | The typed values printed with `Debug`, such as `Human`. Diagnostic text that no consumer parses as a field; FR-004 keeps it. |
+| Actor-kind mismatch messages: `ActorKindMismatch` and `ProofActorKindMismatch` in [anchor `error.rs`](../../crates/handfest-anchors/src/error.rs), `ActorKindMismatch` in core [`revocation.rs`](../../crates/handfest-core/src/revocation.rs), the proof-kind refusal in core [`gate_errors.rs`](../../crates/handfest-core/src/gate_errors.rs) and `HandoffActorKindMismatch` in core [`lattice`](../../crates/handfest-core/src/lattice/mod.rs) | The typed values printed with `Debug`, such as `Human`. Diagnostic text that no consumer parses as a field. Shipping source does not change, so each message stays as it is. |
+| The assurance mismatch message: `UnsupportedAssurance` in [anchor `error.rs`](../../crates/handfest-anchors/src/error.rs) | Both levels printed with `Debug`, such as `LocalKey`. The same diagnostic classification applies. |
 
 ### Cross-revision method
 
