@@ -1167,6 +1167,8 @@ fn tmux_admission_needs_live_authority() {
     let job = Job::of(&waiting.display);
     let record = job.open(STATE_FILE);
     flock(&record, FlockOperation::NonBlockingLockExclusive).unwrap();
+    // Its answer shows that no earlier work of the owner still samples the clock.
+    assert!(waiting.attempt.evaluate().unwrap().is_err());
     *held.lock().unwrap() = Some(record);
     let admitted = eventual_reply(&waiting.attempt.request_admission());
     assert_eq!(admitted, Ok(()));

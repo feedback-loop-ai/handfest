@@ -8,7 +8,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -219,13 +219,18 @@ impl Round {
 /// Directory of the fake client and private storage of its runs.
 struct Fake {
     directory: PathBuf,
+    storage: PathBuf,
     wait: WaitGate,
     round: Round,
 }
 
 impl Fake {
     fn new(directory: PathBuf, submission: &str) -> Self {
+        // The owner of an earlier run may still remove its files, so every run has its own storage.
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let run = RUNS.fetch_add(1, Ordering::SeqCst);
         let fake = Self {
+            storage: directory.join(format!("storage.{run}")),
             directory,
             wait: WaitGate::install(),
             round: Round::install(),
@@ -250,8 +255,6 @@ impl Fake {
         fake.set("status", "0");
         fake.set("diagnostic", "");
         fake.set("flood", "");
-        // Quarantined files of an earlier run would hide the current attempt.
-        let _ = fs::remove_dir_all(fake.storage());
         private_directory(&fake.storage());
         fake
     }
@@ -265,7 +268,7 @@ impl Fake {
     }
 
     fn storage(&self) -> PathBuf {
-        self.directory.join("storage")
+        self.storage.clone()
     }
 
     fn read(&self, name: &str) -> String {
