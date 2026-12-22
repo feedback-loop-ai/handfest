@@ -480,12 +480,25 @@ fn tmux_launch_hands_its_child_over_once() {
     assert_eq!(child.terminations.load(Ordering::SeqCst), 0);
 }
 
+/// Requires that the requester gives up on its own and returns the still living launch.
+fn require_expiry(launch: Launch<()>, clock: Clock, limit: Tick) -> Launch<()> {
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        let is_expired = matches!(launch.take(&clock, limit), Taken::Expired);
+        drop(done.send((is_expired, launch)));
+    });
+    let returned = finished.recv_timeout(Duration::from_secs(20));
+    let (is_expired, launch) = returned.expect("the requester waits past its limit");
+    assert!(is_expired);
+    launch
+}
+
 #[test]
 fn tmux_launch_creates_or_keeps_nothing_after_its_limit() {
     let clock = Clock::controlled(ORIGIN, false);
     clock.set_ns(tick(BUDGET).ns());
     let launch = Launch::<()>::start(&clock, tick(BUDGET), || panic!("a late process")).unwrap();
-    assert!(matches!(launch.take(&clock, tick(BUDGET)), Taken::Expired));
+    drop(require_expiry(launch, clock, tick(BUDGET)));
 
     // An offer that is seen only at the limit stays with the slot, which ends the child.
     let clock = Clock::controlled(ORIGIN, false);
@@ -505,7 +518,7 @@ fn tmux_launch_creates_or_keeps_nothing_after_its_limit() {
     };
     let launch = Launch::start(&watched, tick(BUDGET), spawn).unwrap();
     eventually("offer", || offered.load(Ordering::SeqCst));
-    assert!(matches!(launch.take(&watched, tick(0)), Taken::Expired));
+    let _abandoned = require_expiry(launch, watched, tick(0));
     let is_ended = || child.terminations.load(Ordering::SeqCst) == 1;
     eventually("termination by the slot", is_ended);
 }

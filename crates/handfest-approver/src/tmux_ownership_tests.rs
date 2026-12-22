@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use rustix::io::Errno;
 
 use super::terminal_tests::{new_slot, Recorded, LIMIT};
-use super::tests::{available, isolated_in, preloaded, Terminal};
+use super::tests::{available, isolated_in, preloaded, private_pipe, private_tempdir, Terminal};
 use super::tmux_control::CLEANUP_GRACE;
 use super::tmux_deadline::Clock;
 use super::tmux_modes::{DescriptorAdapter, SystemDescriptors};
@@ -34,7 +34,7 @@ struct Paths {
 
 impl Paths {
     fn new() -> Self {
-        let directory = tempfile::TempDir::new().unwrap();
+        let directory = private_tempdir();
         let display = directory.path().join("display.txt");
         fs::write(&display, "HANDFEST v1\nview").unwrap();
         Self {
@@ -125,7 +125,7 @@ fn tmux_restoration_failure_keeps_exclusive_ownership() {
     isolated_in(test, "capture_pipe", |_| {
         let paths = Paths::new();
         let terminal = Terminal::open(|_| {});
-        let (drain, output) = rustix::pipe::pipe().unwrap();
+        let (drain, output) = private_pipe();
         terminal.type_bytes(b"");
         let adapter = Recorded::new(|operation, index| {
             (operation == "set_attributes" && index >= 1).then_some(Errno::PERM)
@@ -241,7 +241,7 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
         let (answers, _writer) = preloaded(b"yes\n");
         let flags = rustix::fs::fcntl_getfl(&answers).unwrap();
         let retained = answers.try_clone().unwrap();
-        let (drain, output) = rustix::pipe::pipe().unwrap();
+        let (drain, output) = private_pipe();
         let mut adapter: Arc<dyn DescriptorAdapter> = Arc::new(SystemDescriptors);
         let mut open = streams(answers, output.try_clone().unwrap());
         match step {
@@ -316,7 +316,7 @@ fn popup_direct_publication_never_replaces_an_existing_result() {
     fs::write(&paths.result, "keep").unwrap();
     let (answers, writer) = preloaded(b"yes\n");
     drop(writer);
-    let (_drain, output) = rustix::pipe::pipe().unwrap();
+    let (_drain, output) = private_pipe();
     let report = paths.run(
         new_slot(),
         Arc::new(SystemDescriptors),
@@ -381,7 +381,7 @@ fn popup_library_entry_vetoes_shared_read_ahead() {
             assert_eq!(rustix::io::write(&writer, sent), Ok(sent.len()));
             drop(writer);
             let console = stdout().try_clone_to_owned().unwrap();
-            let (drain, output) = rustix::pipe::pipe().unwrap();
+            let (drain, output) = private_pipe();
             dup2_stdout(&output).unwrap();
             let outcome = run_internal_popup_prompt(&paths.display, &paths.result, LIMIT);
             dup2_stdout(&console).unwrap();
@@ -419,7 +419,7 @@ impl Pipes {
     fn answering(answer: &[u8]) -> Self {
         let (answers, writer) = preloaded(answer);
         drop(writer);
-        let (drain, output) = rustix::pipe::pipe().unwrap();
+        let (drain, output) = private_pipe();
         Self {
             paths: Paths::new(),
             slot: new_slot(),
@@ -648,6 +648,15 @@ fn popup_direct_request_checks_its_limits_and_paths() {
         assert!(refusal.starts_with("failed to create tmux result file: "));
         assert!(refusal.contains(detail), "{refusal}");
     }
+    // An expired request does not even look at the streams.
+    isolated_in(test, "expired", |_| {
+        let _held = PROCESS_STREAMS.acquire().unwrap();
+        let expired = run_internal_popup_prompt(&absent, &absent, Duration::ZERO);
+        assert_eq!(expired, Ok(InternalPopupOutcome::TimedOut));
+        let refused = run_internal_popup_prompt(&absent, &absent, LIMIT).unwrap_err();
+        let detail = "internal popup prompt process input is already in use".to_string();
+        assert_eq!(refused, PromptError::Io(detail));
+    });
     isolated_in(test, "relative", |fixture| {
         std::env::set_current_dir(&fixture).unwrap();
         let approved = Ok(InternalPopupOutcome::Approved);

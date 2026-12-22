@@ -530,6 +530,15 @@ mod boundary_tests {
         }
         fs::write(&control, original).unwrap();
         assert!(probe.is_live());
+        // The held record proves nothing once its tree has another name.
+        let (root, moved) = (
+            attempt.paths.root(),
+            attempt.paths.root().with_extension("x"),
+        );
+        fs::rename(&root, &moved).unwrap();
+        assert_eq!(probe.observe(), Lease::Revoked(None));
+        fs::rename(&moved, &root).unwrap();
+        assert!(probe.is_live());
 
         // Only a complete consistent slot behind a released lock names the cutoff.
         let cutoff = Cutoff::at(Tick::from_ns(7));
@@ -579,6 +588,62 @@ mod boundary_tests {
         assert!(matches!(directory.receive(1), Err(RoleFailure::Failed(_))));
         let closed = Channel::new(fs::File::open("/dev/null").unwrap().into());
         assert_eq!(closed.receive(1), Ok(Received::Closed));
+    }
+
+    #[test]
+    fn internal_popup_invocation_parses_and_rejects_invalid_timeout_or_missing_display() {
+        let inv = parse_invocation_from([
+            "handfest-approver",
+            "--internal-popup-prompt",
+            "--display-file",
+            "/tmp/nonexistent-handfest-display-file.txt",
+            "--result-file",
+            "/tmp/nonexistent-handfest-result-file.txt",
+            "--timeout-ms",
+            "0",
+        ])
+        .expect("parse internal popup invocation");
+        let Invocation::InternalPopup(popup_cli) = inv else {
+            panic!("expected InternalPopup invocation");
+        };
+        assert!(popup_cli.internal_popup_prompt);
+        let zero_err = run_internal_popup(popup_cli).unwrap_err();
+        assert!(zero_err.contains("--timeout-ms must be greater than 0"));
+
+        let over_max = (handfest_approver::MAX_TIMEOUT.as_millis() + 1).to_string();
+        let inv_over = parse_invocation_from([
+            "handfest-approver",
+            "--internal-popup-prompt",
+            "--display-file",
+            "/tmp/nonexistent-handfest-display-file.txt",
+            "--result-file",
+            "/tmp/nonexistent-handfest-result-file.txt",
+            "--timeout-ms",
+            &over_max,
+        ])
+        .unwrap();
+        let Invocation::InternalPopup(over_cli) = inv_over else {
+            panic!("expected InternalPopup invocation");
+        };
+        let over_err = run_internal_popup(over_cli).unwrap_err();
+        assert!(over_err.contains("--timeout-ms must not exceed"));
+
+        let inv_missing = parse_invocation_from([
+            "handfest-approver",
+            "--internal-popup-prompt",
+            "--display-file",
+            "/tmp/nonexistent-handfest-display-file.txt",
+            "--result-file",
+            "/tmp/nonexistent-handfest-result-file.txt",
+            "--timeout-ms",
+            "5000",
+        ])
+        .unwrap();
+        let Invocation::InternalPopup(missing_cli) = inv_missing else {
+            panic!("expected InternalPopup invocation");
+        };
+        let missing_err = run_internal_popup(missing_cli).unwrap_err();
+        assert!(missing_err.contains("failed to stat tmux display file"));
     }
 
     /// Child whose observation itself breaks.

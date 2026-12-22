@@ -7,6 +7,7 @@ mod native;
 
 use std::fs;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -33,6 +34,7 @@ impl RefusingJob {
     fn new(server: &Server, name: &str) -> Self {
         let directory = server.directory.join(name);
         fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         for fifo in ["barrier", "diagnostic"] {
             let made = Command::new("mkfifo").arg(directory.join(fifo)).status();
             assert!(made.unwrap().success());

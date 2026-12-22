@@ -279,62 +279,6 @@ fn cli_parses_webauthn_p256_and_its_biometric_key_alias() {
     );
 }
 
-#[test]
-fn internal_popup_invocation_parses_and_rejects_invalid_timeout_or_missing_display() {
-    let inv = parse_invocation_from([
-        "handfest-approver",
-        "--internal-popup-prompt",
-        "--display-file",
-        "/tmp/nonexistent-handfest-display-file.txt",
-        "--result-file",
-        "/tmp/nonexistent-handfest-result-file.txt",
-        "--timeout-ms",
-        "0",
-    ])
-    .expect("parse internal popup invocation");
-    let Invocation::InternalPopup(popup_cli) = inv else {
-        panic!("expected InternalPopup invocation");
-    };
-    assert!(popup_cli.internal_popup_prompt);
-    let zero_err = run_internal_popup(popup_cli).unwrap_err();
-    assert!(zero_err.contains("--timeout-ms must be greater than 0"));
-
-    let over_max = (handfest_approver::MAX_TIMEOUT.as_millis() + 1).to_string();
-    let inv_over = parse_invocation_from([
-        "handfest-approver",
-        "--internal-popup-prompt",
-        "--display-file",
-        "/tmp/nonexistent-handfest-display-file.txt",
-        "--result-file",
-        "/tmp/nonexistent-handfest-result-file.txt",
-        "--timeout-ms",
-        &over_max,
-    ])
-    .unwrap();
-    let Invocation::InternalPopup(over_cli) = inv_over else {
-        panic!("expected InternalPopup invocation");
-    };
-    let over_err = run_internal_popup(over_cli).unwrap_err();
-    assert!(over_err.contains("--timeout-ms must not exceed"));
-
-    let inv_missing = parse_invocation_from([
-        "handfest-approver",
-        "--internal-popup-prompt",
-        "--display-file",
-        "/tmp/nonexistent-handfest-display-file.txt",
-        "--result-file",
-        "/tmp/nonexistent-handfest-result-file.txt",
-        "--timeout-ms",
-        "5000",
-    ])
-    .unwrap();
-    let Invocation::InternalPopup(missing_cli) = inv_missing else {
-        panic!("expected InternalPopup invocation");
-    };
-    let missing_err = run_internal_popup(missing_cli).unwrap_err();
-    assert!(missing_err.contains("failed to stat tmux display file"));
-}
-
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn eventually(what: &str, condition: impl Fn() -> bool) {
@@ -370,6 +314,7 @@ pub(super) struct Attempt {
 impl Attempt {
     pub(super) fn new(clock: Clock, limit: Tick) -> Self {
         let base = tempfile::TempDir::new().unwrap();
+        fs::set_permissions(base.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let parent = base.path().canonicalize().unwrap();
         let parent = parent.join("handfest-private-fixture");
         private_directory(&parent);
@@ -451,6 +396,7 @@ struct Terminal {
 impl Terminal {
     fn open() -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
@@ -656,6 +602,8 @@ struct Family {
     dismissal: Dismissal,
     worker: Transcript,
     recovery: Transcript,
+    /// A file was installed after its event. See [`watched_family`].
+    was_installed_late: Arc<AtomicBool>,
 }
 
 impl Family {
@@ -666,6 +614,7 @@ impl Family {
             dismissal: Dismissal::default(),
             worker: Transcript::default(),
             recovery: Transcript::default(),
+            was_installed_late: Arc::default(),
         }
     }
 
@@ -704,7 +653,10 @@ impl Family {
             process: std::process::id(),
         };
         let env = self.attempt.env(foreground);
-        serve_foreground(env, io, Ok(self.dismissal.clone()))
+        let exit = serve_foreground(env, io, Ok(self.dismissal.clone()));
+        let was_late = self.was_installed_late.load(Ordering::SeqCst);
+        assert!(!was_late, "a file was installed after its event");
+        exit
     }
 
     fn completion(records: &Transcript) -> Option<Record> {
@@ -1304,14 +1256,21 @@ fn tmux_foreground_accepts_only_the_exact_recovery_transcript() {
 #[test]
 fn tmux_foreground_checks_the_worker_evidence_itself() {
     let invalid = failed("popup worker files are invalid");
-    for (label, role, completion) in [
-        ("approval with a tail", "worker", &b"T\x01"[..]),
-        ("evidence of another role", "supervisor", b"F\0\x01"),
+    let approved = b"approved\n".as_slice();
+    for (label, decision, role, completion) in [
+        ("approval with a tail", approved, "worker", &b"T\x01"[..]),
+        (
+            "evidence of another role",
+            approved,
+            "supervisor",
+            b"F\0\x01",
+        ),
+        ("denial with evidence", b"denied\n", "worker", b"F\0\x01"),
     ] {
         let play = move |peer: &Peer| {
             peer.reach_ready();
             let evidence = peer.worker_confirmation().replace("worker", role);
-            peer.leave_worker_files(b"approved\n", Some(&evidence));
+            peer.leave_worker_files(decision, Some(&evidence));
             peer.set_state(b"K");
             peer.send(completion);
             0
@@ -1411,10 +1370,15 @@ fn tmux_foreground_keeps_its_claim_without_a_final_recovery_status() {
     attempt.require_no_proposal();
 }
 
-/// Exclusive lock on `path` that ends after a while.
-fn contended(path: &Path) -> JoinHandle<()> {
+/// Exclusive lock on `path` that ends with the returned description.
+fn contended(path: &Path) -> File {
     let held = File::open(path).unwrap();
     flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
+    held
+}
+
+/// Ends the exclusion of `held` after a while.
+fn release_later(held: File) -> JoinHandle<()> {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(40));
         drop(held);
@@ -1424,18 +1388,24 @@ fn contended(path: &Path) -> JoinHandle<()> {
 #[test]
 fn tmux_foreground_waits_out_contention_of_its_records() {
     for name in ["server.state", "foreground.lock"] {
-        let family = Family::new(Attempt::ample());
-        let releasing = contended(&family.attempt.ownership().join(name));
+        let mut family = Family::new(Attempt::ample());
+        let held = contended(&family.attempt.ownership().join(name));
+        let (held, attempts) = (Mutex::new(Some(held)), AtomicUsize::new(0));
+        // The owner of the records samples behind each attempt. Three of them find the lock held.
+        family.attempt.clock = Clock::default().watched(move |thread| {
+            if thread == "handfest-job-records" && attempts.fetch_add(1, Ordering::SeqCst) == 2 {
+                drop(held.lock().unwrap().take());
+            }
+        });
         let typing = family.terminal.answer(b"no\r");
         assert_eq!(family.run(faultless()), SUCCESS, "{name}");
         typing.join().unwrap();
-        releasing.join().unwrap();
         assert_eq!(family.attempt.state(), "F", "{name}");
     }
     // The same holds while the job checks its own claim.
     let attempt = Attempt::ample();
     let play = Box::new(|peer: &Peer| {
-        let releasing = contended(&peer.record("server.state"));
+        let releasing = release_later(contended(&peer.record("server.state")));
         peer.reach_ready();
         releasing.join().unwrap();
         peer.leave_worker_files(b"denied\n", None);
@@ -1600,12 +1570,13 @@ fn watched_family(
         cancelled: Arc::clone(&family.dismissal.cancelled),
     };
     let was_raised = AtomicBool::new(false);
+    let was_late = Arc::clone(&family.was_installed_late);
     family.attempt.clock = clock.watched(move |name| {
         let is_worker = name == "handfest-worker-files";
         let role = [Role::Foreground, Role::Worker][usize::from(is_worker)];
         let installed = watched.paths.role(role).join("result.txt");
         let is_late = name.ends_with("-files") && was_raised.load(Ordering::SeqCst);
-        assert!(!is_late || !installed.exists(), "installed late");
+        was_late.fetch_or(is_late && installed.exists(), Ordering::SeqCst);
         let is_raised = name == thread
             && !was_raised.load(Ordering::SeqCst)
             && is_due(&watched.paths)
@@ -1984,7 +1955,7 @@ fn tmux_recovery_opens_only_a_claimed_job() {
         let (attempt, terminal) = (Attempt::ample(), Terminal::open());
         let record = attempt.ownership().join("server.state");
         fs::write(&record, state).unwrap();
-        let releasing = is_contended.then(|| contended(&record));
+        let releasing = is_contended.then(|| release_later(contended(&record)));
         let play = Box::new(|_: &Peer| panic!("no worker starts"));
         let child = Child::recovery(&attempt, &terminal, false, play);
         let lock = attempt.paths.root().join("control");

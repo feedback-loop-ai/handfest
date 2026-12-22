@@ -16,7 +16,10 @@ use rustix::fs::{flock, FlockOperation};
 use rustix::io::Errno;
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
-use super::tests::{free_slots, isolated_in, make_fifo, registration, unlock, Job};
+use super::tests::{
+    free_slots, isolated_in, make_fifo, private_directory, private_tempdir, registration, unlock,
+    Job,
+};
 use super::tmux_attempt::{
     create_parent, denied, is_trusted_base, pause_after, timed_out, unread_result, Attempt,
     Disposal, Outer, Proposal,
@@ -61,7 +64,7 @@ fn trial_within(budget: Duration, initial: ServerState) -> Trial {
 }
 
 fn trial_on(clock: Clock, budget: Duration, initial: ServerState) -> Trial {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let pool = new_pool();
     let attempt = Attempt::begin(&clock, clock.now().plus(budget).unwrap()).unwrap();
     let paths = attempt.prepare(base.path().to_path_buf(), "view\n".to_string(), initial);
@@ -125,7 +128,7 @@ impl RecordAccess for FaultyRecord {
 
 #[test]
 fn tmux_state_transition_requires_expected_record() {
-    let directory = tempfile::TempDir::new().unwrap();
+    let directory = private_tempdir();
     let path = directory.path().join("server.state");
     let transition = |initial: &[u8]| {
         fs::write(&path, initial).unwrap();
@@ -186,9 +189,9 @@ struct Records {
 }
 
 fn records(initial: ServerState) -> Records {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let private = base.path().join("handfest-private-fixture");
-    fs::create_dir(&private).unwrap();
+    private_directory(&private);
     let (parent, _) = Directory::open(&private).unwrap();
     let parent = Arc::new(parent);
     let paths = super::tmux_deadline::AttemptPaths::decode(&private, "handfest-tmux-v1-9-9-0");
@@ -536,7 +539,7 @@ fn tmux_disposal_removes_only_listed_entries() {
 
 #[test]
 fn tmux_adopted_entry_is_listed_once() {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let (directory, _) = Directory::open(&base.path().canonicalize().unwrap()).unwrap();
     let directory = Arc::new(directory);
     let mut ledger = Ledger::default();
@@ -575,7 +578,7 @@ fn tmux_retained_disposal_backs_off_by_its_cause() {
 
 /// Publishes into a directory that turns read-only while the staged file exists.
 fn publish_with_failed_unlink(refusal: Refusal) -> (tempfile::TempDir, Ledger, Publication) {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let (directory, _) = Directory::open(base.path()).unwrap();
     let directory = Arc::new(directory);
     let mut ledger = Ledger::default();
@@ -807,7 +810,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
     let bound = BUDGET + CLEANUP_GRACE + SLACK;
 
     // Allocation and staging happen in one owner request behind the held operation.
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let clock = Clock::default();
     let started = Instant::now();
     let attempt = Attempt::begin(&clock, clock.now().plus(BUDGET).unwrap()).unwrap();
@@ -887,7 +890,7 @@ fn prepare_below(base: &Path) -> Result<PathBuf, PromptError> {
 
 #[test]
 fn tmux_private_namespace_requires_original_handles() {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let refusal = |path: &Path| match prepare_below(path) {
         Err(PromptError::Io(detail)) => detail,
         other => panic!("{path:?} must be refused, got {other:?}"),
@@ -919,7 +922,7 @@ fn tmux_private_namespace_requires_original_handles() {
 
     // A trusted alias resolves once. The child sees only the resolved name.
     let real = base.path().join("real");
-    fs::create_dir(&real).unwrap();
+    private_directory(&real);
     let alias = base.path().join("alias");
     symlink(&real, &alias).unwrap();
     let display = prepare_below(&alias).unwrap();
@@ -1015,11 +1018,11 @@ fn tmux_storage_base_must_exclude_other_writers() {
 
 #[test]
 fn tmux_private_parent_uses_only_an_unused_name() {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let (directory, _) = Directory::open(base.path()).unwrap();
     let directory = Arc::new(directory);
     let taken = format!("handfest-private-{}", "07".repeat(16));
-    fs::create_dir(base.path().join(&taken)).unwrap();
+    private_directory(&base.path().join(&taken));
     let mut ledger = Ledger::default();
 
     let mut draws = [[9; 16], [7; 16], [7; 16]].to_vec();
@@ -1297,8 +1300,9 @@ fn nested(base: &Path, length: usize) -> PathBuf {
         let segment = if missing > 200 { 100 } else { missing };
         path = format!("{path}/{}", "p".repeat(segment));
     }
-    fs::create_dir_all(&path).unwrap();
-    PathBuf::from(path)
+    let path = PathBuf::from(path);
+    private_directory(&path);
+    path
 }
 
 #[test]
@@ -1386,7 +1390,7 @@ fn tmux_undispatched_release_requires_the_recorded_closure() {
 
 /// Empty directory with the ledger of its entries.
 fn listed() -> (tempfile::TempDir, Arc<Directory>, Ledger) {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let (directory, _) = Directory::open(base.path()).unwrap();
     (base, Arc::new(directory), Ledger::default())
 }
@@ -1468,12 +1472,11 @@ fn tmux_created_directory_must_be_the_opened_one() {
     // The verified name leads into another tree than the held handle.
     let (base, _, mut ledger) = listed();
     let (original, moved) = (base.path().join("a"), base.path().join("b"));
-    fs::create_dir(&original).unwrap();
+    private_directory(&original);
     let within = Arc::new(Directory::open(&original).unwrap().0);
     fs::rename(&original, &moved).unwrap();
     let other = original.join("tree");
-    fs::create_dir_all(&other).unwrap();
-    fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+    private_directory(&other);
     let created = ledger.create_directory(&within, "tree");
     assert_eq!(created.unwrap_err(), Errno::EXIST);
     assert_eq!(ledger.dispose(None), Rollback::Complete);

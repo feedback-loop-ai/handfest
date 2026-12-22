@@ -58,6 +58,7 @@ struct Attempt {
 impl Attempt {
     fn new(state: &[u8], budget_ms: u64) -> Self {
         let base = tempfile::TempDir::new().unwrap();
+        fs::set_permissions(base.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let parent = base.path().canonicalize().unwrap();
         let parent = parent.join("handfest-private-fixture");
         private_directory(&parent);
@@ -639,6 +640,7 @@ mod daemon {
     impl Host {
         fn new() -> Self {
             let base = tempfile::TempDir::new().unwrap();
+            fs::set_permissions(base.path(), fs::Permissions::from_mode(0o700)).unwrap();
             let root = base.path().canonicalize().unwrap();
             let key = Ed25519Keypair::from_secret_bytes([0x42; 32]);
             let encoded = serde_json::to_string(&key.to_key_file()).unwrap();

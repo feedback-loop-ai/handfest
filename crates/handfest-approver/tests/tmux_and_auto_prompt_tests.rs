@@ -950,6 +950,7 @@ struct DirectFiles {
 impl DirectFiles {
     fn new() -> Self {
         let directory = tempfile::TempDir::new().expect("tempdir");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).expect("mode");
         fs::write(directory.path().join("display.txt"), "HANDFEST v1\n...\n").expect("display");
         Self { directory }
     }

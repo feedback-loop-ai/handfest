@@ -6,16 +6,19 @@ use std::fs;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, CommandOutput, CommandRunner};
 
 use super::caller::{run_tmux_prompt, CallerFlow};
-use super::tests::{finished_process, free_slots, isolated_in, sample_view, write_private, Job};
+use super::tests::{
+    finished_process, free_slots, isolated_in, private_tempdir, sample_view, write_private, Job,
+};
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner};
+use super::tmux_control::Cutoff;
 use super::tmux_deadline::{Clock, Tick};
 use super::tmux_lifetime::{ServerState, LIFETIME_FILE, STATE_FILE};
 use super::tmux_outcome::resolve;
@@ -327,7 +330,7 @@ fn attempt_in(
     clock: &Clock,
     budget: Duration,
 ) -> (tempfile::TempDir, Rc<Attempt>, Job) {
-    let base = tempfile::TempDir::new().unwrap();
+    let base = private_tempdir();
     let limit = clock.now().plus(budget).unwrap();
     let attempt = Rc::new(Attempt::begin(clock, limit).unwrap());
     let storage = base.path().to_path_buf();
@@ -469,11 +472,20 @@ fn tmux_prompt_revokes_attempt_before_cleanup() {
     let test = "tmux_prompt_revokes_attempt_before_cleanup";
     on_both_routes(test, "late_job", |route| {
         let paths = RefCell::new(PathBuf::new());
+        let control = RefCell::new(None);
         let outcome = prompt_with(route, AMPLE, |display| {
             paths.replace(display.to_path_buf());
+            control.replace(fs::File::open(Job::of(display).root.join("control")).ok());
             BoundedCommandOutcome::TimedOut
         });
         assert_eq!(outcome, timed_out());
+        // The lease ended with the recorded event. A cleanup of its own would leave no cutoff.
+        let mut slot = [0; 16];
+        let control = control.into_inner().unwrap();
+        control.read_exact_at(&mut slot, 16).unwrap();
+        let ended = u64::from_be_bytes(slot[..8].try_into().unwrap());
+        assert_ne!(ended, 0, "the lease ended before the revocation");
+        assert_eq!(Cutoff::at(Tick::from_ns(ended)).encode(), slot);
         let display = paths.into_inner();
         let late = Job::of(&display);
         // The late job finds closed admission and no publication path.
@@ -564,7 +576,7 @@ fn auto_prompt_spends_detection_time_from_its_own_deadline() {
 
 /// Answers the discovery and lets `popup` act as the popup command of one flow on `clock`.
 fn flow_on(clock: Clock, popup: impl Fn(&Path) -> BoundedCommandOutcome) -> Verdict {
-    let storage = tempfile::TempDir::new().unwrap();
+    let storage = private_tempdir();
     let limit = Tick::from_ns(2_000_000_000);
     let (view, calls) = (sample_view(), Cell::new(0));
     let runner = Injected {
@@ -676,14 +688,24 @@ fn tmux_disposal_fault_refuses_only_an_approval() {
 fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
     let (base, attempt, mut job) = finished_attempt(b"denied\n");
     job.register(finished_process());
+    let has_exited = Arc::new(AtomicBool::new(false));
+    let (exiting, exited) = (Arc::clone(&has_exited), Arc::new(OnceLock::new()));
+    let published = Arc::clone(&exited);
+    attempt.observe(Box::new(move |event| {
+        if event == "published" {
+            published.set(has_exited.load(Ordering::SeqCst)).unwrap();
+        }
+    }));
     let ends = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(60));
+        exiting.store(true, Ordering::SeqCst);
         job.exit();
     });
     let started = Instant::now();
     assert_eq!(resolve(&attempt, output("")), denied(DENIED));
     assert!(started.elapsed() >= Duration::from_millis(50));
     ends.join().unwrap();
+    assert_eq!(exited.get(), Some(&true), "published beside a running job");
     assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
 
     let mut process = std::process::Command::new("sleep").arg("30").spawn();
@@ -703,6 +725,79 @@ fn tmux_denial_waits_for_exclusion_and_for_the_registered_process() {
     });
     assert!(killer <= Instant::now());
     assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn tmux_approval_needs_the_finished_record_at_its_release() {
+    // The record turns into a finished one only after another state proved the release.
+    let (_base, attempt, job) = finished_attempt(b"approved\n");
+    let record = job.open(STATE_FILE);
+    record.write_all_at(b"Z", 0).unwrap();
+    attempt.observe(Box::new(move |event| {
+        if event == "probed" {
+            record.write_all_at(b"F", 0).unwrap();
+        }
+    }));
+    assert_eq!(resolve(&attempt, output("")), denied(INVALID));
+}
+
+/// Resolves a finished approval whose deadline passes at the caller sample `due` behind the
+/// disposal. Also returns how many samples saw the expired clock before the result was final.
+fn approve_with_late_samples(due: usize) -> (Verdict, usize) {
+    let clock = Clock::controlled(1_000, false);
+    let limit = 1_000_000_000 + u64::try_from(AMPLE.as_nanos()).unwrap();
+    let (storage, late) = (Arc::new(OnceLock::<PathBuf>::new()), Arc::default());
+    let (watched_storage, expired) = (Arc::clone(&storage), Arc::<AtomicUsize>::clone(&late));
+    let (is_disposed, taken) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let (source, caller) = (clock.clone(), std::thread::current().id());
+    let is_empty =
+        |path: &PathBuf| fs::read_dir(path).is_ok_and(|mut names| names.next().is_none());
+    let watched = clock.watched(move |_| {
+        if std::thread::current().id() != caller {
+            // The owner stamps its finished disposal only when the caller already waits for it.
+            if watched_storage.get().is_some_and(is_empty)
+                && !is_disposed.swap(true, Ordering::SeqCst)
+            {
+                while taken.load(Ordering::SeqCst) == 0 {
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+            }
+        } else if is_disposed.load(Ordering::SeqCst) {
+            let sample = taken.fetch_add(1, Ordering::SeqCst);
+            if sample == 0 {
+                // Time for the reply of the owner.
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if sample >= due {
+                let past = u64::try_from(expired.fetch_add(1, Ordering::SeqCst)).unwrap();
+                source.advance_to(limit + past * 5_000_000);
+            }
+        }
+    });
+    let pool = Box::leak(Box::new(ServerPool::new()));
+    let (base, attempt, mut job) = attempt_in(pool, &watched, AMPLE);
+    job.finish(b"approved\n");
+    storage.set(base.path().to_path_buf()).unwrap();
+    let outcome = resolve(&attempt, output(""));
+    let late = late.load(Ordering::SeqCst);
+    (outcome, late)
+}
+
+#[test]
+fn tmux_approval_needs_time_behind_its_disposal() {
+    // The caller samples a few times between the disposal and its result, never equally often.
+    for due in (0..6).cycle().take(24) {
+        let (outcome, late) = approve_with_late_samples(due);
+        let expected = match late {
+            0 => Ok(ApprovalOutcome::Approved),
+            _ => timed_out(),
+        };
+        assert_eq!(outcome, expected, "expired at sample {due}, {late} late");
+    }
+    assert_eq!(
+        approve_with_late_samples(100),
+        (Ok(ApprovalOutcome::Approved), 0)
+    );
 }
 
 #[test]

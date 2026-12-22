@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use handfest_core::ast::KeyId;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use rustix::fs::{flock, FlockOperation, Mode, OFlags};
+use rustix::io::FdFlags;
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, Termios};
 
 #[cfg(target_os = "linux")]
 use super::attempt_tests::raced;
 use super::caller::{parse_tmux_client_list, resolve_popup_bin};
-use super::tmux_deadline::{reply_pair, Clock, Expired, PopupPaths, Role, Tick};
+use super::tmux_deadline::{reply_pair, Clock, Expired, PopupPaths, Role, Tick, Waited};
 use super::tmux_lifetime::{
     observe_binding, KernelBinding, ServerState, StateLock, LIFETIME_FILE, STATE_FILE,
 };
@@ -34,6 +35,19 @@ const CASE_VARIABLE: &str = "HF907_CASE";
 const FIXTURE_VARIABLE: &str = "HF907_FIXTURE";
 const CASE_LIMIT: Duration = Duration::from_secs(60);
 
+/// Temporary directory with mode `0700`, whatever file mode mask this process inherited.
+pub(super) fn private_tempdir() -> tempfile::TempDir {
+    let directory = tempfile::TempDir::new().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    directory
+}
+
+/// Creates `path` and its missing parents with mode `0700`.
+pub(super) fn private_directory(path: &Path) {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700).create(path).unwrap();
+}
+
 /// Runs `body` in its own process, so no case sees process-wide reservations of another one. The
 /// parent starts this test binary again with the exact name and requires the completion marker.
 /// `body` receives a private directory in which it can place a fake `tmux`.
@@ -47,7 +61,7 @@ pub(super) fn isolated_in(test: &str, label: &str, body: impl FnOnce(PathBuf)) {
         }
         Ok(_) => {}
         Err(_) => {
-            let fixture = tempfile::TempDir::new().unwrap();
+            let fixture = private_tempdir();
             let mut path = fixture.path().as_os_str().to_owned();
             path.push(":");
             path.push(std::env::var_os("PATH").unwrap_or_default());
@@ -174,7 +188,7 @@ fn parse_tmux_client_list_filters_control_readonly_rejects_cr_and_picks_most_rec
 
 #[test]
 fn read_display_file_fails_closed_on_missing_directory_empty_oversized_and_invalid_utf8() {
-    let temp = tempfile::TempDir::new().unwrap();
+    let temp = private_tempdir();
     let missing = temp.path().join("missing.txt");
     assert!(matches!(
         read_display(&missing),
@@ -283,7 +297,7 @@ fn timeout_ms_floor_clamps_strictly_within_remaining_and_max_timeout() {
 
 #[test]
 fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
-    let temp = tempfile::TempDir::new().unwrap();
+    let temp = private_tempdir();
     let pid_file = temp.path().join("child.pid");
     let script = format!(
         "printf '%s' \"$$\" > '{}'; exec sleep 30",
@@ -486,6 +500,7 @@ pub(super) struct Terminal {
 impl Terminal {
     pub(super) fn open(change: impl FnOnce(&mut Termios)) -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::io::fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
@@ -534,9 +549,18 @@ pub(super) fn available(fd: &OwnedFd) -> Vec<u8> {
     bytes
 }
 
+/// Pipe that no program started by this process inherits.
+pub(super) fn private_pipe() -> (OwnedFd, OwnedFd) {
+    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    for end in [&reader, &writer] {
+        rustix::io::fcntl_setfd(end, FdFlags::CLOEXEC).unwrap();
+    }
+    (reader, writer)
+}
+
 /// Pipe whose write end already delivered `bytes`.
 pub(super) fn preloaded(bytes: &[u8]) -> (OwnedFd, OwnedFd) {
-    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    let (reader, writer) = private_pipe();
     assert_eq!(rustix::io::write(&writer, bytes), Ok(bytes.len()));
     (reader, writer)
 }
@@ -571,6 +595,11 @@ fn tmux_unanswered_reply_reports_its_lost_owner() {
     assert_eq!(pending.poll(), Ok(None));
     drop(reply);
     assert_eq!(pending.poll(), Err(Expired));
+    // The bounded wait tells the lost owner from an expiry, before and at its limit.
+    let clock = Clock::controlled(1_000, false);
+    for limit in [2_000_000_000, 1_000_000_000] {
+        assert_eq!(pending.wait(&clock, Tick::from_ns(limit)), Waited::Lost);
+    }
 }
 
 #[test]
@@ -664,10 +693,18 @@ fn tmux_display_read_needs_one_readable_file() {
         "{detail}"
     );
 
-    let directory = tempfile::TempDir::new().unwrap();
+    let directory = private_tempdir();
     let [first, second] = ["first", "second"].map(|name| directory.path().join(name));
     write_private(&first, b"same");
     write_private(&second, b"same");
+    let withdrawn = directory.path().join("withdrawn");
+    write_private(&withdrawn, b"view");
+    fs::set_permissions(&withdrawn, fs::Permissions::from_mode(0o000)).unwrap();
+    let detail = format!(
+        "failed to open tmux display file: {}",
+        rustix::io::Errno::ACCESS
+    );
+    assert_eq!(read_display(&withdrawn), Err(PromptError::Io(detail)));
     let displayed = first.clone();
     let refused = raced(
         move || {

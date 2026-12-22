@@ -84,6 +84,7 @@ pub(crate) fn native_case(test: &str, label: &str, body: impl FnOnce(&Server)) {
 
 fn start_case(test: &str, label: &str) -> Output {
     let fixture = tempfile::TempDir::new().unwrap();
+    fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let directory = fixture.path().canonicalize().unwrap();
     for name in ["bin", "socket", "storage"] {
         fs::create_dir(directory.join(name)).unwrap();

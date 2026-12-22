@@ -14,7 +14,9 @@ use rustix::termios::{
     ControlModes, InputModes, LocalModes, OutputModes, SpecialCodeIndex, Termios,
 };
 
-use super::tests::{available, make_fifo, preloaded, Terminal};
+use super::tests::{
+    available, isolated_in, make_fifo, preloaded, private_pipe, private_tempdir, Terminal,
+};
 use super::tmux_deadline::{Clock, Owner, Waited};
 use super::tmux_input::{InputFailure, PopupDecision};
 use super::tmux_modes::{DescriptorAdapter, Restoration, StreamSnapshot, SystemDescriptors};
@@ -108,7 +110,17 @@ impl Talk {
         output: OwnedFd,
         limit: Duration,
     ) -> Self {
-        let clock = Clock::default();
+        Self::start_on(Clock::default(), slot, adapter, input, output, limit)
+    }
+
+    fn start_on(
+        clock: Clock,
+        slot: &'static StreamSlot,
+        adapter: Arc<dyn DescriptorAdapter>,
+        input: OwnedFd,
+        output: OwnedFd,
+        limit: Duration,
+    ) -> Self {
         let (at_question, ready) = mpsc::channel();
         let (go, released) = mpsc::channel::<()>();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -297,7 +309,6 @@ fn tmux_reply_bytes_reach_parser_as_typed() {
 #[test]
 fn popup_observation_releases_input_and_restores_terminal() {
     type Finish = fn(&Terminal, &Talk);
-    let io = |detail: &str| PopupDecision::Io(detail.to_string());
     let cases: [(&str, Finish, PopupDecision); 4] = [
         (
             "success",
@@ -365,6 +376,13 @@ fn popup_observation_releases_input_and_restores_terminal() {
     assert_eq!(finished, (PopupDecision::TimedOut, Settled::Verified));
     assert_eq!(terminal.settings(), before);
 
+    // The descriptors of the other end stay in this process, so its loss is complete.
+    let test = "tmux::terminal_tests::popup_observation_releases_input_and_restores_terminal";
+    isolated_in(test, "lost_terminal", |_| lose_the_terminal());
+}
+
+fn lose_the_terminal() {
+    let io = |detail: &str| PopupDecision::Io(detail.to_string());
     // The other end of the terminal is gone. Only a tail that was classified before survives.
     let lost = "popup input terminal was lost before restoration";
     let terminal = Terminal::open(|_| {});
@@ -397,23 +415,35 @@ fn popup_observation_releases_input_and_restores_terminal() {
 
 #[test]
 fn popup_failed_display_reads_no_answer() {
-    // Nobody reads the capture pipe. The first write fails before the input is armed.
-    let (answers, _open) = preloaded(b"yes\n");
-    let retained = answers.try_clone().unwrap();
-    let (reader, output) = rustix::pipe::pipe().unwrap();
-    drop(reader);
-    let adapter = Recorded::new(|_, _| None);
-    let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
-    let talk = Talk::start(new_slot(), dynamic, answers, output, LIMIT);
-    assert!(!talk.at_question());
-    let (decision, settled) = talk.finish();
-    assert!(
-        matches!(&decision, PopupDecision::Io(detail) if detail.starts_with("failed to write tmux popup output")),
-        "{decision:?}"
-    );
+    // A process that another test is starting shortly holds copies of every descriptor. Only a
+    // process of its own really closes the last reader.
+    let test = "tmux::terminal_tests::popup_failed_display_reads_no_answer";
+    isolated_in(test, "broken_pipe", |_| fail_on_a_broken_pipe());
+
+    // A display that was not confirmed stops the prompt, although the question could be written.
+    let attempt = |failing: Option<usize>| {
+        let terminal = Terminal::open(|_| {});
+        let adapter = Recorded::new(move |operation, index| {
+            (operation == "flags" && Some(index) == failing).then_some(Errno::IO)
+        });
+        let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+        let (input, output) = (terminal.duplicate(), terminal.duplicate());
+        let talk = Talk::start(new_slot(), dynamic, input, output, LIMIT);
+        let was_asked = talk.at_question();
+        talk.cancelled.store(true, Ordering::SeqCst);
+        (was_asked, talk.finish(), adapter)
+    };
+    let (was_asked, _, adapter) = attempt(None);
+    assert!(was_asked);
+    let log = adapter.log.lock().unwrap();
+    let displayed = log.iter().take_while(|&&call| call != "discard_input");
+    let checks = displayed.filter(|&&call| call == "flags").count();
+    let (was_asked, (decision, settled), adapter) = attempt(Some(checks - 1));
+    assert!(!was_asked);
+    let detail = format!("failed to verify popup stream state: {}", Errno::IO);
+    assert_eq!(decision, PopupDecision::Io(detail));
     assert_eq!(settled, Settled::Verified);
     assert_eq!(adapter.count("discard_input"), 0);
-    assert_eq!(available(&retained), b"yes\n", "the answer stays unread");
 
     // A failed input flush never reaches the question.
     let terminal = Terminal::open(|_| {});
@@ -428,10 +458,30 @@ fn popup_failed_display_reads_no_answer() {
     assert!(!shown.contains("Approve"), "no question: {shown:?}");
 }
 
+fn fail_on_a_broken_pipe() {
+    // Nobody reads the capture pipe. The first write fails before the input is armed.
+    let (answers, _open) = preloaded(b"yes\n");
+    let retained = answers.try_clone().unwrap();
+    let (reader, output) = private_pipe();
+    drop(reader);
+    let adapter = Recorded::new(|_, _| None);
+    let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+    let talk = Talk::start(new_slot(), dynamic, answers, output, LIMIT);
+    assert!(!talk.at_question());
+    let (decision, settled) = talk.finish();
+    assert!(
+        matches!(&decision, PopupDecision::Io(detail) if detail.starts_with("failed to write tmux popup output")),
+        "{decision:?}"
+    );
+    assert_eq!(settled, Settled::Verified);
+    assert_eq!(adapter.count("discard_input"), 0);
+    assert_eq!(available(&retained), b"yes\n", "the answer stays unread");
+}
+
 #[test]
 fn tmux_stream_owner_restores_before_release() {
     // Every refused endpoint is refused before it is displayed on, armed or read.
-    let directory = tempfile::TempDir::new().unwrap();
+    let directory = private_tempdir();
     let file =
         |name: &str| -> OwnedFd { File::create(directory.path().join(name)).unwrap().into() };
     let fifo = directory.path().join("fifo");
@@ -478,7 +528,7 @@ fn tmux_stream_owner_restores_before_release() {
         assert!(slot.acquire().is_ok(), "{label}: untouched streams return");
     }
     // The write end of a pipe is no input, and one pipe is not both directions.
-    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    let (reader, writer) = private_pipe();
     let wrong_input = Talk::start(
         new_slot(),
         system(),
@@ -512,7 +562,7 @@ fn tmux_stream_owner_restores_before_release() {
 
 #[test]
 fn tmux_named_fifo_admission_requires_private_owner() {
-    let directory = tempfile::TempDir::new().unwrap();
+    let directory = private_tempdir();
     let make = |name: &str, mode: u32| {
         let path = directory.path().join(name);
         make_fifo(&path);
@@ -573,15 +623,21 @@ fn popup_output_is_bounded_and_keeps_the_callers_signal_mask() {
     let clock = Clock::default();
     let within = |span| clock.now().plus(Duration::from_millis(span)).unwrap();
     // A full pipe that nobody drains ends at the limit.
-    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    let (reader, writer) = private_pipe();
     let flags = rustix::fs::fcntl_getfl(&writer).unwrap();
     rustix::fs::fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
     let limit = within(40);
     let text = vec![b'x'; 1 << 20];
-    assert_eq!(
-        write_bounded(&writer, &text, &clock, limit),
-        Err(PopupDecision::TimedOut)
-    );
+    let (done, finished) = mpsc::channel();
+    let (blocked_text, sampled) = (text.clone(), clock.clone());
+    std::thread::spawn(move || {
+        let outcome = write_bounded(&writer, &blocked_text, &sampled, limit);
+        drop(done.send((outcome, writer)));
+    });
+    let (outcome, writer) = finished
+        .recv_timeout(LIMIT)
+        .expect("the output has a limit");
+    assert_eq!(outcome, Err(PopupDecision::TimedOut));
     assert!(!clock.now().is_before(limit));
     let _ = available(&reader);
     // The same amount passes while a reader drains it.
@@ -620,7 +676,7 @@ fn popup_refuses_a_stopped_terminal_without_resuming_it() {
     assert_eq!(terminal.settings(), before);
     assert_eq!(terminal.shown(), b"");
     // A stopped input terminal is refused as well when a pipe captures the output.
-    let (capture, output) = rustix::pipe::pipe().unwrap();
+    let (capture, output) = private_pipe();
     let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
     let talk = Talk::start(new_slot(), dynamic, terminal.duplicate(), output, LIMIT);
     assert!(!talk.at_question());
@@ -793,20 +849,39 @@ fn popup_hangup_during_the_wait_is_a_disconnect() {
         assert_eq!(require_readable(ready), Err(failed), "{ready:?}");
     }
 
-    // The reader already polls, with and without an incomplete answer, when the other end leaves.
+    let test = "tmux::terminal_tests::popup_hangup_during_the_wait_is_a_disconnect";
+    isolated_in(test, "leaving", |_| leave_during_the_wait());
+}
+
+/// Closes the other end between an empty read and the readiness wait behind it, with and without an
+/// incomplete answer. A close beside the running wait is no alternative: until the kernel finished
+/// it, a read reports an I/O error in place of the end.
+fn leave_during_the_wait() {
+    use rustix::event::{poll, PollFd, PollFlags};
     for answer in [b"".as_slice(), b"yes"] {
         let terminal = Terminal::open(|_| {});
         let (input, output) = (terminal.duplicate(), terminal.duplicate());
-        let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+        let leaving = Arc::new(Mutex::new(None::<OwnedFd>));
+        let (master, samples) = (Arc::clone(&leaving), AtomicUsize::new(0));
+        // Each read takes one sample and so does the start of the wait.
+        let waiting = 1 + usize::from(!answer.is_empty());
+        let clock = Clock::default().watched(move |thread| {
+            let mut master = master.lock().unwrap();
+            let is_reading = thread == "fixture-streams" && master.is_some();
+            if is_reading && samples.fetch_add(1, Ordering::SeqCst) == waiting {
+                drop(master.take());
+            }
+        });
+        let talk = Talk::start_on(clock, new_slot(), system(), input, output, LIMIT);
         assert!(talk.at_question());
         terminal.type_bytes(answer);
         let Terminal { master, slave } = terminal;
-        let leaves = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
-            drop(master);
-        });
+        if !answer.is_empty() {
+            poll(&mut [PollFd::new(&slave, PollFlags::IN)], None).unwrap();
+        }
+        *leaving.lock().unwrap() = Some(master);
         let (decision, settled) = talk.finish();
-        leaves.join().unwrap();
+        assert!(leaving.lock().unwrap().is_none(), "left during the wait");
         let detail = "popup terminal disconnected".to_string();
         assert_eq!(decision, PopupDecision::Io(detail), "{answer:?}");
         assert_eq!(settled, Settled::InputTerminalLost, "{answer:?}");
@@ -829,7 +904,7 @@ fn popup_capture_pipe_needs_a_proven_signal_mask() {
 
 #[test]
 fn popup_named_streams_need_every_part_of_their_evidence() {
-    let directory = tempfile::TempDir::new().unwrap();
+    let directory = private_tempdir();
     let path = directory.path().join("fifo");
     make_fifo(&path);
     let own = rustix::fs::stat(&path).unwrap();

@@ -20,7 +20,7 @@ use rustix::net::{shutdown, Shutdown};
 use super::caller::{run_tmux_prompt, CallerFlow};
 use super::no_prompt_available;
 use super::outcome_tests::{Route, ROUTES};
-use super::tests::{isolated_in, make_fifo, sample_view, Job};
+use super::tests::{isolated_in, make_fifo, private_directory, sample_view, Job};
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner, Scope};
 use super::tmux_control::{send_protected, SLOT_OFFSET};
@@ -252,7 +252,7 @@ impl Fake {
         fake.set("flood", "");
         // Quarantined files of an earlier run would hide the current attempt.
         let _ = fs::remove_dir_all(fake.storage());
-        fs::create_dir(fake.storage()).unwrap();
+        private_directory(&fake.storage());
         fake
     }
 
