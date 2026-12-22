@@ -22,7 +22,7 @@ Proof and records only: no shipping source, manifest, schema or fixture changes.
 
 ## US3 Loading never means verified
 
-- [ ] T010 [US3] After T007, add the inauthentic-record case: a consistent row with valid labels and well-shaped non-verifying signature text loads, inspects as absent for all six evidence requirements and fails verification with the invalid-signature error and no verified result; the valid public record verifies only through a verifier call (FR-008, SC-007) `crates/handfest-cli/tests/revocation_cli_tests.rs`
+- [ ] T010 [US3] After T007, add the inauthentic-record case, built from the public record with only the signature text changed: a consistent row with valid labels and well-shaped non-verifying signature text loads, inspects as absent for all six evidence requirements and fails verification with the invalid-signature error and no verified result; the valid public record verifies only through a verifier call (FR-008, SC-007) `crates/handfest-cli/tests/revocation_cli_tests.rs`
 
 ## Proof
 
