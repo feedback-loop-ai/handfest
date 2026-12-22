@@ -358,7 +358,7 @@ fn tmux_preclaim_retirement_still_acknowledges() {
 #[test]
 fn tmux_managed_binary_never_registers_from_a_foreign_state() {
     for state in [&b"B"[..], b"K", b"F", b"Z", b"Y", b"?", b"NN", b""] {
-        let mut job = Job::start(Attempt::new(state, 600), AMPLE_MS);
+        let mut job = Job::start(Attempt::new(state, AMPLE_MS), AMPLE_MS);
         let (status, stderr) = job.finish();
         assert_eq!(status, Some(1), "{state:?} {stderr}");
         assert_eq!(job.attempt.state().as_bytes(), state);
