@@ -87,7 +87,7 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | Hot | taken | `Absent` | same stamp | unheld, granted, with proof |
 | Hot | rollback | `Absent` | same stamp | unheld, refused, with proof |
 | Hot | rollback | any other but `Held` | same stamp | unheld, refused, without proof |
-| Hot | taken or rollback | as the unheld rows | other | changed, an unheld pass that is granted if taken |
+| Hot | taken or rollback | as the unheld rows | other | changed, granted if taken |
 
 An unasked pass holds the stamp and whether SQLite granted the read, and no transaction: its own is rolled back when the pass is built.
 
@@ -95,9 +95,9 @@ Each pass is then decided in this order.
 
 1. Update `shown`, where the pass made a lookup.
 2. Accept and return the transaction for: a clean granted pass; a listed granted pass; or an unproven pass of a `Reader` with either `Unprovable` while `shown` is not `Absence`, or `OwnLockMissed` while `shown` is `MissedSince(t)` and `now - t >= 500 ms`.
-3. Recovery record. An unheld pass keeps the record of the same stamp or starts one. An unproven pass and a granted unasked pass keep the record of the same stamp when `shown` is `Absence` and clear it otherwise. A refused unasked pass keeps the record of the same stamp. Neither an unproven nor an unasked pass starts a record. Every other pass clears it.
-4. Recovery: only on an unheld pass, with a record at least 500 ms old: `Integrity`, requires recovery.
-5. At or after the deadline, by SQLite's answer on this pass: granted (an unproven pass, a granted unheld or unasked pass) gives `Storage`, writer not established; refused (busy or rollback required, whatever was listed) gives `Storage`, ledger busy.
+3. Recovery record. An unheld pass, whose second probe shows the same stamp, keeps the record of that stamp or starts one. A changed pass is not an unheld pass: it clears the record. An unproven pass and a granted unasked pass keep the record of the same stamp when `shown` is `Absence` and clear it otherwise. A refused unasked pass keeps the record of the same stamp. Neither an unproven nor an unasked pass starts a record. Every other pass clears it.
+4. Recovery: only on an unheld pass, never on a changed one, with a record at least 500 ms old: `Integrity`, requires recovery.
+5. At or after the deadline, by SQLite's answer on this pass: granted (an unproven pass, a granted unheld, changed or unasked pass) gives `Storage`, writer not established; refused (busy or rollback required, whatever was listed) gives `Storage`, ledger busy.
 6. Otherwise roll back and sleep.
 
 So recovery is never reported from one observation, on an inconclusive lookup or on a pass without a lookup, a snapshot never follows a proof of absence while the journal stays unlisted, and the deadline adds no shorter path to either. Verification and any witness callback run once, inside the returned transaction.
@@ -118,7 +118,7 @@ Two levels. The registry mutex guards memory only and is never held across a fil
 
 Invariants:
 
-1. A raw descriptor of a file is closed only by a thread that holds the slot of the descriptor's own inode, and only after finding under the registry mutex that no handle counts that inode or that there is no writer and no count at all.
+1. A raw descriptor whose inode is unknown because its `fstat` failed is never closed while the process runs, and the call that opened it returns `Storage`. Any other raw descriptor of a file is closed only by a thread that holds the slot of the descriptor's own inode, and only after finding under the registry mutex that no handle counts that inode or that there is no writer and no count at all.
 2. A first count is added only while holding the inode's slot. A further count of an already counted ledger is added in the critical section that found it counted. With invariant 1, no descriptor of a registered file is closed while the registration lasts.
 3. The registry's numbers equal the lengths of the slot's lists. Both change only while the slot is held and under the registry mutex.
 4. A thread holds at most one slot, and never waits for a slot while holding the registry mutex.

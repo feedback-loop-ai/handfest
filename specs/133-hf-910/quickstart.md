@@ -223,6 +223,7 @@ The summary must name the ledger of every measured test for its revision. A miss
 | New open whose first lookup removes the journal | not applicable | returns under 1 ms after that lookup, in the fastest of 50 rounds |
 | Journal open or writable open of one ledger held back | not applicable | another ledger is opened and verified while it is held |
 | Release `fstat` or drain close of one inode held back | not applicable | another ledger opens; a first registration of that inode waits, and its SQLite lock is seen by another process afterwards |
+| `fstat` of a new raw descriptor of a counted ledger fails | descriptor closed, which can drop the ledger's lock | `Storage`; the descriptor stays open and the counted ledger's SQLite lock is still seen by another process |
 | No descriptor left at the journal or header open | `Integrity` | `Storage` |
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
