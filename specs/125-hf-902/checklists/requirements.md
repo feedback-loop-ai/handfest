@@ -21,7 +21,7 @@ These items judge the written requirements against the brief and the source at `
 - [X] CHK012 SC-002 lists the minimum refusal cases, exact expected outcomes and the one case a process argument cannot carry.
 - [X] CHK013 SC-003 gives numeric boundaries; 128 characters and the FIDO2 and WebAuthn limits of 16710 and 20816 bytes agree with source, and 33423 and 41635 characters are the shortest odd texts whose halved length exceeds those limits.
 - [X] CHK014 SC-004 values were recomputed from the public fixture: revocation ID, entry hash, signing-input length and digest all match.
-- [X] CHK015 SC-005 is feasible as written on source reading: the historical revision exports the needed verify, sign-payload, record and read APIs, has the CLI test dependencies and shows no manifest or schema difference. Its run claim is limited to human and local_key.
+- [X] CHK015 SC-005 is feasible as written on source reading: the historical revision exports the needed verify, sign-payload, record and read APIs, has the CLI test dependencies and shows no manifest or schema difference. The delivery's own run claim is limited to human and local_key, and the baseline's earlier codec probes are cited as such.
 - [X] CHK016 SC-006 is countable at 20 pairs with four compared values and states that the pairs are encoding evidence alone.
 - [X] CHK017 SC-007 has distinct pass and refusal outcomes that the decoded record and verifier interfaces can express.
 - [X] CHK018 SC-008 is complete or not per finding entry, with reproducible commands.
