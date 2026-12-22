@@ -15,9 +15,9 @@ use support::fixtures::{
 };
 use support::refusals::{
     build_five_series, check_pins, deny, expected_permit_frame, key_sub, local_mandate,
-    make_local_rev, push_absent_revs_before, push_full_preamble, push_mandate_ids, push_proof_obs,
-    push_rev_cand, push_skipped_0_1_2, push_two_hop_preds_and_calls, rep_key, set_obs, snap_from,
-    three_hop_fixture, verify_denial_case, DenialCase, FramePin, RevCtx,
+    make_local_rev, permit, push_absent_revs_before, push_full_preamble, push_mandate_ids,
+    push_proof_obs, push_rev_cand, push_skipped_0_1_2, push_two_hop_preds_and_calls, rep_key,
+    set_obs, snap_from, three_hop_fixture, verify_denial_case, DenialCase, FramePin, RevCtx,
 };
 use support::wire as oracle;
 
@@ -648,21 +648,10 @@ fn t014_selector_precedence_five_rows() {
         encode_lower_hex(r1p.receipt_hash.as_bytes()),
         "b04c3f8af62b37dcfdf806dddf2b9ce3d248ac78d6d63b67e818fba24c34f747"
     );
+    let groups = [(root_id, 1, vec![]), (child_id, 1, vec![])];
+    let expected = (&groups[..], &perm_obs[..]);
     assert_eq!(
-        authorize_v2(&chain, &req, &facts, &empty_u, now, None).encode(),
-        pframe
-    );
-    assert_eq!(
-        authorize_v2_with_revocations(
-            &chain,
-            &req,
-            &facts,
-            &empty_u,
-            &RevocationSnapshot::new(),
-            now,
-            None
-        )
-        .encode(),
+        permit(&chain, &req, &facts, &empty_u, now, expected),
         pframe
     );
 }
@@ -942,21 +931,9 @@ fn verify_broad_merge_permit(
         encode_lower_hex(&mtr),
         "2db61f919a87d42d0ef24c61735b1d08c4ae81e338ac3e4974d1e8865d1291f1"
     );
-    let r2m = authorize_v2(broad_chain, req, facts, &empty_u, now, None);
-    assert_eq!((r2m.encode(), r2m.receipt_hash()), (mf, MandateId(mtr)));
-    assert_eq!(
-        authorize_v2_with_revocations(
-            broad_chain,
-            req,
-            facts,
-            &empty_u,
-            &RevocationSnapshot::new(),
-            now,
-            None
-        )
-        .encode(),
-        r2m.encode()
-    );
+    let groups = [(broad_root_id, 1, vec![]), (narrow_child_id, 1, vec![])];
+    let expected = (&groups[..], &obs_m[..]);
+    assert_eq!(permit(broad_chain, req, facts, &empty_u, now, expected), mf);
 }
 
 fn single_mandate_with(

@@ -24,6 +24,7 @@ use handfest_core::receipt::{
     ReceiptResource, ReceiptV2, ReceiptVersion, RefusalCode, VerdictV2, VerifiedVerdict,
     RECEIPT_V2_DOMAIN,
 };
+use handfest_core::Verdict;
 
 type RawGroupSpec = ([u8; 32], u64, Vec<(String, String, String)>);
 type FieldMutator = (Box<dyn Fn(&mut RawFrameBuilder)>, ReceiptError);
@@ -1654,6 +1655,52 @@ fn legacy_denial_reason_is_available_only_through_typed_receipt_fields() {
             "legacy reason in alternate Debug"
         );
     }
+}
+
+#[test]
+fn v1_inputs_keep_rendered_text_and_refuse_empty_permits_and_downgrades() {
+    let legacy = |ids, prev| {
+        build_denial_receipt(
+            ids,
+            KeyId::new("ed25519", "abcd").unwrap(),
+            "repo.read".into(),
+            "repo".into(),
+            "r1".into(),
+            1_795_543_290,
+            "denied".into(),
+            prev,
+        )
+        .unwrap()
+    };
+    let denial = legacy(vec![], None);
+    let mut empty_permit = denial.clone();
+    empty_permit.verdict = Verdict::Permit;
+    empty_permit.receipt_hash = empty_permit.compute_hash();
+
+    let mut cursor = ReceiptCursor::new();
+    assert_eq!(
+        cursor.append(ReceiptInput::V1(&empty_permit)),
+        Err(ReceiptError::EmptyPermitChain)
+    );
+    assert_eq!((cursor.last_hash(), cursor.last_version()), (None, None));
+    let view = cursor.append(ReceiptInput::V1(&denial)).unwrap();
+    assert_eq!(view.action(), "repo.read");
+    assert_eq!(
+        view.resource(),
+        ReceiptResource::LegacyRendered("repo \"r1\"")
+    );
+
+    let (frame, tip) = RawFrameBuilder::permit_one_sum(Some(denial.receipt_hash.0)).seal();
+    cursor.append(ReceiptInput::V2(&frame)).unwrap();
+    let downgrade = legacy(vec![MandateId([0x01; 32])], Some(tip));
+    assert_eq!(
+        cursor.append(ReceiptInput::V1(&downgrade)),
+        Err(ReceiptError::VersionRegression)
+    );
+    assert_eq!(
+        (cursor.last_hash(), cursor.last_version()),
+        (Some(tip), Some(ReceiptVersion::V2))
+    );
 }
 
 #[test]

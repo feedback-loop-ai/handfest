@@ -1162,7 +1162,7 @@ pub(crate) mod refusals {
     };
     use handfest_core::receipt::{
         ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState, ReceiptCursor,
-        ReceiptInput, ReceiptVersion, RefusalCode, VerdictV2,
+        ReceiptInput, ReceiptVersion, RefusalCode, VerdictV2, VerifiedReceipt,
     };
     use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
     use handfest_core::{ActorKind, AssuranceLevel, Verdict};
@@ -1264,6 +1264,7 @@ pub(crate) mod refusals {
     }
 
     fn expected_denial_frame(
+        prev: Option<MandateId>,
         chain: &[VerifiedMandate],
         req: &ActionRequest,
         now: i64,
@@ -1272,7 +1273,7 @@ pub(crate) mod refusals {
     ) -> (usize, usize, [u8; 32], Vec<u8>, [u8; 32]) {
         let (obs_count, preimage, ev_digest) = oracle::encode_evidence_preimage(obs);
         let inp = oracle::OracleFrameInput {
-            prev: None,
+            prev: prev.map(|id| id.0),
             chain_ids: chain
                 .iter()
                 .map(|vm| *vm.ast.mandate_id().as_bytes())
@@ -1355,10 +1356,19 @@ pub(crate) mod refusals {
     }
 
     pub(crate) fn verify_denial_case(c: &DenialCase<'_>) -> DenialResult {
+        verify_linked_denial_case(c, None)
+    }
+
+    /// Same comparison for a denial appended after an accepted `prefix` frame.
+    pub(crate) fn verify_linked_denial_case(
+        c: &DenialCase<'_>,
+        prefix: Option<&[u8]>,
+    ) -> DenialResult {
+        let prev = prefix.map(|frame| MandateId(oracle::sha256(&frame[..frame.len() - 32])));
         let empty_revs = RevocationSnapshot::new();
-        let (v1_a, r1_a) = authorize(c.chain, c.req, c.facts, c.usage, c.now, None);
+        let (v1_a, r1_a) = authorize(c.chain, c.req, c.facts, c.usage, c.now, prev);
         let (v1_b, r1_b) =
-            authorize_with_revocations(c.chain, c.req, c.facts, c.usage, &empty_revs, c.now, None);
+            authorize_with_revocations(c.chain, c.req, c.facts, c.usage, &empty_revs, c.now, prev);
         assert_eq!(
             v1_a,
             Verdict::Deny {
@@ -1370,8 +1380,8 @@ pub(crate) mod refusals {
         assert!(r1_a.verify_hash());
 
         let (cnt, pre_len, ev_dig, exp_frame, exp_tr) =
-            expected_denial_frame(c.chain, c.req, c.now, c.code, c.obs);
-        let r2_a = authorize_v2(c.chain, c.req, c.facts, c.usage, c.now, None);
+            expected_denial_frame(prev, c.chain, c.req, c.now, c.code, c.obs);
+        let r2_a = authorize_v2(c.chain, c.req, c.facts, c.usage, c.now, prev);
         let r2_b = authorize_v2_with_revocations(
             c.chain,
             c.req,
@@ -1379,7 +1389,7 @@ pub(crate) mod refusals {
             c.usage,
             &empty_revs,
             c.now,
-            None,
+            prev,
         );
         for r2 in [&r2_a, &r2_b] {
             assert_eq!(r2.verdict(), VerdictV2::Deny(c.code));
@@ -1391,8 +1401,14 @@ pub(crate) mod refusals {
             assert_eq!(r2.encode(), exp_frame);
             assert_eq!(r2.receipt_hash(), MandateId(exp_tr));
             let mut cursor = ReceiptCursor::new();
+            if let Some(frame) = prefix {
+                cursor.append(ReceiptInput::V2(frame)).unwrap();
+            }
             let view = cursor.append(ReceiptInput::V2(&r2.encode())).unwrap();
-            assert_eq!(view.version(), ReceiptVersion::V2);
+            assert_eq!(
+                (view.version(), view.prev_receipt_hash()),
+                (ReceiptVersion::V2, prev)
+            );
             assert_eq!(view.charges(), ChargeKnowledge::Known(&[]));
             assert_eq!(
                 view.evidence(),
@@ -1447,6 +1463,25 @@ pub(crate) mod refusals {
 
     pub(crate) type FramePin<'a> = (usize, usize, usize, &'a str, &'a str);
 
+    /// Compares an exercised genesis frame with its fixed evidence and trailer vector.
+    pub(crate) fn pinned_genesis(
+        frame: &[u8],
+        obs: &[oracle::OracleObservation],
+        pin: FramePin<'_>,
+    ) -> VerifiedReceipt {
+        let (count, preimage, digest) = oracle::encode_evidence_preimage(obs);
+        let tip = oracle::sha256(&frame[..frame.len() - 32]);
+        check_pins((count, preimage.len(), digest, frame, tip), pin);
+        let mut cursor = ReceiptCursor::new();
+        let view = cursor.append(ReceiptInput::V2(frame)).unwrap();
+        assert_eq!(
+            view.evidence(),
+            EvidenceKnowledge::Evaluated(EvidenceDigest(digest))
+        );
+        cursor.verify_tip(Some(MandateId(tip))).unwrap();
+        view
+    }
+
     pub(crate) struct RevCtx<'a> {
         pub(crate) chain: &'a [VerifiedMandate],
         pub(crate) req: &'a ActionRequest,
@@ -1474,7 +1509,8 @@ pub(crate) mod refusals {
             obs: &[oracle::OracleObservation],
             pin: Option<FramePin<'_>>,
         ) -> (Vec<u8>, [u8; 32]) {
-            let (c, p, e, f, t) = expected_denial_frame(self.chain, self.req, self.now, code, obs);
+            let (c, p, e, f, t) =
+                expected_denial_frame(None, self.chain, self.req, self.now, code, obs);
             if let Some(pin) = pin {
                 check_pins((c, p, e, &f, t), pin);
             }

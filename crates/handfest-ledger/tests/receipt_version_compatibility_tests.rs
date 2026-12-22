@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 const FIXTURE_JSON: &str = include_str!("fixtures/hf109_v1_receipts.json");
 const V2_REFERENCE_TXT: &str = include_str!("fixtures/hf109_v2_reference.txt");
-const EXPECTED_REFERENCE_CASES: [&str; 10] = [
+const EXPECTED_REFERENCE_CASES: [&str; 13] = [
     "cursor_empty_id_v1_successor",
     "cursor_v1_wrong_link_permit",
     "cursor_v2_genesis_permit",
@@ -31,7 +31,10 @@ const EXPECTED_REFERENCE_CASES: [&str; 10] = [
     "mixed_asymmetric_permit",
     "mixed_asymmetric_permit_genesis",
     "mixed_evaluated_denial",
+    "mixed_evaluated_denial_genesis",
+    "mixed_evaluated_denial_wrong_link",
     "mixed_pre_gate_denial",
+    "mixed_pre_gate_denial_genesis",
 ];
 
 fn load_fixture() -> Value {
@@ -922,6 +925,9 @@ fn t017_public_v2_producers_extend_frozen_v1_prefix_without_mutating_sqlite() {
         (gen_perm.encode().as_slice(), gen_perm.receipt_hash()),
         (exp_gen_frame.as_slice(), *exp_gen_tip)
     );
+    let gen_exp =
+        authorize_v2_with_revocations(&chain, &req, &facts, &empty_u, &empty_revs, now, None);
+    assert_eq!(gen_exp, gen_perm);
     assert_eq!(gen_perm.charges(), linked_imp.charges());
     assert_eq!(gen_perm.evidence(), linked_imp.evidence());
     assert_ne!(gen_perm.receipt_hash(), linked_imp.receipt_hash());
@@ -963,6 +969,11 @@ fn t017_public_v2_pregate_denial_extends_frozen_v1_prefix() {
     c_pg.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
     let pg_unlinked =
         build_denial_receipt_v2(vec![id22, id11], &pg_req, 1_800_000_000, None).unwrap();
+    let (exp_unlinked, unlinked_tip) = &refs["mixed_pre_gate_denial_genesis"];
+    assert_eq!(
+        (pg_unlinked.encode().as_slice(), pg_unlinked.receipt_hash()),
+        (exp_unlinked.as_slice(), *unlinked_tip)
+    );
     assert_eq!(
         c_pg.append(ReceiptInput::V2(&pg_unlinked.encode())),
         Err(ReceiptError::PredecessorMismatch)
@@ -1007,12 +1018,14 @@ fn seed_mixed_v1_db(name: &str) -> SeededV1 {
     }
 }
 
-#[test]
-fn t017_public_v2_evaluated_denial_extends_frozen_v1_prefix() {
-    let refs = load_v2_references();
-    let seeded = seed_mixed_v1_db("seeded_eval_ext.db");
-    let v1_rows = &seeded.rows;
-    let v1_tip = v1_rows[1].receipt_hash;
+/// Root and child read distinct priors on one key, and only the child's bound is crossed.
+fn distinct_prior_denial_fixture() -> (
+    Vec<VerifiedMandate>,
+    ActionRequest,
+    VerifiedFacts,
+    QuotaSnapshot,
+    i64,
+) {
     let (chain, _, _, req, _, now) = asymmetric_two_hop_fixture();
 
     let mut rb = chain[0].ast.clone().into_builder();
@@ -1046,33 +1059,72 @@ fn t017_public_v2_evaluated_denial_extends_frozen_v1_prefix() {
         "resource.amount",
         Decimal::parse("5.0").unwrap(),
     );
+    (d_chain, req, d_facts, d_usage, now)
+}
 
-    let (exp_d_frame, exp_d_tip) = &refs["mixed_evaluated_denial"];
-    let d_imp = authorize_v2(&d_chain, &req, &d_facts, &d_usage, now, Some(v1_tip));
+#[test]
+fn t017_public_v2_evaluated_denial_extends_frozen_v1_prefix() {
+    let refs = load_v2_references();
+    let seeded = seed_mixed_v1_db("seeded_eval_ext.db");
+    let v1_rows = &seeded.rows;
+    let v1_tip = v1_rows[1].receipt_hash;
+    let (d_chain, req, d_facts, d_usage, now) = distinct_prior_denial_fixture();
     let revs = RevocationSnapshot::new();
-    let d_exp =
-        authorize_v2_with_revocations(&d_chain, &req, &d_facts, &d_usage, &revs, now, Some(v1_tip));
-    assert_eq!(
-        (d_imp.encode().as_slice(), d_imp.receipt_hash()),
-        (exp_d_frame.as_slice(), *exp_d_tip)
-    );
-    assert_eq!(
-        (d_exp.encode().as_slice(), d_exp.receipt_hash()),
-        (exp_d_frame.as_slice(), *exp_d_tip)
-    );
-
-    for bad_prev in [None, Some(MandateId([0xDD; 32]))] {
-        let bad_d = authorize_v2(&d_chain, &req, &d_facts, &d_usage, now, bad_prev);
+    let produce = |prev| {
+        [
+            authorize_v2(&d_chain, &req, &d_facts, &d_usage, now, prev),
+            authorize_v2_with_revocations(&d_chain, &req, &d_facts, &d_usage, &revs, now, prev),
+        ]
+    };
+    let prefix = || {
         let mut c = ReceiptCursor::new();
         c.append(ReceiptInput::V1(&v1_rows[0])).unwrap();
         c.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
+        c
+    };
+
+    let (exp_d_frame, exp_d_tip) = &refs["mixed_evaluated_denial"];
+    let verdict = VerdictV2::Deny(RefusalCode::SumQuotaExceeded);
+    let linked = produce(Some(v1_tip));
+    let evidence = linked[0].evidence();
+    for receipt in &linked {
         assert_eq!(
-            c.append(ReceiptInput::V2(&bad_d.encode())),
-            Err(ReceiptError::PredecessorMismatch)
+            (receipt.encode().as_slice(), receipt.receipt_hash()),
+            (exp_d_frame.as_slice(), *exp_d_tip)
         );
-        c.verify_tip(Some(v1_tip)).unwrap();
-        c.append(ReceiptInput::V2(&d_imp.encode())).unwrap();
+        let mut c = prefix();
+        let view = c.append(ReceiptInput::V2(&receipt.encode())).unwrap();
+        assert_eq!(view.prev_receipt_hash(), Some(v1_tip));
+        assert_eq!(view.verdict(), VerifiedVerdict::V2(verdict));
+        assert_eq!(view.charges(), ChargeKnowledge::Known(&[]));
+        assert!(matches!(view.evidence(), EvidenceKnowledge::Evaluated(_)));
         c.verify_tip(Some(*exp_d_tip)).unwrap();
+    }
+
+    for (case, bad_prev) in [
+        ("mixed_evaluated_denial_genesis", None),
+        (
+            "mixed_evaluated_denial_wrong_link",
+            Some(MandateId([0xDD; 32])),
+        ),
+    ] {
+        let (exp_bad_frame, exp_bad_tip) = &refs[case];
+        for bad in produce(bad_prev) {
+            assert_eq!(
+                (bad.encode().as_slice(), bad.receipt_hash()),
+                (exp_bad_frame.as_slice(), *exp_bad_tip)
+            );
+            assert_eq!((bad.verdict(), bad.evidence()), (verdict, evidence));
+            assert!(bad.charges().is_empty());
+            let mut c = prefix();
+            assert_eq!(
+                c.append(ReceiptInput::V2(&bad.encode())),
+                Err(ReceiptError::PredecessorMismatch)
+            );
+            c.verify_tip(Some(v1_tip)).unwrap();
+            c.append(ReceiptInput::V2(exp_d_frame)).unwrap();
+            c.verify_tip(Some(*exp_d_tip)).unwrap();
+        }
     }
     assert_eq!(dump_db(&seeded.path), seeded.before);
 }
