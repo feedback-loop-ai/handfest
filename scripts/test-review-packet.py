@@ -367,19 +367,25 @@ class PacketControls(unittest.TestCase):
                  '"declared":15,"executed":15,"refused":12,"unsupported":0}}')
         self.full_run("corpora", f"expected 1 line(s) starting '{wrong}', found 0")
 
-    def test_shortened_packet_fails_the_inventory(self):
+    def test_changed_inventory_is_named(self):
         start = self.packet.index("```sh packet:corpora ")
         end = self.packet.index("```\n", self.packet.index("```expect:corpora\n")) + len("```\n")
         blocks = self.packet[start:end]
         prose = re.sub("(?m)^```(sh packet|expect):corpora.*$", "```text", blocks)
         rule = "1 test result: ok. 28 passed; 0 failed; 0 ignored;\n"
         digest = re.search(rf"^[0-9a-f]{{64}}  {re.escape(P256)}\n", self.packet, re.MULTILINE)[0]
+        fetch = "```sh packet:fetch tools:cargo network\ncargo fetch --locked\n```\n"
         for changes, problems in (
             ([(blocks, "")], ["missing offline block corpora"]),
             ([(blocks, prose)], ["missing offline block corpora"]),
             ([(rule, "")], ["corpora has 3 rule(s), expected 4"]),
             ([(digest, ""), (f"1 {P256}: OK\n", "")],
              ["reviewed-files has 28 rule(s), expected 29", f"missing reviewed file {P256}"]),
+            ([(digest, digest.replace("p256.rs", "p256_tests.rs"))],
+             [f"missing reviewed file {P256}", f"unexpected reviewed file {REVIEWED[1]}"]),
+            ([(fetch, "")], ["missing network block fetch"]),
+            ([(fetch, fetch.replace("packet:fetch", "packet:other"))],
+             ["missing network block fetch", "unexpected network block other"]),
         ):
             with self.subTest(problems=problems):
                 self.edit(*changes)
