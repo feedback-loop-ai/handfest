@@ -36,7 +36,7 @@ Given the same resource name bound to Alice in tenant `acme` and to Bob in tenan
 
 ### US2 Require evidence for an action on a named hop (P1)
 
-Given a rule requiring verified user presence on the root hop for `git.pr.merge`, when the root grant was signed with an authenticator whose presence flag the verifier checks, then the merge is permitted. Given the same words signed with a software key, when the merge is requested, then it is denied, naming hop 0 and user presence, even if a later hop carries verified presence.
+Given a rule requiring verified user presence on the root hop for `git.pr.merge`, when the root grant was signed with an authenticator whose presence flag the verifier checks, then the merge is permitted. Given an otherwise identical grant from a software key that the same rule also lists as an owner, when the merge is requested, then it is denied, naming hop 0 and user presence, even if a later hop carries verified presence.
 
 Given a rule requiring user verification on every hop, when one hop's verifier reports it only as a claim, then the request is denied and names that hop.
 
@@ -79,12 +79,12 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 - **FR-010** (US3) A policy denial carries a documented, deterministic, machine-readable cause naming the policy identity, the tenant where one applies and the category, plus the hop and requirement for evidence. Library callers get it as a typed value. Caller-controlled text in it is escaped. The policy identity is derived from the policy's content alone: equal content gives an equal identity on every surface, and content that rules differently gives a different one.
 - **FR-011** (US3) Every surface in Scope applies one definition of the rule and accepts one policy format. A surface cannot silently ignore a supplied policy or tenant: it applies them or refuses to run. A long-running enforcement point applies the policy loaded at startup to every decision, including after chain reload. MCP tool discovery omits a tool whose refusal is already certain from what is known at discovery; the call-time ruling remains authoritative. The hook passes its operator-configured policy and tenant to `handfest check` and blocks the tool call if they are configured but unusable.
 - **FR-012** (US4) Signed v1 grants and revocations, KeyIds, mandate IDs, receipt and checkpoint encodings, ledger schema and stored rows are unchanged, and existing public library entry points keep their signatures and behavior. Over an identical prior history, a request that a policy admits produces the same receipt hash and quota changes as without the policy.
-- **FR-013** (US4) With no trust policy and no tenant supplied, every surface rules exactly as on the parent revision. This establishes no owner binding and no evidence requirement, and the documentation says so wherever the option is described. [NEEDS CLARIFICATION: Q1 below asks whether this is acceptable or whether a surface without a policy must refuse.]
+- **FR-013** (US4) With no trust policy and no tenant supplied, every surface rules exactly as on the parent revision. This establishes no owner binding and no evidence requirement, and the documentation says so wherever the option is described. [NEEDS CLARIFICATION: Q1 below asks whether this stands or whether surfaces must refuse to run without a policy or an explicit opt-out.]
 - **FR-014** (US4) Documentation states the policy format, combination and precedence rules, every refusal, a single-tenant and a multi-tenant example, which shipping schemes can satisfy which requirement, the restart needed after a policy edit, and the limits listed under Assumptions.
 
 ## Success criteria
 
-- **SC-001** (US1) Permit and denial controls, each a matched pair differing in one input, cover correct and wrong owner, actor, tenant and action on one-, two- and three-grant chains. They include a self-issued root, an owner key only at a later hop, a requester who is the root or an intermediate delegate, one resource bound in two tenants, overlapping rules in both orders, and an uncovered resource and action. Every denial asserts its exact cause.
+- **SC-001** (US1) Permit and denial controls, each a matched pair differing in one input, cover correct and wrong owner, actor, tenant and action on one-, two- and three-grant chains. They include a self-issued root, an owner key only at a later hop, a requester who is the root or an intermediate delegate, one resource bound in two tenants, overlapping rules in both orders, an uncovered resource and action, and a required fact omitted on a chain the policy would admit, which keeps its existing reason. Every denial asserts its exact cause.
 - **SC-002** (US2) All six categories are exercised in verified, claimed-only and absent states with each of the three hop selectors, on chains where the root, a middle and the leaf grant differ in evidence. Only verified permits. Evidence moved to an unselected hop, or bound to another grant, does not permit. Categories no shipping verifier establishes are proved with a disposable test verifier and labeled as such.
 - **SC-003** (US3) One shared set of cases gives equal verdicts and policy causes through every surface in Scope. For each denial: exactly one new receipt, unchanged counters for every hop, no upstream invocation or credential load, and a passing audit. Concurrent requests with a one-call limit, mixing policy-permitted and policy-refused chains, permit at most one and charge only the permit.
 - **SC-004** (US3) Every invalid policy and tenant combination in the failure table is refused with its own typed error before any ledger file is created or changed and before an upstream starts. Equal policy content yields one identity on all surfaces; changing an owner, requirement, selector, tenant, resource or action changes it. An unknown format version is refused.
@@ -118,6 +118,7 @@ This specification was written at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, th
 | RA-8 | The pinned v1 grant fixture exists with the digest in SC-005 (checked here). The baseline sequence was measured on upstream `6a24078` and candidate `590fe01`, neither of which is this revision, and the upstream commit is not in this checkout | US4, SC-005 |
 | RA-9 | No other roadmap delivery is present, including HF-102 revocation precedence, HF-109 receipts and HF-110 reconciliation | FR-008, FR-012, Non-goals |
 | RA-10 | `specs/070-hf-108` is free. `069-hf-107` is the only newer delivery record and delivery branch visible here | Delivery record |
+| RA-11 | Likely change sites are close to the 800-line ceiling: `crates/handfest-cli/src/main.rs` 797, `crates/handfest-ledger/src/sqlite.rs` 791, `crates/handfest-core/src/gate.rs` 769 | Design and tasks, SC-006 |
 
 ## Recheck after HF-107 merges
 
@@ -128,14 +129,49 @@ Before implementation starts, on the main revision that contains the shipped HF-
 3. List the changes to the gate, ledger, engine, CLI, enforcement points and hook, and recheck RA-6, RA-7 and every planned path against them.
 4. Determine which of HF-102, HF-104, HF-109, HF-110, HF-903, HF-905 and other deliveries are present. Recheck precedence, receipt format, denial attribution and quota behavior against each (RA-5, RA-9).
 5. Recheck the fixture digest and rerun the twelve-step baseline on that parent before any change. Report any difference from the recorded two permits and ten denials (RA-8).
-6. Recheck that the number 070 is still unused and that file-size ceilings leave room on the planned paths (RA-10).
+6. Recheck that the number 070 is still unused and that file-size ceilings leave room on the planned paths (RA-10, RA-11).
 7. Rerun independent analysis. A difference that changes a requirement returns to specification.
 
 ## Clarifications
 
-**Q1. What does a surface do when no trust policy is supplied?** [NEEDS CLARIFICATION: operator ruling or a documented basis needed.]
+One material question is open (Q1). It needs an operator ruling before design.
 
-- **A, proposed.** Keep today's ruling (FR-013). Existing commands, hooks and embedders keep working. A deployment whose policy option is omitted or lost has no owner pinning, and nothing refuses it.
-- **B.** Refuse unless a policy is supplied, with single-tenant deployments writing one. No surface runs unpinned by accident. Every existing invocation of `check`, the three enforcement points and the hook breaks until configured, and library entry points need a deliberate change or opt-out. FR-012, FR-013, US4 and SC-005 would change.
+### Open
 
-The brief asks how "explicit single-tenant configurations remain compatible". That can mean compatibility for those who configure it, or that configuration is required. The compatibility record asks to recheck "the legacy and policy-aware behaviors", which favors A.
+**Q1. What does a surface do when no trust policy is supplied?** [NEEDS CLARIFICATION: operator ruling needed. Choose A, B or C.]
+
+| Option | Behavior | Consequences |
+| --- | --- | --- |
+| **A.** Keep today's ruling | No policy and no tenant means the parent ruling | No existing command, hook or embedder changes. A deployment that omits or loses its policy option has no owner pinning and no evidence requirement, and nothing refuses it. FR-013 stands as written. |
+| **B.** Policy required | Every surface refuses without a policy. A single-tenant deployment writes one | No surface runs unpinned by accident. Every existing invocation of `check`, the enforcement points and the hook fails until configured. Library entry points change or gain an opt-out, so FR-012, FR-013, US4 and SC-005 change and the twelve-step baseline can no longer be reproduced without a policy. |
+| **C.** Binaries require a choice | `check`, the three enforcement points and the hook refuse unless given a policy or an explicit option that says to run unpinned. Library entry points are unchanged | No binary runs unpinned by accident. Each existing invocation needs one added setting. Embedders calling the library remain unpinned unless they apply a policy. FR-011, FR-013, US4 and SC-005 change: "without a policy" becomes "with the explicit unpinned option". FR-012 stands. |
+
+FR-013, US4 and SC-005 are currently written for A. That is a drafting position, not a ruling.
+
+**Recommendation of this clarification, not approved.** C. The house rules require refusal when in doubt ([§7](../../docs/house-rules.md)). This checkout has no release tag and the packages await a [first tagged release](../../docs/status.md#L86), so changing how binaries are started is likely cheaper now than later. No installed deployment was checked.
+
+**Why the repository does not settle it.** The brief asks this story to define how "explicit single-tenant configurations remain compatible". "Explicit" may mean that only a declared configuration is assured of compatibility. The [compatibility baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md), cited by the brief, asks to recheck "the legacy and policy-aware behaviors", which suggests both remain, without saying on which surfaces or whether omission is allowed. The [HF-107 migration note](../../docs/reference/verified-evidence.md) keeps legacy callers working for that story only. No operator ruling on this was found in the commission or the brief. The choice decides whether an omitted option fails open.
+
+### Resolved
+
+These rest on the sources named. None is a new operator ruling.
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Which hop must satisfy a requirement, and how do delegated chains inherit it? | The policy names root, leaf or every for each requirement, with no default. Requirements follow the resource and action at any depth (FR-005, FR-006) | The brief delegates the definition to this story. This is a specification choice within it |
+| Who is the owner, and where does the tenant come from? | The owner is the verified signer of the root grant, listed by the operator. The tenant comes from the operator, launcher or trusted embedder (FR-002, FR-004) | Brief ("typed operator policy", "owner-root bindings"); [security model](../../docs/security-model.md#L123); v1 grants carry no tenant |
+| Does "wrong actor" need an actor list in the policy? | No. The leaf grant still determines the actor, and the brief's actor cases exercise that check under a policy (FR-004, SC-001) | Brief scope is owner-root bindings and evidence requirements; existing leaf check in `crates/handfest-core/src/gate.rs` |
+| What does "policy versioning" cover? | An explicit format version and a content identity on denials. Permit receipts cannot record it | Brief; receipt v1 has no field (RA-5); [HF-109](../../.brokkr/state/tasks/handfest-roadmap/HF-109.md) owns receipt versioning |
+| What is "the absence of required facts"? | Both an omitted condition fact, denied by the existing check, and absent or claimed-only evidence, denied by the policy (Failure cases, SC-001, SC-002) | Brief acceptance criteria |
+| May a policy require evidence no shipping scheme establishes? | Yes. It denies until a verifier establishes it | [Verified evidence reference](../../docs/reference/verified-evidence.md), section 2; the brief's six categories come from HF-107 |
+| May planning use the unmerged HF-107 candidate? | Planning only. HF-107 remains a prerequisite for implementation and delivery | Operator decision of 2026-12-22 |
+
+### Checked
+
+- Actor, authority and trust inputs: FR-002 to FR-004.
+- Normal and refusal paths, precedence and pre-decision denials: FR-008, FR-009 and Failure cases, against `crates/handfest-core/src/gate.rs` and `crates/handfest-pep/src/engine.rs`.
+- Boundaries and surfaces: Scope, against the CLI `check` command, the MCP proxy and the Claude Code hook.
+- Concurrency: FR-009 and SC-003.
+- Compatibility: FR-012, US4 and SC-005. The fixture digest matches. The twelve-step baseline was not rerun.
+- Delivery prerequisites: HF-107 and the recheck list above. Current main was not examined.
+- Measurable success: SC-001 to SC-006. SC-001 now names the omitted-fact case, and the US2 example no longer implies that two key schemes can sign the same words.
