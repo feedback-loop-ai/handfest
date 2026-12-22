@@ -15,7 +15,8 @@ The shared `verify_sshsig_blob` stays pinned once, by the existing guard.
 | --- | --- |
 | `verify` for `verify_strict` in the shared verifier | Yes, by the grant guard. |
 | Entry calls an ordinary-verification copy of the verifier | No. |
-| Unconditional early success, or every error discarded | Yes, by the HF-107 missing-presence cases. |
+| Unconditional early success without evidence | Yes, by the HF-107 valid-evidence binding assertion and the adapter packet refusal. |
+| Every verifier error discarded | Yes, by the HF-107 missing-presence cases. |
 | Early success behind a condition | No. |
 | Signature error discarded while the presence refusal stays | No. No case gives this entry a bad signature. |
 

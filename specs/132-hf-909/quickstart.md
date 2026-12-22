@@ -292,7 +292,8 @@ These are predictions until run.
 | `c5` | Does not build: the struct literal cannot name the private evidence field. |
 | `gap-original` | Passes. |
 | `gap-r-ordinary`, `gap-r-early`, `gap-r-swallow` | Pass, which confirms the gap. |
-| `gap-r-early-all`, `gap-r-swallow-all` | Fail in the HF-107 missing-presence assertions. |
+| `gap-r-early-all` | Fails in `hf107_ssh_sk_ed25519_human_org_attributed_flags_binding_and_namespaces` at the first revocation binding assertion of a valid fixture, with `Err(Unattached)` where `Ok(())` is expected. It stops there, before the missing-presence cases. Also fails in `hf107_revocation_adapters_refuse_header_text_and_packet`, which sees the decodable assertion `00` accepted. |
+| `gap-r-swallow-all` | Fails in the HF-107 missing-presence assertions. |
 | `m-original` | Both tests pass. |
 | `m-normal`, `m-suppressed` | The strict test fails. With `suppressed` the revocation test also fails in its runtime assertion. |
 | `m-g-ordinary`, `m-entry_early_bypass`, `m-g-swallow` | The strict test fails and the revocation test passes. |
