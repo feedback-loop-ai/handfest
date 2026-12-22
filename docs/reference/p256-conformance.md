@@ -24,7 +24,7 @@ Every result below was observed at the final test revision unless a row says oth
 * All NIST refusals are `verify:SignatureMismatch`. The Wycheproof refusals are 50 `verify:InvalidSignatureScalar`, 13 `verify:SignatureMismatch` and 5 `verify:PointAtInfinity`.
 * `p256_conformance_fixture_integrity` adds three `sha256-match` and two `accounting-match` records. Each run emits 297 records, including five summaries.
 * No corpus case has an upstream `acceptable` verdict. The rule for one, a reviewed decision with a nonblank rationale, is exercised with a local case only.
-* The full workspace gate failed twice before it passed. See [failed attempts](#failed-attempts).
+* The full workspace gate is not reliably green on this host. It failed twice, passed once, then failed at verification and in all four later runs on disk. Every failure is in inherited `handfest-ledger` tests. See [failed attempts](#failed-attempts).
 
 ## Reproduce
 
@@ -47,7 +47,7 @@ cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance
 | [MCP revocation](../../specs/067-hf-105/quickstart.md#workspace-revocation-proof) | Exit 0. Signer, emitter, envelope comparison and snapshot test passed. |
 | [Isolated package](../../specs/067-hf-105/quickstart.md#isolated-anchors-package) | Exit 0. 44 library tests passed. |
 | [Inherited SSH and CLI](../../specs/067-hf-105/quickstart.md#inherited-ssh-checks-and-restored-p-256-regressions) | Exit 0. Every named selector and all 13 SSH target tests passed. |
-| [Workspace gates](../../specs/067-hf-105/quickstart.md#final-workspace-gates) | Third attempt, exit 0. Format and `clippy -D warnings` clean. 826 workspace tests and 86 `witness-ots` CLI tests passed, none failed or ignored. |
+| [Workspace gates](../../specs/067-hf-105/quickstart.md#final-workspace-gates) | Third attempt, exit 0. Later runs on disk failed, see [failed attempts](#failed-attempts). Format and `clippy -D warnings` clean. 826 workspace tests and 86 `witness-ots` CLI tests passed, none failed or ignored. |
 | [Review 1198](../../specs/067-hf-105/quickstart.md#review-1198-controls) | Exit 0. Both selectors passed. |
 | [History, pre-test stage](../../specs/067-hf-105/quickstart.md#final-evidence-reconciliation) | Exit 0. Five parent edges, all inside the approved paths. |
 
@@ -60,8 +60,25 @@ Cargo 1.98.0 (797e8a9bc 2026-08-05) and rustc 1.98.0 (88d9e12ae 2026-08-18) on L
 | First | Exit 101. `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `handfest-ledger` failed with `hot rollback journal … requires recovery before read-only audit`. The `witness-ots` step did not start. |
 | Second | Exit 101. Same test, same diagnostic. |
 | Third | Exit 0. The figures above come from this run. |
+| Verification at `9e44bf2f78fe9f1537b31a6b50784260ae2bdf1d` | Exit 101. `concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit` failed with `Storage("database is locked")`. |
+| Three repeats at the same revision | Exit 101 each time, same error. The first and third stopped at the test named in the first row, the second at `audit_snapshot_stays_consistent_under_concurrent_writes`. |
+| One repeat with `--no-fail-fast` | Exit 101. 823 passed and 3 failed, all with the same error: the tests from the first and fourth rows and `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly`. |
+| Three repeats with `TMPDIR` on tmpfs | Exit 0 each time, 826 passed and none failed. Tests and code were unchanged. |
 
-HF-105 changes nothing in `handfest-ledger`. Run alone, 40 times per round, that test gave the same diagnostic 24 and 31 times at the approved plan revision, and 29 and 34 times at the final test revision. The host load average was between 226 and 274 on eight cores. One more failure at the plan revision had a cause that was not captured. The reader has a fixed 500 ms budget to see the journal clear, so the test depends on timing. It failed this way before HF-105, and a later full run on a busy host can fail the same way. It needs its own fix.
+`9e44bf2` differs from the final test revision only in this file and the task marks.
+
+HF-105 changes nothing in `handfest-ledger`. Run alone, 40 times per round, that test gave the same diagnostic 24 and 31 times at the approved plan revision, and 29 and 34 times at the final test revision. The host load average was between 226 and 274 on eight cores. One more failure at the plan revision had a cause that was not captured. The reader has a fixed 500 ms budget to see the journal clear, so the test depends on timing. It failed this way before HF-105.
+
+The later failures are lock timeouts. SQLite waits at most 5 seconds for a lock, and each commit waits for `fsync`. To test slow storage as the cause, a preload library delayed each `fsync` and `fdatasync` call. The tests ran unmodified at the HF-901 revision `e0d75aa52697c238cdc553b6cc261975d0bedc6b`, which has no HF-105 change:
+
+| Test in `handfest-ledger` | No delay | Delayed |
+| --- | --- | --- |
+| `concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit` | 0 of 5 failed | 4 of 5 at 100 ms, 5 of 5 at 200 ms and at 300 ms |
+| `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` | 4 of 10 failed | 10 of 10 at 200 ms |
+| `audit_snapshot_stays_consistent_under_concurrent_writes` | 0 of 10 failed | 10 of 10 at 200 ms |
+| `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly` | 0 of 10 failed | 0 of 10 at 200 ms alone, 1 of 6 at 300 ms with its whole target |
+
+All four can therefore fail without HF-105 when storage is slow. On tmpfs the second and third passed 10 of 10 at that revision. The ledger needs its own fix. Until then the workspace gate can fail on this host for reasons outside HF-105.
 
 ## Sources
 
@@ -567,7 +584,7 @@ Draft-delivery history correction: a draft of this report may be committed befor
 * The Rust integrity test pins names, paths, revisions, blob IDs and digests. It does not check the manifest's descriptive text (publisher, URLs, terms, attribution), and it ignores unknown source keys. Terms were checked by reading.
 * The staged inputs are in local run state, not in Git. A checkout without them can run every test but cannot repeat the provenance comparison.
 * All runs were on Linux with eight cores and high load. Other platforms were not run.
-* The ledger timing failure described under [failed attempts](#failed-attempts) is unresolved.
+* The ledger timing failures described under [failed attempts](#failed-attempts) are unresolved. The workspace gate had not passed at verification when this was written.
 * The delivery-stage history audit, the refusal controls for a fourth revision and the review seat's own check happen after this file is committed. Their results belong to the run journal. SC-006 stays open until the independent review is clean.
 
 ## Recheck at integration
