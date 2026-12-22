@@ -2,7 +2,7 @@
 
 ## State and constraints
 
-Nothing is persisted and no type changes. The test holds three `VerifiedMandate` values in memory, each with a public `ast`, a public `proof` and a crate-private optional `evidence` attachment. The test must see no attachment on any of them. [Type](../../crates/handfest-core/src/gate.rs#L47) · [Legacy constructor](../../crates/handfest-core/src/evidence.rs#L607)
+Nothing is persisted and no type changes. The test holds three `VerifiedMandate` values in memory, each with a public `ast`, a public `proof` and a crate-private optional `evidence` attachment. The test must see no attachment on any of them. [Type](../../crates/handfest-core/src/gate.rs#L41) · [Legacy constructor](../../crates/handfest-core/src/evidence.rs#L607)
 
 | Proof field | Parent | Wide child and narrow child |
 | --- | --- | --- |

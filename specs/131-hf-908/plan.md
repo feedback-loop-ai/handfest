@@ -7,7 +7,7 @@ Add one assertion to [`gate_wide_integer_interval_attenuation`](../../crates/han
 Current behavior, read at `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`:
 
 - The `bind` closure already builds every mandate with [`VerifiedMandate::legacy`](../../crates/handfest-core/src/evidence.rs#L607). The compilation failure in the story is not expected on this revision.
-- [`VerifiedMandate`](../../crates/handfest-core/src/gate.rs#L47) has a `pub(crate) evidence` field. Its equality compares only AST and proof, and authorization does not read the attachment. Nothing in the test would notice an attachment.
+- [`VerifiedMandate`](../../crates/handfest-core/src/gate.rs#L41) has a `pub(crate) evidence` field. Its equality compares only AST and proof, and authorization does not read the attachment. Nothing in the test would notice an attachment.
 - [`has_evidence_attachment`](../../crates/handfest-core/src/evidence.rs#L617) is the public observation.
 
 The whole implementation is these five added lines, directly after `let chain = [root.clone(), bind(child, AssuranceLevel::LocalKey)];` and before either gate call:
