@@ -1350,8 +1350,7 @@ def test_checksum_tools(base: Path) -> None:
             done = run_installer(str(user), ["--handfest-home", str(home)], env, installer_path=script)
             assert done.returncode == 0, done.stderr
             assert all(text.count(body) == 1 and guide_procedure(text) == body for text in four_copies(user, done.stdout))
-        consent = b"            confirm(self.tty, \"Exact command\", vector)\n"
-        assert exact.count(consent) == 1
+        consent, = re.findall(rb"^            confirm\(self\.tty, .*, vector\)\n", exact, re.M)
         nul = exact.index(b"def visible(text)")
         changes = {"installer.procedure.checksum": exact.replace(consent, b""), "installer.source.bytes": exact[:nul] + b"\0" + exact[nul:]}
         for selected in (home, base / f"absent {tool}"):

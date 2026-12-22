@@ -32,8 +32,7 @@ _SPEC = importlib.util.spec_from_file_location("guidance", Path(__file__).resolv
 guidance = importlib.util.module_from_spec(_SPEC)
 sys.modules["guidance"] = guidance
 _SPEC.loader.exec_module(guidance)
-ok, Terminal = guidance.ok, guidance.Terminal
-REPO_ROOT, QUICKSTART_DOC = guidance.REPO_ROOT, guidance.QUICKSTART_DOC
+ok, Terminal, REPO_ROOT, QUICKSTART_DOC = guidance.ok, guidance.Terminal, guidance.REPO_ROOT, guidance.QUICKSTART_DOC
 capture_bin_id, create_initialized_ledger = guidance.capture_bin_id, guidance.create_initialized_ledger
 extract_common_reader_from_installer, four_copies = guidance.extract_common_reader_from_installer, guidance.four_copies
 invoke, make_profile, write_profile = guidance.invoke, guidance.make_profile, guidance.write_profile
@@ -1985,9 +1984,9 @@ def main() -> int:
     handfest_bin = guidance.locate_handfest_bin()
     test_reader_operations(handfest_bin)
     first = (test_writer_routes, test_validity_vectors, test_writer_outputs, test_output_controls, test_previews, test_replacements, test_races, test_changed_inputs,
-             test_chain_results, test_procedure_arguments, test_drafts, test_gate_sequence, test_witnessed_first_use, test_first_writes, test_client_configurations, test_refresh, test_transfer_roles, test_setup_options, test_demo_steps,
-             test_destinations, test_isolation, test_sources_and_sockets, test_live_mandates, test_hook_environment, test_service_adoption,
-             test_codex_configurations, test_two_hosts, test_installed_copies)
+             test_chain_results, test_procedure_arguments, test_drafts, test_gate_sequence, test_witnessed_first_use, test_first_writes, test_client_configurations,
+             test_refresh, test_transfer_roles, test_setup_options, test_demo_steps, test_destinations, test_isolation, test_sources_and_sockets, test_live_mandates,
+             test_hook_environment, test_service_adoption, test_codex_configurations, test_two_hosts, test_installed_copies)
     with tempfile.TemporaryDirectory(prefix="h") as td, ThreadPoolExecutor(max_workers=4) as pool:
         folders = [Path(tempfile.mkdtemp(dir=td)) for _ in first]
         for future in [pool.submit(trial, folder, handfest_bin) for trial, folder in zip(first, folders)]:
