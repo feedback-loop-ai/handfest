@@ -82,6 +82,6 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 
 | Channel | Status | Reference |
 | --- | --- | --- |
-| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.88+, Linux & macOS |
+| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS |
 | Release tarballs + `SHA256SUMS` | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) & [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) |
 | Homebrew, APT (`.deb`), DNF (`.rpm`), Nix, AUR | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) (lands from sibling packaging PR) |
