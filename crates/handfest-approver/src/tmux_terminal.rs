@@ -177,6 +177,12 @@ impl<'a> DescriptorSource<'a> {
     }
 }
 
+/// Whether no read can explain the event. A hung up terminal reports an error as well. The next
+/// read resolves that, because it still returns a retained tail.
+pub(crate) fn is_broken(ready: PollFlags) -> bool {
+    !ready.contains(PollFlags::HUP) && ready.intersects(PollFlags::ERR | PollFlags::NVAL)
+}
+
 fn failure_decision(failure: InputFailure) -> PopupDecision {
     PopupDecision::Io(format!("popup input buffer unavailable: {failure:?}"))
 }
@@ -217,8 +223,7 @@ impl InputSource for DescriptorSource<'_> {
 
     fn wait_readable(&mut self, clock: &Clock, limit: Tick) -> Result<(), InputFailure> {
         let ready = wait_ready(self.snapshot.input(), PollFlags::IN, clock, limit)?;
-        // Hangup is resolved by the next read, which still returns a retained tail.
-        if ready.intersects(PollFlags::ERR | PollFlags::NVAL) {
+        if is_broken(ready) {
             Err(InputFailure::Failed(
                 "popup input descriptor failed".to_string(),
             ))

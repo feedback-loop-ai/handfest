@@ -25,7 +25,7 @@ use super::tmux_stream_owner::{
 };
 #[cfg(target_os = "linux")]
 use super::tmux_terminal::require_blocked;
-use super::tmux_terminal::{progress, write_bounded, HostPolicy};
+use super::tmux_terminal::{is_broken, progress, write_bounded, HostPolicy};
 use super::InternalPopupOutcome;
 use crate::prompt::PromptError;
 
@@ -769,6 +769,36 @@ fn popup_system_results_are_classified_exactly() {
     );
     for refusal in [Refusal::Expired, Refusal::Revoked] {
         assert_eq!(rolled_back(refusal), Ok(InternalPopupOutcome::TimedOut));
+    }
+}
+
+#[test]
+fn popup_hangup_during_the_wait_is_a_disconnect() {
+    use rustix::event::PollFlags;
+    let hangup = PollFlags::HUP;
+    for ready in [PollFlags::IN, hangup, hangup | PollFlags::ERR] {
+        assert!(!is_broken(ready), "{ready:?}");
+    }
+    assert!(is_broken(PollFlags::ERR) && is_broken(PollFlags::NVAL | PollFlags::IN));
+
+    // The reader already polls, with and without an incomplete answer, when the other end leaves.
+    for answer in [b"".as_slice(), b"yes"] {
+        let terminal = Terminal::open(|_| {});
+        let (input, output) = (terminal.duplicate(), terminal.duplicate());
+        let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+        assert!(talk.at_question());
+        terminal.type_bytes(answer);
+        let Terminal { master, slave } = terminal;
+        let leaves = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(master);
+        });
+        let (decision, settled) = talk.finish();
+        leaves.join().unwrap();
+        let detail = "popup terminal disconnected".to_string();
+        assert_eq!(decision, PopupDecision::Io(detail), "{answer:?}");
+        assert_eq!(settled, Settled::InputTerminalLost, "{answer:?}");
+        drop(slave);
     }
 }
 
