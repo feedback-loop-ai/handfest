@@ -29,7 +29,16 @@ Any of these observations opens adoption of a maintained library:
 
 None of them is enough alone. Under every condition the recommendation changes to adoption only for a `p256` line that also passes the evaluation below. If no line passes, the verifier stays and the record says which item failed. A false accept in the current verifier is a separate matter: it is fixed at once in its own change, without waiting for the evaluation, and it does not by itself permit adoption.
 
-The [evaluation](data-model.md#library-evaluation) first records two baselines on the unchanged workspace: `cargo deny check` and a Rust 1.88.0 check. It then passes when the library matches every expected HF-105 result, adds no `cargo deny` violation or exception beyond that baseline, builds with what it adds on the declared Rust 1.88, and is on a line that upstream still fixes. It has not been run, and neither have the baselines.
+The [evaluation](data-model.md#library-evaluation) first records two baselines on the unchanged workspace: `cargo deny check` and a Rust 1.88.0 check. It judges one change per line: `p256` added with no other version change. A line then passes when:
+
+- every primitive case matches on accept or refuse, whatever error the library returns, and none of the 21 wrong-width signatures is accepted;
+- the adapter and revocation tests pass unedited in a disposable clone, with their exact diagnostics;
+- it adds no `cargo deny` violation or exception beyond the baseline;
+- it builds with what it adds on the declared Rust 1.88, and upstream still fixes it.
+
+It has not been run, and neither have the baselines. 0.14.0 is expected to fail the policy item, because the retained example gained seven duplicated names. The owner may still grant an exception or ask for a wider upgrade to be evaluated. Both are theirs to decide.
+
+Typed refusal reasons are not a pass condition. A library that refuses the right inputs would otherwise fail for naming them differently. Losing `P256Error` detail is recorded as a cost of adoption.
 
 The baseline matters because the lockfile already holds two versions each of `getrandom` and `syn` while `deny.toml` denies duplicates with no skip. An absolute demand that `cargo deny` accept the graph might be one that no library could meet.
 
@@ -41,7 +50,7 @@ The tradeoff: keeping the verifier means owning a 713-line verifier module that 
 | --- | --- |
 | FR-001 | Five criterion sections in the record, each with a row for the current verifier, 0.14.0 and 0.13.2. Audit rows carry authors, code, release, features, limitations and date, or `none located` with the places searched. Portability separates declared, built and tested. Licensing separates declared direct from checked transitive. |
 | FR-002 | The conformance section uses HF-105 figures only as replayed by the packet, in three separate tables: primitive corpora, adapters, revocation. Both test gaps appear as `open, low`. |
-| FR-003 | "What adopting would change" covers versions and exceptions, refusals, encodings, adapter rules, public exports, callers, test signers and ownership, per line. Undemonstrated effects cite an unverified entry. |
+| FR-003 | "What adopting would change" covers versions and exceptions, refusals including lost typed reasons, unjudged dependency variants, encodings, adapter rules, public exports, callers, test signers and ownership, per line. Undemonstrated effects cite an unverified entry. |
 | FR-004 | Seven recheck rows from [research](research.md#earlier-statements), each `confirmed`, `corrected` or `unverified` with what was compared. One recommendation, its conditions, unresolved questions, missing review evidence and `Owner decision: **not made**`. |
 | FR-005 | Every claim carries one of five classes. Each unverified claim cites a numbered entry that holds an exact command or source. See [claim classes](data-model.md#claim-classes). |
 | FR-006 | The packet lists reviewed files and digests, scope and questions, public sources with identifiers and checksums, toolchain, features, platforms, commands with expected results, exclusions and the required report fields. |

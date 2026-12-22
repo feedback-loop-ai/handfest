@@ -20,7 +20,7 @@ No table cell is empty. Use `none located` with the places searched, or `not run
 
 In this order: `Status`, `Recommendation`, `What would change it`, `Comparison` (conformance results, audit evidence, portability, licensing, long-term maintenance cost), `What adopting would change`, `Earlier statements rechecked`, `Libraries not compared in depth`, `Unresolved questions`, `Review evidence still needed`, `Unverified claims`, `Internal test results`, `Statements bound to this revision`. `Status` names the compared revision and holds the line `Owner decision: **not made**`.
 
-The unverified register covers at least: library conformance, resolution in this workspace, transitive licenses, both evaluation baselines (`cargo deny` today and the Rust 1.88 build), release-build results, tests on other platforms, current upstream audit text, the 0.13.2 license and audit statement, 0.13 maintenance, library refusals and encodings, the issue 19 claim that `ed25519-dalek` and `sha2` are audited, and repeated offline resolution. Commands that add a library run in a disposable clone outside this workspace. Downloads go into their own new empty directory.
+The unverified register covers at least: library conformance, resolution in this workspace, transitive licenses, both evaluation baselines (`cargo deny` today and the Rust 1.88 build), release-build results, tests on other platforms, current upstream audit text, the 0.13.2 license and audit statement, 0.13 maintenance, library refusals and encodings, the effects of a verify-only selection and of a companion upgrade, the issue 19 claim that `ed25519-dalek` and `sha2` are audited, and repeated offline resolution. Commands that add a library run in a disposable clone outside this workspace. Downloads go into their own new empty directory.
 
 Library conformance has no harness. Its entry says so and names the source: the two tracked corpora, the crate archive with its checksum, and a throwaway crate outside the workspace.
 
@@ -28,16 +28,51 @@ Library conformance has no harness. Its entry says so and names the source: the 
 
 The record holds this under `What would change it`, once per release line. It runs in a disposable clone and a throwaway crate, never in this workspace. Baselines come first, on the unchanged workspace and lockfile.
 
+#### Evaluated change
+
+Only the additive form is judged, for both lines: add `p256` at that exact version with default features off and `ecdsa` requested. No workspace requirement and no existing locked version changes. If the resolver cannot do that, the line fails the Policy item.
+
+A verify-only selection through a direct `ecdsa` dependency, and a companion upgrade of `ed25519-dalek`, `sha2` and `rand_core`, are not judged. The record lists both as unverified adoption effects. The companion upgrade reaches Ed25519 and would need its own evaluation with the Ed25519 tests.
+
+0.14.0 is expected to fail the Policy item: the retained resolver example, with the workspace's `sha2` 0.10.9, `ed25519-dalek` 2.2.0 and `rand_core` 0.6.4 pinned, gained seven duplicated names. That is a prediction from a small example, not a result. The owner may still grant an exception. It is an owner decision outside the evaluation: the item stays failed and the recommendation does not change.
+
+#### Disposable adapter
+
+In the disposable clone, `P256PublicKey::verify_prehash` keeps its signature and returns the library's verdict over the stored SEC1 bytes, the digest and the two scalars. Every library refusal on that path returns `P256Error::SignatureMismatch`. Key parsing and everything else in `p256.rs`, including the test signers, stays. The primitive corpora judge the library's own key and signature parsing.
+
+The adapter and the primitive harness pass bytes unaltered, with one permitted conversion: where a line refuses high S, both replace an S in `(n/2, n)` with `n - S` before the call. The record names this as an adapter effect.
+
+#### Items
+
 | Item | Command or comparison | Passes when |
 | --- | --- | --- |
 | Policy baseline | `cargo deny check` on the unchanged workspace, with its version. Without network, `cargo deny check bans licenses sources` and advisories stay unverified | Recorded, whatever the result |
 | Toolchain baseline | `cargo +1.88.0 check --workspace --locked` on the unchanged workspace | Recorded, whatever the result |
-| Conformance | Primitive corpora in the throwaway crate. Adapter and revocation expectations in the disposable clone | Every expected HF-105 result matches |
+| Primitive corpora | In the throwaway crate, each selected HF-105 case goes to the library's key parser and verifier with the key, digest and signature bytes that `observe` in `p256_conformance.rs` uses | Status only, per case: each `accept` is accepted and each `refuse` is refused. Error values are not compared. No `unsupported` case is accepted |
+| Adapter and revocation | In the disposable clone, `cargo test -p handfest-anchors --lib p256_conformance` and `cargo test -p handfest-mcp --test p256_revocation_conformance` | The two adapter tests and the revocation test pass unedited, so the diagnostics below are kept |
 | Policy | The same `cargo deny` command and version in the disposable clone, `deny.toml` unchanged | No violation or new exception beyond the baseline. Violations are compared by check, code, crate and version, so a further version of an already duplicated name counts as new |
 | Declared Rust | `cargo +1.88.0 check` of the throwaway crate, pinned to the versions the disposable clone selects | The library and every package it adds build |
 | Maintenance | Cited and dated upstream source | The line is the current release line, or upstream states that it still receives security fixes |
 
-A baseline that cannot be run is `not run` with an unverified entry, and no library passes the items that depend on it. A baseline failure is its own defect. It is not attributed to the library and this story does not fix it. These commands are not packet blocks.
+A line passes only when every item other than the baselines passes. A baseline that cannot be run is `not run` with an unverified entry, and no library passes the items that depend on it. A baseline failure is its own defect. It is not attributed to the library and this story does not fix it. These commands are not packet blocks.
+
+#### Wrong-width signatures
+
+The 21 Wycheproof cases that the manifest lists as `unsupported` carry signatures that are not 64 bytes, and each is labelled `invalid`. `verify_prehash` cannot receive them. A library may, so each is passed without padding, trimming or splitting and must be refused. A refusal by the parser or by the conversion to fixed width counts. The record reports them on their own line, as refused and accepted counts outside the accepted and refused totals. One acceptance fails the line.
+
+#### Typed refusals
+
+A library verdict need not say which HF-105 reason applied. The record lists this under `What adopting would change`, unverified: `InvalidSignatureScalar`, `PointAtInfinity`, `SignatureMismatch` and the key refusals may collapse, and adoption would change the typed outcomes in the HF-105 manifest and primitive tests unless the adapter keeps its own checks.
+
+#### Diagnostics to keep
+
+| Test | Kept result |
+| --- | --- |
+| `p256_conformance_ssh_sk` | `low-s` and `high-s` accepted. `redundant-r` and `redundant-s` refuse as `AnchorError::InvalidSignature` with `non-canonical leading zero byte in ECDSA r mpint` and `non-canonical leading zero byte in ECDSA s mpint` |
+| `p256_conformance_webauthn` | `low-s` accepted. The other five refuse as `AnchorError::InvalidSignature` with `WebAuthn ECDSA signature is not low-S (malleable high-S encoding)`, `non-canonical leading zero byte in ECDSA r DER INTEGER`, `non-canonical leading zero byte in ECDSA s DER INTEGER`, `ECDSA signature DER SEQUENCE length byte 0x44 does not match its 69 content byte(s)` and `ECDSA signature DER SEQUENCE has 1 trailing byte(s)` |
+| `ssh_sk_p256_revocation_reaches_mcp_snapshot` | The fixture is accepted with its pinned identifiers. The flipped signature refuses as `ProxyError::Anchor(AnchorError::InvalidSignature)` with `P-256 ECDSA signature verification failed` |
+
+Only the last message comes from the verifier's error. The adapter messages come from encoding and low-S rules that run before it.
 
 ### Test gaps
 

@@ -36,7 +36,9 @@ From a retained copy of the crates.io index taken for the 20 December 2026 compa
 - 0.13.2 goes with `ecdsa` 0.16, which declares `digest` `^0.10.7` and `signature` `<2.3`, and `elliptic-curve` 0.13 with `rand_core` `^0.6.4`. These are lines the lockfile already holds. No new duplicate is expected, but no graph was resolved.
 - In 0.13.2 the `ecdsa` feature also enables signing. A verify-only selection would need a direct `ecdsa` dependency.
 - `ed25519-dalek` 3.0.0 declares `sha2` `^0.11`, `signature` `^3` and `rand_core` `^0.10`. Upgrading it with the workspace `sha2` and `rand_core` might remove the duplicates that 0.14.0 causes. This is a reading of declared requirements only, and it widens the change to Ed25519.
-- Library error types, accepted SEC1 encodings and high-S behavior are unverified. An adapter has to keep its own 65-byte check to hold today's refusals.
+- Library error types, accepted SEC1 encodings and high-S behavior are unverified. An adapter has to keep its own 65-byte check to hold today's refusals. The evaluation therefore compares primitive cases by status only and allows one high-S conversion.
+- The [HF-105 manifest](../../crates/handfest-anchors/tests/fixtures/p256/manifest.json) lists 21 Wycheproof cases as `unsupported` for their width. Each is labelled `invalid` in the corpus, so requiring refusal contradicts no source label.
+- The adapter tests assert exact messages from encoding and low-S rules that run before `verify_prehash`. The revocation test asserts the Display text of `P256Error::SignatureMismatch`.
 - No library was run against the HF-105 corpora. No crate archive is available here.
 
 ### Earlier statements
@@ -63,6 +65,9 @@ The delivery repeats each comparison it can and records its own outcome. The ret
 | Digests in a separate manifest file | A second format and parser. A `sha256sum --check` block in the packet works for a reviewer by hand and in the runner. |
 | Recommend adopting 0.13.2 now | It likely adds no duplicate version, but nothing about it was built or run, the retained index shows no release on that line since April 2023 and its audit status is unverified. |
 | Recommend adopting 0.14.0 now | Needs policy exceptions or a wider Ed25519 and `sha2` upgrade, and upstream states no independent audit of its curve arithmetic. |
+| Require the library to reproduce HF-105's typed outcomes | A library with an opaque error would fail while accepting and refusing exactly the right inputs. The lost detail is an adoption cost, not a conformance failure. |
+| Exclude the 21 wrong-width cases from the evaluation | They are the inputs on which a lenient signature parser would show. All are labelled invalid. |
+| Also judge 0.14.0 with a companion `ed25519-dalek`, `sha2` and `rand_core` upgrade | It might remove the duplicates, but it changes Ed25519 and needs its own tests and scope. The owner can ask for it. |
 | Absolute pass conditions: `cargo deny` accepts the graph, the workspace builds on 1.88 | Shorter, but either may already fail before a library is added. The condition could then never be observed. |
 | A required block list inside the runner | The runner would refuse a shortened packet by itself, but it would hold a second inventory and every temporary-repository test would need all thirteen blocks. The test of the real packet binds the list instead. |
 | Recommend keeping the verifier without conditions | Treats passing corpora as assurance they do not give. |
