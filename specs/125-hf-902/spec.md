@@ -198,6 +198,10 @@ Source: `validate_signature_hex` and `validate_lower_hex_bounded` in the [core e
 Yes. Both evidence authentication functions check the labels before the signature text, and both postcondition functions do the same for a result that carries an evidence attachment. HF-107 evidence behavior is unchanged under FR-008, so FR-004 now lists this order and SC-010 measures it. The plan, contracts, quickstart and tasks carry it.
 Source: [anchor evidence](../../crates/handfest-anchors/src/evidence.rs), `verify_verifier_postconditions_header` in [anchor codecs](../../crates/handfest-anchors/src/lib.rs) and its [revocation counterpart](../../crates/handfest-anchors/src/revocation.rs), and the checked envelope views in [core evidence](../../crates/handfest-core/src/evidence.rs).
 
+**Q10. Does the merged source hold a second definition of any of the three rules?**
+No. The HF-109 receipt commitment writes a one-byte tag from the typed actor kind. The brief asks for one definition across anchor envelopes and stored revocation records, and the tag is in neither and reads or writes no label text. Some mismatch errors also print the typed values with Rust's `Debug` form, such as `Human`. That is diagnostic text: it is not a field encoding, and FR-004 keeps those messages. The quickstart search patterns are unchanged, and their label and hex hits on the merged tree add only lines in two HF-105 test modules.
+Source: brief Outcome; [receipt evidence commitment](../../crates/handfest-core/src/receipt/evidence.rs); [core revocation errors](../../crates/handfest-core/src/revocation.rs); [anchor errors](../../crates/handfest-anchors/src/error.rs); searches of shipping source.
+
 ### Checked with no open question
 
 | Area | What was checked |
