@@ -86,6 +86,8 @@ Run `hf-910-residual-correction-make--f463a9a4`, 2026-12-22. Development host: L
 
 The writer-side run is in [the next section](#writer-side-evidence). Guard removals fail on purpose and are not listed. The instrumented copies write a log line for every wait, so their counts are not comparable with the uninstrumented runs.
 
+Stage A's disk failures were `database is locked`, in preserved tests, in fresh writable opens and in a child process of a quota test, and the base recovery refusal of a live writer's journal (C1, C2).
+
 ### Candidate failures
 
 No candidate run so far meets SC-002 or SC-003.
@@ -96,8 +98,6 @@ No candidate run so far meets SC-002 or SC-003.
 - The prototype runs, in the table above. The 50 µs prototype is the closest to the committed poll.
 
 `5396d22` made the two load-dependent gate tests independent of load. The earlier run later stopped as blocked when the back-to-back test exceeded the reader bound under heavy disk load. That log is not in `.brokkr/state/hf910`; the record is the stopped run's report.
-
-Stage A's disk failures were `database is locked`, in preserved tests, in fresh writable opens and in a child process of a quota test, and the base recovery refusal of a live writer's journal (C1, C2).
 
 ### Writer-side evidence
 
