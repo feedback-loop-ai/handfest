@@ -21,7 +21,7 @@
 
 One read gate, used by every read on a read-only handle, replaces the preflight hot-journal loop.
 
-1. **Structural preflight stays first.** `open_read_only_guarded` still calls `probe_rollback_journal_once` before SQLite opens, so symlinked, non-file, unreadable and database-header journals are refused at once, with or without a writer. It no longer decides whether a journal is hot.
+1. **Structural preflight stays first.** `open_read_only_guarded` still calls `probe_rollback_journal_once` before SQLite opens, so symlinked, non-file, unreadable and database-header journals are refused at once, with or without a writer. The gate runs the same probe on every pass, so an already open reader now refuses them too, with the same integrity error (FR-009). It no longer decides whether a journal is hot.
 2. **Gate.** A new `read_gate.rs` loops under one deadline, entry plus 5 s. Each pass probes the journal, then tries to take SQLite's SHARED lock in a deferred transaction with a zero busy timeout, then, for a hot journal, asks who holds it.
 3. **Writer lookup.** A new `writer_lock.rs` answers one of three values for the handle's device and inode. A missing entry in the lock table is not by itself proof that no writer exists.
 
@@ -74,7 +74,7 @@ The same rule applies to C2. If a failing reader saw no commit during its wait, 
 
 ### Files
 
-Existing files to change: `crates/handfest-ledger/src/lib.rs` (module declarations), `crates/handfest-ledger/src/preflight.rs`, `crates/handfest-ledger/src/preflight_tests.rs`, `crates/handfest-ledger/src/sqlite.rs`, `crates/handfest-ledger/src/audit.rs`.
+Existing files to change: `crates/handfest-ledger/src/lib.rs` (module declarations), `crates/handfest-ledger/src/preflight.rs`, `crates/handfest-ledger/src/preflight_tests.rs`, `crates/handfest-ledger/src/sqlite.rs`, `crates/handfest-ledger/src/audit.rs`, and `crates/handfest-ledger/src/anchored.rs` for rustdoc only.
 
 Proposed files:
 
@@ -84,7 +84,7 @@ Proposed files:
 - `crates/handfest-ledger/src/sqlite_read.rs`, a child module of `sqlite` holding `open_read_only` and the read methods, so `sqlite.rs` (791 lines) stays under 800
 - `crates/handfest-ledger/tests/read_beside_writer_tests.rs`, public-API controls that also compile on the base
 
-`sqlite_tests.rs`, `ledger_tests.rs`, `witness_tests.rs`, `hardening_and_denial_tests.rs`, `anchored.rs` and `preflight_open.rs` are not edited.
+`sqlite_tests.rs`, `ledger_tests.rs`, `witness_tests.rs`, `hardening_and_denial_tests.rs` and `preflight_open.rs` are not edited. In `anchored.rs` only the rustdoc of `verify_audit_snapshot_with_witness` and `verify_ledger_witness_checkpoints` changes; no code line does.
 
 `preflight_tests.rs` changes only where the loop it calls has moved and where `JournalProbe::Hot` gains a value. Its assertions keep their strength.
 
@@ -94,13 +94,13 @@ Proposed files:
 | --- | --- |
 | FR-001 | The gate returns a committed snapshot beside a non-blocking writer and waits out a blocking writer up to the deadline. A new open beside a journal whose writer is not established waits for it to clear within the same bound. C3 is fixed. |
 | FR-002 | A listed writer excuses its journal. A missing entry counts only with proven visibility. SQLite's rollback answer counts only with an unchanged journal. Both need 500 ms of consecutive passes, so a commit or rollback during inspection, a skipped table entry or a transient `SQLITE_READONLY_ROLLBACK` does not produce the report. |
-| FR-003 | The rustdoc of `SqliteLedger`, `open_read_only` and each read method states the 5 s per-call maximum and what it counts. The `SqliteLedger` and `open_read_only` rustdoc also state when a writer is not established and what each read then reports. |
+| FR-003 | The rustdoc of `SqliteLedger`, `open_read_only`, each read method and the two public witness audits in `anchored.rs` states the 5 s per-call maximum and what it counts. The witness audits say that it applies when the ledger is a read-only handle and that reading and verifying the witness file is not counted. The `SqliteLedger` and `open_read_only` rustdoc also state when a writer is not established and what each read then reports. |
 | FR-004 | Neither the 5 s value nor the 500 ms value changes. One open now shares a single 5 s deadline across its former two waits. Record the longest wait of any successful call on base and candidate to justify that. A healthy case that needed more goes upstream. The one longer refusal, of a journal whose writer is not established, is FR-007's and uses the same bound. The correction itself is lock-aware classification and a shorter poll. |
 | FR-005 | Busy and writer-not-established are `LedgerError::Storage`, recovery is `LedgerError::Integrity`, each with its own message. No new variant. |
 | FR-006 | The gate runs at open and before every later read. Recovery is reported when established by SQLite or by a proven `Absent`. Reader locks never count as a writer. |
 | FR-007 | `Unknown` with a journal SQLite reads through: a new open refuses at the bound and not before, an open reader returns the snapshot. A blocking writer is reported busy from SQLite's answer alone. |
 | FR-008 | The reader stays `SQLITE_OPEN_READ_ONLY` with `query_only`. The gate only stats and reads. |
-| FR-009 | Structural refusals run before and inside the gate. The one accepted case that changes is the open reader beside an established persisted hot journal. The two re-reported refusals are in `contracts/README.md`. A journal that clears within the grace stays accepted and symlinked ledgers resolve as before. Errors other than busy and `SQLITE_READONLY_ROLLBACK` leave the gate on first occurrence. |
+| FR-009 | Structural refusals run before and inside the gate. Two accepted cases change, both on an open reader: beside an established persisted hot journal, and beside a symlinked, non-file, unreadable or database-header journal. These and the re-reported refusals are in `contracts/README.md`. A journal that clears within the grace stays accepted and symlinked ledgers resolve as before. Errors other than busy and `SQLITE_READONLY_ROLLBACK` leave the gate on first occurrence. |
 | FR-010 | The campaign and the three controls under Verification. |
 | FR-011 | The guard table under Verification. |
 | FR-012 | The four named test files are untouched. `run_audit_tx` stays as a test-only wrapper so `sqlite_tests.rs` keeps its call sites. No test is ignored, serialized, removed or retried. |
@@ -152,11 +152,11 @@ Gate tests use a real read-only connection and real journals. They supply lock e
 | Lookup whose first read lacks the own lock and second holds it: `Absent` | The reread |
 | Not found and permission denied give `Unknown`; a directory as table gives `Storage` | The error mapping |
 | Writer releases on the gate's first busy result: snapshot returned | The retry after busy |
-| Symlinked and database-header journals refused while a writer holds its lock | The structural probe inside the gate |
+| Symlinked, non-file, unreadable and database-header journals on an open reader, each with and without a live writer: `Integrity`, bytes unchanged | The structural probe inside the gate |
 | Attempts during a 200 ms busy window number at least 10 | The 1 ms poll, set to 100 ms |
 | More than 64 journal generations beside a writable handle: no cap error | The descriptor release |
 
-The public-API killed-writer test with zeroed magic runs on the real environment. It expects `Integrity` when `/proc/2/comm` reads `kthreadd` (the initial namespace) and the not-established result otherwise. Both branches assert exact variants and messages. The oracle is independent of the constant in the lookup.
+The public-API killed-writer test with zeroed magic runs on the real environment. It expects `Integrity` when both hold: `/proc/2/comm` reads `kthreadd` (the initial namespace), and while a separate read-only connection of the test holds a read transaction, `/proc/locks` lists a lock with the test's process ID and the device and inode that `stat` gives for the ledger. Otherwise it expects the not-established result. The second condition covers btrfs subvolumes and overlay mounts, where a correct build cannot prove absence. The test reads the table with its own code until the lock appears, at most 100 times, and closes the connection before it kills the writer. Both branches assert exact variants and messages and print which condition decided. The oracle is independent of the lookup and its constant.
 
 Signals and channels order every event between actors. A test that measures a bound holds its lock until the call under test returns.
 

@@ -6,6 +6,7 @@
       "name": "handfest",
       "base": "main",
       "paths": [
+        "crates/handfest-ledger/src/anchored.rs",
         "crates/handfest-ledger/src/audit.rs",
         "crates/handfest-ledger/src/lib.rs",
         "crates/handfest-ledger/src/preflight.rs",

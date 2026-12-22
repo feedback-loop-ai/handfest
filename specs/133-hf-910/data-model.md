@@ -20,7 +20,7 @@ Writable and in-memory handles have no such field and skip the gate. A read-only
 
 `JournalProbe` in `preflight.rs` stays `Clean` or `Hot`. `Hot` now carries a stamp: the file length and the zero-padded first 28 bytes. Two equal stamps mean the same journal state. The header nonce differs between transactions.
 
-`Clean` covers no journal, an empty journal and 28 zero bytes, as today. Structural refusals stay errors.
+`Clean` covers no journal, an empty journal and 28 zero bytes, as today. Structural refusals stay errors. Inside the gate such an error ends the call on first occurrence, for a new open and an open reader alike, before the pass is decided.
 
 ### Writer lookup
 

@@ -92,10 +92,14 @@ done
 | Live writer's nonempty journal, open reader | committed snapshot | committed snapshot |
 | Killed writer, synced magic, new open | `Integrity` | `Integrity` |
 | Killed writer, synced magic, open reader | `Storage` | `Integrity` |
-| Killed writer, zeroed magic, new open, initial namespace | `Integrity` | `Integrity` |
-| Killed writer, zeroed magic, open reader, initial namespace | snapshot | `Integrity` |
-| Killed writer, zeroed magic, new open, other namespace | `Integrity` | `Storage`, `writer not established:`, 5 s to 6 s |
-| Killed writer, zeroed magic, open reader, other namespace | snapshot | snapshot |
+| Killed writer, zeroed magic, new open, absence provable | `Integrity` | `Integrity` |
+| Killed writer, zeroed magic, open reader, absence provable | snapshot | `Integrity` |
+| Killed writer, zeroed magic, new open, absence not provable | `Integrity` | `Storage`, `writer not established:`, 5 s to 6 s |
+| Killed writer, zeroed magic, open reader, absence not provable | snapshot | snapshot |
+| Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
+| Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
+
+Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists the test's own read lock under the device and inode that `stat` gives for the ledger. A btrfs subvolume or an overlay mount can fail the second condition in the initial namespace.
 
 The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
 

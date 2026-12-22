@@ -19,7 +19,8 @@ Documented evidence limit: the writer of a journal that SQLite would read throug
 | New open, writer not established, journal still there at 5 s | `LedgerError::Storage` | starts `writer not established:`, names the journal and says it may need recovery |
 | Writer blocks beyond 5 s, listed or not | `LedgerError::Storage` | starts `ledger busy:` and names the 5 s wait |
 | Recovery established on every pass for 500 ms | `LedgerError::Integrity` | existing `hot rollback journal '<path>' requires recovery before read-only audit` |
-| Symlinked, non-file, unreadable or database-header journal, WAL sidecar, bad header, replaced path | unchanged | unchanged |
+| Symlinked, non-file, unreadable or database-header journal, new open or already open reader, with or without a writer | `LedgerError::Integrity`, first occurrence | the existing new-open message |
+| WAL sidecar, bad header, replaced path | unchanged | unchanged |
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
 
@@ -49,6 +50,8 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Abandoned zero-magic journal, established, open reader | snapshot | `Integrity` after 500 ms |
 | Abandoned zero-magic journal, not established, new open | `Integrity` after 500 ms | `Storage`, writer not established, after 5 s |
 | Abandoned zero-magic journal, not established, open reader | snapshot | same |
+| Symlinked, non-file, unreadable or database-header journal, new open | `Integrity` | same |
+| Symlinked, non-file, unreadable or database-header journal, open reader | snapshot beside a live writer; otherwise snapshot or `Storage` | `Integrity` |
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Longest writer wait in one open | about 10.5 s | 5 s |
 
