@@ -3,119 +3,154 @@
 Thin, declarative, configuration-over-code integrations for vesting bounded `HANDFEST v1` authority into AI harnesses — **Claude Code**, **Codex**, **`dsh`**, and **Antigravity (`agy`)** — with zero harness-specific Rust code in `crates/`.
 
 > **Prerequisites & binary availability:**
-> - The `handfest` CLI (`handfest keygen`, `keyid`, `init`, `fmt`, `sign`, `revoke`, `verify`, `check`, `audit`) ships in this workspace (`crates/handfest-cli`).
-> - The `handfest-mcp` stdio JSON-RPC 2.0 proxy (`crates/handfest-mcp`) ships in this workspace and is built with `cargo build --release -p handfest-mcp`. The `mcp.example.json` and `codex/config.example.toml` templates target its CLI contract.
-> - **Python 3.10+** (`python3`, standard library only, invoked via `python3 -I` isolated mode) is required on `PATH` to run `plugins/claude-code/hooks/pre-tool-use.sh`, and **Python 3.11+** (standard library only, including `tomllib`) is required to run `plugins/tests/test-hooks.sh`.
+> - The `handfest` CLI (`handfest keygen`, `keyid`, `init`, `fmt`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `check`, `audit`) ships in this workspace (`crates/handfest-cli`).
+> - The `handfest-mcp` stdio JSON-RPC 2.0 proxy (`crates/handfest-mcp`) ships in this workspace and is built with `cargo build --release -p handfest-mcp`. The `mcp.example.json` and `codex/config.example.toml` templates target its CLI contract directly without any wrapper process.
+> - **The installer** needs a complete trusted source checkout, including [`docs/guides/quickstart.md`](../docs/guides/quickstart.md) and `plugins/profile-reader.bash`. It needs Bash and these utilities on `PATH`: `basename`, `cat`, `chmod`, `cmp`, `cp`, `dirname`, `find`, `mkdir`, `mktemp`, `mv`, `od`, `rm`, `sed`, `stat`, `tr` and either `sha256sum` or `shasum`. It checks its sources and tools before it creates or changes anything in your home directories. It needs no Python.
+> - **Python 3.10+** (`python3`, standard library only, invoked via `python3 -I` isolated mode) is required on `PATH` for `pre-tool-use.sh`, the profile reader and the checked operator procedures. **Python 3.11+** (standard library only, including `tomllib`) is required to run the test suites below.
 
-## 1-Command Onboarding (YubiKey or Local Key)
+## Selected-Home Onboarding, Refresh & Upgrade
 
-1. **Install skills, hook, and localized templates** (zero external deps beyond POSIX `cp`/`install`/`sed`):
+The installer, each installed skill and the printed handoff carry the same two assignments (`handfest_home` and `handfest_root_id`), the same profile reader and the same checked operator procedure. The [quickstart](../docs/guides/quickstart.md#2-select-an-installation-provision-the-reader--run-handfest-init) shows every step. This section gives the order.
+
+**Reserved name.** `profile-reader.v1.confirmed` directly under the selected home belongs to your public record. Never place a key or any other file there. The empty file `profile-reader.v1.published.<device>.<inode>` beside it shows that this installer published a reader which does not open unrelated files at that name. Leave both alone.
+
+1. **First installation (from the trusted Handfest checkout root).** Choose a directory outside all Git worktrees. The order of precedence is `--handfest-home <dir>`, a nonempty `HANDFEST_HOME`, then `$HOME/.handfest`. Relative paths start at the invocation directory.
    ```bash
-   ./plugins/install.sh
+   ./plugins/install.sh --handfest-home "$HOME/.handfest"
+   # Or select a custom directory:
+   ./plugins/install.sh --handfest-home "../custom home"
    ```
-   This installs `/handfest` `SKILL.md` into `~/.gemini/config/skills/handfest/SKILL.md` (`agy`), `~/.claude/skills/handfest/SKILL.md` (Claude Code), and `~/.codex/skills/handfest/SKILL.md` (Codex), installs `pre-tool-use.sh` (`0755`), and writes localized templates under `${HANDFEST_HOME:-$HOME/.handfest}/templates/`.
+   This installs the `/handfest` skills into `~/.gemini/config/skills/handfest/SKILL.md` (`agy`), `~/.claude/skills/handfest/SKILL.md` (Claude Code) and `~/.codex/skills/handfest/SKILL.md` (Codex), installs `pre-tool-use.sh` (`0755`), seeds `policy-map.json` only for a first installation, and writes seven localized templates under `"$handfest_home/templates/"`.
 
-2. **Derive your public `KeyId` (`handfest keyid`)** for any of the 4 YubiKey interfaces (never reads private keys) or a local key:
-   ```bash
-   handfest keyid --ssh-key ~/.ssh/id_ed25519_sk.pub       # ssh-sk-ed25519:<hex>
-   handfest keyid --fido2-cred ~/.handfest/yk.fido2.json  # fido2-ed25519:<hex>
-   handfest keyid --gpg-key <40-hex-fingerprint>          # openpgp-ed25519:<hex>
-   handfest keyid --piv-pubkey ~/.handfest/yk-9c.pem      # piv-ed25519:<hex>
-   handfest keyid --key ~/.handfest/human.key.json        # ed25519:<hex>
-   ```
+2. **Reader provisioning (human terminal, once).** Load the two assignments and the reader in a clean Bash. Loading performs no action. Follow [printable path transfer and provisioning](../docs/guides/quickstart.md#printable-path-transfer): `handfest_encode_path`, `handfest_receive_path binary`, `handfest_capture_identity`, your own comparison of all six fields, then `handfest_provision`. Keep readers stopped until it succeeds. The skills cannot read the profile before that.
 
-3. **Bootstrap `~/.handfest` out-of-band (`handfest init`)**:
+3. **First profile (human terminal, only for `reader.profile.missing`).** Run `handfest_prepare_init || exit 1`, or `handfest_prepare_init --reuse-agent || exit 1` to keep an existing agent key after a fresh confirmation. Only success gives you `handfest_init_dir`. Check each key file with `handfest_anchor_file` first. Then use the matching pair:
    ```bash
-   handfest init --principal-name "Valentin" --ssh-key ~/.ssh/id_ed25519_sk.pub
-   # Or use --fido2-cred, --gpg-key, --piv-pubkey, or --key
+   "$handfest_bin" keyid --ssh-key "$principal_file"
+   "$handfest_bin" keyid --fido2-cred "$principal_file"
+   "$handfest_bin" keyid --gpg-key "$gpg_fpr"
+   "$handfest_bin" keyid --piv-pubkey "$principal_file"
+   "$handfest_bin" keyid --webauthn-p256 "$principal_file"
+   "$handfest_bin" keyid --key "$principal_file"
+
+   "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$principal_file"
    ```
-   `handfest init` creates a `0700` outside-workspace directory, initializes (or verifies without resetting quotas) `~/.handfest/state/handfest-ledger.sqlite`, generates (or reuses without overwriting) `0600` `~/.handfest/agent.key.json`, and writes a **public-only** `0644` `~/.handfest/profile.json` (`schema: "handfest.profile/v1"`). `/handfest` skills read `~/.handfest/profile.json` automatically to pre-fill public `KeyId`s without ever touching private keys.
+   Keep the actual location of `agent.key.json` in your private record. The profile does not show it.
+
+4. **Later shells.** Load the same assignments and definitions again and confirm that you have controlled the directory continuously. Then use exactly one of these. Each clears old values first and gives you the nine public fields only on success:
+   - `handfest_load_public || exit 1` for a public lookup.
+   - `handfest_load_audited || exit 1` before every adoption. It audits the existing ledger and never creates one.
+   - `handfest_load_writable || exit 1` before a recording revocation. It also checks that you can write the ledger and its directory.
+
+   Stop on any refusal. A missing ledger or policy in an installation you have used is lost data to recover.
+
+5. **Refresh of a bound installation.** Never run a bare `./plugins/install.sh` over an existing selection. Run `handfest_load_audited || exit 1`, receive the trusted checkout with `handfest_receive_path checkout`, set `handfest_checkout="$handfest_path"` and run:
+   ```bash
+   "$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"
+   ```
+   The two printed assignments must equal your current ones. Your profile, edited policy, public record and ledger stay unchanged.
+
+6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Receive the previous directory with `handfest_receive_path home` and the checkout as above. Never guess it from the environment, the working directory or a default. Check that its active policy exists, run the same command, then provision the reader.
+   If the installer refuses with `installer.reader-name.occupied`, an older installation has a file of yours at the reserved name. It was not opened or changed. Move it to another private location yourself, update your own references to it and run the upgrade again. If it was your signer, give the new location explicitly from then on, as with `handfest_choose_signer --ssh-key "$moved_file"`. Do not edit the profile.
+
+`handfest_anchor_file` refuses every route to the reserved name before an agent or signer file is used. It checks at that moment only. If you move files or change links afterwards, check again.
 
 ## Architecture & Trust Boundary
 
 ```text
   [1. INSIDE THE HARNESS — Untrusted / Stochastic]
     AI Agent + `/handfest` SKILL.md
-      - Reads public-only `~/.handfest/profile.json` (NEVER private keys)
-      - Helps draft HANDFEST v1 text
-      - Runs `handfest fmt` (canonical WYSIWYS preview)
-      - Runs read-only `handfest verify` / `handfest audit`
-      - NEVER holds or reads private signing keys
+      - Reads public-only "$handfest_home/profile.json" via verified reader (NEVER private keys)
+      - Helps draft HANDFEST v1 text using validated canonical names & complete KeyIds
+      - Runs `"$handfest_bin" fmt` (canonical WYSIWYS preview)
+      - Runs read-only `"$handfest_bin" verify` / `"$handfest_bin" audit` on selected paths
+      - NEVER holds or reads private signing keys or PINs
       - NEVER decides Permit or Deny in prose
                           |
                           v  (canonical text handed to human)
   [2. OUT-OF-BAND PRINCIPAL — WYSIWYS Signing & Kill Switch]
-    Human / Org (own terminal + YubiKey SSH-SK / FIDO2 / OpenPGP / PIV or local key)
-      - Inspects canonical HANDFEST v1 text verbatim
-      - Signs with `handfest sign` (--ssh-key | --fido2-cred | --gpg-key | --piv-pubkey | --key)
-      - Revokes immediately with `handfest revoke --effective now --ledger ...`
+    Human / Org (own terminal + YubiKey SSH-SK / FIDO2 / OpenPGP / PIV / WebAuthn or local key)
+      - Confirms terminal SSH availability (when using --ssh-key) and affected chain
+      - Signs with `handfest_request` or `handfest_sign`, which publish only a verified complete output
+      - Revokes with `handfest_revoke`, which previews the exact text and audits the ledger first
+        * Key revocation: key itself (self-revocation) or upstream principal within the affected chain
+        * Mandate revocation: issuer, upstream principal, or grantee renunciation (unrelated signers have no authority)
                           |
                           v  (signed chain + public actor KeyId + ToolPolicyMap
-                              stored outside the agent-writable workspace)
+                              stored strictly outside all agent-writable roots)
   [3. OUTSIDE THE MODEL — Deterministic Fail-Closed Gate]
-    Option A (all 4 harnesses): `handfest-mcp` stdio JSON-RPC 2.0 proxy
+    Option A (all 4 harnesses): `handfest-mcp` stdio JSON-RPC 2.0 proxy (packaged direct command)
       - Filters `tools/list` to granted tools
       - Maps `tools/call` via `ToolPolicyMap` + host clock + static facts
       - Evaluates chain + revocations via `handfest-core`, updates atomic quotas &
         hash-chained receipts in `handfest-ledger`, denies with JSON-RPC `-32001`
-    Option B (Claude Code non-MCP hooks): `plugins/claude-code/hooks/pre-tool-use.sh`
-      - Installed at `~/.handfest/hooks/pre-tool-use.sh` (`0755`)
+    Option B (Claude Code non-MCP hooks): `"$handfest_home/hooks/pre-tool-use.sh"`
+      - Installed at `"$handfest_home/hooks/pre-tool-use.sh"` (`0755`)
       - Reads Claude Code `PreToolUse` JSON stdin for scoped non-MCP tools
       - Maps via the exact same `ToolPolicyMap` schema (`HANDFEST_POLICY_MAP`)
-      - Invokes `handfest check`; exits `0` ONLY on Permit with a valid `sha256:` receipt,
-        exits `2` + structured JSON deny payload on stderr for any Deny, revocation,
-        unmapped tool, malformed input, or missing configuration
+      - Invokes `"$HANDFEST_BIN" check --require-existing-ledger`; exits `0` ONLY on Permit
+        with a valid `sha256:` receipt; fails closed with exit `2` on any Deny or violation
                           |
                           v
   [4. TAMPER-EVIDENT AUDIT]
-    `handfest audit --ledger <sqlite> [--actor-key <key_id>]`
+    `"$handfest_bin" audit --ledger "$ledger_path" [--actor-key "$agent_key_id"]`
 ```
 
 ## Shared `ToolPolicyMap` Configuration
 
-Both `handfest-mcp --policy-map` and `plugins/claude-code/hooks/pre-tool-use.sh` (`HANDFEST_POLICY_MAP`) consume one canonical, schema-validated JSON format ([`policy-map.example.json`](policy-map.example.json)):
+Both `handfest-mcp --policy-map` and `pre-tool-use.sh` (`HANDFEST_POLICY_MAP`) consume one canonical, schema-validated JSON format ([`policy-map.example.json`](policy-map.example.json)):
 
 - `tools.<tool_name>.action`: concrete `HANDFEST v1` action (e.g. `git.pr.merge`).
 - `tools.<tool_name>.resource_kind`: resource kind identifier (e.g. `repo`).
 - Exactly one of `resource_id_arg` (argument name in tool call) or `static_resource_id`.
 - `arg_facts`: map from tool argument name to `{"field": "<field.path>", "type": "str|int|decimal|bool|timestamp"}` (or exact PascalCase `Str|Int|Decimal|Bool|Timestamp`).
 - `static_facts`: strictly for **genuinely static operator-pinned constants** (`{"str": ...}`, `{"int": ...}`, `{"decimal": "..."}`, `{"bool": ...}`, `{"timestamp": "..."}`), such as `"resource.environment": {"str": "staging"}`. Operator `static_facts` **always override** model-supplied `arg_facts`.
-  - For `decimal` facts (`static_facts` `"decimal"` strings and `decimal` tool arguments — **not** `int` facts, which are signed 64-bit JSON integers), `handfest check --policy-map` and `handfest-mcp` validate decimals and tool policies through the shared Rust `handfest-core` codec (`handfest_core::policy` and `handfest_core::json_num`), while `pre-tool-use.sh` preserves raw JSON number tokens losslessly and validates the Claude Code hook envelope (duplicate-key rejection, strict UTF-8 / no lone surrogates, and `MAX_JSON_DEPTH = 128`, matching `handfest_core::exact_json::DEFAULT_MAX_JSON_DEPTH`).
-  - **Never hardcode dynamic runtime facts** (such as `resource.ci_status` or live PR approval counts) in `static_facts`; dynamic facts must be queried and injected by a trusted broker outside the model.
+  - For `decimal` facts, `handfest check --policy-map` and `handfest-mcp` validate decimals and tool policies through the shared Rust `handfest-core` codec (`handfest_core::policy` and `handfest_core::json_num`), while `pre-tool-use.sh` preserves raw JSON number tokens losslessly and validates the hook envelope (duplicate-key rejection, strict UTF-8 / no lone surrogates, and `MAX_JSON_DEPTH = 128`).
+  - **Never hardcode dynamic runtime facts** (such as `resource.ci_status`) in `static_facts`; dynamic facts must be queried and injected by a trusted broker outside the model.
 - `context.time` is always supplied by the host clock and can never be overridden by tool arguments or static facts.
 
 [`policy-map.example.json`](policy-map.example.json) maps `@modelcontextprotocol/server-github`'s `merge_pull_request` tool (`owner`, `repo`, `pullNumber`) to `git.pr.merge` on `repo` with `resource.owner`, `resource.pr`, and operator-pinned `resource.environment: "staging"`.
 
-## Harness Quickstarts
+## Harness Quickstarts (Selected Installation)
+
+One procedure covers all clients: [Shared Pre-Adoption Checks](../docs/guides/quickstart.md#shared-pre-adoption-checks-all-six-consumers) in quickstart Section 5. Before **every** adoption, and before you keep using a saved entry in a later session, it requires in this order:
+
+1. `handfest_check_sources` for the installed template and, for Claude Code hooks, the executable hook.
+2. `handfest_verified_chain` for a fresh ledger audit and every signed file of the chain with its reviewed ID. A missing ledger stops adoption. An automatic client restart does not repeat this check.
+3. `handfest_check_placement` with every agent-writable root and mount on this host. The policy map, ledger, `state` directory, mandates, hook and executables must all lie outside them.
+4. A private edited copy in which the **entire** `"ed25519:<agent-public-key-hex>"` slot is `"$agent_key_id"`. Never repeat the `ed25519:` prefix.
+5. `handfest_check_client`, `handfest_publish_file`, then `handfest_check_client` again on the published file. The direct command, every argument in order and the upstream tail must match, and every other server and setting must be unchanged.
+
+Project files never contain a credential value.
 
 ### Claude Code ([`plugins/claude-code/`](claude-code/))
 
-- Run `./plugins/install.sh` to install `~/.claude/skills/handfest/SKILL.md`, `~/.handfest/hooks/pre-tool-use.sh`, and localized templates under `~/.handfest/templates/`.
-- **Non-MCP Hook (`PreToolUse`):** Requires **Python 3.10+** (`python3`) on `PATH`. Export `HANDFEST_POLICY_MAP`, `HANDFEST_LEDGER`, `HANDFEST_CHAIN` (colon-separated root-to-leaf signed mandates), and `HANDFEST_ACTOR_KEY` (public `agent_key_id` from `~/.handfest/profile.json`), then merge `~/.handfest/templates/claude-settings.json` into `.claude/settings.json`.
-  - `HANDFEST_LEDGER` must already exist and be initialized on disk (created cleanly by `handfest init`; enforced atomically via `handfest check --require-existing-ledger`).
-  - Scope `PreToolUse` `matcher` to explicit non-MCP tools (e.g. `"Bash|Write|Edit"`) rather than `".*"` so MCP tools already gated by `handfest-mcp` are never double-gated or double-charged in the SQLite ledger.
-- **MCP proxy (`.mcp.json`):** Copy `~/.handfest/templates/claude-mcp.json` into `.mcp.json` and fill in `agent_key_id` from `~/.handfest/profile.json`.
+- **Non-MCP Hook (`PreToolUse`):** Requires **Python 3.10+** (`python3 -I`) on `PATH`. Merge `"$handfest_home/templates/claude-settings.json"` into `.claude/settings.json` and keep `matcher` to explicit non-MCP tools such as `"Write"`, never `".*"`. Then follow the [quickstart sequence](../docs/guides/quickstart.md#claude-code). `handfest_prepare_hook` prepares the complete environment and `handfest_start_client claude` starts the client with it:
+  - `HANDFEST_BIN`, `HANDFEST_POLICY_MAP`, `HANDFEST_LEDGER`, `HANDFEST_CHAIN` and `HANDFEST_ACTOR_KEY` come from the checked installation, and `HANDFEST_ALLOW_CREATE_LEDGER` is `0`.
+  - A practice clock (`HANDFEST_NOW`) is removed. If one remains, the client does not start.
+  - A chain path with a colon is refused because the hook separates files by colons. MCP argument arrays keep such paths.
+- **MCP proxy (`.mcp.json`):** Start from `"$handfest_home/templates/claude-mcp.json"` and leave out `GITHUB_PERSONAL_ACCESS_TOKEN`.
 
 ### Codex ([`plugins/codex/`](codex/))
 
-- Run `./plugins/install.sh` to install `~/.codex/skills/handfest/SKILL.md` and `~/.handfest/templates/codex-config.toml`.
-- Merge `~/.handfest/templates/codex-config.toml` into `~/.codex/config.toml` or `.codex/config.toml` with `agent_key_id` from `~/.handfest/profile.json`.
-- See [`codex/README.md`](codex/README.md) for the full YubiKey `init`, `sign`, `revoke`, and `audit` workflow.
+- Start from `"$handfest_home/templates/codex-config.toml"`. See the [Codex instructions](codex/README.md).
 
 ### `dsh` ([`plugins/dsh/`](dsh/))
 
-- Run `./plugins/install.sh` and copy `~/.handfest/templates/dsh-mcp.json` into your `dsh` MCP configuration with `agent_key_id` from `~/.handfest/profile.json`.
-- See [`dsh/README.md`](dsh/README.md) for setup, YubiKey signing, revocation, and audit commands.
+- Start from `"$handfest_home/templates/dsh-mcp.json"`. See the [dsh instructions](dsh/README.md).
 
 ### Antigravity / `agy` ([`plugins/agy/`](agy/))
 
-- Run `./plugins/install.sh` to install `~/.gemini/config/skills/handfest/SKILL.md` and `~/.handfest/templates/agy-mcp.json`.
-- Configure MCP wrapping using `~/.handfest/templates/agy-mcp.json` and `agent_key_id` from `~/.handfest/profile.json`.
+- Start from `"$handfest_home/templates/agy-mcp.json"` and save it to your confirmed Antigravity MCP configuration.
 
 ## Verification
 
-Run the self-contained, zero-network deterministic hook and installer test suite:
+Run the self-contained, zero-network deterministic suites from the repository root:
 
 ```bash
 ./plugins/tests/test-hooks.sh
+python3 -I ./plugins/tests/test-installed-guidance.py
+python3 -I ./plugins/tests/test-operator-handoffs.py
 ```
+
+The first command also runs the other two. They write only to temporary directories, use synthetic keys and start no signer, service or client.

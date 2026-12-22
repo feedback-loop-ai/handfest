@@ -1,12 +1,12 @@
 # 60-Second Quickstart
 
-This guide walks from a fresh checkout on `main` to an out-of-band WYSIWYS approval daemon, hardware-backed signing, fail-closed MCP enforcement with hot-reload, revocation, and tamper-evident audit.
+This guide walks from a fresh checkout on `main` to a selected-home Handfest installation, out-of-band WYSIWYS approval daemon, hardware-backed signing, fail-closed MCP and hook enforcement with hot-reload, revocation, and tamper-evident audit.
 
 ---
 
 ## 1. Install Binaries
 
-Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.88+, `jq` and `python3` (Python 3.10+, standard library only — used for safe mandate string escaping and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
+Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.88+, `python3` (**Python 3.10+**, standard library only, invoked via `python3 -I` isolated mode for the profile reader, the checked procedures, and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
 
 ```bash
 # Install all 5 binaries into ~/.cargo/bin (omit --features witness-ots if you do not need OpenTimestamps)
@@ -17,105 +17,162 @@ cargo install --path crates/handfest-exec --locked
 cargo install --path crates/handfest-http --locked
 ```
 
+Choose one trusted absolute `handfest` path per host, for example `~/.cargo/bin/handfest` written out in full, a custom release directory, or `<checkout>/target/release/handfest`. It must have the `preview-revocation` subcommand. You confirm this exact file once in Section 2, and every later step uses only that file.
+
 > [!NOTE]
-> Prebuilt release tarballs, Homebrew, APT, DNF, Nix, and AUR channels are *wired at the bench — ready for first tagged release* (see [`packaging/README.md`](../../packaging/README.md) and [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh), landing from the sibling packaging PR).
+> Prebuilt release tarballs, Homebrew, APT, DNF, Nix, and AUR channels are *wired at the bench — ready for first tagged release* (see [`packaging/README.md`](../../packaging/README.md) and [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh)).
 
 ---
 
-## 2. Choose a Trust Anchor & Run `handfest init`
+## 2. Select an Installation, Provision the Reader & Run `handfest init`
 
-`handfest init` bootstraps an outside-workspace `0700` directory (`~/.handfest` by default, or `$HANDFEST_HOME`), initializes `~/.handfest/state/handfest-ledger.sqlite` without resetting existing quotas, generates or reuses a `0600` agent key (`~/.handfest/agent.key.json`), and writes a **public-only** `0644` `~/.handfest/profile.json` (`schema: "handfest.profile/v1"`).
+Choose the installation outside every Git worktree. An explicit `--handfest-home` takes precedence. Without it a nonempty `HANDFEST_HOME` wins, then `$HOME/.handfest`. To select that default unconditionally, pass `--handfest-home "$HOME/.handfest"`. Relative paths start at the invocation directory.
 
-First derive your public `KeyId` with `handfest keyid` (optional sanity check — never reads private hardware material), then run `handfest init` using one of the 6 signer interfaces:
+Run the installer from a complete trusted checkout, including this guide. It needs Bash and the usual host utilities, among them `find`, `stat`, `tr`, `cmp` and either `sha256sum` or `shasum`. It needs no Python and runs none of the text it installs.
+
+```bash
+# First installation from the trusted checkout. Verify that the parent lies outside Git.
+./plugins/install.sh --handfest-home "../custom home"
+```
+
+The name `profile-reader.v1.confirmed` directly under the selected home is reserved for your public record. Never place a key or any other file there. If an older installation already has a file at that name, the installer refuses with `installer.reader-name.occupied` and changes nothing. Move your own file to another private location yourself, then run it again.
+
+### Printable path transfer
+
+The installer prints two assignments and the profile reader. Open a clean operator Bash and load exactly that text, either from the installer output or from an installed skill. Loading performs no action. These functions and the ones in [Section 7](#7-checked-procedures) are the only ones this guide uses.
+
+A path never travels as pasted shell text. In the trusted source shell encode it, for example the executable you chose:
+
+```bash
+handfest_encode_path "$trusted_program" || exit 1
+```
+
+Start the receiver in the target shell and enter that record: a decimal length, lines of hex and a dot. Check the preview, then type `CONFIRM` when prompted. An answer sent together with the record is discarded. Repeat this for every path with its own role: `home`, `checkout`, `binary`, `principal`, `agent`, `draft` or `destination`.
+
+```bash
+handfest_receive_path binary || exit 1
+chosen_program="$handfest_path"
+handfest_capture_identity "$chosen_program" || exit 1
+printf '%s\n' "$handfest_captured_id"
+```
+
+The record has six fields: the chosen path and its resolved path as hex, device, inode, size and SHA-256. Compare every field with an independent record that you made when you approved this executable. A fresh measurement of whatever is at that path now approves nothing.
+
+### First provisioning or deliberate upgrade
+
+Stop readers first. Enter the approved record yourself. The function creates `profile-reader.v1.confirmed` exclusively with mode 0600 and reads it back. It never replaces an existing entry.
+
+```bash
+IFS= read -r confirmed_id </dev/tty || exit 1
+[[ "$confirmed_id" == "$handfest_captured_id" ]] || exit 1
+handfest_provision "$chosen_program" "$confirmed_id" || exit 1
+```
+
+Retire this record yourself before you replace the executable or move, restore or delete the directory. Then select, install and confirm again. The same device and inode after a lost directory prove nothing.
+
+### Existing binding and first initialization
+
+In every later shell load the same two assignments and definitions again. Before each human setup, adoption, signing or refresh, confirm that you have controlled this directory continuously since selection. Then look up the profile:
+
+```bash
+handfest_load_public || exit 1
+```
+
+Continue only on success. `reader.profile.missing` means that this installation has no profile yet. Any other identifier is a stop. A missing ledger or policy in an installation you have used is lost data. Recover it from your own records. Never create a replacement.
+
+**Refresh or upgrade.** For a bound installation run `handfest_load_audited || exit 1` first. Receive the trusted checkout with `handfest_receive_path checkout`, set `handfest_checkout="$handfest_path"` and run the command below. The two printed assignments must equal your current ones. Load the new definitions and look up the profile again. For skills older than this binding, receive the previous directory with the role `home`, set `handfest_home="$handfest_path"` from it, check that its active policy exists, and then run the same command. Never guess an old location. A legacy installation then needs the provisioning above. See [`plugins/README.md`](../../plugins/README.md#selected-home-onboarding-refresh--upgrade).
+
+```bash
+"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"
+```
+
+**First initialization.** Only for `reader.profile.missing`, run this in your own terminal:
+
+```bash
+handfest_prepare_init || exit 1
+```
+
+It checks the physical home, all Git worktree markers, the managed directories, the default agent file, the ledger with its companion files, and your access. Only then does it set `handfest_init_dir`. To keep an existing `agent.key.json` on purpose, use `handfest_prepare_init --reuse-agent || exit 1` and confirm. After a refusal there is no init directory. Keep the installed files and select another installation explicitly.
+
+Next check the file you will give to `init`. The kinds are `ssh` for `--ssh-key`, `principal` for the other public or key files, `agent` for an explicit `--agent-key`, and `new` for a name you are about to create. The function resolves the parent directory physically, keeps the final name, finds the SSH `.pub` companion and refuses any route to the reserved name.
+
+```bash
+handfest_receive_path principal || exit 1
+handfest_anchor_file ssh "$handfest_path" || exit 1
+principal_file="$handfest_file"
+```
+
+Use the same steps with the kind `agent` for `--agent-key "$agent_key_file"`. Keep a private record of the agent key's actual location. The profile does not show it, and Section 5 needs it.
+
+Choose one of the 6 trust-anchor interfaces below:
 
 ### Option A: Local Software Ed25519 Key (`ed25519:...`)
-Guard `handfest keygen --out` so rerunning setup never overwrites an existing principal key (overwriting `human.key.json` would prevent revoking existing grants):
+Keep this key in a private directory of mode 0700, outside the workspace and every shared tree. If the key exists and you want to reuse it, skip the first command. That command works only on an absent absolute name. It lets the CLI write into a fresh private directory and links the result into place without ever replacing a file.
+
 ```bash
-mkdir -p ~/.handfest
-[[ -f ~/.handfest/human.key.json ]] || handfest keygen --out ~/.handfest/human.key.json
-handfest keyid --key ~/.handfest/human.key.json
-handfest init --principal-name "Valentin" --key ~/.handfest/human.key.json
+handfest_new_key "$new_key_path" || exit 1
+handfest_anchor_file principal "$new_key_path" || exit 1
+principal_file="$handfest_file"
+
+"$handfest_bin" keyid --key "$principal_file"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --key "$principal_file"
 ```
 
 ### Option B: YubiKey OpenSSH FIDO2 (`ssh-sk-ed25519:...` or `ssh-sk-p256:...`)
-Supports both `sk-ssh-ed25519@openssh.com` (`ssh-keygen -t ed25519-sk`) and `sk-ecdsa-sha2-nistp256@openssh.com` (`ssh-keygen -t ecdsa-sk`) handles/public keys. On **macOS**, Apple's stock `/usr/bin/ssh-keygen` lacks FIDO2 (`libfido2`) security-key support — install a FIDO2-capable OpenSSH (e.g. `brew install openssh`) and place it ahead of `/usr/bin` on `PATH` for both enrollment and runtime signing:
+Supports both `sk-ssh-ed25519@openssh.com` (`ssh-keygen -t ed25519-sk`) and `sk-ecdsa-sha2-nistp256@openssh.com` (`ssh-keygen -t ecdsa-sk`). On **macOS**, install a FIDO2-capable OpenSSH (`brew install openssh`) ahead of `/usr/bin` on `PATH`.
+
+If the public `.pub` file already exists, reuse it and do not enroll, even when the private handle is elsewhere. A handle without its `.pub` file is a stop. Enroll only when both names are absent and you want a new credential:
+
 ```bash
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
+handfest_anchor_file new "$new_handle.pub" && handfest_anchor_file new "$new_handle" || exit 1
+ssh-keygen -t ed25519-sk -f "$handfest_file" || exit 1   # or -t ecdsa-sk; add -N "" for unattended use under systemd
+```
 
-# Choose one OpenSSH FIDO2 key type (Ed25519 default, or uncomment P-256; if you choose
-# P-256, add `export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"` to ~/.bashrc or ~/.zshrc so
-# every fresh signer terminal carries the selected handle):
-export SSH_SK_TYPE="ed25519-sk"
-export SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk"
-# export SSH_SK_TYPE="ecdsa-sk"
-# export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"
+Then check it with `handfest_anchor_file ssh` as above. A `.pub` suffix in your path is kept.
 
-# Generate once if you don't already have this OpenSSH FIDO2 key handle
-# (add -N "" for an unencrypted hardware-backed handle if running under systemd --user without ssh-agent):
-[[ -f "${SSH_SK_HANDLE}" ]] || ssh-keygen -t "${SSH_SK_TYPE}" -f "${SSH_SK_HANDLE}"
-
-handfest keyid --ssh-key "${SSH_SK_HANDLE}.pub"
-handfest init --principal-name "Valentin" --ssh-key "${SSH_SK_HANDLE}.pub"
+```bash
+"$handfest_bin" keyid --ssh-key "$principal_file"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$principal_file"
 ```
 
 ### Option C: YubiKey Direct FIDO2 / CTAP2 Ed25519 (`fido2-ed25519:...`)
-Uses a JSON credential metadata file (`rp_id`, `credential_id_b64`, `key_id`) and `fido2-assert` (HID device auto-discovered via `fido2-token -L`, or pass `--fido2-device /dev/hidraw0` at sign/approver time):
+Uses a JSON credential metadata file (`rp_id`, `credential_id_b64`, `key_id`) and `fido2-assert` (or `--fido2-device /dev/hidraw0` at sign/approver time).
+
 ```bash
-handfest keyid --fido2-cred ~/.handfest/yk.fido2.json
-handfest init --principal-name "Valentin" --fido2-cred ~/.handfest/yk.fido2.json
+"$handfest_bin" keyid --fido2-cred "$principal_file"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --fido2-cred "$principal_file"
 ```
 
 ### Option D: YubiKey OpenPGP Smartcard Ed25519 (`openpgp-ed25519:...`)
-Currently supports **Ed25519** OpenPGP keys only (RSA-4096 OpenPGP keys are not supported yet). Accepts a 16- or 40-hex fingerprint (with optional trailing `!`):
+Supports **Ed25519** OpenPGP keys only. The fingerprint has 16 or 40 hex digits and an optional final `!`:
+
 ```bash
-GPG_FPR="0123456789ABCDEF0123456789ABCDEF01234567" # replace with your 16- or 40-hex fingerprint
-handfest keyid --gpg-key "$GPG_FPR"
-handfest init --principal-name "Valentin" --gpg-key "$GPG_FPR"
+[[ "$gpg_fpr" =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?$ ]] || exit 1
+"$handfest_bin" keyid --gpg-key "$gpg_fpr"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --gpg-key "$gpg_fpr"
 ```
 
 ### Option E: YubiKey PIV Slot 9c Ed25519 (`piv-ed25519:...`)
-Uses an exported RFC 8410 Ed25519 SPKI PEM public key (`--piv-id` defaults to PKCS#11 ID `02` for slot `9c`, and `--piv-module` defaults to Debian/Ubuntu x86_64 `/usr/lib/x86_64-linux-gnu/libykcs11.so`). On other platforms (such as macOS `/opt/homebrew/lib/libykcs11.dylib` or `/usr/local/lib/libykcs11.dylib`, Linux ARM64 `/usr/lib/aarch64-linux-gnu/libykcs11.so`, or Fedora/RHEL `/usr/lib64/libykcs11.so`), pass `--piv-module <PATH>` to `handfest sign`, `handfest revoke`, and `handfest-approver`. By default `pkcs11-tool --login` prompts interactively for the PIV PIN; for unattended/daemon login, export non-empty UTF-8 `HANDFEST_PIV_PIN` (passed via `--pin env:HANDFEST_PIV_PIN`, never on argv) and configure slot `9c` with on-card touch policy `always`:
+Uses an exported RFC 8410 Ed25519 SPKI PEM public key (`--piv-id 02` for slot `9c`; pass `--piv-module <PATH>` on non-Debian-x86_64 hosts; use `HANDFEST_PIV_PIN` via `--pin env:HANDFEST_PIV_PIN` and `--touch-policy always` for unattended daemon login).
+
 ```bash
-handfest keyid --piv-pubkey ~/.handfest/yk-9c.pem
-handfest init --principal-name "Valentin" --piv-pubkey ~/.handfest/yk-9c.pem
+"$handfest_bin" keyid --piv-pubkey "$principal_file"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --piv-pubkey "$principal_file"
 ```
 
 ### Option F: Biometric Platform Authenticator (`webauthn-p256:...`)
-Touch ID / Secure Enclave on macOS, or Windows Hello on Windows and WSL2, through a WebAuthn P-256 credential. Handfest refuses any assertion that lacks user verification (`UV`): a touch without a biometric or PIN check never signs a mandate or a revocation.
+Touch ID / Secure Enclave on macOS, or Windows Hello on Windows and WSL2, through a WebAuthn P-256 credential requiring user verification (`UV`). Signing needs a platform helper implementing the [helper protocol](../reference/cli.md#biometric-platform-authenticators---webauthn-p256----biometric-key) (tested offline against a mocked helper only).
 
-> **Status — read before choosing this option.** Verification of `webauthn-p256` signatures is pure Rust and works on every platform. Signing needs a platform **helper program that Handfest does not ship**: you supply one that implements the [helper protocol](../reference/cli.md#biometric-platform-authenticators---webauthn-p256----biometric-key). The signer bridges are tested offline against a mocked helper only; **no live Touch ID, Face ID, Windows Hello, or YubiKey Bio run has been performed.**
-
-Describe the enrolled credential in a public-only JSON file. `key_id` is the credential's uncompressed P-256 public key (`04 || X || Y`, 130 lowercase hex digits):
+Put the reviewed public descriptor (`bridge`, `rp_id`, `credential_id_b64`, `key_id`, plus `helper` on Windows/WSL2) in `biometric_json`. If `biometric.json` already exists in this installation and you want it, skip the first command and reuse it unchanged.
 
 ```bash
-# macOS (Touch ID / Secure Enclave): runs `handfest-touchid-helper` from PATH,
-# or the program named by an optional "helper" field.
-cat > ~/.handfest/biometric.json <<'EOF'
-{
-  "bridge": "macos-secure-enclave",
-  "rp_id": "handfest.local",
-  "credential_id_b64": "<base64 credential ID or key reference from your helper>",
-  "key_id": "webauthn-p256:04<128 more lowercase hex digits>"
-}
-EOF
-
-# Windows or WSL2 (Windows Hello): runs
-# `powershell.exe -NoProfile -NonInteractive -File <helper>`; "helper" is required
-# and is the script path as powershell.exe sees it.
-#   "bridge": "windows-hello",
-#   "helper": "C:\\handfest\\webauthn-helper.ps1"
-
-handfest keyid --webauthn-p256 ~/.handfest/biometric.json
-handfest init --principal-name "Valentin" --webauthn-p256 ~/.handfest/biometric.json
+handfest_publish_file "$handfest_init_dir" biometric.json new <<<"$biometric_json" || exit 1
+handfest_anchor_file principal "$handfest_init_dir/biometric.json" || exit 1
+"$handfest_bin" keyid --webauthn-p256 "$handfest_file"
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --webauthn-p256 "$handfest_file"
 ```
 
-`--biometric-key` is an alias for `--webauthn-p256`. `handfest keyid` and `handfest init` read only this file and work on any host; `handfest sign`, `handfest revoke`, and `handfest-approver` run the helper, and the `macos-secure-enclave` bridge fails closed on a non-macOS host. Face ID and other passkey assertions verify under the same scheme, but there is no signer bridge for iOS.
-
-Inspect the public-only profile created by `handfest init`:
-
-```bash
-cat ~/.handfest/profile.json
-```
+Finish with `handfest_load_audited || exit 1`. It reads the new profile and audits the new ledger.
 
 ---
 
@@ -124,81 +181,99 @@ cat ~/.handfest/profile.json
 `handfest-approver` keeps your signing key / hardware token strictly outside the agent harness behind a `0600` Unix domain socket.
 
 ### Prompt Modes (`--prompt`)
-* **`auto` (default):** On Linux, checks `DISPLAY`/`WAYLAND_DISPLAY` per request (`zenity`), falling back to an attached `tmux` client (`tmux display-popup`) when headless (such as over SSH), and failing closed if neither is available. On **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH (failing closed if no GUI session is reachable) — macOS SSH users must pass `--prompt tmux` or `--prompt tty` explicitly.
+* **`auto` (default):** On Linux, checks `DISPLAY`/`WAYLAND_DISPLAY` per request (`zenity`), falling back to an attached `tmux` client (`tmux display-popup`) when headless, and failing closed if neither is available. On **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH — macOS SSH users must pass `--prompt tmux` or `--prompt tty` explicitly.
 * **`desktop`:** Always uses the native desktop modal (`zenity` / `osascript`).
-* **`tmux`:** Always uses `tmux display-popup` on the most recently active eligible attached `tmux` client (excluding read-only and control-mode clients; with multiple attached clients, this can differ from the requester's pane).
+* **`tmux`:** Always uses `tmux display-popup` on the most recently active eligible attached `tmux` client.
 * **`tty`:** Prompts directly on `/dev/tty`.
 
-### Run in the Foreground
-`handfest init` sets `~/.handfest` to `0700`, but with a typical umask (`022`) creates `~/.handfest/state` as `0755`. Set `~/.handfest/state` to `0700` before starting `handfest-approver` (its default `--socket-mode 0600` refuses to bind inside a group/world-accessible directory), and match the signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`) to your chosen anchor:
+### Effective Physical Socket & Signer Selection (Shared Procedure)
+In a terminal on the daemon host load your two assignments, the reader and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
 
 ```bash
-# Carry SSH_SK_HANDLE into each signer terminal (defaults from ~/.handfest/profile.json if unset):
-if [ -z "${SSH_SK_HANDLE:-}" ]; then
-  _hint="$(jq -r '.signer_hint // empty' ~/.handfest/profile.json 2>/dev/null || true)"
-  _hint="${_hint%.pub}"
-  if [ -n "${_hint}" ]; then
-    SSH_SK_HANDLE="${_hint}"
-  else
-    case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-      ssh-sk-p256:*) SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk" ;;
-      *)             SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk" ;;
-    esac
-  fi
-fi
-chmod 700 ~/.handfest/state
-handfest-approver \
-  --socket ~/.handfest/state/approver.sock \
-  --ssh-key "${SSH_SK_HANDLE}" \
-  --prompt auto
+handfest_load_audited || exit 1
+handfest_check_socket || exit 1
+handfest_choose_signer || exit 1
+```
+
+`handfest_choose_signer` uses the stored signer kind and hint. For another file of the same kind, name it: `handfest_choose_signer --ssh-key "$other_file"`. A relative path starts at this terminal's directory. The flag must fit the stored signer kind, because the approver must sign as this profile's principal.
+
+For SSH confirm separately that this exact identity can sign for the daemon on this host, as the daemon's user. That needs the matching private handle, or an agent identity loaded in the daemon's own environment. A `.pub` file, a socket or your terminal's agent does not show it. Ask again when the user, host, service or operand changes.
+
+### Run in the Foreground
+
+```bash
+approver_command=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto)
+handfest_consent "This signer is available to the approver here. Start it" "${approver_command[@]}" || exit 1
+"${approver_command[@]}"
 ```
 
 ### Run as a `systemd --user` Background Service (Linux)
-A reference unit template ships in [`plugins/systemd/handfest-approver.service.example`](../../plugins/systemd/handfest-approver.service.example). First run `./plugins/install.sh` to render the localized template into `~/.handfest/templates/handfest-approver.service`, then copy and edit `ExecStart` to point at `%h/.cargo/bin/handfest-approver` (matching Section 1's `cargo install` path instead of the template's default `%h/.local/bin/handfest-approver`) and match your chosen signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`):
+
+Installation alone does no service work. Use this procedure on the daemon host for each Linux example, including a change to an active service. Plan any interruption.
 
 ```bash
-chmod 700 ~/.handfest/state
-./plugins/install.sh
-mkdir -p ~/.config/systemd/user
-cp ~/.handfest/templates/handfest-approver.service ~/.config/systemd/user/handfest-approver.service
-# Edit ExecStart in ~/.config/systemd/user/handfest-approver.service:
-#   - change %h/.local/bin/handfest-approver to %h/.cargo/bin/handfest-approver
-#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey / --webauthn-p256) to Section 2
-systemctl --user daemon-reload
-# On a Linux desktop session, import display variables BEFORE starting the service
-# so handfest-approver inherits DISPLAY / WAYLAND_DISPLAY (skip on headless SSH-only hosts
-# that rely on an attached tmux session):
-systemctl --user import-environment DISPLAY WAYLAND_DISPLAY
-# If using a passphrase-encrypted SSH-SK key handle, unlock it in ssh-agent and import
-# SSH_AUTH_SOCK (e.g. `ssh-add "${SSH_SK_HANDLE}" && systemctl --user import-environment SSH_AUTH_SOCK`),
-# or share a fixed ssh-agent.service socket with both ssh-add and handfest-approver.service (see note below).
-systemctl --user enable --now handfest-approver.service
-systemctl --user status handfest-approver.service
+unit_source="$handfest_home/templates/handfest-approver.service"
+unit_destination="$HOME/.config/systemd/user/handfest-approver.service"
+handfest_check_sources service || exit 1
 ```
 
-> [!NOTE]
-> * **Display environment:** If the service is already running when your desktop session starts (or after re-running `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`), run `systemctl --user restart handfest-approver.service` so the daemon picks up the updated environment. On a headless SSH host without `DISPLAY`/`WAYLAND_DISPLAY`, `--prompt auto` automatically uses an attached `tmux` client and fails closed if neither GUI nor `tmux` is available.
-> * **Unlocking SSH-SK handles under `systemd --user`:** A background `systemd --user` service has no interactive terminal to prompt for an SSH key passphrase. For a passphrase-encrypted SSH-SK handle, either: (1) unlock it in your session's `ssh-agent` (`ssh-add "${SSH_SK_HANDLE}"`), run `systemctl --user import-environment SSH_AUTH_SOCK`, and restart `handfest-approver.service`; or (2) run a dedicated user `ssh-agent.service` listening on a fixed socket (for example `ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-agent.socket`), configure **`handfest-approver.service`** with `After=ssh-agent.service` and `Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket` (setting `Environment=` in `ssh-agent.service` alone does not configure the approver), and unlock the handle against that same socket (`SSH_AUTH_SOCK="${XDG_RUNTIME_DIR}/ssh-agent.socket" ssh-add "${SSH_SK_HANDLE}"`). Alternatively, enroll an unencrypted hardware-backed FIDO2 key handle (`ssh-keygen -t ed25519-sk -N "" -f ~/.ssh/id_ed25519_sk`, or `-t ecdsa-sk -N "" -f ~/.ssh/id_ecdsa_sk`), where signing security rests on physical YubiKey touch (and optional FIDO2 user-verification PIN) rather than a key-file passphrase.
+1. **Prepare.** Copy `"$unit_source"` to a private file and edit only that copy, `"$unit_edited"`. Keep one `ExecStart` with the absolute approver, the physical socket, the signer pair and the prompt mode. In a unit file `\\` and `\"` are escapes inside quotes, `%%` is a percent sign and `$$` is a dollar sign. Keep the decoded command separately:
+
+```bash
+unit_expected=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto)
+```
+
+2. **Publish.** Create each missing directory of `~/.config/systemd/user` yourself with mode 0700. The function refuses linked directories and files, shows the whole text and replaces exactly the version it showed. Use `replace` for an existing unit.
+
+```bash
+handfest_publish_file "$HOME" .config/systemd/user/handfest-approver.service new <"$unit_edited" || exit 1
+[[ "$handfest_file" -ef "$unit_destination" ]] || exit 1
+```
+
+3. **Reload.** Import the variables that this host needs. Skip the display import on a headless host.
+
+```bash
+systemctl --user daemon-reload || exit 1
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY || exit 1
+systemctl --user import-environment SSH_AUTH_SOCK || exit 1   # only when the daemon uses this SSH agent
+```
+
+4. **Compare and act once.** The loaded unit must come from your file, without drop-ins, aliases, extra commands or a pending reload, and its command must equal the reviewed one word for word. Exactly one action follows. Every other state is a stop.
+
+```bash
+handfest_check_unit "$handfest_file" "${unit_expected[@]}" || exit 1
+handfest_consent "This signer is available to the service. Apply it while $handfest_unit_state" "${unit_expected[@]}" || exit 1
+handfest_check_unit "$handfest_file" "${unit_expected[@]}" || exit 1
+case "$handfest_unit_state" in
+  inactive) systemctl --user enable --now handfest-approver.service || exit 1 ;;
+  active) systemctl --user restart handfest-approver.service || exit 1 ;;
+  *) exit 1 ;;
+esac
+```
+
+A restart keeps the enabled state. Afterwards run `handfest_check_unit` again and require `active`. A process that still runs an earlier command is not updated.
 
 ---
 
 ## 4. Request, Verify, Enforce, Revoke, and Audit
 
+Continue in a fresh shell on this host. Load the two assignments, the reader and both blocks of [Section 7](#7-checked-procedures). Then:
+
+```bash
+handfest_load_public || exit 1
+handfest_check_socket || exit 1
+```
+
 ### 4.1 Draft & Canonicalize (`handfest fmt`)
 This section walks through signing, checking, and revoking a deterministic practice mandate (`demo-root.signed.json`) on a fixed timestamp; Section 5 mints a separate, fresh live mandate with current UTC windows for live harness calls.
 
-Generate `draft.handfest` directly from your `~/.handfest/profile.json` so it carries the complete `principal_key_id` (matching whichever anchor Option A–E you chose in Section 2) and complete `agent_key_id`:
+The name tokens are already quoted and the keys are complete. The function publishes the draft under `"$mandates_dir"` and stops if it does not format.
 
 ```bash
-# Escape principal_name and agent_name with json.dumps(..., ensure_ascii=False) so quotes,
-# backslashes, and UTF-8 characters emit valid grammar.ebnf double-quoted literals
-PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
-
-cat > draft.handfest <<EOF
+handfest_draft demo-draft.hf demo-root.signed.json <<HANDFEST_DRAFT || exit 1
 HANDFEST v1
-FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
+FROM human $principal_name_q (key: $principal_key_id)
+TO agent $agent_name_q (key: $agent_key_id)
 DELEGATION max 0 hops
 ALLOW git.pr.merge
 ON repo "feedback-loop-ai/*"
@@ -206,50 +281,33 @@ WHERE context.time >= 2026-11-28T08:00:00Z
   AND context.time < 2026-11-28T16:00:00Z
   AND resource.environment == "staging"
 LIMIT 5 calls
-EOF
-
-# Verify canonical formatting
-handfest fmt draft.handfest
+HANDFEST_DRAFT
 ```
 
 ### 4.2 Request Out-of-Band Approval (`handfest request`) or Sign Directly (`handfest sign`)
-Request signing through the running `handfest-approver` daemon (your desktop dialog or `tmux` popup displays the canonical text, `MandateId`, and validity window for confirmation; the client independently re-verifies the returned signature). The daemon must be started with the signer flag matching your profile's `principal_key_id`:
+Use one of these. Both show the canonical text and the exact command, wait for your confirmation and publish only a result that matches it. The [checked operator procedure](#checked-operator-procedure) lists the options.
 
 ```bash
-handfest request \
-  --socket ~/.handfest/state/approver.sock \
-  --mandate draft.handfest \
-  --valid-from 2026-11-28T08:00:00Z \
-  --valid-until 2026-11-28T16:00:00Z \
-  --out ~/.handfest/mandates/demo-root.signed.json
+handfest_request demo-draft.hf demo-root.signed.json --by-kind human --socket "$handfest_socket" \
+  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z || exit 1
 ```
 
-Or sign directly in your own out-of-band terminal with `handfest sign` (substitute `--key ~/.handfest/human.key.json`, `--fido2-cred`, `--gpg-key "$GPG_FPR"`, `--piv-pubkey`, or `--webauthn-p256` if you selected another anchor in Section 2):
-
 ```bash
-case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-  ssh-sk-p256:*) SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ecdsa_sk}" ;;
-  *)             SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ed25519_sk}" ;;
-esac
-handfest sign \
-  --mandate draft.handfest \
-  --ssh-key "${SSH_SK_HANDLE}" \
-  --valid-from 2026-11-28T08:00:00Z \
-  --valid-until 2026-11-28T16:00:00Z \
-  --out ~/.handfest/mandates/demo-root.signed.json
+handfest_sign demo-draft.hf demo-root.signed.json --by-kind human \
+  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z || exit 1
 ```
 
 ### 4.3 Verify & Run a Deterministic Gate Check
-```bash
-# Verify signatures, canonical bijection, lattice narrowing, and revocations
-handfest verify ~/.handfest/mandates/demo-root.signed.json \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite
+Set `reviewed_root_id` from your own review of the mandate ID. The function audits the ledger, checks the file and verifies the chain. The check runs only after that, and never creates a ledger:
 
-# Evaluate a single action against the chain and record a hash-chained receipt
-handfest check \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite \
-  --chain ~/.handfest/mandates/demo-root.signed.json \
-  --actor-key "$(jq -r .agent_key_id ~/.handfest/profile.json)" \
+```bash
+handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" || exit 1
+
+"$handfest_bin" check \
+  --require-existing-ledger \
+  --ledger "$ledger_path" \
+  --chain "${handfest_published[@]}" \
+  --actor-key "$agent_key_id" \
   --action git.pr.merge \
   --resource-kind repo \
   --resource-id feedback-loop-ai/handfest \
@@ -258,314 +316,251 @@ handfest check \
 ```
 
 ### 4.4 Revoke Immediately (`handfest revoke`)
-Sign a canonical `HANDFEST REVOKE v1` kill switch using the same principal signer from Section 2 (replace `--ssh-key "${SSH_SK_HANDLE}"` with your chosen signer flag if different) and persist it directly into the SQLite ledger so every PEP refuses subsequent calls immediately:
+**Who may revoke at the affected hop:** A mandate may be revoked by its **issuer**, an **upstream principal**, or its **grantee renouncing it**. A key may be revoked by **itself** or by an **upstream principal (`FROM`)** within the affected chain. An unrelated signer has no authority.
+
+Write out one UTC second yourself. The function previews the exact text, requires an audited ledger that you can write and repeats the preview after your confirmation:
 
 ```bash
-case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-  ssh-sk-p256:*) SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ecdsa_sk}" ;;
-  *)             SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ed25519_sk}" ;;
-esac
-handfest revoke \
-  --mandate ~/.handfest/mandates/demo-root.signed.json \
-  --effective now \
-  --reason "Session completed" \
-  --ssh-key "${SSH_SK_HANDLE}" \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite \
-  --out ~/.handfest/mandates/demo-root.revoked.json
+revoke_at='2026-11-28T12:00:00Z'
+handfest_revoke demo-root.revoked.json --chain demo-root.signed.json --chain-id "$reviewed_root_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='Session completed' --record || exit 1
 ```
 
-You can also target a specific digest with `--target-mandate "sha256:<64-hex>"` or an actor key with `--target-key "<scheme>:<hex>"`. A key revocation applies to any chain containing that key where the revoking signer is either that key itself (self-revocation) or an upstream principal (`FROM`) at or above the affected hop; unauthorized third-party revocations are ignored.
+Or revoke the agent's complete public key:
+
+```bash
+handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='Agent key retired' --record || exit 1
+```
+
+The signed file and the ledger entry are separate outcomes. If the function reports `operator.ledger.unreconciled` or `operator.publication.uncertain`, inspect both before any retry.
 
 ### 4.5 Audit and Optional External Witnessing
-Run a read-only full integrity audit (schema DDL check, `PRAGMA integrity_check`, `sqlite_sequence` truncation guard, hash-chain replay, revocation signature verification, and `quota_calls` reconciliation):
+Audit the selected ledger for the complete agent key:
 
 ```bash
-handfest audit \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite \
-  --actor-key "$(jq -r .agent_key_id ~/.handfest/profile.json)"
+handfest_load_audited || exit 1
+"$handfest_bin" audit \
+  --ledger "$ledger_path" \
+  --actor-key "$agent_key_id"
 ```
 
-To anchor ledger tips externally against rollback or whole-file replacement using OpenTimestamps (requires `handfest` built with `--features witness-ots` and `ots` on `PATH`):
-
-> [!IMPORTANT]
-> **Strict witnessing prerequisite & Bitcoin confirmation timing:**
-> 1. Strict witnessing (`--witness ots`) requires witnessing from a ledger's **first** `Permit` or revocation onward. Because `~/.handfest/state/handfest-ledger.sqlite` already recorded an unwitnessed `Permit` in §4.3 (and an unwitnessed revocation in §4.4), passing `--witness ots` against it refuses the missing checkpoint sidecar. Start a fresh witnessed ledger (below), or pass `--witness ots` from the very first `Permit`/revocation on a new ledger.
-> 2. `ots stamp` initially returns a **pending** calendar attestation. `handfest audit --verify-witness` invokes `ots verify -f <digest> <ots_file>`, which requires both a **confirmed Bitcoin block attestation** (typically 1–2 hours after stamping, once the commitment is mined and upgraded) and a **configured Bitcoin verification backend** for `ots` (e.g., local Bitcoin Core RPC or a configured block-header/Electrum verifier). Running `--verify-witness` immediately on a pending proof fails closed until confirmation completes.
+To anchor ledger tips externally using OpenTimestamps (`--features witness-ots` and `ots` on `PATH`), start a **separate witnessed ledger** in the same state directory. Do this only if your own unbroken record shows that this installation never had one. The history of the ordinary ledger does not show it. If a witnessed ledger, its checkpoint or a transaction file is missing or left over, recover it instead. This is never a repair for a failed audit.
 
 ```bash
-# 1. Start a fresh witnessed ledger and witness its very first Permit (or revocation)
-#    to create ~/.handfest/state/witnessed-ledger.sqlite.checkpoints.jsonl
-WITNESSED_LEDGER=~/.handfest/state/witnessed-ledger.sqlite
+handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" || exit 1
+demo_chain="${handfest_published[0]}"
 
-handfest check \
-  --ledger "${WITNESSED_LEDGER}" \
-  --chain ~/.handfest/mandates/demo-root.signed.json \
-  --actor-key "$(jq -r .agent_key_id ~/.handfest/profile.json)" \
+handfest_first_evaluation witness "$agent_key_id" \
+  --chain "$demo_chain" \
+  --actor-key "$agent_key_id" \
   --action git.pr.merge \
   --resource-kind repo \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
   --now 2026-11-28T09:05:00Z \
-  --witness ots
+  --witness ots || exit 1
 
-# 2. Extract the latest checkpoint head digest and retain PINNED_HEAD independently
-#    (e.g., off-host, in a password manager, or in an external immutable log)
-PINNED_HEAD="$(tail -n 1 "${WITNESSED_LEDGER}.checkpoints.jsonl" | jq -r .record_hash)"
+witnessed_ledger="$handfest_first_path"
+PINNED_HEAD="$(python3 -I -c 'import json,sys; lines=[l for l in open(sys.argv[1], encoding="utf-8") if l.strip()]; print(json.loads(lines[-1])["record_hash"])' "$witnessed_ledger.checkpoints.jsonl")" || exit 1
 printf 'Retain off-host: %s\n' "$PINNED_HEAD"
 
-# 3. Once the OpenTimestamps attestation is confirmed on Bitcoin and ots has a
-#    working Bitcoin verification backend, verify all persisted witness checkpoints
-#    against one atomic ledger snapshot and assert the pinned head matches:
-handfest audit \
-  --ledger "${WITNESSED_LEDGER}" \
+"$handfest_bin" audit \
+  --ledger "$witnessed_ledger" \
   --verify-witness \
   --expected-checkpoint "$PINNED_HEAD"
 ```
+
+### 4.6 First Ledger or Policy Outside `init`
+
+Normal setup never needs this. `handfest init` creates the ledger and the installer places the first policy. If either is missing in an installation that has been used, or if you are not sure, recover it. A history you cannot show is a stop, even when the file is absent and an example is at hand.
+
+Only for an installation that you have supervised without a gap and that never had the file:
+
+```bash
+handfest_inspect_policy && handfest_publish_first_policy || exit 1
+```
+
+For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_evaluation ledger "$reviewed_agent_key_id"` then takes the remaining operands of one ordinary `check`: the chain you checked with `"$handfest_bin" verify`, `--actor-key` with the same reviewed key, `--policy-map "$handfest_home/policy-map.json"`, `--tool-name`, `--tool-input`, `--now`, each `--revocation` and `--witness none`. That evaluation creates the ledger, records a receipt even for a denial and uses up a call on a permit. Whatever it returns, inspect the ledger with `handfest_load_audited` before anything else. Never repeat it automatically.
 
 ---
 
 ## 5. Wire `handfest-mcp` Across AI Harnesses
 
-Because `demo-root.signed.json` from §4 used a fixed date and was revoked in §4.4, first mint a **fresh, distinct live mandate** (`live-fs.signed.json`) with current UTC policy and proof windows paired with a demonstrably staging-only upstream (`@modelcontextprotocol/server-filesystem` confined to `STAGING_DIR`):
+Work in a fresh shell on the host that runs the harness. Load your two assignments, the reader and both blocks of [Section 7](#7-checked-procedures), then run:
 
 ```bash
-STAGING_DIR="$HOME/handfest-staging"
-mkdir -p "${STAGING_DIR}" && chmod 700 "${STAGING_DIR}"
-# Preserve existing fixture contents on reruns
-[[ -f "${STAGING_DIR}/notes.txt" ]] || printf 'handfest staging smoke fixture\n' > "${STAGING_DIR}/notes.txt"
+handfest_load_audited || exit 1
+handfest_check_socket || exit 1
+```
 
-# Write a dedicated staging policy map instead of overwriting ~/.handfest/policy-map.json
-# (which preserves any existing GitHub merge_pull_request mapping).
-# static_facts labels targets "staging" ONLY because the upstream server below can access
-# STAGING_DIR alone.
-cat > ~/.handfest/staging-fs-policy-map.json <<'JSON'
-{
-  "tools": {
-    "read_file": {
-      "action": "fs.file.read",
-      "resource_kind": "path",
-      "resource_id_arg": "path",
-      "static_facts": {
-        "resource.environment": { "str": "staging" }
-      }
-    }
-  }
-}
-JSON
+Never run a bare `./plugins/install.sh` here. For a first installation use Section 2. For a refresh use the confirmed `"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"` of Section 2 and check that both assignments stay the same.
 
-# Portable live 8-hour UTC window (GNU date on Linux, BSD date on macOS)
-VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
+### Shared Live Setup (`live-fs.signed.json`)
 
-PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
+Create one directory for the agent to share, outside every Handfest home. List in `private_files` every private key or handle file on this host that your signers use, including the stored signer hint, any other signer you chose and the actual location of `agent.key.json`. List them even when the principal uses hardware. On a public-only host list the agent file. If you do not know a location, stop.
 
-cat > live-fs.handfest <<EOF
+The check compares physical directories, not spellings. It refuses overlap with the selected home or an existing default home, links or mounts inside the shared directory, private files below it, and names that the approver cannot display safely. It reads no private file.
+
+```bash
+mkdir -m 700 -- "$STAGING_DIR" || exit 1   # skip only for an existing directory you want to reuse
+handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" || exit 1
+
+handfest_publish_file "$handfest_home" staging-fs-policy-map.json new <<'HANDFEST_POLICY' || exit 1
+{ "tools": { "read_file": { "action": "fs.file.read", "resource_kind": "path", "resource_id_arg": "path",
+    "static_facts": { "resource.environment": { "str": "staging" } } } } }
+HANDFEST_POLICY
+
+VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 1
+VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)" || exit 1
+
+handfest_draft live-fs-draft.hf live-fs.signed.json <<HANDFEST_DRAFT || exit 1
 HANDFEST v1
-FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
+FROM human $principal_name_q (key: $principal_key_id)
+TO agent $agent_name_q (key: $agent_key_id)
 DELEGATION max 0 hops
 ALLOW fs.file.read
-ON path "${STAGING_DIR}/*"
-WHERE context.time >= ${VALID_FROM}
-  AND context.time < ${VALID_UNTIL}
+ON path $handfest_resource_q
+WHERE context.time >= $VALID_FROM
+  AND context.time < $VALID_UNTIL
   AND resource.environment == "staging"
 LIMIT 5 calls
-EOF
+HANDFEST_DRAFT
 
-handfest request \
-  --socket ~/.handfest/state/approver.sock \
-  --mandate live-fs.handfest \
-  --valid-from "${VALID_FROM}" \
-  --valid-until "${VALID_UNTIL}" \
-  --out ~/.handfest/mandates/live-fs.signed.json
+handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" || exit 1
+handfest_request live-fs-draft.hf live-fs.signed.json --by-kind human --socket "$handfest_socket" \
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
 ```
 
-Then run the zero-dependency declarative plugin installer:
-
-```bash
-./plugins/install.sh
-```
-
-This installs `/handfest` `SKILL.md` for `agy`, Claude Code, and Codex, installs `~/.handfest/hooks/pre-tool-use.sh` (`0755`), seeds `~/.handfest/policy-map.json` if absent, and renders localized templates into `~/.handfest/templates/`.
-
-> [!NOTE]
-> **Adapting the bundled `plugins/` templates for live calls:** The templates rendered by `./plugins/install.sh` default to `--chain .../root.signed.json`, `--policy-map .../policy-map.json`, and `npx -y @modelcontextprotocol/server-github`. Before launching a live harness session:
-> 1. **Staging filesystem path (recommended for initial smoke tests):** Point `--chain` at `~/.handfest/mandates/live-fs.signed.json`, `--policy-map` at `~/.handfest/staging-fs-policy-map.json`, and the upstream command at `npx -y @modelcontextprotocol/server-filesystem /home/you/handfest-staging` (as shown in the Qoder example below).
-> 2. **GitHub `merge_pull_request` alternative:** Do **not** reuse the `fs.file.read` grant (`live-fs.signed.json`). Instead, sign the dedicated `git.pr.merge` mandate below matching stock `~/.handfest/policy-map.json` (`owner`, bare `repo`, `pullNumber`, and `static_facts` `resource.environment: "staging"`) to `~/.handfest/mandates/github-merge.signed.json`, point `--chain` at `~/.handfest/mandates/github-merge.signed.json` alongside `--policy-map ~/.handfest/policy-map.json`, and supply the staging PAT as `GITHUB_PERSONAL_ACCESS_TOKEN` in the GitHub upstream's launch environment (see below).
->    * **How stock `handfest-mcp` supplies `resource.environment`:** Stock `handfest-mcp` does **not** query an external broker — it supplies facts solely from `static_facts` and `arg_facts` in `policy-map.json` (plus host `context.time`). Keep `"resource.environment": {"str": "staging"}` in `~/.handfest/policy-map.json` **only** when `@modelcontextprotocol/server-github` uses a fine-grained GitHub PAT strictly confined to staging repositories such as `${GH_ORG}/${GH_STAGING_REPO}`.
->    * **Non-staging tokens or dynamic checks:** If your upstream GitHub token can reach non-staging repositories, remove `"resource.environment"` from `static_facts` in `~/.handfest/policy-map.json` **and** remove `AND resource.environment == "staging"` from `github-merge.handfest`, relying on exact `ON repo` + `resource.owner` allowlisting while tightening the PAT (removing `static_facts` alone without editing the mandate fails closed because stock `handfest-mcp` has no other source for `resource.environment`). Dynamic per-repository environment labels or live CI checks (e.g., `resource.ci_status == "passing"`) require a custom broker or wrapper outside the model.
+To renew this mandate later, repeat both commands with `--replace`. `handfest-mcp` reloads the chain only after the complete new file is in place.
 
 #### Optional: Dedicated Live GitHub `merge_pull_request` Mandate
 
-When wrapping a staging-confined `@modelcontextprotocol/server-github` (using a fine-grained PAT restricted solely to `${GH_ORG}/${GH_STAGING_REPO}`) with stock `~/.handfest/policy-map.json` (which maps `resource_id_arg: "repo"`, `arg_facts` `owner -> resource.owner` and `pullNumber -> resource.pr`, and `static_facts` `resource.environment: "staging"`), mint and sign a dedicated `git.pr.merge` grant to its own file and configure your harness template with `--chain ~/.handfest/mandates/github-merge.signed.json`, `--policy-map ~/.handfest/policy-map.json`, and `GITHUB_PERSONAL_ACCESS_TOKEN` in the upstream's launch environment:
+For a staging-confined `@modelcontextprotocol/server-github` with your active `"$policy_map_path"`, mint a separate mandate. Take `VALID_FROM` and `VALID_UNTIL` as above.
 
 ```bash
-GH_ORG="feedback-loop-ai"
-GH_STAGING_REPO="handfest-staging"
-VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
-PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
-GH_ORG_Q="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "$GH_ORG")"
-GH_REPO_Q="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "$GH_STAGING_REPO")"
+GH_ORG_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "feedback-loop-ai")" || exit 1
+GH_REPO_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "handfest-staging")" || exit 1
 
-cat > github-merge.handfest <<EOF
+handfest_draft github-draft.hf github-merge.signed.json <<HANDFEST_DRAFT || exit 1
 HANDFEST v1
-FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
+FROM human $principal_name_q (key: $principal_key_id)
+TO agent $agent_name_q (key: $agent_key_id)
 DELEGATION max 0 hops
 ALLOW git.pr.merge
-ON repo ${GH_REPO_Q}
-WHERE context.time >= ${VALID_FROM}
-  AND context.time < ${VALID_UNTIL}
+ON repo $GH_REPO_Q
+WHERE context.time >= $VALID_FROM
+  AND context.time < $VALID_UNTIL
   AND resource.environment == "staging"
-  AND resource.owner == ${GH_ORG_Q}
+  AND resource.owner == $GH_ORG_Q
   AND resource.pr >= 1
 LIMIT 5 calls
-EOF
+HANDFEST_DRAFT
 
-handfest request \
-  --socket ~/.handfest/state/approver.sock \
-  --mandate github-merge.handfest \
-  --valid-from "${VALID_FROM}" \
-  --valid-until "${VALID_UNTIL}" \
-  --out ~/.handfest/mandates/github-merge.signed.json
+handfest_request github-draft.hf github-merge.signed.json --by-kind human --socket "$handfest_socket" \
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
 ```
 
-`handfest-mcp` inherits its process environment into the spawned `@modelcontextprotocol/server-github` child, so supply your staging-only fine-grained PAT as `GITHUB_PERSONAL_ACCESS_TOKEN` when launching the MCP server:
+Adopt it with the client steps below, `--policy-map "$policy_map_path"` and `"$mandates_dir/github-merge.signed.json"` as the chain. **Keep the token out of the project.** In project files (`.mcp.json`, checked-in examples, workspace configs), omit `GITHUB_PERSONAL_ACCESS_TOKEN` completely. Only a private operator config of mode 0600 that the agent cannot reach may set it. Codex forwards only its name with `env_vars = ["GITHUB_PERSONAL_ACCESS_TOKEN"]`, and you export the value in the launching shell.
 
-* **Standard `mcpServers` JSON** (Antigravity `agy`, Claude Code, `dsh`, Qoder) — replace `/home/you` and `"ed25519:<agent-public-key-hex>"` as above and set `"env"` on the `github-handfest` server entry (keep any file holding a PAT `chmod 600`, uncommitted, and outside any directory readable by the agent — e.g. in your user-level MCP config, or inherit `GITHUB_PERSONAL_ACCESS_TOKEN` from your launching shell / secret manager):
+### Shared Pre-Adoption Checks (All Six Consumers)
 
-```json
-{
-  "mcpServers": {
-    "github-handfest": {
-      "command": "handfest-mcp",
-      "args": [
-        "--chain", "/home/you/.handfest/mandates/github-merge.signed.json",
-        "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
-        "--actor-key", "ed25519:<agent-public-key-hex>",
-        "--policy-map", "/home/you/.handfest/policy-map.json",
-        "--",
-        "npx", "-y", "@modelcontextprotocol/server-github"
-      ],
-      "env": {
-        "GITHUB_PERSONAL_ACCESS_TOKEN": "<staging-fine-grained-pat>"
-      }
-    }
-  }
-}
-```
-
-* **Codex (`~/.codex/config.toml`) or direct CLI launch** — export `GITHUB_PERSONAL_ACCESS_TOKEN` in your launching shell so no plaintext PAT is stored in `config.toml`, and forward it to the MCP server with `env_vars`:
-
-```toml
-[mcp_servers.github_handfest]
-command = "handfest-mcp"
-args = [
-  "--chain", "/home/you/.handfest/mandates/github-merge.signed.json",
-  "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
-  "--actor-key", "ed25519:<agent-public-key-hex>",
-  "--policy-map", "/home/you/.handfest/policy-map.json",
-  "--",
-  "npx", "-y", "@modelcontextprotocol/server-github"
-]
-env_vars = ["GITHUB_PERSONAL_ACCESS_TOKEN"]
-```
+Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds in the client's `PATH`. The policy map, ledger, state directory, mandates, hook and executables must all lie outside those roots. If you do not know every root, stop.
 
 ```bash
-export GITHUB_PERSONAL_ACCESS_TOKEN="<staging-fine-grained-pat>"
+handfest_verified_chain 1 --chain live-fs.signed.json --chain-id "$reviewed_live_id" || exit 1
+live_chain=("${handfest_published[@]}")
+handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" || exit 1
+
+expected_proxy=(handfest-mcp --chain "${live_chain[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" \
+  --policy-map "$handfest_home/staging-fs-policy-map.json" -- npx -y @modelcontextprotocol/server-filesystem "$handfest_staging")
 ```
 
-> [!IMPORTANT]
-> **Upstream credential isolation:** An unsandboxed agent shell running under the **same OS UID** that inherits `GITHUB_PERSONAL_ACCESS_TOKEN` or can read a `0600` user config file can call GitHub directly and bypass `handfest-mcp` (and its merge quota). For a hard boundary, keep the PAT outside the agent's UID — e.g. run `handfest-mcp` and the upstream server under a dedicated service user/container or load the PAT via a root/service-owned secret file or credential helper that the agent process cannot read.
+A chain with more hops names each file and its reviewed ID in root-to-leaf order. The audit runs when you make this decision. A later automatic restart of the client does not repeat it.
 
-> [!TIP]
-> **Fail-closed automatic chain hot-reload:** Long-lived `handfest-mcp` sessions watch their `--chain` files on disk via fd-bound metadata fingerprints (`ChainReloader`). Because `handfest request --out` writes directly to its destination path, publish updates to a live proxy by writing to a same-directory temporary file and renaming it into place (e.g., `handfest request ... --out ~/.handfest/mandates/.live-fs.signed.json.tmp && mv ~/.handfest/mandates/.live-fs.signed.json.tmp ~/.handfest/mandates/live-fs.signed.json`) so the proxy never observes partial JSON during reload. On the very next `tools/list` or `tools/call`, the running MCP proxy picks up the new chain — **no harness restart required**. If a chain file is deleted, corrupted, swapped to a non-regular file, or mismatched to `--actor-key`, the proxy fails closed instead of falling back to a stale mandate.
+**Saving a client configuration.** Prepare the complete new file in private, starting from the current one. Change only the reviewed server and replace the whole `ed25519:<agent-public-key-hex>` slot with `"$agent_key_id"`. Compare first, then publish, then compare the published file again. `before` is a private copy of the current file, or empty for a new one.
+
+```bash
+handfest_check_client project "$edited" "$before" github-handfest "${expected_proxy[@]}" || exit 1
+handfest_publish_file "$config_base" "$config_relative" replace <"$edited" || exit 1
+handfest_check_client project "$handfest_file" "$before" github-handfest "${expected_proxy[@]}" || exit 1
+```
+
+Use `private` instead of `project` only for a private config that carries a credential, and `new` instead of `replace` for an absent file. The comparison requires the direct command, every argument in order, no other working directory and every other server and setting unchanged.
 
 ### Antigravity (`agy`)
-Copy `~/.handfest/templates/agy-mcp.json` (from [`plugins/agy/mcp.example.json`](../../plugins/agy/mcp.example.json)) into your Antigravity MCP server config, replace the entire `"ed25519:<agent-public-key-hex>"` placeholder value with `agent_key_id` from `~/.handfest/profile.json` (`agent_key_id` already includes the `ed25519:` prefix), and apply the live `--chain` / `--policy-map` / upstream updates noted above.
+Run `handfest_check_sources agy || exit 1` and start from `"$handfest_home/templates/agy-mcp.json"`. Save it to your Antigravity MCP configuration with the steps above.
 
 ### Claude Code
-* **MCP tools:** Copy `~/.handfest/templates/claude-mcp.json` (from [`plugins/claude-code/mcp.example.json`](../../plugins/claude-code/mcp.example.json)) into `.mcp.json`, replace `"ed25519:<agent-public-key-hex>"` with `agent_key_id` from `~/.handfest/profile.json`, and apply the live `--chain` / `--policy-map` / upstream updates noted above.
-* **Non-MCP tools (`PreToolUse` hook):**
-  * **Prerequisite:** `python3` (**Python 3.10+**, standard library only) must be on `PATH` (invoked by `~/.handfest/hooks/pre-tool-use.sh` in isolated mode `python3 -I`).
-  * Create a narrow policy map matching the real Claude Code tool you want to gate (e.g. `Write`, whose tool input carries `file_path` — avoiding blanket `static_facts` so paths outside `STAGING_DIR` are never mislabeled), sign a matching `fs.file.write` mandate, export the hook env vars, and merge `~/.handfest/templates/claude-settings.json` into `.claude/settings.json`. **Update `"matcher"` in `.claude/settings.json` from the template's `"Bash|Write|Edit"` to `"Write"`** for this map — otherwise `Bash` and `Edit` calls reach `pre-tool-use.sh` and fail closed as unmapped until you add matching entries for them to both the policy map and the signed mandate (and keep `matcher` scoped to non-MCP tools so MCP tools already gated by `handfest-mcp` are not double-charged).
-  * **Important path-confinement & trusted-filesystem note:** `handfest-core` evaluates `ON` globs purely lexically without `..` normalization or symlink `realpath` / `O_NOFOLLOW` confinement (see [`docs/security-model.md`](../security-model.md#4-explicit-non-goals--remaining-assumptions)). Because Claude Code's built-in `Write` tool writes directly to the host filesystem, the example below resolves `STAGING_DIR` via `os.path.realpath` and rejects relative paths, root aliases (such as `/./`, `/tmp/..`, or symlinks to `/`), `*`, and control characters **before** `mkdir`/`chmod`, CNL-escapes the full target path literal, and scopes `ON path` to an **exact literal file path without `*`** (`notes.txt` inside the resolved `STAGING_DIR`). **Trusted-filesystem assumption:** even for this exact literal grant, a symlink at `notes.txt` or in any of its parent directories can still redirect the permitted write outside `STAGING_DIR` — this hook assumes neither the agent (e.g. via an unsandboxed `Bash` tool) nor an untrusted same-UID process can plant or swap symlinks along that path. For untrusted filesystems or directory-wide write grants, enforce the boundary below Handfest with `@modelcontextprotocol/server-filesystem` confined to `STAGING_DIR` or an OS sandbox/container:
+* **MCP tools (`.mcp.json`):** Run `handfest_check_sources claude || exit 1` and start from `"$handfest_home/templates/claude-mcp.json"`. Save it as `.mcp.json` in the project with the steps above.
+* **Non-MCP tools (`PreToolUse` hook):** This live example permits writes to one file. Set `VALID_FROM` and `VALID_UNTIL` as above.
 
 ```bash
-# Resolve STAGING_DIR and reject relative paths, root aliases (/./, /tmp/.., symlinks to /),
-# '*', and Unicode control characters BEFORE running mkdir or chmod 700:
-STAGING_DIR="$(python3 - "${STAGING_DIR:-$HOME/handfest-staging}" <<'PY'
-import os, sys, unicodedata
-raw = sys.argv[1]
-if not os.path.isabs(raw):
-    sys.exit("STAGING_DIR must be an absolute path")
-resolved = os.path.realpath(raw)
-if not resolved.rstrip("/"):
-    sys.exit("STAGING_DIR must not resolve to /")
-if "*" in resolved or any(unicodedata.category(ch) == "Cc" for ch in resolved):
-    sys.exit("STAGING_DIR must not contain '*' or control characters")
-print(resolved)
-PY
-)" || exit 1
-mkdir -p "${STAGING_DIR}" && chmod 700 "${STAGING_DIR}" || exit 1
+handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" || exit 1
 
-# Encode the full target path as a HANDFEST v1 CNL double-quoted literal (escaping \ and ")
-# so paths containing quotes or backslashes cannot alter the parsed path or invalidate the mandate:
-TARGET_PATH_Q="$(python3 -c 'import os, sys; p = os.path.join(sys.argv[1], "notes.txt"); print("\"" + p.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")' "${STAGING_DIR}")"
+handfest_publish_file "$handfest_home" claude-write-policy-map.json new <<'HANDFEST_POLICY' || exit 1
+{ "tools": { "Write": { "action": "fs.file.write", "resource_kind": "path", "resource_id_arg": "file_path" } } }
+HANDFEST_POLICY
 
-cat > ~/.handfest/claude-write-policy-map.json <<'JSON'
-{
-  "tools": {
-    "Write": {
-      "action": "fs.file.write",
-      "resource_kind": "path",
-      "resource_id_arg": "file_path"
-    }
-  }
-}
-JSON
-
-VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
-PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
-
-cat > claude-write.handfest <<EOF
+handfest_draft claude-write-draft.hf claude-write.signed.json <<HANDFEST_DRAFT || exit 1
 HANDFEST v1
-FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
+FROM human $principal_name_q (key: $principal_key_id)
+TO agent $agent_name_q (key: $agent_key_id)
 DELEGATION max 0 hops
 ALLOW fs.file.write
-ON path ${TARGET_PATH_Q}
-WHERE context.time >= ${VALID_FROM}
-  AND context.time < ${VALID_UNTIL}
+ON path $handfest_resource_q
+WHERE context.time >= $VALID_FROM
+  AND context.time < $VALID_UNTIL
 LIMIT 5 calls
-EOF
+HANDFEST_DRAFT
 
-handfest request \
-  --socket ~/.handfest/state/approver.sock \
-  --mandate claude-write.handfest \
-  --valid-from "${VALID_FROM}" \
-  --valid-until "${VALID_UNTIL}" \
-  --out ~/.handfest/mandates/claude-write.signed.json || exit 1
-
-export HANDFEST_POLICY_MAP="$HOME/.handfest/claude-write-policy-map.json"
-export HANDFEST_LEDGER="$HOME/.handfest/state/handfest-ledger.sqlite"
-export HANDFEST_CHAIN="$HOME/.handfest/mandates/claude-write.signed.json"
-export HANDFEST_ACTOR_KEY="$(jq -r .agent_key_id ~/.handfest/profile.json)"
+handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" || exit 1
+handfest_request claude-write-draft.hf claude-write.signed.json --by-kind human --socket "$handfest_socket" \
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
 ```
 
+Merge `"$handfest_home/templates/claude-settings.json"` into the project's `.claude/settings.json`. Keep every other setting and narrow `"matcher"` to exactly `"Write"`. MCP tools already have their own gate, so a wider matcher would charge them twice. Publish the edited file with `handfest_publish_file`, set `claude_settings="$handfest_file"` and start the client from the same shell:
+
+```bash
+handfest_check_sources settings hook || exit 1
+handfest_verified_chain 1 --chain claude-write.signed.json --chain-id "$reviewed_write_id" || exit 1
+handfest_check_placement "${writable_roots[@]}" -- || exit 1
+handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" || exit 1
+handfest_start_client claude
+```
+
+`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), and settings that set any `HANDFEST_` variable. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
+
 ### Codex
-Merge `~/.handfest/templates/codex-config.toml` (from [`plugins/codex/config.example.toml`](../../plugins/codex/config.example.toml)) into `~/.codex/config.toml` or `.codex/config.toml`, replace `"ed25519:<agent-public-key-hex>"` with `agent_key_id`, and apply the live `--chain` / `--policy-map` / upstream updates noted above. See [`plugins/codex/README.md`](../../plugins/codex/README.md).
+Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex || exit 1` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
+
+Let your trusted Codex decode each file. This only lists the configuration. It starts no session and no server:
+
+```bash
+codex_list() {   # FILE: decode one config in an empty private Codex home
+  local room rc=0
+  room="$(mktemp -d)" || return 1
+  mkdir "$room/home" "$room/empty" && cp -- "$1" "$room/home/config.toml" &&
+    (cd -- "$room/empty" && CODEX_HOME="$room/home" "$codex_bin" mcp list --json) || rc=1
+  rm -rf -- "$room"
+  return "$rc"
+}
+codex_list "$current" >"$private_dir/before.json" && codex_list "$edited" >"$private_dir/after.json" || exit 1
+handfest_check_client codex "$private_dir/after.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}" || exit 1
+handfest_publish_file "$config_base" .codex/config.toml replace <"$edited" || exit 1
+codex_list "$handfest_file" >"$private_dir/saved.json" || exit 1
+handfest_check_client codex "$private_dir/saved.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}" || exit 1
+```
+
+Finally run `codex mcp list --json` once where you will use Codex and compare that output in the same way, so an entry in the other file cannot override this one. See the [Codex instructions](../../plugins/codex/README.md).
 
 ### `dsh`
-Copy `~/.handfest/templates/dsh-mcp.json` (from [`plugins/dsh/mcp.example.json`](../../plugins/dsh/mcp.example.json)) into your `dsh` MCP configuration, replace `"ed25519:<agent-public-key-hex>"` with `agent_key_id`, and apply the live `--chain` / `--policy-map` / upstream updates noted above. See [`plugins/dsh/README.md`](../../plugins/dsh/README.md).
+Run `handfest_check_sources dsh || exit 1` and start from `"$handfest_home/templates/dsh-mcp.json"`. Save it to your `dsh` MCP configuration with the steps above. See the [dsh instructions](../../plugins/dsh/README.md).
 
 ### Qoder & Other Standard Stdio MCP Clients
-`handfest-mcp` speaks standard MCP stdio JSON-RPC 2.0 and needs zero harness-specific Rust code. For Qoder (or any other MCP client supporting standard `mcpServers` JSON), point an MCP server entry at `handfest-mcp` using your fresh live mandate, staging-only policy map, and matching staging-only upstream (replacing `/home/you` with your `$HOME` and `"ed25519:<agent-public-key-hex>"` with `agent_key_id` from `~/.handfest/profile.json`):
+`handfest-mcp` speaks standard MCP stdio JSON-RPC 2.0 with zero harness-specific Rust code. Replace all five slots with JSON strings and save the file with the steps above, using the server name `staging-fs-handfest`:
 
 ```json
 {
@@ -573,203 +568,97 @@ Copy `~/.handfest/templates/dsh-mcp.json` (from [`plugins/dsh/mcp.example.json`]
     "staging-fs-handfest": {
       "command": "handfest-mcp",
       "args": [
-        "--chain", "/home/you/.handfest/mandates/live-fs.signed.json",
-        "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
-        "--actor-key", "ed25519:<agent-public-key-hex>",
-        "--policy-map", "/home/you/.handfest/staging-fs-policy-map.json",
+        "--chain", "<SELECTED_LIVE_FS_CHAIN>",
+        "--ledger", "<SELECTED_LEDGER_PATH>",
+        "--actor-key", "<SELECTED_AGENT_KEY_ID>",
+        "--policy-map", "<SELECTED_STAGING_POLICY_MAP>",
         "--",
-        "npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/you/handfest-staging"
+        "npx", "-y", "@modelcontextprotocol/server-filesystem", "<SELECTED_STAGING_DIR>"
       ]
     }
   }
 }
 ```
 
+- `"<SELECTED_LIVE_FS_CHAIN>"` -> `"$mandates_dir/live-fs.signed.json"`
+- `"<SELECTED_LEDGER_PATH>"` -> `"$ledger_path"`
+- `"<SELECTED_AGENT_KEY_ID>"` -> `"$agent_key_id"`
+- `"<SELECTED_STAGING_POLICY_MAP>"` -> `"$handfest_home/staging-fs-policy-map.json"`
+- `"<SELECTED_STAGING_DIR>"` -> `"$handfest_staging"`, the physical directory of the reviewed mandate
+
 ---
 
 ## 6. YubiKey & Deployment Topologies
 
-Choose the deployment topology that matches where your AI agent runs and where your physical YubiKey and display live. For the security trust-boundary comparison between same-UID `tmux`, physical YubiKey touch, SSH `RemoteForward`, and container/UID isolation, see [`docs/security-model.md`](../security-model.md#deployment-topology-trust-boundaries).
+Choose the deployment topology that matches where your AI agent runs and where your physical YubiKey and display live. See [`docs/security-model.md`](../security-model.md#deployment-topology-trust-boundaries) for trust-boundary comparisons.
 
 ### 6.1 Physical YubiKey on macOS
 
 Supported hardware anchors on macOS:
-* `ssh-sk-ed25519` (`ssh-keygen -t ed25519-sk -f ~/.ssh/id_ed25519_sk`) and `ssh-sk-p256` (`ssh-keygen -t ecdsa-sk -f ~/.ssh/id_ecdsa_sk`) — requires a **FIDO2-capable OpenSSH** on macOS (e.g. `brew install openssh` placed ahead of `/usr/bin` on `PATH`, since Apple's stock `/usr/bin/ssh-keygen` lacks FIDO2 security-key support)
-* `fido2-ed25519` (via `libfido2` `fido2-assert` / `fido2-token`)
-* `openpgp-ed25519` (`gpg` smartcard — **Ed25519 keys only**; RSA-4096 OpenPGP keys are not supported yet; configure on-card OpenPGP `sig` touch policy `on`/`fixed` — see [`docs/security-model.md`](../security-model.md#deployment-topology-trust-boundaries))
-* `piv-ed25519` (PKCS#11 PIV slot, default `--piv-id 02` for slot `9c`, and default `--piv-module /usr/lib/x86_64-linux-gnu/libykcs11.so` for Debian/Ubuntu x86_64 — on macOS, pass `--piv-module /opt/homebrew/lib/libykcs11.dylib` on Apple Silicon or `/usr/local/lib/libykcs11.dylib` on Intel; on other Linux distros/arches, pass e.g. `/usr/lib/aarch64-linux-gnu/libykcs11.so` or `/usr/lib64/libykcs11.so`. By default `pkcs11-tool --login` prompts interactively for the PIV PIN; for unattended/daemon login, export non-empty UTF-8 `HANDFEST_PIV_PIN` — passed via `--pin env:HANDFEST_PIV_PIN`, never on argv — and require on-card `--touch-policy always` on slot `9c`)
+* `ssh-sk-ed25519` / `ssh-sk-p256` (requires FIDO2-capable OpenSSH, e.g. `brew install openssh` ahead of `/usr/bin` on `PATH`)
+* `fido2-ed25519` (`libfido2` `fido2-assert` / `fido2-token`)
+* `openpgp-ed25519` (`gpg` smartcard — Ed25519 keys only; configure on-card `sig` touch policy `on`/`fixed`)
+* `piv-ed25519` (pass `--piv-module /opt/homebrew/lib/libykcs11.dylib` on Apple Silicon or `/usr/local/lib/libykcs11.dylib` on Intel)
 
-Run `handfest-approver` locally with `--prompt auto` (or `--prompt desktop`) for a native macOS `osascript` confirmation modal followed by physical YubiKey touch:
-
-```bash
-# Carry SSH_SK_HANDLE into each signer terminal (defaults from ~/.handfest/profile.json if unset):
-if [ -z "${SSH_SK_HANDLE:-}" ]; then
-  _hint="$(jq -r '.signer_hint // empty' ~/.handfest/profile.json 2>/dev/null || true)"
-  _hint="${_hint%.pub}"
-  if [ -n "${_hint}" ]; then
-    SSH_SK_HANDLE="${_hint}"
-  else
-    case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-      ssh-sk-p256:*) SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk" ;;
-      *)             SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk" ;;
-    esac
-  fi
-fi
-chmod 700 ~/.handfest/state
-handfest-approver \
-  --socket ~/.handfest/state/approver.sock \
-  --ssh-key "${SSH_SK_HANDLE}" \
-  --prompt auto
-```
-
-> [!NOTE]
-> On macOS, `--prompt auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable. If you SSH *into* a macOS machine, pass `--prompt tmux` or `--prompt tty` explicitly.
+Follow the [shared socket and signer procedure](#effective-physical-socket--signer-selection-shared-procedure) and [run in the foreground](#run-in-the-foreground) with `--prompt auto`, or with `--prompt tmux` or `--prompt tty` over SSH.
 
 ### 6.2 Physical YubiKey on Linux Desktop
 
-Use `systemd --user` with `--prompt auto` and import `DISPLAY`/`WAYLAND_DISPLAY` **before** enabling and starting the service so `handfest-approver` displays native `zenity` modals followed by physical YubiKey touch:
-
-```bash
-chmod 700 ~/.handfest/state
-./plugins/install.sh
-mkdir -p ~/.config/systemd/user
-cp ~/.handfest/templates/handfest-approver.service ~/.config/systemd/user/handfest-approver.service
-# In ~/.config/systemd/user/handfest-approver.service, set ExecStart to your installed
-# handfest-approver path and YubiKey flag (e.g. --ssh-key %h/.ssh/id_ed25519_sk or
-# %h/.ssh/id_ecdsa_sk with --prompt auto; for piv-ed25519 on non-Debian-x86_64 add
-# --piv-module <PATH>, and set HANDFEST_PIV_PIN via a 0600 systemd EnvironmentFile
-# for unattended PIN login alongside --touch-policy always).
-# For a passphrase-encrypted SSH-SK handle, also unlock it with ssh-add and import
-# SSH_AUTH_SOCK (or use an unencrypted -N "" hardware-backed handle; see Section 3).
-systemctl --user daemon-reload
-systemctl --user import-environment DISPLAY WAYLAND_DISPLAY
-# systemctl --user import-environment SSH_AUTH_SOCK  # uncomment if SSH-SK handle is passphrase-encrypted
-systemctl --user enable --now handfest-approver.service
-```
+Follow the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) on the desktop host, with the display import. Installing or refreshing Handfest never starts or changes the service.
 
 ### 6.3 Remote Linux Dev Box over SSH
 
 #### Mode 3a — SSH + `tmux` Popup (Approver on Remote Host)
 
-When running harnesses (`agy`, Claude Code, Codex, Qoder, `dsh`) inside a `tmux` session on a remote Linux dev box, run `handfest-approver --prompt auto` under `systemd --user` on the remote host (without `DISPLAY`/`WAYLAND_DISPLAY`). First complete the remote prerequisites — install the Handfest binaries (Section 1), initialize `~/.handfest` with your remote principal signer (`handfest init`, Section 2), run `./plugins/install.sh` to render `~/.handfest/templates/handfest-approver.service`, copy that unit into `~/.config/systemd/user/handfest-approver.service`, and edit its `ExecStart` binary path and signer flag to match your remote `handfest init` signer (importing `SSH_AUTH_SOCK` if using a passphrase-encrypted SSH-SK handle, as noted in Section 3). On each `handfest request`, the daemon queries `tmux list-clients` (ignoring read-only and control-mode clients) and floats a `tmux display-popup` confirmation dialog on the **most recently active eligible attached `tmux` client** — note that when multiple `tmux` clients are attached simultaneously, that client can differ from the pane that invoked `handfest request`:
-
-```bash
-# 1. On the remote Linux host (after installing binaries from Section 1 and running
-#    `handfest init` from Section 2), render and install the systemd --user unit:
-./plugins/install.sh
-chmod 700 ~/.handfest/state
-mkdir -p ~/.config/systemd/user
-cp ~/.handfest/templates/handfest-approver.service ~/.config/systemd/user/handfest-approver.service
-# Edit ExecStart in ~/.config/systemd/user/handfest-approver.service:
-#   - point to your installed handfest-approver binary (e.g. %h/.cargo/bin/handfest-approver)
-#   - match the signer flag (--key / --ssh-key / --fido2-cred / --gpg-key / --piv-pubkey / --webauthn-p256) to `handfest init`
-#   - keep --prompt auto (do NOT import DISPLAY/WAYLAND_DISPLAY on a headless host)
-#   - if using a passphrase-encrypted SSH-SK handle, import SSH_AUTH_SOCK (see Section 3)
-
-# 2. Reload and enable the background approver daemon:
-systemctl --user daemon-reload
-systemctl --user enable --now handfest-approver.service
-
-# 3. Start or attach to tmux over SSH:
-tmux new-session -A -s dev
-```
-
-> [!IMPORTANT]
-> Running an unsandboxed agent under the **same** Linux UID as your `tmux` server and a software `human.key.json` is a convenience guardrail, not a hard adversarial boundary (same-UID processes can reach the `tmux` socket). For a hard boundary against a compromised remote agent shell, use **Mode 3b** below (laptop YubiKey over SSH `RemoteForward`) and/or OS UID / container isolation.
+On the remote host complete Section 1 and Section 2, then the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) there. Do not import `DISPLAY` or `WAYLAND_DISPLAY` on a headless host. Keep a `tmux` client attached for the prompt.
 
 #### Mode 3b — SSH `RemoteForward` to Laptop YubiKey (Principal Signing Key Off-Host)
 
-Keep your physical YubiKey, principal signing-key handle, and WYSIWYS approval modal strictly on your **local laptop**, and forward only the Unix socket to the remote Linux dev box:
+Each host has its own selected installation, trusted executable, reader record, socket and staging check. Run the laptop steps in a laptop shell and the remote steps in a remote shell, each with the assignments of that host. Never copy a private handle or a profile between them.
 
-1. **Prepare the remote host once before connecting with `RemoteForward`** (so the remote `0700` socket directory exists before `sshd` binds `approver.sock`, copy **only** your laptop's public key, and initialize the remote `~/.handfest` profile; also set `StreamLocalBindUnlink yes` in the remote host's `/etc/ssh/sshd_config` or remove any stale `~/.handfest/state/approver.sock` before reconnecting). If you enrolled `ssh-sk-p256` (`$HOME/.ssh/id_ecdsa_sk`), export that same `SSH_SK_HANDLE` in **both** this setup terminal and the laptop approver terminal in Step 2 (or persist `export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"` in `~/.bashrc` / `~/.zshrc`):
+1. **Laptop: export the public record.** It has one line and no comment. The digest is your independent reference, so carry it to the remote host separately from the line.
    ```bash
-   # From your local laptop — select the same handle you enrolled (uncomment P-256 if using ssh-sk-p256):
-   if [ -z "${SSH_SK_HANDLE:-}" ]; then
-     _hint="$(jq -r '.signer_hint // empty' ~/.handfest/profile.json 2>/dev/null || true)"
-     _hint="${_hint%.pub}"
-     if [ -n "${_hint}" ]; then
-       export SSH_SK_HANDLE="${_hint}"
-     else
-       case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-         ssh-sk-p256:*) export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk" ;;
-         *)             export SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk" ;;
-       esac
-     fi
-   fi
-   # export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"
-   REMOTE_HOST="you@devbox.example.com"
-   ssh "${REMOTE_HOST}" 'mkdir -p ~/.handfest/state ~/.ssh && chmod 700 ~/.handfest ~/.handfest/state ~/.ssh'
-   scp -- "${SSH_SK_HANDLE}.pub" "${REMOTE_HOST}:.ssh/handfest-principal.pub"
-   ssh "${REMOTE_HOST}" 'PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" handfest init --principal-name "Valentin" --ssh-key "$HOME/.ssh/handfest-principal.pub" && chmod 700 ~/.handfest/state'
+   handfest_load_public || exit 1
+   handfest_choose_signer || exit 1
+   laptop_public="${handfest_signer_args[1]}"
+   [[ "$laptop_public" == *.pub ]] || laptop_public="$laptop_public.pub"
+   handfest_export_public "$laptop_public" "$principal_key_id" || exit 1
+   printf '%s\n' "$handfest_public_line" "$handfest_public_digest" "$principal_key_id"
    ```
-2. **On your local laptop** (macOS or Linux desktop with physical YubiKey attached), carry the same `SSH_SK_HANDLE` into your laptop approver terminal, start `handfest-approver`, configure `RemoteForward` in `~/.ssh/config`, and open the SSH session:
+2. **Remote, new installation: receive it and initialize.** Set `laptop_digest` and `laptop_principal_key_id` from your own confirmed record. The import accepts only those exact bytes and never replaces a different file.
    ```bash
-   # Terminal 1 on your local laptop — carry the same SSH_SK_HANDLE from Step 1
-   # (if you opened a fresh terminal without a local ~/.handfest/profile.json and enrolled
-   # ssh-sk-p256, uncomment the id_ecdsa_sk export below or persist it in ~/.bashrc / ~/.zshrc):
-   if [ -z "${SSH_SK_HANDLE:-}" ]; then
-     _hint="$(jq -r '.signer_hint // empty' ~/.handfest/profile.json 2>/dev/null || true)"
-     _hint="${_hint%.pub}"
-     if [ -n "${_hint}" ]; then
-       SSH_SK_HANDLE="${_hint}"
-     else
-       case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-         ssh-sk-p256:*) SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk" ;;
-         *)             SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk" ;;
-       esac
-     fi
-   fi
-   # export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"
-   mkdir -p ~/.handfest/state && chmod 700 ~/.handfest/state
-   handfest-approver \
-     --socket ~/.handfest/state/approver.sock \
-     --ssh-key "${SSH_SK_HANDLE}" \
-     --prompt desktop
+   handfest_prepare_init || exit 1
+   [[ -d "$handfest_init_dir/public" ]] || mkdir -m 700 -- "$handfest_init_dir/public" || exit 1
+   handfest_import_public "$laptop_digest" "$laptop_principal_key_id" <<<"$laptop_public_line" || exit 1
+   remote_public="$handfest_file"
+   handfest_prepare_init || exit 1
+   "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$remote_public" || exit 1
    ```
-   In `~/.ssh/config` on your laptop:
+3. **Remote: compare before either endpoint starts.** This also covers an existing public-only profile. For that case skip step 2 completely. Nothing is transferred, rewritten or initialized again. An earlier guide's file may keep its comment.
+   ```bash
+   handfest_load_public || exit 1
+   [[ "$signer_kind" == ssh-sk && "$principal_key_id" == "$laptop_principal_key_id" ]] || exit 1
+   handfest_export_public "$signer_hint" "$laptop_principal_key_id" || exit 1
+   [[ "$handfest_public_digest" == "$laptop_digest" ]] || exit 1
+   cmp -s -- "$signer_hint" "$approved_public_copy" || exit 1
+   handfest_check_socket || exit 1
+   printf '%s\n' "$handfest_socket"
+   ```
+   `approved_public_copy` holds the exact bytes you approved for that file, including any comment. For a new installation it is the line from the laptop.
+4. **Laptop: start the approver** as in [Section 3](#run-in-the-foreground) with `--prompt desktop`. Then forward the remote socket to the laptop socket, in that order. Stop if either path has a character that SSH cannot express there:
    ```sshconfig
    Host devbox
      HostName devbox.example.com
      User <remote-user>
-     RemoteForward /home/<remote-user>/.handfest/state/approver.sock /Users/<local-user>/.handfest/state/approver.sock
+     RemoteForward <remote_handfest_socket> <laptop_handfest_socket>
    ```
-   *(On a Linux laptop, replace `/Users/<local-user>/...` with `/home/<local-user>/.handfest/state/approver.sock`.)* Then connect from Terminal 2 with `ssh devbox`.
-3. **On the remote Linux dev box** (inside that forwarded `ssh devbox` session), generate a live mandate draft and UTC validity window from the remote `~/.handfest/profile.json` and request a signature over the forwarded socket:
-   ```bash
-   STAGING_DIR="$HOME/handfest-staging"
-   mkdir -p "${STAGING_DIR}" && chmod 700 "${STAGING_DIR}"
-   VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-   VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ)"
-   PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-   AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
-
-   cat > live-fs.handfest <<EOF
-   HANDFEST v1
-   FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-   TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
-   DELEGATION max 0 hops
-   ALLOW fs.file.read
-   ON path "${STAGING_DIR}/*"
-   WHERE context.time >= ${VALID_FROM}
-     AND context.time < ${VALID_UNTIL}
-     AND resource.environment == "staging"
-   LIMIT 5 calls
-   EOF
-
-   handfest request \
-     --socket ~/.handfest/state/approver.sock \
-     --mandate live-fs.handfest \
-     --valid-from "${VALID_FROM}" \
-     --valid-until "${VALID_UNTIL}" \
-     --out ~/.handfest/mandates/live-fs.signed.json
-   ```
-   Your laptop pops up the native WYSIWYS modal and requires a physical YubiKey touch — **zero principal signing-key material ever lives on the remote host** (remote `handfest init` creates only the local `0600` delegate `~/.handfest/agent.key.json`, which cannot sign root mandates or revocations for your principal).
+5. **Remote: draft and request.** In the forwarded `ssh devbox` session follow [Section 5](#shared-live-setup-live-fssignedjson) with the remote installation, its own `STAGING_DIR` and its own private files. No laptop private handle exists there, but the remote agent file still must be listed.
 
 ### 6.4 Windows via WSL2
 
-Run Handfest's Linux binaries inside WSL2 (build from source and install into `~/.local/bin` today, or use Linux `apt`/`dnf`/`nix`/tarball packages once tagged).
+Run Handfest's Linux binaries inside WSL2:
 
-1. **Build and install Handfest's Linux binaries inside WSL2** (from the Handfest repository root; add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` / `~/.zshrc` so new WSL2 terminals find the binaries automatically):
+1. **Build inside WSL2** (from the Handfest repository root):
    ```bash
    cargo build --release --workspace --locked --all-features --bins
    mkdir -p ~/.local/bin
@@ -780,88 +669,1076 @@ Run Handfest's Linux binaries inside WSL2 (build from source and install into `~
      target/release/handfest-exec \
      target/release/handfest-http \
      ~/.local/bin/
-   export PATH="$HOME/.local/bin:$PATH"
    ```
-2. **Attach your physical YubiKey into WSL2 using [`usbipd-win`](https://github.com/dorssel/usbipd-win)** (from an elevated Windows PowerShell):
+2. **Attach your physical YubiKey into WSL2 via `usbipd-win`** (elevated Windows PowerShell):
    ```powershell
    usbipd list
-   # Locate your YubiKey's BUSID (e.g. 2-4), then bind once and attach to WSL2:
    usbipd bind --busid <BUSID>
    usbipd attach --wsl --busid <BUSID>
    ```
-3. **Inside WSL2 — verify USB/HID device access and initialize your signer:**
-   * Ensure your WSL2 user can access the attached device: for FIDO2/SSH-SK, add a Yubico `udev` rule (vendor `1050`, e.g. `TAG+="uaccess"` / `GROUP="plugdev"`, or ensure `/dev/hidraw*` is readable/writable by your user) and confirm `fido2-token -L` lists the YubiKey; for OpenPGP/PIV, start `pcscd` (`sudo service pcscd start`) and confirm `gpg --card-status` or `pkcs11-tool --module /usr/lib/x86_64-linux-gnu/libykcs11.so -L` sees the card. (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519` *(Ed25519 only)*, and `piv-ed25519` all work directly once attached.)
-   * Enroll (or reuse) your YubiKey SSH-SK key handle and bootstrap `~/.handfest`:
-     ```bash
-     mkdir -p ~/.ssh && chmod 700 ~/.ssh
+3. **Set up inside WSL2** with [Section 2](#2-select-an-installation-provision-the-reader--run-handfest-init) and its [Option B](#option-b-yubikey-openssh-fido2-ssh-sk-ed25519-or-ssh-sk-p256). An existing public file is reused, never enrolled again.
+4. **Start the approver inside WSL2** with the [shared socket and signer procedure](#effective-physical-socket--signer-selection-shared-procedure) and [Run in the Foreground](#run-in-the-foreground). Use `--prompt tmux` inside an attached `tmux` session on stock Windows 11, or `--prompt auto` for a WSLg window (requires `zenity` inside WSL2).
+5. **Complete one approval from a second WSL2 terminal** with [Section 5](#shared-live-setup-live-fssignedjson) in the same WSL2 environment.
 
-     # Choose Ed25519 (default) or uncomment P-256 (ssh-sk-p256; if you choose P-256,
-     # also add `export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"` to ~/.bashrc / ~/.zshrc
-     # so every fresh WSL2 signer terminal carries the selected handle):
-     export SSH_SK_TYPE="ed25519-sk"
-     export SSH_SK_HANDLE="$HOME/.ssh/id_ed25519_sk"
-     # export SSH_SK_TYPE="ecdsa-sk"
-     # export SSH_SK_HANDLE="$HOME/.ssh/id_ecdsa_sk"
+---
 
-     [[ -f "${SSH_SK_HANDLE}" ]] || ssh-keygen -t "${SSH_SK_TYPE}" -f "${SSH_SK_HANDLE}"
-     handfest init --principal-name "Valentin" --ssh-key "${SSH_SK_HANDLE}.pub"
-     chmod 700 ~/.handfest/state
-     ```
-4. **Start `handfest-approver` inside WSL2** with the required `--socket` and signer flags (each block below carries `SSH_SK_HANDLE` from your environment or derives it from `~/.handfest/profile.json` so a fresh WSL2 terminal after P-256 enrollment uses `$HOME/.ssh/id_ecdsa_sk` rather than falling back to Ed25519):
-   * **Recommended — inside an attached `tmux` session on stock Windows 11 WSL2** (WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even when `zenity` is not installed, so `--prompt auto` attempts `zenity` and fails closed instead of falling back to `tmux`; pass `--prompt tmux` explicitly):
-     ```bash
-     # WSL2 Terminal 1 (inside or alongside an attached tmux session):
-     export PATH="$HOME/.local/bin:$PATH"
-     case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-       ssh-sk-p256:*) SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ecdsa_sk}" ;;
-       *)             SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ed25519_sk}" ;;
-     esac
-     handfest-approver \
-       --socket ~/.handfest/state/approver.sock \
-       --ssh-key "${SSH_SK_HANDLE}" \
-       --prompt tmux
-     ```
-   * **Alternative — WSLg desktop modal** (requires `zenity` installed inside WSL2 via `sudo apt install zenity`):
-     ```bash
-     # WSL2 Terminal 1 (WSLg with zenity installed):
-     export PATH="$HOME/.local/bin:$PATH"
-     case "$(jq -r .principal_key_id ~/.handfest/profile.json 2>/dev/null || true)" in
-       ssh-sk-p256:*) SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ecdsa_sk}" ;;
-       *)             SSH_SK_HANDLE="${SSH_SK_HANDLE:-$HOME/.ssh/id_ed25519_sk}" ;;
-     esac
-     handfest-approver \
-       --socket ~/.handfest/state/approver.sock \
-       --ssh-key "${SSH_SK_HANDLE}" \
-       --prompt auto
-     ```
-5. **Complete one approval from a second WSL2 terminal** (generate a live draft from `~/.handfest/profile.json`, send `handfest request`, approve in the WSLg `zenity` modal or `tmux` popup, and touch the YubiKey):
-   ```bash
-   # WSL2 Terminal 2:
-   export PATH="$HOME/.local/bin:$PATH"
-   STAGING_DIR="$HOME/handfest-staging"
-   mkdir -p "${STAGING_DIR}" && chmod 700 "${STAGING_DIR}"
-   VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-   VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ)"
-   PRINCIPAL_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["principal_name"], ensure_ascii=False))')"
-   AGENT_Q="$(python3 -c 'import json, os; print(json.dumps(json.load(open(os.path.expanduser("~/.handfest/profile.json")))["agent_name"], ensure_ascii=False))')"
+## 7. Checked Procedures
 
-   cat > wsl-fs.handfest <<EOF
-   HANDFEST v1
-   FROM human ${PRINCIPAL_Q} (key: $(jq -r .principal_key_id ~/.handfest/profile.json))
-   TO agent ${AGENT_Q} (key: $(jq -r .agent_key_id ~/.handfest/profile.json))
-   DELEGATION max 0 hops
-   ALLOW fs.file.read
-   ON path "${STAGING_DIR}/*"
-   WHERE context.time >= ${VALID_FROM}
-     AND context.time < ${VALID_UNTIL}
-     AND resource.environment == "staging"
-   LIMIT 5 calls
-   EOF
+Load the first block for drafts, signatures, requests and revocations. Load both for Sections 3, 5 and 6.
 
-   handfest request \
-     --socket ~/.handfest/state/approver.sock \
-     --mandate wsl-fs.handfest \
-     --valid-from "${VALID_FROM}" \
-     --valid-until "${VALID_UNTIL}" \
-     --out ~/.handfest/mandates/wsl-fs.signed.json
-   ```
+<!-- HANDFEST_OPERATOR_PROCEDURE_BEGIN -->
+### Checked operator procedure
+
+Use this block for every draft, signature, request and revocation. It is the same text in this guide, in each installed skill and in the installer handoff. A human runs it in their own terminal. An agent harness never runs it.
+
+It needs Bash, Python 3.10 or later and one trusted `handfest` executable that has `preview-revocation`. First load the two selected assignments and the profile reader from the same artifact, then load this block. Loading performs no action.
+
+Each function stops at the first refusal, prints one fixed identifier and leaves `handfest_published` unset. It writes only an exclusively created private file beside the destination, shows the complete text and the exact command, and waits for a fresh `CONFIRM` line in this terminal. After that answer it repeats every check and preview, runs the writer once, compares the result with what you approved and only then publishes it.
+
+```bash
+# Checked files. One private sibling, one publication, no overwriting fallback.
+IFS= read -r -d '' _HF_PUBLISH_PY <<'HANDFEST_PUBLISH_PY' || :
+import secrets
+LIMIT = 1048576
+
+def visible(text):
+    return all(unicodedata.category(c) != "Cc" and ord(c) not in INVISIBLE for c in text)
+
+def snapshot(parent, name):
+    """Return the identity, metadata and exact bytes of one entry, or None when absent."""
+    first = leaf(parent, name)
+    if first is None:
+        return None
+    raw = read_file(parent, name, LIMIT)
+    last = os.lstat(name, dir_fd=parent)
+    require(ident(first) == ident(last))
+    return ident(last), last.st_mode, last.st_uid, last.st_nlink, raw
+
+class Pending:
+    """An exclusively created private sibling, removed only while it is provably ours."""
+
+    def __init__(self, parent, final):
+        self.parent, self.name, self.uncertain = parent, f".{final}.{secrets.token_hex(8)}.pending", False
+        self.fd = os.open(self.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | SAFE, 0o600, dir_fd=parent)
+        self.st = os.fstat(self.fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+        st = None if self.uncertain else leaf(self.parent, self.name)
+        if st is not None and ident(st) == ident(self.st):
+            os.unlink(self.name, dir_fd=self.parent)
+
+    def recheck(self):
+        st = match(self.parent, self.name, self.st, self.fd)
+        single_file(st)
+        require(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o600)
+
+    def write(self, data):
+        with check("operator.sibling.failed"):
+            os.fchmod(self.fd, 0o600)
+            self.recheck()
+            rest = data
+            while rest:
+                count = os.write(self.fd, rest)
+                require(count > 0)
+                rest = rest[count:]
+            require(self.read() == data)
+
+    def read(self):
+        with check("operator.sibling.failed"):
+            self.recheck()
+            data = os.pread(self.fd, LIMIT + 1, 0)
+            require(len(data) == os.fstat(self.fd).st_size <= LIMIT)
+            self.recheck()
+            return data
+
+def destination(parent, name, replace):
+    """Bind the version being replaced, or its definite absence."""
+    with check("operator.destination.refused"):
+        prior = snapshot(parent, name)
+        require((prior is not None) == replace)
+        return prior
+
+def unchanged(parent, name, prior):
+    with check("operator.destination.changed"):
+        require(snapshot(parent, name) == prior)
+
+def publish(pending, name, prior, data):
+    """Link a new name exclusively, or rename over exactly the approved version."""
+    parent = pending.parent
+    with check("operator.sibling.failed"):
+        require(pending.read() == data)
+    unchanged(parent, name, prior)
+    with check("operator.publication.uncertain"):
+        pending.uncertain = True
+        if prior is None:
+            try:
+                os.link(pending.name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+            except FileExistsError:
+                pending.uncertain = False
+                raise Refusal("operator.destination.occupied") from None
+            for entry in (pending.name, name):
+                st = os.lstat(entry, dir_fd=parent)
+                require(ident(st) == ident(pending.st) and st.st_nlink == 2)
+            os.unlink(pending.name, dir_fd=parent)
+        else:
+            os.rename(pending.name, name, src_dir_fd=parent, dst_dir_fd=parent)
+        require(snapshot(parent, name) == (ident(pending.st), stat.S_IFREG | 0o600, os.geteuid(), 1, data))
+HANDFEST_PUBLISH_PY
+
+IFS= read -r -d '' _HF_OPERATOR_PY <<'HANDFEST_OPERATOR_PY' || :
+import argparse
+LAST_SECOND = "9999-12-31T23:59:59Z"
+VERSIONS = {"mandate": "HANDFEST v1", "revocation": "HANDFEST REVOKE v1"}
+TEXTS = ("canonical_words", "anchor_id", "assurance", "actor_kind", "signer_key", "signature_hex")
+SIGNER_FLAGS = {"ed25519": "--key", "ssh-sk-ed25519": "--ssh-key", "ssh-sk-p256": "--ssh-key", "fido2-ed25519": "--fido2-cred",
+                "openpgp-ed25519": "--gpg-key", "piv-ed25519": "--piv-pubkey", "webauthn-p256": "--webauthn-p256"}
+SIGNER_OPTIONS = {"--fido2-cred": ("--fido2-device",), "--piv-pubkey": ("--piv-module", "--piv-id")}
+FROM_LINE = re.compile(r'FROM (human|org|agent|service) "(?:[^"\\]|\\.)*" \(key: ([^\s,()"]+)[,)].*')
+
+def leaf_name(name, suffix):
+    with check("operator.name.invalid"):
+        require(name == os.path.basename(name) and name.endswith(suffix) and len(name) > len(suffix) and visible(name))
+        require(not name.startswith("."))
+        name.encode("utf-8")
+    return name
+
+class Session:
+    """One bound installation, its operator terminal and the public profile fields."""
+
+    def __init__(self, stack, args):
+        profile, chosen, root_id, approved, *fields = args
+        self.chosen, self.approved = chosen, approved
+        self.home = Home(stack, profile, root_id)
+        (self.principal_name, self.principal_key, self.agent_name, self.agent_key,
+         self.signer_kind, self.signer_hint) = fields[:6]
+        with check("reader.directory.invalid"):
+            self.mandates = child(stack, self.home.fd, "mandates")
+            self.state = child(stack, self.home.fd, "state")
+        self.ledger = self.ledger_identity()
+        self.recheck()
+        with check("operator.terminal.missing"):
+            self.tty = terminal(stack)
+
+    def ledger_identity(self):
+        with check("reader.ledger.missing"):
+            st = os.lstat(LEDGER, dir_fd=self.state)
+            single_file(st)
+            return ident(st)
+
+    def recheck(self):
+        self.home.recheck()
+        with check("reader.confirmation.invalid"):
+            require(self.home.saved() == (self.chosen, self.approved))
+        with check("reader.ledger.missing"):
+            require(self.ledger_identity() == self.ledger)
+
+    def path(self, name):
+        return self.home.join("mandates/" + name)
+
+    def tool(self, code, *args):
+        """Run a read-only command and return its complete standard output."""
+        with check(code):
+            done = run_bin(self.chosen, self.approved, args, wait=30)
+            require(done.returncode == 0 and not done.stderr)
+            return done.stdout
+
+    def second(self, value):
+        raw = self.tool("operator.validity.refused", "preview-revocation", "--timestamp-only=" + value)
+        with check("operator.validity.refused"):
+            require(re.fullmatch(rb"(?:0|-?[1-9][0-9]*)\n", raw))
+            return int(raw)
+
+    def signed_input(self, name):
+        with check("operator.input.invalid"):
+            found = snapshot(self.mandates, leaf_name(name, ".json"))
+            require(found is not None)
+            return found
+
+    def verified_chain(self, names, reviewed):
+        """Verify files in root-to-target order against the full reviewed list of IDs."""
+        with check("operator.chain.mismatch"):
+            require(names and len(names) == len(reviewed) and len(set(names)) == len(names))
+        files = [self.signed_input(name) for name in names]
+        raw = self.tool("operator.chain.refused", "verify", *map(self.path, names),
+                        "--ledger", self.home.join("state/" + LEDGER))
+        with check("operator.chain.mismatch"):
+            result = strict_json(raw)
+            require(type(result) is dict and result.get("status") == "verified")
+            require(type(result.get("hops")) is int and result["hops"] == len(reviewed))
+            require(type(result.get("chain_ids")) is list and len(result["chain_ids"]) == len(reviewed))
+            for found, expected in zip(result["chain_ids"], reviewed):
+                require(type(found) is str and found == expected)
+        with check("operator.input.invalid"):
+            require([self.signed_input(name) for name in names] == files)
+        return files
+
+    def approve(self, title, text, facts, vector):
+        """Show everything that will happen and require a fresh decision."""
+        with check("operator.review.refused"):
+            words = text.decode("utf-8")
+            require(words.endswith("\n") and visible(words.replace("\n", "")))
+            rows = "".join("| " + row + "\n" for row in words[:-1].split("\n"))
+            notes = "".join(f"{name}: {json.dumps(value)}\n" for name, value in facts)
+            show(self.tty, f"\n{title}\nComplete text, {len(text)} bytes, one final line feed:\n{rows}{notes}")
+        with check("operator.consent.missing"):
+            confirm(self.tty, "Exact command", vector)
+
+def check_kind(words, kind):
+    """Require the exact version line of the expected kind and content after it."""
+    with check("operator.envelope.kind"):
+        require(words.startswith(VERSIONS[kind] + "\n") and len(words) > len(VERSIONS[kind]) + 1)
+
+def check_envelope(raw, plan, window):
+    """Compare a writer's complete output with every approved value."""
+    with check("operator.envelope.malformed"):
+        found = strict_json(raw)
+        require(type(found) is dict and found.keys() == {*TEXTS, "valid_from", "valid_until"})
+        for name in TEXTS:
+            require(type(found[name]) is str and found[name])
+            found[name].encode("utf-8")
+        for name in ("valid_from", "valid_until"):
+            require(type(found[name]) is int and -2**63 <= found[name] < 2**63)
+        require(re.fullmatch(r"(?:[0-9a-f]{2})+", found["signature_hex"]))
+    check_kind(found["canonical_words"], plan.kind)
+    for name, expected in (("canonical_words", plan.text.decode("utf-8")), ("signer_key", plan.key),
+                           ("actor_kind", plan.actor), ("valid_from", window[0]), ("valid_until", window[1])):
+        with check("operator.envelope." + name):
+            require(found[name] == expected)
+
+def signer_operands(session, key, extra):
+    """Return the writer's signer options for the reviewed public identity."""
+    with check("operator.signer.invalid"):
+        flag = SIGNER_FLAGS[key.split(":")[0]]
+        pairs = [(flag, session.signer_hint)] if not extra and key == session.principal_key else []
+        require(len(extra) % 2 == 0)
+        pairs += zip(extra[::2], extra[1::2])
+        names = [name for name, _ in pairs]
+        require(names.count(flag) == 1 and len(set(names)) == len(names))
+        require(set(names) <= {flag, "--anchor-id", *SIGNER_OPTIONS.get(flag, ())})
+        value = dict(pairs)[flag]
+        if flag == "--gpg-key":
+            require(re.fullmatch(r"(?:[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?", value))
+        for _, operand in pairs:
+            require(operand and not any(c in operand for c in "\x00\r\n"))
+    if flag != "--gpg-key":
+        with check("setup.reader-name.reserved"):
+            walk_location(session.home, value, False)
+            if flag == "--ssh-key":
+                public = value.endswith(".pub")
+                walk_location(session.home, value[:-4] if public else value + ".pub", public)
+    return [f"{name}={operand}" for name, operand in pairs]
+
+class Plan:
+    """The approved operands of one writer call. Subclasses render its exact text."""
+    ledger_write = False
+
+    def __init__(self, session, given):
+        self.session, self.given, self.kind = session, given, "mandate"
+        self.key, self.actor = given.by_key or session.principal_key, given.by_kind
+        self.signer = signer_operands(session, self.key, given.signer)
+        self.start, self.end = given.valid_from, given.valid_until
+        self.text = b""
+
+    def window(self):
+        first, last = self.session.second(self.start), self.session.second(self.end)
+        with check("operator.validity.refused"):
+            require(first < last)
+        return first, last
+
+    def validity_operands(self):
+        given = (("--valid-from", self.given.valid_from), ("--valid-until", self.given.valid_until))
+        return [f"{name}={value}" for name, value in given if value is not None]
+
+class MandatePlan(Plan):
+    def __init__(self, session, given):
+        super().__init__(session, given)
+        self.draft = leaf_name(given.draft, ".hf")
+        with check("operator.input.invalid"):
+            self.source = snapshot(session.mandates, self.draft)
+            require(self.source is not None)
+
+    def inputs(self):
+        with check("operator.input.invalid"):
+            require(snapshot(self.session.mandates, self.draft) == self.source)
+
+    def render(self):
+        text = self.session.tool("operator.format.refused", "fmt", self.session.path(self.draft))
+        self.inputs()
+        with check("operator.actor.mismatch"):
+            found = FROM_LINE.fullmatch(text.decode("utf-8").split("\n")[1])
+            require(found and found.groups() == (self.actor, self.key))
+        return text
+
+    def writer(self, output):
+        route = ["request", "--socket", self.given.socket] if self.given.step == "request" else ["sign"]
+        return [*route, "--mandate", self.session.path(self.draft), *self.signer, *self.validity_operands(), "--out", output]
+
+class RequestPlan(MandatePlan):
+    def __init__(self, session, given):
+        extra, given.signer = given.signer, []
+        super().__init__(session, given)
+        with check("operator.socket.invalid"):
+            plain(given.socket)
+            require(stat.S_ISSOCK(os.stat(given.socket).st_mode))
+            require(set(extra[::2]) <= {"--anchor-id", "--timeout-secs"} and len(extra) in (0, 2, 4) and len(set(extra[::2])) == len(extra) // 2)
+            require(all(value and visible(value) for value in extra[1::2]))
+        self.signer = [f"{name}={value}" for name, value in zip(extra[::2], extra[1::2])]
+
+class RevocationPlan(Plan):
+    def __init__(self, session, given):
+        super().__init__(session, given)
+        self.kind, self.ledger_write = "revocation", given.record
+        self.name = self.actor_name()
+        self.start = given.effective if given.valid_from is None else given.valid_from
+        self.end = LAST_SECOND if given.valid_until is None else given.valid_until
+        with check("operator.effective.invalid"):
+            require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", given.effective))
+        self.files, target = None, given.target_mandate
+        if given.chain:
+            self.files = session.verified_chain(given.chain, given.chain_id)
+            target = given.chain_id[-1]
+        self.target = ["--target-key", given.target_key] if given.target_key else ["--target-mandate", target]
+
+    def actor_name(self):
+        """Decode a transferred profile name token once, or take one separate raw name."""
+        with check("operator.name.invalid"):
+            raw = self.given.by_name
+            if raw is None:
+                token = {self.session.principal_key: self.session.principal_name,
+                         self.session.agent_key: self.session.agent_name}[self.key]
+                require(self.given.by_name_token == token)
+                raw, end = json.JSONDecoder().raw_decode(token)
+                require(end == len(token) and type(raw) is str and json.dumps(raw, ensure_ascii=False) == token)
+            require(raw.strip() and visible(raw))
+            raw.encode("utf-8")
+            return raw
+
+    def inputs(self):
+        if self.files is not None:
+            with check("operator.input.invalid"):
+                require([self.session.signed_input(name) for name in self.given.chain] == self.files)
+
+    def shared(self):
+        reason = [] if self.given.reason is None else ["--reason=" + self.given.reason]
+        return ["--by-kind", self.actor, "--by-name=" + self.name], ["--effective", self.given.effective], reason
+
+    def render(self):
+        actor, effective, reason = self.shared()
+        raw = self.session.tool("operator.preview.refused", "preview-revocation", *actor, "--by-key", self.key,
+                                *effective, *self.target, *reason)
+        with check("operator.preview.refused"):
+            require(raw.endswith(b"]\n") and raw.count(b"\n") == 1)
+            octets = strict_json(raw)
+            require(type(octets) is list and all(type(octet) is int and 0 <= octet <= 255 for octet in octets))
+            text = bytes(octets)
+            require(text.decode("utf-8").endswith("\n"))
+        return text
+
+    def writer(self, output):
+        actor, effective, reason = self.shared()
+        target = ["--mandate", self.session.path(self.given.chain[-1])] if self.files is not None else self.target
+        ledger = ["--ledger", self.session.home.join("state/" + LEDGER)] if self.ledger_write else []
+        return ["revoke", *target, *effective, *actor, *reason, *self.signer, *self.validity_operands(), *ledger, "--out", output]
+
+def write_signed(session, plan, final, replace):
+    """Review, obtain consent, repeat every check, run the writer once and publish."""
+    prior = destination(session.mandates, final, replace)
+    window = plan.window()
+    plan.text = plan.render()
+    check_kind(plan.text.decode("utf-8"), plan.kind)
+    with Pending(session.mandates, final) as pending:
+        pending.write(b"")
+        vector = [verify_bin(session.chosen, session.approved), *plan.writer(session.path(pending.name))]
+        given = plan.given
+        session.approve("Review this " + plan.kind + " before anything is signed.", plan.text, [
+            ("Signer identity", [plan.actor, plan.key]),
+            ("Your approval also states", "I have authority over this chain and this signer is usable in this terminal or daemon"),
+            ("Valid from", [given.valid_from or "omitted, uses the effective time", window[0]]),
+            ("Valid until", [given.valid_until or "omitted, uses " + LAST_SECOND, window[1]]),
+            ("Final file", session.path(final)),
+            ("Replaces", hashlib.sha256(prior[4]).hexdigest() if prior else "nothing, the name is new"),
+            ("Ledger", [session.home.join("state/" + LEDGER), "records this revocation" if plan.ledger_write else "not written by this command"]),
+        ], vector)
+        with check("operator.validity.changed"):
+            require(plan.window() == window)
+        with check("operator.preview.changed"):
+            require(plan.render() == plan.text)
+        plan.inputs()
+        session.recheck()
+        unchanged(session.mandates, final, prior)
+        try:
+            with check("operator.writer.failed"):
+                pending.recheck()
+                require(verify_bin(session.chosen, session.approved) == vector[0])
+                done = subprocess.run(vector, stdin=session.tty, stdout=subprocess.DEVNULL, stderr=session.tty)
+                require(done.returncode == 0)
+            raw = pending.read()
+            check_envelope(raw, plan, window)
+            publish(pending, final, prior, raw)
+            return session.path(final)
+        except Refusal as refusal:
+            if plan.ledger_write:
+                raise Refusal(f"{refusal}\noperator.ledger.unreconciled") from None
+            raise
+
+def write_draft(session, given):
+    """Publish the draft on descriptor 3 and require that it formats."""
+    draft, signed = leaf_name(given.draft, ".hf"), leaf_name(given.final, ".json")
+    prior = destination(session.mandates, draft, given.replace)
+    with check("operator.destination.refused"):
+        planned = leaf(session.mandates, signed)
+        require(planned is None or stat.S_ISREG(planned.st_mode) and planned.st_nlink == 1)
+    with check("operator.draft.invalid"):
+        with os.fdopen(3, "rb") as stream:
+            text = stream.read(LIMIT + 1)
+        require(0 < len(text) <= LIMIT and text.endswith(b"\n") and visible(text.decode("utf-8").replace("\n", "")))
+    with Pending(session.mandates, draft) as pending:
+        pending.write(text)
+        if prior:
+            session.approve("Replace this draft.", text, [("Replaces", hashlib.sha256(prior[4]).hexdigest())], [session.path(draft)])
+            session.recheck()
+        publish(pending, draft, prior, text)
+    session.tool("operator.format.refused", "fmt", session.path(draft))
+    return session.path(draft)
+
+def options():
+    parser = argparse.ArgumentParser(prog="handfest_procedure", allow_abbrev=False, add_help=False)
+    steps = parser.add_subparsers(dest="step", required=True)
+    for step in ("draft", "sign", "request", "revoke", "chain"):
+        sub = steps.add_parser(step, allow_abbrev=False, add_help=False)
+        if step in ("sign", "request", "draft"):
+            sub.add_argument("draft")
+        if step != "chain":
+            sub.add_argument("final")
+            sub.add_argument("--replace", action="store_true")
+        if step in ("sign", "request", "revoke"):
+            sub.add_argument("--valid-from", required=step != "revoke")
+            sub.add_argument("--valid-until", required=step != "revoke")
+            sub.add_argument("--by-kind", choices=("human", "org", "agent", "service"), required=True)
+            sub.add_argument("--by-key")
+        if step == "request":
+            sub.add_argument("--socket", required=True)
+        if step in ("revoke", "chain"):
+            sub.add_argument("--chain", action="append")
+            sub.add_argument("--chain-id", action="append")
+    revoke = steps.choices["revoke"]
+    for name in ("--by-name", "--by-name-token", "--reason", "--target-key", "--target-mandate"):
+        revoke.add_argument(name)
+    revoke.add_argument("--effective", required=True)
+    revoke.add_argument("--record", action="store_true")
+    return parser
+
+def operate(args):
+    split = args.index("--") if "--" in args else len(args)
+    fields, words, extra = args[:10], args[10:split], args[split + 1:]
+    given = options().parse_args(words)
+    given.signer = extra
+    with contextlib.ExitStack() as stack:
+        session = Session(stack, fields)
+        if given.step == "chain":
+            session.verified_chain(given.chain, given.chain_id)
+            return [session.path(name) for name in given.chain]
+        final = leaf_name(given.final, ".json")
+        if given.step == "draft":
+            return [write_draft(session, given)]
+        if given.step == "revoke":
+            with check("operator.target.invalid"):
+                require(sum(map(bool, (given.chain, given.target_key, given.target_mandate))) == 1)
+                require((given.by_name is None) != (given.by_name_token is None))
+                require(final not in (given.chain or []))
+        plan = {"sign": MandatePlan, "request": RequestPlan, "revoke": RevocationPlan}[given.step](session, given)
+        return [write_signed(session, plan, final, given.replace)]
+
+try:
+    result = "".join(value + "\n" for value in operate(sys.argv[1:]))
+    sys.stdout.buffer.write(result.encode("utf-8"))
+    sys.stdout.buffer.flush()
+except Refusal as refusal:
+    sys.exit(str(refusal))
+except (Exception, KeyboardInterrupt):
+    sys.exit("operator.internal")
+HANDFEST_OPERATOR_PY
+
+# Load the public fields again for this one operation, then run it.
+_hf_operator() {
+  local loader="$1" count="$2"
+  local -a _hf_lines=()
+  shift 2
+  unset handfest_published
+  "$loader" || return 1
+  _hf_run "$count" "${_HF_PUBLISH_PY}${_HF_OPERATOR_PY}" "$profile_path" "$handfest_bin" "$handfest_root_id" "$handfest_bin_id" \
+    "$principal_name_q" "$principal_key_id" "$agent_name_q" "$agent_key_id" "$signer_kind" "$signer_hint" "$@" || return 1
+  handfest_published=("${_hf_lines[@]}")
+}
+# handfest_draft DRAFT.hf SIGNED.json [--replace] with the draft text on standard input.
+handfest_draft() { _hf_operator handfest_load_public 1 draft "$@" 3<&0; }
+# handfest_sign or handfest_request DRAFT.hf SIGNED.json --by-kind KIND --valid-from=TIME --valid-until=TIME
+handfest_sign() { _hf_operator handfest_load_public 1 sign "$@"; }
+handfest_request() { _hf_operator handfest_load_public 1 request "$@"; }
+# handfest_revoke REVOKED.json needs an audited ledger, and a writable one with --record.
+handfest_revoke() {
+  local word loader=handfest_load_audited
+  for word in "$@"; do
+    [[ "$word" != -- ]] || break
+    [[ "$word" != --record ]] || loader=handfest_load_writable
+  done
+  _hf_operator "$loader" 1 revoke "$@"
+}
+# handfest_verified_chain COUNT --chain FILE --chain-id ID, repeated from root to leaf.
+handfest_verified_chain() {
+  local count="${1-}"
+  [[ "$count" =~ ^[1-9][0-9]?$ ]] || return 1
+  shift
+  _hf_operator handfest_load_audited "$count" chain "$@"
+}
+```
+
+**Drafts.** Load the public fields, then give the whole draft on standard input. The four quoted or complete values come from the checked profile. Do not add quotes around the name tokens or a scheme before a key. The draft is published only when the bytes are complete, and the step fails if it does not format.
+
+```bash
+handfest_load_public || exit 1
+handfest_draft draft.hf root.signed.json <<HANDFEST_DRAFT || exit 1
+HANDFEST v1
+FROM human $principal_name_q (key: $principal_key_id)
+TO agent $agent_name_q (key: $agent_key_id)
+DELEGATION max 0 hops
+ALLOW git.pr.merge
+ON repo "handfest"
+WHERE context.time >= 2026-11-24T17:00:00Z
+  AND context.time < 2026-11-25T01:00:00Z
+  AND resource.owner == "feedback-loop-ai"
+  AND resource.environment == "staging"
+  AND resource.pr >= 1
+LIMIT 5 calls
+HANDFEST_DRAFT
+```
+
+**Mandates.** Choose the direct signer or the approver daemon. The signer defaults to the stored hint of the profile. To use another one, end the command with `--` and the option and absolute path, for example `-- --ssh-key /absolute/key.pub`. For SSH, answer `CONFIRM` only when that exact identity works in this terminal, through its private handle or a loaded agent identity. A `.pub` file alone is not enough.
+
+```bash
+# Direct signature in this terminal:
+handfest_sign draft.hf root.signed.json --by-kind human \
+  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z || exit 1
+
+# Or a request to the running approver at its confirmed physical socket:
+handfest_request draft.hf root.signed.json --by-kind human --socket "$handfest_socket" \
+  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z || exit 1
+```
+
+**Revocations.** Choose one real UTC second yourself and write it out. Relative times such as `now` are refused. A key may be revoked by itself or by an upstream principal of the affected chain. A mandate may be revoked by its issuer, an upstream principal or its grantee. An unrelated signer has no authority. State the actor explicitly. Use `--by-name-token` with the profile token that belongs to that key, or `--by-name=TEXT` for a separately reviewed name. `--reason=TEXT` and both validity options are optional.
+
+```bash
+revoke_at='2026-11-24T18:30:00Z'
+
+# A signed mandate. Give the whole chain and the independently reviewed ID of each file, root first:
+handfest_revoke root.revoked.json --chain root.signed.json --chain-id "$reviewed_root_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='operator kill-switch' --record || exit 1
+
+# A reviewed mandate ID, without its file:
+handfest_revoke root.revoked.json --target-mandate "$reviewed_root_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --record || exit 1
+
+# The agent's complete key, by its upstream principal:
+handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='agent key retired' --record || exit 1
+```
+
+Leave out `--record` to write only the signed file. The selected ledger must still exist and pass its audit. Add `--replace` to any of these commands to replace an existing file. The review shows the SHA-256 of the version you replace, and any later change to that version stops the operation.
+
+**After a refusal.** Nothing was published unless the identifier is `operator.publication.uncertain`. Then the final name or the private `.pending` file may exist. Look at both and decide before any retry. `operator.ledger.unreconciled` means the writer ran with `--record` and the ledger may already hold the revocation, whatever happened to the file. Run `handfest_load_audited`, inspect the selected ledger and reconcile the two outcomes separately. Never repeat a recording to find out.
+
+**Before use.** Name every file of the chain and its reviewed ID from root to leaf. The function checks each file, audits the ledger, verifies the chain and sets the array `handfest_published` to the checked paths in order.
+
+```bash
+handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" || exit 1
+```
+<!-- HANDFEST_OPERATOR_PROCEDURE_END -->
+
+### Adoption checks
+
+Load this block after the profile reader and the [checked operator procedure](#checked-operator-procedure) in the same clean operator Bash. Sections 2 to 6 use these functions. Each one stops at the first refusal with one fixed identifier and changes nothing unless its description says so.
+
+```bash
+IFS= read -r -d '' _HF_ADOPT_PY <<'HANDFEST_ADOPT_PY' || :
+import base64, tempfile
+SOURCES = {"agy": "agy-mcp.json", "claude": "claude-mcp.json", "codex": "codex-config.toml", "dsh": "dsh-mcp.json",
+           "settings": "claude-settings.json", "service": "handfest-approver.service", "policy": "policy-map.example.json"}
+HOME_FILES = ("staging-fs-policy-map.json", "claude-write-policy-map.json", "biometric.json")
+SSH_TYPES = ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
+
+def physical(path):
+    """Resolve one existing absolute path and return it with its identity."""
+    plain(path)
+    found = "/" + os.path.realpath(path, strict=True).lstrip("/")
+    return found, ident(os.stat(found))
+
+def lineage(path):
+    """Return the identity of a path and of every directory above it."""
+    found = []
+    while True:
+        found.append(ident(os.stat(path)))
+        if path == "/":
+            return found
+        path = os.path.dirname(path)
+
+def require_disjoint(first, second):
+    """Compare whole directory identities, so aliases and prefixes cannot mislead."""
+    one, two = physical(first), physical(second)
+    require(one[1] not in lineage(two[0]) and two[1] not in lineage(one[0]))
+
+def bound(stack, args):
+    """Bind the confirmed installation again for one adoption step."""
+    profile, chosen, root_id, approved, *rest = args
+    home = Home(stack, profile, root_id)
+    with check("reader.confirmation.invalid"):
+        require(home.saved() == (chosen, approved))
+    return home, chosen, approved, rest
+
+def installed(stack, home, name):
+    """Check one installed source below its real directory and return its bytes."""
+    folder, leaf_text = ("hooks", "pre-tool-use.sh") if name == "hook" else ("templates", SOURCES[name])
+    with check("adoption.source.invalid"):
+        parent = child(stack, home.fd, folder)
+        raw = read_file(parent, leaf_text, LIMIT)
+        access(home.join(folder + "/" + leaf_text), os.R_OK | (os.X_OK if name == "hook" else 0))
+        return raw
+
+def sources(stack, args):
+    home, _, _, names = bound(stack, args)
+    require(names)
+    for name in names:
+        installed(stack, home, name)
+    return []
+
+def open_parent(stack, base, relative):
+    """Open every directory below one confirmed base without following a link."""
+    root, _ = physical(base)
+    *folders, name = relative.split("/")
+    require(name not in ("", ".", "..") and visible(name) and all(part not in ("", ".", "..") for part in folders))
+    fd = held(stack, root, DIRECTORY)
+    for part in folders:
+        fd = child(stack, fd, part)
+    return fd, name, "/".join([root.rstrip("/"), *folders, name])
+
+def publish_file(stack, args):
+    """Publish standard input as one new or explicitly replaced private file."""
+    home, _, _, (base, relative, mode) = bound(stack, args)
+    with check("adoption.destination.refused"):
+        require(mode in ("new", "replace"))
+        parent, name, path = open_parent(stack, base, relative)
+        require(name.casefold() != RECORD.casefold())
+        inside = ident(os.fstat(home.fd)) in lineage(os.path.dirname(path))
+        require(not inside or (ident(os.fstat(parent)) == ident(os.fstat(home.fd)) and name in HOME_FILES))
+        for source in SOURCES:
+            entry = leaf(child(stack, home.fd, "templates"), SOURCES[source])
+            require(entry is None or leaf(parent, name) is None or ident(entry) != ident(leaf(parent, name)))
+    prior = destination(parent, name, mode == "replace")
+    with check("adoption.content.invalid"):
+        with os.fdopen(3, "rb") as stream:
+            data = stream.read(LIMIT + 1)
+        require(0 < len(data) <= LIMIT)
+        data.decode("utf-8")
+        if name.endswith(".json"):
+            strict_json(data)
+    tty = terminal(stack)
+    with Pending(parent, name) as pending:
+        pending.write(data)
+        with check("adoption.consent.missing"):
+            confirm(tty, "Publish this complete text", [path, data.decode("utf-8"), hashlib.sha256(prior[4]).hexdigest() if prior else "new file"])
+        home.recheck()
+        publish(pending, name, prior, data)
+    return [path]
+
+def servers(kind, raw):
+    """Return the decoded stdio servers of one client, keyed by unique name."""
+    found = strict_json(raw)
+    if kind == "codex":
+        require(type(found) is list)
+        result = {}
+        for entry in found:
+            require(entry["name"] not in result)
+            result[entry["name"]] = {**entry["transport"], "enabled": entry.get("enabled")}
+        return result
+    require(type(found) is dict and type(found.get("mcpServers", {})) is dict)
+    return found.get("mcpServers", {})
+
+def client(stack, args):
+    """Compare one saved server with the reviewed vector and every other one with before."""
+    kind, after, before, name, *vector = args
+    require(kind in ("project", "private", "codex") and vector)
+    with check("adoption.client.unreadable"):
+        found = servers(kind, open(after, "rb").read())
+        earlier = servers(kind, open(before, "rb").read()) if before else {}
+        if kind != "codex" and before:
+            rest = [{key: value for key, value in strict_json(open(path, "rb").read()).items() if key != "mcpServers"} for path in (after, before)]
+            require(rest[0] == rest[1])
+    with check("adoption.client.unrelated"):
+        require({key: value for key, value in found.items() if key != name} == {key: value for key, value in earlier.items() if key != name})
+    with check("adoption.client.command"):
+        entry = found[name]
+        require(entry.get("command") == vector[0] and entry.get("args") == vector[1:])
+        require(entry.get("cwd") is None and entry.get("type", "stdio") == "stdio")
+        require(kind != "codex" or entry["enabled"] is True)
+    with check("adoption.client.credential"):
+        require(kind == "private" or not entry.get("env"))
+    return []
+
+def unit(stack, args):
+    """Compare the loaded user unit with the reviewed fragment and vector."""
+    fragment, *vector = args
+    name = os.path.basename(fragment)
+    manager = "org.freedesktop.systemd1"
+
+    def query(*words):
+        done = subprocess.run(["busctl", "--user", "--json=short", *words], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        require(done.returncode == 0)
+        return [strict_json(line)["data"] for line in done.stdout.splitlines()]
+
+    with check("adoption.unit.unreadable"):
+        (path,), = query("call", manager, "/org/freedesktop/systemd1", manager + ".Manager", "LoadUnit", "s", name)
+        state, loaded, stale, names, extra, active = query("get-property", manager, path, manager + ".Unit", "LoadState",
+                                                           "FragmentPath", "NeedDaemonReload", "Names", "DropInPaths", "ActiveState")
+        start, *others = query("get-property", manager, path, manager + ".Service", "ExecStart", "ExecCondition", "ExecStartPre", "ExecStartPost")
+    with check("adoption.unit.mismatch"):
+        require(state == "loaded" and loaded == fragment and stale is False and names == [name] and extra == [])
+        require(others == [[], [], []] and len(start) == 1)
+        require(start[0][0] == vector[0] and start[0][1] == vector and start[0][2] is False)
+    with check("adoption.unit.state"):
+        require(active in ("active", "inactive"))
+    return [active]
+
+def staging(stack, args):
+    """Check one shared directory against every installation and private file."""
+    home, _, _, (path, name, default, *private) = bound(stack, args)
+    with check("adoption.staging.display"):
+        require(path.startswith("/") and "*" not in path and visible(path) and visible(name))
+        require(name == "*" or name not in ("", ".", "..") and "/" not in name and "*" not in name)
+    with check("adoption.staging.shared"):
+        found, _ = physical(path)
+        require(found != "/" and "*" not in found and visible(found))
+        require_disjoint(found, home.physical)
+        if os.path.lexists(default):
+            require_disjoint(found, default)
+        device = os.lstat(found).st_dev
+        for folder, folders, files in os.walk(found, onerror=lambda error: require(False)):
+            for entry in folders + files:
+                st = os.lstat(os.path.join(folder, entry))
+                require(not stat.S_ISLNK(st.st_mode) and st.st_dev == device)
+    with check("adoption.staging.private"):
+        require(private)
+        for location in private:
+            real, _ = physical(location)
+            single_file(os.lstat(real))
+            require(ident(os.stat(found)) not in lineage(real))
+    return [found, json.dumps(found + "/" + name, ensure_ascii=False)]
+
+def placement(stack, args):
+    """Keep the enforcement files and executables outside every agent-writable root."""
+    home, chosen, _, rest = bound(stack, args)
+    split = rest.index("--")
+    roots, programs = rest[:split], rest[split + 1:]
+    with check("adoption.placement.exposed"):
+        require(roots)
+        for root in roots:
+            require(os.path.isdir(root))
+            require_disjoint(root, home.physical)
+            for program in (chosen, *programs):
+                require(physical(root)[1] not in lineage(physical(program)[0]))
+    return []
+
+def hook(stack, args):
+    """Return the complete hook environment only when every live input passes."""
+    home, chosen, _, (settings, policy, ledger, actor, *chain) = bound(stack, args)
+    installed(stack, home, "hook")
+    with check("adoption.hook.executable"):
+        require(chosen and chosen == chosen.strip())
+    with check("adoption.hook.chain"):
+        mandates = child(stack, home.fd, "mandates")
+        require(chain and not any(":" in path for path in chain))
+        for path in chain:
+            require(os.path.dirname(path) == home.join("mandates"))
+            single_file(os.lstat(os.path.basename(path), dir_fd=mandates))
+    with check("adoption.hook.policy"):
+        name = os.path.basename(policy)
+        require(policy == home.join(name) and name in (POLICY, *HOME_FILES[:2]))
+        strict_json(read_file(home.fd, name, LIMIT))
+    with check("adoption.hook.settings"):
+        saved = strict_json(open(settings, "rb").read())
+        require(not any(name.startswith("HANDFEST_") for name in saved.get("env", {})))
+        script = "'" + (home.path + "/hooks/pre-tool-use.sh").replace("'", "'\\''") + "'"
+        commands = [item["command"] for group in saved["hooks"]["PreToolUse"] for item in group["hooks"]]
+        require(commands.count(script) == 1)
+    return ["HANDFEST_BIN=" + chosen, "HANDFEST_ALLOW_CREATE_LEDGER=0", "HANDFEST_POLICY_MAP=" + policy,
+            "HANDFEST_LEDGER=" + ledger, "HANDFEST_CHAIN=" + ":".join(chain), "HANDFEST_ACTOR_KEY=" + actor]
+
+def socket_path(stack, args):
+    home, _, _, _ = bound(stack, args)
+    with check("adoption.socket.invalid"):
+        st = os.fstat(child(stack, home.fd, "state"))
+        require(st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700)
+        path = home.join("state/approver.sock")
+        require(visible(path) and len(path.encode("utf-8")) <= 103)
+    return [path]
+
+def consent(stack, args):
+    title, *words = args
+    with check("adoption.consent.missing"):
+        confirm(terminal(stack), title, words)
+    return []
+
+def first_policy(stack, args):
+    """Publish the reviewed installed example once. Any failure is left for recovery."""
+    home, _, _, (target,) = bound(stack, args)
+    raw = installed(stack, home, "policy")
+    with check("adoption.consent.missing"):
+        confirm(terminal(stack), "This installation never had an active policy. Publish exactly this example",
+                [home.join("templates/" + SOURCES["policy"]), raw.decode("utf-8"), target])
+    home.recheck()
+    with check("adoption.source.invalid"):
+        require(installed(stack, home, "policy") == raw and target == home.join(POLICY))
+    with check("adoption.policy.incomplete"):
+        try:
+            fd = os.open(POLICY, os.O_RDWR | os.O_CREAT | os.O_EXCL | SAFE, 0o600, dir_fd=home.fd)
+        except FileExistsError:
+            raise Refusal("reader.policy.occupied") from None
+        try:
+            rest = raw
+            while rest:
+                count = os.write(fd, rest)
+                require(count > 0)
+                rest = rest[count:]
+            owned = ident(os.fstat(fd))
+        finally:
+            os.close(fd)
+        require(snapshot(home.fd, POLICY) == (owned, stat.S_IFREG | 0o600, os.geteuid(), 1, raw))
+    return [target]
+
+def new_key(stack, args):
+    """Let the confirmed CLI create one software key and link it to an absent name."""
+    home, chosen, approved, (path,) = bound(stack, args)
+    with check("setup.reader-name.reserved"):
+        walk_location(home, path, True)
+    folder, name = os.path.split(path)
+    with check("adoption.destination.refused"):
+        parent = held(stack, folder, DIRECTORY)
+        st = os.fstat(parent)
+        require(physical(folder)[0] == folder and st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) & 0o077 == 0)
+        require(leaf(parent, name) is None)
+    with check("adoption.consent.missing"):
+        confirm(terminal(stack), "Create one new private key", path)
+    with check("adoption.key.failed"):
+        room = tempfile.mkdtemp(prefix=".handfest-key.", dir=folder)
+        inner = held(stack, room, DIRECTORY)
+        try:
+            done = run_bin(chosen, approved, ["keygen", "--out", room + "/key"], wait=30)
+            made = os.lstat("key", dir_fd=inner)
+            single_file(made)
+            require(done.returncode == 0 and stat.S_IMODE(made.st_mode) == 0o600 and made.st_uid == os.geteuid() and made.st_size > 0)
+            require(ident(os.stat(folder)) == ident(os.fstat(parent)))
+            os.link("key", name, src_dir_fd=inner, dst_dir_fd=parent, follow_symlinks=False)
+            both = os.lstat(name, dir_fd=parent)
+            require(ident(both) == ident(made) and both.st_nlink == 2)
+        finally:
+            if leaf(inner, "key") is not None:
+                os.unlink("key", dir_fd=inner)
+            os.rmdir(room)
+        single_file(os.lstat(name, dir_fd=parent))
+    return [path]
+
+def public_record(chosen, approved, raw, expected):
+    """Return the canonical SSH public line after the confirmed CLI names its identity."""
+    require(raw.endswith(b"\n") and raw.count(b"\n") == 1)
+    kind, blob, *_ = raw.decode("utf-8")[:-1].split(" ")
+    require(kind in SSH_TYPES)
+    line = f"{kind} {base64.b64encode(base64.b64decode(blob, validate=True)).decode('ascii')}\n".encode("ascii")
+    with tempfile.TemporaryDirectory(prefix="handfest-public.") as room:
+        fd = os.open(room + "/record.pub", os.O_WRONLY | os.O_CREAT | os.O_EXCL | SAFE, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(line)
+        done = run_bin(chosen, approved, ["keyid", "--ssh-key", room + "/record.pub"])
+    require(done.returncode == 0 and not done.stderr and done.stdout == (expected + "\n").encode("ascii"))
+    return line
+
+def public_export(stack, args):
+    """Read one public companion and return its canonical line and digest."""
+    _, chosen, approved, (path, expected) = bound(stack, args)
+    with check("adoption.public.invalid"):
+        folder, name = os.path.split(path)
+        raw = read_file(held(stack, folder, DIRECTORY), name, 16384)
+        line = public_record(chosen, approved, raw, expected)
+    return [line.decode("ascii")[:-1], hashlib.sha256(line).hexdigest()]
+
+def public_import(stack, args):
+    """Install a received public line once, or accept only identical existing bytes."""
+    home, chosen, approved, (digest, expected) = bound(stack, args)
+    with check("adoption.public.invalid"):
+        with os.fdopen(3, "rb") as stream:
+            raw = stream.read(16385)
+        require(re.fullmatch(r"[0-9a-f]{64}", digest) and hashlib.sha256(raw).hexdigest() == digest)
+        require(public_record(chosen, approved, raw, expected) == raw)
+        folder = child(stack, home.fd, "public")
+        require(stat.S_IMODE(os.fstat(folder).st_mode) == 0o700)
+        found = snapshot(folder, "laptop-principal.pub")
+        require(found is None or found[4] == raw)
+    if found is None:
+        with Pending(folder, "laptop-principal.pub") as pending:
+            pending.write(raw)
+            publish(pending, "laptop-principal.pub", None, raw)
+    return [home.join("public/laptop-principal.pub")]
+
+STEPS = {"sources": sources, "publish": publish_file, "client": client, "unit": unit, "staging": staging,
+         "placement": placement, "hook": hook, "socket": socket_path, "consent": consent, "first-policy": first_policy,
+         "new-key": new_key, "public-export": public_export, "public-import": public_import}
+try:
+    with contextlib.ExitStack() as stack:
+        result = "".join(value + "\n" for value in STEPS[sys.argv[1]](stack, sys.argv[2:]))
+    sys.stdout.buffer.write(result.encode("utf-8"))
+    sys.stdout.buffer.flush()
+except Refusal as refusal:
+    sys.exit(str(refusal))
+except (Exception, KeyboardInterrupt):
+    sys.exit("adoption.internal")
+HANDFEST_ADOPT_PY
+
+_hf_adopt() {
+  local count="$1"
+  shift
+  _hf_run "$count" "${_HF_PUBLISH_PY}${_HF_ADOPT_PY}" "$@"
+}
+_hf_adopt_bound() {
+  local count="$1" step="$2" bin id
+  shift 2
+  _hf_bound && _hf_call 2 --lookup "$handfest_home/profile.json" "$handfest_root_id" || return 1
+  bin="${_hf_lines[0]}" id="${_hf_lines[1]}"
+  _hf_adopt "$count" "$step" "$handfest_home/profile.json" "$bin" "$handfest_root_id" "$id" "$@"
+}
+# Show words on the terminal and require a fresh CONFIRM line. TITLE, then each word.
+handfest_consent() { local -a _hf_lines=(); _hf_adopt 0 consent "$@"; }
+# Check installed sources together: agy claude codex dsh settings hook service policy.
+handfest_check_sources() { local -a _hf_lines=(); _hf_adopt_bound 0 sources "$@"; }
+# Publish standard input as BASE and RELATIVE path, with new or replace, after your review.
+handfest_publish_file() {
+  local -a _hf_lines=()
+  unset handfest_file
+  { [[ $# == 3 ]] && _hf_adopt_bound 1 publish "$@"; } 3<&0 || return 1
+  handfest_file="${_hf_lines[0]}"
+}
+# Compare a saved client: project, private or codex, AFTER, BEFORE or '', SERVER, then the vector.
+handfest_check_client() { local -a _hf_lines=(); _hf_adopt 0 client "$@"; }
+# Compare the loaded unit with FRAGMENT and the vector. Sets handfest_unit_state.
+handfest_check_unit() {
+  local -a _hf_lines=()
+  unset handfest_unit_state
+  _hf_adopt 1 unit "$@" || return 1
+  handfest_unit_state="${_hf_lines[0]}"
+}
+# DIRECTORY, NAME or '*', then every private signer and agent file on this host.
+# Sets handfest_staging and the quoted handfest_resource_q.
+handfest_check_staging() {
+  local -a _hf_lines=()
+  unset handfest_staging handfest_resource_q
+  [[ $# -ge 3 ]] || return 1
+  _hf_adopt_bound 2 staging "$1" "$2" "$HOME/.handfest" "${@:3}" || return 1
+  handfest_staging="${_hf_lines[0]}" handfest_resource_q="${_hf_lines[1]}"
+}
+# Every agent-writable root, then -- and each other trusted executable.
+handfest_check_placement() { local -a _hf_lines=(); _hf_adopt_bound 0 placement "$@"; }
+# Sets handfest_socket below the real private state directory.
+handfest_check_socket() {
+  local -a _hf_lines=()
+  unset handfest_socket
+  _hf_adopt_bound 1 socket || return 1
+  handfest_socket="${_hf_lines[0]}"
+}
+# Sets the array handfest_signer_args from the stored hint, or from FLAG and OPERAND.
+handfest_choose_signer() {
+  local flag operand kind=principal
+  unset handfest_signer_args
+  case "${signer_kind-}" in
+    local-ed25519) flag=--key ;;
+    ssh-sk) flag=--ssh-key kind=ssh ;;
+    fido2) flag=--fido2-cred ;;
+    openpgp) flag=--gpg-key ;;
+    piv) flag=--piv-pubkey ;;
+    webauthn-p256) flag=--webauthn-p256 ;;
+    *) _hf_refuse adoption.signer.invalid; return 1 ;;
+  esac
+  [[ $# == 0 || ( $# == 2 && "$1" == "$flag" ) ]] || { _hf_refuse adoption.signer.invalid; return 1; }
+  operand="${2-$signer_hint}"
+  if [[ "$flag" == --gpg-key ]]; then
+    [[ "$operand" =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?$ ]] || { _hf_refuse adoption.signer.invalid; return 1; }
+  else
+    handfest_anchor_file "$kind" "$operand" || return 1
+    operand="$handfest_file"
+  fi
+  handfest_signer_args=("$flag" "$operand")
+}
+# Create one private software key at an absent absolute name.
+handfest_new_key() { local -a _hf_lines=(); [[ $# == 1 ]] && _hf_adopt_bound 1 new-key "$1"; }
+# Publish the installed policy example. Only for an installation that never had a policy.
+handfest_publish_first_policy() {
+  local -a _hf_lines=()
+  handfest_first_policy && _hf_adopt_bound 1 first-policy "$handfest_first_path"
+}
+_hf_first_target() {
+  case "$1" in
+    ledger) handfest_first_ledger "$2" ;;
+    witness) handfest_load_public && [[ "$2" == "$agent_key_id" ]] && handfest_first_witness ;;
+    *) return 1 ;;
+  esac
+}
+# Run one first evaluation: ledger or witness, ACTOR, then every check operand after --ledger.
+handfest_first_evaluation() {
+  local kind="${1-}" actor="${2-}" target
+  [[ $# -ge 3 ]] || return 1
+  shift 2
+  _hf_first_target "$kind" "$actor" || return 1
+  target="$handfest_first_path"
+  handfest_consent "This $kind database never existed here. Create it with this one evaluation" \
+    "$handfest_bin" check --ledger "$target" "$@" || return 1
+  _hf_first_target "$kind" "$actor" && [[ "$handfest_first_path" == "$target" ]] || return 1
+  "$handfest_bin" check --ledger "$target" "$@"
+}
+# Read one public SSH companion. Sets handfest_public_line and handfest_public_digest.
+handfest_export_public() {
+  local -a _hf_lines=()
+  unset handfest_public_line handfest_public_digest
+  _hf_adopt_bound 2 public-export "$@" || return 1
+  handfest_public_line="${_hf_lines[0]}" handfest_public_digest="${_hf_lines[1]}"
+}
+# Receive that line on standard input: DIGEST and the expected public identity.
+handfest_import_public() {
+  local -a _hf_lines=()
+  unset handfest_file
+  { _hf_adopt_bound 1 public-import "$@"; } 3<&0 || return 1
+  handfest_file="${_hf_lines[0]}"
+}
+# SETTINGS, POLICY, then the checked chain. Sets the array handfest_hook_env.
+handfest_prepare_hook() {
+  local settings policy
+  local -a _hf_lines=()
+  unset handfest_hook_env
+  [[ $# -ge 3 ]] || return 1
+  settings="$1" policy="$2"
+  shift 2
+  handfest_load_audited || return 1
+  _hf_adopt_bound 6 hook "$settings" "$policy" "$ledger_path" "$agent_key_id" "$@" || return 1
+  handfest_hook_env=("${_hf_lines[@]}")
+}
+# Start one client in its own environment. Your shell keeps its variables unchanged.
+handfest_start_client() (
+  [[ -n "${handfest_hook_env+set}" && ${#handfest_hook_env[@]} == 6 && $# -ge 1 ]] ||
+    { _hf_refuse adoption.hook.environment; exit 1; }
+  unset HANDFEST_NOW || { _hf_refuse adoption.hook.clock; exit 1; }
+  [[ -z "${HANDFEST_NOW+set}" ]] || { _hf_refuse adoption.hook.clock; exit 1; }
+  for pair in "${handfest_hook_env[@]}"; do export "$pair" || exit 1; done
+  exec "$@"
+)
+```
