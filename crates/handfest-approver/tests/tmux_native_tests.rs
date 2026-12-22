@@ -266,6 +266,20 @@ impl Server {
         let storage = self.directory.join("storage");
         fs::read_dir(storage).unwrap().next().is_none()
     }
+
+    /// Waits for late disposal and names the states that a missing one leaves charged. Disposal has
+    /// no deadline of its own, and a congested disk can hold its removals for many seconds.
+    fn await_disposal(&self) {
+        let started = Instant::now();
+        while !self.is_clean() {
+            let states = self.retained();
+            assert!(
+                started.elapsed() < 3 * PATIENCE,
+                "still charged: {states:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 pub(crate) fn is_alive(process: &str) -> bool {
@@ -549,7 +563,7 @@ fn tmux_native_popup_times_out_and_returns_its_slot() {
             assert_eq!(outcome, denied(TIMED_OUT));
             let elapsed = started.elapsed();
             assert!(elapsed < Duration::from_millis(1_600), "{elapsed:?}");
-            eventually("late disposal", || server.is_clean());
+            server.await_disposal();
         }
         let outcome = route.prompt(AMPLE, || client.answer(b"yes\r"));
         assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
