@@ -8,13 +8,13 @@ In scope are the three field encodings at every existing boundary that reads or 
 
 Signature text means the string carried as `signature_hex`. Its shared syntax is separate from the contents and length that a particular signature scheme requires.
 
-**Non-goals.** Verifier or registry selection and authentication of stored revocations (HF-903), new labels, aliases or lenient parsing, new or changed schemes and length limits, `KeyId` syntax, wire format or ledger schema changes, database migration, changes to revocation authority or cutoffs, changes to HF-107 evidence behavior, live signing, hardware, network calls and publication. [HF-903 brief](../../.brokkr/state/tasks/handfest-roadmap/HF-903.md)
+**Non-goals.** Any product change: this story adds proof and records only, and changes no shipping source, manifest, lockfile, schema or fixture. Verifier or registry selection and authentication of stored revocations (HF-903), new labels, aliases or lenient parsing, new or changed schemes and length limits, `KeyId` syntax, wire format or ledger schema changes, database migration, changes to revocation authority or cutoffs, changes to HF-107 evidence behavior, live signing, hardware, network calls and publication. [HF-903 brief](../../.brokkr/state/tasks/handfest-roadmap/HF-903.md)
 
 **Assumptions.**
 
-- HF-107 is a prerequisite for implementation and delivery, and it has shipped. The planning revision is `379b2ac76dbca0d1c0b8dc67ebb93bf40dd015e2`, whose product tree is main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906. It differs from that main commit by the nine planning files alone. By operator decision of 2026-12-22, the draft was first planned on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`; the [planning rows](#assumptions-that-depend-on-the-planning-revision) are now rechecked.
+- HF-107 is a prerequisite for implementation and delivery, and it has shipped. The planning revision is `379b2ac76dbca0d1c0b8dc67ebb93bf40dd015e2`, whose product tree is main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906. It differs from that main commit by the nine planning files alone. By operator decision of 2026-12-22, the draft was first planned on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`; the [planning rows](#assumptions-that-depend-on-the-planning-revision) are now rechecked. The delivery starts on a later head, and [what depends on its new tests](#recheck-on-main-da3579c) is rechecked.
 - The single public `human` and `local_key` record carried by HF-107 is the only signed input the cross-revision proof needs. No new live signature is created. Disposable local test signers, as the existing tests use, may produce signature text for encoding checks.
-- A delivery that finds a definition already shared proves it and pins it. It changes shipping code only where a second definition or a gap remains. A delivery consisting of proof and records alone satisfies this story.
+- The definitions are already shared, and the delivery proves and pins them. It adds proof and records and changes no product. If the merged source contains a second definition of one of the three rules, or a product defect emerges, the delivery stops and reports it.
 
 ## Observed state at the planning revision
 
@@ -63,14 +63,26 @@ The `DA-01` to `DA-07` rows of the [plan](plan.md#assumptions-tied-to-the-planni
 | DA-06 | Holds: the files that word the refusals and decide the orders are unchanged. | Repeat on the prepared revision. |
 | DA-07 | Holds: `exercise_authenticated_pair` still supplies a malformed proof with `0G`. | Run the test. |
 
+### Recheck on main `da3579c`
+
+The delivery starts from `a786f2ba6bcb4fe45d64bdc6210364aad7471c9a`, which merges main `da3579c7eb8f700b513bb7a7286756432deb276b` into the story. A Git diff from `379b2ac76` to it, leaving the planning directory out, names three test files: the [anchor](../../crates/handfest-anchors/tests/revocation_tests.rs), [CLI](../../crates/handfest-cli/tests/revocation_cli_tests.rs) and [ledger](../../crates/handfest-ledger/tests/revocation_tests.rs) revocation tests. They gain four HF-107 guard tests. Shipping sources, manifests, lockfile and fixtures are unchanged, so only what depends on those files was rechecked, by reading. Nothing was built or tested. The implementation still records its own prepared revision and rechecks every row on it.
+
+| Depends on those files | Outcome |
+| --- | --- |
+| Existing proof and proof gaps | One literal revocation signature, `ab` repeated 64 times, is now asserted from `sign_revocation_with` for a scripted signer. It covers one of the two signing paths and does not replace SC-003. The ledger test `rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped` writes the stored actor kind `agent` with SQL and expects the binding refusal that names it, so that one label is now read from a column. No column text written by the product is newly pinned. SC-001, SC-002, SC-003 and SC-010 stand. |
+| `--by-kind` proof (Q5) | The new CLI test refuses `--out` paths and passes no `--by-kind`. The answer stands. |
+| Test inventory and preservation (RD-08, FR-010, SC-009) | The four tests are existing tests that the delivery preserves. The three files have 575, 1,693 and 1,359 lines. The planned cases go to new files, and the eight planned paths are free. |
+| On-disk ledgers (HF-910) | The new ledger test uses on-disk databases, so the existing ledger selection now runs it and can meet the recorded lock timeouts there too. |
+
 ### Unmerged stories
 
 | Story | Plan statements that depend on it |
 | --- | --- |
 | [HF-110](../../backlog/stories/HF-110.md) | The SC-005 historical control and DA-03 need a candidate ledger that `f49a673` opens. FR-005, RD-06, the unchanged schema in the data model and the absence of migration in the contracts describe a tree without HF-110's storage migration. If the prepared revision contains it, FR-005 still bars changes made by HF-902, but the schema and historical-control rows must be rechecked, and a ledger that `f49a673` cannot open is reported upstream as DA-03 requires. |
-| HF-910 | SC-009 and its gate tasks expect passing workspace tests, and RD-10 records unknown gate status. Tests, cross-revision runs and controls that use an on-disk ledger can meet the recorded lock timeouts. Such a failure is reported separately and is neither fixed nor waived here. HF-105's record says an operator decision keeps the verification gate's temporary test files in memory; a passing run there says nothing about slow disks. This checkout has no HF-910 brief. |
+| HF-910 | SC-009 and its gate tasks expect passing workspace tests, and RD-10 records unknown gate status. Tests, cross-revision runs and controls that use an on-disk ledger can meet the recorded lock timeouts. Such a failure is reported separately and is neither fixed nor waived here. HF-105's record says an operator decision keeps the verification gate's temporary test files in memory; a passing run there says nothing about slow disks. This checkout has no HF-910 brief. If it merges first, recheck RD-10 and the gates on the new prepared revision, and, where it changes ledger shipping source, RD-02, RD-06, DA-03 and DA-06. |
 | [HF-907](../../backlog/stories/HF-907.md) | No requirement depends on it. The consumer maps under RD-04, in the plan and research, include the approver daemon; recheck that entry if the prepared revision contains HF-907. |
 | [HF-904](../../backlog/stories/HF-904.md) | None. It concerns installed guidance and templates, which this plan does not change. |
+| [HF-908](../../backlog/stories/HF-908.md) | No requirement depends on it. It keeps wide-interval quota tests working with HF-107 verified evidence. If it merges first, take the test inventory from a prepared revision that contains it, recheck the line counts under RD-08, and confirm that the HF-107 evidence tests of SC-007 are those of that revision. Where it changes shipping source, repeat the searches and recheck RD-02, RD-03 and DA-06. |
 
 ### Returned to design and tasks
 
@@ -113,6 +125,7 @@ Given findings A31 and C8 of review `04a41978`, when a reviewer reads the delive
 | Signature text refused by a scheme | The existing anchor signature error for that scheme and fault. |
 | Several faulty fields at once | The same field is reported first as before the change, at each consumer, as listed under FR-004. |
 | Well-spelled but inauthentic record | Structural loading stays distinct from verification. Verification refuses. |
+| The merged source holds a second definition of one of the three rules, or a product defect emerges | The delivery stops and reports it. No product change is made under this story. |
 | A cross-revision value differs from its expectation | The delivery stays open. The expectation is not adjusted to the observed value. |
 
 ## Functional requirements
@@ -126,7 +139,7 @@ Given findings A31 and C8 of review `04a41978`, when a reviewer reads the delive
 - **FR-007** (US2) A signed record written on either side of the change is read identically on the other. The evidence names both tested revisions. The pre-change revision is the implementation's prepared revision, which contains the merged HF-107, and the new revision is the reviewed candidate.
 - **FR-008** (US3) Accepting a spelling, decoding a row or finding a correctly shaped signature never yields a verified signature, verified attribute or authenticated claim. HF-107 claim, evidence and binding behavior is unchanged.
 - **FR-009** (US4) The delivery evidence reconciles A31 and C8, keeping each original severity (medium) and observation. Their recorded text is preserved under [Review observations](#review-observations), so a checkout without the untracked review file can complete the quotation. For each it states where the definitions live, how ledger and anchor consumers use them, the test, the revision and the remaining limitation. It records verifier selection as open work for HF-903 and makes no claim on other findings of the review.
-- **FR-010** (US4) Record the evidence for each of the brief's four acceptance criteria, preserve existing tests and assertions, and meet the repository's house rules. [House rules](../../docs/house-rules.md)
+- **FR-010** (US4) Record the evidence for each of the brief's four acceptance criteria, preserve existing tests and assertions, and meet the repository's house rules. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. Mutation controls run on disposable copies outside the tracked tree, and each must fail for its intended reason alone. [House rules](../../docs/house-rules.md)
 
 ### Check orders preserved by FR-004
 
@@ -155,7 +168,7 @@ Source observations, unchanged on `379b2ac76` under RD-02 and RD-03. "Signature"
 - **SC-006** (US2) All 20 combinations of actor kind and assurance are written and reloaded in both directions between the pre-change and new revisions, with identical column text, decoded proof, revocation ID and entry hash. These records use placeholder signature text and are reported as encoding evidence alone. Their expected revocation IDs and entry hashes are pinned from a run in a disposable copy of the pre-change revision with only the new test source added, never from a candidate run.
 - **SC-007** (US3) A well-spelled stored record with an inauthentic, well-shaped signature loads as stored data and is refused by verification with the typed cryptographic error. The valid public record verifies only through a verifier call. A decoded row reports no HF-107 verified or claimed property. The existing HF-107 evidence tests pass with their assertions unchanged. The product's own reconstruction of a signed envelope from a stored record is exercised through the binary for all four actor kinds: valid records verify again, and the inauthentic record is refused with the error that names its revocation ID.
 - **SC-008** (US4) The reconciliation has one complete entry each for A31 and C8 with every item in FR-009, and each named test or command reproduces on the reviewed candidate.
-- **SC-009** (US4) On the reviewed candidate, formatting, locked all-target Clippy, and locked workspace tests with default and with all features succeed. The dependency graph shows no new edge from ledger to anchors and no new external dependency. Affected guards meet the line and branch coverage rule, existing tests are all present, and changed files stay within the size ceilings. From the pre-change revision to the candidate, no line of an existing test file or in-source test module is removed or changed, and none is added inside an existing function. Each acceptance criterion of the brief has recorded evidence.
+- **SC-009** (US4) On the reviewed candidate, formatting, locked all-target Clippy, and locked workspace tests with default and with all features succeed. The dependency graph shows no new edge from ledger to anchors and no new external dependency. Affected guards meet the line and branch coverage rule, existing tests are all present, and changed files stay within the size ceilings. From the pre-change revision to the candidate, no shipping source, manifest, lockfile or fixture changes, and no line of an existing test file or in-source test module is removed or changed, and none is added inside an existing function. Each acceptance criterion of the brief has recorded evidence.
 - **SC-010** (US1) In the FR-004 orders, every adjacent pair of listed steps that involves actor kind, assurance or signature text (an opening "After …" clause is context and adds no step) has an input faulty in both that yields exactly the first fault's variant and message. Reversing such a pair in a disposable copy, at any place in shipping code that decides it, makes a named test fail. Labels ahead of the signature are shown for every scheme on both acts with a faulty label and malformed signature text, so that reading the signature first is seen. Signer key ahead of actor kind is shown at both postcondition functions, with a key that does not parse, with one that differs from the proof, and with one that the proof matches but the canonical words do not name, so that an actor kind read between the two signer matches is seen. It is also shown at both evidence attachment functions. The one exempt pair is empty then odd length, in the canonical syntax check and the bounded decoder: empty text has even length, so no input is faulty in both and reversing the pair changes nothing observable. SC-003 still proves each of the two guards. The measure is the order of the listed steps. Where one step makes several checks, such as reading a label and then comparing it, SC-010 claims no detection of another step moved between them, apart from the signer-match case above. The delivery records that with its limitations.
 
 ## Clarifications
@@ -169,8 +182,8 @@ Yes, for planning alone. The HF-107 prerequisite still holds for implementation 
 Source: operator decision of 2026-12-22, stated in the commission.
 
 **Q2. Is a delivery of proof and records enough if the shared definitions already exist?**
-Yes. The brief asks for a resulting state and asks the delivery to show where the definitions live and how both consumers use them. It requires no particular code change. This is a reading of the brief, not a separate operator ruling.
-Source: brief Outcome and acceptance criterion 1; house rule 5 in [the house rules](../../docs/house-rules.md).
+Yes. The brief asks for a resulting state and asks the delivery to show where the definitions live and how both consumers use them. The delivery commission now states that the story adds proof and records only, with no product change, and that a second definition or a product defect stops it.
+Source: brief Outcome and acceptance criterion 1; the delivery commission; house rule 5 in [the house rules](../../docs/house-rules.md).
 
 **Q3. Must the signing paths produce signature text through a new shared encoder?**
 No. They must produce text the canonical syntax accepts, and SC-003 proves it. [Grant signing](../../crates/handfest-anchors/src/signer.rs) and [revocation signing](../../crates/handfest-anchors/src/revocation.rs) refuse empty signer output and hex-encode the rest, which yields non-empty, even, lowercase text. A new encoder or a later check would change nothing observable.
@@ -204,6 +217,10 @@ Source: [anchor evidence](../../crates/handfest-anchors/src/evidence.rs), `verif
 No. The HF-109 receipt commitment writes a one-byte tag from the typed actor kind. The brief asks for one definition across anchor envelopes and stored revocation records, and the tag is in neither and reads or writes no label text. Some mismatch errors also print the typed values with Rust's `Debug` form, such as `Human`. That is diagnostic text: it is not a field encoding, and FR-004 keeps those messages. The quickstart search patterns are unchanged, and their label and hex hits on the merged tree add only lines in two HF-105 test modules.
 Source: brief Outcome; [receipt evidence commitment](../../crates/handfest-core/src/receipt/evidence.rs); [core revocation errors](../../crates/handfest-core/src/revocation.rs); [anchor errors](../../crates/handfest-anchors/src/error.rs); searches of shipping source.
 
+**Q11. Which branch carries the delivery?**
+The brief names `delivery/125-hf-902`. The delivery run's checkout has `planning/125-hf-902`, the story's own branch, at `a786f2b`, and no local `delivery/125-hf-902`. What FR-007 and SC-009 depend on is a clean prepared revision that contains HF-107, on a branch holding this story's work. The delivery therefore stays on the checked-out branch, commits locally, records the branch it used and the difference from the brief's name, and does not stop on the name alone. This is a reading of the commission, which places the implementation in this checkout, not a separate operator ruling. The plan, quickstart and task list name `delivery/125-hf-902` as a condition of the first task, and the design and tasks phases carry this answer there.
+Source: delivery commission; brief Delivery record; Git branch list and head of the checkout.
+
 ### Checked with no open question
 
 | Area | What was checked |
@@ -214,7 +231,7 @@ Source: brief Outcome; [receipt evidence commitment](../../crates/handfest-core/
 | Boundaries | The FIDO2 and WebAuthn limits in SC-003 match the constants in the two verifiers. |
 | Concurrency | The codecs are pure. A revocation write stays inside one exclusive [ledger transaction](../../crates/handfest-ledger/src/sqlite.rs). The story changes neither the schema nor the stored format. |
 | Compatibility | The row layout, entry-hash input and signing-byte layout are preserved (FR-005). |
-| Delivery prerequisites | HF-107 is merged and the planning rows are rechecked; the open ones close on the prepared revision. Delivery uses `delivery/125-hf-902` with all nine artifacts and independent analysis first. |
+| Delivery prerequisites | HF-107 is merged and the planning rows are rechecked; the open ones close on the prepared revision. The delivery has all nine artifacts and independent analysis first; its branch is answered under Q11. |
 | Measurable success | The SC-004 signing-input length, digest and entry hash were recomputed from the public fixture and match. The coverage bar is house rule 10; design chooses how to measure it. |
 
 ### Confirmed on the continued run
@@ -231,6 +248,16 @@ Run `hf-902-planning-only-follow-brok-c24c43ee` repeated the source checks at he
 | Signer-match input of SC-010 | Both acts can be given it: the legacy result constructors and the proof fields are public. |
 
 The return on `befb953` is later than the `0d4fdbc` review and stays on record. Its design and tasks changes were made in `251bf2d` and `dbc81ce`: the signer-match input and control, persistent scratch in place of `mktemp`, and the remaining toolchain and compile wording.
+
+### Confirmed on the delivery run
+
+Run `hf-902-delivery-follow-brokkr-st-6c68e62e` confirmed by reading, at `a786f2b`, the answers of `f4ee85b` to the review of `dbc81ce`, which returned two low findings and one informational one. Nothing was built or tested.
+
+| Answer | Result |
+| --- | --- |
+| Test gates in memory without fail-fast | The [quickstart](quickstart.md#setup) gate block sets a private `TMPDIR` under `/dev/shm` for both workspace test runs and passes them `--no-fail-fast`; the coverage run does both too. Focused runs, cross-revision runs and controls keep the default temporary directory and fall under the HF-910 row. |
+| Coverage exception | The [plan](plan.md#house-rules) lists the `map_err` closure on `CheckedRevocationEnvelopeView::new` in `record_revocation_tx`. It is unreachable: the same function first applies the core `validate_signature_hex` rule to the same text, and the [constructor](../../crates/handfest-core/src/evidence.rs) fails on that rule alone. |
+| Record of the `befb953` return | The record under [Second review return](#second-review-return) says the changes were made, and `251bf2d` and `dbc81ce` are in the history. |
 
 ## Review observations
 
