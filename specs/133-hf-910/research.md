@@ -4,6 +4,8 @@
 
 Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through. Readers ask again every 50 µs and writers every 1 ms, under the same 5 s. What a slow disk can still exceed is stated, not hidden.
 
+No single lookup decides against an abandoned journal: an open reader returns a snapshot beside an unlisted writer only where the environment rules out a proof of absence, or where every lookup over the whole 500 ms grace missed its own lock. Lookups are 1 ms apart. The descriptor registry's mutex guards memory only, and a claim per inode keeps the protection of SQLite's POSIX locks.
+
 SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. The design keeps that refusal for abandoned journals where the reader can prove no writer holds them, excuses a listed writer, and otherwise follows FR-007. A missing lock table entry alone proves nothing.
 
 ### Evidence gathered in design
@@ -67,7 +69,9 @@ A second comparison delayed each `fsync` and `fdatasync` through a preloaded lib
 
 At 100 ms the failures left at 50 µs were in `audit_snapshot_stays_consistent_under_concurrent_writes`. A further run with the writer handler also at 50 µs gave no clear gain: at 200 ms the concurrent writers test failed 10 of 10 with the 1 ms writer handler and 9 of 10 with 50 µs. So on a disk where one sync takes about 100 ms or more, healthy contention can exceed the 5 s bound. The busy report is then accurate. This story does not raise the bound, and the public documentation states the limit.
 
-### Results recorded by the earlier run
+### Results recorded by the earlier runs
+
+The first table is from run `hf-910-residual-correction-make--f463a9a4`. [Later evidence](#evidence-against-the-26f7d9c-design) is from the run that followed it and from the campaign host.
 
 Run `hf-910-residual-correction-make--f463a9a4`, 2026-12-22. Development host: Linux 7.0.0-38-generic, ext4 and tmpfs, 24 test threads on CPUs 8 to 13, fresh `TMPDIR` per process, a shared host with unrelated load, outside the initial PID namespace. Logs are in `.brokkr/state/hf910` of this checkout and are not committed.
 
@@ -99,6 +103,35 @@ No candidate run so far meets SC-002 or SC-003.
 
 `5396d22` made the two load-dependent gate tests independent of load. The earlier run later stopped as blocked when the back-to-back test exceeded the reader bound under heavy disk load. That log is not in `.brokkr/state/hf910`; the record is the stopped run's report.
 
+### Evidence against the `26f7d9c` design
+
+**Campaign host, `26f7d9c`** (ext4 and tmpfs, initial PID namespace, kernel 7.0.14-30-pve; logs, scripts and the declaration in `.brokkr/state/hf910/campaign-26f7d9c`). SC-002: base 0 of 560 processes failed, candidate 2 of 640. SC-003: 0 of 800 failed, none skipped. FR-004 under load: base 20 of 280 failed, candidate 0 of 320; longest successful candidate read-only call 1.71 s, writer wait 0.50 s, recovery record 50 ms. This is evidence for `26f7d9c` only.
+
+Both failures are `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove` on an open reader. In `s2.3.1.cand.default.shm.read_beside_writer_tests-*.log` the oracle reported absence provable, the new open refused after 506 ms, the first open reader returned `Ok(1)` after 233 ms, and the next two reads of the same run refused after about 500 ms. So lookups proved absence for 233 ms and one lookup then did not.
+
+**Campaign host, `855e1b0`** (early campaign, reported by the operator; logs not in this checkout): 3 of 80 candidate runs of that binary returned the snapshot after 239, 444 and 168 ms.
+
+**Development host** (reported by the operator, not rerun): a held lock was missed in 0.4 to 3 percent of single reads under lock churn, and no three misses in a row were seen in about 1,400 lookups.
+
+**Review at `26f7d9c`** (`review-780.json`): the ceiling overrun recurred under load 160 to 200. An instrumented copy showed gate calls of 5.47 to 5.99 s, mutex holds up to 916 ms and queues up to 807 ms, and one 2.45 s stall of the SHARED attempt that no crate lock explains. Lookups stalled up to 230 ms. The failing runs' exact elapsed values were not saved.
+
+### Where the registry lock is held
+
+Read from `preflight.rs` at the starting commit. The mutex is held across the journal `stat`, the `fstat` of every retained descriptor, the open, read and close of the journal and the ledger header, the read-only `open_conn` and the writable `open_conn`.
+
+It is **not** held while `SqliteLedger::init` runs. `PendingWriterGuard::commit` consumes the guard, so its `MutexGuard` drops when `open_writable_guarded` returns, and `open` and `open_existing` (`sqlite.rs`) call `init` after that. The specification's clarification on writable opens says that `init` waits for writer locks inside the locked open; that part is not what the source does. FR-016 and SC-012 are unaffected: the lock is still held across the connection open, and SC-012's case of a writable open waiting for a writer's lock is built with an `open_conn` that waits for one.
+
+### Release without a sync
+
+Measured in a disposable directory (`.brokkr/state/hf910/design-sync.h5pYeX`), Python SQLite 3.46.1 under `strace`, on ext4, with the SQL of `SPILLED_WRITE`.
+
+| Writer | Journal magic | Read-only reader | Syncs before release | Syncs during `ROLLBACK` |
+| --- | --- | --- | --- | --- |
+| `synchronous = FULL` | `d9d505f920a163d7` | `database is locked` | 3 | 1 |
+| `PRAGMA synchronous = OFF` first | `d9d505f920a163d7` | `database is locked` | 0 | 0 |
+
+So the same case, a blocking writer with a real journal, releases without waiting for the disk's sync. The crate's bundled SQLite differs in version; the changed test repeats the observation.
+
 ### Writer-side evidence
 
 Declared and run on the instrumented base (`t019.txt`, waits in `waits-base-writer.log`): 150 rounds of the witness writers test and 60 of the hardening writers test, ext4, CPUs 8 to 13, competing load, commits counted only after they completed. 25 of 150 witness rounds and 0 of 60 hardening rounds failed, with `database is locked` or the base recovery refusal.
@@ -116,6 +149,11 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
 - Recovery always costs 500 ms of observation. A recovery journal first seen less than 500 ms before the deadline is reported busy, which is true of the wait, and the next call reports recovery.
+- An open reader on a filesystem that lists another file identity now waits 500 ms, or until the journal clears, for the snapshot the base returned at once.
+- A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls can leave two. No probability is claimed.
+- A call that had a proof of absence and then only misses refuses a healthy writer at 5 s as writer not established. This takes a table that missed the writer once while listing the reader, then missed the reader for seconds.
+- A new open with unprovable evidence samples the journal every 1 ms, not 50 µs, while SQLite grants it the lock.
+- The claim per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
 - A 50 µs poll wakes a blocked reader up to 100,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
 - A principal with write access to the database can hold a lock and excuse a journal. That principal can already delete the journal or rewrite the ledger.
 
@@ -138,4 +176,17 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 | Never conclude absence from the table; report recovery only on SQLite's answer. The simpler form: no namespace or own-lock check. | Fails safe and is smaller, but on an ordinary Linux host every abandoned zero-magic journal would be writer not established and open readers would read through it. FR-006 and SC-004 require refusal where the reader can see every writer. |
 | Read the table once into a large buffer | The kernel returns about one page per read, so a large table is still read in pieces. |
 | Decide recovery from the last pass at the deadline (the earlier design) | One skipped table entry or one transient answer would decide. |
+| Accept the omitted own lock as a limit (the `26f7d9c` design) | The operator refused it: a snapshot was returned beside an abandoned journal on a host that can prove absence. |
+| Read the table more times in one lookup. The smallest change: one constant. | A lookup can still miss, and one inconclusive lookup would still decide, which FR-015 forbids. |
+| Never accept on a missed own lock | Fails safe and is smaller, but a filesystem that lists another identity would refuse every read beside a healthy writer's journal at 5 s, against FR-007. |
+| Accept after N consecutive misses | A count has no time basis: stalls and churn cluster misses, and the specification defines the grace. |
+| Skip the lookup, not the pause, when the last one was under 1 ms ago | Keeps 50 µs sampling, but adds a pass kind that observed nothing, needs its own deadline rule and takes SHARED twenty times more often beside the writer. |
+| Keep one `Unknown` answer and let the gate infer the reason | The gate cannot tell an unprovable environment from a missed own lock, and the `shared_held` wiring stays unobservable. |
+| Move only the journal probe out of the registry mutex | Header reads, connection opens and closes would still hold it. |
+| A read-write lock on the registry | A slow reader of the lock still blocks every registration. |
+| Try the registry lock until the call's deadline, then refuse | Unrelated reads would fail instead of complete. |
+| One registry per ledger path | A journal path hard-linked or swapped to another ledger's database would close a descriptor that ledger's lock depends on. Existing tests cover this. |
+| Never close a raw descriptor | Exhausts the cap on the second ledger generation. |
+| Keep the release-before-bound test and name it in the development-host rule | Leaves it able to fail the campaign. |
+| Run that test on tmpfs | It would no longer test the case on the campaign's disk. |
 | Keep the preflight loop and add lock evidence only there | Leaves open readers without the hot refusal (C4) and keeps two separate waiting policies and bounds. |

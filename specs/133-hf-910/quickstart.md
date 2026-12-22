@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run from a clean checkout on Linux with the repository on ext4, `/dev/shm` on tmpfs and at least six CPUs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. The campaign's base is a separate worktree of `4e64623` that stays unmodified. The base controls and stage A are already recorded ([research](research.md#results-recorded-by-the-earlier-run)).
+Run from a clean checkout on Linux with the repository on ext4, `/dev/shm` on tmpfs and at least six CPUs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. The campaign's base is a separate worktree of `4e64623` that stays unmodified. The base controls and stage A are already recorded ([research](research.md#results-recorded-by-the-earlier-runs)). The blocks use `CPUS` (export it for the campaign script), six CPUs of the shell's affinity list (`taskset -pc $$`), `0-5` by default; record the set used.
 
 ```sh
 readlink /proc/self/ns/pid
@@ -18,6 +18,14 @@ cargo test --workspace --all-features --locked
 
 # Public-API controls.
 cargo test -p handfest-ledger --locked --test read_beside_writer_tests -- --nocapture
+
+# Gate, lookup and registry controls. The gate tests use supplied lock tables.
+cargo test -p handfest-ledger --locked --lib read_gate:: -- --nocapture
+cargo test -p handfest-ledger --locked --lib writer_lock::
+cargo test -p handfest-ledger --locked --lib preflight::
+
+# Each of these sites may take the registry mutex for memory only.
+git grep -n 'lock_registry' -- crates/handfest-ledger/src
 ```
 
 ### Full-binary campaign (SC-002)
@@ -55,7 +63,7 @@ for round in $(seq 1 "$ROUNDS"); do
         tmp=$(mktemp -d "$root/hf910.XXXXXX")
         status=0
         (cd "$dir/crates/handfest-ledger" &&
-          TMPDIR="$tmp" taskset -c 0-5 "$bin" --test-threads=24) \
+          TMPDIR="$tmp" taskset -c "${CPUS:-0-5}" "$bin" --test-threads=24) \
           </dev/null >"$tmp.log" 2>&1 || status=$?
         echo "$round $label $root $(basename "$bin") $status $tmp.log"
         rm -rf "$tmp"
@@ -74,15 +82,43 @@ The implementation run uses `ROUNDS=1` for both, to show that the script works.
 
 ### Competing load
 
-Used by SC-003 and the FR-004 measurement. Start it in the shell that runs them and stop it afterwards.
+Used by SC-003, SC-012 and the FR-004 measurement. Start it in the shell that runs them and stop it afterwards.
 
 ```sh
+CPUS=${CPUS:-0-5}
 mkdir -p target/hf910-disk
-for i in 1 2 3 4 5 6; do taskset -c 0-5 sh -c 'while :; do :; done' & done
+for i in 1 2 3 4 5 6; do taskset -c "$CPUS" sh -c 'while :; do :; done' & done
 for i in 1 2; do
   sh -c "while :; do dd if=/dev/zero of=target/hf910-disk/load.$i bs=4k count=256 oflag=dsync 2>/dev/null; done" &
 done
 # ... run the measurement, then: kill $(jobs -p)
+```
+
+### Ceiling rerun under load (SC-012)
+
+Declared in the [plan](plan.md#ceiling-rerun-under-load). The busy loops here are 24, not six. Every log is kept.
+
+```sh
+CPUS=${CPUS:-0-5}
+mkdir -p target/hf910-disk/ceiling
+for i in $(seq 1 24); do taskset -c "$CPUS" sh -c 'while :; do :; done' & done
+for i in 1 2; do
+  sh -c "while :; do dd if=/dev/zero of=target/hf910-disk/load.$i bs=4k count=256 oflag=dsync 2>/dev/null; done" &
+done
+for FEATURES in "" --all-features; do
+  for i in $(seq 1 50); do
+    tmp=$(mktemp -d "$PWD/target/hf910-disk/one.XXXXXX")
+    log="target/hf910-disk/ceiling/${FEATURES:-default}.$i.log"
+    status=0
+    TMPDIR="$tmp" taskset -c "$CPUS" cargo test -p handfest-ledger $FEATURES --locked \
+      --test read_beside_writer_tests -- --test-threads=24 --nocapture >"$log" 2>&1 || status=$?
+    echo "$i $FEATURES status=$status $log load=$(cut -d' ' -f1-3 /proc/loadavg)"
+    rm -rf "$tmp"
+  done
+done
+kill $(jobs -p)
+grep -h -E '^(blocking writer with journal|killed writer, zeroed magic|same, beside a second reader)' \
+  target/hf910-disk/ceiling/*.log
 ```
 
 ### Preserved concurrency tests (SC-003)
@@ -100,7 +136,7 @@ for name in \
   fails=0
   for i in $(seq 1 "$RUNS"); do
     tmp=$(mktemp -d "$PWD/target/hf910-disk/one.XXXXXX")
-    TMPDIR="$tmp" taskset -c 0-5 cargo test -p handfest-ledger $FEATURES --locked "$name" \
+    TMPDIR="$tmp" taskset -c "${CPUS:-0-5}" cargo test -p handfest-ledger $FEATURES --locked "$name" \
       >"$tmp.log" 2>&1 || { fails=$((fails + 1)); echo "FAIL $name $tmp.log"; }
     grep -q "^test .*$name \.\.\. " "$tmp.log" || echo "NOT RUN $name $tmp.log"
     rm -rf "$tmp"
@@ -112,7 +148,7 @@ done
 
 ### Wait measurement (FR-004)
 
-The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, time in microseconds, and for a candidate writable statement the busy handler's time. Apply each patch to its own disposable worktree, start the competing load and run the campaign on disk only:
+The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, value, and for a candidate writable statement the busy handler's time. The value is a time in microseconds, except for `lookup_count`, which is the number of lookups of one call; `lookup_longest` is that call's longest lookup. Apply each patch to its own disposable worktree, start the competing load and run the campaign on disk only:
 
 ```sh
 git worktree add --detach target/hf910-wait-base 4e64623
@@ -147,16 +183,24 @@ The summary must name the ledger of every measured test for its revision. A miss
 | Killed writer, zeroed magic, new open, absence provable | `Integrity` | `Integrity` |
 | Killed writer, zeroed magic, open reader, absence provable | snapshot | `Integrity` |
 | Killed writer, zeroed magic, new open, absence not provable | `Integrity` | `Storage`, `writer not established:`, 5 s to 6 s |
-| Killed writer, zeroed magic, open reader, absence not provable | snapshot | snapshot |
+| Killed writer, zeroed magic, open reader, environment rules out a proof | snapshot | snapshot, at once |
+| Killed writer, zeroed magic, open reader, table never lists the own lock | snapshot | snapshot, no earlier than 500 ms |
+| Killed writer, zeroed magic, misses and proofs interleaved | snapshot on a reader | `Integrity` at both callers |
+| Killed writer, zeroed magic, one proof then only misses | snapshot on a reader | `Storage`, `writer not established:`, at the bound |
+| Live writer, table that sometimes omits it | snapshot on a reader | snapshot, no recovery report |
+| Journal open or writable open of one ledger held back | not applicable | another ledger is opened and verified while it is held |
+| No descriptor left at the journal or header open | `Integrity` | `Storage` |
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
 
 Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists the test's own read lock under the device and inode that `stat` gives for the ledger. A btrfs subvolume or an overlay mount can fail the second condition in the initial namespace. If the second condition holds but `/proc` is mounted with `hidepid` and `/proc/2/comm` cannot be read, the test cannot decide. It accepts either candidate outcome when both callers agree, and prints which one it saw. Record that line.
 
-The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
+The gate tests also run the zeroed-magic cases with supplied, withheld and interleaved evidence, so each outcome is asserted in any namespace. The base column of the rows about supplied tables is the base behaviour of an open reader, which runs no journal check.
 
 - On the campaign host, candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated. Base failures there are reported and do not count against SC-002.
 - On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)). A call that returns the right error a second or more after the bound is not one of these: it is a defect.
+- The `lock_registry` sites each take the mutex for memory only. Reading them is a check beside the held-call tests, not in place of them.
+- The lookup-count test prints its count and elapsed time; the count is at most the elapsed milliseconds plus one.
 - The recorded base stage A holds the required disk failures.
 - Memory results are listed but support no reliability claim.
 - Record host, filesystem types, PID namespace, revision, the `crates/handfest-ledger` tree hash, the size of `/proc/locks`, feature set, load, round count and every result. Logs and scratch data stay out of the commit.

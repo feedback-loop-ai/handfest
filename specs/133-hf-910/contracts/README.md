@@ -12,18 +12,26 @@ Documented slow-disk limit: the 5 s includes the time other writers spend syncin
 
 Writable and in-memory handles: the same 5 s for a lock wait, the same error (`LedgerError::Storage`, `database is locked`), now asked again every 1 ms. Two lock waits inside one statement share the 5 s, as with SQLite's own timeout.
 
-Documented evidence limit: the writer of a journal that SQLite would read through is established only from the Linux lock table. Without a listed writer, absence is trusted only in the initial PID namespace with a table that lists the reader's own lock. Otherwise a new open waits for the journal and fails at 5 s as writer not established, and an open reader returns the committed snapshot.
+Documented evidence limit: the writer of a journal that SQLite would read through is established only from the Linux lock table. Without a listed writer, absence is trusted only in the initial PID namespace with a table that lists the reader's own lock. A new open whose writer is not established waits for the journal and fails at 5 s. An open reader returns the committed snapshot only where the evidence is permanently unavailable: at once where the environment rules out a proof (no table, not permitted, not Linux, another PID namespace), and after 500 ms where repeated lookups never list its own lock. Once a call has had a proof of absence, or if it reaches 5 s first, it fails instead.
+
+A waiting call looks up the lock table at most once per millisecond waited, plus the first time. A blocked reader still asks for the lock every 50 µs.
+
+Documented independence: the crate holds no process-wide lock across a disk call or a connection open, so a ledger whose disk does not answer does not hold back opens and audits of another ledger. Locks inside SQLite and the kernel are not covered.
 
 | Situation | Result | Message |
 | --- | --- | --- |
 | Writer does not block readers, and either no hot journal exists or the writer is listed | committed snapshot | none |
-| Writer not established, already open reader | committed snapshot | none |
+| Open reader, evidence permanently unavailable | committed snapshot, at once or after 500 ms as above | none |
 | Blocking writer releases within 5 s | committed snapshot | none |
 | New open, writer not established, journal clears within 5 s | committed snapshot | none |
 | New open, writer not established, journal still there at 5 s | `LedgerError::Storage` | starts `writer not established:`, names the journal and says it may need recovery |
+| Open reader, neither a writer nor permanently unavailable evidence established at 5 s | `LedgerError::Storage` | the same `writer not established:` message |
 | Writer blocks beyond 5 s, listed or not | `LedgerError::Storage` | starts `ledger busy:` and names the 5 s wait |
-| Recovery established on every pass for 500 ms | `LedgerError::Integrity` | existing `hot rollback journal '<path>' requires recovery before read-only audit` |
-| Symlinked, non-file, unreadable or database-header journal, new open or already open reader, with or without a writer | `LedgerError::Integrity`, first occurrence | the existing new-open message |
+| Recovery established and nothing against it for 500 ms | `LedgerError::Integrity` | existing `hot rollback journal '<path>' requires recovery before read-only audit` |
+| Symlinked, non-file, unreadable or database-header journal, new open or open reader, with or without a writer | `LedgerError::Integrity`, first occurrence | the existing new-open message |
+| Journal header read fails other than by interruption | `LedgerError::Integrity`, first occurrence | `cannot read non-empty rollback journal '<path>': <error>` |
+| Journal header read interrupted | resumed, no result of its own | none |
+| Ledger or journal open fails for lack of file descriptors | `LedgerError::Storage`, first occurrence | the existing open-failure text with the OS error |
 | WAL sidecar, bad header, replaced path | unchanged | unchanged |
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
@@ -34,26 +42,31 @@ No refusal returns a partial snapshot or changes the database or a sidecar.
 
 ### Trust boundaries
 
-The database, its journal, the lock table and the namespace link are local inputs. The table and link are kernel data, read only when a journal looks hot. A listed writer excuses a journal only when SQLite also grants the read lock. The evidence paths are not configurable through any public API. All hash chain, quota and revocation verification still runs on every accepted snapshot.
+The database, its journal, the lock table and the namespace link are local inputs. The table and link are kernel data, read only when a journal looks hot, and one table read can omit entries. A listed writer excuses a journal only when SQLite also grants the read lock. The evidence paths are not configurable through any public API. All hash chain, quota and revocation verification still runs on every accepted snapshot.
 
 ## Compatibility
 
 No migration. Existing ledgers, receipts, checkpoints and witness files are read as before.
 
-"Established" below means the reader can prove whether a writer exists. "Not established" means no listed writer and one of: no table, a non-initial PID namespace, or a table without the reader's own lock.
+"Established" below means the reader can prove whether a writer exists. "Unavailable" means no listed writer and evidence that is permanently unavailable. Six reports change by intent: (1) an open reader's invalid journal is `Integrity`; (2) an open reader's persisted hot journal is `Integrity`; (3) an open reader that reaches its bound without establishing either case is `Storage`; (4) a busy writer is no longer recovery required; (5) a new open with the writer not established is `Storage` at the bound; (6) descriptor shortage at an open of the ledger or journal is `Storage`.
 
 | Case | Base | Candidate |
 | --- | --- | --- |
 | Uncommitted writer, listed, new open | `Integrity` after 500 ms | committed snapshot |
-| Uncommitted writer, not established, new open | `Integrity` after 500 ms | snapshot when the journal clears within 5 s, else `Storage`, writer not established |
+| Uncommitted writer, unavailable, new open | `Integrity` after 500 ms | snapshot when the journal clears within 5 s, else `Storage`, writer not established |
 | Uncommitted writer, open reader | committed snapshot | same |
 | Writer blocking with a synced journal, new open | `Integrity` after 500 ms | wait, then snapshot or busy |
 | Persisted synced journal, new open | `Integrity` after 500 ms | same |
 | Persisted synced journal, open reader | `Storage` | `Integrity` after 500 ms |
 | Abandoned zero-magic journal, established, new open | `Integrity` after 500 ms | same |
 | Abandoned zero-magic journal, established, open reader | snapshot | `Integrity` after 500 ms |
-| Abandoned zero-magic journal, not established, new open | `Integrity` after 500 ms | `Storage`, writer not established, after 5 s |
-| Abandoned zero-magic journal, not established, open reader | snapshot | same |
+| Abandoned zero-magic journal, unavailable, new open | `Integrity` after 500 ms | `Storage`, writer not established, after 5 s |
+| Abandoned zero-magic journal, unavailable by environment, open reader | snapshot | same |
+| Abandoned zero-magic journal, own lock never listed, open reader | snapshot | snapshot after 500 ms |
+| Abandoned zero-magic journal, proof then only misses until the bound, either caller | `Integrity` at open, snapshot on a reader | `Storage`, writer not established, after 5 s |
+| Open reader that reaches its bound without establishing either case | snapshot | `Storage` |
+| Journal header read fails (not interrupted) | taken for hot | `Integrity` at once |
+| No file descriptor left at the journal or ledger header open | `Integrity` | `Storage` |
 | Symlinked, non-file, unreadable or database-header journal, new open | `Integrity` | same |
 | Symlinked, non-file, unreadable or database-header journal, open reader | snapshot beside a live writer; otherwise snapshot or `Storage` | `Integrity` |
 | Open reader in a process that retains 64 descriptors beside a writable handle | snapshot | same |
@@ -61,5 +74,7 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Longest writer wait in one open | about 10.5 s | 5 s |
 | Writable handle behind a lock | asks again after sleeps of up to 100 ms; `database is locked` after 5 s | asks again every 1 ms; same error and bound |
+
+A call on one ledger no longer waits for another ledger's descriptor work or connection open. Under concurrent opens the retained pool can be refused at the cap where serialized callers would have been refused too; a path swapped during an access can exceed it by the accesses in flight.
 
 Containers usually run outside the initial PID namespace, and macOS has no lock table. There, an abandoned zero-magic journal is still refused at a new open, but it is no longer named as needing recovery, and each such open takes 5 s.
