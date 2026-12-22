@@ -34,12 +34,12 @@ Nothing new is persisted. The ledger schema, receipt encoding and stored rows ar
 | `tenant` | required in `multi`, forbidden in `single`; `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` | `RuleTenantMissing`, `RuleTenantForbidden`, `InvalidTenant` |
 | `resource_kind`, `resource_pattern` | a valid `ResourceSel` | `InvalidValue` |
 | `actions` | at least one `ActionPat`, no repeats | `NoActions`, `InvalidValue`, `Duplicate` |
-| `owners` | at least one `KeyId`, no repeats, no wildcard form | `NoOwners`, `InvalidValue`, `Duplicate` |
+| `owners` | at least one `KeyId`, no repeats, no entry containing `*` | `NoOwners`, `OwnerWildcard`, `InvalidValue`, `Duplicate` |
 | `require` | array, possibly empty, no repeated pair | `MissingField`, `Duplicate` |
 | `evidence` | `identity`, `human_signature`, `qualified_human_signature`, `organizational_seal`, `user_presence`, `user_verification` | `InvalidValue` |
 | `hop` | `root`, `leaf`, `every` | `InvalidValue` |
 
-Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForbidden`, and `TenantId::parse` with `InvalidTenant`. An owner key with a scheme no verifier knows is accepted and never matches. A test ties the six names to `EvidenceRequirement`'s `Display`.
+Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForbidden`, and `TenantId::parse` with `InvalidTenant`. An owner key with a scheme no verifier knows is accepted and never matches. The `*` check comes before `KeyId::parse`, which accepts `ed25519:*`, so that entry, `ed25519:ab*` and a bare `*` are all `OwnerWildcard`. A test ties the six names to `EvidenceRequirement`'s `Display`.
 
 ### Transient types
 
@@ -50,7 +50,7 @@ Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForb
 | `TenantId` | validated text | No wildcard character |
 | `TrustBinding` | policy and optional tenant | Tenant present exactly when the policy is multi-tenant |
 | `TrustDenial` | identity, optional tenant, `TrustCause` | `Display` is the receipt reason |
-| `TrustCause` | `NoApplicableRule`, `UntrustedOwnerRoot`, `UnmetEvidence { hop, requirement }`, `EvidenceBinding { hop, requirement, source }` | Closed set |
+| `TrustCause` | `NoApplicableRule`, `UntrustedOwnerRoot`, `UnmetEvidence { hop, requirement }`, `EvidenceBinding { hop, source }` | Closed set |
 | `TrustRuling` | verdict, receipt, optional `TrustDenial` | A denial is present exactly when the policy refused |
 | `GateInputs` | the seven existing gate arguments | Borrowed only |
 | `TrustMode` (pep) | `Unpinned` or `Pinned(TrustBinding)` | Comes only from `resolve_trust_mode` |
@@ -61,23 +61,24 @@ Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForb
 1. Run the existing gate. A denial is returned as it is.
 2. Select the rules whose tenant equals the binding's tenant (absent equals absent), whose resource kind and pattern match and whose actions match. None gives `NoApplicableRule`.
 3. If the root signer key is missing from any selected owner set, give `UntrustedOwnerRoot`.
-4. Unite the selected requirements into a sorted set of `(hop index, requirement)`. `root` is 0, `leaf` is the last index, `every` is all of them.
-5. Ask each pair in order. The first unsatisfied answer gives `UnmetEvidence`; the first error gives `EvidenceBinding`.
-6. Otherwise return the gate's permit and receipt.
+4. For every hop from 0 to the leaf, whether or not a requirement selects it and also when every `require` is empty, inspect its attached evidence. The first error gives `EvidenceBinding` for that hop. A grant with no attachment gives no error.
+5. Unite the selected requirements into a sorted set of `(hop index, requirement)`. `root` is 0, `leaf` is the last index, `every` is all of them.
+6. Ask each pair in order. The first answer that is not `Ok(Satisfied)` gives `UnmetEvidence`.
+7. Otherwise return the gate's permit and receipt.
 
-Binding is checked where evidence is consulted. A grant on a hop no requirement selects is not asked, as today.
+Stage 4 finishes before stage 6 starts, so a binding failure on any hop is reported ahead of unmet evidence on a lower one. The check in stage 4 is one private helper over the public `VerifiedMandate::inspect` with a fixed category; the status is discarded.
 
 A refusal builds a new receipt from the gate's chain IDs, the raw request, the same time and previous hash, through the same private builder the gate uses.
 
 ### Discovery foreclosure
 
-Used only by MCP `tools/list`. With a static resource ID, apply steps 2 to 5. With a resource ID taken from arguments, take the rules that match tenant, kind and action under any pattern. Apply steps 3 to 5 to each alone, which splits them into admitting and refusing rules. For each `ON` pattern `p` of that kind in the leaf grant and each admitting rule with pattern `q`, the pair is dead when one of these holds:
+Used only by MCP `tools/list`. With a static resource ID, apply steps 2 to 6. With a resource ID taken from arguments, take the rules that match tenant, kind and action under any pattern. Apply steps 3 to 6 to each alone, which splits them into admitting and refusing rules. For each `ON` pattern `p` of that kind in the leaf grant and each admitting rule with pattern `q`, the pair is dead when one of these holds:
 
 - no string matches both `p` and `q`
 - some refusing rule's pattern subsumes `p`
 - some refusing rule's pattern subsumes `q`
 
-Foreclose when every pair is dead, which includes having no admitting rule or no such `ON` pattern. An empty chain forecloses.
+A chain with a binding failure therefore has no admitting rule. Foreclose when every pair is dead, which includes having no admitting rule or no such `ON` pattern. An empty chain forecloses.
 
 An omitted tool can never be permitted. A permitted resource must match some `p`, because every hop's `ON` is checked, and at least one rule, none of which refuses. So it matches some admitting `q`, and no refusing pattern matches it, which makes that pair live. The converse is not claimed. If only several refusing patterns together cover a pair, the tool stays listed and its calls are refused, as FR-011 allows.
 

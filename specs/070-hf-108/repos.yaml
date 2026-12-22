@@ -41,6 +41,7 @@
         "crates/handfest-cli/tests/webauthn_p256_cli_tests.rs",
         "crates/handfest-cli/tests/witness_cli_tests.rs",
         "crates/handfest-cli/tests/trust_cli_tests.rs",
+        "crates/handfest-cli/tests/common/fake_ots.rs",
         "crates/handfest-cli/tests/trust_compat_tests.rs",
         "crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json",
         "crates/handfest-mcp/src/main.rs",

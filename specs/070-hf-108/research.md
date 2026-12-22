@@ -62,3 +62,16 @@ Templates with `--unpinned` would keep the old first-run experience but make unp
 ### Rejected additions
 
 A policy builder API, hot reload, "any of" requirements, an owner wildcard and a parser for the reason line have no consumer in this story.
+
+### Choices added after the first review
+
+The specification now requires binding on every hop, a policy in every witness setting and a refusal of any owner entry containing `*`. These are the design alternatives.
+
+| Choice | Chosen | Alternative and why not |
+| --- | --- | --- |
+| How every hop is checked | A separate first pass over the public `VerifiedMandate::inspect`, discarding the status | A new binding method in `evidence.rs` reads more directly but edits a file that HF-107 still has under review, for one caller. Asking inside the requirement loop cannot report a binding failure ahead of unmet evidence, and never reaches a hop no rule selects |
+| Where `check` chooses the pinned or unpinned call | One helper in `witness.rs`, generic over `TrustPolicyLedger`, used by both witness modes | One call in each branch is two places to forget the binding, one of them compiled only with a feature that `ci.yml` does not enable |
+| Room for the new `check` flags | A `CheckCliArgs` struct in `check.rs`, the pattern `Init`, `Request` and `Revoke` use | A wrapper that only shortens `run` leaves `main.rs` at 797 of 800 lines |
+| Stub for the witnessed `check` tests | Move the existing script to `tests/common/fake_ots.rs` | A second copy in the new test file duplicates about sixty lines of proof format |
+
+The binding pass costs one retained-projection comparison per hop on each permit. It buys refusal of an altered grant that no rule happens to select, as [house rules §7](../../docs/house-rules.md) asks. It reads evidence through an HF-107 interface, so RA-1 must be rechecked.

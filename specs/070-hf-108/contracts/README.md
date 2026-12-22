@@ -46,9 +46,9 @@ Decision outputs keep their present shapes. A policy refusal appears as the exis
 | --- | --- |
 | `HANDFEST_TRUST_POLICY` | Forwarded as `--trust-policy` |
 | `HANDFEST_TENANT` | Forwarded as `--tenant` |
-| `HANDFEST_UNPINNED` | `1` forwards `--unpinned`; unset, empty or `0` does not; any other value blocks |
+| `HANDFEST_UNPINNED` | `1` forwards `--unpinned`; unset, empty or `0` does not; any other value, including one that is not UTF-8, blocks with `trust_unpinned_invalid` |
 
-The hook itself requires exactly one of policy and unpinned, with the same two choice codes, naming the variables. A set but empty policy or tenant variable blocks with `missing_config`. It recognizes `trust_config_failed` with the codes above and reports that code. Every failure exits 2.
+The hook checks the unpinned value first, with or without a policy, and then itself requires exactly one of policy and unpinned, with the same two choice codes, naming the variables. Both checks precede the `handfest check` call. A set but empty policy or tenant variable blocks with `missing_config`. It recognizes `trust_config_failed` with the codes above and reports that code. Every failure exits 2.
 
 ### Cause grammar
 
@@ -56,10 +56,10 @@ The hook itself requires exactly one of policy and unpinned, with the same two c
 trust-policy <sha256:hex> [tenant="<id>"] cause=no_applicable_rule
 trust-policy <sha256:hex> [tenant="<id>"] cause=untrusted_owner_root
 trust-policy <sha256:hex> [tenant="<id>"] cause=unmet_evidence hop=<n> requirement=<name>
-trust-policy <sha256:hex> [tenant="<id>"] cause=evidence_binding hop=<n> requirement=<name> error="<binding error>"
+trust-policy <sha256:hex> [tenant="<id>"] cause=evidence_binding hop=<n> error="<binding error>"
 ```
 
-`tenant` appears only for a multi-tenant binding. `<binding error>` is the fixed `Display` text of `EvidenceBindingError`; inspection can return only the inconsistent act, signer and proof variants, none of which carries input. No action, resource, actor or header text enters the line. The receipt's own action and resource fields stay escaped as today. No existing denial reason begins with `trust-policy `.
+`tenant` appears only for a multi-tenant binding. The hop of a binding failure is the lowest one that has one and need not be selected by any requirement, so the line names no requirement. `<binding error>` is the fixed `Display` text of `EvidenceBindingError`; inspection can return only the inconsistent act, signer and proof variants, none of which carries input. No action, resource, actor or header text enters the line. The receipt's own action and resource fields stay escaped as today. No existing denial reason begins with `trust-policy `.
 
 ### Library
 
@@ -94,7 +94,7 @@ McpProxy::with_trust_policy(self, TrustBinding) -> Self
 HttpProxy::with_trust_policy(self, TrustBinding) -> Self
 ```
 
-Every `TrustPolicyLedger` implementation must rule through `TrustBinding::authorize` with revocations, usage and tip read inside the same atomic write, charge only on permit and fail closed. `authorize` and `authorize_at` on a configured engine apply the binding. A caller that writes through `ledger_mut` with the policy-free ledger methods makes a policy-free decision; the rustdoc says so.
+`AnchoredLedger` applies the binding in every `WitnessPolicy`, `Disabled` included. Every `TrustPolicyLedger` implementation must rule through `TrustBinding::authorize` with revocations, usage and tip read inside the same atomic write, charge only on permit and fail closed. `authorize` and `authorize_at` on a configured engine apply the binding. A caller that writes through `ledger_mut` with the policy-free ledger methods makes a policy-free decision; the rustdoc says so.
 
 A trusted embedding server serving several tenants holds one binding per tenant and chooses from its own authenticated context.
 

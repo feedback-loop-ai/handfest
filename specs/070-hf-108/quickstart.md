@@ -31,6 +31,7 @@ At each commit of the [order of work](plan.md#order-of-work), not only at the en
 export CARGO_NET_OFFLINE=true
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 
 cargo test --locked -p handfest-ledger --features witness-ots
@@ -48,13 +49,13 @@ python3 -I scripts/hf108-compat-capture.py target/debug/handfest --unpinned
 python3 -I scripts/hf108-compat-capture.py target/debug/handfest \
     --trust-policy crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json
 
-cargo test --workspace --locked hf108_
+cargo test --workspace --all-features --locked hf108_
 hf108_cov=$(mktemp -d)
 cargo +nightly llvm-cov --branch --workspace --all-features --locked \
     --json --output-path "$hf108_cov/coverage.json"
 ```
 
-The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence.
+The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence. The witnessed `check` tests exist only in a `witness-ots` build on Unix, and `ci.yml` enables no such feature, so the `-p handfest-cli --features witness-ots` run must list `hf108_check_witnessed_permit` and `hf108_check_witnessed_refusal`. They put the disposable `ots` stub of `tests/common/fake_ots.rs` on `PATH`; no real `ots` client or calendar is used.
 
 ### 3. Operator walkthrough
 
@@ -95,7 +96,7 @@ done)
 | Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
 | Candidate commands | All exit 0 |
 | Documentation checks | Every command exits 0; the code loop names the first missing code |
-| Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
+| Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, `witness.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
 
 ### Guard removal
 
@@ -116,10 +117,15 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Every overlapping rule consulted | `hf108_overlap_order_independent` |
 | Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |
 | Only satisfied passes | `hf108_claimed_and_absent_refused` |
-| Binding error refuses | `hf108_misbound_evidence_refused` |
+| Binding stage, removed so that a failure on a selected hop reads as unmet | `hf108_misbound_evidence_refused` |
+| Binding checked on every hop, narrowed to selected hops | `hf108_unselected_hop_binding_refused` |
+| Binding reported before unmet evidence, moved into the requirement loop | `hf108_binding_precedes_unmet` |
+| Owner entry containing `*` refused | `hf108_owner_wildcard_refused` |
 | Existing denial returned first | `hf108_existing_denial_unchanged` |
 | Ruling inside the transaction, no charge | `hf108_refusal_uncharged_atomic` |
-| Witnessed path applies the policy | `hf108_witnessed_refusal` |
+| Witnessed path applies the policy, one control each for `SyncStrict` and `BatchEvery` | `hf108_witnessed_refusal` |
+| Disabled witness delegates to the policy method, replaced by the policy-free method | `hf108_disabled_witness_refusal` |
+| `check --witness ots` applies the binding, replaced by the policy-free call | `hf108_check_witnessed_refusal`, run with `--features witness-ots` |
 | Binding kept across reload | `hf108_reload_keeps_policy` |
 | Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
 | Discovery omits only certain refusals: treat a refusing rule that covers neither pattern as covering | `hf108_discovery_foreclosure` |
@@ -137,10 +143,11 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Invalid pattern, action, owner, evidence and hop values | `hf108_invalid_values_refused` |
 | Flags resolved before the ledger opens, one control per binary with resolution moved below the open | `hf108_refusal_precedes_ledger` in the CLI, MCP, exec and HTTP trust tests |
 | Hook refuses a set but empty policy or tenant variable | hook case `hf108 empty variables` |
-| Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty | hook case `hf108 unpinned value` |
+| Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty, with `trust_unpinned_invalid`, with and without a policy | hook case `hf108 unpinned value` |
 | Hook recognizes `trust_config_failed` and its codes | hook case `hf108 startup codes` |
 | Hook exactly-one check | hook case `hf108 hook choice` |
 | Hook forwards the tenant, dropped and then sent under another flag name | `hf108_hook_shared_cases`, on `permit_two_tenants` and `other_tenant_owner` |
 | Hook forwards the policy, replaced by `--unpinned` | `hf108_hook_shared_cases`, on `other_owner` |
 | Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |
+| Existing `start_idx < len(proxy_args)` bounds assert in `consume_separate_flag_values` | hook suite self-test `missing-now-value`. Without the assert the suite ends in `IndexError` instead of the required refusal text; that is the expected failure of this control |
 | Templates name a policy | `assert_mcp_args_safe` on the shipped templates, and hook case `hf108 template flags` on the installed copies |
