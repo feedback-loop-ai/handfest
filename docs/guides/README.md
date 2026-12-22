@@ -14,6 +14,7 @@ Task-oriented guides for setting up Handfest, signing mandates with hardware key
 | Run `handfest-approver` as a `systemd --user` daemon (`--prompt auto` for desktop & SSH/`tmux`) | [Quickstart § 3](quickstart.md#3-start-handfest-approver-manual-or-systemd---user) & [`plugins/systemd/handfest-approver.service.example`](../../plugins/systemd/handfest-approver.service.example) |
 | Deploy with a physical YubiKey on macOS, Linux desktop, SSH (`tmux` / `RemoteForward`), or Windows WSL2 (`usbipd-win`) | [Quickstart § 6](quickstart.md#6-yubikey--deployment-topologies) & [Security Model](../security-model.md#deployment-topology-trust-boundaries) |
 | Request, sign, verify, check, revoke, and audit mandates | [Quickstart § 4](quickstart.md#4-request-verify-enforce-revoke-and-audit) |
+| Fix the meaning of a grant's terms with a signed domain profile, or move an existing chain to one | [Domain Profiles](domain-profiles.md) |
 | Enable external OpenTimestamps checkpoint witnessing (`--features witness-ots`) | [Quickstart § 4.5](quickstart.md#45-audit-and-optional-external-witnessing) |
 | Wire `handfest-mcp` into `agy`, Claude Code, Codex, `dsh`, or Qoder | [Quickstart § 5](quickstart.md#5-wire-handfest-mcp-across-ai-harnesses) & [`plugins/README.md`](../../plugins/README.md) |
 | Configure Claude Code non-MCP `PreToolUse` hook | [`plugins/README.md`](../../plugins/README.md) & [`plugins/claude-code/settings.example.json`](../../plugins/claude-code/settings.example.json) |

@@ -7,6 +7,8 @@ use super::walkthrough::review::{MappingFault, PolicyCause};
 use super::walkthrough::{authenticate, compare_outputs, software_key, source_hop};
 use super::*;
 
+const GUIDE: &str = include_str!("../../../../docs/guides/domain-profiles.md");
+
 type Change = fn(&mut Bench);
 /// Changes the mapping array that a record holds at the given pointer.
 type Remap = fn(&mut Value, &str);
@@ -40,6 +42,92 @@ fn block<'a>(review: &'a str, from: &str, until: &str) -> &'a str {
 fn chains_of_one_to_three_hops_are_reviewed_and_released_whole() {
     for len in [1, 2, 3] {
         Bench::new(chain(len)).accepted();
+    }
+}
+
+/// The guide's one marked comparison, after which it signs nothing.
+fn comparison() -> &'static str {
+    let [begin, end] = ["begin", "end"].map(|side| format!("<!-- hf201 comparison: {side} -->\n"));
+    assert_eq!(
+        [&begin, &end].map(|mark| GUIDE.matches(mark.as_str()).count()),
+        [1, 1]
+    );
+    let fenced = block(GUIDE, &begin, &end);
+    let (before, after) = GUIDE.split_once(fenced).unwrap();
+    assert!(!before.contains("$private/released") && !after.contains("\" sign "));
+    fenced
+        .strip_prefix("```bash\n")
+        .unwrap()
+        .strip_suffix("```\n")
+        .unwrap()
+}
+
+/// Direct unsigned check of the drafts up to `hop`.
+fn preflights(bench: &Bench, hop: usize) -> bool {
+    let operand = bench.plan["profile"].as_str().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_handfest"))
+        .args(["profile-preflight", "--profile", operand, "--"])
+        .args((0..=hop).map(|hop| bench.draft_path(hop)))
+        .output()
+        .unwrap();
+    output.status.success()
+}
+
+#[test]
+fn the_comparison_in_the_guide_stops_every_difference_before_signing() {
+    let comparison = comparison();
+    let restrictions = [
+        "WHERE billing.total <= 100.0\n",
+        "\n  AND change.region == \"eu\"",
+    ];
+    let clause = format!("PROFILE {}\n", pin(DEFINITION));
+    let digest = clause.trim_end().rsplit(' ').next().unwrap();
+    let other = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    for (hop, restriction) in restrictions.into_iter().enumerate() {
+        let mut bench = Bench::new(chain(2));
+        let drafts = bench.drafts.clone();
+        for (from, to, valid) in [
+            (restriction, "", true),
+            (&clause, "", false),
+            ("review.local.v1", "review.local.v2", false),
+            (digest, other, false),
+        ] {
+            reword(&mut bench, hop, from, to, false);
+            assert_eq!(preflights(&bench, hop), valid, "{from}");
+            let outcome = bench.guided(comparison);
+            bench.refused(&outcome, &format!("policy mismatch at hop {hop}"));
+            assert_eq!(bench.trace(), Vec::<String>::new());
+            bench.drafts.clone_from(&drafts);
+            bench.renew();
+        }
+        let (start, end) = (bench.hops[hop].start - 1, bench.hops[hop].end + 1);
+        for (member, line, time) in [("valid_from", "start", start), ("valid_until", "end", end)] {
+            let time = format_rfc3339_utc(time);
+            put(&mut bench.plan, &format!("/hops/{hop}/{member}"), time);
+            let outcome = bench.guided(comparison);
+            bench.refused(&outcome, &format!("{line} mismatch at hop {hop}"));
+            assert_eq!(bench.trace(), ["keyid 0", "keyid 1"]);
+            bench.renew();
+        }
+        bench.released(&bench.guided(comparison));
+
+        let output = Command::new(env!("CARGO_BIN_EXE_handfest"))
+            .args([
+                "verify",
+                "--profile",
+                bench.plan["profile"].as_str().unwrap(),
+            ])
+            .args([0, 1].map(|hop| bench.out().join(format!("hop-{hop}.json"))))
+            .output()
+            .unwrap();
+        let ids: Vec<_> = drafts.iter().map(|words| id(words).to_string()).collect();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!({
+                "status": "verified", "hops": 2, "chain_ids": ids,
+                "profile": {"id": "review.local.v1", "digest": digest}
+            })
+        );
     }
 }
 
@@ -783,6 +871,13 @@ fn unsafe_or_blank_text_is_refused_at_its_hop_before_anything_is_shown() {
             "unsafe review text at hop 1",
         );
     }
+    // An unsafe signed anchor is refused as text even where both records name a safe one.
+    let mut hops = chain(2);
+    hops[1].anchor = format!("anchor{BIDI}");
+    let mut anchored = Bench::new(hops);
+    put(&mut anchored.plan, "/hops/1/anchor_id", "anchor-1");
+    put(&mut anchored.approved, "/hops/1/anchor_id", "anchor-1");
+    anchored.both_refused("unsafe review text at hop 1");
     for (record, pointer) in [
         ("plan", "/hops/1/anchor_id"),
         ("approved", "/hops/1/anchor_id"),

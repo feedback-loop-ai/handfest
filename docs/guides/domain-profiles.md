@@ -92,3 +92,170 @@ Profile failures of the CLI exit 1 with one JSON object on stderr, `{"code":…,
 | Signed terms | `profile_action_not_allowed`, `profile_resource_not_matched`, `profile_predicate_failed`, `profile_calls_exhausted`, `profile_calls_overflow`, `profile_sum_exceeded`, `profile_sum_overflow`, `profile_sum_negative_limit`, `profile_sum_negative_delta`, `profile_sum_negative_usage` |
 
 Signatures, chain structure and active revocations are settled before any of these.
+
+## 5. Move an existing chain to a profile
+
+An existing grant cannot gain a profile. Its issuer signs a replacement, and so does every later issuer in the chain. The repository has a local example that does this safely: `review` shows what the replacement would mean, and `issue` signs it only if it matches a record the issuer approved separately.
+
+> [!IMPORTANT]
+> The example is for Unix, one operator and disposable `handfest keygen` keys. It takes no hardware key and does not talk to the approver daemon.
+
+The commands below make a chain of three grants and replace it. Run them in one shell, from the repository root. They need `jq`.
+
+### 5.1 Prepare the old chain and the drafts
+
+```bash
+cargo build --offline --locked -p handfest-cli --bin handfest --example domain_profile_migration
+handfest=$PWD/target/debug/handfest
+migrate=$PWD/target/debug/examples/domain_profile_migration
+definition=$PWD/docs/examples/domain-profiles/mail-v1.json
+digest=sha256:$(sha256sum "$definition" | cut -d ' ' -f 1)
+
+umask 077
+cd "$(mktemp -d)"
+private=$(mktemp -d)
+from=2026-11-26T10:00:00Z until=2026-11-26T20:00:00Z
+for n in 0 1 2 3; do "$handfest" keygen --out "key-$n.json" > "id-$n"; done
+
+# grant HOP HEADER TERMS: hop N is issued by key N to key N+1
+grant() {
+    kind=agent; [ "$1" = 0 ] && kind=human
+    printf 'HANDFEST v1\n%bFROM %s "P%d" (key: %s)\nTO agent "P%d" (key: %s)\n' \
+        "$2" "$kind" "$1" "$(cat "id-$1")" "$(($1 + 1))" "$(cat "id-$(($1 + 1))")"
+    printf 'DELEGATION max %d %s\n%b\nLIMIT %d calls\n' \
+        "$((2 - $1))" "$([ "$1" = 1 ] && echo hop || echo hops)" "$3" "$((5 - $1))"
+}
+old='ALLOW smtp.send\nON box "mailbox/*"\nWHERE bytes <= 64'
+new='ALLOW mail.send\nON mailbox "mailbox/*"\nWHERE message.size <= 64'
+old_parent= new_parent=
+for n in 0 1 2; do
+    grant $n "$old_parent" "$old" > "old-$n.handfest"
+    old_parent="PARENT $("$handfest" sign --mandate "old-$n.handfest" --key "key-$n.json" \
+        --anchor-id "desk-$n" --valid-from $from --valid-until $until --out "old-$n.json")\n"
+    grant $n "PROFILE mail.delivery.v1 $digest\n$new_parent" "$new" > "new-$n.handfest"
+    new_parent="PARENT sha256:$(sha256sum "new-$n.handfest" | cut -d ' ' -f 1)\n"
+done
+"$handfest" verify old-0.json old-1.json old-2.json
+```
+
+The ID of a grant is the SHA-256 of its canonical text, so each draft can name its new parent before anything is signed. A draft that still names the old parent is refused.
+
+### 5.2 Propose a mapping and review it
+
+`working.json` lists the inputs of each hop, root first. Every clause of the old grant is mapped to the clause that replaces it, with its meaning in one line.
+
+```bash
+jq -n --arg profile "mail.delivery.v1@$digest=$definition" --arg from $from --arg until $until '
+    ["Same delegation depth", "SMTP submission is sending one message", "The same mailboxes",
+     "The size limit counts the encoded message", "Same number of calls"] as $meanings
+    | {$profile, hops: [range(3) as $n | {
+        source: "old-\($n).json", draft: "new-\($n).handfest", key: "key-\($n).json",
+        anchor_id: "desk-\($n)", valid_from: $from, valid_until: $until,
+        proposed_mapping: [$meanings | to_entries[] | {
+            source_occurrence: .key, source_member: 0,
+            target_occurrence: .key, target_member: 0, meaning: .value}]}]}' > working.json
+"$migrate" review --handfest "$handfest" --plan working.json
+```
+
+* **Occurrences** number the clauses of the canonical text from 0: `DELEGATION`, `ALLOW`, `ON`, then each `WHERE` predicate and each `LIMIT` quota. **Members** number the items inside `ALLOW` and `ON`; every other clause has only member 0. Canonical text sorts both lists, so take the numbers from the text and not from the order you wrote.
+* Each old item is mapped exactly once, and each new item must be reached. Two old items may become one new item. An addition cannot be mapped: issue such a grant separately.
+* `anchor_id` is required even if it is the default. It and both times must equal those of the old proof. A migration never moves a window, so an expired grant is replaced by an expired grant.
+
+The review first checks signatures, the chain, the definition's digest and the drafts, and only then prints. For each hop it shows both texts, the proposed meanings, and separately what the definition itself says. A wildcard such as `mail.*` is listed with **every** action it matches in this definition, so read that list in full. Review opens no key and approves nothing.
+
+### 5.3 Approve every clause
+
+The issuer writes `approved.json` from their own copy of the old and new texts, not from `working.json`. Otherwise a mistake in the proposal approves itself. Go through each hop, clause by clause, and settle every difference before you write its entry.
+
+| Member of a hop | Approved value |
+| --- | --- |
+| `source_words`, `source_id` | Old canonical text and its ID |
+| `draft_words`, `draft_id` | New canonical text and its ID |
+| `parent` | ID of the new parent, `null` for the root |
+| `signer`, `actor_kind`, `assurance` | Key ID, kind in `FROM`, and `local_key` |
+| `anchor_id`, `valid_from`, `valid_until` | Proof values of the old grant |
+| `approved_mapping` | Same form as `proposed_mapping`, with the approved meanings |
+
+Here one person plays both parts, so the record is made from the texts that were just written:
+
+```bash
+for n in 0 1 2; do
+    jq -n --arg n $n --arg signer "$(cat "id-$n")" --arg from $from --arg until $until \
+        --rawfile old "old-$n.handfest" --rawfile new "new-$n.handfest" \
+        --arg old_id "sha256:$(sha256sum "old-$n.handfest" | cut -d ' ' -f 1)" \
+        --arg new_id "sha256:$(sha256sum "new-$n.handfest" | cut -d ' ' -f 1)" '
+        def entry($at; $meaning): {source_occurrence: $at, source_member: 0,
+            target_occurrence: $at, target_member: 0, $meaning};
+        {source_words: $old, source_id: $old_id, draft_words: $new, draft_id: $new_id,
+         parent: ([$new | match("PARENT (.*)").captures[0].string] | first), $signer,
+         actor_kind: (if $n == "0" then "human" else "agent" end), assurance: "local_key",
+         anchor_id: "desk-\($n)", valid_from: $from, valid_until: $until,
+         approved_mapping: [entry(0; "Same delegation depth"),
+            entry(1; "SMTP submission is sending one message"), entry(2; "The same mailboxes"),
+            entry(3; "The size limit counts the encoded message"), entry(4; "Same number of calls")]}'
+done | jq -s --arg digest "$digest" \
+    '{profile: {id: "mail.delivery.v1", $digest}, hops: .}' > approved.json
+```
+
+### 5.4 Compare, then sign
+
+This command is the comparison. It reads every input again and compares it with `approved.json`. It starts the first signature only when nothing differs, so never replace it with separate `handfest sign` calls.
+
+<!-- hf201 comparison: begin -->
+```bash
+"$migrate" issue --handfest "$handfest" --plan working.json --reviewed approved.json \
+    --out "$private/released"
+```
+<!-- hf201 comparison: end -->
+
+A difference ends the run with status 1 and one line, such as `policy mismatch at hop 1`, `clause mapping mismatch at hop 1` or `end mismatch at hop 0`. The first hop is 0. No line repeats a file name, a value or a command's own output. In every such case nothing was published.
+
+What happens in between:
+
+1. The old chain is authenticated. A source that already has a profile is refused with `legacy source required at hop N`, before any key is opened.
+2. Texts, IDs, profile, parents and both mappings are compared with the approval.
+3. Each key is copied into a private directory and identified from that copy. A failed or malformed reply gives `key identification failed at hop N`; another valid key gives `signer mismatch at hop N`. Then anchor and times are compared, and `profile-preflight` checks the drafts.
+4. The retained drafts are signed in order. A failed signature stops the run there.
+5. The whole new chain is authenticated and only then compared with the approval and checked against the definition.
+6. The private copies are removed, and the complete chain is published by one rename.
+
+`--out` must not exist, not even as an empty directory or a broken link, and its parent must be a directory that only you can use. The files are named by position, `hop-0.json`, `hop-1.json` and so on, even if several inputs have the same base name. With more than ten hops, `hop-10.json` comes before `hop-2.json` in a listing, so pass the files by number:
+
+```bash
+"$handfest" verify --profile "mail.delivery.v1@$digest=$definition" \
+    "$private/released/hop-0.json" "$private/released/hop-1.json" "$private/released/hop-2.json"
+"$handfest" verify old-0.json old-1.json old-2.json
+```
+
+A single root works the same way with one entry in each record, and needs only its own issuer's key. A chain needs an entry for every hop: a new child cannot follow an old root.
+
+### 5.5 Retire the old chain
+
+Both chains verify now. The replacement does not end the old one.
+
+* **Usage is separate.** Quotas are counted per mandate ID. The replacement starts at zero, and until you revoke the old chain both budgets can be spent.
+* **Revoking a mandate is separate.** Revoke the old root with `handfest revoke --target-mandate <old ID>`; the replacement stays valid.
+* **Keys are shared.** Revoking an issuer's or a holder's key stops both chains, because both name it. To retire only the old chain, target its ID.
+
+Profiled chains cannot be enforced yet (see [section 1](#1-where-profiles-work)). Keep the old chain in service for `check` and the enforcement points, and revoke it only when they no longer need it.
+
+## 6. Rust API changes
+
+Unprofiled grants keep their behavior, but code that builds against the crates may need these edits:
+
+* `HandfestAstBuilder` has a new public field, `profile`. Set it to `None` in struct literals.
+* `NarrowError::ProfileMismatch` is new. Exhaustive matches need an arm; it carries the parent's and the child's reference.
+* `ChainStructureError::ProfileContextRequired { hop }` is new. Exhaustive matches need an arm; it is returned by `verify_legacy_chain_structure`.
+* `handfest_anchors::map_proof_shape_error` is now public, so that a caller can report a bad proof window before it opens a signer.
+
+These are source-breaking changes for the next release notes. Signed files and the ledger format do not change.
+
+## 7. Reproduce the proof
+
+Everything runs offline with disposable keys:
+
+```bash
+cargo test --offline --locked -p handfest-core --test domain_profile_tests --test domain_profile_gate_tests
+cargo test --offline --locked -p handfest-pep --test domain_profile_delivery_tests --test domain_profile_legacy_tests
+cargo test --offline --locked -p handfest-cli --test domain_profile_cli_tests --test domain_profile_migration
+```

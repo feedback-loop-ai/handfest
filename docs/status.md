@@ -12,7 +12,7 @@ Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv
 | `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
 | `handfest-ledger` | **Working today** | `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
 | `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
-| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit` |
+| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`. [Domain profiles](guides/domain-profiles.md) work in `fmt`, `sign`, `verify` and `profile-preflight`; `check`, the approver and all PEPs refuse profiled grants |
 | `handfest-approver` | **Working today** | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`, `desktop`, `tmux`, `tty`) |
 | `handfest-mcp` | **Working today** | MCP stdio JSON-RPC 2.0 proxy, `tools/list` filtering, wire hardening, fail-closed fd-bound `ChainReloader` hot-reload |
 | `handfest-exec` | **Working today** | Shell-free CLI PEP (spawns executable directly with `.env_clear()`, buffers and relays output verbatim) with `CliPolicyMap` and `Permit`-only credential injection |

@@ -369,24 +369,50 @@ impl Bench {
         if self.process.is_empty() {
             return walkthrough::run(line, temp);
         }
+        self.outcome(
+            Command::new("sh")
+                .args(["-c", &format!("{}\nexec \"$0\" \"$@\"", self.process)])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "walkthrough_in_its_own_process"])
+                .env("HF201_LINE", json!(line).to_string()),
+            temp,
+        )
+    }
+
+    /// Runs a process that has to end in `walkthrough_in_its_own_process`.
+    fn outcome(&self, command: &mut Command, temp: &Path) -> Outcome {
         let result = self.path("side/outcome");
-        let status = Command::new("sh")
-            .args(["-c", &format!("{}\nexec \"$0\" \"$@\"", self.process)])
-            .arg(std::env::current_exe().unwrap())
-            .args(["--exact", "walkthrough_in_its_own_process"])
-            .env("HF201_LINE", json!(line).to_string())
+        let status = command
             .env("HF201_TEMP", temp)
             .env("HF201_OUTCOME", &result)
             .stdout(Stdio::null())
             .status()
             .unwrap();
         assert!(status.success());
-        let (status, stdout, stderr) = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+        let record = fs::read(&result).expect("the walkthrough was called");
+        fs::remove_file(result).unwrap();
+        let (status, stdout, stderr) = serde_json::from_slice(&record).unwrap();
         Outcome {
             status,
             stdout,
             stderr,
         }
+    }
+
+    /// Runs a shell block of the guide in the directory of the records.
+    fn guided(&self, block: &str) -> Outcome {
+        self.write_records();
+        let handfest = self.write_wrapper();
+        self.outcome(
+            Command::new("sh")
+                .args(["-euc", &format!("{MIGRATE}{block}")])
+                .arg(std::env::current_exe().unwrap())
+                .current_dir(self.dir.path())
+                .env("migrate", "migrate")
+                .env("handfest", handfest)
+                .env("private", self.path("private")),
+            &self.path("temp"),
+        )
     }
 
     /// Every child call in order, as `<command> <index>`.
@@ -549,6 +575,13 @@ fn edit(text: &str, from: &str, to: &str) -> String {
 fn at(call: &str, action: &str) -> String {
     format!("if [ \"$call\" = '{call}' ]; then\n{action}\nfi\n")
 }
+
+/// Stands in for the example's executable, which Cargo does not build for a single test target.
+const MIGRATE: &str = r#"migrate() {
+    line=$(printf ',"%s"' domain_profile_migration "$@")
+    HF201_LINE="[${line#,}]" "$0" --exact walkthrough_in_its_own_process
+}
+"#;
 
 /// Runs the real command between two hooks. A hook sees `$call`, the operand paths `$key`, `$out`
 /// and `$stage`, and may change the recorded `$log.out`, `$log.err` and `$status`.
