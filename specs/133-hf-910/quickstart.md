@@ -2,9 +2,11 @@
 
 ## Setup
 
-Run from a clean checkout on Linux with the repository on ext4 and `/dev/shm` on tmpfs. All data is disposable. Base checks use a separate worktree of `4e64623`. Run the copied controls in a second base worktree, so the campaign's base stays unchanged.
+Run from a clean checkout on Linux with the repository on ext4 and `/dev/shm` on tmpfs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. Base checks use a separate worktree of `4e64623`. Run the copied controls in a second base worktree, so the campaign's base stays unchanged.
 
 ```sh
+readlink /proc/self/ns/pid
+cat /proc/2/comm || true
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -88,13 +90,16 @@ done
 | Exclusive lock, no journal | `Storage` after at least 5 s | `Storage`, `ledger busy:`, 5 s to 6 s |
 | Live writer's nonempty journal, new open | `Integrity` after about 500 ms | committed snapshot |
 | Live writer's nonempty journal, open reader | committed snapshot | committed snapshot |
-| Killed writer, zeroed magic, new open | `Integrity` | `Integrity` |
-| Killed writer, zeroed magic, open reader | snapshot | `Integrity` |
+| Killed writer, synced magic, new open | `Integrity` | `Integrity` |
 | Killed writer, synced magic, open reader | `Storage` | `Integrity` |
+| Killed writer, zeroed magic, new open, initial namespace | `Integrity` | `Integrity` |
+| Killed writer, zeroed magic, open reader, initial namespace | snapshot | `Integrity` |
+| Killed writer, zeroed magic, new open, other namespace | `Integrity` | `Storage`, `writer not established:`, 5 s to 6 s |
+| Killed writer, zeroed magic, open reader, other namespace | snapshot | snapshot |
 
-These rows assume an observable writer on Linux. The unobservable open-reader case is asserted by the gate test with an empty lookup: `Integrity`, where the base returns the snapshot.
+The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
 
 - Candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated.
 - Base stage A or B records at least one disk failure.
 - Memory results are listed but support no reliability claim.
-- Record host, filesystem types, revision, feature set, load, round count and every result in the run notes. Logs and scratch data stay out of the commit.
+- Record host, filesystem types, PID namespace, revision, feature set, load, round count and every result in the run notes. Logs and scratch data stay out of the commit.

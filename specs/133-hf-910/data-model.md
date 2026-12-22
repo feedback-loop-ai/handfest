@@ -12,6 +12,7 @@ Nothing is persisted. The database schema, receipt format, sidecar files and jou
 | --- | --- |
 | journal path | canonical ledger path plus `-journal` |
 | identity | the `FileIdentity` of the handle's registry guard, so lock evidence is about the file the handle reads |
+| lock source | the namespace link and lock table paths. `open_read_only` passes `/proc/self/ns/pid` and `/proc/locks` to a crate-private opener; only tests pass others |
 
 Writable and in-memory handles have no such field and skip the gate. A read-only connection gets busy timeout 0 at open. Writable connections keep 5,000 ms.
 
@@ -21,40 +22,54 @@ Writable and in-memory handles have no such field and skip the gate. A read-only
 
 `Clean` covers no journal, an empty journal and 28 zero bytes, as today. Structural refusals stay errors.
 
+### Writer lookup
+
+| Answer | Constraint |
+| --- | --- |
+| `Held` | a counted writer line exists |
+| `Absent` | no counted writer line, the namespace link reads `pid:[4026531836]`, and the same read holds this process's own lock |
+| `Unknown` | otherwise, including every non-Linux target |
+
+A counted writer line: type `POSIX` or `OFDLCK`, mode `WRITE`, not a blocked waiter, device and inode equal to the handle identity, and a byte range that intersects `0x40000000` to `0x400001FF` (pending, reserved and shared bytes). Its process ID is ignored.
+
+The own lock: type `POSIX`, mode `READ`, granted, this process ID, same device and inode, range intersecting the shared bytes `0x40000002` to `0x400001FF`. It exists only while the reader holds SHARED, so after `SQLITE_READONLY_ROLLBACK` the answer is `Held` or `Unknown`.
+
+The device is compared as the major and minor numbers decoded from `st_dev`. An unparsable line counts as neither. One read may return only part of the table. A read with a writer line ends the lookup as `Held`. Otherwise, while the namespace condition holds and SHARED is held, a lookup without the own lock reads the table again, at most three times in all.
+
+Not found and permission denied on the link or the table give `Unknown`. Any other error is `Storage`.
+
 ### Gate state, one call
 
 | Value | Constraint |
 | --- | --- |
+| caller | `Open` (inside `open_read_only`) or `Reader` (a later read) |
 | deadline | entry + 5 s. Never extended. |
-| unheld since | the stamp and the time it was first seen unheld. Cleared by any pass that is busy, sees a listed writer, sees another stamp or sees a clean journal. |
-| recovery grace | 500 ms of continuous unheld observation |
+| recovery record | the stamp and the time it was first observed. Kept only while every consecutive pass observes recovery with that stamp. |
+| recovery grace | 500 ms |
 | poll | 1 ms |
 
-| Probe | Lock attempt | Writer listed | Second probe | Outcome |
-| --- | --- | --- | --- | --- |
-| Clean | taken | not asked | none | return the transaction |
-| Clean | busy | not asked | none | wait |
-| Clean | read-only rollback | not asked | none | wait |
-| Hot | busy | not asked | none | wait |
-| Hot | taken | yes | none | return the transaction |
-| Hot | read-only rollback | yes | none | wait |
-| Hot | taken or read-only rollback | no | same stamp | unheld |
-| Hot | taken or read-only rollback | no | other | wait |
+| Probe | Lock attempt | Lookup | Second probe | Caller | Pass observes |
+| --- | --- | --- | --- | --- | --- |
+| Clean | taken | not asked | none | either | accept |
+| Clean | busy or rollback | not asked | none | either | wait |
+| Hot | busy | not asked | none | either | wait |
+| Hot | taken | `Held` | none | either | accept |
+| Hot | taken | `Unknown` | none | `Reader` | accept |
+| Hot | taken | `Unknown` | none | `Open` | not established |
+| Hot | taken | `Absent` | same stamp | either | recovery |
+| Hot | rollback | `Unknown` or `Absent` | same stamp | either | recovery |
+| Hot | taken | `Absent` | other | either | wait |
+| Hot | rollback | `Unknown` or `Absent` | other | either | wait |
+| Hot | rollback | `Held` | none | either | wait |
 
-When the pass ends at or after the deadline without a returned transaction, only that pass decides:
+Each pass is then decided in this order:
 
-| Last pass | Result |
-| --- | --- |
-| unheld: hot, no listed writer, same stamp on both probes, any age | `Integrity`, requires recovery |
-| anything else, with or without a read-only rollback | `Storage`, ledger busy |
+1. `accept`: return the transaction.
+2. `recovery` with a record of that stamp at least 500 ms old: `Integrity`, requires recovery. Otherwise keep or start the record. Any other observation clears it.
+3. At or after the deadline: `not established` gives `Storage`, writer not established; everything else gives `Storage`, ledger busy.
+4. Otherwise roll back and sleep.
 
-No outcome of an earlier pass is carried to the deadline. The unheld record only measures the 500 ms grace.
-
-A transaction that is not returned is rolled back before the sleep. Verification and any witness callback run once, inside the returned transaction.
-
-### Writer evidence
-
-A lock table line counts when all of these hold: type `POSIX`, mode `WRITE`, not a blocked waiter, device and inode equal to the handle identity, and a byte range that intersects `0x40000000` to `0x400001FF` (pending, reserved and shared bytes). Process ID is ignored. An unparsable line never counts.
+So recovery is never reported from one pass, and the deadline adds no shorter path to it. Verification and any witness callback run once, inside the returned transaction.
 
 ### Descriptor registry
 

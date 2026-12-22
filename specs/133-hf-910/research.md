@@ -4,7 +4,7 @@
 
 Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through.
 
-SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. That strictness is a refusal the story must keep for abandoned journals, so the design keeps it and excuses only journals with a listed writer.
+SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. The design keeps that refusal for abandoned journals where the reader can prove no writer holds them, excuses a listed writer, and otherwise follows FR-007. A missing lock table entry alone proves nothing.
 
 ### Evidence gathered in design
 
@@ -20,11 +20,25 @@ Disposable databases on ext4, Linux 7.0, Python's SQLite 3.46.1. The crate bundl
 
 Database and journal bytes were unchanged after the read-only attempts against the three killed writers. A writer in the reader's own process appeared in the table with the same entries.
 
+### Visibility of writers
+
+Measured in a disposable directory outside the worktree, Python SQLite 3.46.1, in a non-initial PID namespace (`pid:[4026534006]`):
+
+- While a read-only connection held SHARED, `/proc/locks` listed its `POSIX READ` lock on 1073741826 to 1073742335 with its own process ID and the device and inode that `stat` returned. A child process's uncommitted writer was listed too. So a positive control works, and writers in the same or a descendant namespace are visible even here.
+- A journal of real magic followed by junk gave `SQLITE_READONLY_ROLLBACK`. A zeroed magic and ten zero bytes were read through.
+- With 300 locks held, a 1 MiB `read` of `/proc/locks` returned at most 4,081 bytes, so the table took four reads. A larger buffer cannot make the read atomic.
+- The analysis phase measured the effect: with 24 processes churning locks and a small first read, a lock held throughout was missing from 2,207 of 50,000 lookups.
+
+`unshare` failed in this box, so the omission of an outer namespace's locks was not reproduced.
+
 ### Behaviour relied on but not measured here
 
-These come from knowledge of SQLite's pager, whose source is not in this checkout. The implementer confirms them against the bundled source.
+These come from knowledge of the SQLite pager and the Linux kernel, whose sources are not in this checkout. The implementer confirms them against the bundled source and the kernel documentation or source.
 
 - A writer writes the journal magic only after it has the EXCLUSIVE lock, under `synchronous = FULL`.
+- SQLite's hot-journal check asks for the RESERVED lock with `F_GETLK`, which sees holders in any PID namespace. When it then cannot open the journal, it assumes the journal is hot. This explains the transient results below.
+- `/proc/locks` skips a lock whose owner has no process ID in the namespace of that `/proc` (`fs/locks.c`).
+- The initial PID namespace has inode `0xEFFFFFFC`, which the link shows as `pid:[4026531836]` (`include/linux/proc_ns.h`). Confirm with `readlink /proc/self/ns/pid` on a host outside any container.
 
 ### Transient rollback-required results
 
@@ -35,11 +49,12 @@ A healthy writer in a second process looped a transaction, one `INSERT` and `ROL
 | `BEGIN IMMEDIATE` | 53,053 | 96 | 96 | 0 |
 | `BEGIN EXCLUSIVE` | 75,983 | 0 (69,643 `SQLITE_BUSY`) | 0 | 0 |
 
-The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal, and the deadline rule requires a confirmed unheld last pass. The explanation that SQLite's hot check races the journal deletion is inferred, not read from the source. These controls are Python and do not replace the Rust tests.
+The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal. The design reports recovery only when the same stamp is observed on every pass for 500 ms, which a transient cannot do. The explanation that SQLite's hot check races the journal deletion is recalled, not read from the source. These controls are Python and do not replace the Rust tests.
 
 ### Tradeoffs accepted
 
-- Linux-only lock evidence. Elsewhere a new open refuses an uncommitted writer's journal as today, and an open reader, which today returns the snapshot, now refuses it too. This is a regression taken for FR-006 and FR-007.
+- Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
+- Recovery always costs 500 ms of observation. A recovery journal first seen less than 500 ms before the deadline is reported busy, which is true of the wait, and the next call reports recovery.
 - A 1 ms poll wakes a blocked reader up to 5,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
 - A principal with write access to the database can hold a lock and excuse a journal. That principal can already delete the journal or rewrite the ledger.
 
@@ -54,5 +69,9 @@ The analysis phase's separate control saw the same code 9,847 times in about 613
 | `F_GETLK` through a new dependency | A dependency change is out of scope. `F_GETLK` also does not report the caller's own process, so an in-process writer stays invisible. |
 | Ask SQLite for RESERVED through a second alias of the database with a planted journal | Creates files and links the ledger inode. |
 | WAL journal mode | Changes the storage format and read-only deployment, both out of scope. |
-| Skip the zero-magic refusal on open readers, or only where no lock table exists, and let SQLite decide | Avoids the open-reader regression, but those readers then read through an abandoned journal, against FR-006 and FR-007. A missing table also does not identify PID namespaces or btrfs, where the table exists. |
+| Skip the zero-magic refusal on every open reader and let SQLite decide | Those readers would read through an abandoned journal even where the reader can prove no writer holds it, against FR-006. |
+| Trust any lock table that lists no writer (the earlier design) | A writer outside the reader's PID namespace is omitted, so a healthy writer would be reported as needing recovery, against FR-002. |
+| Never conclude absence from the table; report recovery only on SQLite's answer. The simpler form: no namespace or own-lock check. | Fails safe and is smaller, but on an ordinary Linux host every abandoned zero-magic journal would be writer not established and open readers would read through it. FR-006 and SC-004 require refusal where the reader can see every writer. |
+| Read the table once into a large buffer | The kernel returns about one page per read, so a large table is still read in pieces. |
+| Decide recovery from the last pass at the deadline (the earlier design) | One skipped table entry or one transient answer would decide. |
 | Keep the preflight loop and add lock evidence only there | Leaves open readers without the hot refusal (C4) and keeps two separate waiting policies and bounds. |
