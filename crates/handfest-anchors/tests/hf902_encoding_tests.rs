@@ -288,6 +288,28 @@ fn hf902_envelope_labels_refused() {
     }
 }
 
+/// Rows that did not give their expected result. A test asserts once, after its last row, so that
+/// one failing scheme does not hide another.
+#[derive(Default)]
+struct Mismatches(Vec<String>);
+
+impl Mismatches {
+    fn compare(
+        &mut self,
+        row: &str,
+        actual: Result<VerifiedAnchorProof, AnchorError>,
+        expected: AnchorError,
+    ) {
+        if actual != Err(expected) {
+            self.0.push(format!("{row}: {actual:?}"));
+        }
+    }
+
+    fn assert_none(self) {
+        assert!(self.0.is_empty(), "{}", self.0.join("\n"));
+    }
+}
+
 #[test]
 fn hf902_exact_length_signature_schemes() {
     let schemes: [(&str, AssuranceLevel, VerifyGrant, VerifyRevocation); 2] = [
@@ -304,6 +326,7 @@ fn hf902_exact_length_signature_schemes() {
             verify_revocation_piv_ed25519,
         ),
     ];
+    let mut mismatches = Mismatches::default();
     for (scheme, level, grant, revocation) in schemes {
         for act in ACTS {
             let signed = TestSigner::new(scheme, level)
@@ -324,11 +347,8 @@ fn hf902_exact_length_signature_schemes() {
                 format!("{}g", "0".repeat(125)),
             ] {
                 let expected = format!("expected 128 lowercase hex chars, got {}", text.len());
-                assert_eq!(
-                    read(&text),
-                    Err(invalid_signature(expected)),
-                    "{scheme} {act:?} {text}"
-                );
+                let row = format!("{scheme} {act:?} {text}");
+                mismatches.compare(&row, read(&text), invalid_signature(expected));
             }
 
             let uppercased = valid.to_ascii_uppercase();
@@ -336,14 +356,12 @@ fn hf902_exact_length_signature_schemes() {
             let non_hex = format!("g{}", &valid[1..]);
             for text in [uppercased, non_hex] {
                 assert_eq!(text.len(), 128);
-                assert_eq!(
-                    read(&text),
-                    Err(invalid_signature(DIGITS_ONLY)),
-                    "{scheme} {act:?} {text}"
-                );
+                let row = format!("{scheme} {act:?} {text}");
+                mismatches.compare(&row, read(&text), invalid_signature(DIGITS_ONLY));
             }
         }
     }
+    mismatches.assert_none();
 }
 
 struct VariableScheme {
@@ -389,17 +407,19 @@ const VARIABLE_SCHEMES: [VariableScheme; 5] = [
 
 #[test]
 fn hf902_variable_length_signature_schemes() {
+    let mut mismatches = Mismatches::default();
     for scheme in VARIABLE_SCHEMES {
         for act in ACTS {
             let signed = TestSigner::new(scheme.name, AssuranceLevel::Passkey)
                 .sign(act, ActorKind::Human)
                 .unwrap();
-            let refused = |text: &str, expected: AnchorError| {
+            let mut refused = |text: &str, expected: AnchorError| {
                 let read = signed
                     .with_signature(text)
                     .verify_with(scheme.grant, scheme.revocation);
                 let shown = text.get(..8).unwrap_or(text);
-                assert_eq!(read, Err(expected), "{} {act:?} {shown:?}", scheme.name);
+                let row = format!("{} {act:?} {shown:?} of {}", scheme.name, text.len());
+                mismatches.compare(&row, read, expected);
             };
             refused(
                 "",
@@ -428,6 +448,7 @@ fn hf902_variable_length_signature_schemes() {
             refused(&odd, odd_length(odd.len()));
         }
     }
+    mismatches.assert_none();
 }
 
 #[test]
