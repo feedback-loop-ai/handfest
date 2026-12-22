@@ -408,6 +408,17 @@ The answers to the five points of the `bbb4b0e` review were read again and hold.
 
 DA-1 to DA-14 were read again at `b2aa0b66da903df6249478539735665eb66ddcb8`, whose tree differs from main `77b81c1` only in this change directory, with the results in [Revision assumptions](#revision-assumptions). The 53 existing and 24 proposed manifest paths, the fixture digest and the line counts match, the documentation checks of the quickstart all fail on this tree, and no local ref names a commit for HF-110, HF-910, HF-907 or HF-904. Nothing was compiled and no Rust or hook test was run.
 
+## Analysis findings at fb645b8
+
+The specification records [these findings](spec.md#analysis-findings-at-fb645b8). None changes a requirement, an interface or a path in [repos.yaml](repos.yaml).
+
+| Finding | Design | Carried by the tasks |
+| --- | --- | --- |
+| `spec-owed-status-stale` | Nothing: the statement was in the specification | Nothing |
+| `discovery-empty-chain-unproved` | The empty chain in [Discovery foreclosure](data-model.md#discovery-foreclosure), its example row and a [guard row](quickstart.md#guard-removal) | `hf108_discovery_empty_chain` in T008 and its control in T041 |
+| `discovery-owner-control-missing` | A guard row for the owner comparison in discovery, proved by the existing covering-rule fixture | The control in T041 |
+| `installer-policy-preservation-unproved` | A guard row with one control for each state of the operator's file | The hook case `hf108 installer keeps policy` in T030 and both controls in T041 |
+
 ## First review findings
 
 The review of `ba9aab6` returned nine low and informational findings. This plan settles the design side. The last column names what the task list carries for each item.

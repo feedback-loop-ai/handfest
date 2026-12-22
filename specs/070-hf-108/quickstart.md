@@ -156,6 +156,8 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Refusing rule covering the grant's pattern | `hf108_discovery_covered_grant` |
 | Admitting rule with no resource in common with the grant | `hf108_discovery_disjoint_grant` |
 | Foreclosure consulted by `tools/list` | `hf108_discovery_omits_tool` |
+| Owner compared at the root in discovery, separately from the ruling | `hf108_discovery_covering_rule`: without the comparison the refusing rule admits and the tool is listed |
+| Empty chain foreclosed, replaced by not foreclosed | `hf108_discovery_empty_chain`, with a resource from arguments and with a fixed resource ID |
 | Fixed resource ID passed to foreclosure by `tools/list`, replaced by none | `hf108_discovery_omits_fixed_tool`, on one omitted and one listed tool with a fixed ID |
 | Revocations passed by the rule into the existing gate (call 8), replaced by an empty snapshot | `hf108_rule_forwards_revocations`, on `revoked_static`, in `trust_gate_tests.rs` |
 | Revocations passed by the engine's policy call, replaced by an empty snapshot | `hf108_engine_forwards_revocations`, on `revoked_static` |
@@ -191,3 +193,4 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |
 | Existing `start_idx < len(proxy_args)` bounds assert in `consume_separate_flag_values` | hook suite self-test `missing-now-value`. Without the assert the suite ends in `IndexError` instead of the required refusal text; that is the expected failure of this control |
 | Templates name a policy | `assert_mcp_args_safe` on the shipped templates, and hook case `hf108 template flags` on the installed copies |
+| Installer leaves the operator's policy file alone, one control each for creating an absent file and for overwriting an existing one | hook case `hf108 installer keeps policy` |

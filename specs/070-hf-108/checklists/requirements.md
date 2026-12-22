@@ -63,8 +63,15 @@ These checks cover the wording and traceability of the requirements, read agains
 - [X] The regular-file control can fail by its named test: T013 gives hf108_policy_load_bounds a file that reads without error and is not regular, since a directory fails the read with or without the check. This fixture is chosen here; none of these controls has been run.
 - [X] The stale statement that analysis had not rerun is replaced below. The stale forwarding status was a statement in the specification and asks for no task change.
 
+## Analysis findings at fb645b8
+
+- [X] The empty chain in discovery (FR-011, SC-006): T008 names hf108_discovery_empty_chain with both resource forms, and T041 removes the guard.
+- [X] The owner comparison in discovery (FR-011, SC-006): T041 removes it apart from the ruling and requires hf108_discovery_covering_rule to fail.
+- [X] The operator's policy file (FR-014): T030 runs the installer over an absent and an existing file, and T041 makes it write in each state.
+- [X] The stale statement on owed work was in the specification and asks for no task change.
+
 ## Prerequisite and recorded decisions
 
 - [X] HF-107 has shipped and is in the planning revision. The task list keeps it as the prerequisite of T001, records the operator decision that allowed planning on the unmerged revision and carries the revision assumptions (RA-1 to RA-13, DA-1 to DA-14 and TA-1 to TA-10) and their recheck on the delivery parent. Baselines, inventories and every check that needs a build are left open.
 - [X] The operator ruling C of 2026-12-22 on a missing policy is carried into the failure table, FR-002, FR-011, FR-013, FR-014 and SC-005 and into the tasks without change.
-- [X] The design's table of first review findings was compared row by row with the tasks: the eight rows that ask for a task change are carried, and the provenance row asks for none. Whether this resolves each finding is for the independent analysis. It ran at 47e9542 and at 45f7696, and the present revision awaits a new run.
+- [X] The design's table of first review findings was compared row by row with the tasks: the eight rows that ask for a task change are carried, and the provenance row asks for none. Whether this resolves each finding is for the independent analysis. It ran at 47e9542, 45f7696 and fb645b8, and the present revision awaits a new run.

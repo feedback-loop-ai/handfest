@@ -141,7 +141,7 @@ Before implementation starts, on the main revision that contains the shipped HF-
 
 ### Planning-time results of 2026-12-22
 
-This table and the design and task rows below record what specification found before design and tasks revisited their artifacts. Counts and "today" statements in them are of that state. Design has since settled its rows in the [plan's settlement table](plan.md#recheck-on-the-planning-revision), and tasks carried theirs in `aa6f67a`. The later hand-offs under [Analysis findings at 47e9542](#analysis-findings-at-47e9542) were settled by `c23c5f0` (design) and `45f7696` (tasks). What is still owed is under [Analysis findings at 45f7696](#analysis-findings-at-45f7696).
+This table and the design and task rows below record what specification found before design and tasks revisited their artifacts. Counts and "today" statements in them are of that state. Design has since settled its rows in the [plan's settlement table](plan.md#recheck-on-the-planning-revision), and tasks carried theirs in `aa6f67a`. The later hand-offs under [Analysis findings at 47e9542](#analysis-findings-at-47e9542) were settled by `c23c5f0` (design) and `45f7696` (tasks). Each later analysis has its own heading below. The plan's section of the same name says what design settled and which task carries the rest.
 
 | Step | Result on the planning revision | State |
 | --- | --- | --- |
@@ -297,6 +297,17 @@ Independent analysis returned one low and two informational findings, none a sec
 | `unmet-evidence-order-unproved` (low) | SC-002 now states the outcome that FR-003 and FR-008 require when several requirements are unmet. The design's ruling already orders them in a sorted set, but no named case has two unmet requirements, so asking them in document or rule order would pass every named test. The request would still be denied and uncharged, with a cause and receipt hash that depend on rule order | Design adds a [guard row](quickstart.md#guard-removal) that replaces the sorted set with document order, and names the test that fails: two unmet requirements on one hop listed in reverse order; a leaf requirement listed before an unmet root requirement; and two overlapping rules with different unmet requirements, in both rule orders. Each case requires one exact hop and requirement. Tasks add the test to T007 or T008 and the control to T041 |
 | `forwarding-status-stale-in-spec` (info) | The status of point 1, the control column of call 11 and the dated hand-off records above | Nothing |
 | `checklist-analysis-status-stale` (info) | Nothing: the statement is in the [checklist](checklists/requirements.md) | Tasks replace "has not rerun" with the runs at `47e9542` and `45f7696` and say that the present revision awaits a new one |
+
+### Analysis findings at fb645b8
+
+Independent analysis returned two low and two informational findings, none a security gap. Nothing was run to settle them.
+
+| Finding | Settled here | Settled elsewhere |
+| --- | --- | --- |
+| `spec-owed-status-stale` (info) | [Planning-time results](#planning-time-results-of-2026-12-22) no longer says that work is owed under one dated heading | Nothing |
+| `discovery-empty-chain-unproved` (low) | Nothing: FR-011 already allows omission only for a certain refusal, and an empty chain is always refused | A named core test and a [guard row](quickstart.md#guard-removal), carried by T008 and T041 |
+| `discovery-owner-control-missing` (info) | Nothing: SC-006 already requires the control | A guard row for the owner comparison in discovery, carried by T041 |
+| `installer-policy-preservation-unproved` (low) | Nothing: FR-014 and T024 already forbid the installer to write the operator's file | A hook-suite case and a guard row, carried by T030 and T041 |
 
 ### Checked
 

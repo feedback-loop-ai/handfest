@@ -80,7 +80,7 @@ Used only by MCP `tools/list`. With a static resource ID, apply steps 2 to 6. Wi
 - some refusing rule's pattern subsumes `p`
 - some refusing rule's pattern subsumes `q`
 
-A chain with a binding failure therefore has no admitting rule. Foreclose when every pair is dead, which includes having no admitting rule or no such `ON` pattern. An empty chain forecloses.
+A chain with a binding failure therefore has no admitting rule. Foreclose when every pair is dead, which includes having no admitting rule or no such `ON` pattern. An empty chain forecloses before any rule is read, for a fixed resource ID and for one from arguments. The engine refuses to start with an empty chain, so only a direct caller of the core library can pass one.
 
 An omitted tool can never be permitted. A permitted resource must match some `p`, because every hop's `ON` is checked, and at least one rule, none of which refuses. So it matches some admitting `q`, and no refusing pattern matches it, which makes that pair live. The converse is not claimed. If only several refusing patterns together cover a pair, the tool stays listed and its calls are refused, as FR-011 allows.
 
@@ -108,6 +108,7 @@ Subsumption uses the existing `ResourceSel::subsumes`. The overlap test is a new
 | Rule `*` owned by Bob with no requirement, the same chain unaltered | Listed |
 | Rule `acme/*` of kind `repo` owned by Bob, grant `ON` `other/*` of kind `repo` and `acme/*` of kind `board`, tool mapped to `repo` | Omitted, the grant pattern of the other kind does not count |
 | Rule `acme/*` of kind `repo` owned by Bob, grant `ON` `acme/*` of kind `repo` and `other/*` of kind `board`, tool mapped to `repo` | Listed |
+| Rule `*` owned by Bob with no requirement, empty chain, resource from arguments and fixed resource ID `acme/x` | Omitted in both cases, no root grant |
 
 With a fixed resource ID, foreclosure must equal the policy's own refusal in both directions.
 
