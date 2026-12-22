@@ -51,11 +51,27 @@ A healthy writer in a second process looped a transaction, one `INSERT` and `ROL
 
 The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal. The design reports recovery only when the same stamp is observed on every pass for 500 ms, which a transient cannot do. The explanation that SQLite's hot check races the journal deletion is recalled, not read from the source. These controls are Python and do not replace the Rust tests.
 
+### Poll interval and slow disks
+
+The operator compared reader intervals on a second host with a fast disk: 126 rounds, 504 test runs per option, no failure for any. The longest reader wait was 1.72 s at 1 ms, with 102 waits above 1 s, and 0.53 s at 50 µs, with none above 1 s. Pausing writers for 2 ms or 5 ms after a commit gave 0.50 s and 0.43 s and was not chosen, because it slows every writer.
+
+A second comparison delayed each `fsync` and `fdatasync` through a preloaded library, on the same binaries. The counts are failed runs of the four preserved tests' binaries. The samples are small.
+
+| Added delay per sync | 1 ms poll | 50 µs poll |
+| --- | --- | --- |
+| none | 0 of 8 | 0 of 8 |
+| 100 ms | 8 of 10 | 2 of 8 |
+| 200 ms | 8 of 8 | 4 of 8 |
+| 300 ms | 16 of 16 | 9 of 12 |
+| 500 ms | 16 of 16 | 12 of 16 |
+
+At 100 ms the failures left at 50 µs were in `audit_snapshot_stays_consistent_under_concurrent_writes`. A further run with the writer handler also at 50 µs gave no clear gain: at 200 ms the concurrent writers test failed 10 of 10 with the 1 ms writer handler and 9 of 10 with 50 µs. So on a disk where one sync takes about 100 ms or more, healthy contention can exceed the 5 s bound. The busy report is then accurate. This story does not raise the bound, and the public documentation states the limit.
+
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
 - Recovery always costs 500 ms of observation. A recovery journal first seen less than 500 ms before the deadline is reported busy, which is true of the wait, and the next call reports recovery.
-- A 1 ms poll wakes a blocked reader up to 5,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
+- A 50 µs poll wakes a blocked reader up to 100,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
 - A principal with write access to the database can hold a lock and excuse a journal. That principal can already delete the journal or rewrite the ledger.
 
 ## Alternatives

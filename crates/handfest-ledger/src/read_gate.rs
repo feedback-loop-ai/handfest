@@ -20,7 +20,7 @@ const WRITER_WAIT: Duration = Duration::from_secs(5);
 /// How long the same journal must look abandoned on every pass before it is refused.
 const RECOVERY_GRACE: Duration = Duration::from_millis(500);
 /// Short enough to meet the gaps between back-to-back writer transactions.
-const POLL_INTERVAL: Duration = Duration::from_millis(1);
+const POLL_INTERVAL: Duration = Duration::from_micros(50);
 
 /// Admits the reads of one read-only handle.
 pub(crate) struct ReadGate {

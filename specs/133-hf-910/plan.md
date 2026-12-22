@@ -39,7 +39,7 @@ One read gate, used by every read on a read-only handle, replaces the preflight 
 5. **Writer not established.** SQLite grants SHARED, the journal is hot and the lookup answers `Unknown`. An already open reader returns the transaction at once, as on the base. A new open does not accept it and waits for the journal to clear or a writer to be listed.
 6. **Deadline.** When a pass at or after the deadline neither returns a transaction nor completes the 500 ms of item 4, that pass names the result. A new open whose last pass is the case of item 5 gets `Storage` "writer not established", which says the journal may need recovery. Every other case is `Storage` "ledger busy".
 7. **Where the gate runs.** `open_read_only` (as a new open) and every read operation on the handle it returns (as an open reader). Writable handles keep their present behaviour.
-8. **Poll interval.** The gate sleeps 1 ms between passes. This addresses C2 without a longer bound.
+8. **Poll interval.** The gate sleeps 50 µs between passes. This addresses C2 without a longer bound. The operator chose this interval on 2026-12-22 after the comparison in [research](research.md#poll-interval-and-slow-disks).
 9. **Descriptor pinning.** Before a journal open, the handle registry releases retained descriptors whose inode has no links left and is not counted by any handle. An already open reader's journal descriptors go into a second retained set that the cap of 64 does not count, so a full cap cannot refuse a read that the base accepted. They are retained under the same rule and never closed early. New opens and header checks meet the same cap as on the base. The order of lookups is in `data-model.md`.
 
 The full pass table is in `data-model.md`. `decide` is a pure function of one pass's observation, the caller kind, the recovery record, the current instant and the deadline, so the deadline rows are tested with exact instants.
@@ -153,7 +153,7 @@ Gate tests use a real read-only connection and real journals. They supply lock e
 | Not found and permission denied give `Unknown`; a directory as table gives `Storage` | The error mapping |
 | Writer releases on the gate's first busy result: snapshot returned | The retry after busy |
 | Symlinked, non-file, unreadable and database-header journals on an open reader, each with and without a live writer: `Integrity`, bytes unchanged | The structural probe inside the gate |
-| Attempts during a 200 ms busy window number at least 10 | The 1 ms poll, set to 100 ms |
+| Attempts during a 200 ms busy window number at least 10 | The 50 µs poll, set to 100 ms |
 | More than 64 journal generations beside a writable handle: no cap error | The descriptor release |
 | 64 linked retained descriptors, a writable handle, a live writer's journal: an open reader returns the snapshot over several journal generations, and a new open of an uncached ledger still gets the cap error | The second set, replaced by the capped one |
 | A linked journal probed by an open reader beside a writable handle stays retained until the last handle drops, and is released once unlinked | The retention, replaced by closing; then the release |
@@ -164,12 +164,18 @@ The full-cap test fills the process-wide registry, so it runs in a child process
 
 Signals and channels order every event between actors. A test that measures a bound holds its lock until the call under test returns.
 
+### Campaign host
+
+By operator decision of 2026-12-22 the full SC-002 and SC-003 campaigns and the FR-004 wait measurement run on a second Linux host with ext4 and tmpfs in the initial PID namespace, because the disk of the development host is shared with unrelated heavy work. They are a condition of the merge, not a step of the implementation run: the operator runs the quickstart script there at the delivered revision and records the revision, host facts, load, counts and every failure log. The merge waits for zero failures. The record counts only when `crates/handfest-ledger` is byte-identical at the measured and the merged revision. A failure, or a healthy wait longer than the bound, returns the story to implementation. Failures seen on the development host are still reported and are not replaced by the campaign.
+
+The workspace gate of the delivery engine keeps temporary test files in memory. It is no evidence about disks.
+
 ### Success criteria
 
 | Criterion | Check |
 | --- | --- |
 | SC-001 | The live-writer and release-before-bound tests pass on Linux ext4, including the held-past-500 ms and separate-process cases. None reports recovery. |
-| SC-002 | Zero failures in 20 rounds of every binary, per feature set, on ext4 and tmpfs, 24 threads on six CPUs, fresh `TMPDIR` per process. |
+| SC-002 | Zero failures in 20 rounds of every binary, per feature set, on ext4 and tmpfs, 24 threads on six CPUs, fresh `TMPDIR` per process. The operator runs this campaign before the merge, as [campaign host](#campaign-host) states. |
 | SC-003 | The four named tests each pass 100 consecutive ext4 runs per feature set under the competing load. |
 | SC-004 | The busy and hot-journal tests assert category, elapsed time, unchanged bytes and a successful later audit. |
 | SC-005 | Existing tests cover symlink, non-file, unreadable, database-header, WAL, truncated, non-SQLite, replaced path, integrity errors, symlinked ledger and the clearing journal. The new tests add the reader-lock, not-established and writer-held cases. Record the test name per case. |

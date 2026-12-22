@@ -46,7 +46,7 @@ Not found and permission denied on the link or the table give `Unknown`. Any oth
 | deadline | entry + 5 s. Never extended. |
 | recovery record | the stamp and the time it was first observed. Kept only while every consecutive pass observes recovery with that stamp. |
 | recovery grace | 500 ms |
-| poll | 1 ms |
+| poll | 50 µs |
 
 | Probe | Lock attempt | Lookup | Second probe | Caller | Pass observes |
 | --- | --- | --- | --- | --- | --- |
