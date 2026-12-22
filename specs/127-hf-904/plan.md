@@ -44,7 +44,7 @@ The prepare pin is `a10fe7ac9f25ce513552723d211590befbd802bb`. The current desig
 | `plugins/dsh/README.md` | Selected template and profile, saved JSON and exact actor checks. |
 | `docs/guides/quickstart.md` | Operator checks, draft and writer procedures, service and signer options, standalone audit, Section 5 consumers, remote and WSL handoffs. |
 | `plugins/tests/test-hooks.sh` | Invoke focused installer proof and retain the full hook checks. |
-| `crates/handfest-cli/src/main.rs` | Register the read-only public preview and dispatch its typed arguments. |
+| `crates/handfest-cli/src/main.rs` | Dispatch the two exclusive operations of the read-only public preview. Keep timestamp conversion in the existing writer parser. |
 
 ### Proposed paths
 
@@ -53,7 +53,7 @@ The prepare pin is `a10fe7ac9f25ce513552723d211590befbd802bb`. The current desig
 | `plugins/profile-reader.bash` | Checkout-owned literal Bash and isolated Python definitions printed into the three skills and installer handoff. Validate and read the complete source as inert data before managed writes. It has no separate runtime installation. |
 | `plugins/tests/test-installed-guidance.py` | Actual installer, rendering, installed-reader, Bash/PTY, bootstrap, legacy and upgrade fixture proof. Accept an optional local legacy plugin tree. Run the operator proof through a checked isolated Python invocation and propagate failures. |
 | `plugins/tests/test-operator-handoffs.py` | Actual published procedure and downstream operand proof, including writer transitions, audit, signer selection, hook environment, saved clients and effective service settings. |
-| `crates/handfest-cli/src/revoke_preview.rs` | Convert public operands, call the core renderer and emit the bounded octet document. |
+| `crates/handfest-cli/src/revoke_preview.rs` | Route a single timestamp operand through the shared parser, or convert public rendering operands and emit the bounded core document. |
 | `crates/handfest-cli/tests/revoke_preview_tests.rs` | Verify raw arguments, stdout framing, exact bytes and refusal cases in isolated CLI tests. |
 
 The JSON delivery manifest lists fourteen paths. Nine already exist and five are proposed, including the two focused Python proof files and the Rust preview tests. The structural design check is `python3 .brokkr/recipes/spec/scripts/spec-gate.py design 127-hf-904`. The three CLI paths above are part of delivery. The template sources, hook runtime, existing Rust renderer and writer, and packaging suite remain interfaces or evidence inputs. Record observations in the delivery run evidence. Keep generated output and private data outside tracked scope. The previous nine-path diff is an optional starting point after fresh independent analysis approves all nine artifacts. Check its SHA-256 against the specification. Any scope expansion goes back through approval.
@@ -103,3 +103,5 @@ Route `preview-revocation` in `crates/handfest-cli/src/main.rs` and implement it
 ## Resolution of the analyses at 126c0b8
 
 T002 and T003 prepare a separate slot and protected inert source for [the installed operator procedure](contracts/README.md#installed-operator-procedure). T006 supplies that source in the existing guide. Until it exists installation must refuse safely. T010 starts after T006. T011 checks installation and T016 uses the actual procedure with the checkout unavailable. Preserve the existing reader as a separate unit. T006 and T016 retain and compare approved seconds independently of canonical text, and require successful status and empty stderr on each preview. T007 and T013 track [witnessed history](quickstart.md#witnessed-history) separately from ordinary setup and the physical occupancy of the five witnessed names. All evidence belongs to the existing fourteen delivery paths.
+
+T003 and T011 pin the trusted [procedure body](contracts/README.md#installed-operator-procedure) in the installer and exercise an interior deletion before writes. T006 and T016 bind the complete approved actor and ordered verification result. Test both ordinary ledger modes and the read-only timestamp operation independently of the rendering process. The fourteen delivery paths and signer boundaries stay fixed.

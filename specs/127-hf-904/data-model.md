@@ -45,3 +45,5 @@ Record the exact public fixture name, the quoted token passed by the reader, the
 ## Publication evidence
 
 Treat the exact source procedure, each original insertion slot, each verified installed block and its local reference as distinct observations. Bind the expected validity pair and every explicit or omitted operand to the same approval as the complete canonical bytes. The two preview results each have their own process status, stdout and stderr. A second-call process failure cannot be hidden by byte equality. Record witnessed provenance separately from current occupancy and ordinary history, without adding on-disk state.
+
+The installer owns the expected digest of the complete procedure body. Each approval retains the public signer ID, actor kind, complete ordered chain where selected, original argument vector, recording choice, checked ledger identity and resolved validity pair. Record the status and exact output of each time conversion before and after consent. Store no private signer data in these observations.
