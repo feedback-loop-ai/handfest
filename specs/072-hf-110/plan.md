@@ -202,6 +202,8 @@ Besides the new behavior, these passages of listed files become false and are co
 | `docs/reference/verified-evidence.md` | Two sentences and the match arms ([interface](contracts/README.md#exhaustive-matches)) |
 | `docs/security-model.md`, lines 55, 62 and 121 | The sequence diagram and the persistence boundary describe v1 recording |
 | `plugins/codex/README.md`, line 12 | It says a `DecisionReceipt` is appended |
+| `docs/status.md`, line 65 | It calls per-receipt sum-charge commitments planned. They work today for new and transitioned ledgers; the amounts of carried v1 records are not reconstructed |
+| The command lists in `docs/status.md` line 15, `docs/reference/cli.md` line 14, `ARCHITECTURE.md` line 56, `packaging/README.md` line 6 and `plugins/README.md` line 6 | They omit `transition-ledger`, which T047 adds, and `repair-checkpoint`, which T059 adds once it exists |
 
 | Proposed path | Responsibility |
 | --- | --- |
