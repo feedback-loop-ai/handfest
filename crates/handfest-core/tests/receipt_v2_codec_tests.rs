@@ -20,9 +20,9 @@ use handfest_core::ast::{
 use handfest_core::gate::build_denial_receipt;
 use handfest_core::receipt::{
     verify_receipt_chain, ChargeKeyField, ChargeKnowledge, EvidenceDigest, EvidenceKnowledge,
-    EvidenceState, FramingError, ReceiptCursor, ReceiptError, ReceiptField, ReceiptInput,
-    ReceiptResource, ReceiptV2, ReceiptVersion, RefusalCode, VerdictV2, VerifiedVerdict,
-    RECEIPT_V2_DOMAIN,
+    EvidenceState, FramingError, MandateChargeGroup, ReceiptCursor, ReceiptError, ReceiptField,
+    ReceiptInput, ReceiptResource, ReceiptV2, ReceiptVersion, RefusalCode, VerdictV2,
+    VerifiedReceipt, VerifiedVerdict, RECEIPT_V2_DOMAIN,
 };
 use handfest_core::Verdict;
 
@@ -190,6 +190,45 @@ impl RawFrameBuilder {
     }
 }
 
+const TWO_SUMS: [(&str, &str, &str); 2] = [
+    ("EUR", "resource.total", "2.0"),
+    ("USD", "resource.amount", "0.0000000000000000000000000001"),
+];
+
+/// Group 11 carries one call and exactly the literal `sums`. Group 22 carries one call alone.
+fn assert_vector_charges(charges: &[MandateChargeGroup], sums: &[(&str, &str, &str)]) {
+    let calls: Vec<_> = charges
+        .iter()
+        .map(|group| (group.mandate_id(), group.calls()))
+        .collect();
+    assert_eq!(
+        calls,
+        [(MandateId([0x11; 32]), 1), (MandateId([0x22; 32]), 1)]
+    );
+    let read: Vec<_> = charges[0]
+        .sums()
+        .iter()
+        .map(|sum| (sum.unit(), sum.field(), sum.amount()))
+        .collect();
+    let literal: Vec<_> = sums
+        .iter()
+        .map(|(unit, field, text)| (*unit, *field, Decimal::parse(text).unwrap()))
+        .collect();
+    assert_eq!(read, literal);
+    assert!(charges[1].sums().is_empty());
+}
+
+fn assert_vector_view(view: &VerifiedReceipt, sums: &[(&str, &str, &str)]) {
+    let ChargeKnowledge::Known(charges) = view.charges() else {
+        panic!("v2 charges must be known");
+    };
+    assert_vector_charges(charges, sums);
+    assert_eq!(
+        view.evidence(),
+        EvidenceKnowledge::Evaluated(EvidenceDigest([0x33; 32]))
+    );
+}
+
 fn hex32(h: &str) -> MandateId {
     MandateId(oracle::decode_hex_32(h))
 }
@@ -340,13 +379,9 @@ fn t005_frozen_one_sum_and_two_sum_vectors_and_inverse_order_refusal() {
     );
     let r2 = ReceiptV2::decode(&frozen2).expect("frozen two-sum decodes");
     assert_eq!(r2.encode(), frozen2);
-    assert_eq!(r2.charges()[0].sums()[0].unit(), "EUR");
-    assert_eq!(r2.charges()[0].sums()[0].field(), "resource.total");
-    assert_eq!(
-        r2.charges()[0].sums()[0].amount(),
-        Decimal::parse("2.0").unwrap()
-    );
-    assert_eq!(r2.charges()[0].sums()[1].unit(), "USD");
+    assert_vector_charges(r2.charges(), &TWO_SUMS);
+    assert_eq!(r2.verdict(), VerdictV2::Permit);
+    assert_eq!(r2.evidence(), r1.evidence());
     emit_prepare_row_decoded("P02_two_sums", &frozen2, &r2);
 
     let mut inv = RawFrameBuilder::permit_two_sum(Some([0x10; 32]));
@@ -388,6 +423,7 @@ fn t005_t006_unequal_length_keys_and_five_noncanonical_permutations() {
     let mut cursor = ReceiptCursor::new();
     let view = cursor.append(ReceiptInput::V2(&canon_frame)).unwrap();
     assert_eq!(view.as_v2().unwrap().encode(), canon_frame);
+    assert_vector_view(&view, &canonical_rows);
     cursor.verify_tip(Some(canon_hash)).unwrap();
     emit_prepare_row_verified("P08_unequal_keys", &canon_frame, &view);
 
@@ -423,6 +459,7 @@ fn t005_t006_repeated_chain_ids_and_max_scale_zero_mantissa() {
         ]
     );
     assert_eq!(v1.as_v2().unwrap().encode(), f1);
+    assert_vector_view(&v1, &TWO_SUMS);
     c1.verify_tip(Some(h1)).unwrap();
     emit_prepare_row_verified("P11_ids_22_11_22", &f1, &v1);
 
@@ -445,6 +482,7 @@ fn t005_t006_repeated_chain_ids_and_max_scale_zero_mantissa() {
         ]
     );
     assert_eq!(v2.as_v2().unwrap().encode(), f2);
+    assert_vector_view(&v2, &TWO_SUMS);
     c2.verify_tip(Some(h2)).unwrap();
     emit_prepare_row_verified("P12_ids_22_22_11", &f2, &v2);
 

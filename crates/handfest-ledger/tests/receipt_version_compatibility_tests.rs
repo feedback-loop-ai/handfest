@@ -11,8 +11,9 @@ use handfest_core::gate::{
     VerifiedMandate,
 };
 use handfest_core::receipt::{
-    verify_receipt_chain, ChargeKnowledge, EvidenceKnowledge, ReceiptCursor, ReceiptError,
-    ReceiptInput, ReceiptResource, ReceiptVersion, RefusalCode, VerdictV2, VerifiedVerdict,
+    verify_receipt_chain, ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState,
+    MandateChargeGroup, ReceiptCursor, ReceiptError, ReceiptInput, ReceiptResource, ReceiptV2,
+    ReceiptVersion, RefusalCode, VerdictV2, VerifiedReceipt, VerifiedVerdict,
 };
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::SqliteLedger;
@@ -119,9 +120,216 @@ fn parse_v2_reference_frames(
     Ok(map)
 }
 
-fn load_v2_references() -> BTreeMap<String, (Vec<u8>, MandateId)> {
+type V2References = BTreeMap<String, (Vec<u8>, MandateId)>;
+
+fn load_v2_references() -> V2References {
     parse_v2_reference_frames(V2_REFERENCE_TXT, &EXPECTED_REFERENCE_CASES)
         .expect("valid golden hf109_v2_reference.txt")
+}
+
+const V1_TIP: &str = "4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070";
+const V1_EMPTY_ID_TIP: &str = "ef98307bd69483ce71ec8ef73752ded20f952956f69c2bcf675c7ef636f1d157";
+const V2_SUCCESSOR_1_TIP: &str = "072ddc678b26589891acada43c5e9a31eab48ee3acaccbf7ad12a80408735499";
+const HOP_ROOT: &str = "4837519dd3106b2cfdf02345370bc3d776c15b436afdbfbd26a7e1e72a6c3515";
+const FEE_CHILD: &str = "31f942f19d8b45f43717d2ad2237242eda3b9514ff39e8390694e14ea8943ffb";
+const PRIOR_CHILD: &str = "bc6570fa06b6e392ceca38b3437104bf4678b1492fd933f11bbfbb2fde09de59";
+const PERMIT_DIGEST: &str = "79c9fc598dc699eb3bd3ccb00f165b2f99d9d8bed6dfe2a0152bea5efb980902";
+const DENIAL_DIGEST: &str = "7d288e4a2f0bd432f1cad5b52a23b0feeea72f51406bd3668f2a1fa5e3d94d27";
+
+fn id(hex: &str) -> MandateId {
+    MandateId(decode_lower_hex_strict(hex).unwrap().try_into().unwrap())
+}
+
+/// One charge group with exactly one call and its (unit, field, amount) sums.
+type LiteralGroup = (
+    MandateId,
+    &'static [(&'static str, &'static str, &'static str)],
+);
+
+/// The literal values of one golden v2 record, as every reader must report them.
+struct GoldenFields {
+    prev: Option<MandateId>,
+    chain_ids: Vec<MandateId>,
+    actor: (&'static str, &'static str),
+    action: &'static str,
+    resource: (&'static str, &'static str),
+    timestamp: i64,
+    verdict: VerdictV2,
+    groups: Vec<LiteralGroup>,
+    evidence: EvidenceState,
+}
+
+impl GoldenFields {
+    fn synthetic_permit(prev: Option<MandateId>, group: LiteralGroup, timestamp: i64) -> Self {
+        Self {
+            prev,
+            chain_ids: vec![group.0],
+            actor: ("ed25519", "fixture"),
+            action: "repo.read",
+            resource: ("repo", "sample"),
+            timestamp,
+            verdict: VerdictV2::Permit,
+            groups: vec![group],
+            evidence: EvidenceState::Evaluated(EvidenceDigest([0x33; 32])),
+        }
+    }
+
+    fn pre_gate(prev: Option<MandateId>, chain_ids: Vec<MandateId>, timestamp: i64) -> Self {
+        Self {
+            prev,
+            chain_ids,
+            actor: ("ed25519", "fixture"),
+            action: "repo.read",
+            resource: ("repo", "sample"),
+            timestamp,
+            verdict: VerdictV2::Deny(RefusalCode::PreGate),
+            groups: vec![],
+            evidence: EvidenceState::NotEvaluated,
+        }
+    }
+
+    fn two_hop_permit(prev: Option<MandateId>) -> Self {
+        Self {
+            prev,
+            chain_ids: vec![id(HOP_ROOT), id(FEE_CHILD)],
+            actor: ("ed25519", "3333cccc"),
+            action: "payment.transfer",
+            resource: ("account", "acct-1"),
+            timestamp: 1_795_543_290,
+            verdict: VerdictV2::Permit,
+            groups: vec![
+                (
+                    id(FEE_CHILD),
+                    &[
+                        ("EUR", "resource.fee", "1.5"),
+                        ("USD", "resource.amount", "2.0"),
+                    ],
+                ),
+                (id(HOP_ROOT), &[("USD", "resource.amount", "2.0")]),
+            ],
+            evidence: EvidenceState::Evaluated(EvidenceDigest(id(PERMIT_DIGEST).0)),
+        }
+    }
+
+    fn two_hop_denial(prev: Option<MandateId>) -> Self {
+        Self {
+            chain_ids: vec![id(HOP_ROOT), id(PRIOR_CHILD)],
+            verdict: VerdictV2::Deny(RefusalCode::SumQuotaExceeded),
+            groups: vec![],
+            evidence: EvidenceState::Evaluated(EvidenceDigest(id(DENIAL_DIGEST).0)),
+            ..Self::two_hop_permit(prev)
+        }
+    }
+
+    fn of(case: &str) -> Self {
+        const NOW: i64 = 1_800_000_000;
+        let (id11, id22) = (MandateId([0x11; 32]), MandateId([0x22; 32]));
+        let filled = |byte| Some(MandateId([byte; 32]));
+        let v1_tip = Some(id(V1_TIP));
+        match case {
+            "cursor_empty_id_v1_successor" => {
+                Self::synthetic_permit(Some(id(V1_EMPTY_ID_TIP)), (id11, &[]), NOW + 10)
+            }
+            "cursor_v1_wrong_link_permit" => Self::synthetic_permit(filled(0x99), (id11, &[]), NOW),
+            "cursor_v2_genesis_permit" => Self::synthetic_permit(None, (id11, &[]), NOW),
+            "cursor_v2_second_wrong_link" => Self::pre_gate(filled(0xAA), vec![id11], NOW + 5),
+            "cursor_v2_successor_1" => {
+                let sums = &[("USD", "resource.amount", "1.0")];
+                Self::synthetic_permit(v1_tip, (id11, sums), NOW)
+            }
+            "cursor_v2_successor_2" => {
+                Self::pre_gate(Some(id(V2_SUCCESSOR_1_TIP)), vec![id11], NOW + 5)
+            }
+            "mixed_asymmetric_permit" => Self::two_hop_permit(v1_tip),
+            "mixed_asymmetric_permit_genesis" => Self::two_hop_permit(None),
+            "mixed_evaluated_denial" => Self::two_hop_denial(v1_tip),
+            "mixed_evaluated_denial_genesis" => Self::two_hop_denial(None),
+            "mixed_evaluated_denial_wrong_link" => Self::two_hop_denial(filled(0xDD)),
+            "mixed_pre_gate_denial" => Self::pre_gate(v1_tip, vec![id22, id11], NOW),
+            "mixed_pre_gate_denial_genesis" => Self::pre_gate(None, vec![id22, id11], NOW),
+            other => panic!("no literal fields for {other}"),
+        }
+    }
+
+    fn check_charges(&self, charges: &[MandateChargeGroup]) {
+        assert_eq!(charges.len(), self.groups.len());
+        for (group, (mandate, sums)) in charges.iter().zip(&self.groups) {
+            assert_eq!((group.mandate_id(), group.calls()), (*mandate, 1));
+            let read: Vec<_> = group
+                .sums()
+                .iter()
+                .map(|s| (s.unit(), s.field(), s.amount()))
+                .collect();
+            let literal: Vec<_> = sums
+                .iter()
+                .map(|(unit, field, text)| (*unit, *field, Decimal::parse(text).unwrap()))
+                .collect();
+            assert_eq!(read, literal);
+        }
+    }
+
+    /// Reads each public accessor of a produced or decoded receipt.
+    fn check_receipt(&self, receipt: &ReceiptV2, tip: MandateId) {
+        assert_eq!(receipt.prev_receipt_hash(), self.prev);
+        assert_eq!(receipt.receipt_hash(), tip);
+        assert_eq!(receipt.chain_ids(), self.chain_ids);
+        let actor = receipt.actor_key();
+        assert_eq!((actor.scheme(), actor.value()), self.actor);
+        assert_eq!(receipt.action(), self.action);
+        assert_eq!(
+            (receipt.resource_kind(), receipt.resource_id()),
+            self.resource
+        );
+        assert_eq!(receipt.timestamp(), self.timestamp);
+        assert_eq!(receipt.verdict(), self.verdict);
+        assert_eq!(receipt.evidence(), self.evidence);
+        self.check_charges(receipt.charges());
+    }
+
+    /// Reads each public accessor of a cursor-verified view, then the receipt behind it.
+    fn check_view(&self, view: &VerifiedReceipt, tip: MandateId) {
+        assert_eq!(view.version(), ReceiptVersion::V2);
+        assert_eq!(view.prev_receipt_hash(), self.prev);
+        assert_eq!(view.receipt_hash(), tip);
+        assert_eq!(view.chain_ids(), self.chain_ids);
+        let actor = view.actor_key();
+        assert_eq!((actor.scheme(), actor.value()), self.actor);
+        assert_eq!(view.action(), self.action);
+        let (kind, id) = self.resource;
+        assert_eq!(view.resource(), ReceiptResource::Structured { kind, id });
+        assert_eq!(view.timestamp(), self.timestamp);
+        assert_eq!(view.verdict(), VerifiedVerdict::V2(self.verdict));
+        let evidence = match self.evidence {
+            EvidenceState::NotEvaluated => EvidenceKnowledge::NotEvaluated,
+            EvidenceState::Evaluated(digest) => EvidenceKnowledge::Evaluated(digest),
+        };
+        assert_eq!(view.evidence(), evidence);
+        let ChargeKnowledge::Known(charges) = view.charges() else {
+            panic!("v2 charges must be known");
+        };
+        self.check_charges(charges);
+        assert_eq!(view.as_v1(), None);
+        self.check_receipt(view.as_v2().unwrap(), tip);
+    }
+}
+
+/// Compares a receipt returned by a public producer with its golden frame and literal fields.
+fn assert_produced(refs: &V2References, case: &str, receipt: &ReceiptV2) {
+    let (frame, tip) = &refs[case];
+    assert_eq!(
+        (receipt.encode().as_slice(), receipt.receipt_hash()),
+        (frame.as_slice(), *tip)
+    );
+    GoldenFields::of(case).check_receipt(receipt, *tip);
+}
+
+/// Appends the golden frame of `case`, reads the whole verified view and checks the new tip.
+fn accept_v2(cursor: &mut ReceiptCursor, refs: &V2References, case: &str) {
+    let (frame, tip) = &refs[case];
+    let view = cursor.append(ReceiptInput::V2(frame)).unwrap();
+    GoldenFields::of(case).check_view(&view, *tip);
+    assert_eq!(cursor.last_version(), Some(ReceiptVersion::V2));
+    cursor.verify_tip(Some(*tip)).unwrap();
 }
 
 fn projection_to_json(r: &DecisionReceipt) -> Value {
@@ -283,10 +491,7 @@ fn parse_request(obj: &Value) -> ActionRequest {
     }
 }
 
-fn assert_v1_view_matches_projection(
-    view: &handfest_core::receipt::VerifiedReceipt,
-    expected: &Value,
-) {
+fn assert_v1_view_matches_projection(view: &VerifiedReceipt, expected: &Value) {
     assert_eq!(view.version(), ReceiptVersion::V1);
     let exp_chain: Vec<MandateId> = expected["chain_ids"]
         .as_array()
@@ -329,6 +534,11 @@ fn assert_v1_view_matches_projection(
     );
     assert_eq!(view.charges(), ChargeKnowledge::Unavailable);
     assert_eq!(view.evidence(), EvidenceKnowledge::Unavailable);
+    assert_eq!(
+        view.as_v1().map(projection_to_json).as_ref(),
+        Some(expected)
+    );
+    assert_eq!(view.as_v2(), None);
 }
 
 fn asymmetric_two_hop_fixture() -> (
@@ -603,6 +813,15 @@ fn t017_v2_reference_fixture_loader_rejects_malformed_missing_extra_and_duplicat
 }
 
 #[test]
+fn t017_every_v2_reference_row_decodes_to_its_literal_fields() {
+    for (case, (frame, tip)) in &load_v2_references() {
+        let decoded = ReceiptV2::decode(frame).unwrap();
+        GoldenFields::of(case).check_receipt(&decoded, *tip);
+        assert_eq!(&decoded.encode(), frame);
+    }
+}
+
+#[test]
 fn t017_frozen_v1_prefix_mixed_cursor_regression_recovery_and_empty_id_denial() {
     let refs = load_v2_references();
     let fixture = load_fixture();
@@ -691,16 +910,9 @@ fn t017_frozen_v1_prefix_two_v2_successors_and_repeated_version_regression() {
     let refs = load_v2_references();
     let seeded = seed_mixed_v1_db("seeded_reg.db");
     let rows = &seeded.rows;
-    let mut cursor = ReceiptCursor::new();
-    cursor.append(ReceiptInput::V1(&rows[0])).unwrap();
-    cursor.append(ReceiptInput::V1(&rows[1])).unwrap();
-
-    let (v2_first, tip_v2_1) = &refs["cursor_v2_successor_1"];
-    let (v2_second, tip_v2_2) = &refs["cursor_v2_successor_2"];
-
-    let view_v2_1 = cursor.append(ReceiptInput::V2(v2_first)).unwrap();
-    assert_eq!(view_v2_1.version(), ReceiptVersion::V2);
-    cursor.verify_tip(Some(*tip_v2_1)).unwrap();
+    let mut cursor = seeded.verified_prefix();
+    let (_, tip_v2_1) = &refs["cursor_v2_successor_1"];
+    accept_v2(&mut cursor, &refs, "cursor_v2_successor_1");
 
     let mut reg_v1 = rows[1].clone();
     reg_v1.prev_receipt_hash = Some(*tip_v2_1);
@@ -715,10 +927,7 @@ fn t017_frozen_v1_prefix_two_v2_successors_and_repeated_version_regression() {
         cursor.verify_tip(Some(*tip_v2_1)).unwrap();
     }
 
-    let view_v2_2 = cursor.append(ReceiptInput::V2(v2_second)).unwrap();
-    assert_eq!(view_v2_2.charges(), ChargeKnowledge::Known(&[]));
-    assert_eq!(view_v2_2.evidence(), EvidenceKnowledge::NotEvaluated);
-    cursor.verify_tip(Some(*tip_v2_2)).unwrap();
+    accept_v2(&mut cursor, &refs, "cursor_v2_successor_2");
     assert_eq!(dump_db(&seeded.path), seeded.before);
 }
 
@@ -727,17 +936,12 @@ fn t017_downgrade_precedence_hash_before_version_before_link_and_recovery() {
     let refs = load_v2_references();
     let seeded = seed_mixed_v1_db("seeded_downgrade_prec.db");
     let rows = &seeded.rows;
-    let (v2_first, tip_v2_1) = &refs["cursor_v2_successor_1"];
-    let (v2_second, tip_v2_2) = &refs["cursor_v2_successor_2"];
+    let (_, tip_v2_1) = &refs["cursor_v2_successor_1"];
     let (v2_wrong, _) = &refs["cursor_v2_second_wrong_link"];
 
     let prefix_cursor = || {
-        let mut c = ReceiptCursor::new();
-        c.append(ReceiptInput::V1(&rows[0])).unwrap();
-        c.append(ReceiptInput::V1(&rows[1])).unwrap();
-        c.append(ReceiptInput::V2(v2_first)).unwrap();
-        c.verify_tip(Some(*tip_v2_1)).unwrap();
-        assert_eq!(c.last_version(), Some(ReceiptVersion::V2));
+        let mut c = seeded.verified_prefix();
+        accept_v2(&mut c, &refs, "cursor_v2_successor_1");
         c
     };
 
@@ -762,9 +966,7 @@ fn t017_downgrade_precedence_hash_before_version_before_link_and_recovery() {
             (c_stale.last_hash(), c_stale.last_version()),
             (Some(*tip_v2_1), Some(ReceiptVersion::V2))
         );
-        c_stale.append(ReceiptInput::V2(v2_second)).unwrap();
-        assert_eq!(c_stale.last_version(), Some(ReceiptVersion::V2));
-        c_stale.verify_tip(Some(*tip_v2_2)).unwrap();
+        accept_v2(&mut c_stale, &refs, "cursor_v2_successor_2");
 
         // Valid hash fails with VersionRegression BEFORE PredecessorMismatch.
         let mut c_valid = prefix_cursor();
@@ -776,9 +978,7 @@ fn t017_downgrade_precedence_hash_before_version_before_link_and_recovery() {
             (c_valid.last_hash(), c_valid.last_version()),
             (Some(*tip_v2_1), Some(ReceiptVersion::V2))
         );
-        c_valid.append(ReceiptInput::V2(v2_second)).unwrap();
-        assert_eq!(c_valid.last_version(), Some(ReceiptVersion::V2));
-        c_valid.verify_tip(Some(*tip_v2_2)).unwrap();
+        accept_v2(&mut c_valid, &refs, "cursor_v2_successor_2");
     }
 
     // Valid v2 with wrong predecessor -> PredecessorMismatch, then same-cursor recovery.
@@ -791,8 +991,7 @@ fn t017_downgrade_precedence_hash_before_version_before_link_and_recovery() {
         (c_v2_bad.last_hash(), c_v2_bad.last_version()),
         (Some(*tip_v2_1), Some(ReceiptVersion::V2))
     );
-    c_v2_bad.append(ReceiptInput::V2(v2_second)).unwrap();
-    c_v2_bad.verify_tip(Some(*tip_v2_2)).unwrap();
+    accept_v2(&mut c_v2_bad, &refs, "cursor_v2_successor_2");
     assert_eq!(dump_db(&seeded.path), seeded.before);
 }
 
@@ -816,9 +1015,7 @@ fn t017_frozen_v1_empty_id_pregate_denial_and_empty_permit_refusal() {
     assert_v1_view_matches_projection(&pg_view, &pg_cp["audited_projections"][0]);
     pg_cur.verify_tip(Some(pg_rows[0].receipt_hash)).unwrap();
 
-    let (pg_succ, pg_succ_tip) = &refs["cursor_empty_id_v1_successor"];
-    pg_cur.append(ReceiptInput::V2(pg_succ)).unwrap();
-    pg_cur.verify_tip(Some(*pg_succ_tip)).unwrap();
+    accept_v2(&mut pg_cur, &refs, "cursor_empty_id_v1_successor");
     assert_eq!(dump_db(&pg_path), pg_before);
 
     let mut empty_v1_permit = pg_rows[0].clone();
@@ -869,33 +1066,16 @@ fn t017_public_v2_producers_extend_frozen_v1_prefix_without_mutating_sqlite() {
         "sha256:735c8b0f314a95fe9b38aa3f2edabcff133e46b04b4ac276fcc349104fc829e7"
     );
     for linked in [&linked_imp, &linked_exp] {
-        assert_eq!(linked.verdict(), VerdictV2::Permit);
-        assert_eq!(linked.prev_receipt_hash(), Some(v1_tip));
         assert_eq!(linked.chain_ids(), &[root_id, child_id]);
-        assert_eq!(
-            (linked.encode().as_slice(), linked.receipt_hash()),
-            (exp_perm_frame.as_slice(), *exp_perm_tip)
-        );
+        assert_produced(&refs, "mixed_asymmetric_permit", linked);
     }
 
-    let mut cursor = ReceiptCursor::new();
-    let v0 = cursor.append(ReceiptInput::V1(&v1_rows[0])).unwrap();
-    let v1 = cursor.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
-    assert_eq!(
-        (v0.charges(), v0.evidence()),
-        (ChargeKnowledge::Unavailable, EvidenceKnowledge::Unavailable)
-    );
-    assert_eq!(
-        (v1.charges(), v1.evidence()),
-        (ChargeKnowledge::Unavailable, EvidenceKnowledge::Unavailable)
-    );
-    cursor.verify_tip(Some(v1_tip)).unwrap();
+    let mut cursor = seeded.verified_prefix();
     let v2 = cursor
         .append(ReceiptInput::V2(&linked_exp.encode()))
         .unwrap();
-    assert_eq!(v2.prev_receipt_hash(), Some(v1_tip));
-    assert_eq!(v2.chain_ids(), &[root_id, child_id]);
-    assert!(matches!(v2.charges(), ChargeKnowledge::Known(g) if g.len() == 2));
+    let literal = GoldenFields::of("mixed_asymmetric_permit");
+    literal.check_view(&v2, *exp_perm_tip);
     // Old v1 tip refused as TipMismatch without changing cursor; trusted final tip succeeds.
     assert_eq!(
         cursor.verify_tip(Some(v1_tip)),
@@ -916,24 +1096,23 @@ fn t017_public_v2_producers_extend_frozen_v1_prefix_without_mutating_sqlite() {
         Some(*exp_perm_tip),
     )
     .unwrap();
-    assert_eq!(views.len(), 3);
+    let [first, second, last] = views.as_slice() else {
+        panic!("expected three verified views");
+    };
+    assert_v1_view_matches_projection(first, &seeded.projections[0]);
+    assert_v1_view_matches_projection(second, &seeded.projections[1]);
+    literal.check_view(last, *exp_perm_tip);
 
     // Genesis control: matches golden mixed_asymmetric_permit_genesis, only prev & hash differ.
-    let (exp_gen_frame, exp_gen_tip) = &refs["mixed_asymmetric_permit_genesis"];
     let gen_perm = authorize_v2(&chain, &req, &facts, &empty_u, now, None);
-    assert_eq!(
-        (gen_perm.encode().as_slice(), gen_perm.receipt_hash()),
-        (exp_gen_frame.as_slice(), *exp_gen_tip)
-    );
+    assert_produced(&refs, "mixed_asymmetric_permit_genesis", &gen_perm);
     let gen_exp =
         authorize_v2_with_revocations(&chain, &req, &facts, &empty_u, &empty_revs, now, None);
     assert_eq!(gen_exp, gen_perm);
     assert_eq!(gen_perm.charges(), linked_imp.charges());
     assert_eq!(gen_perm.evidence(), linked_imp.evidence());
     assert_ne!(gen_perm.receipt_hash(), linked_imp.receipt_hash());
-    let mut c_gen = ReceiptCursor::new();
-    c_gen.append(ReceiptInput::V1(&v1_rows[0])).unwrap();
-    c_gen.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
+    let mut c_gen = seeded.verified_prefix();
     assert_eq!(
         c_gen.append(ReceiptInput::V2(&gen_perm.encode())),
         Err(ReceiptError::PredecessorMismatch)
@@ -957,23 +1136,14 @@ fn t017_public_v2_pregate_denial_extends_frozen_v1_prefix() {
     };
     let pg_linked =
         build_denial_receipt_v2(vec![id22, id11], &pg_req, 1_800_000_000, Some(v1_tip)).unwrap();
-    let (exp_pg_frame, exp_pg_tip) = &refs["mixed_pre_gate_denial"];
+    let (_, exp_pg_tip) = &refs["mixed_pre_gate_denial"];
     assert_eq!(pg_linked.encode().len(), 249);
-    assert_eq!(
-        (pg_linked.encode().as_slice(), pg_linked.receipt_hash()),
-        (exp_pg_frame.as_slice(), *exp_pg_tip)
-    );
+    assert_produced(&refs, "mixed_pre_gate_denial", &pg_linked);
 
-    let mut c_pg = ReceiptCursor::new();
-    c_pg.append(ReceiptInput::V1(&v1_rows[0])).unwrap();
-    c_pg.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
+    let mut c_pg = seeded.verified_prefix();
     let pg_unlinked =
         build_denial_receipt_v2(vec![id22, id11], &pg_req, 1_800_000_000, None).unwrap();
-    let (exp_unlinked, unlinked_tip) = &refs["mixed_pre_gate_denial_genesis"];
-    assert_eq!(
-        (pg_unlinked.encode().as_slice(), pg_unlinked.receipt_hash()),
-        (exp_unlinked.as_slice(), *unlinked_tip)
-    );
+    assert_produced(&refs, "mixed_pre_gate_denial_genesis", &pg_unlinked);
     assert_eq!(
         c_pg.append(ReceiptInput::V2(&pg_unlinked.encode())),
         Err(ReceiptError::PredecessorMismatch)
@@ -981,13 +1151,7 @@ fn t017_public_v2_pregate_denial_extends_frozen_v1_prefix() {
     c_pg.verify_tip(Some(v1_tip)).unwrap();
 
     let pg_v = c_pg.append(ReceiptInput::V2(&pg_linked.encode())).unwrap();
-    assert_eq!(
-        pg_v.verdict(),
-        VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
-    );
-    assert_eq!(pg_v.chain_ids(), &[id22, id11]);
-    assert_eq!(pg_v.charges(), ChargeKnowledge::Known(&[]));
-    assert_eq!(pg_v.evidence(), EvidenceKnowledge::NotEvaluated);
+    GoldenFields::of("mixed_pre_gate_denial").check_view(&pg_v, *exp_pg_tip);
     c_pg.verify_tip(Some(*exp_pg_tip)).unwrap();
     assert_eq!(dump_db(&seeded.path), seeded.before);
 }
@@ -996,7 +1160,23 @@ struct SeededV1 {
     _dir: tempfile::TempDir,
     path: std::path::PathBuf,
     rows: Vec<DecisionReceipt>,
+    projections: Vec<Value>,
     before: DbDump,
+}
+
+impl SeededV1 {
+    /// A fresh cursor after both frozen v1 rows, with each complete view read on the way.
+    fn verified_prefix(&self) -> ReceiptCursor {
+        assert_eq!((self.rows.len(), self.projections.len()), (2, 2));
+        let mut cursor = ReceiptCursor::new();
+        for (row, projection) in self.rows.iter().zip(&self.projections) {
+            let view = cursor.append(ReceiptInput::V1(row)).unwrap();
+            assert_v1_view_matches_projection(&view, projection);
+        }
+        assert_eq!(cursor.last_version(), Some(ReceiptVersion::V1));
+        cursor.verify_tip(Some(id(V1_TIP))).unwrap();
+        cursor
+    }
 }
 
 fn seed_mixed_v1_db(name: &str) -> SeededV1 {
@@ -1014,6 +1194,7 @@ fn seed_mixed_v1_db(name: &str) -> SeededV1 {
         _dir: dir,
         path: db_path,
         rows,
+        projections: cp2["audited_projections"].as_array().unwrap().clone(),
         before,
     }
 }
@@ -1076,28 +1257,13 @@ fn t017_public_v2_evaluated_denial_extends_frozen_v1_prefix() {
             authorize_v2_with_revocations(&d_chain, &req, &d_facts, &d_usage, &revs, now, prev),
         ]
     };
-    let prefix = || {
-        let mut c = ReceiptCursor::new();
-        c.append(ReceiptInput::V1(&v1_rows[0])).unwrap();
-        c.append(ReceiptInput::V1(&v1_rows[1])).unwrap();
-        c
-    };
 
-    let (exp_d_frame, exp_d_tip) = &refs["mixed_evaluated_denial"];
-    let verdict = VerdictV2::Deny(RefusalCode::SumQuotaExceeded);
-    let linked = produce(Some(v1_tip));
-    let evidence = linked[0].evidence();
-    for receipt in &linked {
-        assert_eq!(
-            (receipt.encode().as_slice(), receipt.receipt_hash()),
-            (exp_d_frame.as_slice(), *exp_d_tip)
-        );
-        let mut c = prefix();
+    let (_, exp_d_tip) = &refs["mixed_evaluated_denial"];
+    for receipt in &produce(Some(v1_tip)) {
+        assert_produced(&refs, "mixed_evaluated_denial", receipt);
+        let mut c = seeded.verified_prefix();
         let view = c.append(ReceiptInput::V2(&receipt.encode())).unwrap();
-        assert_eq!(view.prev_receipt_hash(), Some(v1_tip));
-        assert_eq!(view.verdict(), VerifiedVerdict::V2(verdict));
-        assert_eq!(view.charges(), ChargeKnowledge::Known(&[]));
-        assert!(matches!(view.evidence(), EvidenceKnowledge::Evaluated(_)));
+        GoldenFields::of("mixed_evaluated_denial").check_view(&view, *exp_d_tip);
         c.verify_tip(Some(*exp_d_tip)).unwrap();
     }
 
@@ -1108,22 +1274,15 @@ fn t017_public_v2_evaluated_denial_extends_frozen_v1_prefix() {
             Some(MandateId([0xDD; 32])),
         ),
     ] {
-        let (exp_bad_frame, exp_bad_tip) = &refs[case];
         for bad in produce(bad_prev) {
-            assert_eq!(
-                (bad.encode().as_slice(), bad.receipt_hash()),
-                (exp_bad_frame.as_slice(), *exp_bad_tip)
-            );
-            assert_eq!((bad.verdict(), bad.evidence()), (verdict, evidence));
-            assert!(bad.charges().is_empty());
-            let mut c = prefix();
+            assert_produced(&refs, case, &bad);
+            let mut c = seeded.verified_prefix();
             assert_eq!(
                 c.append(ReceiptInput::V2(&bad.encode())),
                 Err(ReceiptError::PredecessorMismatch)
             );
             c.verify_tip(Some(v1_tip)).unwrap();
-            c.append(ReceiptInput::V2(exp_d_frame)).unwrap();
-            c.verify_tip(Some(*exp_d_tip)).unwrap();
+            accept_v2(&mut c, &refs, "mixed_evaluated_denial");
         }
     }
     assert_eq!(dump_db(&seeded.path), seeded.before);
