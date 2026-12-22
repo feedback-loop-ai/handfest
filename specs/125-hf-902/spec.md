@@ -217,6 +217,21 @@ Source: brief Outcome; [receipt evidence commitment](../../crates/handfest-core/
 | Delivery prerequisites | HF-107 is merged and the planning rows are rechecked; the open ones close on the prepared revision. Delivery uses `delivery/125-hf-902` with all nine artifacts and independent analysis first. |
 | Measurable success | The SC-004 signing-input length, digest and entry hash were recomputed from the public fixture and match. The coverage bar is house rule 10; design chooses how to measure it. |
 
+### Confirmed on the continued run
+
+Run `hf-902-planning-only-follow-brok-c24c43ee` repeated the source checks at head `40dfdb3575b916cbf854cfe68c03ab62eabf459b`, whose shipping sources, manifests and fixtures are those of the planning revision `379b2ac76`. The planning revision is unchanged. Nothing was built or tested, so the rows left open for the implementer stay open. No new question arose.
+
+| Checked | Result |
+| --- | --- |
+| Second definition | The quickstart search block passed with its patterns unchanged. Its hits and the delegating call sites show no second definition. The only new envelopes that take signature text from a signer come from the two signing functions. |
+| Fixed values | Recomputed from the public fixture: the 455-byte signing input and its SHA-256, the revocation ID and the entry hash equal SC-004. |
+| Files | The counts in RD-08 hold and the eight planned paths are free. |
+| Answers of `d776e32` | Both hold. The shipped verifiers return `local_key` or `passkey` alone, and no gate is claimed to have run. |
+| Unmerged stories | The statements under [Unmerged stories](#unmerged-stories) stand for HF-110, HF-910, HF-907 and HF-904. |
+| Signer-match input of SC-010 | Both acts can be given it: the legacy result constructors and the proof fields are public. |
+
+The return on `befb953` is later than the `0d4fdbc` review and stays on record. At this head its design and tasks changes are still to be made: the signer-match input and control, persistent scratch in place of `mktemp`, and the remaining toolchain and compile wording.
+
 ## Review observations
 
 Decision 164 of review `04a41978` followed the 22 observations of event 163. A31 is the adversarial reviewer's note line 31 and C8 the correctness reviewer's note line 8. The [review evidence](../../.brokkr/state/tasks/handfest-roadmap/REVOCATION-REVIEW.md) is not tracked by Git, so its two entries are copied here. The quoted text is that file's "Evidence and remaining work" column, a recorded summary and not the reviewers' original wording. The source lines are in the HF-102 checkout at `c303d44`.
