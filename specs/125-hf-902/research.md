@@ -1,0 +1,53 @@
+# HF-902 research
+
+## Decision
+
+Prove and record the existing shared definitions. Change no shipping code.
+
+The brief asks for one canonical definition used by anchor envelopes and stored records, with layering acyclic and every observable value preserved. The HF-107 candidate already meets the structural part: [`handfest-core` envelope](../../crates/handfest-core/src/envelope.rs) defines the spellings and the signature syntax, the [ledger](../../crates/handfest-ledger/src/revocations.rs) and [anchors](../../crates/handfest-anchors/src/lib.rs) delegate to it, and `handfest-ledger` depends on core and not on anchors. House rule 4 is satisfied by that arrangement, and rule 5 argues against adding a layer with no new behavior.
+
+### Evidence from the repository
+
+| Observation | Source |
+| --- | --- |
+| At `f49a673` the ledger and anchors each held their own `match` tables and signature rule. HF-107 replaced them with delegation. | `git diff f49a673 3581cdd17 -- crates/handfest-ledger/src/revocations.rs`, and `git show f49a673:crates/handfest-anchors/src/lib.rs` |
+| Schema DDL, the entry-hash function and the manifests are unchanged between those revisions. | The same diff; an empty diff of `Cargo.toml`, crate manifests and `Cargo.lock` |
+| The anchor round-trip test compares each formatter with its own parser, so a changed spelling passes it. | [`multi_hop_verify_chain_and_wire_helpers`](../../crates/handfest-anchors/tests/anchors_tests.rs) |
+| The 20-pair ledger test compares decoded values. Stored column literals are pinned for `human` and `local_key` alone. | [`hf107_row_compatibility_20_pairs_and_corrupt_precedence` and the SQL fixture](../../crates/handfest-ledger/tests/revocation_tests.rs) |
+| Ledger refusals exist for one bad actor kind, one bad assurance and one bad signature, with assurance reported first. | `assert_corrupt_precedence` in the same file |
+| FIDO2 and WebAuthn limit refusals already have tests. The at-limit and full per-scheme matrix is not collected for this story. | [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs), [`webauthn_p256_tests.rs`](../../crates/handfest-anchors/src/webauthn_p256_tests.rs) |
+| The signing-input length and digest are pinned in a core unit test against a hand-built payload. | [`evidence/tests.rs`](../../crates/handfest-core/src/evidence/tests.rs) |
+| No CLI test passes `--by-kind`. | Search of `crates/handfest-cli/tests` |
+
+### Search for a second definition
+
+Quoted label literals in `crates/*/src` were searched, along with lowercase-hex predicates.
+
+| Hit | Classification |
+| --- | --- |
+| `handfest-core/src/envelope.rs` label and nibble tables | The canonical definitions. |
+| Label literals in `handfest-anchors/src/evidence.rs`, `handfest-core/src/evidence/tests.rs`, `handfest-cli/src/sign.rs` | Test code. |
+| `"agent"` default in `handfest-cli/src/init.rs` | An actor display name. |
+| `"service"` in `handfest-exec/src/argv.rs` | A resource kind. |
+| Hex handling in `core/src/exact_json.rs`, `http/src/http1_target.rs`, `http/src/http1_wire.rs` | JSON escapes and HTTP framing. |
+| `is_ascii_hexdigit` in `anchors/src/openpgp.rs` and `piv.rs` | Fingerprint and slot identifiers, case-insensitive by their own rules. |
+| `handfest-approver/src/protocol.rs` single-line check on `signature_hex` | Frame safety. It accepts no spelling on its own authority, and verification still applies the syntax. |
+
+None of these is a second definition of the three fields.
+
+### Cross-revision method
+
+One integration test source per record set, driven by environment variables, is copied into disposable `git archive` trees and built offline there. This is the method the [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) used. The baseline runs are observations and are repeated on the real revisions.
+
+The public driver lives in the CLI tests because it needs both anchors and the ledger without adding a dependency. It obtains its `VerifiedRevocation` from `verify_revocation_ed25519`, since the legacy constructor does not exist at `f49a673`. The 20-pair driver lives in the ledger tests because it reads column text with `rusqlite` and runs between revisions that both have the constructor.
+
+## Alternatives
+
+| Alternative | Tradeoff | Ruling |
+| --- | --- | --- |
+| Simplest: records alone, citing existing HF-107 tests | Smallest diff and no new code. It leaves the label spellings unpinned in stored text, has no `--by-kind` or full refusal evidence and no cross-revision run, so acceptance criteria 2 and 3 fail. | Rejected. The chosen design is the smallest that measures them. |
+| Remove the ledger's `format_actor_kind` and `format_assurance` wrappers and call core directly | Slightly less indirection. No observable change, and it edits a file the pending HF-107 merge may still move. The wrappers delegate, so they define nothing. | Rejected. |
+| Add `encode_signature_hex` in core and use it in both signing functions | Makes writer and reader symmetrical in source. New public surface, identical output, already excluded by clarification Q3. | Rejected. |
+| Newtypes for signature text and labels on `SignedRevocation` and `StoredRevocation` | Invalid text becomes unrepresentable. Public fields are strings by contract, so this breaks FR-005 and moves errors to decode time. | Rejected. |
+| A test that scans source files for label literals | Automates the search. It depends on file layout and formatting and can pass while a second definition is spelled differently. Mutation of the one definition tests behavior instead. | Rejected. |
+| Add `rusqlite` to CLI dev-dependencies for one driver | One driver instead of two. Changes a manifest and the lockfile for test convenience. | Rejected. |

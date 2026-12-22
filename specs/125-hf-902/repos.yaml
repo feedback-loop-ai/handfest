@@ -1,0 +1,19 @@
+{
+  "feature": "125-hf-902",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-anchors/tests/hf902_encoding_tests.rs",
+        "crates/handfest-cli/tests/hf902_revocation_compat_tests.rs",
+        "crates/handfest-cli/tests/revocation_cli_tests.rs",
+        "crates/handfest-core/tests/hf902_encoding_tests.rs",
+        "crates/handfest-ledger/tests/hf902_encoding_tests.rs",
+        "crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs",
+        "docs/reference/revocation-field-encoding.md"
+      ]
+    }
+  ]
+}
