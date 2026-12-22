@@ -1759,3 +1759,81 @@ fn verify_proofs_checks_signer_and_actor_kind_before_proof_shape_bounds() {
     );
     assert!(receipt.verify_hash());
 }
+
+#[test]
+fn gate_wide_integer_interval_attenuation() {
+    use handfest_core::ast::Predicate;
+    use handfest_core::gate::{verify_chain_runtime, ChainStructureError, RuntimeChainError};
+    use handfest_core::lattice::NarrowError;
+
+    let parent = parse_mandate(concat!(
+        "HANDFEST v1\n",
+        "FROM human \"issuer\" (key: ed25519:9b1e44a0)\n",
+        "TO agent \"dispatcher\" (key: ed25519:3c8d19f2)\n",
+        "DELEGATION max 1 hop\n",
+        "ALLOW git.pr.merge\n",
+        "ON repo \"feedback-loop-ai/*\"\n",
+        "WHERE n IN {0, 1, 2}\n",
+    ))
+    .unwrap();
+    let parent_id = parent.mandate_id();
+    let bind = |ast: HandfestAst, assurance| {
+        let proof = proof_for(
+            &ast,
+            assurance,
+            "2026-11-24T17:00:00Z",
+            "2026-11-25T02:00:00Z",
+        );
+        VerifiedMandate::legacy(ast, proof)
+    };
+    let root = bind(parent, AssuranceLevel::QualifiedQes);
+    let req = ActionRequest {
+        actor_key: k("ed25519:7f01aa99"),
+        action: "git.pr.merge".into(),
+        resource_kind: "repo".into(),
+        resource_id: "feedback-loop-ai/handfest".into(),
+    };
+    let facts = VerifiedFacts::new().with("n", Scalar::Int(1));
+    let now = ts("2026-11-24T18:01:30Z");
+    let usage = QuotaSnapshot::new();
+
+    let predicate = Predicate::in_set("n", [0, 1, 2].map(Scalar::Int).into()).unwrap();
+    assert_eq!(root.ast.where_clauses(), std::slice::from_ref(&predicate));
+    let failure = RuntimeChainError::Structure(ChainStructureError::AttenuationFailed {
+        hop: 0,
+        source: Box::new(NarrowError::PredicateNotImplied { predicate }),
+    });
+
+    for (upper, expected) in [(1_000_000_000, Err(failure)), (2, Ok(()))] {
+        let child = parse_mandate(&format!(
+            concat!(
+                "HANDFEST v1\n",
+                "PARENT {}\n",
+                "FROM agent \"dispatcher\" (key: ed25519:3c8d19f2)\n",
+                "TO agent \"seat\" (key: ed25519:7f01aa99)\n",
+                "DELEGATION max 0 hops\n",
+                "ALLOW git.pr.merge\n",
+                "ON repo \"feedback-loop-ai/handfest\"\n",
+                "WHERE n >= 0\n",
+                "  AND n <= {}\n",
+            ),
+            parent_id, upper
+        ))
+        .unwrap();
+        assert_eq!(child.to().key(), &req.actor_key);
+        let ids = [parent_id, child.mandate_id()];
+        let chain = [root.clone(), bind(child, AssuranceLevel::LocalKey)];
+        assert_eq!(verify_chain_runtime(&chain, &req.actor_key, now), expected);
+        let (verdict, receipt) = authorize(&chain, &req, &facts, &usage, now, None);
+        let expected_verdict = match expected {
+            Ok(()) => Verdict::Permit,
+            Err(error) => Verdict::Deny {
+                reason: error.to_string(),
+            },
+        };
+        assert_eq!(verdict, expected_verdict);
+        assert_eq!(receipt.verdict, verdict);
+        assert_eq!(receipt.chain_ids, ids);
+        assert!(receipt.verify_hash());
+    }
+}

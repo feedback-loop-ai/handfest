@@ -1,0 +1,57 @@
+{
+  "name": "story-deliver-core-claude56",
+  "description": "Opus leads implementation and independent adversarial review in separate sessions.",
+  "extends": "story-deliver-core",
+  "override": {
+    "bundle": [
+      "description"
+    ],
+    "seats": [
+      "review"
+    ]
+  },
+  "seats": {
+    "review": {
+      "results": [
+        "clean",
+        "residual",
+        "security-hold"
+      ],
+      "inputs": [
+        "has_security_residual",
+        "max_residual_severity",
+        "spec_defect"
+      ],
+      "limits": {
+        "max_attempts": 2,
+        "timeout_seconds": 28800
+      },
+      "sequence": [
+        {
+          "name": "positions",
+          "results": [
+            "clean",
+            "residual",
+            "security-hold"
+          ],
+          "aggregate": "review-panel",
+          "panel": {
+            "adversarial": {
+              "agent": "bugfix-review-adversarial-opus-astra-high",
+              "class": "work"
+            },
+            "correctness": {
+              "agent": "bugfix-review-correctness-sonnet-sol-high",
+              "class": "work"
+            }
+          }
+        },
+        {
+          "name": "chief",
+          "agent": "bugfix-review-chief-qwen-opus-astra",
+          "class": "gate"
+        }
+      ]
+    }
+  }
+}

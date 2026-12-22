@@ -1,0 +1,266 @@
+{
+  "capture_recipe": "Captured from temporary detached git checkout at prepared revision 85632cb3385dc49ca00e29d2e60a67e60c049edf via SqliteLedger::evaluate_and_record (permit + chained sum-exceeded denial) and SqliteLedger::record_denial (empty chain_ids pre-gate denial) with fixed UTC timestamps and verified audit before export.",
+  "mixed_quota_history": {
+    "checkpoints": {
+      "after_step1": {
+        "audited_projections": [
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "actor_scheme": "ed25519",
+            "actor_value": "2222bbbb",
+            "chain_ids": [
+              "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+            ],
+            "deny_reason": null,
+            "prev_receipt_hash": null,
+            "receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "resource": "account \"acct-001\"",
+            "timestamp": 1794744000,
+            "verdict": "Permit"
+          }
+        ],
+        "quota_calls": [
+          {
+            "calls": 1,
+            "mandate_id": "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+          }
+        ],
+        "quota_sums": [
+          {
+            "field": "resource.amount",
+            "mandate_id": "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663",
+            "total": "4.25",
+            "unit": "USD"
+          }
+        ],
+        "receipt_rows": [
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "chain_ids_json": "[\"sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663\"]",
+            "deny_reason": null,
+            "prev_receipt_hash": null,
+            "receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "resource_id": "acct-001",
+            "resource_kind": "account",
+            "seq": 1,
+            "timestamp": 1794744000,
+            "verdict": "permit"
+          }
+        ],
+        "returned_projection": {
+          "action": "payment.transfer",
+          "actor_key": "ed25519:2222bbbb",
+          "actor_scheme": "ed25519",
+          "actor_value": "2222bbbb",
+          "chain_ids": [
+            "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+          ],
+          "deny_reason": null,
+          "prev_receipt_hash": null,
+          "receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+          "resource": "account \"acct-001\"",
+          "timestamp": 1794744000,
+          "verdict": "Permit"
+        }
+      },
+      "after_step2": {
+        "audited_projections": [
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "actor_scheme": "ed25519",
+            "actor_value": "2222bbbb",
+            "chain_ids": [
+              "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+            ],
+            "deny_reason": null,
+            "prev_receipt_hash": null,
+            "receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "resource": "account \"acct-001\"",
+            "timestamp": 1794744000,
+            "verdict": "Permit"
+          },
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "actor_scheme": "ed25519",
+            "actor_value": "2222bbbb",
+            "chain_ids": [
+              "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+            ],
+            "deny_reason": "hop 0 (sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663): sum quota exceeded for 'resource.amount' (10.25 USD > 10.0 USD)",
+            "prev_receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "receipt_hash": "sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070",
+            "resource": "account \"acct-001\"",
+            "timestamp": 1794744300,
+            "verdict": "Deny"
+          }
+        ],
+        "quota_calls": [
+          {
+            "calls": 1,
+            "mandate_id": "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+          }
+        ],
+        "quota_sums": [
+          {
+            "field": "resource.amount",
+            "mandate_id": "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663",
+            "total": "4.25",
+            "unit": "USD"
+          }
+        ],
+        "receipt_rows": [
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "chain_ids_json": "[\"sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663\"]",
+            "deny_reason": null,
+            "prev_receipt_hash": null,
+            "receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "resource_id": "acct-001",
+            "resource_kind": "account",
+            "seq": 1,
+            "timestamp": 1794744000,
+            "verdict": "permit"
+          },
+          {
+            "action": "payment.transfer",
+            "actor_key": "ed25519:2222bbbb",
+            "chain_ids_json": "[\"sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663\"]",
+            "deny_reason": "hop 0 (sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663): sum quota exceeded for 'resource.amount' (10.25 USD > 10.0 USD)",
+            "prev_receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+            "receipt_hash": "sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070",
+            "resource_id": "acct-001",
+            "resource_kind": "account",
+            "seq": 2,
+            "timestamp": 1794744300,
+            "verdict": "deny"
+          }
+        ],
+        "returned_projection": {
+          "action": "payment.transfer",
+          "actor_key": "ed25519:2222bbbb",
+          "actor_scheme": "ed25519",
+          "actor_value": "2222bbbb",
+          "chain_ids": [
+            "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663"
+          ],
+          "deny_reason": "hop 0 (sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663): sum quota exceeded for 'resource.amount' (10.25 USD > 10.0 USD)",
+          "prev_receipt_hash": "sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191",
+          "receipt_hash": "sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070",
+          "resource": "account \"acct-001\"",
+          "timestamp": 1794744300,
+          "verdict": "Deny"
+        }
+      }
+    },
+    "inputs": {
+      "mandate_cnl": "HANDFEST v1\nFROM human \"alice\" (key: ed25519:1111aaaa)\nTO agent \"agent:payer\" (key: ed25519:2222bbbb)\nDELEGATION max 0 hops\nALLOW payment.transfer\nON account \"acct-*\"\nWHERE resource.env == \"staging\"\nLIMIT 5 calls\n  AND 10.0 USD sum(resource.amount)\n",
+      "mandate_id": "sha256:5243f2b7984c85e24f7e8bf911b884a4e969990b9a6c21d45f1f0d59868f6663",
+      "proof": {
+        "actor_kind": "Human",
+        "anchor_id": "fixture-anchor",
+        "assurance": "LocalKey",
+        "signer_key": "ed25519:1111aaaa",
+        "valid_from": 1793491200,
+        "valid_until": 1796083200
+      },
+      "request": {
+        "action": "payment.transfer",
+        "actor_key": "ed25519:2222bbbb",
+        "resource_id": "acct-001",
+        "resource_kind": "account"
+      },
+      "step1_permit": {
+        "facts": {
+          "resource.amount": {
+            "type": "Decimal",
+            "value": "4.25"
+          },
+          "resource.env": {
+            "type": "Str",
+            "value": "staging"
+          }
+        },
+        "timestamp": 1794744000
+      },
+      "step2_denial": {
+        "facts": {
+          "resource.amount": {
+            "type": "Decimal",
+            "value": "6.0"
+          },
+          "resource.env": {
+            "type": "Str",
+            "value": "staging"
+          }
+        },
+        "timestamp": 1794744300
+      }
+    }
+  },
+  "pre_gate_empty_id_history": {
+    "checkpoint": {
+      "audited_projections": [
+        {
+          "action": "payment.transfer",
+          "actor_key": "ed25519:2222bbbb",
+          "actor_scheme": "ed25519",
+          "actor_value": "2222bbbb",
+          "chain_ids": [],
+          "deny_reason": "pre-gate: chain file unavailable",
+          "prev_receipt_hash": null,
+          "receipt_hash": "sha256:ef98307bd69483ce71ec8ef73752ded20f952956f69c2bcf675c7ef636f1d157",
+          "resource": "account \"acct-001\"",
+          "timestamp": 1794744600,
+          "verdict": "Deny"
+        }
+      ],
+      "quota_calls": [],
+      "quota_sums": [],
+      "receipt_rows": [
+        {
+          "action": "payment.transfer",
+          "actor_key": "ed25519:2222bbbb",
+          "chain_ids_json": "[]",
+          "deny_reason": "pre-gate: chain file unavailable",
+          "prev_receipt_hash": null,
+          "receipt_hash": "sha256:ef98307bd69483ce71ec8ef73752ded20f952956f69c2bcf675c7ef636f1d157",
+          "resource_id": "acct-001",
+          "resource_kind": "account",
+          "seq": 1,
+          "timestamp": 1794744600,
+          "verdict": "deny"
+        }
+      ],
+      "returned_projection": {
+        "action": "payment.transfer",
+        "actor_key": "ed25519:2222bbbb",
+        "actor_scheme": "ed25519",
+        "actor_value": "2222bbbb",
+        "chain_ids": [],
+        "deny_reason": "pre-gate: chain file unavailable",
+        "prev_receipt_hash": null,
+        "receipt_hash": "sha256:ef98307bd69483ce71ec8ef73752ded20f952956f69c2bcf675c7ef636f1d157",
+        "resource": "account \"acct-001\"",
+        "timestamp": 1794744600,
+        "verdict": "Deny"
+      }
+    },
+    "inputs": {
+      "chain_ids": [],
+      "reason": "pre-gate: chain file unavailable",
+      "request": {
+        "action": "payment.transfer",
+        "actor_key": "ed25519:2222bbbb",
+        "resource_id": "acct-001",
+        "resource_kind": "account"
+      },
+      "timestamp": 1794744600
+    }
+  },
+  "prepared_revision": "85632cb3385dc49ca00e29d2e60a67e60c049edf"
+}
