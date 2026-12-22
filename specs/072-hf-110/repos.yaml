@@ -96,7 +96,8 @@
         "plugins/README.md",
         "plugins/codex/README.md",
         "plugins/dsh/README.md",
-        "packaging/README.md"
+        "packaging/README.md",
+        "packaging/pages/index.html"
       ]
     }
   ]

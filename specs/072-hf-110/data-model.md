@@ -259,7 +259,7 @@ The first row includes `receipt_seq = 0` with `v1_count = 0`, which a revocation
 | `LedgerChainHashes` | Adds, for v2, `v1_count`, `boundary_hash` and the entry hashes. |
 | `UnpublishedState` | The four states above. Exhaustive. |
 | `CommitReading` | `Present` or `Unreadable`, carried by `CommitUnconfirmed`. Exists only if T002 requires it. Exhaustive. |
-| `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read or is a complete line that is not a well-formed record. The last three always report unknown. |
+| `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read, is a complete line that is not a well-formed record, or is a `.committed` that is empty or lacks its final newline, which repair refuses as `invalid_staged_record`. The last three always report unknown. |
 | `RepairOutcome` and `RepairRefusal` | The results and refusals of the repair table. Exhaustive. |
 | `WitnessCoverage` | Verified checkpoint count, covered receipt and revocation positions and boundary inclusion. |
 | `WitnessAuditFailure` | The `LedgerError` with its present variant and message, and `WitnessCoverage` only in the cases named under the coverage rules. |

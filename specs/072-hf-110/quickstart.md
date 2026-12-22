@@ -65,7 +65,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 bash plugins/tests/test-hooks.sh
-# packaging/README.md is read by heading and substring here.
+# packaging/README.md and packaging/pages/index.html are read by heading and substring here.
 bash scripts/test-packaging.sh
 ```
 
@@ -106,12 +106,12 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 | `repair_refuses_partly_appended_record_missing_from_ledger` | Partial line, restored ledger, unmarked staged file | `committed_record_not_in_ledger` |
 | `repair_refusals_change_no_file` | One case for each other code | Exact code, all digests equal |
 | `repair_twice_changes_nothing` | A repaired ledger | `nothing_to_repair` |
-| `audit_reports_every_unpublished_state` | Unmarked, marked, partly staged, both and unreadable, each beside a ledger that holds the write and one that lacks it | `audit_snapshot_with_checkpoint_path` gives the kind and `true` or `false` for a well-formed single record and unknown otherwise; every digest is unchanged; witnessed verification fails, also with no log |
+| `audit_reports_every_unpublished_state` | Unmarked, marked, partly staged, both and unreadable, the last also as an empty marked file and one without its final newline, each beside a ledger that holds the write and one that lacks it | `audit_snapshot_with_checkpoint_path` gives the kind and `true` or `false` for a well-formed single record and unknown otherwise; every digest is unchanged; witnessed verification fails, also with no log |
 | `batch_every_interrupted_write_refuses_all_writes_then_resumes` | `BatchEvery(2)`, interrupted anchoring permit | Below-threshold permits and denials refused; after repair they succeed and the next checkpoint is gained |
 
 The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append, between the syncs and around moving the staged file, and requires the files of one uninterrupted run after a second run. `sync_failure_keeps_the_staged_record` fails the log sync and then the directory sync, once after repair appends the line and once on a line it finds published, and requires `storage_error` with the staged file at its path and the log unchanged beyond that line. Every successful status that moves a record leaves a byte-identical copy. It also runs two repairs at once, and a third after them, which changes nothing. A set-aside name that already holds other bytes refuses `invalid_staged_record`.
 
-`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads the [seven pages](contracts/README.md#compatibility) and requires the warning sentence before the first line of each that contains `cargo build`, `cargo install` or `README.md#install`. A page with no such line fails, so a renamed step cannot pass unnoticed. `documentation_states_failed_sync_exception` in `repair_cli_tests` requires the [exception sentence](contracts/README.md#the-failed-sync-exception) in `docs/security-model.md` and `docs/reference/cli.md`.
+`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads the [eight pages](contracts/README.md#compatibility) and requires the warning sentence before the first line of each Markdown page that contains `cargo build`, `cargo install` or `README.md#install`, and before the APT heading of the HTML page. A page with no such line or heading fails, so a renamed step cannot pass unnoticed. `documentation_states_failed_sync_exception` in `repair_cli_tests` requires the [exception sentence](contracts/README.md#the-failed-sync-exception) in `docs/security-model.md` and `docs/reference/cli.md`.
 
 ### Commit errors without a checkpoint
 
@@ -167,7 +167,7 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Move the staged file without syncing the log or its directory | `sync_failure_keeps_the_staged_record` |
 | Unlink a published record instead of retaining it | the retained-copy assertions of `repair_tests` |
 | Publish, mark, move or remove the record from read-only audit | `audit_reports_every_unpublished_state` |
-| Remove the warning from any of the seven pages, or move it below the step | `upgrade_warning_precedes_install_step` |
+| Remove the warning from any of the eight pages, or move it below the step | `upgrade_warning_precedes_install_step` |
 | Remove the failed-sync sentence from either document | `documentation_states_failed_sync_exception` |
 | Truncate the log, or publish a record that does not match the ledger | `checkpoint_repair_tests` restore and partial-line cases |
 | Let audit succeed with a staged file | `repair_refuses_older_ledger_after_unpublished_revocation` |

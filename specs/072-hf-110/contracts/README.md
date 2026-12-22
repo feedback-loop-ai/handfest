@@ -259,7 +259,7 @@ Writing the ledger file and its directory is the authority to transition and to 
 | New checkpoint records | Earlier programs | Refused as an unknown field. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 
-There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Seven pages give a build or install step, and each carries the sentence below above the first one. A test reads all seven and requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`.
+There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Eight pages give a build or install step, and each carries the sentence below above the first one. A test reads all eight. In the seven Markdown pages it requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`. In the HTML page it requires the same sentence, with the command in a `code` element in place of the backticks, before the heading `<h2>Debian / Ubuntu (APT)</h2>`, which opens the first install recipe. The packaging test reads both recipes of that page by heading, so their headings and blocks stay unchanged.
 
 | Page | First such line at the planning revision |
 | --- | --- |
@@ -270,6 +270,7 @@ There is no downgrade and no automatic transition. Upgrading stops every agent t
 | `plugins/codex/README.md` | 17, `cargo build` |
 | `plugins/dsh/README.md` | 13, `cargo build` |
 | `packaging/README.md` | 20, the release build's `cargo build`, ahead of the user install commands |
+| `packaging/pages/index.html` | 60, the heading of the APT recipe, ahead of the DNF recipe |
 
 ```
 Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`.
