@@ -9,7 +9,7 @@ No signature, type, command or option is added or changed. The delivery pins the
 | Consumer | Input | Output | Refusal |
 | --- | --- | --- | --- |
 | `handfest_core::envelope::parse_actor_kind`, `parse_assurance` | Text | `Some(value)` for an exact label | `None` |
-| `handfest_anchors::parse_actor_kind`, `parse_assurance` and every envelope verifier | Envelope field | Typed value | `AnchorError::InvalidActorKind(raw)`, `AnchorError::InvalidAssurance(raw)` |
+| `handfest_anchors::parse_actor_kind`, `parse_assurance`, every envelope verifier, the two postcondition functions and the two evidence attachment functions | Envelope field | Typed value | `AnchorError::InvalidActorKind(raw)`, `AnchorError::InvalidAssurance(raw)` |
 | Ledger row load | Stored column | Typed value in the legacy proof | `LedgerError::Integrity("unknown revocation actor_kind '<raw>'")`, `LedgerError::Integrity("unknown revocation assurance '<raw>'")` |
 | `handfest revoke --by-kind` | Process argument | Actor kind of the signed revocation | Failure exit, stderr `error: invalid --by-kind: unknown actor kind '<raw>'`, no stdout, output file or ledger |
 
@@ -29,7 +29,9 @@ No signature, type, command or option is added or changed. The delivery pins the
 
 | Boundary | First reported |
 | --- | --- |
-| Anchor envelope validation and postconditions | Actor kind before assurance, both before signature verification |
+| Anchor envelope validation | Actor kind before assurance, both before signature verification |
+| Anchor verifier postconditions (`verify_verifier_postconditions`, `verify_revocation_verifier_postconditions`) | Signer key, actor kind, then assurance |
+| Evidence attachment (`attach_mandate_evidence`, `attach_revocation_evidence`) | Signer key, actor kind, then assurance |
 | Ledger row load | Assurance, actor kind, signer key, signature text, then entry hash |
 | Exact-length decoder | Length before digits |
 | Bounded decoder | Empty, odd length, limit, then digits |

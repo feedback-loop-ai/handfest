@@ -62,6 +62,7 @@ cargo test --locked -p handfest-ledger --test hf902_encoding_tests
 cargo test --locked -p handfest-ledger --test hf902_revocation_compat_tests
 cargo test --locked -p handfest-cli --test hf902_revocation_compat_tests
 cargo test --locked -p handfest-cli --test revocation_cli_tests hf902_
+cargo test --locked -p handfest-cli --test revocation_cli_tests hf107_authenticated_writes
 cargo test --locked -p handfest-core --lib hf107_
 cargo test --locked -p handfest-core --test evidence_tests
 cargo test --locked -p handfest-anchors --test verified_evidence_tests
@@ -71,12 +72,25 @@ cargo test --locked -p handfest-ledger --test revocation_tests
 | Test | Proves |
 | --- | --- |
 | core `hf902_labels_match_literal_tables`, `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification` | The shared definition against literals and the refusal matrix. |
-| anchors `hf902_envelope_labels_written_and_read`, `hf902_envelope_labels_refused`, `hf902_envelope_check_order` | Both acts, direct and registry paths. A non-`local_key` label read by the Ed25519 verifier is shown by `UnsupportedAssurance` carrying the parsed level. |
+| anchors `hf902_envelope_labels_written_and_read`, `hf902_envelope_labels_refused`, `hf902_envelope_check_order` | Both acts, direct and registry paths; check order also at the two postcondition functions and the two evidence attachment functions. A non-`local_key` label read by the Ed25519 verifier is shown by `UnsupportedAssurance` carrying the parsed level. |
 | anchors `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_signing_paths_produce_canonical_signature_text` | Every scheme on both acts, and both writers. P-256 schemes use the public NIST base point as a well-formed key; refusal occurs before any verification. |
 | ledger `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`, `hf902_row_check_order` | Exact messages, no records returned, corrupted row left as set, count and tip unchanged on refused writes, and no receipt from an evaluation over a corrupted row. |
 | ledger `hf902_pairs_round_trip` | Literal column text, decoded proof, pinned IDs and entry hashes for 20 pairs. |
 | CLI `hf902_public_record_round_trip` | Fixed values, all signed fields, actor identity, signing input, chain after reopening, unchanged database bytes on read, and duplicate and conflict outcomes on a copy. |
 | CLI `hf902_by_kind_accepts_canonical_actor_kinds`, `hf902_by_kind_refuses_noncanonical_actor_kinds`, `hf902_inauthentic_row_loads_but_never_verifies` | The argument boundary and the separation of loading from verification. |
+
+### Inputs the controls depend on
+
+A control can fail only if its test supplies the input that separates the two behaviors. Each refusal asserts the exact message or variant.
+
+| Test | Required inputs |
+| --- | --- |
+| Label refusals at core, anchors, ledger and CLI | The case variants include `Human` for actor kind and `LOCAL_KEY` for assurance. |
+| `hf902_signature_syntax_classification` | An odd-length text holding a non-hex byte, `0G0`, classified as odd length; a text with two invalid bytes, classified at the first offset. |
+| `hf902_exact_length_signature_schemes` | For `ed25519` and `piv-ed25519`, on a grant and a revocation: an uppercased copy of the envelope's valid signature, asserted to differ from the original, and that signature with one character replaced by `g`. Both are 128 characters and give `expected lowercase hexadecimal digits only`. A 126-character text holding `g` gives the length message. |
+| `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length; even text over the limit holding `g`, which reports the limit. |
+| `hf902_envelope_check_order` | Both labels invalid, on both acts, at three places. Direct verification reaches validation. `verify_verifier_postconditions` and `verify_revocation_verifier_postconditions` are called directly with the proof of the unaltered envelope, because verification would refuse first. `attach_mandate_evidence` and `attach_revocation_evidence` each take a fresh token from the unaltered envelope. All report the actor kind. |
+| `hf902_row_check_order` | Two faults in each adjacent pair of the load order: assurance and actor kind, actor kind and signer key, signer key and signature text, then signature text with the now stale entry hash. |
 
 ### Cross-revision runs
 
@@ -159,13 +173,36 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 | Edit, one at a time | Must fail |
 | --- | --- |
 | Change one of the nine spellings in `format_actor_kind` or `format_assurance` | Core, anchor and ledger literal tests; for actor kinds also the CLI test |
-| Remove the empty, odd-length or digit guard of `validate_signature_hex` | Core classification and ledger write and reload tests |
-| Remove the ledger's signature check on write, then on load | The matching ledger test |
-| Swap the ledger's assurance and actor-kind parsing | `hf902_row_check_order` |
-| Swap actor-kind and assurance parsing in revocation metadata validation, then in grant validation | `hf902_envelope_check_order` |
+| Make the core `parse_actor_kind` also accept `Human` | Core, anchor, ledger and CLI label refusal tests |
+| Make the core `parse_assurance` also accept `LOCAL_KEY` | Core, anchor and ledger label refusal tests |
+| Remove the empty guard of `validate_signature_hex` | Core classification and ledger write and reload tests |
+| Remove the odd-length guard of `validate_signature_hex` | Core classification and ledger write and reload tests |
+| Remove the digit check of `validate_signature_hex` | Core classification and ledger write and reload tests |
+| Move the digit check of `validate_signature_hex` above its odd-length guard | `hf902_signature_syntax_classification` |
+| Remove the length comparison of `validate_lower_hex_exact` | `hf902_exact_length_signature_schemes` |
+| Remove the digit check of `validate_lower_hex_exact` | `hf902_exact_length_signature_schemes`: the uppercase copy now verifies and the `g` case reports the `hex` crate's text |
+| Move that digit check above the length comparison | `hf902_exact_length_signature_schemes` |
+| Remove the empty guard of `validate_lower_hex_bounded` | `hf902_variable_length_signature_schemes` |
+| Remove the odd-length guard of `validate_lower_hex_bounded` | `hf902_variable_length_signature_schemes` |
+| Remove the limit of `validate_lower_hex_bounded` | `hf902_variable_length_signature_schemes` |
+| Remove the digit check of `validate_lower_hex_bounded` | `hf902_variable_length_signature_schemes` |
+| Move the limit of `validate_lower_hex_bounded` above its odd-length guard | `hf902_variable_length_signature_schemes` |
+| Move the digit check of `validate_lower_hex_bounded` above its limit | `hf902_variable_length_signature_schemes` |
+| Remove the ledger's signature check on write | `hf902_row_writes_refuse_signature_text` |
+| Remove the ledger's signature check on load | `hf902_row_reloads_refuse_signature_text` |
+| Move the ledger's write signature check above `validate_verified_revocation` | CLI `hf107_authenticated_writes_fido2_and_claims_only` |
+| Swap the ledger's assurance and actor-kind parsing on load | `hf902_row_check_order` |
+| Move the ledger's signer-key parse above its actor-kind parse | `hf902_row_check_order` |
+| Move the ledger's load signature check above the signer-key parse | `hf902_row_check_order` |
+| Move the ledger's load signature check below the entry-hash comparison | `hf902_row_check_order` |
+| Swap actor-kind and assurance parsing in `validate_revocation_metadata` | `hf902_envelope_check_order` |
+| Swap them in `validate_envelope_metadata` | `hf902_envelope_check_order` |
+| Swap them in `enforce_proof_identity_postconditions` | `hf902_envelope_check_order` |
+| Swap them in `enforce_revocation_identity_postconditions` | `hf902_envelope_check_order` |
+| Swap them in `parse_signed_header_fields` | `hf902_envelope_check_order` |
 | Make `--by-kind` trim or lowercase its input | CLI refusal test |
-| Remove the empty-output guard in each signing function | Signing-path test |
-| Remove the length comparison in `validate_lower_hex_exact`, then the limit in `validate_lower_hex_bounded` | Exact and variable length tests |
+| Remove the empty-output guard of `sign_mandate_with` | `hf902_signing_paths_produce_canonical_signature_text` |
+| Remove the empty-output guard of `sign_revocation_with` | `hf902_signing_paths_produce_canonical_signature_text` |
 
 ### Coverage
 
@@ -175,7 +212,7 @@ Use a locally installed `cargo-llvm-cov` with a branch-instrumented toolchain an
 cargo +nightly llvm-cov --branch --workspace --all-features --locked --json --output-path "$hf902_out/coverage.json"
 ```
 
-Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm in `cli/src/revoke.rs`. Justify only the arms listed in the [plan](plan.md#house-rules).
+Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm in `cli/src/revoke.rs`. Justify only the arms listed in the [plan](plan.md#house-rules).
 
 ## Expected results
 

@@ -17,6 +17,8 @@ The brief asks for one canonical definition used by anchor envelopes and stored 
 | Ledger refusals exist for one bad actor kind, one bad assurance and one bad signature, with assurance reported first. | `assert_corrupt_precedence` in the same file |
 | FIDO2 and WebAuthn limit refusals already have tests. The at-limit and full per-scheme matrix is not collected for this story. | [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs), [`webauthn_p256_tests.rs`](../../crates/handfest-anchors/src/webauthn_p256_tests.rs) |
 | The signing-input length and digest are pinned in a core unit test against a hand-built payload. | [`evidence/tests.rs`](../../crates/handfest-core/src/evidence/tests.rs) |
+| The `hex` crate used after validation also accepts uppercase, so the core digit checks are what refuse an uppercased copy of a valid signature. | [`lower_hex.rs`](../../crates/handfest-anchors/src/lower_hex.rs) |
+| Actor kind is read before assurance in validation, in both postcondition functions and in `parse_signed_header_fields`, so each place needs its own reordering control. | [`lib.rs`](../../crates/handfest-anchors/src/lib.rs), [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs), [`evidence.rs`](../../crates/handfest-anchors/src/evidence.rs) |
 | No CLI test passes `--by-kind`. | Search of `crates/handfest-cli/tests` |
 
 ### Search for a second definition
