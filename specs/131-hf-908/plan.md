@@ -14,13 +14,15 @@ The whole implementation is these five added lines, directly after `let chain = 
 
 ```rust
         assert_eq!(
-            chain.each_ref().map(VerifiedMandate::has_evidence_attachment),
+            chain.each_ref().map(|m| m.has_evidence_attachment()),
             [false, false],
             "upper {upper}"
         );
 ```
 
 It reads the array that both gate calls receive, so it covers the parent and both children. A failure prints which hop carries evidence and which child bound was running. No other line changes.
+
+The closure keeps the method chain at 53 characters, within rustfmt's default `chain_width` of 60, so it stays on one line and the statement stays five lines. The repository has no rustfmt configuration. The path form `map(VerifiedMandate::has_evidence_attachment)` makes a 62-character chain that rustfmt would split.
 
 | Path | Status | Change |
 | --- | --- | --- |
@@ -62,4 +64,4 @@ The verification gate keeps temporary test files in memory, so the local runs se
 
 Before delivery, check whether HF-110, HF-910, HF-907 or HF-904 has merged. After any of them, restate the parents and implementation base, redo the inventory and rerun the workspace gates. For HF-110, repeat the regression, comparison and controls too. Do the same for HF-910 if its diff touches core sources or `gate_tests.rs`, and for HF-907 or HF-904 if either unexpectedly touches core.
 
-Planning ran no build or test because its environment has no `cargo` or `rustc`. Statements about compilation and execution are expectations for implementation and verification to establish.
+Planning ran no build, test or formatter because its environment has no `cargo`, `rustc` or `rustfmt`. Statements about formatting, compilation and execution are expectations for implementation and verification to establish.
