@@ -9,13 +9,13 @@ Today a surface trusts whatever chain the launcher supplies. A validly signed ch
 In scope:
 
 - The trust policy: owner-root bindings, tenant scoping, evidence requirements, the hop each requirement applies to, and the policy's version and identity.
-- The same ruling from the pure gate, the ledger-backed engine, `handfest check` (both modes), `handfest-mcp`, `handfest-exec`, `handfest-http` and the shipped Claude Code hook that calls `handfest check`.
+- The same ruling from the policy-aware pure gate, the ledger-backed engine, `handfest check` (both modes), `handfest-mcp`, `handfest-exec`, `handfest-http` and the shipped Claude Code hook that calls `handfest check`.
 - Compatibility for explicit single-tenant configurations and for v1 grants, receipts and ledgers.
 - Documentation of the policy, its refusals and its limits.
 
-**Non-goals.** New or stronger trust anchors, and any claim of real identity, ownership, signature qualification or legal effect. A fresh approval or gesture for each request. Evidence requirements on revocations, or changes to revocation authority and precedence. Policy rules over `AssuranceLevel` labels. "Any of" combinations of requirements. New fact requirements or fact provenance (HF-202). An operator allowlist of acting agents. A new grant, receipt, ledger or checkpoint format (HF-109 owns receipt versioning). Choosing among several chains (HF-205). The embedding example (HF-203). Teams, roles and representation (HF-505). Hot reload, distribution, signing or anti-rollback of the policy file. Changes to `handfest verify`, which checks a chain without an action or resource and makes no policy claim. Product changes in this planning run.
+**Non-goals.** New or stronger trust anchors, and any claim of real identity, ownership, signature qualification or legal effect. A fresh approval or gesture for each request. Evidence requirements on revocations, or changes to revocation authority and precedence. Policy rules over `AssuranceLevel` labels. "Any of" combinations of requirements. New fact requirements or fact provenance (HF-202). An operator allowlist of acting agents. A new grant, receipt, ledger or checkpoint format (HF-109 owns receipt versioning). A policy variant of the v2 receipt evaluators, or a policy cause in a v2 receipt. Choosing among several chains (HF-205). The embedding example (HF-203). Teams, roles and representation (HF-505). Hot reload, distribution, signing or anti-rollback of the policy file. Changes to `handfest verify`, which checks a chain without an action or resource and makes no policy claim. Product changes in this planning run.
 
-**Prerequisite.** HF-107 must be shipped and integrated before implementation or delivery. Planning alone uses the unmerged candidate, by the operator's decision of 2026-12-22. See [Revision assumptions](#revision-assumptions).
+**Prerequisite.** HF-107 must be shipped and integrated before implementation or delivery. The planning revision contains it through main `77b81c1`. The draft began on the unmerged candidate, by the operator's decision of 2026-12-22. See [Revision assumptions](#revision-assumptions) and [Unmerged work](#unmerged-work).
 
 ## Terms
 
@@ -82,17 +82,17 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 - **FR-011** (US3) Every surface in Scope applies one definition of the rule and accepts one policy format. A surface cannot silently ignore a supplied policy or tenant: it applies them or refuses to run. The policy applies in every decision mode of a surface, including every witness setting of a ledger that has one, from turned off to strict. A long-running enforcement point applies the policy loaded at startup to every decision, including after chain reload. With a policy, MCP tool discovery also omits a tool whose refusal is certain at discovery, as defined under Discovery certainty; the call-time ruling remains authoritative. The hook passes its operator-configured policy and tenant to `handfest check` and blocks the tool call if they are configured but unusable. `handfest check`, the three enforcement points and the hook refuse to run unless the operator supplies either a policy or an explicit option that says to run unpinned. Neither, or both, is an error. Omission never selects unpinned operation.
   **Discovery certainty.** When the tool mapping fixes the resource, refusal is certain if the policy refuses that action on that resource. When the resource comes from call arguments, consider the rules that match tenant, resource kind and action. Refusal is certain if, for every pattern the leaf grant allows for that resource kind, each of these rules that would admit the chain by itself has no effect there: either no resource matches both patterns, or one rule that refuses the chain covers every resource of the grant's pattern or of the admitting rule's pattern. With no such rule, or no grant pattern of that kind, refusal is certain. A refusal that follows only from several refusing rules taken together need not be detected. Such a tool may be listed, and its calls are refused. A tool with any permitted resource is never omitted on policy grounds.
 - **FR-012** (US4) Signed v1 grants and revocations, KeyIds, mandate IDs, receipt and checkpoint encodings, ledger schema and stored rows are unchanged, and existing public library entry points keep their signatures and behavior. Over an identical prior history, a request that a policy admits produces the same receipt hash and quota changes as without the policy.
-- **FR-013** (US4) With the explicit unpinned option and no tenant, `handfest check`, the enforcement points and the hook rule exactly as on the parent revision. Library entry points called without a policy also rule as on the parent revision, and need no option (FR-012). Unpinned operation establishes no owner binding and no evidence requirement, and the documentation says so wherever the option or those entry points are described.
+- **FR-013** (US4) With the explicit unpinned option and no tenant, `handfest check`, the enforcement points and the hook rule exactly as on the parent revision. Library entry points called without a policy also rule as on the parent revision, and need no option (FR-012). They include the v2 receipt evaluators, which take no policy. Unpinned operation establishes no owner binding and no evidence requirement, and the documentation says so wherever the option or those entry points are described.
 - **FR-014** (US4) Documentation states the policy format, combination and precedence rules, every refusal, a single-tenant and a multi-tenant example, the one setting an existing invocation must add, which shipping schemes can satisfy which requirement, the restart needed after a policy edit, and the limits listed under Assumptions.
 
 ## Success criteria
 
 - **SC-001** (US1) Permit and denial controls, each a matched pair differing in one input, cover correct and wrong owner, actor, tenant and action on one-, two- and three-grant chains. They include a self-issued root, an owner key only at a later hop, a requester who is the root or an intermediate delegate, one resource bound in two tenants, overlapping rules in both orders, an uncovered resource and action, and a required fact omitted on a chain the policy would admit, which keeps its existing reason. Every denial asserts its exact cause.
 - **SC-002** (US2) All six categories are exercised in verified, claimed-only and absent states with each of the three hop selectors, on chains where the root, a middle and the leaf grant differ in evidence. Only verified permits. Evidence moved to an unselected hop, or bound to another grant, does not permit. A result altered after verification is refused as a binding failure on each hop, selected or not, including under a rule that requires nothing, and is reported ahead of unmet evidence. Categories no shipping verifier establishes are proved with a disposable test verifier and labeled as such.
-- **SC-003** (US3) One shared set of cases gives equal verdicts and policy causes through every surface in Scope that can reach a decision on them. A case that a surface already refuses at startup on the parent revision is asserted there as that refusal, with no receipt and no upstream start. For each denial: exactly one new receipt, unchanged counters for every hop, no upstream invocation or credential load, and a passing audit. Concurrent requests with a one-call limit, mixing policy-permitted and policy-refused chains, permit exactly one and charge only that permit. Every decision mode of a surface, including every witness setting, is shown to apply the policy by a permitted case and an uncharged refusal.
+- **SC-003** (US3) One shared set of cases gives equal verdicts and policy causes through every surface in Scope that can reach a decision on them. A case that a surface already refuses at startup on the parent revision is asserted there as that refusal, with no receipt and no upstream start. For each denial: exactly one new receipt, unchanged counters for every hop, no upstream invocation or credential load, and a passing audit. Concurrent requests with a one-call limit, mixing policy-permitted and policy-refused chains, permit exactly one and charge only that permit. Every decision mode of a surface, including every witness setting, is shown to apply the policy by a permitted case and an uncharged refusal. Under a policy that admits the chain, a revocation recorded in the ledger and one supplied separately each give the existing revoked-mandate denial, uncharged, on every surface that accepts that kind and in every witness setting.
 - **SC-004** (US3) Every invalid policy and tenant combination and every unrecognized unpinned setting in the failure table is refused with its own typed error before any ledger file is created or changed and before an upstream starts. Equal policy content yields one identity on all surfaces; changing an owner, requirement, selector, tenant, resource or action changes it. An unknown format version is refused.
 - **SC-005** (US4) On the integrated parent, the baseline's twelve steps are first captured without any change. The candidate then reproduces that capture both with the explicit unpinned option and with the compatible single-tenant policy: two permits, ten denials, and identical reasons, receipt hashes and quota state. The pinned grant file keeps SHA-256 `d48b9c4f5dfdc39c842912084166e6d070241d9a4108498d248f5cb97768a7a4`. Each of the six requirements added alone turns both permits into uncharged denials. Across every test case, no request denied in unpinned operation is permitted with the policy. Each binary and the hook, started with neither choice and with both, refuses before any ledger file is created or changed and before an upstream starts.
-- **SC-006** (US3) Formatting, locked all-target Clippy, locked workspace tests, affected optional features and the core `no_std` build pass. Changed decision paths, including those compiled only with an optional feature, have 100% line and branch coverage, and removing each new guard fails a named test. Each acceptance criterion in the brief is traced to recorded evidence, with tested results separated from assumptions. A medium or higher residual blocks shipment.
+- **SC-006** (US3) Formatting, locked all-target Clippy, locked workspace tests, affected optional features and the core `no_std` build pass. Changed decision paths, including those compiled only with an optional feature, have 100% line and branch coverage, and removing each new guard fails a named test. So does replacing with an empty set the revocations that any call on a policy-bound path passes toward the gate. Each acceptance criterion in the brief is traced to recorded evidence, with tested results separated from assumptions. A medium or higher residual blocks shipment.
 
 ## Assumptions
 
@@ -102,28 +102,29 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 - A v1 permit receipt has no field for tenant or policy identity. An auditor can attribute policy denials from the ledger, but cannot tell which policy admitted a permit; the operator must retain policy versions. Receipt versioning (HF-109) and replay (HF-212) own that gap.
 - Quota counters stay keyed by mandate, so one chain used under two tenants shares its limits.
 - Resource matching is lexical, with the limits already documented for v1 grants.
+- A policy ruling is recorded in the v1 receipt that the ledger writes. The v2 receipt evaluators added by HF-109 take no policy, and no shipped surface or ledger uses them.
 - Policy file integrity and rollback protection are the operator's filesystem controls, as for mapping files today.
 - The linked issues `handfest #20` and `swarmail #448` are external and were not read. These requirements rest on the brief and the repository.
 
 ## Revision assumptions
 
-This specification was written at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, the HF-107 candidate. It is unmerged, still in review and does not contain current main. No statement here has been checked against current main.
+This specification was drafted at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, the HF-107 candidate, without current main. The planning revision is now `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merges main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`. Each row below was checked on it by reading source and Git history. Nothing was compiled and no test was run.
 
-| ID | Assumption taken from this revision | Used by |
-| --- | --- | --- |
-| RA-1 | A verified grant can be asked whether it satisfies each of the six categories; only verified satisfies, and the inquiry can return a binding error for any grant that carries evidence, whichever category is asked (`VerifiedMandate::satisfies` in `crates/handfest-core/src/evidence.rs`) | FR-005 to FR-007, SC-002 |
-| RA-2 | Evidence attached by the verifier is retained through chain verification in the CLI and enforcement points, registry dispatch and chain replacement | FR-007, FR-011 |
-| RA-3 | FIDO2 and SSH security-key schemes verify presence and only claim verification; WebAuthn P-256 verifies both; the other schemes establish neither; no shipping scheme establishes identity, signature or seal | US2, SC-002, Assumptions |
-| RA-4 | An equal legacy result without fresh verification reports every category absent | Failure cases |
-| RA-5 | Receipts are v1 only, with a hashed free-text denial reason and no tenant or policy field | FR-009, FR-010, FR-012 |
-| RA-6 | The gate checks chain validity, then revocations, request syntax and each hop's terms; pre-decision denials rank chain failure, then revocation, then mapping error | FR-008 |
-| RA-7 | The decision surfaces are those listed in Scope; v1 grants have no tenant; no trust policy, owner pin or evidence requirement exists yet | Scope, FR-011, FR-013 |
-| RA-8 | The pinned v1 grant fixture exists with the digest in SC-005 (checked here). The baseline sequence was measured on upstream `6a24078` and candidate `590fe01`, neither of which is this revision, and the upstream commit is not in this checkout | US4, SC-005 |
-| RA-9 | No other roadmap delivery is present, including HF-102 revocation precedence, HF-109 receipts and HF-110 reconciliation | FR-008, FR-012, Non-goals |
-| RA-10 | `specs/070-hf-108` is free. `069-hf-107` is the only newer delivery record and delivery branch visible here | Delivery record |
-| RA-11 | Likely change sites are close to the 800-line ceiling: `crates/handfest-cli/src/main.rs` 797, `crates/handfest-ledger/src/sqlite.rs` 791, `crates/handfest-core/src/gate.rs` 769. `run` in the CLI `main.rs` is 100 lines, at the function limit | Design and tasks, SC-006 |
-| RA-12 | A witnessed ledger can have witnessing turned off, in which case it delegates to the inner ledger's evaluation. The witnessed `check` path is compiled only with the optional `witness-ots` feature, which `ci.yml` does not enable. The release workflow builds all features | FR-011, SC-003, SC-006 |
-| RA-13 | The KeyId syntax accepts `*`. The shipping verifiers inspected derive hexadecimal key values, so none can produce it | FR-004, failure cases |
+| ID | Assumption taken from the draft revision | Used by | Result on the planning revision |
+| --- | --- | --- | --- |
+| RA-1 | A verified grant can be asked whether it satisfies each of the six categories; only verified satisfies, and the inquiry can return a binding error for any grant that carries evidence, whichever category is asked (`VerifiedMandate::satisfies` in `crates/handfest-core/src/evidence.rs`) | FR-005 to FR-007, SC-002 | Holds. `evidence.rs` and `evidence/properties.rs` did not change. The declared order of the requirement names is the order under Terms |
+| RA-2 | Evidence attached by the verifier is retained through chain verification in the CLI and enforcement points, registry dispatch and chain replacement | FR-007, FR-011 | Holds by reading. No anchor, PEP, MCP or CLI product source changed |
+| RA-3 | FIDO2 and SSH security-key schemes verify presence and only claim verification; WebAuthn P-256 verifies both; the other schemes establish neither; no shipping scheme establishes identity, signature or seal | US2, SC-002, Assumptions | Holds. The verifiers did not change and section 2 of the [evidence reference](../../docs/reference/verified-evidence.md) agrees. That section speaks of human and organization actors. The source attaches the two authenticator flags for any signing actor kind, agents included |
+| RA-4 | An equal legacy result without fresh verification reports every category absent | Failure cases | Holds |
+| RA-5 | Receipts are v1 only, with a hashed free-text denial reason and no tenant or policy field | FR-009, FR-010, FR-012 | **Changed.** HF-109 added a second format, `ReceiptV2`, produced by `authorize_v2`, `authorize_v2_with_revocations` and `build_denial_receipt_v2`. It carries a closed refusal code and no reason text, tenant or policy field. No ledger or surface writes it. `SqliteLedger` still writes v1 |
+| RA-6 | The gate checks chain validity, then revocations, request syntax and each hop's terms; pre-decision denials rank chain failure, then revocation, then mapping error | FR-008 | Order holds, now in `gate/evaluation.rs`. **Changed within revocation:** HF-102 applies the earliest admitted cutoff, the later of `EFFECTIVE` and the proof start, also when recorded and supplied copies of one revocation merge |
+| RA-7 | The decision surfaces are those listed in Scope; v1 grants have no tenant; no trust policy, owner pin or evidence requirement exists yet | Scope, FR-011, FR-013 | Holds for the surfaces. The v2 evaluators are library functions, not surfaces |
+| RA-8 | The pinned v1 grant fixture exists with the digest in SC-005 (checked here). The baseline sequence was measured on upstream `6a24078` and candidate `590fe01`, neither of which is this revision, and the upstream commit is not in this checkout | US4, SC-005 | Digest matches. **Changed:** upstream `6a24078` and candidate `590fe01` are both in this checkout now. The baseline was not rerun and stays open |
+| RA-9 | No other roadmap delivery is present, including HF-102 revocation precedence, HF-109 receipts and HF-110 reconciliation | FR-008, FR-012, Non-goals | **Changed.** HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906 are present. HF-110 is not, and neither are HF-903, HF-904, HF-907 and HF-910 |
+| RA-10 | `specs/070-hf-108` is free. `069-hf-107` is the only newer delivery record and delivery branch visible here | Delivery record | Holds. Only this change uses 070 and no local `delivery/070-hf-108` branch exists. **Changed:** delivery records 071, 124, 128 and 129 are now present |
+| RA-11 | Likely change sites are close to the 800-line ceiling: `crates/handfest-cli/src/main.rs` 797, `crates/handfest-ledger/src/sqlite.rs` 791, `crates/handfest-core/src/gate.rs` 769. `run` in the CLI `main.rs` is 100 lines, at the function limit | Design and tasks, SC-006 | **Changed:** `gate.rs` is 469 lines after its evaluation code moved to `gate/`. `main.rs` 797, `sqlite.rs` 791 and `run` at 100 lines hold |
+| RA-12 | A witnessed ledger can have witnessing turned off, in which case it delegates to the inner ledger's evaluation. The witnessed `check` path is compiled only with the optional `witness-ots` feature, which `ci.yml` does not enable. The release workflow builds all features | FR-011, SC-003, SC-006 | Holds. `anchored.rs` and both workflows did not change |
+| RA-13 | The KeyId syntax accepts `*`. The shipping verifiers inspected derive hexadecimal key values, so none can produce it | FR-004, failure cases | Holds |
 
 ## Recheck after HF-107 merges
 
@@ -136,6 +137,61 @@ Before implementation starts, on the main revision that contains the shipped HF-
 5. Recheck the fixture digest and rerun the twelve-step baseline on that parent before any change. Report any difference from the recorded two permits and ten denials (RA-8).
 6. Recheck that the number 070 is still unused and that file-size and function-size ceilings leave room on the planned paths (RA-10, RA-11).
 7. Rerun independent analysis. A difference that changes a requirement returns to specification.
+
+### Planning-time results of 2026-12-22
+
+| Step | Result on the planning revision | State |
+| --- | --- | --- |
+| 1 | RA-1, RA-2 and RA-4 hold. The evidence module is the one the draft read, so no review repair changed it | Done |
+| 2 | RA-3 and RA-13 hold | Done |
+| 3 | No ledger, CLI, PEP, MCP, exec, HTTP, anchor, hook or workflow product source differs from the draft revision. The differences are in core: the gate split, the v2 receipts of HF-109, revocation precedence of HF-102 and interval work of HF-104. RA-6 and RA-7 changed as shown, RA-12 holds. Planned paths: 50 exist and 24 proposed ones are free. The documents changed, see the [design rows](#design-rows) | Done |
+| 4 | RA-5 and RA-9 changed. HF-102 keeps the order of causes and changes which revocation copy applies. HF-109 leaves ledger receipts, attribution and quotas on v1. HF-110 is absent | Done |
+| 5 | The fixture digest matches. The twelve-step baseline needs a build | Digest done. **Baseline open for the implementer** |
+| 6 | RA-10 holds, RA-11 changed | Done |
+| 7 | The analysis of this planning run judges these corrections. The task list asks for a new one if the delivery parent differs | **Open** |
+
+The commission says that HF-107 changed the revocation and witness paths after the draft revision. This checkout does not show that for product source: between `3581cdd17` and `77b81c1` the ledger and CLI witness code is identical, and the one revocation change is HF-102 in `crates/handfest-core/src/revocation.rs`. Any HF-107 change to those paths was therefore already in the draft revision.
+
+### Design rows
+
+Design owns these. DA-1, DA-3, DA-4, DA-8 to DA-11 and DA-14 hold by reading. DA-2 and DA-13 hold as far as reading goes: the named items are public and unchanged, but that a disposable verifier and test signer are accepted, and that the pattern test is exact, is shown only by running. DA-5, DA-6, DA-7 and DA-12 changed.
+
+| ID | Row | Correction owed |
+| --- | --- | --- |
+| D-1 | DA-5 | There are two receipt formats. The planned policy denial still uses the v1 builder, the private `build_receipt` at `crates/handfest-core/src/gate.rs:407`, which also serves `authorize_with_revocations` and `build_denial_receipt`, the two calls the ledger makes. Add `authorize_v2` and `authorize_v2_with_revocations` (`gate.rs:278`, `:300`) to the policy-free entry points under FR-013. `docs/reference/decision-receipts.md` describes them and is not in the manifest. `docs/reference/verified-evidence.md:37` describes `authorize` and `SqliteLedger`; decide whether it needs the same note |
+| D-2 | DA-6 | `gate.rs` is 469 lines, not 769. `main_tests.rs` is 1991, not 1994 |
+| D-3 | DA-7 | The new guide `docs/guides/folder.md` runs `handfest check` at lines 110 and 119 and starts `handfest-mcp` at lines 196 to 207. Add it to the manifest, the documentation work and its proof. Without the added setting all three refuse |
+| D-4 | DA-12 | `README.md` has no dependency graph and no command of a gated binary now. Drop that graph correction and its documentation check, which can never pass. In `ARCHITECTURE.md` the `CLI -->` edges are at lines 89 to 92 and the `tools/list` sentence at line 176. `docs/security-model.md` lines 17 and 124 and `docs/reference/cli.md` lines 5, 225, 252 and 276 hold. A new diagram at `ARCHITECTURE.md:7` shows enforcement without a policy step; decide whether to extend it |
+| D-5 | Plan and research wording | Both give HF-107's open review as a reason not to edit `evidence.rs`. HF-107 has shipped. The choice can stand on another reason |
+| D-6 | Guard table | [Review finding 1](#review-findings-at-bbb4b0e) needs a control for each forwarding call. None is listed for the policy rule's call into the existing gate, or for the merge of supplied revocations inside the ledger's policy transaction. The revocation options of the MCP, exec and HTTP binaries have `revoked_static` cases but no listed control |
+| D-7 | Shared revoked rows | The cutoff must be at or before the evaluation time (HF-102). On a witnessed ledger the revocation must be recorded through the same witness setting, or the missing checkpoint refuses the call before any ruling |
+| D-8 | Contracts resolution table | The single-tenant case of `trust_tenant_forbidden` is listed above `trust_tenant_invalid`, which wins for it. Split that row |
+| D-9 | Revision text | Plan, research and quickstart still describe the draft revision. Name the planning revision |
+
+The documentation checks of the quickstart were run on the unchanged planning revision. All six statement checks and the code loop fail. The `README.md` graph check fails because the graph is gone (D-4), not because a correction is missing.
+
+### Task rows
+
+Tasks owns these. TA-1 and TA-4 to TA-9 hold by reading; whether the unit tests of TA-1 still compile after the move needs a build. TA-2, TA-3 and TA-10 changed.
+
+| Row | Correction owed |
+| --- | --- |
+| TA-2 | Add the guide of D-3. The `CheckArgs` literals are at lines 1319 and 1463 of `main_tests.rs`, not 1338 and 1480. The `Cli` literal at `crates/handfest-http/src/main.rs:403` holds. The new test modules build neither |
+| TA-3, TA-10 | `main_tests.rs` is 1991 lines. `mcp_tests.rs` 2011 and the hook suite 1858 hold. Line numbers move as in D-4 |
+| Text | Name the planning revision, carry D-1, D-3, D-4 and D-6 into the tasks, and update the checklist's statement that current main was not examined |
+
+Still open for the implementer, because each needs a build, a test run or a baseline: the test name inventories and capture of T001, the twelve-step baseline, the compile and run halves of DA-2, DA-13 and TA-1, and every proof task.
+
+## Unmerged work
+
+None of these four is merged. Each statement below assumes its absence.
+
+| Story | What depends on it | If it lands first |
+| --- | --- | --- |
+| HF-110, persisted charge commitments | FR-009, FR-010 and FR-012: the ledger writes v1 receipts whose denial reason carries the policy cause, and schema and rows do not change. SC-005's receipt hashes. DA-4, DA-5 and both ledger splits | Return to specification if the ledger then writes v2 receipts: a v2 denial has a closed code and no text, so FR-010's cause cannot be recorded. Both change the same ledger transaction |
+| HF-910, ledger lock and journal errors on slow storage ([record](../../docs/reference/p256-conformance.md#failed-attempts)) | SC-003's concurrency trial, where a ledger error fails the trial, SC-006's workspace tests and the test run at each commit | Recheck the trial and the gates. Until then they can fail on a slow disk for reasons outside HF-108. This story neither fixes nor waives that |
+| HF-907, popup confirmation | No requirement and no planned product path | Only `Cargo.lock` may need merging |
+| HF-904, installed guidance for a custom home | The installer, template and plugin guide work of FR-014 and its installed-copy check. Its brief is not in this checkout | Recheck `plugins/install.sh`, the templates and the plugin guides |
 
 ## Clarifications
 
@@ -169,11 +225,12 @@ These rest on the sources named. None of these is an operator ruling.
 | What does "policy versioning" cover? | An explicit format version and a content identity on denials. Permit receipts cannot record it | Brief; receipt v1 has no field (RA-5); [HF-109](../../.brokkr/state/tasks/handfest-roadmap/HF-109.md) owns receipt versioning |
 | What is "the absence of required facts"? | Both an omitted condition fact, denied by the existing check, and absent or claimed-only evidence, denied by the policy (Failure cases, SC-001, SC-002) | Brief acceptance criteria |
 | May a policy require evidence no shipping scheme establishes? | Yes. It denies until a verifier establishes it | [Verified evidence reference](../../docs/reference/verified-evidence.md), section 2; the brief's six categories come from HF-107 |
-| May planning use the unmerged HF-107 candidate? | Planning only. HF-107 remains a prerequisite for implementation and delivery | Operator decision of 2026-12-22 |
+| May planning use the unmerged HF-107 candidate? | Planning only. HF-107 remains a prerequisite for implementation and delivery. It has since shipped and is integrated on the planning revision | Operator decision of 2026-12-22 |
+| Do the v2 receipt evaluators take the policy? | No. They are library entry points, which rule as before (FR-013), and a v2 receipt has no code for a policy cause. A new code would be a new receipt format | The operator's ruling on library entry points; the receipt non-goal; [decision receipts reference](../../docs/reference/decision-receipts.md) |
 
 ### Review findings of 2026-12-22
 
-The first review of the nine artifacts returned low and informational findings, with no defect in this specification. A medium or higher residual blocks shipment, and the delivery record requires every finding to be resolved before closing. The other artifacts were written before the changes above and stay stale until their phases revisit them. These are specification choices and hand-offs, not operator rulings.
+The first review of the nine artifacts returned low and informational findings, with no defect in this specification. A medium or higher residual blocks shipment, and the delivery record requires every finding to be resolved before closing. The other artifacts were written before the changes above and were revisited by their phases. These are specification choices and hand-offs, not operator rulings.
 
 | Finding | Settled here | Left for a later phase |
 | --- | --- | --- |
@@ -187,6 +244,18 @@ The first review of the nine artifacts returned low and informational findings, 
 | `hook-missing-now-guard-shift` | Nothing: existing guards keep their controls (SC-006) | Design and tasks keep a negative case for the bounds guard that the added template flag would shift |
 | `plan-provenance-misattribution` | Nothing: the statement is in the design plan | Design rewrites it from the commit history |
 
+### Review findings at bbb4b0e
+
+Commits `12d3409` and `2834f36` answer the five points. Each answer was read again against the merged source. Nothing was run.
+
+| Point | Answer on the planning revision |
+| --- | --- |
+| 1, medium, security: revoked chains on policy-bound paths | The shared cases `revoked_ledger` and `revoked_static` run on every surface that accepts them and in every witness setting; the hook accepts only recorded revocations. HF-109 adds no forwarding call, since no surface uses the v2 evaluators. SC-003 and SC-006 now state the outcome. **Not complete:** controls are missing for some forwarding calls (D-6) |
+| 2, low: fixed resource ID in tool listing | Confirmed. With the ID dropped, the omitted example of the data model is listed, so the control can fail |
+| 3, low: bounded read | Confirmed. The counting reader makes an unbounded read return another error and take more bytes |
+| 4, info: invalid tenant with a single-tenant policy | Confirmed: the invalid tenant wins, stated in the contracts and tested by T013. Table wording in D-8 |
+| 5, info: evidence requirement after chain replacement | Confirmed: after a reload, a denial shows that the policy still applies and a permit that meets a requirement shows that the evidence survived |
+
 ### Checked
 
 - Actor, authority and trust inputs: FR-002 to FR-004.
@@ -196,5 +265,5 @@ The first review of the nine artifacts returned low and informational findings, 
 - Review follow-up: the binding inquiry, the KeyId syntax, the witness modes, the CI features and the length of `run` were read from source. Nothing was compiled or run.
 - Compatibility: FR-012, US4 and SC-005. The fixture digest matches. The twelve-step baseline was not rerun.
 - Clarification of the revised specification: all nine first-review findings have a row above, and RA-1, RA-11, RA-12 and RA-13 match source. Both `check` modes require a ledger, so each can record a denial. The every-hop binding rule agrees across the failure table, FR-007, FR-008, FR-010 and SC-002. No new question arose. Nothing was compiled or run.
-- Delivery prerequisites: HF-107 and the recheck list above. Current main was not examined.
+- Delivery prerequisites: HF-107, shipped, and the recheck list above, carried out against main `77b81c1` as far as reading allows.
 - Measurable success: SC-001 to SC-006. SC-001 now names the omitted-fact case, and the US2 example no longer implies that two key schemes can sign the same words.
