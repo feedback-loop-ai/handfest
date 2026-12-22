@@ -1390,7 +1390,10 @@ fn tmux_failed_installation_names_its_cause() {
 }
 
 /// Repeats `attempt` until it yields a value while another thread repeats `interfere`.
-fn raced<T>(interfere: impl Fn() + Send + 'static, mut attempt: impl FnMut() -> Option<T>) -> T {
+pub(super) fn raced<T>(
+    interfere: impl Fn() + Send + 'static,
+    mut attempt: impl FnMut() -> Option<T>,
+) -> T {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
     let other = std::thread::spawn(move || {

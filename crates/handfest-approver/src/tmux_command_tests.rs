@@ -9,7 +9,7 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::SystemCommandRunner;
@@ -1614,4 +1614,140 @@ fn tmux_transcript_accepts_one_exact_sequence() {
         assert_eq!(accepted.is_ok(), is_accepted, "{version}");
     }
     assert!(sample_transcript().accept(b"\xff\n").is_err());
+}
+
+/// Prints a complete transcript at once and never reads its program.
+const UNREAD: &str = r#"
+{
+    mark "hello-$(cat "$D/version")"
+    cat "$D/connected"
+    mark ready
+    mark "start-$(cat "$D/start")"
+    mark "returned-$(cat "$D/returned")"
+    mark done
+    mark closed
+} > "$D/whole"
+cat "$D/whole"
+"#;
+
+/// Waits until the client is gone and the runner saw both stream ends, but not its status.
+fn await_drained_exit(fake: &Fake) {
+    fake.await_unreaped_exit();
+    let [_, stdout, stderr] = fake.process();
+    let is_drained = || !holds_descriptor(&stdout) && !holds_descriptor(&stderr);
+    eventually("both stream ends", is_drained);
+}
+
+#[test]
+fn tmux_success_needs_its_program_status_and_time() {
+    let test = "tmux_success_needs_its_program_status_and_time";
+    let failed = |detail: &str| command_failed(&format!("failed to run 'tmux': {detail}"));
+    on_both_routes(test, "unread_program", |route, fixture| {
+        let (fake, pool) = (Fake::new(fixture, UNREAD), new_pool());
+        fake.wait.set(WaitGate::HELD);
+        let outcome = run(route, &fake, pool, 10_000, |_| {
+            await_drained_exit(&fake);
+            let job = fake.job().expect("one attempt");
+            eventually("admission", || job.is_state(ServerState::Admitted));
+            fake.wait.set(WaitGate::OPEN);
+        });
+        let detail = "popup client ended with an incomplete transcript";
+        assert_eq!(outcome, failed(detail));
+        eventually("returned slot", || charged(pool) == "ServerPool(0)");
+    });
+    on_both_routes(test, "unobserved_status", |route, fixture| {
+        let fake = Fake::new(fixture, HEALTHY);
+        fake.wait.set(WaitGate::HELD);
+        let outcome = run(route, &fake, new_pool(), 10_000, |_| {
+            finish_job(&fake, b"approved\n");
+            await_drained_exit(&fake);
+            fake.wait.set(WaitGate::BROKEN);
+        });
+        assert_eq!(outcome, failed("popup client output could not be captured"));
+    });
+    on_both_routes(test, "expiry_at_the_wait", |route, fixture| {
+        let fake = Fake::new(fixture, HEALTHY);
+        // The last observation of a complete success is taken exactly at the deadline.
+        let last = Arc::new(OnceLock::<Clock>::new());
+        let due = Arc::clone(&last);
+        WAITER.set(Some(Box::new(move || {
+            if let Some(clock) = due.get() {
+                clock.advance_to((ORIGIN + 10_000) * MS);
+            }
+            Ok(due.get().is_some())
+        })));
+        let outcome = run(route, &fake, new_pool(), 10_000, |timeline| {
+            finish_job(&fake, b"approved\n");
+            await_drained_exit(&fake);
+            last.set(timeline.clock.clone()).unwrap();
+        });
+        assert_eq!(outcome, timed_out());
+    });
+}
+
+#[test]
+fn tmux_client_that_never_starts_keeps_its_own_cause() {
+    let test = "tmux_client_that_never_starts_keeps_its_own_cause";
+    on_both_routes(test, "launch", |route, fixture| {
+        let (fake, pool) = (Fake::new(fixture, HEALTHY), new_pool());
+        // The discovery removes the only `tmux` of this command path.
+        for tool in ["cat", "rm"] {
+            let own = fake.directory.join(tool);
+            std::os::unix::fs::symlink(Path::new("/bin").join(tool), own).unwrap();
+        }
+        std::env::set_var("PATH", &fake.directory);
+        let vanishing = "#!/bin/sh\nD=${0%/*}\nrm \"$D/tmux\"\ncat \"$D/discovered\"\n";
+        fake.set("tmux", vanishing);
+        let outcome = run(route, &fake, pool, 10_000, |_| {});
+        let detail = format!("failed to run 'tmux': {}", io::Error::from(Errno::NOENT));
+        assert_eq!(outcome, command_failed(&detail));
+        eventually("returned slot", || charged(pool) == "ServerPool(0)");
+        assert!(fake.is_disposed());
+    });
+    isolated_in(&format!("tmux::command_tests::{test}"), "late", |fixture| {
+        let fake = Fake::new(fixture, HEALTHY);
+        let clock = Clock::controlled(ORIGIN, false);
+        let limit = Tick::from_ns((ORIGIN + 100) * MS);
+        let attempt = Rc::new(Attempt::begin(&clock, limit).unwrap());
+        let binding = parse_native_clients(CLIENT.as_bytes()).unwrap().remove(0);
+        let scope = Rc::new(Scope::popup(&attempt, Some(binding.binding)));
+        clock.advance_to(limit.ns());
+        let args = ["display-popup", "--timeout-ms", "1"];
+        let submit = || SystemCommandRunner.run_bounded("tmux", &args, Duration::from_secs(1));
+        let outcome = scope.enter(submit);
+        assert!(matches!(outcome, BoundedCommandOutcome::Completed(Err(_))));
+        assert_eq!(attempt.conclude(), timed_out());
+        assert_eq!(fake.calls("submission"), 0);
+    });
+}
+
+#[test]
+fn tmux_scope_keeps_ordinary_commands_and_failed_discovery() {
+    let test = "tmux_scope_keeps_ordinary_commands_and_failed_discovery";
+    let clock = Clock::default();
+    let limit = clock.now().plus(Duration::from_secs(20)).unwrap();
+    let scope = Rc::new(Scope::discovery(&clock, limit));
+    let format = crate::tmux::TMUX_LIST_CLIENTS_FORMAT;
+    for args in [["list-clients", "-F", format], ["other", "-F", format]] {
+        let run = || SystemCommandRunner.run_bounded("echo", &args, Duration::from_secs(20));
+        let BoundedCommandOutcome::Completed(Ok(output)) = scope.enter(run) else {
+            panic!("{args:?} did not run");
+        };
+        let printed = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(printed, format!("{}\n", args.join(" ")));
+    }
+    isolated_in(
+        &format!("tmux::command_tests::{test}"),
+        "failed",
+        |fixture| {
+            let fake = Fake::new(fixture, HEALTHY);
+            fake.set("tmux", "#!/bin/sh\necho 'no server' >&2\nexit 3\n");
+            let outcome = run(Route::Explicit, &fake, new_pool(), 10_000, |_| {});
+            assert_eq!(
+                outcome,
+                command_failed("'tmux' exited with status 3: no server")
+            );
+            assert_eq!(fake.calls("submission"), 0);
+        },
+    );
 }

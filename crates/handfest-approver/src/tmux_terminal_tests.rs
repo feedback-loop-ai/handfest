@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,10 +16,18 @@ use rustix::termios::{
 
 use super::tests::{available, make_fifo, preloaded, Terminal};
 use super::tmux_deadline::{Clock, Owner, Waited};
-use super::tmux_input::PopupDecision;
-use super::tmux_modes::{DescriptorAdapter, SystemDescriptors};
-use super::tmux_stream_owner::{Settled, StreamAccess, StreamJob, StreamSlot, StreamTask};
-use super::tmux_terminal::{write_bounded, HostPolicy};
+use super::tmux_input::{InputFailure, PopupDecision};
+use super::tmux_modes::{DescriptorAdapter, Restoration, StreamSnapshot, SystemDescriptors};
+use super::tmux_stage::Refusal;
+use super::tmux_stream_identity::{admit_pipe, is_native_slave, PipeEvidence};
+use super::tmux_stream_owner::{
+    decision_of, rolled_back, Settled, StreamAccess, StreamJob, StreamSlot, StreamTask,
+};
+#[cfg(target_os = "linux")]
+use super::tmux_terminal::require_blocked;
+use super::tmux_terminal::{progress, write_bounded, HostPolicy};
+use super::InternalPopupOutcome;
+use crate::prompt::PromptError;
 
 const QUESTION: &str = "\r\nApprove and sign this mandate? [yes/N]: ";
 const UNCONFIRMED: &str = "operator did not confirm approval";
@@ -613,4 +621,203 @@ fn popup_refuses_a_stopped_terminal_without_resuming_it() {
     // Only the fixture owner resumes it. Then the same terminal works.
     rustix::termios::tcflow(&terminal.slave, rustix::termios::Action::OOn).unwrap();
     assert_eq!(ask(&terminal, b"yes\r"), PopupDecision::Approved);
+}
+
+/// What the operating system reports, changed for the numbered read of one kind.
+struct Misreported {
+    at: usize,
+    reads: AtomicUsize,
+    attributes: fn(&mut Termios),
+    flags: fn(OFlags) -> OFlags,
+}
+
+impl Misreported {
+    /// Changes attribute read `at`, counted from zero.
+    fn attributes(at: usize, change: fn(&mut Termios)) -> Arc<Self> {
+        Arc::new(Self {
+            at,
+            reads: AtomicUsize::new(0),
+            attributes: change,
+            flags: |flags| flags,
+        })
+    }
+}
+
+impl DescriptorAdapter for Misreported {
+    fn attributes(&self, fd: &OwnedFd) -> Result<Termios, Errno> {
+        let mut attributes = SystemDescriptors.attributes(fd)?;
+        if self.reads.fetch_add(1, Ordering::SeqCst) == self.at {
+            (self.attributes)(&mut attributes);
+        }
+        Ok(attributes)
+    }
+
+    fn flags(&self, fd: &OwnedFd) -> Result<OFlags, Errno> {
+        SystemDescriptors.flags(fd).map(self.flags)
+    }
+}
+
+fn snapshot_of(
+    terminal: &Terminal,
+    adapter: Arc<dyn DescriptorAdapter>,
+) -> Result<StreamSnapshot, PromptError> {
+    let snapshot = StreamSnapshot::capture(adapter, terminal.duplicate(), terminal.duplicate());
+    snapshot.map_err(|refused| refused.cause)
+}
+
+#[test]
+fn popup_terminal_image_must_read_back_completely() {
+    let unfaithful = "popup stream does not have the required faithful settings";
+    let changes: [fn(&mut Termios); 5] = [
+        |image| image.input_modes.toggle(InputModes::ICRNL),
+        |image| image.output_modes.toggle(OutputModes::OCRNL),
+        |image| image.control_modes.toggle(ControlModes::PARENB),
+        |image| image.local_modes.toggle(LocalModes::ECHO),
+        |image| image.special_codes[SpecialCodeIndex::VMIN] ^= 1,
+    ];
+    let terminal = Terminal::open(|_| {});
+    let before = terminal.settings();
+    // Two reads record the originals. The third and fourth check the applied image.
+    for (index, change) in changes.into_iter().enumerate() {
+        for read in [2, 3] {
+            let snapshot = snapshot_of(&terminal, Misreported::attributes(read, change)).unwrap();
+            let refusal = snapshot.configure().unwrap_err();
+            assert_eq!(refusal, PromptError::Io(unfaithful.to_string()), "{index}");
+            let restoration = snapshot.verify(snapshot.put_back());
+            assert!(matches!(restoration, Restoration::Verified(_)), "{index}");
+            assert_eq!(terminal.settings(), before);
+        }
+        // The same difference behind the restoration is a failed restoration.
+        let snapshot = snapshot_of(&terminal, Misreported::attributes(4, change)).unwrap();
+        snapshot.configure().unwrap();
+        let Restoration::Failed(detail) = snapshot.verify(snapshot.put_back()) else {
+            panic!("difference {index} was accepted");
+        };
+        assert!(detail.ends_with("readback differs from the original"));
+    }
+    let blocking = Arc::new(Misreported {
+        flags: |flags| flags.difference(OFlags::NONBLOCK),
+        at: usize::MAX,
+        reads: AtomicUsize::new(0),
+        attributes: |_| {},
+    });
+    let snapshot = snapshot_of(&terminal, blocking).unwrap();
+    let refusal = snapshot.configure().unwrap_err();
+    assert_eq!(refusal, PromptError::Io(unfaithful.to_string()));
+    let _ = snapshot.put_back();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn popup_terminal_needs_the_ordinary_line_discipline() {
+    let terminal = Terminal::open(|_| {});
+    let detail = "popup terminal does not use the ordinary line discipline";
+    let refusal = PromptError::Io(detail.to_string());
+    let other: fn(&mut Termios) = |image| image.line_discipline = 2;
+    let refused = snapshot_of(&terminal, Misreported::attributes(1, other));
+    assert_eq!(refused.err(), Some(refusal.clone()));
+    let changed_later = snapshot_of(&terminal, Misreported::attributes(2, other)).unwrap();
+    assert_eq!(changed_later.configure(), Err(refusal));
+    let _ = changed_later.put_back();
+}
+
+#[test]
+fn popup_loss_of_a_separate_output_terminal_is_a_failure() {
+    let (asked, shown) = (Terminal::open(|_| {}), Terminal::open(|_| {}));
+    // Both images are applied before the output and then the input get their originals back. A
+    // lost input alone is a loss, and its image that stays behind is what fails here.
+    let differs = "readback differs from the original".to_string();
+    for (lost, cause) in [(2, Errno::IO.to_string()), (3, differs)] {
+        let adapter = Recorded::new(move |operation, index| {
+            (operation == "set_attributes" && index == lost).then_some(Errno::IO)
+        });
+        let captured = StreamSnapshot::capture(adapter, asked.duplicate(), shown.duplicate());
+        let snapshot = captured.map_err(|refused| refused.cause).unwrap();
+        snapshot.configure().unwrap();
+        let Restoration::Failed(detail) = snapshot.verify(snapshot.put_back()) else {
+            panic!("the loss at {lost} was accepted");
+        };
+        assert_eq!(detail, format!("popup stream restoration failed: {cause}"));
+        let _ = snapshot.put_back();
+    }
+}
+
+#[test]
+fn popup_system_results_are_classified_exactly() {
+    let unavailable = InputFailure::Failed(Errno::IO.to_string());
+    assert_eq!(InputFailure::from(Errno::AGAIN), InputFailure::WouldBlock);
+    assert_eq!(InputFailure::from(Errno::INTR), InputFailure::Interrupted);
+    assert_eq!(InputFailure::from(Errno::IO), unavailable);
+    assert_eq!(progress(Ok(0)), Err(Errno::IO));
+    assert_eq!(progress(Ok(1)), Ok(1));
+    assert_eq!(progress(Err(Errno::AGAIN)), Err(Errno::AGAIN));
+
+    let failed = PromptError::CommandFailed {
+        program: "tmux".to_string(),
+        detail: "cause".to_string(),
+    };
+    let detail = failed.to_string();
+    assert_eq!(decision_of(failed), PopupDecision::Io(detail));
+    let plain = PromptError::Io("cause".to_string());
+    assert_eq!(
+        decision_of(plain.clone()),
+        PopupDecision::Io("cause".to_string())
+    );
+    assert_eq!(
+        rolled_back(Refusal::Failed("cause".to_string())),
+        Err(plain)
+    );
+    for refusal in [Refusal::Expired, Refusal::Revoked] {
+        assert_eq!(rolled_back(refusal), Ok(InternalPopupOutcome::TimedOut));
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn popup_capture_pipe_needs_a_proven_signal_mask() {
+    use nix::sys::signal::{SigSet, Signal};
+    let refusal = "popup capture pipe output cannot be protected on this host";
+    let refusal = Err(PromptError::Io(refusal.to_string()));
+    let mut mask = SigSet::all();
+    assert_eq!(require_blocked(Ok(mask)), Ok(()));
+    mask.remove(Signal::SIGPIPE);
+    assert_eq!(require_blocked(Ok(mask)), refusal);
+    assert_eq!(require_blocked(Err(nix::errno::Errno::EINVAL)), refusal);
+}
+
+#[test]
+fn popup_named_streams_need_every_part_of_their_evidence() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let path = directory.path().join("fifo");
+    make_fifo(&path);
+    let own = rustix::fs::stat(&path).unwrap();
+    let (mut foreign, mut shared) = (own, own);
+    foreign.st_uid += 1;
+    shared.st_mode |= 0o020;
+    let is_admitted = |stat, evidence| admit_pipe(stat, evidence).is_ok();
+    assert!(is_admitted(&own, PipeEvidence::Named));
+    assert!(!is_admitted(&foreign, PipeEvidence::Named));
+    assert!(!is_admitted(&shared, PipeEvidence::Named));
+    assert!(!is_admitted(&own, PipeEvidence::Unavailable));
+    assert!(is_admitted(&foreign, PipeEvidence::Anonymous));
+
+    let terminal = Terminal::open(|_| {});
+    let name = rustix::termios::ttyname(&terminal.slave, Vec::new()).unwrap();
+    let name = name.to_str().unwrap();
+    let opened = rustix::fs::fstat(&terminal.slave).unwrap();
+    assert!(is_native_slave(name, &opened, &opened));
+    let changes: [fn(&mut rustix::fs::Stat); 4] = [
+        |node| node.st_dev += 1,
+        |node| node.st_ino += 1,
+        |node| node.st_rdev += 1,
+        |node| node.st_mode ^= 0o001,
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut node = opened;
+        change(&mut node);
+        assert!(!is_native_slave(name, &node, &opened), "{index}");
+    }
+    // The controlling terminal alias and other devices are no slave of their own.
+    let null = rustix::fs::stat("/dev/null").unwrap();
+    assert!(!is_native_slave("/dev/null", &null, &null));
 }

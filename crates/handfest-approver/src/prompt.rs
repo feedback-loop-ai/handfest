@@ -606,4 +606,101 @@ mod tests {
             ));
         }
     }
+
+    /// Reader that fails with one kind behind its bytes.
+    struct Interrupted<'a>(&'a [u8]);
+
+    impl io::Read for Interrupted<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("the prompt reads only through the buffer")
+        }
+    }
+
+    impl BufRead for Interrupted<'_> {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.0.is_empty() {
+                Err(io::Error::from(io::ErrorKind::Interrupted))
+            } else {
+                Ok(self.0)
+            }
+        }
+
+        fn consume(&mut self, count: usize) {
+            self.0 = &self.0[count..];
+        }
+    }
+
+    #[test]
+    fn tty_prompt_never_approves_an_unfinished_read() {
+        let view = build_view("1", 1_760_000_000, 1_760_003_600, "local-ed25519");
+        let denied = |reason: &str| {
+            Ok(ApprovalOutcome::Denied {
+                reason: reason.to_string(),
+            })
+        };
+        let interrupted = "operator interrupted prompt";
+        for unfinished in [b"".as_slice(), b"yes", b"yes\nyes"] {
+            let mut prompt = TtyPrompt::new(Interrupted(unfinished), Vec::new());
+            assert_eq!(prompt.prompt(&view), denied(interrupted), "{unfinished:?}");
+        }
+        // An exceeded reply stays exceeded, however its rest arrives.
+        let mut long = vec![b'y'; 3_000];
+        long.push(b'\n');
+        let reader = BufReader::with_capacity(700, Cursor::new(long));
+        let mut prompt = TtyPrompt::new(reader, Vec::new());
+        let exceeded = "operator input exceeded maximum reply length";
+        assert_eq!(prompt.prompt(&view), denied(exceeded));
+    }
+
+    #[test]
+    fn desktop_prompt_selects_its_backend_and_timeout() {
+        assert_eq!(DesktopBackend::of_host(true), DesktopBackend::Osascript);
+        assert_eq!(DesktopBackend::of_host(false), DesktopBackend::Zenity);
+        let host = DesktopBackend::of_host(cfg!(target_os = "macos"));
+        assert_eq!(DesktopPrompt::system().backend, host);
+        for (timeout, seconds) in [(0, 1), (1, 1), (1_000, 1), (1_001, 2), (2_000, 2)] {
+            let rounded = timeout_secs_ceil(Duration::from_millis(timeout));
+            assert_eq!(rounded, seconds, "{timeout} ms");
+        }
+    }
+
+    /// Dialog program that fails with one status and diagnostic.
+    struct FailedDialog(i32, &'static str);
+
+    impl CommandRunner for FailedDialog {
+        fn run(
+            &self,
+            program: &str,
+            _: &[&str],
+            _: &[u8],
+        ) -> Result<handfest_anchors::CommandOutput, AnchorError> {
+            Err(AnchorError::CommandFailed {
+                program: program.to_string(),
+                status: Some(self.0),
+                stderr: self.1.to_string(),
+            })
+        }
+    }
+
+    #[test]
+    fn osascript_prompt_tells_a_refusal_from_a_failure() {
+        let view = build_view("1", 1_760_000_000, 1_760_003_600, "local-ed25519");
+        for (status, diagnostic, is_refusal) in [
+            (1, "execution error: (-128)", true),
+            (1, "execution error: User canceled.", true),
+            (1, "execution error: (-1743)", false),
+            (2, "execution error: User canceled. (-128)", false),
+        ] {
+            let runner = FailedDialog(status, diagnostic);
+            let outcome = DesktopPrompt::with_backend(runner, DesktopBackend::Osascript)
+                .prompt_with_timeout(&view, Duration::from_secs(1));
+            if is_refusal {
+                let reason = "operator denied desktop prompt".to_string();
+                assert_eq!(outcome, Ok(ApprovalOutcome::Denied { reason }));
+            } else {
+                let is_failure = matches!(outcome, Err(PromptError::CommandFailed { .. }));
+                assert!(is_failure, "{diagnostic}: {outcome:?}");
+            }
+        }
+    }
 }

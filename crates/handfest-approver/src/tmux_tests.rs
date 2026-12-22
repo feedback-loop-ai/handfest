@@ -16,8 +16,10 @@ use rustix::fs::{flock, FlockOperation, Mode, OFlags};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, Termios};
 
-use super::caller::parse_tmux_client_list;
-use super::tmux_deadline::{Clock, Tick};
+#[cfg(target_os = "linux")]
+use super::attempt_tests::raced;
+use super::caller::{parse_tmux_client_list, resolve_popup_bin};
+use super::tmux_deadline::{reply_pair, Clock, Expired, PopupPaths, Role, Tick};
 use super::tmux_lifetime::{
     observe_binding, KernelBinding, ServerState, StateLock, LIFETIME_FILE, STATE_FILE,
 };
@@ -537,4 +539,143 @@ pub(super) fn preloaded(bytes: &[u8]) -> (OwnedFd, OwnedFd) {
     let (reader, writer) = rustix::pipe::pipe().unwrap();
     assert_eq!(rustix::io::write(&writer, bytes), Ok(bytes.len()));
     (reader, writer)
+}
+
+#[test]
+fn tmux_prompt_inputs_are_refused_before_any_launch() {
+    let clock = Clock::controlled(1_000, false);
+    let Err(PromptError::Io(detail)) = deadline_after(&clock, Duration::MAX) else {
+        panic!("an unrepresentable deadline was accepted");
+    };
+    assert_eq!(detail, "tmux approval prompt timeout is not representable");
+    for name in ["", "  "] {
+        let Err(PromptError::CommandFailed { detail, .. }) = validate_tmux_client_name(name) else {
+            panic!("{name:?} was accepted");
+        };
+        assert_eq!(detail, "no attached tmux client found");
+    }
+    let configured = Path::new("/configured");
+    let unused = || panic!("the configured path decides");
+    let chosen = resolve_popup_bin(Some(configured), unused);
+    assert_eq!(chosen, Ok(configured.to_path_buf()));
+    let own = || Ok(PathBuf::from("/own"));
+    assert_eq!(resolve_popup_bin(None, own), Ok(PathBuf::from("/own")));
+    let unknown = resolve_popup_bin(None, || Err(io::Error::other("cause")));
+    let detail = "failed to resolve handfest-approver binary path for tmux popup: cause";
+    assert_eq!(unknown, Err(PromptError::Io(detail.to_string())));
+}
+
+#[test]
+fn tmux_unanswered_reply_reports_its_lost_owner() {
+    let (reply, pending) = reply_pair::<()>();
+    assert_eq!(pending.poll(), Ok(None));
+    drop(reply);
+    assert_eq!(pending.poll(), Err(Expired));
+}
+
+#[test]
+fn tmux_reserved_paths_match_one_role_exactly() {
+    const ROOT: &str = "/tmp/handfest-private-a/handfest-tmux-v1-7-8-9";
+    let classify = |directory: &str, display: &str, result: &str| {
+        let directory = PathBuf::from(directory);
+        PopupPaths::classify(&directory.join(display), &directory.join(result))
+    };
+    let (display, result) = ("display.txt", "result.txt");
+    for (below, role) in [
+        ("proposal", Role::Foreground),
+        ("proposal/recovery", Role::Recovery),
+        ("proposal/worker", Role::Worker),
+    ] {
+        let managed = classify(&format!("{ROOT}/{below}"), display, result);
+        let Ok(PopupPaths::Managed(paths, found)) = managed else {
+            panic!("{below}: {managed:?}");
+        };
+        assert_eq!((found, paths.root()), (role, PathBuf::from(ROOT)));
+        assert_eq!(paths.deadline(), Tick::from_ns(7));
+    }
+    assert_eq!(classify("/tmp/other", "a", "b"), Ok(PopupPaths::Ordinary));
+
+    let refusal = |directory: &str, display: &str, result: &str| {
+        let Err(PromptError::Io(detail)) = classify(directory, display, result) else {
+            panic!("{directory} was accepted");
+        };
+        detail.replace("reserved popup path refused: ", "")
+    };
+    let proposal = format!("{ROOT}/proposal");
+    let siblings = "role needs its exact display and result siblings";
+    for (display, result) in [
+        ("view.txt", "result.txt"),
+        ("display.txt", "answer.txt"),
+        ("display.txt", "../result.txt"),
+    ] {
+        assert_eq!(refusal(&proposal, display, result), siblings);
+    }
+    // Either path alone is enough to make the pair reserved.
+    let ordinary = Path::new("/tmp/result.txt");
+    let mixed = PopupPaths::classify(&Path::new(&proposal).join(display), ordinary);
+    assert!(mixed.is_err());
+    let ordinary = Path::new("/tmp/display.txt");
+    let mixed = PopupPaths::classify(ordinary, &Path::new(&proposal).join(result));
+    assert!(mixed.is_err());
+
+    let absolute = "path must be absolute and free of dot segments";
+    let unknown = "role directory is unknown or mixed";
+    let parent = "attempt is not directly below one private parent";
+    let name = "attempt name is malformed";
+    let private = "/tmp/handfest-private-a";
+    for (directory, detail) in [
+        (proposal[1..].to_string(), absolute),
+        (format!("{ROOT}/./proposal"), absolute),
+        (format!("{ROOT}//proposal"), absolute),
+        (format!("{ROOT}/../x/proposal"), absolute),
+        (format!("{ROOT}/other"), unknown),
+        (format!("{ROOT}/recovery"), unknown),
+        (format!("{ROOT}/worker"), unknown),
+        ("/tmp/plain/handfest-tmux-v1-7-8-9/proposal".into(), parent),
+        (
+            format!("/handfest-private-b{private}/handfest-tmux-v1-7-8-9/proposal"),
+            parent,
+        ),
+        (
+            format!("/handfest-tmux-v1-1-1-1{private}/handfest-tmux-v1-7-8-9/proposal"),
+            parent,
+        ),
+        (format!("{private}/attempt/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-7-8/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-7-8-9-1/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-7-8-9-x/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-07-8-9/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-0-8-9/proposal"), name),
+        (format!("{private}/handfest-tmux-v1-7-0-9/proposal"), name),
+    ] {
+        assert_eq!(refusal(&directory, display, result), detail, "{directory}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn tmux_display_read_needs_one_readable_file() {
+    let own = PathBuf::from(format!("/proc/{}/mem", std::process::id()));
+    let Err(PromptError::Io(detail)) = read_display(&own) else {
+        panic!("unreadable memory was displayed");
+    };
+    assert!(
+        detail.starts_with("failed to read tmux display file: "),
+        "{detail}"
+    );
+
+    let directory = tempfile::TempDir::new().unwrap();
+    let [first, second] = ["first", "second"].map(|name| directory.path().join(name));
+    write_private(&first, b"same");
+    write_private(&second, b"same");
+    let displayed = first.clone();
+    let refused = raced(
+        move || {
+            let (cwd, flags) = (rustix::fs::CWD, rustix::fs::RenameFlags::EXCHANGE);
+            rustix::fs::renameat_with(cwd, &first, cwd, &second, flags).unwrap();
+        },
+        || read_display(&displayed).err(),
+    );
+    let detail = "tmux display file must be a regular file";
+    assert_eq!(refused, PromptError::Io(detail.to_string()));
 }
