@@ -8,12 +8,13 @@ use handfest_anchors::{
 use handfest_core::ast::{parse_rfc3339_utc, ActorDecl, Decimal, HandfestAst, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, ParseError};
 use handfest_core::gate::{
-    authorize_profiled, ActionRequest, ChainStructureError, DecisionReceipt, QuotaSnapshot,
-    RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    authorize_profiled, authorize_with_revocations, ActionRequest, ChainStructureError,
+    DecisionReceipt, QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
 };
+use handfest_core::lattice::NarrowError;
 use handfest_core::profile::{
-    resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
-    ProfileRefusalCode, ProfileRegistry,
+    resolve_profiled_chain, ProfileChainError, ProfileDigest, ProfileFacts, ProfileObservation,
+    ProfileRef, ProfileRefusalCode, ProfileRegistry,
 };
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, Verdict};
@@ -321,6 +322,8 @@ fn an_altered_binding_fails_at_the_anchor() {
 const SEND: &str = "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"";
 const TERMS: &str =
     "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 5 calls";
+/// Start of the mail definition's facts with a price added.
+const COST: &str = "\"facts\": {\n    \"message.cost\": { \"meaning\": \"Price of sending\", \"type\": \"decimal\", \"unit\": \"USD\", \"producers\": [\"mail.billing\"] },";
 const SEEDS: [u8; 4] = [0x11, 0x22, 0x33, 0x44];
 
 /// Words of a root-first chain; hop `n` is issued by `SEEDS[n]` to `SEEDS[n + 1]`.
@@ -542,8 +545,7 @@ fn every_proof_window_and_quota_in_the_chain_is_enforced() {
 #[test]
 fn authentic_delegation_keeps_one_pin_and_narrows_every_term() {
     let example = &EXAMPLES[0];
-    let cost = "\"facts\": {\n    \"message.cost\": { \"meaning\": \"Price of sending\", \"type\": \"decimal\", \"unit\": \"USD\", \"producers\": [\"mail.billing\"] },";
-    let body = edit(example.body, "\"facts\": {", cost);
+    let body = edit(example.body, "\"facts\": {", COST);
     let body = edit(&body, "\"actions\": {", "\"actions\": {\n    \"mail.read\": { \"meaning\": \"Read one message\", \"resource_kinds\": [\"mailbox\"] },");
     let pin = pin(example.id, &body);
     let registry = registry(&[(example.id, &body)]);
@@ -676,4 +678,189 @@ fn authentic_revocations_decide_the_offline_gate_from_every_source() {
         assert!(decide([&[&late], &[&stranger]], hour(26)).is_err());
         assert_eq!(decide([&[&stranger], &[]], hour(36)), Ok(()));
     }
+}
+
+const PRICED: &str = "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(message.cost)";
+
+/// An unprofiled chain, its replacement with the same terms and keys, and their definition.
+fn migrated() -> ([Vec<SignedMandate>; 2], ProfileRegistry) {
+    let body = edit(EXAMPLES[0].body, "\"facts\": {", COST);
+    let pin = pin(EXAMPLES[0].id, &body);
+    let chains = [None, Some(&pin)]
+        .map(|profile| sign_chain(&words(&[(profile, 1, PRICED), (profile, 0, PRICED)])));
+    (chains, registry(&[(EXAMPLES[0].id, &body)]))
+}
+
+#[test]
+fn a_replacement_chain_needs_its_own_signatures_and_parent_links() {
+    let ([old, new], registry) = migrated();
+    let id = |signed: &SignedMandate| MandateId::sha256(signed.canonical_words.as_bytes());
+    for hop in 0..2 {
+        assert_ne!(id(&old[hop]), id(&new[hop]));
+        assert_ne!(old[hop].signature_hex, new[hop].signature_hex);
+        // The old signature does not cover the new words, nor the new one the old words.
+        for (words, other) in [(&new, &old), (&old, &new)] {
+            let mut reused = words.clone();
+            reused[hop]
+                .signature_hex
+                .clone_from(&other[hop].signature_hex);
+            let error = verify_chain(&reused).unwrap_err();
+            let AnchorError::ChainHop { hop: found, source } = error else {
+                panic!("{error:?}");
+            };
+            assert_eq!(found, hop);
+            assert!(
+                matches!(*source, AnchorError::InvalidSignature(_)),
+                "{source:?}"
+            );
+        }
+    }
+    let chain = verify_chain(&new).unwrap();
+    assert_eq!(chain[1].ast.parent(), Some(id(&new[0])));
+    assert_eq!(
+        resolve_profiled_chain(&chain, &registry)
+            .unwrap()
+            .chain_ids(),
+        [id(&new[0]), id(&new[1])]
+    );
+
+    let (current, stale) = (id(&new[0]), id(&old[0]));
+    let words = edit(
+        &new[1].canonical_words,
+        &current.to_string(),
+        &stale.to_string(),
+    );
+    let chain = verify_chain(&[new[0].clone(), sign(SEEDS[1], &words)]).unwrap();
+    let error = resolve_profiled_chain(&chain, &registry).unwrap_err();
+    let ProfileChainError::Structure(ChainStructureError::AttenuationFailed { hop: 0, source }) =
+        error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        *source,
+        NarrowError::ParentDigestMismatch {
+            expected: current,
+            actual: stale
+        }
+    );
+    verify_mandate_chain(&old).unwrap();
+}
+
+/// Decides one request on the unprofiled chain, with the whole receipt checked.
+#[track_caller]
+fn decide_legacy(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+) -> Result<(), String> {
+    let price = Scalar::Decimal(Decimal::parse("1.0").unwrap());
+    let facts = VerifiedFacts::new()
+        .with("message.size", Scalar::Int(32))
+        .with("message.cost", price);
+    let now = ts(NOON);
+    let (verdict, receipt) =
+        authorize_with_revocations(chain, request, &facts, usage, revocations, now, Some(PREV));
+    let reason = match &verdict {
+        Verdict::Permit => None,
+        Verdict::Deny { reason } => Some(reason.clone()),
+    };
+    let expected = DecisionReceipt {
+        receipt_hash: receipt_hash(&receipt, reason.as_deref()),
+        prev_receipt_hash: Some(PREV),
+        chain_ids: chain.iter().map(|grant| grant.ast.mandate_id()).collect(),
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource: "mailbox \"mailbox/dispatch\"".into(),
+        timestamp: now,
+        verdict,
+    };
+    assert_eq!(receipt, expected);
+    reason.map_or(Ok(()), Err)
+}
+
+#[test]
+fn old_and_new_grants_keep_separate_histories_and_share_their_keys() {
+    let ([old, new], registry) = migrated();
+    let (old, new) = (verify_chain(&old).unwrap(), verify_chain(&new).unwrap());
+    let request = request(SEEDS[2], EXAMPLES[0].request);
+    let decide = |usage: &QuotaSnapshot, revocations: &RevocationSnapshot| {
+        let price = Scalar::Decimal(Decimal::parse("1.0").unwrap());
+        let observed = [
+            (EXAMPLES[0].fact, Scalar::Int(32)),
+            (["message.cost", "USD", "mail.billing"], price),
+        ];
+        let mut trial = Trial::new(&new, &registry, request.clone(), facts(&observed));
+        (trial.usage, trial.revocations) = (usage.clone(), revocations.clone());
+        let decided = trial.decide(ts(NOON)).map_err(|(reason, _)| reason);
+        (decide_legacy(&old, &request, usage, revocations), decided)
+    };
+    let (unused, none) = (QuotaSnapshot::new(), RevocationSnapshot::new());
+    assert_eq!(decide(&unused, &none), (Ok(()), Ok(())));
+
+    // Each history fills up alone, for calls and for the sum.
+    let spent = Decimal::parse("9.0").unwrap();
+    for hop in 0..2 {
+        let (first, second) = (old[hop].ast.mandate_id(), new[hop].ast.mandate_id());
+        let calls = |id| {
+            let mut usage = QuotaSnapshot::new();
+            usage.set_calls(id, 5);
+            decide(&usage, &none)
+        };
+        let sum = |id| {
+            let mut usage = QuotaSnapshot::new();
+            usage.set_sum(id, "USD", "message.cost", spent);
+            decide(&usage, &none)
+        };
+        let exhausted = format!("hop {hop} ({first}): call quota exhausted (5/5)");
+        assert_eq!(calls(first), (Err(exhausted), Ok(())));
+        assert_eq!(
+            calls(second),
+            (Ok(()), Err("profile_calls_exhausted".into()))
+        );
+        let exceeded = format!(
+            "hop {hop} ({first}): sum quota exceeded for 'message.cost' (10.0 USD > 9.0 USD)"
+        );
+        assert_eq!(sum(first), (Err(exceeded), Ok(())));
+        assert_eq!(sum(second), (Ok(()), Err("profile_sum_exceeded".into())));
+    }
+
+    let revoke = |target: RevocationTarget| {
+        let issuer = key(SEEDS[0]);
+        let by = ActorDecl::new(ActorKind::Org, "Desk", issuer.key_id(), [].into()).unwrap();
+        let text =
+            render_canonical_revocation(&RevocationAst::new(by, target, ts(NOON), None).unwrap());
+        let signed = sign_revocation_with(&issuer, &text, "desk", ts(START), ts(END)).unwrap();
+        let verified = verify_revocation(&signed).unwrap();
+        let mut revocations = RevocationSnapshot::new();
+        let id = revocations.insert(verified).unwrap();
+        (decide(&unused, &revocations), id)
+    };
+    // An old grant's revocation leaves its replacement alone, and the other way round.
+    let [first, second] = [&old, &new].map(|chain| chain[0].ast.mandate_id());
+    let (decided, id) = revoke(RevocationTarget::Mandate(first));
+    assert_eq!(
+        decided,
+        (
+            Err(format!("hop 0: mandate {first} revoked by {id}")),
+            Ok(())
+        )
+    );
+    let (decided, id) = revoke(RevocationTarget::Mandate(second));
+    assert_eq!(
+        decided,
+        (
+            Ok(()),
+            Err(format!("hop 0: mandate {second} revoked by {id}"))
+        )
+    );
+    // Both chains stop with the issuer's key and with the grantee's.
+    for seed in [SEEDS[0], SEEDS[1]] {
+        let target = key(seed).key_id();
+        let (decided, id) = revoke(RevocationTarget::Key(target.clone()));
+        let reason = format!("hop 0: key {target} revoked by {id}");
+        assert_eq!(decided, (Err(reason.clone()), Err(reason)));
+    }
+    assert_eq!(decide(&unused, &none), (Ok(()), Ok(())));
 }
