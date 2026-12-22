@@ -25,7 +25,7 @@ Command names in each entry refer to the exact invocations in the replay log bel
 
 Adversarial line 3 · high · original `crates/handfest-anchors/src/ssh_sk.rs:52`
 
-Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L321). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
+Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L322). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
 
 Two keys separated by bare CR, a bare CR within a key and a form feed between fields all returned InvalidPublicKey with the control-character diagnostic. Valid CRLF retained the expected key identity. These cases distinguish a legal line ending from an embedded control in the fixture grammar.
 
@@ -33,7 +33,7 @@ Two keys separated by bare CR, a bare CR within a key and a form feed between fi
 
 Adversarial line 5 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:345`
 
-Implementation [ssh_sk.rs L424](../../crates/handfest-anchors/src/ssh_sk.rs#L424), [lib.rs L526](../../crates/handfest-anchors/src/lib.rs#L526). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
+Implementation [ssh_sk.rs L424](../../crates/handfest-anchors/src/ssh_sk.rs#L425), [lib.rs L526](../../crates/handfest-anchors/src/lib.rs#L560). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
 
 The small-order and noncanonical encodings produced separate weak-key and non-canonical diagnostics. The valid key returned its exact bytes. Accepting either malformed encoding or returning a generic parse error fails the check. These are representative encodings.
 
@@ -41,7 +41,7 @@ The small-order and noncanonical encodings produced separate weak-key and non-ca
 
 Adversarial line 7 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:346`
 
-Implementation [ssh_sk.rs L424](../../crates/handfest-anchors/src/ssh_sk.rs#L424), [ssh_sk.rs L453](../../crates/handfest-anchors/src/ssh_sk.rs#L453). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091). Passed `anchor-05`, `anchor-06`.
+Implementation [ssh_sk.rs L424](../../crates/handfest-anchors/src/ssh_sk.rs#L425), [ssh_sk.rs L453](../../crates/handfest-anchors/src/ssh_sk.rs#L454). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091). Passed `anchor-05`, `anchor-06`.
 
 The invalid Edwards point returned the Ed25519 public-key error. The inner blob without flags and the one with a short counter failed at the FIDO2 flags and counter checks respectively. The full signed frame passed. Each diagnostic localizes the check to its field. These cases cover the named truncations.
 
@@ -49,7 +49,7 @@ The invalid Edwards point returned the Ed25519 public-key error. The inner blob 
 
 Adversarial line 9 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:428`
 
-Implementation [ssh_sk.rs L553](../../crates/handfest-anchors/src/ssh_sk.rs#L553), [ssh_sk.rs L581](../../crates/handfest-anchors/src/ssh_sk.rs#L581). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L944](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L944), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414). Passed `anchor-05`, `anchor-09`, `anchor-11`.
+Implementation [ssh_sk.rs L553](../../crates/handfest-anchors/src/ssh_sk.rs#L554), [ssh_sk.rs L581](../../crates/handfest-anchors/src/ssh_sk.rs#L582). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L944](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L944), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414). Passed `anchor-05`, `anchor-09`, `anchor-11`.
 
 Empty and NUL paths failed validation. Unix non-UTF-8 input failed. The direct .pub dotfile yielded the expected key bytes and an ordinary handle resolved via its companion. Treating the dotfile as a handle would lose the positive control. Raw path bytes were exercised on Linux only.
 
@@ -57,7 +57,7 @@ Empty and NUL paths failed validation. Unix non-UTF-8 input failed. The direct .
 
 Adversarial line 11 · low · original `crates/handfest-anchors/src/ssh_sk.rs:487`
 
-Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L321), [ssh_sk.rs L601](../../crates/handfest-anchors/src/ssh_sk.rs#L601), [base64.rs L43](../../crates/handfest-core/src/base64.rs#L43). Tests [ssh_sk_tests.rs L284](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L284), [ssh_sk_tests.rs L578](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L578), [base64.rs L115](../../crates/handfest-core/src/base64.rs#L115). Passed `anchor-02`, `anchor-07`, `base64`.
+Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L322), [ssh_sk.rs L601](../../crates/handfest-anchors/src/ssh_sk.rs#L602), [base64.rs L43](../../crates/handfest-core/src/base64.rs#L43). Tests [ssh_sk_tests.rs L284](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L284), [ssh_sk_tests.rs L578](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L578), [base64.rs L115](../../crates/handfest-core/src/base64.rs#L115). Passed `anchor-02`, `anchor-07`, `base64`.
 
 An absent public blob gave `missing base64 key blob in OpenSSH .pub file`. No armor body gave `invalid SSHSIG PEM armor delimiters`. A blank interior line gave `SSHSIG PEM body must not contain blank lines`. The core empty vector encoded and decoded successfully. Swapping the SSH errors fails these assertions. Empty input remains valid at the generic codec boundary.
 
@@ -65,7 +65,7 @@ An absent public blob gave `missing base64 key blob in OpenSSH .pub file`. No ar
 
 Correctness line 2 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:90`
 
-Implementation [ssh_sk.rs L67](../../crates/handfest-anchors/src/ssh_sk.rs#L67), [ssh_sk_p256.rs L417](../../crates/handfest-anchors/src/ssh_sk_p256.rs#L417), [keyid.rs L219](../../crates/handfest-cli/src/keyid.rs#L219), [signer.rs L199](../../crates/handfest-approver/src/signer.rs#L199). Tests [ssh_sk_tests.rs L267](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L267), [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [cli_tests.rs L1399](../../crates/handfest-cli/tests/cli_tests.rs#L1399), [cli_tests.rs L1536](../../crates/handfest-cli/tests/cli_tests.rs#L1536). Passed `anchor-03`, `anchor-05`, `binary`.
+Implementation [ssh_sk.rs L67](../../crates/handfest-anchors/src/ssh_sk.rs#L67), [ssh_sk_p256.rs L417](../../crates/handfest-anchors/src/ssh_sk_p256.rs#L423), [keyid.rs L219](../../crates/handfest-cli/src/keyid.rs#L219), [signer.rs L199](../../crates/handfest-approver/src/signer.rs#L199). Tests [ssh_sk_tests.rs L267](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L267), [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [cli_tests.rs L1399](../../crates/handfest-cli/tests/cli_tests.rs#L1399), [cli_tests.rs L1536](../../crates/handfest-cli/tests/cli_tests.rs#L1536). Passed `anchor-03`, `anchor-05`, `binary`.
 
 The Ed25519 loader read a temporary .pub with raw 0xff in the comment and returned the KeyId derived from the verifying key. The in-memory parser also accepted that comment. Separately, unified CLI keyid and sign returned the expected identifier on disk and in the signed envelope. Whole-file UTF-8 conversion would fail here. Embedded controls remain subject to the independent A3 checks.
 
@@ -73,7 +73,7 @@ The Ed25519 loader read a temporary .pub with raw 0xff in the comment and return
 
 Correctness line 3 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:65`
 
-Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L321). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
+Implementation [ssh_sk.rs L321](../../crates/handfest-anchors/src/ssh_sk.rs#L322). Tests [ssh_sk_tests.rs L960](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L960), [ssh_sk_tests.rs L244](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L244). Passed `anchor-05`, `anchor-01`.
 
 Replacing only the first separator of one valid key with bare CR triggered the control-character error. A complete CRLF at the end succeeded. This single-key control isolates field separation independently of the two-key case in A3.
 
@@ -81,7 +81,7 @@ Replacing only the first separator of one valid key with bare CR triggered the c
 
 Correctness line 4 · medium · original `crates/handfest-anchors/tests/ssh_sk_tests.rs:685`
 
-Implementation [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L274). Tests [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414), [ssh_sk_tests.rs L707](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L707). Passed `anchor-06`, `anchor-11`, `anchor-12`.
+Implementation [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L275). Tests [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414), [ssh_sk_tests.rs L707](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L707). Passed `anchor-06`, `anchor-11`, `anchor-12`.
 
 Flags 0x05 verified with the expected Passkey identity, UP alone verified and missing UP failed. A check requiring equality with 0x01 would reject the first control. This records software verifier behavior for the fixture flags only.
 
@@ -89,7 +89,7 @@ Flags 0x05 verified with the expected Passkey identity, UP alone verified and mi
 
 Correctness line 5 · medium · original `crates/handfest-anchors/src/ssh_sk.rs:271`
 
-Implementation [ssh_sk.rs L245](../../crates/handfest-anchors/src/ssh_sk.rs#L245), [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L274). Tests [ssh_sk_tests.rs L1063](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1063), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L1203](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1203), [ssh_sk_tests.rs L1285](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1285). Passed `anchor-04`, `anchor-06`.
+Implementation [ssh_sk.rs L245](../../crates/handfest-anchors/src/ssh_sk.rs#L248), [ssh_sk.rs L274](../../crates/handfest-anchors/src/ssh_sk.rs#L275). Tests [ssh_sk_tests.rs L1063](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1063), [ssh_sk_tests.rs L1091](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1091), [ssh_sk_tests.rs L1203](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1479), [ssh_sk_tests.rs L1285](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L1561). Passed `anchor-04`, `anchor-06`.
 
 The valid signed counter 7 passed. Changing only that counter to 8 retained the key, signature bytes, payload, framing and flags. InvalidSignature matched the diagnostic derived by verifying the changed signed data with the original key. Valid-key runtime cases can agree across verification modes. The source assertion extracts the unique `verify_ssh_sk_ed25519` and `verify_sshsig_blob` definitions with balanced-brace matching and compares both complete whitespace-normalized functions from signature to closing brace, binding the executed mandate path through signed data, `verify_strict` and propagated `InvalidSignature` mapping with no earlier return or alternate verifier branch. All four non-vacuous in-memory controls failed the assertion as required: replacing `verify_strict` with `verify`, removing `?` error propagation, inserting an early UP+UV (`(parsed.flags & 0x04) != 0`) ordinary-`verify` branch before the `verify_strict` suffix in `verify_sshsig_blob`, and inserting an early bypass before `verify_sshsig_blob` in `verify_ssh_sk_ed25519`. Revisit this structural check after any refactor.
 
@@ -97,7 +97,7 @@ The valid signed counter 7 passed. Changing only that counter to 8 retained the 
 
 Correctness line 6 · medium · original `crates/handfest-anchors/tests/ssh_sk_tests.rs:419`
 
-Implementation [ssh_sk.rs L128](../../crates/handfest-anchors/src/ssh_sk.rs#L128), [ssh_sk.rs L167](../../crates/handfest-anchors/src/ssh_sk.rs#L167), [ssh_sk.rs L553](../../crates/handfest-anchors/src/ssh_sk.rs#L553), [ssh_sk_p256.rs L480](../../crates/handfest-anchors/src/ssh_sk_p256.rs#L480), [sign.rs L34](../../crates/handfest-cli/src/sign.rs#L34), [signer.rs L199](../../crates/handfest-approver/src/signer.rs#L199). Tests [main_tests.rs L560](../../crates/handfest-cli/src/main_tests.rs#L560), [main_tests.rs L637](../../crates/handfest-cli/src/main_tests.rs#L637), [main_tests.rs L695](../../crates/handfest-cli/src/main_tests.rs#L695), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414), [ssh_sk_tests.rs L491](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L491). Passed `selection`, `observe`, `anchor-11`, `anchor-08`.
+Implementation [ssh_sk.rs L128](../../crates/handfest-anchors/src/ssh_sk.rs#L128), [ssh_sk.rs L167](../../crates/handfest-anchors/src/ssh_sk.rs#L167), [ssh_sk.rs L553](../../crates/handfest-anchors/src/ssh_sk.rs#L554), [ssh_sk_p256.rs L480](../../crates/handfest-anchors/src/ssh_sk_p256.rs#L486), [sign.rs L34](../../crates/handfest-cli/src/sign.rs#L34), [signer.rs L199](../../crates/handfest-approver/src/signer.rs#L199). Tests [main_tests.rs L560](../../crates/handfest-cli/src/main_tests.rs#L560), [main_tests.rs L637](../../crates/handfest-cli/src/ssh_sk_read_observer_tests.rs#L38), [main_tests.rs L695](../../crates/handfest-cli/src/ssh_sk_read_observer_tests.rs#L96), [ssh_sk_tests.rs L414](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L414), [ssh_sk_tests.rs L491](../../crates/handfest-anchors/tests/ssh_sk_tests.rs#L491). Passed `selection`, `observe`, `anchor-11`, `anchor-08`.
 
 Both entry points passed the independent controls in the read-observation table above. The portable check established selection and assurance. The anchor fake recorded one call with `-Y sign -f <temp>/id_ed25519_sk -n handfest-v1-envelope` and stdin exactly equal to `signing_payload(&signed)`. The fourth argument equalled the original handle and differed from `id_ed25519_sk.pub`, so substitution fails both comparisons. The envelope verified as Passkey. The separate direct command passed. The measurement ends before signing and only covers observable content reads.
 
@@ -113,7 +113,7 @@ The public lines in all three suites, the two armor builders and malformed ancho
 
 Correctness line 8 · medium · original `crates/handfest-cli/src/main_tests.rs:225`
 
-Implementation [main.rs L87](../../crates/handfest-cli/src/main.rs#L87), [keyid.rs L65](../../crates/handfest-cli/src/keyid.rs#L65). Tests [main_tests.rs L365](../../crates/handfest-cli/src/main_tests.rs#L365), [main_tests.rs L438](../../crates/handfest-cli/src/main_tests.rs#L438). Passed `options`.
+Implementation [main.rs L87](../../crates/handfest-cli/src/main.rs#L88), [keyid.rs L65](../../crates/handfest-cli/src/keyid.rs#L65). Tests [main_tests.rs L365](../../crates/handfest-cli/src/main_tests.rs#L365), [main_tests.rs L438](../../crates/handfest-cli/src/main_tests.rs#L438). Passed `options`.
 
 Both CLI filters passed together. Valid single-source parsing and keyid selection passed. Conflicting and absent sources returned ArgumentConflict and MissingRequiredArgument respectively. An arbitrary parse error cannot satisfy the typed checks. This covers argument parsing, independent of file loading.
 

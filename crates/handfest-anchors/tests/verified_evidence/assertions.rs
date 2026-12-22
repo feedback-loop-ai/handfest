@@ -1827,6 +1827,22 @@ fn hf107_bulk_and_snapshot_same_id_replacement_and_merge() {
         check(&a, false);
         check(&b, true);
     }
+    // A strictly earlier cutoff replaces the value together with its evidence.
+    let sign = crate::shared_fixtures::cutoffs::signed;
+    for (late, early) in [(0x01, 0x05), (0x05, 0x01)] {
+        let (old, new) = (sign((60, 120, late, 1)), sign((0, 120, early, 2)));
+        let [mut target, mut source] = [&old, &new].map(|signed| {
+            let mut snap = RevocationSnapshot::new();
+            let value = verify_revocation_fido2_ed25519(signed).unwrap();
+            snap.insert(value).unwrap();
+            snap
+        });
+        target.extend_from(&source);
+        source.extend_from(&target);
+        for snap in [target, source] {
+            check_flags(&new, snap.iter().next().unwrap().1, early == 0x05);
+        }
+    }
 }
 
 // Run the very same independent grid against each first attachment and
