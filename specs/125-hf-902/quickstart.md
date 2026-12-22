@@ -2,9 +2,11 @@
 
 ## Setup
 
-Run these on the implementation branch `delivery/125-hf-902`, from a revision that contains the merged HF-107. Close the recheck rows in the [plan](plan.md) on that revision before any test is written. Use the repository toolchain and the local dependency cache. No command here needs hardware, live signing or the network.
+Run these on the story branch of the delivery checkout, `planning/125-hf-902`, from a clean revision that contains the merged HF-107. The brief names `delivery/125-hf-902`, which this checkout does not have. Record the branch used and that difference in the evidence; the name alone stops nothing ([Q11](spec.md#questions-and-answers)). Close the recheck rows in the [plan](plan.md) on that revision before any test is written. Use the repository toolchain and the local dependency cache. No command here needs hardware, live signing or the network.
 
 Run every block from the repository root. A `/tmp` directory made by one command can be gone in the next, and shell variables do not carry over. Keep the prepared revision, test inventories, captures, archive trees, databases, coverage output and mutation copies under `.brokkr/state/hf902`, and set that path again in each block that uses it. Git ignores `.brokkr/state`, so nothing there enters a diff or a commit. Never create `.brokkr/state/scratch`: the sandbox then refuses every command. A `git` command run inside an extracted tree acts on the outer repository.
+
+A coding attempt can end before the work does. Commit after each group of tasks and mark each task once it is proven. A continued attempt keeps the recorded prepared revision, test inventory, captures and control logs, does not run the [Before any change](#before-any-change) blocks again and starts at the first unmarked task. If the recorded revision is lost, it is the parent of the first commit that touches a path in the [delivery manifest](repos.yaml); take a lost inventory or capture again from an archive of that revision.
 
 The design check needs a clean commit.
 
@@ -146,7 +148,7 @@ Every two-fault case above also asserts that its second fault alone yields its o
 
 ### Cross-revision runs
 
-Commit the tests first. Call that commit T. Build each older tree from an archive and copy only the named test files into it. Run the block from the repository root at the revision under test.
+Commit the test files before these runs. T is the commit that holds the last change to any test file, and no test file has an uncommitted change when the block runs. Build each older tree from an archive and copy only the named test files into it. Run the block from the repository root at the revision under test.
 
 ```bash
 (
@@ -244,6 +246,8 @@ cp -a "$hf902_m/pristine" "$hf902_m/edited"
 ```
 
 Edit and test in `edited`, with `CARGO_TARGET_DIR` set to the copy's own `target` directory beside it. Record each edit with `diff -ru pristine edited`, run from the copy's directory, because `git diff` does not see these files. Show the named tests passing, apply one edit, record the diff and the assertion failure, then restore and show them passing. A compile error, an empty selection or an earlier refusal that hides the target check leaves the control open. A row that names several functions is one control per function. Where an edit inserts a check, it uses that function's own decoder, parser or syntax rule with its own error mapping. No edit exists for the order of the empty and odd-length checks, which has no observable effect.
+
+The table holds many controls. A script kept under `.brokkr/state/hf902` may drive them. It applies one edit, records the diff and the result, restores the copy, shows that `diff -ru pristine edited` is empty and logs each control by name, so a continued attempt starts at the first control with no complete entry. The restored pass of one control may serve as the initial pass of the next when both run the same selection in the same copy with nothing changed between them. A control cut off by the end of an attempt starts again from a restored copy. The script never reruns a failed test to get another result.
 
 | Edit, one at a time | Must fail |
 | --- | --- |

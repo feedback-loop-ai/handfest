@@ -8,7 +8,7 @@ The tradeoff: consistency and check order stay proven by tests and mutation cont
 
 A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run of this delivery against independently written spellings, and it exercises `human` and `local_key` alone. This delivery compares the other seven spellings with `f49a673` by no run of its own. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier test-only probes of the anchor and ledger codecs on that revision, covering all nine spellings and 49 refusals. The evidence may cite them as baseline observations, not as delivery evidence. Any other statement about the seven rests on reading that revision's sources and says so.
 
-This design rests on source reading and Git queries. It was first drawn on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c` and rechecked on the planning revision. The planning authors built and tested nothing. One planning review compiled the affected crates offline from an archive of `3581cdd17`, and core shipping source has changed since. The seat that wrote this design has no Rust toolchain. That limits the seat, not the workspace: the review of `befb953`, whose product tree is that of the planning revision, reports that one of its seats built offline with cargo 1.98.0. That build records no command or result here. Neither compile is gate evidence, and the gates on the prepared revision remain delivery work. The search and scope blocks of the [quickstart](quickstart.md) pass on this checkout; the scope block's final comparison, of the planning revision with a head that changes planning files alone, proves nothing yet.
+This design rests on source reading and Git queries. It was first drawn on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c` and rechecked on the planning revision. The planning authors built and tested nothing. One planning review compiled the affected crates offline from an archive of `3581cdd17`, and core shipping source has changed since. The seat that wrote this design has no Rust toolchain. That limits the seat, not the workspace: the review of `befb953`, whose product tree is that of the planning revision, reports that one of its seats built offline with cargo 1.98.0. That build records no command or result here. Neither compile is gate evidence, and the gates on the prepared revision remain delivery work. The design was confirmed again for the [delivery run](#recheck-on-the-delivery-run).
 
 ### Existing source
 
@@ -22,7 +22,7 @@ This design rests on source reading and Git queries. It was first drawn on the t
 | Signature writers | [`signer.rs`](../../crates/handfest-anchors/src/signer.rs) `sign_mandate_with` and [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs) `sign_revocation_with`. Both also write the two labels through the anchor formatters. |
 | Other consumers | [CLI revoke](../../crates/handfest-cli/src/revoke.rs) (`--by-kind`, stored-record reconstruction), [approver daemon](../../crates/handfest-approver/src/daemon.rs) (writes both labels in its response size probe), [core CNL](../../crates/handfest-core/src/cnl.rs) (writes and reads the actor kind in canonical words). |
 | Typed actor kind alone | HF-109's [receipt evidence commitment](../../crates/handfest-core/src/receipt/evidence.rs) `encode_actor_kind` writes a mandate proof's actor kind as the one-byte tag `0` to `3` in the [receipt format](../../docs/reference/decision-receipts.md). It reads and writes no label text, assurance or signature text and appears in no anchor envelope or stored revocation, so it is not a second definition of these rules. |
-| Existing proof | Core [`hf107_typed_spellings`](../../crates/handfest-core/tests/evidence_tests.rs) compares all nine labels with literals in both directions. Anchor [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs) reads the four assurance literals other than `local_key` on both acts and refuses `LOCAL_KEY` and `robot`. CLI [`revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs): `hf107_write_and_read_row` and `hf107_prepare_reads_candidate` write and reread the public record and a `passkey` FIDO2 record, compare the decoded values, identity and entry hash with fixed values, assert that a decoded row carries no evidence and can take another tree's database through `HF107_NEW_DB`. `valid_file_cannot_hide_corrupt_history_or_unauthenticated_stored_signature` has `handfest verify --ledger` refuse a well-shaped non-verifying signature on one `human` record. None compares stored column text with a literal for all labels, passes `--by-kind`, or covers the full refusal list or every deciding place. The HF-107 row tests need HF-107 APIs, so they cannot run on `f49a673`, and compare no signing bytes, unchanged database bytes or duplicate and conflict outcomes. |
+| Existing proof | Core [`hf107_typed_spellings`](../../crates/handfest-core/tests/evidence_tests.rs) compares all nine labels with literals in both directions. Anchor [`compatibility.rs`](../../crates/handfest-anchors/tests/verified_evidence/compatibility.rs) reads the four assurance literals other than `local_key` on both acts and refuses `LOCAL_KEY` and `robot`. CLI [`revocation_cli_tests.rs`](../../crates/handfest-cli/tests/revocation_cli_tests.rs): `hf107_write_and_read_row` and `hf107_prepare_reads_candidate` write and reread the public record and a `passkey` FIDO2 record, compare the decoded values, identity and entry hash with fixed values, assert that a decoded row carries no evidence and can take another tree's database through `HF107_NEW_DB`. `valid_file_cannot_hide_corrupt_history_or_unauthenticated_stored_signature` has `handfest verify --ledger` refuse a well-shaped non-verifying signature on one `human` record. None compares stored column text with a literal for all labels, passes `--by-kind`, or covers the full refusal list or every deciding place. The HF-107 row tests need HF-107 APIs, so they cannot run on `f49a673`, and compare no signing bytes, unchanged database bytes or duplicate and conflict outcomes. Main `da3579c` adds two partial pins: [anchor `revocation_tests.rs`](../../crates/handfest-anchors/tests/revocation_tests.rs) asserts the literal signature text of a scripted signer through `sign_revocation_with` alone, and [ledger `revocation_tests.rs`](../../crates/handfest-ledger/tests/revocation_tests.rs) writes the stored actor kind `agent` with SQL and asserts the binding refusal that names it. |
 
 A search of shipping code found definitions of the nine labels in `envelope.rs` alone. Other occurrences sit in test code or name something else. [Search and classification](research.md)
 
@@ -120,6 +120,30 @@ These are source and Git readings. A row with work left open is not done.
 | DA-06 | Holds: anchor, ledger and CLI shipping source is unchanged since `3581cdd17`. Core `revocation.rs` changed which of two admitted envelopes a snapshot keeps; `validate_verified_revocation`, which the ledger write calls first, is unchanged. No new deciding place was found. | Repeat on the prepared revision. |
 | DA-07 | Holds: `exercise_authenticated_pair` still supplies a malformed proof with `0G`. | Run the test. |
 
+### Recheck on the delivery run
+
+Made at head `6f68c247`, whose product tree is that of `a786f2ba6bcb4fe45d64bdc6210364aad7471c9a`, the merge of main `da3579c7eb8f700b513bb7a7286756432deb276b`. This seat has no Rust toolchain either, so nothing was built or tested. The implementation still records its own prepared revision and rechecks every row on it.
+
+Outside the planning directory, the changes since `379b2ac76` are the anchor, CLI and ledger revocation test files with four HF-107 guard tests. What depends on them is the existing-proof row above, the line counts (575, 1,693 and 1,359, all under 2,000), the prepared test inventory, which includes the four tests, and the HF-910 row, because the new ledger test uses on-disk databases. No planned test, control, path or interface changes.
+
+| Check | Result |
+| --- | --- |
+| DA-01 | The quickstart search block passes with its patterns unchanged. |
+| DA-03 | The static premise holds: manifests, lockfile, dependency policy, `schema.rs`, `sqlite.rs`, `preflight.rs` and `preflight_open.rs` have no difference from `f49a673`. The builds and historical runs stay open. |
+| DA-05 | All eight paths are free. |
+| DA-06 | No shipping source changed since `379b2ac76`. |
+| DA-07 | `exercise_authenticated_pair` still supplies a malformed proof with `0G`. |
+| Scope block | Passes with this head in place of the prepared revision, so its final comparisons prove nothing yet. |
+| DA-02, DA-04 | Open until a build. |
+
+The answers of `f4ee85b` to the review of `dbc81ce` hold:
+
+- The gate and coverage blocks of the [quickstart](quickstart.md) keep temporary test files in a private directory under `/dev/shm` and pass `--no-fail-fast` to both workspace test runs and the coverage run.
+- The coverage exception under [House rules](#house-rules) is unreachable as stated. `record_revocation_tx` applies `validate_signature_hex` before it builds the view, and `CheckedRevocationEnvelopeView::new` fails on that core rule alone.
+- The record of the `befb953` return says its changes were made, and `251bf2d` and `dbc81ce` are in the history.
+
+The task list still names `delivery/125-hf-902` as a condition of T001, and it and the checklist omit HF-908. The tasks phase carries [Q11](spec.md#questions-and-answers), the HF-908 row below and the continued-attempt rule of the [quickstart](quickstart.md#setup) there.
+
 ### Second review return
 
 The four points at information level that the review of `befb953` left, as recorded in the [specification](spec.md#second-review-return). The design answers them as follows. Nothing here has been run.
@@ -133,12 +157,15 @@ The four points at information level that the review of `befb953` left, as recor
 
 ### Unmerged stories
 
-| Story | What depends on it |
+HF-110, HF-910, HF-907, HF-904 and HF-908 are not merged. Whichever merges first is part of the prepared revision, so the test inventory, line counts, search block and every RD and DA row are taken from that revision, as T002 does in any case. The table names what each one can change.
+
+| Story | Recheck if it merges first |
 | --- | --- |
-| [HF-110](../../backlog/stories/HF-110.md) | The SC-005 historical control, DA-03, the unchanged schema in the [data model](data-model.md) and the absence of migration in [contracts](contracts/README.md) describe a tree without its storage migration. If the prepared revision contains it, FR-005 still bars changes made by HF-902, those rows are rechecked, and a ledger that `f49a673` cannot open is reported upstream. |
-| HF-910 | The SC-009 gates, and every test, cross-revision run and control that uses an on-disk ledger, can meet the recorded lock timeouts. Report such a failure separately; it is neither fixed nor waived here. The [quickstart](quickstart.md) keeps temporary test files in memory and runs every target with `--no-fail-fast`, so one such failure cannot hide later targets. |
-| [HF-907](../../backlog/stories/HF-907.md) | No requirement depends on it. The consumer maps here and in research include the approver daemon; recheck that entry if the prepared revision contains it. |
-| [HF-904](../../backlog/stories/HF-904.md) | Nothing in this plan. |
+| [HF-110](../../backlog/stories/HF-110.md) | The SC-005 historical control, DA-03, the unchanged schema in the [data model](data-model.md) and the absence of migration in [contracts](contracts/README.md) describe a tree without its storage migration. FR-005 still bars changes made by HF-902. Recheck those, RD-02, RD-06, DA-06 and the ledger write order. A ledger that `f49a673` cannot open is reported upstream. |
+| HF-910 | RD-10 and the SC-009 gates; where it changes ledger shipping source, also RD-02, RD-06, DA-03 and DA-06. Until then every test, cross-revision run and control that uses an on-disk ledger can meet the recorded lock timeouts. Report such a failure separately; it is neither fixed nor waived here. The gates keep temporary test files in memory and run every target with `--no-fail-fast`, so one such failure cannot hide later targets. |
+| [HF-907](../../backlog/stories/HF-907.md) | The approver daemon entry of the consumer maps here and in research, and the label writes it describes. No requirement depends on the story. |
+| [HF-904](../../backlog/stories/HF-904.md) | No requirement depends on it. Its guidance work can touch CLI `init.rs`, which holds the `"agent"` name default classified in [research](research.md#search-for-a-second-definition) and calls stored-record verification: reclassify the search hits. |
+| [HF-908](../../backlog/stories/HF-908.md) | No requirement depends on it. It keeps the wide-interval quota tests working with HF-107 verified evidence. Confirm that the HF-107 evidence tests of SC-007 are those of the prepared revision and recheck the RD-08 line counts. Where it changes shipping source, also RD-02, RD-03 and DA-06. |
 
 ## House rules
 
