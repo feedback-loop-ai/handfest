@@ -57,10 +57,11 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | caller | `Open` (inside `open_read_only`) or `Reader` (a later read) |
 | deadline | entry + 5 s, never extended |
 | shown | `Nothing`, `MissedSince(instant)`, `Writer` or `Absence`; transitions below |
+| last lookup | the instant the call's last lookup began, none before the first |
 | recovery record | journal stamp and the instant it was first observed |
 | recovery grace | 500 ms |
-| poll | 50 µs |
-| lookup spacing | a pass that looked up and retries sleeps until at least 1 ms after that lookup began, and at least the poll |
+| poll | 50 µs, the one pause after every retry |
+| lookup spacing | a hot pass with a granted or rollback-required answer asks only if there is no last lookup or it began at least 1 ms ago |
 
 `shown` transitions. No other transition exists, so it never moves back.
 
@@ -79,28 +80,31 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | Clean | taken | not asked | none | accept |
 | Clean | busy or rollback | not asked | none | wait |
 | Hot | busy | not asked | none | wait |
+| Hot | taken or rollback | not due | none | unasked, granted if taken |
 | Hot | taken | `Held` | none | accept |
 | Hot | rollback | `Held` | none | listed, wait |
 | Hot | taken | `Unprovable`, `OwnLockMissed` or `NoReadLock` | none | unproven |
-| Hot | taken | `Absent` | same stamp | unheld, with proof |
-| Hot | rollback | `Absent` | same stamp | unheld, with proof |
-| Hot | rollback | any other but `Held` | same stamp | unheld, without proof |
-| Hot | taken or rollback | as the unheld rows | other | changed |
+| Hot | taken | `Absent` | same stamp | unheld, granted, with proof |
+| Hot | rollback | `Absent` | same stamp | unheld, refused, with proof |
+| Hot | rollback | any other but `Held` | same stamp | unheld, refused, without proof |
+| Hot | taken or rollback | as the unheld rows | other | changed, an unheld pass that is granted if taken |
+
+An unasked pass holds the stamp and whether SQLite granted the read, and no transaction: its own is rolled back when the pass is built.
 
 Each pass is then decided in this order.
 
-1. Update `shown`.
+1. Update `shown`, where the pass made a lookup.
 2. Accept and return the transaction for: a clean granted pass; a listed granted pass; or an unproven pass of a `Reader` with either `Unprovable` while `shown` is not `Absence`, or `OwnLockMissed` while `shown` is `MissedSince(t)` and `now - t >= 500 ms`.
-3. Recovery record. An unheld pass keeps the record of the same stamp or starts one. An unproven pass keeps the record of the same stamp when `shown` is `Absence` and clears it otherwise. Every other pass clears it.
+3. Recovery record. An unheld pass keeps the record of the same stamp or starts one. An unproven pass and a granted unasked pass keep the record of the same stamp when `shown` is `Absence` and clear it otherwise. A refused unasked pass keeps the record of the same stamp. Neither an unproven nor an unasked pass starts a record. Every other pass clears it.
 4. Recovery: only on an unheld pass, with a record at least 500 ms old: `Integrity`, requires recovery.
-5. At or after the deadline: an unproven pass gives `Storage`, writer not established; everything else gives `Storage`, ledger busy.
+5. At or after the deadline, by SQLite's answer on this pass: granted (an unproven pass, a granted unheld or unasked pass) gives `Storage`, writer not established; refused (busy or rollback required, whatever was listed) gives `Storage`, ledger busy.
 6. Otherwise roll back and sleep.
 
-So recovery is never reported from one observation or on an inconclusive lookup, a snapshot never follows a proof of absence while the journal stays unlisted, and the deadline adds no shorter path to either. Verification and any witness callback run once, inside the returned transaction.
+So recovery is never reported from one observation, on an inconclusive lookup or on a pass without a lookup, a snapshot never follows a proof of absence while the journal stays unlisted, and the deadline adds no shorter path to either. Verification and any witness callback run once, inside the returned transaction.
 
 ### Descriptor registry
 
-Two levels. The registry mutex guards memory only and is never held across a filesystem call or a connection open. A slot is the mutex of one file identity; it is held across that file's disk calls.
+Two levels. The registry mutex guards memory only and is never held across a filesystem call, path resolution included, or a connection open. A slot is the mutex of one file identity; it is held across that file's disk calls.
 
 | Value | Where | Meaning |
 | --- | --- | --- |

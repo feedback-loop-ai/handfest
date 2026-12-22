@@ -4,7 +4,7 @@
 
 Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through. Readers ask again every 50 µs and writers every 1 ms, under the same 5 s. What a slow disk can still exceed is stated, not hidden.
 
-No single lookup decides against an abandoned journal: an open reader returns a snapshot beside an unlisted writer only where the environment rules out a proof of absence, or where every lookup over the whole 500 ms grace missed its own lock. Lookups are 1 ms apart. The descriptor registry's mutex guards memory only, and a mutex per inode that owns that inode's retained descriptors keeps the protection of SQLite's POSIX locks.
+No single lookup decides against an abandoned journal: an open reader returns a snapshot beside an unlisted writer only where the environment rules out a proof of absence, or where every lookup over the whole 500 ms grace missed its own lock. Lookups are at least 1 ms apart, while the lock is still asked for every 50 µs. At the bound, SQLite's last answer decides between busy and writer not established. The descriptor registry's mutex guards memory only, and a mutex per inode that owns that inode's retained descriptors keeps the protection of SQLite's POSIX locks.
 
 SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. The design keeps that refusal for abandoned journals where the reader can prove no writer holds them, excuses a listed writer, and otherwise follows FR-007. A missing lock table entry alone proves nothing.
 
@@ -166,7 +166,8 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 - An open reader on a filesystem that lists another file identity now waits 500 ms, or until the journal clears, for the snapshot the base returned at once.
 - A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls can leave two. No probability is claimed.
 - A call that had a proof of absence and then only misses refuses a healthy writer at 5 s as writer not established. This takes a table that missed the writer once while listing the reader, then missed the reader for seconds.
-- A new open with unprovable evidence samples the journal every 1 ms, not 50 µs, while SQLite grants it the lock.
+- Passes between lookups take SHARED and probe the journal without learning who holds it. That is the work of `26f7d9c` less the lookup, and it keeps the operator's poll for every waiting reader.
+- A call whose proof of absence arrives with less than 500 ms left ends as writer not established, although the next call reports recovery.
 - The slot per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
 - The release still calls `fstat` for other ledgers on the same filesystem, and the process's last handle drop closes for all of them. Both are stated limits.
 - A descriptor skipped by a drain because its slot was busy stays until a later last drop.
@@ -196,7 +197,8 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 | Read the table more times in one lookup. The smallest change: one constant. | A lookup can still miss, and one inconclusive lookup would still decide, which FR-015 forbids. |
 | Never accept on a missed own lock | Fails safe and is smaller, but a filesystem that lists another identity would refuse every read beside a healthy writer's journal at 5 s, against FR-007. |
 | Accept after N consecutive misses | A count has no time basis: stalls and churn cluster misses, and the specification defines the grace. |
-| Skip the lookup, not the pause, when the last one was under 1 ms ago | Keeps 50 µs sampling, but adds a pass kind that observed nothing, needs its own deadline rule and takes SHARED twenty times more often beside the writer. |
+| Sleep after a lookup until the next one is due (the design of `ff48fed`). The smaller change: no new pass kind. | A reader that SQLite refuses with a required rollback, and a new open waiting on a journal with unprovable evidence, would ask every 1 ms, against FR-017 and operator decision 1. The second is every new open beside a writer outside the initial PID namespace, where the back-to-back test has overrun; it would meet a gap between transactions about twenty times less often. |
+| Ask at once on the pass that reaches the deadline | Adds a lookup that can break the one-per-millisecond limit of FR-017, to change the report only within about 1 ms of the bound, between two storage errors or a later recovery. |
 | Keep one `Unknown` answer and let the gate infer the reason | The gate cannot tell an unprovable environment from a missed own lock, and the `shared_held` wiring stays unobservable. |
 | A claim per inode with a condition variable, the descriptors shared as `Arc` handles (the `57d8826` design) | T1 to T3 above: the protection depended on every holder of a handle keeping the claim, which nothing enforced. |
 | Keep the claims, one inode at a time, and forbid a handle to outlive its claim (the correction the tasks phase proposed) | Meets the findings, but still needs the claim set, the waiters and a guard that restores descriptors on every path. A mutex that owns the descriptors gives the same waits and lets the compiler enforce the rule. |

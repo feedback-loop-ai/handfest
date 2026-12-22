@@ -188,6 +188,10 @@ The summary must name the ledger of every measured test for its revision. A miss
 | Killed writer, zeroed magic, misses and proofs interleaved | snapshot on a reader | `Integrity` at both callers |
 | Killed writer, zeroed magic, one proof then only misses | snapshot on a reader | `Storage`, `writer not established:`, at the bound |
 | Live writer, table that sometimes omits it | snapshot on a reader | snapshot, no recovery report |
+| Proof of absence first seen with less than 500 ms left, new open | not applicable | `Storage`, `writer not established:`, 5 s to 6 s |
+| Young or changed abandoned-looking journal at the bound, read granted | not applicable | `Storage`, `writer not established:` |
+| The same, read refused | not applicable | `Storage`, `ledger busy:` |
+| New open whose first lookup removes the journal | not applicable | returns under 1 ms after that lookup, in the fastest of 50 rounds |
 | Journal open or writable open of one ledger held back | not applicable | another ledger is opened and verified while it is held |
 | Release `fstat` or drain close of one inode held back | not applicable | another ledger opens; a first registration of that inode waits, and its SQLite lock is seen by another process afterwards |
 | No descriptor left at the journal or header open | `Integrity` | `Storage` |
