@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run from a clean checkout on Linux with the repository on ext4 and `/dev/shm` on tmpfs. All data is disposable. Base checks use a separate worktree of `4e64623`.
+Run from a clean checkout on Linux with the repository on ext4 and `/dev/shm` on tmpfs. All data is disposable. Base checks use a separate worktree of `4e64623`. Run the copied controls in a second base worktree, so the campaign's base stays unchanged.
 
 ```sh
 cargo fmt --all -- --check
@@ -16,19 +16,44 @@ cargo test -p handfest-ledger --locked --test read_beside_writer_tests -- --noca
 
 mkdir -p target/hf910-disk
 
-# Stage A campaign. Run for base and candidate, alternating by round.
-# FEATURES is empty or --all-features.
-bins=$(cargo test -p handfest-ledger $FEATURES --locked --no-run --message-format=json \
-  | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
-for round in $(seq 1 20); do
-  for bin in $bins; do
-    for root in "$PWD/target/hf910-disk" /dev/shm; do
-      tmp=$(mktemp -d "$root/hf910.XXXXXX")
-      status=0
-      TMPDIR="$tmp" taskset -c 0-5 "$bin" --test-threads=24 >"$tmp.log" 2>&1 || status=$?
-      echo "$round $root $(basename "$bin") $status $tmp.log"
-      rm -rf "$tmp"
-    done
+# Full-binary campaign: stage A, stage B and SC-002.
+#   REVS     label=checkout pairs. Stage A and B: "base=$BASE". SC-002: "base=$BASE cand=$PWD".
+#   ROUNDS   20 for stage A and SC-002, 40 for stage B (start the competing load below first).
+#   FEATURES empty or --all-features.
+# BASE is a worktree of 4e64623 that stays unmodified (no copied control file).
+BASE=$PWD/target/hf910-base
+[ -d "$BASE" ] || git worktree add --detach "$BASE" 4e64623
+REVS=${REVS:-"base=$BASE"}
+ROUNDS=${ROUNDS:-20}
+FEATURES=${FEATURES-}
+lists=$(mktemp -d "$PWD/target/hf910-disk/lists.XXXXXX")
+
+# Build every revision's binaries first.
+for rev in $REVS; do
+  label=${rev%%=*} dir=${rev#*=}
+  (cd "$dir" && CARGO_TARGET_DIR="$dir/target" \
+    cargo test -p handfest-ledger $FEATURES --locked --no-run --message-format=json) \
+    >"$lists/$label.json" || exit 1
+  sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$lists/$label.json" >"$lists/$label"
+  [ -s "$lists/$label" ] || exit 1
+  echo "$label $(git -C "$dir" rev-parse HEAD) features=$FEATURES rounds=$ROUNDS"
+done
+
+# Revisions alternate inside each round.
+for round in $(seq 1 "$ROUNDS"); do
+  for rev in $REVS; do
+    label=${rev%%=*} dir=${rev#*=}
+    while read -r bin; do
+      for root in "$PWD/target/hf910-disk" /dev/shm; do
+        tmp=$(mktemp -d "$root/hf910.XXXXXX")
+        status=0
+        (cd "$dir/crates/handfest-ledger" &&
+          TMPDIR="$tmp" taskset -c 0-5 "$bin" --test-threads=24) \
+          </dev/null >"$tmp.log" 2>&1 || status=$?
+        echo "$round $label $root $(basename "$bin") $status $tmp.log"
+        rm -rf "$tmp"
+      done
+    done <"$lists/$label"
   done
 done
 
@@ -66,6 +91,8 @@ done
 | Killed writer, zeroed magic, new open | `Integrity` | `Integrity` |
 | Killed writer, zeroed magic, open reader | snapshot | `Integrity` |
 | Killed writer, synced magic, open reader | `Storage` | `Integrity` |
+
+These rows assume an observable writer on Linux. The unobservable open-reader case is asserted by the gate test with an empty lookup: `Integrity`, where the base returns the snapshot.
 
 - Candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated.
 - Base stage A or B records at least one disk failure.

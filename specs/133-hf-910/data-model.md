@@ -34,12 +34,21 @@ Writable and in-memory handles have no such field and skip the gate. A read-only
 | --- | --- | --- | --- | --- |
 | Clean | taken | not asked | none | return the transaction |
 | Clean | busy | not asked | none | wait |
-| Clean | read-only rollback | not asked | none | wait, remember recovery |
+| Clean | read-only rollback | not asked | none | wait |
 | Hot | busy | not asked | none | wait |
 | Hot | taken | yes | none | return the transaction |
-| Hot | read-only rollback | yes | none | wait, remember recovery |
+| Hot | read-only rollback | yes | none | wait |
 | Hot | taken or read-only rollback | no | same stamp | unheld |
 | Hot | taken or read-only rollback | no | other | wait |
+
+When the pass ends at or after the deadline without a returned transaction, only that pass decides:
+
+| Last pass | Result |
+| --- | --- |
+| unheld: hot, no listed writer, same stamp on both probes, any age | `Integrity`, requires recovery |
+| anything else, with or without a read-only rollback | `Storage`, ledger busy |
+
+No outcome of an earlier pass is carried to the deadline. The unheld record only measures the 500 ms grace.
 
 A transaction that is not returned is rolled back before the sleep. Verification and any witness callback run once, inside the returned transaction.
 

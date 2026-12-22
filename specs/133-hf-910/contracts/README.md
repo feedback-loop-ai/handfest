@@ -8,12 +8,14 @@ The operations covered are `SqliteLedger::open_read_only` and, on the handle it 
 
 Documented waiting contract: one call waits for writers for at most 5 s in total. The limit includes the 500 ms recovery grace and every lock attempt. It does not include verification work or a caller's witness callback.
 
+Documented platform limit: a live writer is observed only through the Linux lock table. Where it cannot be observed, an uncommitted writer's journal held for 500 ms is refused as recovery required, both at a new open and on an already open reader.
+
 | Situation | Result | Message |
 | --- | --- | --- |
-| Writer does not block readers, journal present or not | committed snapshot | none |
+| Writer does not block readers, and either no hot journal exists or the writer is observed | committed snapshot | none |
 | Blocking writer releases within 5 s | committed snapshot | none |
-| Writer blocks beyond 5 s, or journals keep changing without a lock becoming available | `LedgerError::Storage` | starts `ledger busy:` and names the 5 s wait |
-| Unheld hot journal for 500 ms | `LedgerError::Integrity` | existing `hot rollback journal '<path>' requires recovery before read-only audit` |
+| Writer blocks beyond 5 s, or the last pass at the deadline is anything but a confirmed unheld journal | `LedgerError::Storage` | starts `ledger busy:` and names the 5 s wait |
+| Unheld hot journal for 500 ms, or confirmed unheld by the last pass at the deadline | `LedgerError::Integrity` | existing `hot rollback journal '<path>' requires recovery before read-only audit` |
 | Symlinked, non-file, unreadable or database-header journal, WAL sidecar, bad header, replaced path | unchanged | unchanged |
 | Lock table read fails other than not found | `LedgerError::Storage` | names the lock table and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
@@ -41,4 +43,12 @@ Intended behaviour changes:
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Longest writer wait in one open | about 10.5 s | 5 s |
 
-On non-Linux hosts, and wherever the writer cannot be observed, an uncommitted writer's journal is refused as before.
+Where the writer cannot be observed (non-Linux hosts including the shipped macOS binaries, another PID namespace or host, btrfs subvolumes and some overlay mounts):
+
+| Case | Base | Candidate |
+| --- | --- | --- |
+| Uncommitted writer, new open | `Integrity` after 500 ms | same |
+| Uncommitted writer, already open reader | committed snapshot | `Integrity` after 500 ms (**regression**) |
+| Abandoned zero-magic journal, open reader | snapshot | `Integrity` after 500 ms |
+
+The second row is a healthy writer reported as needing recovery. FR-007 requires the refusal and governs over FR-001 and the FR-009 accepted case. A caller can retry once the writer has committed or rolled back. No file is changed.

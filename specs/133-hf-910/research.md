@@ -25,11 +25,21 @@ Database and journal bytes were unchanged after the read-only attempts against t
 These come from knowledge of SQLite's pager, whose source is not in this checkout. The implementer confirms them against the bundled source.
 
 - A writer writes the journal magic only after it has the EXCLUSIVE lock, under `synchronous = FULL`.
-- A journal deleted by a rolling-back writer during SQLite's own hot check can produce a transient `SQLITE_READONLY_ROLLBACK`. The gate retries lock acquisition, so the design holds whether or not this occurs.
+
+### Transient rollback-required results
+
+A healthy writer in a second process looped a transaction, one `INSERT` and `ROLLBACK` on ext4. A zero-timeout read-only connection probed the journal, took a read lock, looked up the writer and probed again, for 8 s per writer mode (SQLite 3.46.1).
+
+| Writer mode | Attempts | `SQLITE_READONLY_ROLLBACK` | Of those: writer listed | Of those: confirmed unheld |
+| --- | --- | --- | --- | --- |
+| `BEGIN IMMEDIATE` | 53,053 | 96 | 96 | 0 |
+| `BEGIN EXCLUSIVE` | 75,983 | 0 (69,643 `SQLITE_BUSY`) | 0 | 0 |
+
+The analysis phase's separate control saw the same code 9,847 times in about 613,000 attempts with `IMMEDIATE` and none with `EXCLUSIVE`. So one such result is no proof of a persisted journal, and the deadline rule requires a confirmed unheld last pass. The explanation that SQLite's hot check races the journal deletion is inferred, not read from the source. These controls are Python and do not replace the Rust tests.
 
 ### Tradeoffs accepted
 
-- Linux-only lock evidence. Elsewhere an uncommitted writer's journal is refused as today.
+- Linux-only lock evidence. Elsewhere a new open refuses an uncommitted writer's journal as today, and an open reader, which today returns the snapshot, now refuses it too. This is a regression taken for FR-006 and FR-007.
 - A 1 ms poll wakes a blocked reader up to 5,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
 - A principal with write access to the database can hold a lock and excuse a journal. That principal can already delete the journal or rewrite the ledger.
 
@@ -44,4 +54,5 @@ These come from knowledge of SQLite's pager, whose source is not in this checkou
 | `F_GETLK` through a new dependency | A dependency change is out of scope. `F_GETLK` also does not report the caller's own process, so an in-process writer stays invisible. |
 | Ask SQLite for RESERVED through a second alias of the database with a planted journal | Creates files and links the ledger inode. |
 | WAL journal mode | Changes the storage format and read-only deployment, both out of scope. |
+| Skip the zero-magic refusal on open readers, or only where no lock table exists, and let SQLite decide | Avoids the open-reader regression, but those readers then read through an abandoned journal, against FR-006 and FR-007. A missing table also does not identify PID namespaces or btrfs, where the table exists. |
 | Keep the preflight loop and add lock evidence only there | Leaves open readers without the hot refusal (C4) and keeps two separate waiting policies and bounds. |

@@ -28,7 +28,7 @@ One read gate, used by every read on a read-only handle, replaces the preflight 
    - Lock taken, journal hot by preflight's rule, and the kernel lock table lists a writer on this inode: return the transaction.
    - Journal hot, no listed writer, and a second probe shows the same journal: it is unheld. The lock is not accepted, even when SQLite would read through it.
    - Anything else, including a journal that changed between the two probes: wait and try again.
-3. **Refusals.** The same journal unheld for 500 ms is `Integrity` with the existing "requires recovery" message. At the deadline the result is that same `Integrity` error when the last pass saw an unheld journal or `SQLITE_READONLY_ROLLBACK`, and otherwise `Storage` with a "ledger busy" message.
+3. **Refusals.** The same journal unheld for 500 ms is `Integrity` with the existing "requires recovery" message. At the deadline the last pass alone decides, and `unheld` needs no minimum age there. If that pass confirmed an unheld journal (no listed writer and the same stamp on the second probe), the result is that `Integrity` error. Every other last pass is `Storage` with a "ledger busy" message, including a clean journal or a listed writer beside `SQLITE_READONLY_ROLLBACK`, and a changed stamp. `SQLITE_READONLY_ROLLBACK` alone never yields the recovery report, and earlier passes are not remembered. A healthy writer that keeps rolling back produces that code transiently (`research.md`).
 4. **SQLite stays the authority.** A lock table entry never overrides `SQLITE_READONLY_ROLLBACK`. It only excuses the zero-magic journal that preflight's stricter rule would refuse.
 5. **Lock evidence.** A new `writer_lock.rs` reads `/proc/locks` on Linux and looks for a `WRITE` lock on the handle's device and inode inside SQLite's lock bytes. Reader locks and blocked waiters do not count. It writes nothing and needs no new dependency or `unsafe`.
 6. **Where the gate runs.** `open_read_only` and every read operation on the handle it returns. Writable handles keep their present behaviour.
@@ -36,6 +36,8 @@ One read gate, used by every read on a read-only handle, replaces the preflight 
 8. **Descriptor pinning.** Before a journal open, the handle registry releases retained descriptors whose inode has no links left and is not counted by any handle. Nothing else about deferral changes.
 
 The second probe makes the unheld verdict sound for a rollback-journal writer. It holds its lock from before it creates the journal until after it deletes it. A journal present unchanged on both sides of a lock check with no writer listed was therefore not held by a live writer.
+
+`decide` is a pure function of one pass's observation, the unheld record, the current instant and the deadline. The deadline rows are tested on it with exact instants.
 
 The per-call maximum for waiting on writers is 5 s for every read-only operation, counting the recovery grace and every lock attempt. Today an open can spend 500 ms and then two separate 5 s waits, which is documented nowhere. The 5 s lock wait and 500 ms grace keep their values.
 
@@ -50,7 +52,12 @@ The same rule applies to C2. If a failing reader saw no commit during its wait, 
 
 ### Exceptions
 
-- **Writer that cannot be observed.** Non-Linux hosts (the release workflow ships macOS), a writer in another PID namespace or on another host, and filesystems whose lock table device differs from `stat` (btrfs subvolumes, some overlay mounts). An uncommitted writer's journal there is still refused as recovery required, as on the base. FR-007 governs this case over FR-002. A writer that blocks readers is still reported busy, because SQLite proves it.
+- **Writer that cannot be observed.** Non-Linux hosts (the release workflow ships macOS), a writer in another PID namespace or on another host, and filesystems whose lock table device differs from `stat` (btrfs subvolumes, some overlay mounts). FR-007 governs this case over FR-001, FR-002 and the FR-009 accepted cases.
+  - *New open*, uncommitted writer's journal: refused as recovery required, as on the base.
+  - *Already open reader*, same journal: **a regression.** The base runs no journal check there and returns the committed snapshot. The candidate returns `Integrity` "requires recovery" after 500 ms, although the writer is healthy. A writer that commits or rolls back within that time does not trigger it.
+  - A writer that blocks readers is still reported busy, because SQLite proves it.
+
+  The regression is the price of FR-006 there. Without lock evidence an abandoned zero-magic journal and a live writer's journal look the same, and FR-007 requires the refusal when a writer cannot be established. Keeping the base behaviour for open readers would instead let them read through an abandoned journal. Changing that trade needs a ruling on FR-006 and FR-007 in the specification. The public documentation states the limit (FR-003).
 - **Lock table read error.** A missing table is no evidence. Any other read error is returned as `Storage` on first occurrence.
 - **Abandoned zero-magic journal.** New opens already refuse it. Open readers now refuse it too (FR-006). It stays until a writer's next committed transaction removes it.
 
@@ -74,15 +81,15 @@ Proposed files:
 
 | Requirement | How the design meets it |
 | --- | --- |
-| FR-001 | The gate returns a committed snapshot beside a non-blocking writer at once, and waits out a blocking writer up to the deadline. In-process and other-process writers both appear in the lock table. C3 is fixed. |
-| FR-002 | A listed writer excuses its journal. A commit or rollback during inspection changes the second probe or clears the journal. A transient `SQLITE_READONLY_ROLLBACK` is retried at lock acquisition only, before any verification. Exceptions are listed above. |
-| FR-003 | The rustdoc of `SqliteLedger`, `open_read_only` and each read method states the 5 s per-call maximum and what it counts. |
+| FR-001 | The gate returns a committed snapshot beside a non-blocking writer at once, and waits out a blocking writer up to the deadline. In-process and other-process writers both appear in the lock table. C3 is fixed. Where the writer cannot be observed, FR-007 governs, as set out under Exceptions. |
+| FR-002 | A listed writer excuses its journal. A commit or rollback during inspection changes the second probe or clears the journal. A transient `SQLITE_READONLY_ROLLBACK` is retried at lock acquisition only, before any verification, and never yields the recovery report on its own, at the deadline included. Exceptions are listed above. |
+| FR-003 | The rustdoc of `SqliteLedger`, `open_read_only` and each read method states the 5 s per-call maximum and what it counts. The `SqliteLedger` and `open_read_only` rustdoc also state the platform limit: where the writer cannot be observed, an uncommitted writer's journal held for 500 ms is refused as recovery required, at open and on an open reader. |
 | FR-004 | Neither the 5 s value nor the 500 ms value changes. One open now shares a single 5 s deadline across its former two waits. Record the longest wait of any successful call on base and candidate to justify that. A healthy case that needed more goes upstream. The correction itself is lock-aware classification and a shorter poll. |
 | FR-005 | Busy is `LedgerError::Storage`, recovery is `LedgerError::Integrity`, each with its own message. No new variant. |
 | FR-006 | The gate runs at open and before every later read. Reader locks are ignored, so another reader cannot hide a hot journal. |
 | FR-007 | No listed writer, or no table, keeps the refusal. An unexpected read error is returned unchanged. |
 | FR-008 | The reader stays `SQLITE_OPEN_READ_ONLY` with `query_only`. The gate only stats and reads. |
-| FR-009 | Structural refusals run before and inside the gate. The 500 ms grace is kept. Symlinked ledgers resolve as before. Errors other than busy and `SQLITE_READONLY_ROLLBACK` leave the gate on first occurrence. |
+| FR-009 | Structural refusals run before and inside the gate. The 500 ms grace is kept, except that a journal first confirmed unheld less than 500 ms before the deadline is refused at the deadline. The one accepted case not preserved everywhere is the open reader beside an unobservable uncommitted writer (Exceptions). Symlinked ledgers resolve as before. Errors other than busy and `SQLITE_READONLY_ROLLBACK` leave the gate on first occurrence. |
 | FR-010 | The campaign and the three controls under Verification. |
 | FR-011 | The guard table under Verification. |
 | FR-012 | The four named test files are untouched. `run_audit_tx` stays as a test-only wrapper so `sqlite_tests.rs` keeps its call sites. No test is ignored, serialized, removed or retried. |
@@ -120,6 +127,10 @@ Declare each load and repetition count before running it. Report every failure. 
 | Journal from a killed writer, zeroed magic, new open and open reader, with and without a second reader: `Integrity`, bytes unchanged | The unheld refusal, then the gate on open readers |
 | Journal from a killed writer after cache spill (synced magic): same assertions | The `SQLITE_READONLY_ROLLBACK` mapping |
 | Journal replaced or removed between the two probes: no refusal | The second probe |
+| Deadline with a last pass of clean journal plus `SQLITE_READONLY_ROLLBACK`, listed writer plus that code, or a changed stamp: `Storage`, `ledger busy:` | The confirmed-unheld condition, replaced by any rollback code or hot journal |
+| Deadline with a busy last pass after an earlier rollback code or unheld pass: `Storage` | Deciding on the last pass alone, by remembering either |
+| Deadline with a confirmed unheld last pass younger than 500 ms: `Integrity` | The deadline's recovery branch |
+| Real read-only connection, real uncommitted writer, lookup returning no evidence: `Integrity` with the recovery message after 500 ms (the outcome chosen for open readers where the writer cannot be observed) | The writer condition on acceptance, so that a granted lock is enough |
 | Writer releases on the gate's first busy result: snapshot returned | The retry after busy |
 | Lock table lines: reader locks, waiters, other inodes and other byte ranges do not count | Each filter in turn |
 | Lock table read error returns `Storage`, a missing table returns recovery | The error mapping |
@@ -133,7 +144,7 @@ Signals and channels order every event between actors. A test that measures a bo
 
 | Criterion | Check |
 | --- | --- |
-| SC-001 | The live-writer and release-before-bound tests pass, including the held-past-500 ms and separate-process cases. |
+| SC-001 | The live-writer and release-before-bound tests pass on Linux ext4, where the writer is observable, including the held-past-500 ms and separate-process cases. |
 | SC-002 | Zero failures in 20 rounds of every binary, per feature set, on ext4 and tmpfs, 24 threads on six CPUs, fresh `TMPDIR` per process. |
 | SC-003 | The four named tests each pass 100 consecutive ext4 runs per feature set under the competing load. |
 | SC-004 | The busy and hot-journal tests assert category, elapsed time, unchanged bytes and a successful later audit. |
