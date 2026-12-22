@@ -38,6 +38,7 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 - Existing installer input refusals keep the same diagnostics and statuses. Missing or empty flag values return 2 with `--handfest-home requires a non-empty directory path`. Unknown arguments return 2. Unset or empty `HOME` returns 1 with `HOME must be set`. A selected path containing a tab, carriage return or newline returns 1 before rendering, including a forbidden character contributed by the invocation directory. Preserve that directory's full spelling while capturing it, including a trailing newline before validation. The diagnostic remains `HANDFEST_HOME must not contain control characters`.
 - Harness file destinations stay under the installing user's home. Script defaults, active policy preservation, modes, packaged configuration placeholders, key schemes, and template and hook formats keep their existing contracts. The Claude hook's existing colon-separated chain cannot represent a colon within a mandate filename or parent directory. JSON/TOML argument arrays and shell quoting are independent of that delimiter. Use Python 3's standard library for the operator-side JSON check. The installer remains independent of the JSON reader. Simultaneous installers have no added coordination contract. [Installer](../../../plugins/install.sh) · [Claude hook `resolve_chain`](../../../plugins/claude-code/hooks/pre-tool-use.sh)
 - Install over a prior copy with the same selected location to refresh the instructions and templates. Keep the bootstrapped profile and existing active policy. Refresh any user-adopted config deliberately using the new guidance, preserving local edits and replacing the example actor argument only if needed. No schema or ledger migration is required.
+- The corrected installer adds one refusal and one public file. A selected home that already holds anything at `profile-reader.v1.confirmed` is refused unless it carries the installer’s [publication evidence](#reserved-reader-record-name) for that same physical directory. A first successful install adds one empty 0644 evidence file to the selected home. Repeat installations keep it unchanged. A home copied or restored to a new device or inode identity, with a record present, is refused until the operator retires the record.
 
 ### Selected staging configuration
 
@@ -110,6 +111,8 @@ Use the shared [publication procedure](#mandate-outputs) for the filesystem, Git
 When a legacy skill lacks the binding, use the [confirmed path transfer](#confirmed-path-transfer) for the previous absolute installation directory. Require the exact escaped preview and a separate affirmative response before any writes. If unknown or empty, stop before writes. Do not infer the choice from the override, the current directory or a populated default. For that confirmed existing directory upgrade using the [absolute installer invocation](#trusted-installer-in-a-later-shell). Require agreement with the new published binding before using the profile. Use the actual prepare-pin skills, edited selected policy and a fresh shell with no override and a default decoy for this trial. Exercise the exact documented argument vector with quoted paths. Check the three refreshed destinations, preserved policies, byte-for-byte unchanged selected and default synthetic profiles and selected templates before using the chosen profile. Omit the explicit flag as a failing control.
 
 Finish through the [installed reader handoff](#provisioning-the-installed-reader) on that host. Include it in the normal upgrade steps and check the existing profile before declaring prefill ready.
+
+A legacy installation can already hold the operator’s own file, a private agent key included, at `profile-reader.v1.confirmed`. The upgrade then stops with the [reserved name refusal](#reserved-reader-record-name). The guidance tells the operator to move that file to another private location themselves, to update their own references to it, such as the recorded agent location or a stored signer location, and to run the upgrade again. Nothing opens, moves or deletes it on their behalf, and no profile is edited. A moved signer file is then supplied as an explicit operand.
 
 ## Active service adoption
 
@@ -250,7 +253,7 @@ Include this path independently in the complete metadata-only placement check at
 
 Preserve the supported alias for the selected installation root. For a refresh verify its [installation identity](#installation-identity) before launching the installer, then bind the resolved directory again before any write. In both guided refresh and legacy upgrade, require the checked existing active policy at the selected physical root before any installer call. Bind its identity, bytes and parent through the last preflight and compare them afterward. A missing, changed, unreadable, linked or unconfirmed policy means stop before invoking the installer or exposing any setup commands. Preserve other files, give recovery guidance and never silently switch to a new installation or a different root. This protects established homes from the [initial example copy](../../../plugins/install.sh#L153). Preserve that behavior for genuinely new installations. Preflight every existing managed directory under it (`state`, `mandates`, `hooks` and `templates`) before any mode change or write. Check for links including dangling ones, require existing children to be real directories, and reject aliases to another installation. Check the entire set before changing the first one. Create absent directories under that same verified root and recheck all of them before changing modes or installing files. Follow the [release installer ordering](../../../packaging/install-release.sh#L237) and preserve the original selected spelling for user-facing localization. Verify that the three installed skill destinations are [physically distinct](#distinct-skill-destinations) before writing any installation output.
 
-Check the managed leaf paths as well. Preserve existing regular active policy and profile bytes. Refuse linked or special-file destinations and avoid predictable temporary paths for generated outputs. Use fresh private temporary files in the validated destination directory with cleanup on failure before replacing managed output. Keep the no-concurrent-change assumption explicit. An installation refusal returns nonzero and provides no successful handoff.
+Before any of these checks reads content inside an existing selected home, apply the [reserved name check](#reserved-reader-record-name). The publication evidence file is a managed output of the installer. Check the managed leaf paths as well. Preserve existing regular active policy and profile bytes. Refuse linked or special-file destinations and avoid predictable temporary paths for generated outputs. Use fresh private temporary files in the validated destination directory with cleanup on failure before replacing managed output. Keep the no-concurrent-change assumption explicit. An installation refusal returns nonzero and provides no successful handoff.
 
 ## Hook executable
 
@@ -521,3 +524,60 @@ The canonical text and its preview do not contain the two envelope validity fiel
 Use strict ASCII UTC calendar seconds in the documented format or checked integer Unix seconds when accepted by that writer. Require each second in the existing inclusive range −62167219200 through 253402300799, with start strictly before end. Keep the explicit effective time in canonical UTC form. Validate calendar dates without a local clock or timezone. Resolve every supplied endpoint through the checked installed CLI. For `sign`, `request` and `revoke` always pass each supplied endpoint as exactly one argument, `--valid-from=VALUE` or `--valid-until=VALUE`. Preserve each literal operand, including a minus sign, in the reviewed vector and at dispatch. Never insert an option name and its negative integer as separate words. Leave an omitted revocation option absent from both vectors even when the reviewed seconds reflect its default. Leave civil-time conversion and timestamp range validation with [the same Rust parser](../../../crates/handfest-cli/src/main.rs#L671) the three writers use. The calendar calculation for test expectations belongs only in fixtures. Never install a second date parser or a second range table. Preserve all stricter writer, policy and authority requirements.
 
 After successful writer status, complete strict decoding, expected kind and exact approved words, compare each returned integer against its own approved second. Either mismatch forbids publication and any subsequent use. Apply this to direct, requested and revoked output, with and without recording as applicable. Preserve the prior target or its absence and remove private temporaries. A recording writer may already have affected the ledger. In that case stop for the existing independent reconciliation without retrying, substituting a new ledger or claiming rollback.
+
+## Reserved reader record name
+
+The literal `profile-reader.v1.confirmed` directly under the selected physical home belongs to the operator’s public record. All three skills, the installer handoff, `plugins/README.md` and the quickstart state that the name is reserved and that no key or other file may be placed there.
+
+### Installer refusal
+
+`plugins/install.sh` checks the name after the existing argument, `HOME`, control character and anchoring checks, before it reads any content inside an existing selected home and before the first managed write. It uses metadata and a listing of the home directory only. It never opens, reads, follows, moves, deletes or replaces the entry.
+
+Presence has three results.
+
+| Result | Determination |
+| --- | --- |
+| Present | `-e` or `-L` succeeds on the literal name from inside the physical home, or a successful listing names it. `-e` follows the filesystem’s own name matching, so a case variant on a case-ignoring filesystem counts. |
+| Absent | The home is a searchable, readable directory, its listing succeeds without that name and both tests fail. Or the home itself does not exist, is not a link and its nearest existing ancestor is a searchable directory. |
+| Indeterminate | Every other outcome, including an unsearchable or unreadable home, a failed listing, a dangling home link or a home that is not a directory. |
+
+The listing is `find . ! -name . -prune -name profile-reader.v1.confirmed -print`, run after `CDPATH= cd -P --` into the home, with its status checked. It descends into no child and opens no entry. A symbolic link, dangling link, directory, FIFO, socket, extra hard link and regular file are all present entries.
+
+### Publication evidence
+
+The evidence that an earlier run passed this check is one installer-written file in the selected home, `profile-reader.v1.published.<device>.<inode>`, where the two decimal fields are the [installation identity](#installation-identity) of that directory. Its name carries the whole statement. It is valid only as an empty, single-link regular file of mode 0644 owned by the effective user, established with nonfollowing metadata. It holds no content, is never opened after creation and grants nothing to any reader, CLI or service. It is not proof of who wrote it. It relies on the operator-controlled installation assumption.
+
+| Entry at the reserved name | Evidence for this identity | Installer result |
+| --- | --- | --- |
+| Absent | Absent | Proceed. After all three skills are published and verified, create the evidence exclusively and then print the handoff. |
+| Absent | Valid | Proceed and leave the evidence unchanged. |
+| Present | Valid | Proceed without opening the entry. The lookup applies its own metadata checks before reading. |
+| Present | Absent, another identity, malformed or unreadable | Refuse. |
+| Indeterminate | Any | Refuse. |
+| Absent | Some other entry at this identity’s evidence name | Refuse before writes, as for any unexpected managed leaf. |
+
+A legacy installer never wrote the file, so a legacy installation cannot supply it. Evidence for a different installation carries a different name. It lives in the installation it describes, so selecting and installing another home does not remove it. It is written after publication and never before. A run that fails before writing it leaves no evidence. If the operator had meanwhile provisioned a record from a partly published skill, the next run refuses until the operator retires that record.
+
+Create it with exclusive creation (`set -C` in a subshell with a private umask) on a name already established absent, set mode 0644 and verify it with the same metadata rule. A failure returns nonzero and gives no handoff. Older evidence files for earlier identities stay where they are and match nothing.
+
+### Diagnostics
+
+Each refusal exits with status 1, writes one fixed line to stderr, prints no reader and no handoff and changes nothing in the selected home or the skill destinations. The lines contain no paths, sizes, contents or identity values.
+
+| Identifier | Condition and recovery text |
+| --- | --- |
+| `installer.reader-name.occupied` | The reserved name is in use without evidence. Nothing was changed. Move your own file to another private location yourself, or retire your earlier record, and run the installer again. |
+| `installer.reader-name.indeterminate` | It could not be established whether the reserved name is in use. Nothing was changed. |
+| `installer.reader-name.evidence` | An unexpected entry holds the installer’s evidence name. Nothing was changed. |
+| `setup.reader-name.reserved` | A proposed agent or signer location reaches the reserved name, or that cannot be ruled out. No init operand is offered. |
+
+### Setup locations
+
+The common definitions in `plugins/profile-reader.bash` carry one isolated Python standard-library check for the human setup handoffs. Apply it to every agent and signer file operand before it is offered. This covers an explicit `--agent-key`, the file operands of `--key`, `--ssh-key`, `--fido2-cred`, `--piv-pubkey` and the WebAuthn public key, the Section 2A output, new enrollment destinations and their companions, the service and Mode 3b signer operands, and a stored signer hint before it is handed to a signer. An OpenPGP identifier is not a file.
+
+Its inputs are the verified physical home and the confirmed absolute location. It walks the location component by component with `lstat` and `readlink`, following each link itself, to a limit of 40 links. It refuses when any step is the selected home followed by a name whose case fold equals that of the reserved name, when any entry reached is the reserved entry by `lstat` identity, or when the final target and the reserved entry’s target are the same file. This covers links, dot and parent traversals, linked ancestors, other hard links and a different letter case. The case-fold rule also refuses a case variant where the filesystem would keep it distinct, because the check does not write a probe to find out. A missing component is allowed only as the final name of a declared new destination. Every other missing component or lookup error refuses. The check reads metadata and link targets only and never opens the location or the reserved entry.
+
+### Scope of the reservation
+
+The check runs once, before publication. A file placed at the name afterwards outside the guided setup, including between that check and publication of the reader, can still be read by the lookup before its format is rejected. The reader cannot tell it from the record without opening it. This includes a file placed after a later downgrade to an older installer. No second check is added, because it could not close the window.
+

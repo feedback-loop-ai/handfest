@@ -8,6 +8,8 @@ Use one checked publication procedure and explicit success ordering in the publi
 
 Keep a single procedure body in the operator guide and pin its exact reviewed bytes in the installer after the body is final. A pinned body makes accidental interior omissions detectable even when delimiters, slots and the final LF are present. The pin must be updated with reviewed body edits. The release installer already selects the GNU or macOS system checksum utility. Adopting that selection for stdin preserves the Bash installer path, including hosts without Python. [Release installer](../../packaging/install-release.sh#L139) · [Exact-byte contract](contracts/README.md#installed-operator-procedure) · [Install and refusal evidence](quickstart.md#installed-procedure-and-validity-observations)
 
+The reader’s record name may already be taken in a legacy home, since [initialization](../../crates/handfest-cli/src/init.rs#L151) accepts an agent key there. The metadata checks of the lookup would admit a private key file and then read it. Refuse the entry before the reader is published, and remember a passed check with an empty file whose name carries the home’s identity. The important tradeoff is repeat installation against simplicity. Refusing every existing entry needs no new state but breaks the idempotent refresh that the brief requires. The evidence file keeps refresh working, at the cost of one more persisted public file and a refusal after a copy or restore that changes the directory identity. [Reservation contract](contracts/README.md#reserved-reader-record-name)
+
 ## Alternatives
 
 | Alternative | Tradeoff |
@@ -18,6 +20,13 @@ Keep a single procedure body in the operator guide and pin its exact reviewed by
 | Add a runtime wrapper around the direct server | Can extend checking to automatic starts. Changes the packaged command line and startup boundary and requires separate commissioning. |
 | Check only the guide delimiters and the template slots | Simpler preflight accepts a nonempty block after an interior approval instruction has been deleted. A trusted pin detects the deletion even with all template slots intact. |
 | Assert separately computed expected paths in tests | Gives a small fixture but misses a mutated published source or dropped guard. Compare independently established expected facts with operands and observed transitions obtained from the actual published procedure. |
+
+| Refuse every installation while anything holds the reader record name | Smallest rule, no evidence file. Every refresh after provisioning would need the operator to retire the record first, which changes the brief’s guarantee and needs an operator decision. |
+| Tell a record from a key by reading the entry | No new state. It opens the file the rule exists to protect. |
+| Infer earlier publication from the installed skills or templates | No new file. Selecting another installation rewrites the skills, so the evidence is lost, and reading file contents at another name can reach an operator file as well. |
+| Store a digest or marker text inside the evidence file | Could record the reader version. Checking it means opening an entry at a second name that could itself hold private data. A name and metadata suffice for the question asked. |
+| Check again just before publication | Narrows but cannot close the window, and a late refusal would follow managed writes. The stated limitation covers it. |
+| Record opens with `strace` | Attributes processes and sees failed attempts. It needs an extra tool and ptrace permission, and resolving relative paths and descriptors in its output is fragile. `inotify` is available to the standard library on the Linux checks and watches the object through any spelling. |
 
 ## Evidence
 
@@ -72,3 +81,8 @@ A disposable check with public renderer output verified that identical stdout ca
 The existing direct, request and revocation writers use [parse_timestamp_arg](../../crates/handfest-cli/src/main.rs#L671). The public preview can expose the same conversion for the installed procedure without adding a calendar implementation to that procedure. Keep the earlier calendar exercise as an independent test oracle only. The [mandate writer](../../crates/handfest-anchors/src/signer.rs#L59) takes the kind from FROM and the [revocation writer](../../crates/handfest-anchors/src/revocation.rs#L93) takes it from BY. Each emits the actual signer KeyId. Well-formed strings alone cannot establish that these values agree with the approval. A count and matching leaf also leave the earlier chain positions unchecked.
 
 An offline test of the existing [argument parser](../../crates/handfest-cli/src/main.rs#L47) used the three typed commands and both ledger choices for revocation. Across default and all features, 20 equals-form or omission combinations parsed successfully and 24 individually separated negative operands produced the expected UnknownArgument. No command was dispatched. An independent binary comparison of an inert guide retained trailing LFs and rejected NULs before Bash line reads with each checksum utility. These are preparation checks. Repeat with the actual installer, procedure and captured argument lists.
+
+## Reserved name and recorder calibration
+
+On Linux, disposable probes ran the proposed Bash presence test against a regular file, FIFO, directory, symbolic link, dangling link and second hard link at the reserved name, and against an absent name. It reported each entry present and the absent name absent, with no `inotify` open or access event on any entry. An unlistable home failed the chain, which the installer must treat as indeterminate by checking status. In a separate probe a `cat` of the name, and of a second hard link to it, produced open and access events, while a listing and `stat` produced none on the entry. These observations support the mechanism only. SC-010 must repeat them with the real installer and lookup on the delivered revision. No installer change exists yet.
+
