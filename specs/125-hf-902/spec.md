@@ -162,7 +162,7 @@ No. Empty text has length zero, which is even, so no input trips both checks and
 Source: `validate_signature_hex` and `validate_lower_hex_bounded` in the [core envelope module](../../crates/handfest-core/src/envelope.rs).
 
 **Q9. Do the preserved orders include the signature text that evidence binding reads after the postconditions?**
-Yes. Both evidence authentication functions check the labels before the signature text, and both postcondition functions do the same for a result that carries an evidence attachment. HF-107 evidence behavior is unchanged under FR-008, so FR-004 now lists this order and SC-010 measures it. The plan, contracts, quickstart and tasks still have to carry it.
+Yes. Both evidence authentication functions check the labels before the signature text, and both postcondition functions do the same for a result that carries an evidence attachment. HF-107 evidence behavior is unchanged under FR-008, so FR-004 now lists this order and SC-010 measures it. The plan, contracts, quickstart and tasks carry it.
 Source: [anchor evidence](../../crates/handfest-anchors/src/evidence.rs), `verify_verifier_postconditions_header` in [anchor codecs](../../crates/handfest-anchors/src/lib.rs) and its [revocation counterpart](../../crates/handfest-anchors/src/revocation.rs), and the checked envelope views in [core evidence](../../crates/handfest-core/src/evidence.rs).
 
 ### Checked with no open question
@@ -189,14 +189,14 @@ Decision 164 of review `04a41978` followed the 22 observations of event 163. A31
 
 ## Spec review return
 
-The review of commit `f297351` found no specification defect and seven gaps in proof and wording. Each is now stated as a requirement here. The design and tasks artifacts still carry the gaps until their phases regenerate them.
+The review of commit `f297351` found no specification defect and seven gaps in proof and wording. Each is now stated as a requirement here and carried by the design and the tasks named below. They state planned proof. None of it has been run.
 
-| Finding | Severity | Required by | Still to change |
+| Finding | Severity | Required by | Carried by |
 | --- | --- | --- | --- |
-| `anchor-postcondition-signer-key-order-unbound` | medium | FR-004, SC-010 | Plan, contracts check-order table, T004 and mutation controls |
-| `anchor-validation-labels-before-signature-unbound` | medium | FR-004, SC-010 | Plan, contracts check-order table, T004, T005 and mutation controls |
-| `historical-control-claim-overbroad` | low | SC-005 | Plan approach and the closing note of the task list |
-| `existing-assertion-preservation-unchecked` | low | SC-009 | Quickstart checks and T016 |
-| `odd-over-limit-char-count-trap` | info | SC-003 | Quickstart inputs and T005 |
-| `a31-c8-quote-source-untracked` | info | FR-009 | Plan and T015 |
-| `pair-id-capture-sequencing-wording` | info | SC-006 | Quickstart capture wording and T008 |
+| `anchor-postcondition-signer-key-order-unbound` | medium | FR-004, SC-010 | Plan check orders, contracts check-order table, T006, T007 and the reordering controls run by T011 |
+| `anchor-validation-labels-before-signature-unbound` | medium | FR-004, SC-010 | Plan check orders, contracts check-order table, T006 and the signature-first controls run by T011 |
+| `historical-control-claim-overbroad` | low | SC-005 | Plan approach, T015 and the closing note of the task list |
+| `existing-assertion-preservation-unchecked` | low | SC-009 | Quickstart preservation check and T019 |
+| `odd-over-limit-char-count-trap` | info | SC-003 | Quickstart required inputs and T005 |
+| `a31-c8-quote-source-untracked` | info | FR-009 | Review observations above, plan and T018 |
+| `pair-id-capture-sequencing-wording` | info | SC-006 | Quickstart capture wording and T012 |
