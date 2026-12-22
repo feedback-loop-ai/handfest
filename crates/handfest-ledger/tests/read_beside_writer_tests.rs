@@ -14,7 +14,10 @@ use handfest_core::ast::{parse_rfc3339_utc, Decimal, KeyId, Scalar};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
 use handfest_core::{AssuranceLevel, Verdict};
-use handfest_ledger::{LedgerError, SqliteLedger};
+use handfest_ledger::{
+    verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints, LedgerError,
+    SqliteLedger, WitnessRegistry,
+};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -211,8 +214,12 @@ impl WriterProcess {
         }
     }
 
-    fn execute(&mut self, sql: &str) {
+    fn send(&mut self, sql: &str) {
         writeln!(self.stdin, "{sql}").unwrap();
+    }
+
+    fn execute(&mut self, sql: &str) {
+        self.send(sql);
         self.wait_for(WRITER_DONE);
     }
 
@@ -246,6 +253,53 @@ fn writer_process_helper() {
         conn.execute_batch(&line.unwrap()).unwrap();
         println!("{WRITER_DONE}");
     }
+}
+
+/// Starts a read transaction in another process beside an abandoned journal. That connection could
+/// recover the journal, so the journal is moved out of its way while it starts.
+fn start_second_reader(db: &Path) -> WriterProcess {
+    let (journal, aside) = (journal_of(db), db.with_extension("aside"));
+    fs::rename(&journal, &aside).unwrap();
+    let reader = WriterProcess::start(db, "BEGIN; SELECT count(*) FROM receipts;");
+    fs::rename(&aside, &journal).unwrap();
+    reader
+}
+
+/// SQL of one valid further receipt, taken from a copy of the ledger.
+fn next_receipt_sql(dir: &TempDir, db: &Path) -> String {
+    let copy = dir.path().join("copy.sqlite");
+    fs::copy(db, &copy).unwrap();
+    let (_, req, _) = fixture();
+    let now = ts("2026-11-24T19:00:00Z");
+    SqliteLedger::open(&copy)
+        .unwrap()
+        .record_denial(Vec::new(), &req, now, "next".to_string())
+        .unwrap();
+    let columns = [
+        "prev_receipt_hash",
+        "receipt_hash",
+        "chain_ids_json",
+        "actor_key",
+        "action",
+        "resource_kind",
+        "resource_id",
+        "timestamp",
+        "verdict",
+        "deny_reason",
+    ];
+    let quoted = columns.map(|c| format!("quote({c})")).join(" || ',' || ");
+    let values: String = Connection::open(&copy)
+        .unwrap()
+        .query_row(
+            &format!("SELECT {quoted} FROM receipts WHERE seq = 2"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    format!(
+        "INSERT INTO receipts ({}) VALUES ({values});",
+        columns.join(", ")
+    )
 }
 
 /// What the running environment lets a correct reader prove about an absent writer. Computed
@@ -363,6 +417,14 @@ fn killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove() {
     let read = observe("killed writer, zeroed magic, open reader", &db, || {
         audit(&reader)
     });
+    let second_reader = start_second_reader(&db);
+    let opened_beside = observe("same, beside a second reader, new open", &db, || {
+        open_and_audit(&db)
+    });
+    let read_beside = observe("same, beside a second reader, open reader", &db, || {
+        audit(&reader)
+    });
+    drop(second_reader);
     assert_eq!(stored_bytes(&db), before);
     let provable = match oracle {
         AbsenceOracle::Provable => true,
@@ -373,12 +435,14 @@ fn killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove() {
             provable
         }
     };
-    if provable {
-        assert_requires_recovery(&opened, &db);
-        assert_requires_recovery(&read, &db);
-    } else {
-        assert_waited_out_bound(&opened, "writer not established: ");
-        assert_snapshot(&read, 1);
+    for (opened, read) in [(&opened, &read), (&opened_beside, &read_beside)] {
+        if provable {
+            assert_requires_recovery(opened, &db);
+            assert_requires_recovery(read, &db);
+        } else {
+            assert_waited_out_bound(opened, "writer not established: ");
+            assert_snapshot(read, 1);
+        }
     }
 }
 
@@ -405,4 +469,309 @@ fn killed_writer_journal_with_synced_magic_requires_recovery_at_open_and_on_an_o
 
     assert_requires_recovery(&opened, &db);
     assert_requires_recovery(&read, &db);
+
+    // A writable open recovers the journal. The ledger then audits with its committed receipt.
+    drop(SqliteLedger::open_existing(&db).unwrap());
+    assert!(!journal_of(&db).exists());
+    assert_eq!(audit(&reader).unwrap(), 1);
+}
+
+#[test]
+fn uncommitted_writer_held_past_the_grace_never_hides_the_committed_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let audit_both = |label: &str| {
+        std::thread::sleep(Duration::from_millis(600));
+        assert_snapshot(&observe(label, &db, || open_and_audit(&db)), 1);
+        assert_snapshot(&observe(label, &db, || audit(&reader)), 1);
+        assert!(
+            journal_of(&db).exists(),
+            "the writer must still hold its journal"
+        );
+    };
+
+    let mut other_process = WriterProcess::start(&db, UNSYNCED_WRITE);
+    audit_both("separate process, held past 500 ms");
+    other_process.execute("ROLLBACK;");
+
+    let same_process = Connection::open(&db).unwrap();
+    same_process.execute_batch(UNSYNCED_WRITE).unwrap();
+    audit_both("same process, held past 500 ms");
+    same_process.execute_batch("ROLLBACK;").unwrap();
+    assert_eq!(open_and_audit(&db).unwrap(), 1);
+}
+
+#[test]
+fn blocking_writer_that_releases_before_the_bound_is_waited_for() {
+    const HOLD: Duration = Duration::from_millis(700);
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    for sql in ["BEGIN EXCLUSIVE;", SPILLED_WRITE] {
+        for read in [&(|| open_and_audit(&db)) as &dyn Fn() -> _, &|| {
+            audit(&reader)
+        }] {
+            let mut writer = WriterProcess::start(&db, sql);
+            let (started, has_started) = std::sync::mpsc::channel();
+            let release = std::thread::spawn(move || {
+                has_started.recv().unwrap();
+                std::thread::sleep(HOLD);
+                writer.execute("ROLLBACK;");
+            });
+            let observed = observe("blocking writer, released after 700 ms", &db, || {
+                started.send(()).unwrap();
+                read()
+            });
+            release.join().unwrap();
+            assert_snapshot(&observed, 1);
+            assert!(observed.elapsed >= HOLD, "the writer must have blocked");
+        }
+    }
+}
+
+#[test]
+fn writer_that_commits_or_rolls_back_during_a_read_leaves_its_snapshot_whole() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let next_receipt = next_receipt_sql(&dir, &db);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let mut writer = WriterProcess::start(&db, UNSYNCED_WRITE);
+    let receipts = reader.with_read_snapshot(|hashes| {
+        writer.execute("ROLLBACK;");
+        writer.execute(&format!("BEGIN IMMEDIATE; {next_receipt}"));
+        // The commit waits for this read's lock, and completes once the snapshot is returned.
+        writer.send("COMMIT;");
+        std::thread::sleep(Duration::from_millis(50));
+        Ok(hashes.receipt_hashes.len())
+    });
+    assert_eq!(receipts.unwrap(), 1);
+    writer.wait_for(WRITER_DONE);
+    assert_eq!(audit(&reader).unwrap(), 2);
+    assert_eq!(open_and_audit(&db).unwrap(), 2);
+}
+
+#[test]
+fn back_to_back_transactions_never_starve_repeated_opens_and_audits() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let (first_commit, committed) = std::sync::mpsc::channel();
+    let writer_db = db.clone();
+    let writer = std::thread::spawn(move || {
+        let mut ledger = SqliteLedger::open_existing(&writer_db).unwrap();
+        let mut written = 0;
+        while stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {
+            written += 1;
+            record_permit(&mut ledger, written);
+            let _ = first_commit.send(());
+        }
+        usize::try_from(written).unwrap()
+    });
+    committed.recv().unwrap();
+    let mut last = 1;
+    for _ in 0..25 {
+        for count in [open_and_audit(&db).unwrap(), audit(&reader).unwrap()] {
+            assert!(count >= last, "receipts went from {last} to {count}");
+            last = count;
+        }
+    }
+    stop.send(()).unwrap();
+    assert_eq!(audit(&reader).unwrap(), writer.join().unwrap() + 1);
+}
+
+#[test]
+fn blocking_writer_with_a_journal_is_busy_at_open_and_on_an_open_reader() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let mut writer = WriterProcess::start(&db, SPILLED_WRITE);
+    let before = stored_bytes(&db);
+    assert!(before.1.is_some(), "the writer must hold a journal");
+
+    let opened = observe("blocking writer with journal, new open", &db, || {
+        open_and_audit(&db)
+    });
+    let read = observe("blocking writer with journal, open reader", &db, || {
+        audit(&reader)
+    });
+    assert_eq!(stored_bytes(&db), before);
+    writer.execute("ROLLBACK;");
+
+    assert_busy(&opened);
+    assert_busy(&read);
+    assert_eq!(audit(&reader).unwrap(), 1);
+    assert_eq!(open_and_audit(&db).unwrap(), 1);
+}
+
+/// Puts one kind of invalid journal at `path`. Returns false when this user could read it anyway.
+fn plant_invalid_journal(kind: &str, db: &Path, path: &Path) -> bool {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    match kind {
+        "symlink" => symlink(db.with_extension("missing"), path).unwrap(),
+        "non-file" => fs::create_dir(path).unwrap(),
+        "database header" => {
+            fs::write(path, [&b"SQLite format 3\0"[..], &[1; 84]].concat()).unwrap()
+        }
+        _ => {
+            fs::write(path, [1; 64]).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            return fs::File::open(path).is_err();
+        }
+    }
+    true
+}
+
+#[test]
+fn invalid_journals_are_refused_at_open_and_on_an_open_reader_with_and_without_a_writer() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let (journal, aside) = (journal_of(&db), dir.path().join("aside"));
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    for with_writer in [false, true] {
+        let mut writer = with_writer.then(|| WriterProcess::start(&db, UNSYNCED_WRITE));
+        if with_writer {
+            fs::rename(&journal, &aside).unwrap();
+        }
+        let before = stored_bytes(&db).0;
+        for (kind, message) in [
+            ("symlink", "symlink rollback journal"),
+            ("non-file", "invalid non-file rollback journal"),
+            ("database header", "contains a SQLite database header"),
+            ("unreadable", "cannot read non-empty rollback journal"),
+        ] {
+            if plant_invalid_journal(kind, &db, &journal) {
+                let planted = fs::symlink_metadata(&journal).unwrap();
+                let label = format!("{kind} journal, live writer: {with_writer}");
+                for observed in [
+                    observe(&label, &db, || open_and_audit(&db)),
+                    observe(&label, &db, || audit(&reader)),
+                ] {
+                    assert!(
+                        matches!(&observed.result, Err(LedgerError::Integrity(m)) if m.contains(message)),
+                        "{label}: expected Integrity '{message}', got: {:?}",
+                        observed.result
+                    );
+                    assert!(observed.elapsed < BOUND, "{label}: must not wait");
+                }
+                let after = fs::symlink_metadata(&journal).unwrap();
+                assert_eq!((after.ino(), after.len()), (planted.ino(), planted.len()));
+            } else {
+                println!("skipped {kind}: this user can read a mode 000 file");
+            }
+            if kind == "non-file" {
+                fs::remove_dir(&journal).unwrap();
+            } else {
+                fs::remove_file(&journal).unwrap();
+            }
+        }
+        assert_eq!(stored_bytes(&db).0, before);
+        if let Some(writer) = &mut writer {
+            fs::rename(&aside, &journal).unwrap();
+            writer.execute("ROLLBACK;");
+        }
+        assert_eq!(audit(&reader).unwrap(), 1);
+    }
+}
+
+#[test]
+fn every_read_operation_of_a_read_only_handle_checks_the_journal() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let sidecar = dir.path().join("checkpoints");
+    let registry = WitnessRegistry::new();
+    assert!(plant_invalid_journal("non-file", &db, &journal_of(&db)));
+    let results = [
+        ("verify_integrity", reader.verify_integrity().err()),
+        ("audit_snapshot", reader.audit_snapshot(None).err()),
+        ("track_record", reader.track_record(&actor()).err()),
+        ("list_receipts", reader.list_receipts().err()),
+        ("load_revocations", reader.load_revocations().err()),
+        (
+            "list_stored_revocations",
+            reader.list_stored_revocations().err(),
+        ),
+        (
+            "verified_chain_hashes",
+            reader.verified_chain_hashes().err(),
+        ),
+        (
+            "with_read_snapshot",
+            reader.with_read_snapshot(|_| Ok(())).err(),
+        ),
+        (
+            "audit_full_snapshot",
+            reader.audit_full_snapshot(None, true).err(),
+        ),
+        (
+            "verify_ledger_witness_checkpoints",
+            verify_ledger_witness_checkpoints(&reader, &sidecar, &registry, false, false, None)
+                .err(),
+        ),
+        (
+            "verify_audit_snapshot_with_witness",
+            verify_audit_snapshot_with_witness(&reader, None, &sidecar, &registry, false, None)
+                .err(),
+        ),
+    ];
+    for (operation, err) in results {
+        assert!(
+            matches!(&err, Some(LedgerError::Integrity(m)) if m.starts_with("invalid non-file rollback journal")),
+            "{operation} must refuse the journal, got: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn blocked_writable_handle_takes_the_lock_soon_after_it_is_free() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let (_, req, _) = fixture();
+    let mut ledger = SqliteLedger::open_existing(&db).unwrap();
+    // SQLite's own busy handler sleeps 100 ms from its twelfth attempt on, so after 340 ms its next
+    // attempt comes about 88 ms late in every round.
+    let fastest = (0..5)
+        .map(|round| {
+            let holder = Connection::open(&db).unwrap();
+            holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+            let (started, has_started) = std::sync::mpsc::channel();
+            let release = std::thread::spawn(move || {
+                has_started.recv().unwrap();
+                std::thread::sleep(Duration::from_millis(340));
+                holder.execute_batch("ROLLBACK;").unwrap();
+                Instant::now()
+            });
+            started.send(()).unwrap();
+            let mut locked = None;
+            let now = ts("2026-11-24T19:00:00Z") + round;
+            let denial = ledger.record_denial_atomic(Vec::new(), &req, now, "x".into(), |_| {
+                locked = Some(Instant::now());
+                Ok(())
+            });
+            denial.unwrap();
+            let released = release.join().unwrap();
+            locked.unwrap().saturating_duration_since(released)
+        })
+        .min()
+        .unwrap();
+    println!("fastest lock after release: {fastest:?}");
+    assert!(fastest < Duration::from_millis(40), "took {fastest:?}");
+}
+
+#[test]
+fn blocked_writable_handle_gives_up_after_the_measured_wait() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let (_, req, _) = fixture();
+    let mut ledger = SqliteLedger::open_existing(&db).unwrap();
+    let mut holder = WriterProcess::start(&db, "BEGIN EXCLUSIVE;");
+    let now = ts("2026-11-24T19:00:00Z");
+    let mut deny = || ledger.record_denial(Vec::new(), &req, now, "x".to_string());
+    let blocked = observe("blocked writable handle", &db, &mut deny);
+    holder.execute("ROLLBACK;");
+    assert_waited_out_bound(&blocked, "database is locked");
+    deny().unwrap();
+    assert_eq!(open_and_audit(&db).unwrap(), 2);
 }
