@@ -1,0 +1,22 @@
+{
+  "feature": "133-hf-910",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-ledger/src/audit.rs",
+        "crates/handfest-ledger/src/lib.rs",
+        "crates/handfest-ledger/src/preflight.rs",
+        "crates/handfest-ledger/src/preflight_tests.rs",
+        "crates/handfest-ledger/src/read_gate.rs",
+        "crates/handfest-ledger/src/read_gate_tests.rs",
+        "crates/handfest-ledger/src/sqlite.rs",
+        "crates/handfest-ledger/src/sqlite_read.rs",
+        "crates/handfest-ledger/src/writer_lock.rs",
+        "crates/handfest-ledger/tests/read_beside_writer_tests.rs"
+      ]
+    }
+  ]
+}
