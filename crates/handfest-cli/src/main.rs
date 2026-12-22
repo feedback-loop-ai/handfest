@@ -13,6 +13,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use clap::{Parser, Subcommand};
 use handfest_anchors::{verify_chain, Ed25519Keypair, SignedMandate};
@@ -30,7 +31,7 @@ use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
 use crate::policy_check::resolve_policy_map_request;
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{
-    current_utc_unix_seconds, load_and_verify_revocations, run_revoke_cli,
+    load_and_verify_revocations, run_revoke_cli, utc_unix_seconds,
     verify_stored_revocations_signatures, RevokeCliArgs,
 };
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
@@ -481,6 +482,23 @@ fn cmd_verify(
     ledger_path: Option<&Path>,
     now_raw: Option<&str>,
 ) -> Result<ExitCode, String> {
+    verify_with_clock(
+        paths,
+        revocation_paths,
+        ledger_path,
+        now_raw,
+        SystemTime::now,
+    )
+}
+
+/// Verifies a chain, reading `clock` only when revocations must be judged and `--now` is absent.
+fn verify_with_clock(
+    paths: &[PathBuf],
+    revocation_paths: &[PathBuf],
+    ledger_path: Option<&Path>,
+    now_raw: Option<&str>,
+    clock: fn() -> SystemTime,
+) -> Result<ExitCode, String> {
     let signed = load_signed_mandates(paths)?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
@@ -511,7 +529,7 @@ fn cmd_verify(
     if !revocations.is_empty() || now_raw.is_some() {
         let now = match now_raw {
             Some(raw) => parse_timestamp_arg("now", raw)?,
-            None => current_utc_unix_seconds()?,
+            None => utc_unix_seconds(clock())?,
         };
         if let Err(deny) = check_chain_revocations(&verified, &revocations, now) {
             return Err(format!("mandate chain revoked: {deny}"));

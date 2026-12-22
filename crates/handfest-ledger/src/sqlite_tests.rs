@@ -1665,3 +1665,60 @@ fn open_read_only_maps_permission_denied_parent_dir_and_file_to_storage() {
         "open_read_only on 0o000 file must map to Storage, got: {file_err:?}"
     );
 }
+
+/// A storage fault while counting existing revocations is reported as that fault and writes
+/// nothing. The damaged index page lies off the path of the preceding duplicate lookup.
+#[test]
+fn hf107_revocation_count_fault_refuses_insert() {
+    use handfest_core::revocation::RevocationAst;
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("count_fault.sqlite");
+    let (chain, _, _, now) = sample_chain_and_req();
+    let signature = "aa".repeat(64);
+    let sample = sample_verified_revocation(&chain, now);
+    let at = |effective| {
+        let (by, target) = (sample.ast.by().clone(), sample.ast.target().clone());
+        let ast = RevocationAst::new(by, target, effective, None).unwrap();
+        handfest_core::gate::VerifiedRevocation::legacy(ast, sample.proof.clone())
+    };
+    drop(SqliteLedger::open(&db_path).unwrap());
+    let mut raw = Connection::open(&db_path).unwrap();
+    let tx = raw.transaction().unwrap();
+    for offset in 0..200 {
+        record_revocation_tx(&tx, &at(now + offset), &signature).unwrap();
+    }
+    tx.commit().unwrap();
+    let query = |sql: &str| raw.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    let page_size = usize::try_from(query("PRAGMA page_size")).unwrap();
+    let root = usize::try_from(query(
+        "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_revocations_2'",
+    ))
+    .unwrap();
+    drop(raw);
+
+    // The interior root page (type 2) names its highest-keyed child at byte 8; blank that child.
+    let mut bytes = fs::read(&db_path).unwrap();
+    let start = (root - 1) * page_size;
+    assert_eq!(bytes[start], 2, "index must span several pages");
+    let child = u32::from_be_bytes(bytes[start + 8..start + 12].try_into().unwrap());
+    let child_start = (usize::try_from(child).unwrap() - 1) * page_size;
+    bytes[child_start..child_start + page_size].fill(0);
+    fs::write(&db_path, &bytes).unwrap();
+
+    let lowest = (200..400)
+        .map(|offset| at(now + offset))
+        .min_by_key(|rev| rev.ast.revocation_id().to_string())
+        .unwrap();
+    let mut raw = Connection::open(&db_path).unwrap();
+    let tx = raw.transaction().unwrap();
+    let refused = record_revocation_tx(&tx, &lowest, &signature);
+    assert!(
+        matches!(refused, Err(LedgerError::Integrity(ref text)) if text == "database disk image is malformed"),
+        "{refused:?}"
+    );
+    let last: i64 = tx
+        .query_row("SELECT MAX(seq) FROM revocations", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(last, 200);
+}

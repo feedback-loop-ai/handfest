@@ -197,13 +197,14 @@ fn resolve_target_and_actor(
 
 fn parse_effective_arg(raw: &str) -> Result<i64, String> {
     if raw == "now" {
-        return current_utc_unix_seconds();
+        return utc_unix_seconds(SystemTime::now());
     }
     parse_timestamp_arg("effective", raw)
 }
 
-pub(crate) fn current_utc_unix_seconds() -> Result<i64, String> {
-    let dur = SystemTime::now()
+/// Converts a host clock reading to Unix seconds, refusing readings no canonical timestamp can hold.
+pub(crate) fn utc_unix_seconds(clock: SystemTime) -> Result<i64, String> {
+    let dur = clock
         .duration_since(UNIX_EPOCH)
         .map_err(|err| format!("system clock before Unix epoch: {err}"))?;
     let ts = i64::try_from(dur.as_secs())

@@ -1082,10 +1082,7 @@ fn hf107_revocation_adapters_refuse_header_text_and_packet() {
     for (scheme, verify) in adapters {
         let key = KeyId::new(scheme, handfest_core::ast::encode_lower_hex(&public)).unwrap();
         let mut signed = SignedRevocation {
-            canonical_words: format!(
-                "HANDFEST REVOKE v1\nBY human \"Alice\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-26T17:15:00Z\n",
-                MandateId::sha256(b"target")
-            ),
+            canonical_words: alice_revocation(&key, b"target"),
             anchor_id: "device".into(),
             assurance: "local_key".into(),
             actor_kind: "human".into(),
@@ -1113,6 +1110,164 @@ fn hf107_revocation_adapters_refuse_header_text_and_packet() {
         assert!(
             matches!(packet, AnchorError::InvalidSignature(ref m) if !m.contains("hex")),
             "{scheme}: {packet:?}"
+        );
+    }
+}
+
+fn alice_revocation(key: &KeyId, target: &[u8]) -> String {
+    format!(
+        "HANDFEST REVOKE v1\nBY human \"Alice\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-26T17:15:00Z\n",
+        MandateId::sha256(target)
+    )
+}
+
+/// A verifier may not move either end of the signed revocation window, each on its own.
+#[test]
+fn hf107_revocation_each_window_bound_must_match() {
+    use handfest_anchors::{
+        verify_revocation_ed25519, verify_revocation_with, verify_revocations_with,
+        SignedRevocation,
+    };
+    use handfest_core::gate::{VerifiedMandate, VerifiedRevocation};
+
+    struct Moved(i64, i64);
+    impl AnchorVerifier for Moved {
+        fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+            verify_ed25519(signed)
+        }
+        fn verify_revocation(
+            &self,
+            signed: &SignedRevocation,
+        ) -> Result<VerifiedRevocation, AnchorError> {
+            let mut returned = verify_revocation_ed25519(signed)?;
+            returned.proof.valid_from += self.0;
+            returned.proof.valid_until += self.1;
+            Ok(returned)
+        }
+    }
+    let kp = Ed25519Keypair::from_secret_bytes([0x32; 32]);
+    let signed = kp
+        .sign_revocation(&alice_revocation(&kp.key_id(), b"target"), "a", 100, 200)
+        .unwrap();
+    assert_eq!(
+        verify_revocation_with(&Moved(0, 0), &signed),
+        verify_revocation_ed25519(&signed)
+    );
+    for (from, until) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        let expected = AnchorError::ValidityWindowMismatch {
+            expected_from: 100,
+            expected_until: 200,
+            actual_from: 100 + from,
+            actual_until: 200 + until,
+        };
+        let moved = Moved(from, until);
+        assert_eq!(
+            verify_revocation_with(&moved, &signed),
+            Err(expected.clone())
+        );
+        assert_eq!(
+            verify_revocations_with(&moved, std::slice::from_ref(&signed)).unwrap_err(),
+            expected
+        );
+    }
+}
+
+/// Each direct revocation verifier accepts only its own key scheme. The first envelope is
+/// authentically signed over the foreign scheme, so nothing but the scheme can refuse it.
+#[test]
+fn hf107_direct_revocation_verifiers_refuse_foreign_scheme() {
+    use handfest_anchors::{
+        revocation_signing_payload, verify_revocation_ed25519, verify_revocation_fido2_ed25519,
+        verify_revocation_openpgp_ed25519, verify_revocation_piv_ed25519,
+        verify_revocation_ssh_sk_ed25519, MandateSigner, SignedRevocation,
+    };
+    use handfest_core::ast::encode_lower_hex;
+    use handfest_core::gate::VerifiedRevocation;
+
+    type Verify = fn(&SignedRevocation) -> Result<VerifiedRevocation, AnchorError>;
+    let cases: [(&str, &str, &str, Verify); 5] = [
+        (
+            "ed25519",
+            "piv-ed25519",
+            "local_key",
+            verify_revocation_ed25519,
+        ),
+        (
+            "piv-ed25519",
+            "ed25519",
+            "passkey",
+            verify_revocation_piv_ed25519,
+        ),
+        (
+            "fido2-ed25519",
+            "ed25519",
+            "passkey",
+            verify_revocation_fido2_ed25519,
+        ),
+        (
+            "ssh-sk-ed25519",
+            "ed25519",
+            "passkey",
+            verify_revocation_ssh_sk_ed25519,
+        ),
+        (
+            "openpgp-ed25519",
+            "ed25519",
+            "passkey",
+            verify_revocation_openpgp_ed25519,
+        ),
+    ];
+    let kp = Ed25519Keypair::from_secret_bytes([0x33; 32]);
+    for (own, foreign, assurance, verify) in cases {
+        let key = KeyId::new(foreign, encode_lower_hex(&kp.public_key_bytes())).unwrap();
+        let mut signed = SignedRevocation {
+            canonical_words: alice_revocation(&key, b"target"),
+            anchor_id: "a".into(),
+            assurance: assurance.into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: 100,
+            valid_until: 200,
+            signature_hex: String::new(),
+        };
+        signed.signature_hex = encode_lower_hex(
+            &kp.sign_payload(&revocation_signing_payload(&signed))
+                .unwrap(),
+        );
+        assert_eq!(
+            verify(&signed),
+            Err(AnchorError::InvalidPublicKey(format!(
+                "expected '{own}' key scheme, got '{foreign}'"
+            )))
+        );
+    }
+}
+
+/// An empty window verifies alone but cannot enter a snapshot, so bulk verification must refuse
+/// the whole slice in either order rather than drop that entry.
+#[test]
+fn hf107_bulk_revocations_refuse_entry_the_snapshot_rejects() {
+    use handfest_anchors::{verify_revocation, verify_revocations};
+
+    let kp = Ed25519Keypair::from_secret_bytes([0x34; 32]);
+    let sign = |target: &[u8], until| {
+        kp.sign_revocation(&alice_revocation(&kp.key_id(), target), "a", 100, until)
+            .unwrap()
+    };
+    let (good, empty) = (sign(b"good", 200), sign(b"empty", 100));
+    assert_eq!(
+        verify_revocations(std::slice::from_ref(&good))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(verify_revocation(&empty).unwrap().proof.valid_until, 100);
+    for slice in [[good.clone(), empty.clone()], [empty.clone(), good]] {
+        assert_eq!(
+            verify_revocations(&slice).unwrap_err(),
+            AnchorError::InvalidSignature(
+                "invalid revocation proof shape: invalid validity window [100..100): valid_from must be <= valid_until".into()
+            )
         );
     }
 }

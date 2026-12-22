@@ -1407,6 +1407,56 @@ mod hf107_cli_unit {
         );
     }
 
+    /// A host clock no timestamp can hold refuses verification instead of judging the supplied
+    /// revocation at some other time. Read as zero, the revoked chain would look valid.
+    #[test]
+    fn hf107_verify_refuses_unusable_system_clock() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let dir = tempfile::TempDir::new().unwrap();
+        let signer = kp(0x11);
+        let key = signer.key_id();
+        let words = format!(
+            "HANDFEST v1\nFROM human \"Alice\" (key: {key})\nTO agent \"Bot\" (key: {})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n",
+            kp(0x22).key_id()
+        );
+        let mandate = handfest_core::cnl::parse_mandate(&words).unwrap();
+        let signed = signer.sign_mandate(&words, "anchor-cli", 100, 200).unwrap();
+        let revocation = format!(
+            "HANDFEST REVOKE v1\nBY human \"Alice\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2001-01-01T00:00:00Z\n",
+            mandate.mandate_id()
+        );
+        let revoked = signer
+            .sign_revocation(&revocation, "anchor-cli", 100, 200)
+            .unwrap();
+        let (chain, file) = (dir.path().join("chain.json"), dir.path().join("rev.json"));
+        fs::write(&chain, serde_json::to_string(&signed).unwrap()).unwrap();
+        fs::write(&file, serde_json::to_string(&revoked).unwrap()).unwrap();
+        let verify = |now: Option<&str>, clock: fn() -> SystemTime| {
+            let files = [file.clone()];
+            crate::verify_with_clock(std::slice::from_ref(&chain), &files, None, now, clock)
+                .unwrap_err()
+        };
+        let before: fn() -> SystemTime = || UNIX_EPOCH - Duration::from_secs(1);
+        let after: fn() -> SystemTime = || UNIX_EPOCH + Duration::from_secs(253_402_300_800);
+        assert_eq!(
+            verify(None, before),
+            "system clock before Unix epoch: second time provided was later than self"
+        );
+        assert_eq!(
+            verify(None, after),
+            "system clock timestamp 253402300800 outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
+        );
+        for refusal in [
+            verify(None, SystemTime::now),
+            verify(Some("2026-11-24T18:00:00Z"), before),
+        ] {
+            assert!(
+                refusal.starts_with("mandate chain revoked: hop 0: "),
+                "{refusal}"
+            );
+        }
+    }
+
     #[test]
     fn hf107_cli_error_propagation() {
         let dir = tempfile::TempDir::new().unwrap();
