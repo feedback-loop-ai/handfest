@@ -32,3 +32,5 @@ Review all fourteen delivery paths, including the three for the read-only previe
 Match both design tables and the dependency paragraph against the fourteen manifest paths and keep the nine-path historical patch separate. Trace the independently known raw name and both preview calls through consent. A changed second response prevents all writer and consumer activity. Observe each kind decision separately before the body comparison.
 
 FR-002 and FR-007 require the single operator procedure to resolve locally in all installed copies. SC-005 checks validity independently of kind and canonical text and observes separate failures of the second preview process. FR-009 and SC-007 require exact witnessed history independently of absence and consent.
+
+FR-002 and FR-007 require an independent completeness check before installation. FR-007 and SC-005 retain one timestamp parser, both approved actor fields and the entire verified chain. FR-009 and SC-007 retain the ordinary ledger requirement in both recording modes. Include a separate refusal and restored success for each observation.
