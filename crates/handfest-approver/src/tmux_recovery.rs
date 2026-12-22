@@ -1,0 +1,251 @@
+//! Recovery process: sole owner of the reader worker from its creation to the final wait and the
+//! verified restoration.
+
+use std::fs::File;
+use std::sync::Arc;
+
+use rustix::fs::OFlags;
+
+use super::tmux_deadline::{AttemptPaths, Clock, Owner, Role, POLL_INTERVAL};
+use super::tmux_lifetime::{ServerState, StateLock, STATE_FILE};
+use super::tmux_managed::{Channel, Prelude, Record, RoleEnv, RoleFailure, TailProof};
+use super::tmux_managed_cleanup::{
+    await_owner, open_private, role_process, Completion, Dismissal, FinalWait, LeaseProbe,
+    LeaseWatch, SpawnRole, Supervised,
+};
+use super::tmux_modes::{Restoration, StreamSnapshot};
+use super::tmux_stream_identity::FileId;
+use super::tmux_stream_owner::{standard_streams, OpenStreams};
+
+/// Creates the process of the next role.
+pub(crate) type RoleFactory = Box<dyn FnOnce(&RoleEnv) -> SpawnRole>;
+
+/// Process resources of the recovery role. Tests connect them to local fixtures.
+pub(crate) struct RecoveryIo {
+    pub(crate) channel: Channel,
+    pub(crate) streams: OpenStreams,
+    pub(crate) spawn_worker: RoleFactory,
+}
+
+/// Entry of the recovery process.
+pub(crate) fn run_recovery(env: RoleEnv) -> u8 {
+    let started = Channel::inherited().and_then(|channel| {
+        let dismissal = Dismissal::register().inspect_err(|failure| {
+            // The original failure decides the status when the channel is lost as well.
+            let _ = channel.report(Record::Failed(failure.status()));
+        })?;
+        Ok((channel, dismissal))
+    });
+    match started {
+        Ok((channel, dismissal)) => {
+            let io = RecoveryIo {
+                channel,
+                streams: Box::new(standard_streams),
+                spawn_worker: Box::new(|env| role_process(env, Role::Worker)),
+            };
+            serve_recovery(env, io, &dismissal)
+        }
+        Err(failure) => failure.status(),
+    }
+}
+
+/// Owns one worker for the foreground and reports the completed cleanup.
+pub(crate) fn serve_recovery(mut env: RoleEnv, io: RecoveryIo, dismissal: &Dismissal) -> u8 {
+    let RecoveryIo {
+        channel,
+        streams,
+        spawn_worker,
+    } = io;
+    let served = Joined::join(&mut env, &channel, dismissal).and_then(|joined| {
+        let recovery = Recovery {
+            env: &env,
+            channel: &channel,
+            dismissal,
+        };
+        let record = recovery.run(joined, streams, spawn_worker)?;
+        dismissal.arm(&env)?;
+        Ok(record)
+    });
+    let (record, status) = match served {
+        Ok(record) => (record, 0),
+        Err(failure) => (Record::Failed(failure.status()), failure.status()),
+    };
+    match channel.report(record) {
+        Ok(()) => status,
+        Err(failure) => status.max(failure.status()),
+    }
+}
+
+/// Retained cleanup rights and the activation of this process.
+struct Joined {
+    prelude: Prelude,
+    /// Own description of the claimed state. Only this process may record the cleanup.
+    state: Owner<File>,
+    lease: LeaseWatch,
+    challenge: [u8; 16],
+}
+
+impl Joined {
+    /// Opens the claimed state and exchanges its identity for the activation.
+    fn join(
+        env: &mut RoleEnv,
+        channel: &Channel,
+        dismissal: &Dismissal,
+    ) -> Result<Self, RoleFailure> {
+        let prelude = channel.join(env, &mut || dismissal.check())?;
+        let files = Owner::start("handfest-recovery-files", ()).map_err(RoleFailure::failed)?;
+        let paths = env.paths.clone();
+        let opened = files.request(&env.clock, move |()| open_claimed_state(&paths));
+        let (state, id, probe) = env.settle(&opened, &mut || {
+            dismissal.check()?;
+            channel.require_quiet()
+        })??;
+        let state = Owner::start("handfest-recovery-state", state).map_err(RoleFailure::failed)?;
+        let lease = LeaseWatch::start(probe)?;
+        channel.report(Record::State(id))?;
+        let challenge = channel.await_activation(env, &mut || dismissal.check())?;
+        Ok(Self {
+            prelude,
+            state,
+            lease,
+            challenge,
+        })
+    }
+}
+
+fn open_claimed_state(paths: &AttemptPaths) -> Result<(File, FileId, LeaseProbe), RoleFailure> {
+    let ownership = open_private(&paths.root().with_file_name(paths.ownership_name()))?;
+    let (state, id) = ownership
+        .open_private_file(STATE_FILE, OFlags::RDWR)
+        .map_err(|fault| RoleFailure::Failed(format!("popup state refused: {fault:?}")))?;
+    let recorded = loop {
+        // The foreground holds this lock only for single record operations.
+        match StateLock::try_acquire(&state) {
+            Some(lock) => break lock.state(),
+            None => std::thread::sleep(POLL_INTERVAL),
+        }
+    };
+    if recorded == Some(ServerState::Claimed) {
+        Ok((state, id, LeaseProbe::open(paths)?))
+    } else {
+        Err(RoleFailure::failed("popup job is not claimed"))
+    }
+}
+
+/// Activated recovery.
+struct Recovery<'a> {
+    env: &'a RoleEnv,
+    channel: &'a Channel,
+    dismissal: &'a Dismissal,
+}
+
+impl Recovery<'_> {
+    fn check(&self) -> Result<(), RoleFailure> {
+        self.dismissal.check()?;
+        self.channel.require_quiet()
+    }
+
+    /// Runs the worker, ends it in every case, restores and records the cleanup.
+    fn run(
+        &self,
+        joined: Joined,
+        streams: OpenStreams,
+        spawn_worker: RoleFactory,
+    ) -> Result<Record, RoleFailure> {
+        let Joined {
+            prelude,
+            state,
+            mut lease,
+            challenge,
+        } = joined;
+        if let Err(failure) = self.check() {
+            // No stream was touched and no worker can exist any more.
+            record_cleanup(&state)?;
+            return Err(failure);
+        }
+        let (input, output) = streams().map_err(RoleFailure::failed)?;
+        let adapter = Arc::clone(&self.env.adapter);
+        let snapshot = StreamSnapshot::capture(adapter, input, output)
+            .map_err(|refused| RoleFailure::from(refused.cause))?;
+        let spawn = spawn_worker(self.env);
+        let result = match Supervised::launch(self.env, prelude, spawn, Some(challenge)) {
+            Err(failure) => Err(failure),
+            Ok(mut worker) => {
+                let result = self.supervise(&mut worker, &mut lease, prelude, challenge);
+                // After success the child is already reaped and this only returns its status.
+                if worker.finish(true) == FinalWait::Missing {
+                    // Nothing proves that the worker stopped using the streams.
+                    return Err(RoleFailure::failed("popup worker status is missing"));
+                }
+                result
+            }
+        };
+        conclude(&state, result, snapshot.verify(snapshot.put_back()))
+    }
+
+    fn supervise(
+        &self,
+        worker: &mut Supervised,
+        lease: &mut LeaseWatch,
+        prelude: Prelude,
+        challenge: [u8; 16],
+    ) -> Result<Completion, RoleFailure> {
+        let env = self.env;
+        worker.await_binding(env, Record::Lock(prelude.lock), &mut || {
+            self.check()?;
+            lease.check(&env.clock)
+        })?;
+        lease.require_fresh(env, &mut || self.check())?;
+        worker.activate(env)?;
+        let mut watch = || {
+            self.check()?;
+            lease.check(&env.clock)
+        };
+        worker.await_ready(env, &mut watch)?;
+        self.channel.report(Record::Ready(challenge))?;
+        worker.await_completion(env, &mut watch)
+    }
+}
+
+/// Records verified cleanup, then selects the report. Only a buffered-tail denial survives the loss
+/// of the input terminal, and it leaves the state unchanged.
+fn conclude(
+    state: &Owner<File>,
+    result: Result<Completion, RoleFailure>,
+    restoration: Restoration,
+) -> Result<Record, RoleFailure> {
+    let lost = TailProof::TerminalLost;
+    match (result, restoration) {
+        (Ok(Completion::Tail(_)), Restoration::InputTerminalLost) => Ok(Record::Tail(lost)),
+        (Ok(Completion::Tail(proof)), Restoration::Verified(_)) if proof == lost => {
+            Ok(Record::Tail(lost))
+        }
+        (result, Restoration::Verified(_)) => {
+            record_cleanup(state)?;
+            Ok(match result? {
+                Completion::Finished => Record::Finished,
+                Completion::Tail(proof) => Record::Tail(proof),
+            })
+        }
+        (Err(failure), _) => Err(failure),
+        (Ok(_), Restoration::InputTerminalLost) => {
+            Err(RoleFailure::failed("popup input terminal was lost"))
+        }
+        (Ok(_), Restoration::Failed(detail)) => Err(RoleFailure::Failed(detail)),
+    }
+}
+
+/// Changes B to K on the retained description. This also runs after a cancellation, so it waits for
+/// the lock without a limit of its own.
+fn record_cleanup(state: &Owner<File>) -> Result<(), RoleFailure> {
+    let recorded = state.request(&Clock::default(), |state| loop {
+        if let Some(lock) = StateLock::try_acquire(state) {
+            break lock.transition(ServerState::Claimed, ServerState::Cleaned);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    });
+    match await_owner(&recorded) {
+        Some(Ok(())) => Ok(()),
+        _ => Err(RoleFailure::failed("popup cleanup could not be recorded")),
+    }
+}

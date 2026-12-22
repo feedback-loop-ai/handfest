@@ -1,13 +1,14 @@
 //! Unit and integration tests for `TmuxPrompt`, internal popup helper, and `AutoPrompt`.
+#![cfg(unix)]
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
-#[cfg(unix)]
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,9 +19,127 @@ use handfest_approver::prompt::{
 };
 use handfest_core::ast::KeyId;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
+use rustix::event::{poll, PollFd, PollFlags};
+use rustix::fs::{Mode, OFlags};
+use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
+use rustix::termios::{
+    tcgetattr, tcsetattr, LocalModes, OptionalActions, SpecialCodeIndex, Termios,
+};
+use rustix::time::Timespec;
 
 const LIST_CLIENTS_FORMAT: &str =
     "#{client_control_mode}\t#{client_readonly}\t#{client_activity}\t#{client_name}";
+
+/// Selects the one labelled case that a fresh process runs.
+const CASE_VARIABLE: &str = "HF907_CASE";
+const CASE_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs `body` in its own process, so no case sees server reservations of another one. The parent
+/// starts this test binary again with the exact test name and requires the completion marker.
+fn isolated(test: &str, label: &str, body: impl FnOnce()) {
+    let marker = format!("hf907 case complete: {test}/{label}");
+    match std::env::var(CASE_VARIABLE) {
+        Ok(selected) if selected == label => {
+            body();
+            println!("{marker}");
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let child = Command::new(std::env::current_exe().expect("test binary path"))
+                .args(["--exact", test, "--test-threads=1", "--nocapture"])
+                .env(CASE_VARIABLE, label)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("start isolated case");
+            let output = wait_bounded(child, CASE_LIMIT);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success()
+                    && stdout.contains(&marker)
+                    && stdout.contains("test result: ok. 1 passed"),
+                "case {test}/{label} failed with {}:\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+/// Collects a child and its output. A child that outlives `limit` is killed, reaped and reported.
+fn wait_bounded(child: std::process::Child, limit: Duration) -> Output {
+    let id = child.id().to_string();
+    let (done, finished) = mpsc::channel();
+    let collector = std::thread::spawn(move || {
+        let output = child.wait_with_output();
+        let _ = done.send(());
+        output
+    });
+    let is_late = finished.recv_timeout(limit).is_err();
+    if is_late {
+        let _ = Command::new("kill").args(["-9", &id]).status();
+    }
+    let output = collector.join().expect("collector").expect("child output");
+    assert!(!is_late, "child {id} exceeded {limit:?}");
+    output
+}
+
+/// Creates one private file as a managed role does.
+fn write_private(path: &Path, bytes: &[u8]) {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path).expect("create private file");
+    file.write_all(bytes).expect("write private file");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("fix mode");
+}
+
+/// Plays a cooperative foreground that finished with `decision` and exited: records `N -> B -> K
+/// -> F`, registers an already reaped process and writes the evidence of an approval.
+fn complete_managed_job(display: &Path, decision: &[u8]) {
+    use rustix::fs::{flock, FlockOperation};
+    use std::os::unix::fs::{FileExt, MetadataExt};
+
+    let proposal = display.parent().expect("proposal directory");
+    let root = proposal.parent().expect("attempt root");
+    let basename = root.file_name().unwrap().to_str().unwrap();
+    let ownership = root.with_file_name(format!("{basename}.ownership"));
+    let open = |name: &str| {
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true);
+        let file = options.open(ownership.join(name)).expect("open record");
+        flock(&file, FlockOperation::LockExclusive).expect("lock record");
+        file
+    };
+    let mut finished = Command::new("true").spawn().expect("start placeholder job");
+    let process = i32::try_from(finished.id()).expect("process id");
+    finished.wait().expect("reap placeholder job");
+    let lifetime = open("foreground.lock");
+    let (platform, bound) = if cfg!(target_os = "macos") {
+        (2, lifetime.metadata().expect("lifetime metadata"))
+    } else {
+        let namespace = fs::metadata("/proc/self/ns/pid").expect("process namespace");
+        (1, namespace)
+    };
+    let mut registration = vec![platform];
+    registration.extend(process.to_be_bytes());
+    registration.extend(bound.dev().to_be_bytes());
+    registration.extend(bound.ino().to_be_bytes());
+    lifetime.write_all_at(&registration, 0).expect("register");
+    let state = open("server.state");
+    let mut recorded = [0; 1];
+    state.read_exact_at(&mut recorded, 0).expect("read state");
+    assert_eq!(&recorded, b"N", "an injected runner starts admitted");
+    for next in [b"B", b"K", b"F"] {
+        state.write_all_at(next, 0).expect("record state");
+    }
+    write_private(&proposal.join("result.txt"), decision);
+    if decision == b"approved\n" {
+        let record = format!("handfest-confirm-v1\n{basename}\nsupervisor\napproved\n");
+        write_private(&proposal.join("confirmed.v1"), record.as_bytes());
+    }
+}
 
 fn approver_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_handfest-approver"))
@@ -132,10 +251,21 @@ fn list_clients_step(stdout: &'static str) -> RunnerHook {
     })
 }
 
+/// What the scripted popup leaves behind.
+#[derive(Clone, Copy)]
+enum JobFiles {
+    /// No file at all.
+    Missing,
+    /// Only the result file, as an executable without the managed protocol leaves it.
+    Bare(&'static [u8]),
+    /// The complete record of a finished managed job.
+    Managed(&'static [u8]),
+}
+
 fn popup_step_write_result(
     expected_client: &'static str,
     expected_display: String,
-    result_bytes: Option<&'static [u8]>,
+    files: JobFiles,
     exit_result: Result<(), AnchorError>,
     captured_dir: Option<Arc<Mutex<Option<PathBuf>>>>,
 ) -> RunnerHook {
@@ -174,7 +304,6 @@ fn popup_step_write_result(
 
         let actual_display = fs::read_to_string(display_path).expect("display file readable");
         assert_eq!(actual_display, expected_display);
-        #[cfg(unix)]
         {
             let dir_mode = fs::metadata(parent_dir).unwrap().permissions().mode() & 0o777;
             let file_mode = fs::metadata(display_path).unwrap().permissions().mode() & 0o777;
@@ -185,8 +314,10 @@ fn popup_step_write_result(
         if let Some(ref slot) = captured_dir {
             *slot.lock().unwrap() = Some(parent_dir.to_path_buf());
         }
-        if let Some(bytes) = result_bytes {
-            fs::write(result_path, bytes).expect("write mock result file");
+        match files {
+            JobFiles::Missing => {}
+            JobFiles::Bare(bytes) => write_private(result_path, bytes),
+            JobFiles::Managed(bytes) => complete_managed_job(display_path, bytes),
         }
         exit_result.clone().map(|()| CommandOutput {
             stdout: Vec::new(),
@@ -259,6 +390,11 @@ fn tmux_prompt_fails_closed_when_no_attached_client_or_invalid_client() {
 
 #[test]
 fn tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent() {
+    let test = "tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent";
+    isolated(test, "approved", approve_through_most_recent_client);
+}
+
+fn approve_through_most_recent_client() {
     let kp = Ed25519Keypair::from_secret_bytes([0x46; 32]);
     let view = sample_view(&kp);
     let captured_dir = Arc::new(Mutex::new(None));
@@ -275,7 +411,7 @@ fn tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent() {
         popup_step_write_result(
             "/dev/pts/4",
             view.format_display(),
-            Some(b"approved\n"),
+            JobFiles::Managed(b"approved\n"),
             Ok(()),
             Some(Arc::clone(&captured_dir)),
         ),
@@ -293,8 +429,10 @@ fn tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent() {
         .expect("temp dir captured");
     assert!(
         !temp_dir_path.exists(),
-        "private temp dir must be cleaned up on drop"
+        "attempt must be disposed before the approval returns"
     );
+    let private_parent = temp_dir_path.ancestors().nth(2).expect("private parent");
+    assert!(!private_parent.exists(), "private parent must be disposed");
 
     let calls = runner.calls();
     assert_eq!(calls.len(), 2);
@@ -312,263 +450,289 @@ fn tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent() {
 
 #[test]
 fn tmux_prompt_fails_closed_on_missing_empty_denied_yes_and_nonzero_exit() {
-    let kp = Ed25519Keypair::from_secret_bytes([0x43; 32]);
-    let view = sample_view(&kp);
+    let test = "tmux_prompt_fails_closed_on_missing_empty_denied_yes_and_nonzero_exit";
+    let exited = |status| {
+        Err(AnchorError::CommandFailed {
+            program: "tmux".to_string(),
+            status: Some(status),
+            stderr: String::new(),
+        })
+    };
+    let missing = "tmux approval prompt completed without confirmation";
+    let unconfirmed = "operator did not confirm approval in tmux popup";
+    let invalid = "tmux approval prompt produced invalid confirmation file";
+    let cancelled = "tmux approval prompt cancelled or exited without approval";
+    let timed_out = "tmux approval prompt timed out";
 
-    type DeniedCase<'a> = (&'a str, Option<&'a [u8]>, Result<(), AnchorError>);
-    let denied_cases: &[DeniedCase<'_>] = &[
-        ("missing result file", None, Ok(())),
-        ("empty result file", Some(b""), Ok(())),
-        ("denied result file", Some(b"denied\n"), Ok(())),
-        ("yes instead of approved", Some(b"yes\n"), Ok(())),
-        ("approved with crlf", Some(b"approved\r\n"), Ok(())),
+    type DeniedCase<'a> = (&'a str, JobFiles, Result<(), AnchorError>, &'a str);
+    let denied_cases: [DeniedCase<'_>; 10] = [
+        ("missing", JobFiles::Missing, Ok(()), missing),
+        ("empty", JobFiles::Bare(b""), Ok(()), unconfirmed),
+        ("yes", JobFiles::Bare(b"yes\n"), Ok(()), unconfirmed),
+        ("crlf", JobFiles::Bare(b"approved\r\n"), Ok(()), unconfirmed),
         (
-            "non-zero exit 1 even with approved file",
-            Some(b"approved\n"),
-            Err(AnchorError::CommandFailed {
-                program: "tmux".to_string(),
-                status: Some(1),
-                stderr: String::new(),
-            }),
+            "legacy_denied",
+            JobFiles::Bare(b"denied\n"),
+            Ok(()),
+            invalid,
         ),
         (
-            "timeout exit 143",
-            None,
-            Err(AnchorError::CommandFailed {
-                program: "tmux".to_string(),
-                status: Some(143),
-                stderr: String::new(),
-            }),
+            "legacy_approved",
+            JobFiles::Bare(b"approved\n"),
+            Ok(()),
+            invalid,
         ),
+        (
+            "denied",
+            JobFiles::Managed(b"denied\n"),
+            Ok(()),
+            "operator denied tmux prompt",
+        ),
+        (
+            "exit_1_with_approved",
+            JobFiles::Managed(b"approved\n"),
+            exited(1),
+            cancelled,
+        ),
+        ("exit_1", JobFiles::Missing, exited(1), cancelled),
+        ("exit_143", JobFiles::Missing, exited(143), timed_out),
     ];
 
-    for (label, bytes, exit_res) in denied_cases {
-        let runner = ScriptedRunner::new(vec![
-            list_clients_step("0\t0\t100\t/dev/pts/7\n"),
-            popup_step_write_result(
-                "/dev/pts/7",
-                view.format_display(),
-                *bytes,
-                exit_res.clone(),
-                None,
-            ),
-        ]);
-        let mut prompt = TmuxPrompt::new(runner);
-        let outcome = prompt
-            .prompt(&view)
-            .unwrap_or_else(|e| panic!("case '{label}' expected Denied, got Err({e})"));
-        assert!(
-            matches!(outcome, ApprovalOutcome::Denied { .. }),
-            "case '{label}' must deny, got {outcome:?}"
-        );
+    for (label, files, exit_res, reason) in denied_cases {
+        isolated(test, label, || {
+            let kp = Ed25519Keypair::from_secret_bytes([0x43; 32]);
+            let view = sample_view(&kp);
+            let runner = ScriptedRunner::new(vec![
+                list_clients_step("0\t0\t100\t/dev/pts/7\n"),
+                popup_step_write_result(
+                    "/dev/pts/7",
+                    view.format_display(),
+                    files,
+                    exit_res.clone(),
+                    None,
+                ),
+            ]);
+            assert_eq!(
+                TmuxPrompt::new(runner).prompt(&view),
+                Ok(ApprovalOutcome::Denied {
+                    reason: reason.to_string()
+                })
+            );
+        });
     }
 }
 
 #[test]
 fn tmux_prompt_fails_closed_on_tmux_stderr_oversized_and_non_file_result() {
-    let kp = Ed25519Keypair::from_secret_bytes([0x49; 32]);
-    let view = sample_view(&kp);
+    let test = "tmux_prompt_fails_closed_on_tmux_stderr_oversized_and_non_file_result";
+    let prompt_with = |popup: fn(&WysiwysPromptView) -> RunnerHook| {
+        let kp = Ed25519Keypair::from_secret_bytes([0x49; 32]);
+        let view = sample_view(&kp);
+        let runner = ScriptedRunner::new(vec![
+            list_clients_step("0\t0\t100\t/dev/pts/7\n"),
+            popup(&view),
+        ]);
+        TmuxPrompt::new(runner).prompt(&view)
+    };
+    let invalid = Ok(ApprovalOutcome::Denied {
+        reason: "tmux approval prompt produced invalid confirmation file".to_string(),
+    });
 
-    let err_runner = ScriptedRunner::new(vec![
-        list_clients_step("0\t0\t100\t/dev/pts/7\n"),
-        popup_step_write_result(
-            "/dev/pts/7",
-            view.format_display(),
-            None,
-            Err(AnchorError::CommandFailed {
+    isolated(test, "stderr", || {
+        let outcome = prompt_with(|view| {
+            popup_step_write_result(
+                "/dev/pts/7",
+                view.format_display(),
+                JobFiles::Missing,
+                Err(AnchorError::CommandFailed {
+                    program: "tmux".to_string(),
+                    status: Some(1),
+                    stderr: "can't find client: /dev/pts/7".to_string(),
+                }),
+                None,
+            )
+        });
+        assert_eq!(
+            outcome,
+            Err(PromptError::CommandFailed {
                 program: "tmux".to_string(),
-                status: Some(1),
-                stderr: "can't find client: /dev/pts/7".to_string(),
-            }),
-            None,
-        ),
-    ]);
-    let mut err_prompt = TmuxPrompt::new(err_runner);
-    assert!(matches!(
-        err_prompt.prompt(&view),
-        Err(PromptError::CommandFailed { ref program, ref detail })
-            if program == "tmux" && detail.contains("can't find client")
-    ));
-
-    let oversized = Box::leak(
-        format!("approved\n{}", "x".repeat(100))
-            .into_bytes()
-            .into_boxed_slice(),
-    );
-    let oversized_runner = ScriptedRunner::new(vec![
-        list_clients_step("0\t0\t100\t/dev/pts/7\n"),
-        popup_step_write_result(
-            "/dev/pts/7",
-            view.format_display(),
-            Some(oversized),
-            Ok(()),
-            None,
-        ),
-    ]);
-    let mut oversized_prompt = TmuxPrompt::new(oversized_runner);
-    assert!(matches!(
-        oversized_prompt.prompt(&view),
-        Ok(ApprovalOutcome::Denied { .. })
-    ));
-
-    let dir_result_runner = ScriptedRunner::new(vec![
-        list_clients_step("0\t0\t100\t/dev/pts/7\n"),
-        Box::new(|_, args| {
-            let sep = args.iter().position(|&a| a == "--").unwrap();
-            fs::create_dir(args[sep + 6]).unwrap();
-            Ok(CommandOutput {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
+                detail: "'tmux' exited with status 1: can't find client: /dev/pts/7".to_string(),
             })
-        }),
-    ]);
-    let mut dir_result_prompt = TmuxPrompt::new(dir_result_runner);
-    assert!(matches!(
-        dir_result_prompt.prompt(&view),
-        Ok(ApprovalOutcome::Denied { .. })
-    ));
+        );
+    });
+
+    isolated(test, "oversized", || {
+        let outcome = prompt_with(|view| {
+            let oversized = format!("approved\n{}", "x".repeat(100)).into_bytes();
+            popup_step_write_result(
+                "/dev/pts/7",
+                view.format_display(),
+                JobFiles::Bare(Box::leak(oversized.into_boxed_slice())),
+                Ok(()),
+                None,
+            )
+        });
+        assert_eq!(outcome, invalid);
+    });
+
+    isolated(test, "directory", || {
+        let outcome = prompt_with(|_| {
+            Box::new(|_, args| {
+                let sep = args.iter().position(|&a| a == "--").unwrap();
+                fs::create_dir(args[sep + 6]).unwrap();
+                Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            })
+        });
+        assert_eq!(outcome, invalid);
+    });
 }
 
-#[cfg(unix)]
+/// Runs the popup job of `args` with preloaded input and reports it like `display-popup -E`.
+fn run_popup_job(args: &[&str], stdin: impl Into<Stdio>) -> (Output, RunnerResult) {
+    let separator = args.iter().position(|&a| a == "--").unwrap();
+    let child = Command::new(args[separator + 1])
+        .args(&args[separator + 2..])
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn handfest-approver --internal-popup-prompt");
+    let output = wait_bounded(child, CASE_LIMIT);
+    let result = if output.status.success() {
+        Ok(CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    } else {
+        Err(AnchorError::CommandFailed {
+            program: "tmux".to_string(),
+            status: output.status.code(),
+            stderr: String::new(),
+        })
+    };
+    (output, result)
+}
+
+type RunnerResult = Result<CommandOutput, AnchorError>;
+
+/// Pipe that already holds every one of `writes`, each written separately.
+fn preloaded(writes: &[&[u8]]) -> (OwnedFd, OwnedFd) {
+    let (reader, writer) = rustix::pipe::pipe().expect("pipe");
+    for bytes in writes {
+        assert_eq!(rustix::io::write(&writer, bytes), Ok(bytes.len()));
+    }
+    (reader, writer)
+}
+
+/// Runs the real executable as the managed job of an injected runner.
+fn prompt_through_binary(
+    timeout: Duration,
+    popup: impl FnMut(&str, &[&str]) -> RunnerResult + Send + 'static,
+) -> Result<ApprovalOutcome, PromptError> {
+    let kp = Ed25519Keypair::from_secret_bytes([0x44; 32]);
+    let runner = ScriptedRunner::new(vec![
+        list_clients_step("0\t0\t500\t/dev/pts/9\n"),
+        Box::new(popup),
+    ]);
+    TmuxPrompt::new(runner)
+        .with_popup_bin(approver_bin())
+        .prompt_with_timeout(&sample_view(&kp), timeout)
+}
+
+fn denial(reason: &str) -> Result<ApprovalOutcome, PromptError> {
+    Ok(ApprovalOutcome::Denied {
+        reason: reason.to_string(),
+    })
+}
+
 #[test]
 fn tmux_internal_popup_binary_rejects_nul_and_missing_display() {
-    let kp = Ed25519Keypair::from_secret_bytes([0x44; 32]);
-    let view = sample_view(&kp);
-
-    let run_real_popup = |stdin_bytes: &'static [u8],
-                          remove_display: bool|
-     -> Result<ApprovalOutcome, PromptError> {
-        let runner = ScriptedRunner::new(vec![
-            list_clients_step("0\t0\t500\t/dev/pts/9\n"),
-            Box::new(move |program, args| {
-                assert_eq!(program, "tmux");
-                let sep = args.iter().position(|&a| a == "--").unwrap();
-                if remove_display {
-                    fs::remove_file(args[sep + 4]).expect("remove display file");
-                }
-                let mut child = Command::new(args[sep + 1])
-                    .args(&args[sep + 2..])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .expect("spawn handfest-approver --internal-popup-prompt");
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(stdin_bytes)
-                    .expect("write stdin");
-                let out = child.wait_with_output().expect("wait internal popup");
-                if remove_display {
-                    assert!(
-                        !out.status.success(),
-                        "missing display file must exit non-zero"
-                    );
-                    assert!(
-                        out.stdout.is_empty(),
-                        "missing display file must NEVER print prompt"
-                    );
-                    assert!(
-                        !Path::new(args[sep + 6]).exists(),
-                        "missing display file must NEVER create result file"
-                    );
-                } else {
-                    assert!(String::from_utf8_lossy(&out.stdout).contains("HANDFEST v1"));
-                }
-                if out.status.success() {
-                    Ok(CommandOutput {
-                        stdout: out.stdout,
-                        stderr: out.stderr,
-                    })
-                } else {
-                    Err(AnchorError::CommandFailed {
-                        program: "tmux".to_string(),
-                        status: out.status.code(),
-                        stderr: String::new(),
-                    })
-                }
-            }),
-        ]);
-        let mut prompt = TmuxPrompt::new(runner).with_popup_bin(approver_bin());
-        prompt.prompt_with_timeout(&view, Duration::from_secs(5))
+    let test = "tmux_internal_popup_binary_rejects_nul_and_missing_display";
+    let run_real_popup = |stdin_bytes: &'static [u8]| {
+        prompt_through_binary(Duration::from_secs(5), move |_, args| {
+            let (reader, writer) = preloaded(&[stdin_bytes]);
+            drop(writer);
+            let (output, result) = run_popup_job(args, reader);
+            assert!(String::from_utf8_lossy(&output.stdout).contains("HANDFEST v1"));
+            assert_eq!(output.status.code(), Some(0));
+            result
+        })
     };
-
-    assert_eq!(
-        run_real_popup(b"yes\n", false),
-        Ok(ApprovalOutcome::Approved)
-    );
-    assert_eq!(
-        run_real_popup(b"yes\r\n", false),
-        Ok(ApprovalOutcome::Approved)
-    );
-
-    for bad_input in [
-        b"y\x00es\n".as_slice(),
-        b"yes\x00\n",
-        b"no\n",
-        b"YES\n",
-        b"yes",
-        b"",
-        b"\n",
-        b"yes\nno\n",
-    ] {
-        assert!(
-            matches!(
-                run_real_popup(bad_input, false),
-                Ok(ApprovalOutcome::Denied { .. })
-            ),
-            "stdin {bad_input:?} must deny"
-        );
+    for (label, input) in [("lf", b"yes\n".as_slice()), ("crlf", b"yes\r\n")] {
+        isolated(test, label, || {
+            assert_eq!(run_real_popup(input), Ok(ApprovalOutcome::Approved));
+        });
+    }
+    let bad_inputs = [
+        ("nul_inside", b"y\x00es\n".as_slice()),
+        ("nul_behind", b"yes\x00\n"),
+        ("no", b"no\n"),
+        ("upper", b"YES\n"),
+        ("unterminated", b"yes"),
+        ("eof", b""),
+        ("blank", b"\n"),
+        ("two_lines", b"yes\nno\n"),
+        ("two_returns", b"yes\r\r\n"),
+        ("bare_return", b"yes\r"),
+    ];
+    for (label, input) in bad_inputs {
+        isolated(test, label, || {
+            assert_eq!(
+                run_real_popup(input),
+                denial("operator denied tmux prompt"),
+                "stdin {input:?} must deny"
+            );
+        });
     }
 
-    // Missing display file MUST fail closed even if stdin supplies "yes\n".
-    assert!(matches!(
-        run_real_popup(b"yes\n", true),
-        Ok(ApprovalOutcome::Denied { .. })
-    ));
+    // A missing display file MUST fail closed even if stdin supplies "yes\n".
+    isolated(test, "missing_display", || {
+        let outcome = prompt_through_binary(Duration::from_secs(5), |_, args| {
+            let separator = args.iter().position(|&a| a == "--").unwrap();
+            fs::remove_file(args[separator + 4]).expect("remove display file");
+            let (reader, _writer) = preloaded(&[b"yes\n"]);
+            let (output, result) = run_popup_job(args, reader);
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty(), "nothing may be displayed");
+            assert!(!output.stderr.is_empty(), "the refusal is explained");
+            assert!(!Path::new(args[separator + 6]).exists(), "no result file");
+            result
+        });
+        assert_eq!(
+            outcome,
+            denial("tmux approval prompt cancelled or exited without approval")
+        );
+    });
 }
 
-#[cfg(unix)]
 #[test]
 fn tmux_internal_popup_binary_enforces_timeout() {
-    let kp = Ed25519Keypair::from_secret_bytes([0x48; 32]);
-    let view = sample_view(&kp);
-    let timeout_runner = ScriptedRunner::new(vec![
-        list_clients_step("0\t0\t500\t/dev/pts/9\n"),
-        Box::new(|_, args| {
-            let sep = args.iter().position(|&a| a == "--").unwrap();
-            let mut child = Command::new(args[sep + 1])
-                .args(&args[sep + 2..])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn handfest-approver --internal-popup-prompt");
-            let _held_stdin = child.stdin.take();
-            let out = child.wait_with_output().expect("wait timed out popup");
-            assert_eq!(out.status.code(), Some(143));
-            Err(AnchorError::CommandFailed {
-                program: "tmux".to_string(),
-                status: out.status.code(),
-                stderr: String::new(),
-            })
-        }),
-    ]);
-    let mut timeout_prompt = TmuxPrompt::new(timeout_runner).with_popup_bin(approver_bin());
-    assert_eq!(
-        timeout_prompt.prompt_with_timeout(&view, Duration::from_secs(1)),
-        Ok(ApprovalOutcome::Denied {
-            reason: "tmux approval prompt timed out".to_string(),
-        })
-    );
+    let test = "tmux_internal_popup_binary_enforces_timeout";
+    isolated(test, "open_input", || {
+        let outcome = prompt_through_binary(Duration::from_secs(1), |_, args| {
+            let (reader, _held_writer) = preloaded(&[]);
+            let (output, result) = run_popup_job(args, reader);
+            assert_eq!(output.status.code(), Some(143));
+            assert!(output.stderr.is_empty(), "a timeout has no diagnostic");
+            result
+        });
+        assert_eq!(outcome, denial("tmux approval prompt timed out"));
+    });
 }
 
 #[test]
 fn tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup() {
+    let test = "tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup";
+    isolated(test, "list_clients", hung_list_clients_times_out);
+    isolated(test, "popup", hung_popup_times_out);
+}
+
+fn hung_list_clients_times_out() {
     let kp = Ed25519Keypair::from_secret_bytes([0x47; 32]);
     let view = sample_view(&kp);
-
     let (release_list_tx, release_list_rx) = mpsc::channel::<()>();
     let hung_list_runner = ScriptedRunner::new(vec![Box::new(move |_, _| {
         let _ = release_list_rx.recv_timeout(Duration::from_secs(5));
@@ -593,7 +757,11 @@ fn tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup() {
         elapsed < Duration::from_millis(800),
         "hung list-clients exceeded caller deadline: {elapsed:?}"
     );
+}
 
+fn hung_popup_times_out() {
+    let kp = Ed25519Keypair::from_secret_bytes([0x47; 32]);
+    let view = sample_view(&kp);
     let (release_popup_tx, release_popup_rx) = mpsc::channel::<()>();
     let hung_popup_runner = ScriptedRunner::new(vec![
         list_clients_step("0\t0\t100\t/dev/pts/1\n"),
@@ -604,29 +772,14 @@ fn tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup() {
                 stderr: Vec::new(),
             })
         }),
-        Box::new(|program, args| {
-            assert_eq!(program, "tmux");
-            assert_eq!(args, &["display-popup", "-C", "-c", "/dev/pts/1"]);
-            Ok(CommandOutput {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            })
-        }),
     ]);
     let recorded_runner = hung_popup_runner.clone();
     let mut hung_popup_prompt = TmuxPrompt::new(hung_popup_runner);
     let started = Instant::now();
-    let outcome = hung_popup_prompt
-        .prompt_with_timeout(&view, Duration::from_millis(120))
-        .expect("hung popup should deny on timeout");
+    let outcome = hung_popup_prompt.prompt_with_timeout(&view, Duration::from_millis(120));
     let elapsed = started.elapsed();
     let _ = release_popup_tx.send(());
-    assert_eq!(
-        outcome,
-        ApprovalOutcome::Denied {
-            reason: "tmux approval prompt timed out".to_string(),
-        }
-    );
+    assert_eq!(outcome, denial("tmux approval prompt timed out"));
     assert!(
         elapsed < Duration::from_millis(800),
         "hung display-popup exceeded caller deadline: {elapsed:?}"
@@ -634,20 +787,8 @@ fn tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup() {
     let calls = recorded_runner.calls();
     assert_eq!(
         calls.len(),
-        3,
-        "expected list-clients, popup, and -C dismiss"
-    );
-    assert_eq!(
-        calls[2],
-        (
-            "tmux".to_string(),
-            vec![
-                "display-popup".to_string(),
-                "-C".to_string(),
-                "-c".to_string(),
-                "/dev/pts/1".to_string(),
-            ]
-        )
+        2,
+        "expected list-clients and popup, without a client-wide dismissal"
     );
 }
 
@@ -663,6 +804,11 @@ impl DisplayDetector for &ToggleDisplayDetector {
 
 #[test]
 fn auto_prompt_covers_all_three_branches_and_re_evaluates_per_request() {
+    let test = "auto_prompt_covers_all_three_branches_and_re_evaluates_per_request";
+    isolated(test, "sequence", auto_prompt_sequence);
+}
+
+fn auto_prompt_sequence() {
     let kp = Ed25519Keypair::from_secret_bytes([0x45; 32]);
     let view = sample_view(&kp);
     let detector = ToggleDisplayDetector {
@@ -683,7 +829,7 @@ fn auto_prompt_covers_all_three_branches_and_re_evaluates_per_request() {
         popup_step_write_result(
             "/dev/pts/1",
             view.format_display(),
-            Some(b"approved\n"),
+            JobFiles::Managed(b"approved\n"),
             Ok(()),
             None,
         ),
@@ -727,9 +873,13 @@ fn auto_prompt_covers_all_three_branches_and_re_evaluates_per_request() {
     assert_eq!(calls[3].0, "zenity");
 }
 
-#[cfg(unix)]
 #[test]
 fn tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget() {
+    let test = "tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget";
+    isolated(test, "budget", pass_remaining_budget);
+}
+
+fn pass_remaining_budget() {
     let kp = Ed25519Keypair::from_secret_bytes([0x49; 32]);
     let view = sample_view(&kp);
     let observed_ms = Arc::new(Mutex::new(None::<u64>));
@@ -752,7 +902,7 @@ fn tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget() {
             assert_eq!(args[sep + 7], "--timeout-ms");
             let ms: u64 = args[sep + 8].parse().expect("u64 timeout-ms");
             *observed_clone.lock().unwrap() = Some(ms);
-            fs::write(args[sep + 6], b"approved\n").unwrap();
+            complete_managed_job(Path::new(args[sep + 4]), b"approved\n");
             Ok(CommandOutput {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
@@ -772,97 +922,251 @@ fn tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn tmux_internal_popup_binary_rejects_two_separate_stdin_writes_yes_then_no() {
-    let kp = Ed25519Keypair::from_secret_bytes([0x4a; 32]);
-    let view = sample_view(&kp);
-
-    let runner = ScriptedRunner::new(vec![
-        list_clients_step("0\t0\t500\t/dev/pts/9\n"),
-        Box::new(move |program, args| {
-            assert_eq!(program, "tmux");
+    let test = "tmux_internal_popup_binary_rejects_two_separate_stdin_writes_yes_then_no";
+    isolated(test, "preloaded", || {
+        let outcome = prompt_through_binary(Duration::from_secs(5), |_, args| {
             let sep = args.iter().position(|&a| a == "--").unwrap();
-            let mut child = Command::new(args[sep + 1])
-                .args(&args[sep + 2..])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn handfest-approver --internal-popup-prompt");
-            let mut child_stdin = child.stdin.take().unwrap();
-            // Deliver "yes\n" and "no\n" in two separate writes (modeling canonical PTY paste).
-            child_stdin.write_all(b"yes\n").expect("write yes");
-            child_stdin.flush().expect("flush yes");
-            std::thread::sleep(Duration::from_millis(5));
-            child_stdin.write_all(b"no\n").expect("write no");
-            child_stdin.flush().expect("flush no");
-            drop(child_stdin);
-
-            let out = child.wait_with_output().expect("wait popup");
-            assert!(out.status.success(), "denied popup exits 0");
+            // Both writes complete before the child exists, so it finds them buffered.
+            let (reader, _open_writer) = preloaded(&[b"yes\n", b"no\n"]);
+            let (output, result) = run_popup_job(args, reader);
+            assert!(output.status.success(), "denied popup exits 0");
             assert_eq!(
                 fs::read_to_string(args[sep + 6]).expect("result file"),
                 "denied\n"
             );
-            Ok(CommandOutput {
-                stdout: out.stdout,
-                stderr: out.stderr,
-            })
-        }),
-    ]);
-
-    let mut prompt = TmuxPrompt::new(runner).with_popup_bin(approver_bin());
-    assert_eq!(
-        prompt.prompt_with_timeout(&view, Duration::from_secs(5)),
-        Ok(ApprovalOutcome::Denied {
-            reason: "operator denied tmux prompt".to_string(),
-        })
-    );
+            result
+        });
+        assert_eq!(outcome, denial("operator denied tmux prompt"));
+    });
 }
 
-#[cfg(unix)]
+/// Ordinary paths of one direct child, outside every managed attempt.
+struct DirectFiles {
+    directory: tempfile::TempDir,
+}
+
+impl DirectFiles {
+    fn new() -> Self {
+        let directory = tempfile::TempDir::new().expect("tempdir");
+        fs::write(directory.path().join("display.txt"), "HANDFEST v1\n...\n").expect("display");
+        Self { directory }
+    }
+
+    fn result(&self) -> PathBuf {
+        self.directory.path().join("result.txt")
+    }
+
+    /// The real executable on these paths, started below `umask`.
+    fn command(&self, umask: &str, timeout_ms: u64) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", &format!("umask {umask}; exec \"$@\""), "sh"])
+            .arg(approver_bin())
+            .args(["--internal-popup-prompt", "--display-file"])
+            .arg(self.directory.path().join("display.txt"))
+            .arg("--result-file")
+            .arg(self.result())
+            .args(["--timeout-ms", &timeout_ms.to_string()])
+            .stderr(Stdio::piped());
+        command
+    }
+}
+
 #[test]
 fn tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let display = dir.path().join("display.txt");
-    let result = dir.path().join("result.txt");
-    fs::write(&display, "HANDFEST v1\n...\n").expect("write display");
-
-    let mut child = Command::new(approver_bin())
-        .args([
-            "--internal-popup-prompt",
-            "--display-file",
-            display.to_str().unwrap(),
-            "--result-file",
-            result.to_str().unwrap(),
-            "--timeout-ms",
-            "15",
-        ])
-        .stdin(Stdio::piped())
+    let files = DirectFiles::new();
+    let (reader, writer) = preloaded(&[b"yes\n"]);
+    let retained = reader.try_clone().expect("retain the read end");
+    let child = files
+        .command("022", 15)
+        .stdin(reader)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .expect("spawn handfest-approver --internal-popup-prompt");
-
-    let mut child_stdin = child.stdin.take().unwrap();
-    std::thread::sleep(Duration::from_millis(12));
-    let _ = child_stdin.write_all(b"yes\n");
-    let _ = child_stdin.flush();
-    std::thread::sleep(Duration::from_millis(5));
-    let _ = child_stdin.write_all(b"no\n");
-    let _ = child_stdin.flush();
-    drop(child_stdin);
-
-    let out = child.wait_with_output().expect("wait popup");
+    let out = wait_bounded(child, CASE_LIMIT);
+    drop(writer);
     assert_eq!(
         out.status.code(),
         Some(143),
         "popup with <25ms remaining must exit 143 (TimedOut), stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(out.stderr.is_empty());
     assert!(
-        !result.exists(),
+        !files.result().exists(),
         "timed-out popup must NEVER write result file"
     );
+    assert_eq!(
+        rustix::io::ioctl_fionread(&retained),
+        Ok(0),
+        "the child must have consumed the affirmative line before it timed out"
+    );
+}
+
+/// Disposable terminal pair with its retained slave.
+struct Terminal {
+    master: OwnedFd,
+    slave: OwnedFd,
+}
+
+impl Terminal {
+    fn open(change: impl FnOnce(&mut Termios)) -> Self {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("openpt");
+        grantpt(&master).expect("grantpt");
+        unlockpt(&master).expect("unlockpt");
+        let name = ptsname(&master, Vec::new()).expect("ptsname");
+        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let slave = rustix::fs::open(name, flags, Mode::empty()).expect("open slave");
+        let mut settings = tcgetattr(&slave).expect("tcgetattr");
+        change(&mut settings);
+        tcsetattr(&slave, OptionalActions::Now, &settings).expect("tcsetattr");
+        Self { master, slave }
+    }
+
+    fn settings(&self) -> String {
+        let status = rustix::fs::fcntl_getfl(&self.slave).expect("status flags");
+        format!(
+            "{:?} {status:?}",
+            tcgetattr(&self.slave).expect("tcgetattr")
+        )
+    }
+
+    fn stdio(&self) -> Stdio {
+        self.slave.try_clone().expect("duplicate slave").into()
+    }
+
+    /// Reads the display until `text` arrived. The question is written after the input flush.
+    fn read_until(&self, text: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut shown = Vec::new();
+        while !String::from_utf8_lossy(&shown).contains(text) {
+            assert!(Instant::now() < deadline, "no {text:?} in {shown:?}");
+            let mut ready = [PollFd::new(&self.master, PollFlags::IN)];
+            let step = Timespec::try_from(Duration::from_millis(20)).unwrap();
+            if poll(&mut ready, Some(&step)).expect("poll") == 1 {
+                let mut chunk = [0; 4096];
+                let count = rustix::io::read(&self.master, &mut chunk).expect("read master");
+                shown.extend_from_slice(&chunk[..count]);
+            }
+        }
+        String::from_utf8_lossy(&shown).into_owned()
+    }
+
+    fn type_bytes(&self, bytes: &[u8]) {
+        assert_eq!(rustix::io::write(&self.master, bytes), Ok(bytes.len()));
+    }
+}
+
+const QUESTION: &str = "Approve and sign this mandate? [yes/N]: ";
+
+/// Answers one direct child on `terminal` and returns its exact result bytes.
+fn answer_on_terminal(terminal: &Terminal, umask: &str, answer: &[u8]) -> Vec<u8> {
+    let files = DirectFiles::new();
+    // Typeahead from before the question never answers it.
+    terminal.type_bytes(b"yes\n");
+    let before = terminal.settings();
+    let child = files
+        .command(umask, 5_000)
+        .stdin(terminal.stdio())
+        .stdout(terminal.stdio())
+        .spawn()
+        .expect("spawn direct child");
+    let shown = terminal.read_until(QUESTION);
+    assert!(shown.contains("HANDFEST v1\r\n...") || shown.contains("HANDFEST v1\n..."));
+    assert!(!files.result().exists(), "no result before the answer");
+    terminal.type_bytes(answer);
+    let output = wait_bounded(child, CASE_LIMIT);
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert_eq!((output.status.code(), &*diagnostic), (Some(0), ""));
+    assert_eq!(terminal.settings(), before, "terminal must be restored");
+    let mode = fs::metadata(files.result()).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o600);
+    fs::read(files.result()).expect("result file")
+}
+
+#[test]
+fn tmux_internal_popup_binary_approves_clean_eof_and_open_pty() {
+    let files = DirectFiles::new();
+    let (reader, writer) = preloaded(&[b"yes\n"]);
+    drop(writer);
+    let started = Instant::now();
+    let child = files
+        .command("022", 5_000)
+        .stdin(reader)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn direct child");
+    let output = wait_bounded(child, CASE_LIMIT);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        started.elapsed() >= Duration::from_millis(25),
+        "a closed pipe still needs the complete quiet window"
+    );
+    assert_eq!(fs::read(files.result()).unwrap(), b"approved\n");
+
+    for umask in ["022", "0277"] {
+        for answer in [b"yes\r".as_slice(), b"yes\n", b"yes\r\n"] {
+            let terminal = Terminal::open(|_| {});
+            assert_eq!(
+                answer_on_terminal(&terminal, umask, answer),
+                b"approved\n",
+                "{answer:?} below umask {umask}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tmux_internal_popup_binary_denies_every_other_terminal_reply() {
+    for answer in [
+        b"no\r".as_slice(),
+        b"yes\rno\r",
+        b"yes\nno\n",
+        b"yes\r\r",
+        b"\r",
+        b"y\r",
+        b"YES\r",
+        b"yes\x11\r",
+    ] {
+        let terminal = Terminal::open(|_| {});
+        assert_eq!(
+            answer_on_terminal(&terminal, "022", answer),
+            b"denied\n",
+            "{answer:?}"
+        );
+    }
+}
+
+#[test]
+fn tmux_internal_popup_binary_reads_bytes_as_typed() {
+    // Uppercase input would become "yes" if the terminal still translated it. Only Linux can.
+    #[cfg(target_os = "linux")]
+    {
+        let terminal = Terminal::open(|settings| {
+            settings.input_modes |= rustix::termios::InputModes::IUCLC;
+            settings.local_modes |= LocalModes::IEXTEN;
+        });
+        assert_eq!(answer_on_terminal(&terminal, "022", b"YES\r"), b"denied\n");
+    }
+
+    // The Linux value of a disabled control character. Other hosts use 255.
+    let disabled = if cfg!(target_os = "linux") { 0 } else { 0xff };
+    for signals in [true, false] {
+        for interrupt in [Some(0xff - disabled), Some(0x03), None] {
+            let terminal = Terminal::open(|settings| {
+                settings.local_modes.set(LocalModes::ISIG, signals);
+                settings.special_codes[SpecialCodeIndex::VINTR] = interrupt.unwrap_or(disabled);
+            });
+            let mut answer = b"yes".to_vec();
+            answer.push(interrupt.unwrap_or(0x03));
+            answer.push(b'\r');
+            assert_eq!(
+                answer_on_terminal(&terminal, "022", &answer),
+                b"denied\n",
+                "interrupt {interrupt:?} with signals {signals}"
+            );
+        }
+    }
 }

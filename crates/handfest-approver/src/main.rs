@@ -14,11 +14,55 @@ use handfest_anchors::MandateSigner;
 use handfest_approver::daemon::{ApproverDaemon, BoundSocket, SocketMode, DEFAULT_TIMEOUT_SECS};
 #[cfg(unix)]
 use handfest_approver::prompt::{
-    run_internal_popup_prompt, ApprovalOutcome, ApprovalPrompt, AutoPrompt, DesktopPrompt,
-    InternalPopupOutcome, PromptError, TmuxPrompt, TtyPrompt, WysiwysPromptView,
+    ApprovalOutcome, ApprovalPrompt, AutoPrompt, DesktopPrompt, PromptError, TmuxPrompt, TtyPrompt,
+    WysiwysPromptView,
 };
 #[cfg(unix)]
 use handfest_approver::signer::{build_piv_signer_config, resolve_signer, SignerConfig};
+
+/// Prompt types that the private popup modules share with the library.
+#[cfg(unix)]
+mod prompt {
+    pub(crate) use handfest_approver::prompt::{
+        ApprovalOutcome, InternalPopupOutcome, PromptError,
+    };
+}
+
+/// Private popup implementation of this executable, compiled from the shared sources.
+#[cfg(unix)]
+#[path = "."]
+mod tmux {
+    #[path = "tmux_control.rs"]
+    pub(crate) mod tmux_control;
+    #[path = "tmux_deadline.rs"]
+    pub(crate) mod tmux_deadline;
+    #[path = "tmux_foreground.rs"]
+    pub(crate) mod tmux_foreground;
+    #[path = "tmux_input.rs"]
+    pub(crate) mod tmux_input;
+    #[path = "tmux_lifetime.rs"]
+    pub(crate) mod tmux_lifetime;
+    #[path = "tmux_managed.rs"]
+    pub(crate) mod tmux_managed;
+    #[path = "tmux_managed_cleanup.rs"]
+    pub(crate) mod tmux_managed_cleanup;
+    #[path = "tmux_modes.rs"]
+    pub(crate) mod tmux_modes;
+    #[path = "tmux_namespace.rs"]
+    pub(crate) mod tmux_namespace;
+    #[path = "tmux_recovery.rs"]
+    pub(crate) mod tmux_recovery;
+    #[path = "tmux_reply.rs"]
+    pub(crate) mod tmux_reply;
+    #[path = "tmux_stage.rs"]
+    pub(crate) mod tmux_stage;
+    #[path = "tmux_stream_identity.rs"]
+    pub(crate) mod tmux_stream_identity;
+    #[path = "tmux_stream_owner.rs"]
+    pub(crate) mod tmux_stream_owner;
+    #[path = "tmux_terminal.rs"]
+    pub(crate) mod tmux_terminal;
+}
 
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -307,12 +351,12 @@ where
 #[cfg(unix)]
 fn run_internal_popup(cli: InternalPopupCli) -> Result<ExitCode, String> {
     let timeout = handfest_approver::validate_timeout_ms(cli.timeout_ms)?;
-    match run_internal_popup_prompt(&cli.display_file, &cli.result_file, timeout)
-        .map_err(|err| err.to_string())?
-    {
-        InternalPopupOutcome::Approved | InternalPopupOutcome::Denied => Ok(ExitCode::SUCCESS),
-        InternalPopupOutcome::TimedOut => Ok(ExitCode::from(143)),
+    let exit = tmux::tmux_managed::dispatch(&cli.display_file, &cli.result_file, timeout)
+        .map_err(|err| err.to_string())?;
+    if let Some(diagnostic) = exit.diagnostic {
+        eprintln!("error: {diagnostic}");
     }
+    Ok(ExitCode::from(exit.status))
 }
 
 #[cfg(unix)]
@@ -341,312 +385,5 @@ fn main() -> ExitCode {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_parses_local_ssh_and_fido2_signers() {
-        let cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/handfest/approver.sock",
-            "--key",
-            "/tmp/handfest/root.key.json",
-            "--prompt",
-            "desktop",
-            "--timeout-secs",
-            "45",
-            "--socket-mode",
-            "0660",
-        ])
-        .expect("parse local key CLI args");
-        assert_eq!(cli.prompt, PromptMode::Desktop);
-        assert_eq!(cli.timeout_secs, 45);
-        assert_eq!(
-            SocketMode::from(cli.socket_mode),
-            SocketMode::GroupControlled
-        );
-        assert_eq!(
-            cli.signer.into_config().unwrap(),
-            SignerConfig::LocalEd25519 {
-                key_path: PathBuf::from("/tmp/handfest/root.key.json"),
-            }
-        );
-
-        let ssh_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--ssh-key",
-            "/tmp/id_ed25519_sk.pub",
-        ])
-        .expect("parse ssh-key CLI args");
-        assert_eq!(ssh_cli.prompt, PromptMode::Auto);
-
-        let tmux_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--key",
-            "/tmp/root.key.json",
-            "--prompt",
-            "tmux",
-        ])
-        .expect("parse tmux prompt CLI args");
-        assert_eq!(tmux_cli.prompt, PromptMode::Tmux);
-
-        let tty_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--key",
-            "/tmp/root.key.json",
-            "--prompt",
-            "tty",
-        ])
-        .expect("parse tty prompt CLI args");
-        assert_eq!(tty_cli.prompt, PromptMode::Tty);
-
-        let auto_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--key",
-            "/tmp/root.key.json",
-            "--prompt",
-            "auto",
-        ])
-        .expect("parse auto prompt CLI args");
-        assert_eq!(auto_cli.prompt, PromptMode::Auto);
-        assert_eq!(ssh_cli.timeout_secs, DEFAULT_TIMEOUT_SECS);
-        assert_eq!(SocketMode::from(ssh_cli.socket_mode), SocketMode::OwnerOnly);
-        assert_eq!(
-            ssh_cli.signer.into_config().unwrap(),
-            SignerConfig::SshSk {
-                key_path: PathBuf::from("/tmp/id_ed25519_sk.pub"),
-            }
-        );
-
-        let fido2_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--fido2-cred",
-            "/tmp/cred.json",
-            "--fido2-device",
-            "/dev/hidraw0",
-        ])
-        .expect("parse fido2 CLI args");
-        assert_eq!(
-            fido2_cli.signer.into_config().unwrap(),
-            SignerConfig::Fido2Ed25519 {
-                cred_path: PathBuf::from("/tmp/cred.json"),
-                device_path: Some("/dev/hidraw0".to_string()),
-            }
-        );
-    }
-
-    #[test]
-    fn cli_parses_gpg_piv_and_rejects_invalid_combinations() {
-        let gpg_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--gpg-key",
-            "0123456789ABCDEF0123456789ABCDEF01234567",
-        ])
-        .expect("parse gpg CLI args");
-        assert_eq!(
-            gpg_cli.signer.into_config().unwrap(),
-            SignerConfig::OpenPgpEd25519 {
-                fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567".to_string(),
-            }
-        );
-
-        let piv_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--piv-pubkey",
-            "/tmp/piv.pem",
-            "--piv-module",
-            "/tmp/libykcs11.so",
-            "--piv-id",
-            "02",
-        ])
-        .expect("parse piv CLI args");
-        match piv_cli.signer.into_config().unwrap() {
-            SignerConfig::PivEd25519 {
-                pubkey_path,
-                config,
-            } => {
-                assert_eq!(pubkey_path, PathBuf::from("/tmp/piv.pem"));
-                assert_eq!(config.pkcs11_module, "/tmp/libykcs11.so");
-                assert_eq!(config.key_id, "02");
-            }
-            other => panic!("unexpected config: {other:?}"),
-        }
-
-        assert!(Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--key",
-            "/tmp/a.json",
-            "--ssh-key",
-            "/tmp/b.pub",
-        ])
-        .is_err());
-
-        assert!(
-            Cli::try_parse_from(["handfest-approver", "--socket", "/tmp/approver.sock"]).is_err()
-        );
-
-        let zero_cli = Cli::try_parse_from([
-            "handfest-approver",
-            "--socket",
-            "/tmp/approver.sock",
-            "--key",
-            "/tmp/a.json",
-            "--timeout-secs",
-            "0",
-        ])
-        .unwrap();
-        let err = run(zero_cli).unwrap_err();
-        assert!(err.contains("--timeout-secs must be greater than 0"));
-
-        for huge in [
-            (handfest_approver::MAX_TIMEOUT.as_secs() + 1).to_string(),
-            (1u64 << 54).to_string(),
-        ] {
-            let huge_cli = Cli::try_parse_from([
-                "handfest-approver",
-                "--socket",
-                "/tmp/approver.sock",
-                "--key",
-                "/tmp/a.json",
-                "--timeout-secs",
-                &huge,
-            ])
-            .unwrap();
-            let err = run(huge_cli).unwrap_err();
-            assert!(err.contains("--timeout-secs must not exceed"));
-        }
-    }
-
-    #[test]
-    fn cli_parses_webauthn_p256_and_its_biometric_key_alias() {
-        for flag in ["--webauthn-p256", "--biometric-key"] {
-            let cli = Cli::try_parse_from([
-                "handfest-approver",
-                "--socket",
-                "/tmp/approver.sock",
-                flag,
-                "/tmp/touchid.json",
-            ])
-            .expect("parse biometric CLI args");
-            let config = cli.signer.into_config().unwrap();
-            assert_eq!(
-                config,
-                SignerConfig::WebauthnP256 {
-                    cred_path: PathBuf::from("/tmp/touchid.json"),
-                }
-            );
-            assert_eq!(config.default_anchor_id(), "biometric-webauthn");
-        }
-
-        for other in [
-            ["--key", "/tmp/a.json"],
-            ["--fido2-device", "/dev/hidraw0"],
-            ["--piv-id", "02"],
-            ["--biometric-key", "/tmp/b.json"],
-        ] {
-            let mut args = vec![
-                "handfest-approver",
-                "--socket",
-                "/tmp/approver.sock",
-                "--webauthn-p256",
-                "/tmp/touchid.json",
-            ];
-            args.extend(other);
-            assert_eq!(
-                Cli::try_parse_from(args).map(|_| ()).unwrap_err().kind(),
-                clap::error::ErrorKind::ArgumentConflict,
-                "{other:?} must conflict"
-            );
-        }
-
-        // The defensive guard behind clap's own conflict rules names every signer flag.
-        let none = SignerFlags {
-            key: None,
-            ssh_key: None,
-            fido2_cred: None,
-            fido2_device: None,
-            gpg_key: None,
-            piv_pubkey: None,
-            piv_module: None,
-            piv_id: None,
-            webauthn_p256: None,
-        };
-        assert_eq!(
-            none.into_config(),
-            Err("specify exactly one of --key, --ssh-key, --fido2-cred, --gpg-key, --piv-pubkey, or --webauthn-p256".to_string())
-        );
-    }
-
-    #[test]
-    fn internal_popup_invocation_parses_and_rejects_invalid_timeout_or_missing_display() {
-        let inv = parse_invocation_from([
-            "handfest-approver",
-            "--internal-popup-prompt",
-            "--display-file",
-            "/tmp/nonexistent-handfest-display-file.txt",
-            "--result-file",
-            "/tmp/nonexistent-handfest-result-file.txt",
-            "--timeout-ms",
-            "0",
-        ])
-        .expect("parse internal popup invocation");
-        let Invocation::InternalPopup(popup_cli) = inv else {
-            panic!("expected InternalPopup invocation");
-        };
-        assert!(popup_cli.internal_popup_prompt);
-        let zero_err = run_internal_popup(popup_cli).unwrap_err();
-        assert!(zero_err.contains("--timeout-ms must be greater than 0"));
-
-        let over_max = (handfest_approver::MAX_TIMEOUT.as_millis() + 1).to_string();
-        let inv_over = parse_invocation_from([
-            "handfest-approver",
-            "--internal-popup-prompt",
-            "--display-file",
-            "/tmp/nonexistent-handfest-display-file.txt",
-            "--result-file",
-            "/tmp/nonexistent-handfest-result-file.txt",
-            "--timeout-ms",
-            &over_max,
-        ])
-        .unwrap();
-        let Invocation::InternalPopup(over_cli) = inv_over else {
-            panic!("expected InternalPopup invocation");
-        };
-        let over_err = run_internal_popup(over_cli).unwrap_err();
-        assert!(over_err.contains("--timeout-ms must not exceed"));
-
-        let inv_missing = parse_invocation_from([
-            "handfest-approver",
-            "--internal-popup-prompt",
-            "--display-file",
-            "/tmp/nonexistent-handfest-display-file.txt",
-            "--result-file",
-            "/tmp/nonexistent-handfest-result-file.txt",
-            "--timeout-ms",
-            "5000",
-        ])
-        .unwrap();
-        let Invocation::InternalPopup(missing_cli) = inv_missing else {
-            panic!("expected InternalPopup invocation");
-        };
-        let missing_err = run_internal_popup(missing_cli).unwrap_err();
-        assert!(missing_err.contains("failed to stat tmux display file"));
-    }
-}
+#[path = "tmux_exec_tests.rs"]
+mod tests;

@@ -1,0 +1,616 @@
+//! Descriptor, terminal image and source behavior on disposable terminals, pipes, FIFOs and files.
+
+use std::fs::{self, File};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
+use rustix::termios::{
+    ControlModes, InputModes, LocalModes, OutputModes, SpecialCodeIndex, Termios,
+};
+
+use super::tests::{available, make_fifo, preloaded, Terminal};
+use super::tmux_deadline::{Clock, Owner, Waited};
+use super::tmux_input::PopupDecision;
+use super::tmux_modes::{DescriptorAdapter, SystemDescriptors};
+use super::tmux_stream_owner::{Settled, StreamAccess, StreamJob, StreamSlot, StreamTask};
+use super::tmux_terminal::{write_bounded, HostPolicy};
+
+const QUESTION: &str = "\r\nApprove and sign this mandate? [yes/N]: ";
+const UNCONFIRMED: &str = "operator did not confirm approval";
+
+/// The operating system adapter with a log and optional injected failures.
+pub(super) struct Recorded {
+    pub(super) log: Mutex<Vec<&'static str>>,
+    /// Failure of the numbered call of one operation, counted from zero.
+    pub(super) fails: Box<dyn Fn(&'static str, usize) -> Option<Errno> + Send + Sync>,
+}
+
+impl Recorded {
+    pub(super) fn new(
+        fails: impl Fn(&'static str, usize) -> Option<Errno> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            log: Mutex::new(Vec::new()),
+            fails: Box::new(fails),
+        })
+    }
+
+    pub(super) fn count(&self, operation: &str) -> usize {
+        let log = self.log.lock().unwrap();
+        log.iter().filter(|&&logged| logged == operation).count()
+    }
+
+    fn enter(&self, operation: &'static str) -> Result<(), Errno> {
+        let index = self.count(operation);
+        self.log.lock().unwrap().push(operation);
+        (self.fails)(operation, index).map_or(Ok(()), Err)
+    }
+}
+
+impl DescriptorAdapter for Recorded {
+    fn attributes(&self, fd: &OwnedFd) -> Result<Termios, Errno> {
+        self.enter("attributes")?;
+        SystemDescriptors.attributes(fd)
+    }
+
+    fn set_attributes(&self, fd: &OwnedFd, attributes: &Termios) -> Result<(), Errno> {
+        self.enter("set_attributes")?;
+        SystemDescriptors.set_attributes(fd, attributes)
+    }
+
+    fn flags(&self, fd: &OwnedFd) -> Result<OFlags, Errno> {
+        self.enter("flags")?;
+        SystemDescriptors.flags(fd)
+    }
+
+    fn set_flags(&self, fd: &OwnedFd, flags: OFlags) -> Result<(), Errno> {
+        self.enter("set_flags")?;
+        SystemDescriptors.set_flags(fd, flags)
+    }
+
+    fn discard_input(&self, fd: &OwnedFd) -> Result<(), Errno> {
+        self.enter("discard_input")?;
+        SystemDescriptors.discard_input(fd)
+    }
+}
+
+/// One conversation on its stream thread, stopped between the question and the first answer read.
+pub(super) struct Talk {
+    owner: Owner<()>,
+    job: StreamJob,
+    clock: Clock,
+    ready: mpsc::Receiver<()>,
+    go: mpsc::Sender<()>,
+    pub(super) cancelled: Arc<AtomicBool>,
+}
+
+pub(super) const LIMIT: Duration = Duration::from_secs(10);
+
+impl Talk {
+    pub(super) fn start(
+        slot: &'static StreamSlot,
+        adapter: Arc<dyn DescriptorAdapter>,
+        input: OwnedFd,
+        output: OwnedFd,
+        limit: Duration,
+    ) -> Self {
+        let clock = Clock::default();
+        let (at_question, ready) = mpsc::channel();
+        let (go, released) = mpsc::channel::<()>();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let owner = Owner::start("fixture-streams", ()).unwrap();
+        let task = StreamTask {
+            access: StreamAccess {
+                reserved: slot.acquire().unwrap(),
+                adapter,
+                open: Box::new(|| Ok((input, output))),
+                policy: HostPolicy { is_dedicated: true },
+            },
+            display: "HANDFEST v1\nview".to_string(),
+            clock: clock.clone(),
+            limit: clock.now().plus(limit).unwrap(),
+            cancelled: Arc::clone(&cancelled),
+            on_ready: Box::new(move || {
+                let _ = at_question.send(());
+                let _ = released.recv();
+                Ok(())
+            }),
+        };
+        let job = task.submit(&owner);
+        Self {
+            owner,
+            job,
+            clock,
+            ready,
+            go,
+            cancelled,
+        }
+    }
+
+    /// Whether the question was reached. Otherwise the conversation ended before it.
+    pub(super) fn at_question(&self) -> bool {
+        self.ready.recv_timeout(LIMIT).is_ok()
+    }
+
+    pub(super) fn finish(self) -> (PopupDecision, Settled) {
+        drop(self.go);
+        let until = self.clock.now().plus(LIMIT).unwrap();
+        let Waited::Ready(decision) = self.job.decision.wait(&self.clock, until) else {
+            panic!("no decision");
+        };
+        let Waited::Ready(settled) = self.job.settled.wait(&self.clock, until) else {
+            panic!("no settlement");
+        };
+        drop(self.owner);
+        (decision, settled)
+    }
+}
+
+pub(super) fn new_slot() -> &'static StreamSlot {
+    Box::leak(Box::new(StreamSlot::new()))
+}
+
+fn system() -> Arc<dyn DescriptorAdapter> {
+    Arc::new(SystemDescriptors)
+}
+
+/// Asks once on `terminal` and types `answer` after the question.
+fn ask(terminal: &Terminal, answer: &[u8]) -> PopupDecision {
+    let before = terminal.settings();
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+    assert!(talk.at_question());
+    terminal.type_bytes(answer);
+    let (decision, settled) = talk.finish();
+    assert_eq!(settled, Settled::Verified);
+    assert_eq!(terminal.settings(), before);
+    decision
+}
+
+fn refused(reason: &str) -> PopupDecision {
+    PopupDecision::Denied(reason.to_string())
+}
+
+/// Sets every mode that could change, withhold or invent a byte.
+fn distort(settings: &mut Termios) {
+    settings.input_modes = InputModes::all() - InputModes::IGNBRK;
+    settings.output_modes |= OutputModes::OCRNL | OutputModes::ONLRET;
+    settings.local_modes |= LocalModes::ICANON
+        | LocalModes::ISIG
+        | LocalModes::IEXTEN
+        | LocalModes::ECHO
+        | LocalModes::ECHONL
+        | LocalModes::ECHOCTL;
+    settings.control_modes.remove(ControlModes::CSIZE);
+    settings.control_modes |= ControlModes::CS7 | ControlModes::PARENB;
+}
+
+#[test]
+fn tmux_reply_bytes_reach_parser_as_typed() {
+    // The effective image is read back while the question waits for its answer.
+    let terminal = Terminal::open(distort);
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+    assert!(talk.at_question());
+    let image = terminal.attributes();
+    for (name, mode) in [
+        ("BRKINT", InputModes::BRKINT),
+        ("IGNPAR", InputModes::IGNPAR),
+        ("PARMRK", InputModes::PARMRK),
+        ("INPCK", InputModes::INPCK),
+        ("ISTRIP", InputModes::ISTRIP),
+        ("INLCR", InputModes::INLCR),
+        ("IGNCR", InputModes::IGNCR),
+        ("ICRNL", InputModes::ICRNL),
+        ("IXON", InputModes::IXON),
+        ("IXOFF", InputModes::IXOFF),
+        ("IXANY", InputModes::IXANY),
+        #[cfg(target_os = "linux")]
+        ("IUCLC", InputModes::IUCLC),
+    ] {
+        assert!(!image.input_modes.contains(mode), "{name} stays set");
+    }
+    for (name, mode) in [
+        ("ICANON", LocalModes::ICANON),
+        ("ISIG", LocalModes::ISIG),
+        ("IEXTEN", LocalModes::IEXTEN),
+        ("ECHO", LocalModes::ECHO),
+        ("ECHONL", LocalModes::ECHONL),
+        ("ECHOCTL", LocalModes::ECHOCTL),
+        ("FLUSHO", LocalModes::FLUSHO),
+    ] {
+        assert!(!image.local_modes.contains(mode), "{name} stays set");
+    }
+    assert_eq!(image.output_modes, OutputModes::OPOST | OutputModes::ONLCR);
+    assert_eq!(
+        image.control_modes & (ControlModes::CSIZE | ControlModes::PARENB),
+        ControlModes::CS8
+    );
+    assert_eq!(image.special_codes[SpecialCodeIndex::VMIN], 1);
+    assert_eq!(image.special_codes[SpecialCodeIndex::VTIME], 0);
+    terminal.type_bytes(b"YES\r");
+    let (decision, settled) = talk.finish();
+    assert_eq!(
+        (decision, settled),
+        (refused(UNCONFIRMED), Settled::Verified)
+    );
+    let shown = String::from_utf8(terminal.shown()).unwrap();
+    assert_eq!(shown, format!("HANDFEST v1\r\nview\r\n{QUESTION}"));
+
+    // Each byte would turn into an exact answer or vanish under one of the original modes.
+    for answer in [
+        b"\xf9es\r".as_slice(),
+        b"yes\x13\r",
+        b"yes\x11\r",
+        b"yes\x16\r",
+        b"yex\x7fs\r",
+        b"no\x15yes\r",
+        b"yes\x04\r",
+    ] {
+        let decision = ask(&Terminal::open(distort), answer);
+        assert_eq!(decision, refused(UNCONFIRMED), "{answer:?}");
+    }
+    for answer in [b"yes\r".as_slice(), b"yes\n", b"yes\r\n"] {
+        let decision = ask(&Terminal::open(distort), answer);
+        assert_eq!(decision, PopupDecision::Approved, "{answer:?}");
+    }
+
+    // interrupt: the host value that disables a code, and the other extreme as a real byte.
+    let (disabled, active) = if cfg!(target_os = "linux") {
+        (0, 0xff)
+    } else {
+        (0xff, 0)
+    };
+    let interrupted = refused("operator interrupted prompt");
+    for (code, signals, typed, expected) in [
+        (active, true, active, interrupted.clone()),
+        (active, false, active, refused(UNCONFIRMED)),
+        (0x03, true, 0x03, interrupted),
+        (0x03, false, 0x03, refused(UNCONFIRMED)),
+        (disabled, true, disabled, refused(UNCONFIRMED)),
+        (disabled, true, 0x03, refused(UNCONFIRMED)),
+    ] {
+        let terminal = Terminal::open(|settings| {
+            settings.local_modes.set(LocalModes::ISIG, signals);
+            settings.special_codes[SpecialCodeIndex::VINTR] = code;
+        });
+        let decision = ask(&terminal, &[b'y', b'e', b's', typed, b'\r']);
+        assert_eq!(decision, expected, "interrupt {code} signals {signals}");
+        assert_eq!(decision.bytes(), Some(b"denied\n".as_slice()));
+    }
+}
+
+#[test]
+fn popup_observation_releases_input_and_restores_terminal() {
+    type Finish = fn(&Terminal, &Talk);
+    let io = |detail: &str| PopupDecision::Io(detail.to_string());
+    let cases: [(&str, Finish, PopupDecision); 4] = [
+        (
+            "success",
+            |terminal, _| terminal.type_bytes(b"yes\r"),
+            PopupDecision::Approved,
+        ),
+        (
+            "denial",
+            |terminal, _| terminal.type_bytes(b"no\r"),
+            refused("operator denied request"),
+        ),
+        (
+            "tail",
+            |terminal, _| terminal.type_bytes(b"yes\ryes\r"),
+            PopupDecision::DeniedTail,
+        ),
+        (
+            "cancellation",
+            |_, talk| talk.cancelled.store(true, Ordering::SeqCst),
+            PopupDecision::Cancelled,
+        ),
+    ];
+    for (label, act, expected) in cases {
+        let terminal = Terminal::open(|_| {});
+        let before = terminal.settings();
+        let slot = new_slot();
+        let adapter = Recorded::new(|_, _| None);
+        // Typeahead from before the question is discarded once, directly before the question.
+        terminal.type_bytes(b"yes\n");
+        let talk = Talk::start(
+            slot,
+            Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>,
+            terminal.duplicate(),
+            terminal.duplicate(),
+            LIMIT,
+        );
+        assert!(talk.at_question(), "{label}");
+        assert_eq!(adapter.count("discard_input"), 1, "{label}");
+        assert_ne!(terminal.settings(), before, "{label} changed the terminal");
+        assert!(slot.acquire().is_err(), "{label} holds the streams");
+        act(&terminal, &talk);
+        let (decision, settled) = talk.finish();
+        assert_eq!(
+            (decision, settled),
+            (expected, Settled::Verified),
+            "{label}"
+        );
+        assert_eq!(terminal.settings(), before, "{label}");
+        assert!(slot.acquire().is_ok(), "{label} released the streams");
+    }
+
+    // Expiry without an answer.
+    let terminal = Terminal::open(|_| {});
+    let before = terminal.settings();
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(
+        new_slot(),
+        system(),
+        input,
+        output,
+        Duration::from_millis(80),
+    );
+    assert!(talk.at_question());
+    let finished = talk.finish();
+    assert_eq!(finished, (PopupDecision::TimedOut, Settled::Verified));
+    assert_eq!(terminal.settings(), before);
+
+    // The other end of the terminal is gone. Only a tail that was classified before survives.
+    let lost = "popup input terminal was lost before restoration";
+    let terminal = Terminal::open(|_| {});
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+    assert!(talk.at_question());
+    let Terminal {
+        master,
+        slave: _slave,
+    } = terminal;
+    drop(master);
+    let (decision, settled) = talk.finish();
+    assert_eq!(decision, io("popup terminal disconnected"));
+    assert_eq!(settled, Settled::InputTerminalLost);
+    assert_eq!(settled.confirm(PopupDecision::Approved), io(lost));
+    assert_eq!(
+        settled.confirm(refused("operator denied request")),
+        io(lost)
+    );
+    assert_eq!(
+        settled.confirm(PopupDecision::TimedOut),
+        PopupDecision::TimedOut
+    );
+    assert_eq!(
+        settled.confirm(PopupDecision::DeniedTail),
+        PopupDecision::DeniedTail
+    );
+    assert_eq!(settled.confirm(io("cause")), io(&format!("cause; {lost}")));
+}
+
+#[test]
+fn popup_failed_display_reads_no_answer() {
+    // Nobody reads the capture pipe. The first write fails before the input is armed.
+    let (answers, _open) = preloaded(b"yes\n");
+    let retained = answers.try_clone().unwrap();
+    let (reader, output) = rustix::pipe::pipe().unwrap();
+    drop(reader);
+    let adapter = Recorded::new(|_, _| None);
+    let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+    let talk = Talk::start(new_slot(), dynamic, answers, output, LIMIT);
+    assert!(!talk.at_question());
+    let (decision, settled) = talk.finish();
+    assert!(
+        matches!(&decision, PopupDecision::Io(detail) if detail.starts_with("failed to write tmux popup output")),
+        "{decision:?}"
+    );
+    assert_eq!(settled, Settled::Verified);
+    assert_eq!(adapter.count("discard_input"), 0);
+    assert_eq!(available(&retained), b"yes\n", "the answer stays unread");
+
+    // A failed input flush never reaches the question.
+    let terminal = Terminal::open(|_| {});
+    let adapter = Recorded::new(|operation, _| (operation == "discard_input").then_some(Errno::IO));
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(new_slot(), adapter, input, output, LIMIT);
+    assert!(!talk.at_question());
+    let (decision, settled) = talk.finish();
+    assert!(matches!(decision, PopupDecision::Io(_)), "{decision:?}");
+    assert_eq!(settled, Settled::Verified);
+    let shown = String::from_utf8(terminal.shown()).unwrap();
+    assert!(!shown.contains("Approve"), "no question: {shown:?}");
+}
+
+#[test]
+fn tmux_stream_owner_restores_before_release() {
+    // Every refused endpoint is refused before it is displayed on, armed or read.
+    let directory = tempfile::TempDir::new().unwrap();
+    let file =
+        |name: &str| -> OwnedFd { File::create(directory.path().join(name)).unwrap().into() };
+    let fifo = directory.path().join("fifo");
+    make_fifo(&fifo);
+    let open = |path: &str, flags| rustix::fs::open(path, flags, Mode::empty()).unwrap();
+    let null = || open("/dev/null", OFlags::RDWR);
+    let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let terminal = Terminal::open(|_| {});
+    let (pipe_reader, _pipe_writer) = preloaded(b"");
+    let slave_name = rustix::termios::ttyname(&terminal.slave, Vec::new()).unwrap();
+    let slave_only_readable = open(
+        slave_name.to_str().unwrap(),
+        OFlags::RDONLY | OFlags::NOCTTY,
+    );
+    let read_write_fifo = open(fifo.to_str().unwrap(), OFlags::RDWR);
+    let outputs: [(&str, OwnedFd); 8] = [
+        ("null device", null()),
+        ("regular file", file("output")),
+        ("terminal master", terminal.master.try_clone().unwrap()),
+        ("socket", socket.into()),
+        ("read end", pipe_reader),
+        ("read-only terminal", slave_only_readable),
+        ("read/write FIFO", read_write_fifo),
+        ("other device", open("/dev/zero", OFlags::RDWR)),
+    ];
+    for (label, output) in outputs {
+        let (answers, _open) = preloaded(b"yes\n");
+        let retained = answers.try_clone().unwrap();
+        let status = rustix::fs::fcntl_getfl(&retained).unwrap();
+        let adapter = Recorded::new(|_, _| None);
+        let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+        let slot = new_slot();
+        let talk = Talk::start(slot, dynamic, answers, output, LIMIT);
+        assert!(!talk.at_question(), "{label}");
+        let (decision, settled) = talk.finish();
+        assert!(
+            matches!(&decision, PopupDecision::Io(detail) if detail.starts_with("popup stream refused")),
+            "{label}: {decision:?}"
+        );
+        assert_eq!(settled, Settled::Verified, "{label}");
+        assert_eq!(adapter.log.lock().unwrap().len(), 0, "{label} was used");
+        assert_eq!(available(&retained), b"yes\n", "{label}");
+        assert_eq!(rustix::fs::fcntl_getfl(&retained), Ok(status), "{label}");
+        assert!(slot.acquire().is_ok(), "{label}: untouched streams return");
+    }
+    // The write end of a pipe is no input, and one pipe is not both directions.
+    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    let wrong_input = Talk::start(
+        new_slot(),
+        system(),
+        writer.try_clone().unwrap(),
+        terminal.duplicate(),
+        LIMIT,
+    );
+    assert!(matches!(wrong_input.finish().0, PopupDecision::Io(_)));
+    let aliased = Talk::start(new_slot(), system(), reader, writer, LIMIT);
+    assert!(matches!(aliased.finish().0, PopupDecision::Io(_)));
+
+    // Null input is a complete denial, a regular file can never prove an approval.
+    let finite = |input: OwnedFd| {
+        Talk::start(new_slot(), system(), input, terminal.duplicate(), LIMIT)
+            .finish()
+            .0
+    };
+    assert_eq!(finite(null()), refused("operator closed prompt (EOF)"));
+    let answers = directory.path().join("answers");
+    fs::write(&answers, "yes\n").unwrap();
+    let unproven = "popup input source cannot prove that no further input arrived";
+    assert_eq!(
+        finite(File::open(&answers).unwrap().into()),
+        PopupDecision::Io(unproven.to_string())
+    );
+    fs::write(&answers, "yes\nno\n").unwrap();
+    let decision = finite(File::open(&answers).unwrap().into());
+    assert_eq!(decision, PopupDecision::DeniedTail);
+}
+
+#[test]
+fn tmux_named_fifo_admission_requires_private_owner() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let make = |name: &str, mode: u32| {
+        let path = directory.path().join(name);
+        make_fifo(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    let open = |path: &std::path::Path, flags| {
+        rustix::fs::open(path, flags | OFlags::NONBLOCK, Mode::empty()).unwrap()
+    };
+    let terminal = Terminal::open(|_| {});
+    // The private parent (0700) does not make a permissive FIFO private.
+    for mode in [0o644, 0o620, 0o602] {
+        let path = make(&format!("open_{mode:o}"), mode);
+        let input = open(&path, OFlags::RDONLY);
+        let retained = input.try_clone().unwrap();
+        let writer = open(&path, OFlags::WRONLY);
+        assert_eq!(rustix::io::write(&writer, b"yes\n"), Ok(4));
+        let output = terminal.duplicate();
+        let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+        let (decision, _) = talk.finish();
+        assert_eq!(
+            decision,
+            PopupDecision::Io(
+                "popup stream refused: named FIFO is not private to this user".to_string()
+            )
+        );
+        assert_eq!(available(&retained), b"yes\n", "no byte was consumed");
+    }
+
+    // Admitted: the first writer leaves after its line and another one reconnects in the window.
+    let path = make("private", 0o600);
+    for (reconnects, expected) in [
+        (false, PopupDecision::Approved),
+        (true, PopupDecision::DeniedTail),
+    ] {
+        let input = open(&path, OFlags::RDONLY);
+        let writer = open(&path, OFlags::WRONLY);
+        let output = terminal.duplicate();
+        let talk = Talk::start(new_slot(), system(), input, output, LIMIT);
+        assert!(talk.at_question());
+        assert_eq!(rustix::io::write(&writer, b"yes\n"), Ok(4));
+        drop(writer);
+        let second = reconnects.then(|| {
+            let second = open(&path, OFlags::WRONLY);
+            assert_eq!(rustix::io::write(&second, b"n"), Ok(1));
+            second
+        });
+        let (decision, settled) = talk.finish();
+        assert_eq!((decision, settled), (expected, Settled::Verified));
+        drop(second);
+    }
+}
+
+#[test]
+fn popup_output_is_bounded_and_keeps_the_callers_signal_mask() {
+    use nix::sys::signal::SigSet;
+    let blocked = SigSet::thread_get_mask().unwrap();
+    let clock = Clock::default();
+    let within = |span| clock.now().plus(Duration::from_millis(span)).unwrap();
+    // A full pipe that nobody drains ends at the limit.
+    let (reader, writer) = rustix::pipe::pipe().unwrap();
+    let flags = rustix::fs::fcntl_getfl(&writer).unwrap();
+    rustix::fs::fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+    let limit = within(40);
+    let text = vec![b'x'; 1 << 20];
+    assert_eq!(
+        write_bounded(&writer, &text, &clock, limit),
+        Err(PopupDecision::TimedOut)
+    );
+    assert!(!clock.now().is_before(limit));
+    let _ = available(&reader);
+    // The same amount passes while a reader drains it.
+    let drain = std::thread::spawn(move || {
+        let mut total = 0;
+        let mut chunk = [0; 65_536];
+        while let Ok(count @ 1..) = rustix::io::read(&reader, &mut chunk) {
+            total += count;
+        }
+        total
+    });
+    assert_eq!(write_bounded(&writer, &text, &clock, within(5_000)), Ok(()));
+    drop(writer);
+    assert_eq!(drain.join().unwrap(), text.len());
+    let mask = SigSet::thread_get_mask().unwrap();
+    assert_eq!(mask, blocked, "only the stream thread blocks SIGPIPE");
+}
+
+#[test]
+fn popup_refuses_a_stopped_terminal_without_resuming_it() {
+    let terminal = Terminal::open(|_| {});
+    rustix::termios::tcflow(&terminal.slave, rustix::termios::Action::OOff).unwrap();
+    let before = terminal.settings();
+    let adapter = Recorded::new(|operation, _| {
+        assert!(!operation.starts_with("discard"));
+        None
+    });
+    let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let talk = Talk::start(new_slot(), dynamic, input, output, LIMIT);
+    assert!(!talk.at_question());
+    let (decision, settled) = talk.finish();
+    let suspended = "popup terminal output is suspended or unavailable";
+    assert_eq!(decision, PopupDecision::Io(suspended.to_string()));
+    assert_eq!(settled, Settled::Verified);
+    assert_eq!(terminal.settings(), before);
+    assert_eq!(terminal.shown(), b"");
+    // Only the fixture owner resumes it. Then the same terminal works.
+    rustix::termios::tcflow(&terminal.slave, rustix::termios::Action::OOn).unwrap();
+    assert_eq!(ask(&terminal, b"yes\r"), PopupDecision::Approved);
+}
