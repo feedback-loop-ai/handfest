@@ -4,7 +4,7 @@
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `77b81c18d`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `77b81c18d`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
 The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
 
@@ -23,6 +23,9 @@ cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
 cargo test --locked -p handfest-ledger --test lost_checkpoint_tests
 cargo test --locked -p handfest-ledger --test lost_checkpoint_tests \
     lost_published_revocation_refuses_writes_and_witnessed_audit -- --exact --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --bin handfest \
+    hf107_downstream_ledger_error_example -- --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --bin handfest hf107_downstream_ledger_error_example
 # SC-019 holds without the witness feature; the witnessed refusal lines need it.
 cargo test --locked -p handfest-cli --test repair_cli_tests
 cargo test --locked -p handfest-cli --features witness-ots --test repair_cli_tests
@@ -92,6 +95,8 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 | `abort_before_staged_removal_publishes_once` | After the append | `already_published`, one record |
 | `failed_publication_returns_checkpoint_unpublished` | Append error | `Committed`, charge kept, writes refused until repair |
 | `failed_mark_and_append_returns_unmarked` | Rename and append errors | `CommittedUnmarked` |
+| `failed_mark_and_retention_is_not_plain_success` | A revocation: the mark fails, the append succeeds, the retention rename fails; then only the directory sync after that rename fails | `CommittedUnmarked` both times, never a revocation ID. The log holds one line. In the first, writes are refused and repair reports `already_published`; in the second nothing is staged |
+| `first_covering_record_is_retained` | A published revocation; a permit that covers none; under `BatchEvery(2)` without revocation anchoring, a revocation and then the permit that anchors | Copies for the first and the last, none for the other permits |
 | `commit_error_after_persist_keeps_record` | Commit, then report an error | `CommittedWithError`, staged file kept and marked, repair covers it once |
 | `commit_error_without_persist_leaves_prior_state` | Report an error without committing | The present storage error, no staged file, the next write goes on |
 | `commit_error_unreadable_keeps_record` | Report an error and fail the reading | `Unknown`, staged file kept |
@@ -130,6 +135,8 @@ The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step
 | `older_log_with_older_ledger_refuses` | Copy ledger and log, then publish a revocation, once by repair and once by its writer; restore both | `not_in_log`; a control without writer retention fails the second |
 | `missing_or_empty_log_refuses` | Log removed, then emptied, also beside a ledger with no permit or revocation | `not_in_log`, not `missing_sidecar` and not zero checkpoints |
 | `restored_v1_copy_refuses_audit_and_transition` | A v1 ledger beside a retained copy its log lacks | Witnessed audit and transition return the error; writers return `TransitionRequired` |
+| `batched_permit_record_that_first_covers_a_revocation_is_kept` | `BatchEvery(2)` without revocation anchoring: copy ledger and log, revoke, permit until a record is published; restore both | `not_in_log` from writers and witnessed audit. A control that keeps copies only for revocation writers and repair passes the audit, so it fails the test |
+| `revocation_published_before_transition_is_held` | Transition a copy of `v1_sum` with its log; then put `v1_sum_before_revocation` and the first log line in its place | Witnessed audit and transition refuse `not_in_log`. A control whose transition keeps no copy fails |
 | `damaged_copy_refuses` | Changed byte, truncated, empty, two lines, wrong suffix, mode 000, symlink, directory | The named fault for each, also while the log still holds the record. Run the mode case as a user that the mode binds |
 | `lost_record_comes_before_unpublished_record` | A faulty copy and a staged file | Writers return `PublishedRecordLost`; repair returns it and leaves the staged file |
 | `set_aside_record_is_not_required` | Set aside a partly staged and a complete unconfirmed record | Writes and audit pass. A control that requires them fails |
@@ -141,6 +148,20 @@ The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step
 | `many_copies_are_all_checked` | At least 64 witnessed revocations | All present passes; removing any one line names that copy |
 
 The command-line suite repeats the refusal lines, exit statuses, the `lost_checkpoints` array and the repair and transition codes.
+
+### Changed expectations in existing suites
+
+These existing cases remove or rewrite a log line that first covered a revocation, so with the retained copies present they now meet `PublishedRecordLost` first. Each asserts that error, then deletes the copies, which is the case of someone who removed the protection, and keeps its present assertion unchanged.
+
+| Suite | Test |
+| --- | --- |
+| `witness_tests.rs` | `tampered_prev_record_hash_record_hash_non_monotonic_and_zero_receipt_hash_fail_closed` |
+| `witness_tests.rs` | `detects_revocation_tip_hash_mismatch_duplicate_seq_and_invalid_record_hash`, in its duplicate-sequence and invalid-hash steps |
+| `witness_tests.rs` | `sync_strict_tail_truncation_and_expected_checkpoint_head`, in its revocation step |
+| `witness_rollback_tests.rs` | `batch_every_policy_enforces_tail_coverage_and_sidecar_presence_on_reads_and_writes`, steps 1 to 3 |
+| `witness_rollback_tests.rs` | `batch_every_sync_revocations_only_fails_closed_for_missing_and_empty_sidecar` |
+
+This list comes from reading the tests. The baseline inventory and the first run settle it; a further case that fails for this reason is adapted the same way, and any other changed expectation is a defect. `witness_tests.rs` has 1,999 lines, so its builders move into the shared module first.
 
 ### Commit errors without a checkpoint
 
@@ -159,6 +180,8 @@ A control that keeps a host's failure prefix, and one that reports a persisted w
 `repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness. The command needs no witness feature to repair, but the witnessed `check` and `revoke` lines exist only in a `witness-ots` build; their refusal comes before any `ots` call. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. The refusal is one line for a path ending in a newline, and its command runs under `sh`. A test in `main_tests.rs` renders the `check` and `revoke` lines for every `UnpublishedState` and requires that only `Committed` says no new revoke is needed and that `CommittedUnmarked` and `Unknown` say to revoke again after a restore. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. A hard link to a set-aside file is included. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
 `transition_cli_tests` covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
+
+`transition_boundary_tests` also covers the transition's copies. `transition_keeps_copies_of_first_covering_records` transitions `v1_sum` (one copy) and `v1_revoked` (two), each byte-identical to its log line, with the log unchanged. `refused_transition_leaves_no_copy` runs every refusal and fails the making of the second copy, the directory sync and the commit, and finds no `.published-` or `.copying` file that was not there before. In `transition::tests`, a child killed at each point of the copying leaves only whole copies of logged lines, or a `.copying` file that nothing reads, and a rerun completes with the same files.
 
 `transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log`, `transition_refuses_log_ahead_of_ledger`, `transition_refuses_unpublished_checkpoint`, `transition_batch_every_accepts_within_threshold` and `transition_batch_every_refuses_beyond_threshold`. The last two cover the latest permit at N-1 and N positions past the last checkpoint, a missing log below N, and uncovered revocations with and without anchoring of revocations; the accepted ledger then gains a checkpoint.
 
@@ -200,6 +223,11 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Remove the retained-copy check | `lost_published_revocation_refuses_writes_and_witnessed_audit` |
 | Skip the check in witnessed verification only, then in writers only | the audit and the write assertions of the same test |
 | Remove the staged revocation record instead of retaining it | the writer-published case of `older_log_with_older_ledger_refuses` |
+| Retain only for the records of revocation writers and repair | `batched_permit_record_that_first_covers_a_revocation_is_kept` |
+| Keep no copy in the transition | `revocation_published_before_transition_is_held` |
+| Write the transition's copy directly at its retained name | the killed-child copy case in `transition::tests` |
+| Leave the copies of a refused transition | `refused_transition_leaves_no_copy` |
+| Report plain success when a revocation's mark and retention both fail | `failed_mark_and_retention_is_not_plain_success` |
 | Retain a published record under the set-aside name | `lost_published_revocation_refuses_writes_and_witnessed_audit` |
 | Require set-aside records in the log | `set_aside_record_is_not_required` |
 | Skip a copy that is not a regular file or cannot be read | `damaged_copy_refuses` |
@@ -246,7 +274,8 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - The `04f08b8` program is refused with every row and schema object unchanged. The `77b81c18d` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
-- Every record that repair published or found published, and every published revocation, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
+- Every record that repair published or found published, and every record that first covered a revocation, those of a v1 log at its transition included, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
+- `hf107_downstream_ledger_error_example` compiles the page's example with the new arms, and its control still fails.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 

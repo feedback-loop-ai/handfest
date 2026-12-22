@@ -2,7 +2,7 @@
 
 ## Decision
 
-Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep the record of every published revocation, and every record that repair publishes, as a copy beside the log, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
+Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep every published record that is the first to cover a revocation, and every record that repair publishes, as a copy beside the log, also for the records a v1 log holds at the transition, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
 
 The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below:
 
@@ -18,6 +18,8 @@ The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-1
 - `commit_tx_or_rollback_guard` in `sqlite.rs` treats every `COMMIT` error as nothing persisted.
 - `verify_policy_tail_coverage` in `anchored.rs` has a `BatchEvery` arm that accepts uncovered records below its threshold.
 - `Decimal::checked_add` is exact and returns nothing when the result does not fit.
+- `record_revocation` in `anchored.rs` anchors nothing under `BatchEvery` without `sync_revocations`, and `build_checkpoint_from_hashes` in `checkpoint_store.rs` puts the current revocation tip into the record of a later permit.
+- `hf107_downstream_ledger_error_example` in the CLI `main_tests.rs` compiles an exhaustive `LedgerError` match printed in `docs/reference/verified-evidence.md`, so a new variant breaks a test unless that page changes.
 - `audit_snapshot_with_witness` in the CLI passes `require_strict_tail=true`, so a permit or revocation after the last record fails. `witness_cli_tests.rs` requires that failure for a truncated log, which looks the same as a log that never covered those records.
 
 The main tradeoff is cost against what an auditor can rely on. The design changes a public receipt type across four hosts, adds a checkpoint field and rebuilds the layout. In return an earlier program cannot quietly keep writing, and one retained checkpoint covers carried amounts, later charges and refusal text.
@@ -192,13 +194,24 @@ The outcome is separate from `CheckpointUnpublished`, whose states tell an opera
 
 ### A log that loses a saved record
 
-A line that repair synced can still be lost, after a failed sync, and a restored older ledger then agrees with the shortened log. An earlier draft stated that case in the documentation and kept a copy that nothing read. The operator rejected that on 2026-12-22: every witnessed write and audit must refuse until someone has investigated, and a revocation reported as stored must not go unenforced under a passing witnessed audit, with or without an older log. The retained copy is now read. The choices left were what else to remember, where, and how the refusal ends.
+A line that repair synced can still be lost, after a failed sync, and a restored older ledger then agrees with the shortened log. The operator ruled on 2026-12-22 that every witnessed write and audit must then refuse until someone has investigated, and that a revocation reported as stored must not go unenforced under a passing witnessed audit, with or without an older log. The retained copy is what every witnessed operation reads. The choices left were what else to remember, where, and how the refusal ends.
 
 **Which records must stay.**
 
 - **Those that repair published or found published (simplest).** It covers the failed sync. A revocation that its own writer published and reported as stored would still vanish when an older ledger and an older log are restored together. Rejected.
-- **Those, and the record of every published revocation.** Chosen. It costs a rename in place of a removal, one small file for each revocation, and reading those files on each witnessed operation.
+- **Those, and the records that revocation writers publish.** Right under strict witnessing. A `BatchEvery` host that does not anchor revocations first covers them with the record of a later permit, which that rule would not keep. Rejected.
+- **Those, and every record that is the first to cover a revocation.** Chosen. One comparison of `revocation_seq` with the record before it, the same for writers and the transition. It costs a rename in place of a removal, at most one small file for each revocation, and reading those files on each witnessed operation.
 - **Every published record.** It would also detect the loss of permits, and so spent budget, after such a restore. One file and one read for each permit ever witnessed grows without bound on the path of every write. Restored budget stays the planning revision's boundary, found by a head kept elsewhere. Rejected; the ruling speaks of records that repair published and of revocations.
+
+**Records published before this change.** A v1 log can hold revocations that an earlier program reported as stored.
+
+- **Keep nothing for them (simplest).** No new write path, but an older ledger with an older log would drop such a revocation under a passing witnessed audit. Rejected by the ruling.
+- **A separate command that makes the copies.** It can be forgotten, and until it runs the protection is absent. Rejected.
+- **Make them in the transition, from the log it has just verified.** Chosen. The transition is already required once per ledger. It is the one writer of a retained name that has no staged file, so it writes a temporary file, syncs it and renames it: a partly written copy at a retained name would refuse every later witnessed write. It makes the copies after every check and before the commit, and removes its own if the run fails.
+
+A log that was moved aside or deleted before the transition, or one kept at a library host's own path, is not read, so its revocations get no copy. FR-028 requires that to be stated.
+
+**When a revocation may be reported as plainly stored.** The log line is not enough, since it can be lost. A writer therefore reports success only with a mark or a confirmed copy. Treating a published line as success, which the earlier design did, leaves an unmarked staged record that an operator could set aside on a restored ledger while its revoker was told nothing. Rejected; the writer returns `CommittedUnmarked`.
 
 **Where it is remembered.**
 
@@ -217,7 +230,7 @@ A line that repair synced can still be lost, after a failed sync, and a restored
 - **A command that releases a copy.** Typed and checkable, but it is one more thing to run when writes stop, and it would look like a second repair. Rejected.
 - **A documented manual procedure.** Chosen. Appending the copy keeps the protection. Moving the copy out gives it up, visibly, with the file kept. Both need only the authority that could delete the copy anyway.
 
-**What this does not solve.** Deleting or renaming the copies, restoring the whole directory, and copying ledger and log elsewhere without them all remove the protection. Records published before this change have none, earlier programs read none, and a copy holds hashes, so it shows that a write is missing and cannot restore the ledger.
+**What this does not solve.** Deleting or renaming the copies, restoring the whole directory, and copying ledger and log elsewhere without them all remove the protection. A revocation that no record covered has none, nor has one whose log the transition did not see, earlier programs read none, and a copy holds hashes, so it shows that a write is missing and cannot restore the ledger.
 
 ### Checkpoint publication
 
