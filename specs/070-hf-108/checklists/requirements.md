@@ -1,6 +1,6 @@
 # HF-108 requirements checklist
 
-These checks cover the wording and traceability of the requirements, read against the specification, design and open tasks and against source on the planning revision. They record no implementation progress and no test result. Nothing was compiled and no test was run; only the document checks of the quickstart and the structural artifact gate were run, the former on the unchanged tree, where they fail. Current main was not examined and the two external issues cited by the brief were not read. [Specification](../spec.md) · [Design contract](../contracts/README.md) · [Verification quickstart](../quickstart.md) · [Open tasks](../tasks/handfest.md)
+These checks cover the wording and traceability of the requirements, read against the specification, design and open tasks and against source on planning revision 66c296fc5c576d98834a63d4e45ac88495b1d6da, which contains main 77b81c18d7a02b0979e6d5b4a2559ae901d36a36. They record no implementation progress and no test result. Nothing was compiled and no Rust or hook test was run; only the document checks of the quickstart and the structural artifact gate were run, the former on the unchanged tree, where all of them fail. The two external issues cited by the brief were not read. [Specification](../spec.md) · [Design contract](../contracts/README.md) · [Verification quickstart](../quickstart.md) · [Open tasks](../tasks/handfest.md)
 
 ## US1 Owner authority
 
@@ -31,18 +31,27 @@ These checks cover the wording and traceability of the requirements, read agains
 
 - [X] FR-012 lists the unchanged formats, rows and entry points and the identical-history receipt condition. T009 keeps signatures, and T011, T016, T020, T023, T031 and T032 prove it.
 - [X] FR-013 separates the explicit unpinned option from policy-free library calls and states what neither establishes. T034, T035 and T036 implement it, with every policy-free entry point listed in the design. T014, T016, T018, T032 and T033 prove it.
-- [X] FR-014 enumerates the documentation content. T024 and T036 to T038 implement it, and T030 and T039 check it. T037 names each existing statement that the design says becomes false, and T039 runs the documentation checks against them, with T001 recording their failure on the parent.
+- [X] FR-014 enumerates the documentation content. T024 and T036 to T038 implement it, and T030 and T039 check it. T037 names each existing statement that the design says becomes false or incomplete, the folder guide and the decision-receipt and verified-evidence references included, and T039 runs the documentation checks against them, with T001 recording their failure on the parent.
 - [X] SC-005 fixes the baseline, step count, permit and denial counts, grant digest and controls. The digest matched the fixture on this revision. The twelve-step sequence was not rerun, and T001 captures it on the integrated parent before any change. T014, T032 and T033 assign the proofs.
 
 ## Existing callers and commit order
 
-- [X] The design's hook suite edits are assigned: the environment setup to T018, the two direct MCP calls to T020 and the template rule with its self-tests to T024, which also keeps a negative case for the value bounds assert that the added flag would otherwise shift. The suite, the direct calls and the closed flag sets were read on this revision. The suite was not run.
+- [X] The design's hook suite edits are assigned: the environment setup to T018, the two direct MCP calls to T020 and the template rule with its self-tests to T024, which also keeps a negative case for the value bounds assert that the added flag would otherwise shift. The suite, the direct calls, the closed flag sets and the self-test lists were read on this revision. The suite was not run.
 - [X] The two unit fixtures inside product source directories are assigned to the product tasks of their commits, T015 and T022, with assertions unchanged, proved by T016 and T023 and listed in TA-2. The CheckArgs literals and the Cli literal were located by text search on this revision.
 - [X] The check command split that keeps run and main.rs inside their ceilings is carried in T015, and the move of the disposable ots stub to one shared file is carried in T025, which edits the witness tests after T016. The feature-gated callers that ci.yml does not run are named in T016 and TA-8.
 - [X] The task list follows the design's commit order and names the two breakages that no CI gate observes: the benchmark scripts, one of which the tag-only release workflow exercises, and the shipped templates.
 
+## Review points and unmerged work
+
+- [X] Revoked chains on policy-bound paths (FR-009, SC-003, SC-006): the forwarding calls were read in the merged source for the check command, both ledgers, the engine, both proxy builders and the three entry files, and the planned calls follow the design. The HF-109 evaluators add none, since no surface uses them. The task list names a test for each call, assigns it to a proof task that can reach that code and has T041 remove each forwarding separately. The controls have not been run.
+- [X] A fixed resource ID in tool listing (FR-011): T026 names one omitted and one listed tool. With the ID dropped, the omitted example of the data model would be listed.
+- [X] The bounded policy read (FR-001): T012 reads through one function over any reader and T013 observes the bytes taken, so an unbounded read changes the result.
+- [X] An invalid tenant beside a single-tenant policy (FR-002, SC-004): the contracts state which refusal wins and T013 requires both codes.
+- [X] The evidence requirement after chain replacement (FR-007, FR-011): T013 covers replacement in the engine and T026 a file reload, each with a permit that meets a requirement. The file reload exists only in the MCP proxy, so the reload test named by the guard table is in T026.
+- [X] The statements that depend on the unmerged HF-110, HF-910, HF-907 and HF-904 are listed with their tasks. Only the merges in the history of main and the local branches were read for their absence.
+
 ## Prerequisite and recorded decisions
 
-- [X] The HF-107 prerequisite and the operator decision allowing planning on the unmerged candidate are stated, with the revision assumptions (RA-1 to RA-13, DA-1 to DA-14 and TA-1 to TA-10) and the recheck after HF-107 merges in the specification, design plan and tasks.
+- [X] HF-107 has shipped and is in the planning revision. The task list keeps it as the prerequisite of T001, records the operator decision that allowed planning on the unmerged revision and carries the revision assumptions (RA-1 to RA-13, DA-1 to DA-14 and TA-1 to TA-10) and their recheck on the delivery parent. Baselines, inventories and every check that needs a build are left open.
 - [X] The operator ruling C of 2026-12-22 on a missing policy is carried into the failure table, FR-002, FR-011, FR-013, FR-014 and SC-005 and into the tasks without change.
 - [X] The design's table of first review findings was compared row by row with the tasks: the eight rows that ask for a task change are carried, and the provenance row asks for none. Whether this resolves each finding is for the independent analysis, which has not rerun.
