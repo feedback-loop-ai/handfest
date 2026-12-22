@@ -122,7 +122,7 @@ This specification was written at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, th
 | RA-9 | No other roadmap delivery is present, including HF-102 revocation precedence, HF-109 receipts and HF-110 reconciliation | FR-008, FR-012, Non-goals |
 | RA-10 | `specs/070-hf-108` is free. `069-hf-107` is the only newer delivery record and delivery branch visible here | Delivery record |
 | RA-11 | Likely change sites are close to the 800-line ceiling: `crates/handfest-cli/src/main.rs` 797, `crates/handfest-ledger/src/sqlite.rs` 791, `crates/handfest-core/src/gate.rs` 769. `run` in the CLI `main.rs` is 100 lines, at the function limit | Design and tasks, SC-006 |
-| RA-12 | A witnessed ledger can have witnessing turned off, in which case it delegates to the inner ledger's evaluation. The witnessed `check` path is compiled only with the optional `witness-ots` feature, which CI does not enable | FR-011, SC-003, SC-006 |
+| RA-12 | A witnessed ledger can have witnessing turned off, in which case it delegates to the inner ledger's evaluation. The witnessed `check` path is compiled only with the optional `witness-ots` feature, which `ci.yml` does not enable. The release workflow builds all features | FR-011, SC-003, SC-006 |
 | RA-13 | The KeyId syntax accepts `*`. The shipping verifiers inspected derive hexadecimal key values, so none can produce it | FR-004, failure cases |
 
 ## Recheck after HF-107 merges
