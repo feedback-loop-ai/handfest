@@ -1089,6 +1089,19 @@ fn journal_retained_by_an_open_reader_is_reused_and_never_closed_early() {
         assert_eq!(retained(), (0, journals), "{caller:?}");
     }
 
+    // A file that an open handle counts is kept even when no path reaches it any more.
+    let alias = dir.path().join("alias.sqlite-journal");
+    fs::hard_link(&db, &alias).unwrap();
+    assert!(matches!(
+        probe_rollback_journal_once(reg, &alias, ReadCaller::Reader),
+        Err(LedgerError::Integrity(_))
+    ));
+    assert_eq!(retained(), (0, 4));
+    fs::remove_file(&alias).unwrap();
+    fs::remove_file(&db).unwrap();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (0, 4));
+
     drop(ro);
     assert_eq!(retained(), (0, 0));
 }
