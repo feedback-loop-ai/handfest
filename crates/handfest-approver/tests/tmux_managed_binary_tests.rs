@@ -533,6 +533,8 @@ mod processes {
         let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
         let recovery = child_of(job.child.id()).unwrap();
         let worker = child_of(recovery).unwrap();
+        // The report of the question has passed by then. Only the watched channel shows the loss.
+        std::thread::sleep(Duration::from_millis(300));
         job.child.kill().unwrap();
         let lost = Instant::now();
         assert_eq!(job.finish().0, None);
