@@ -88,7 +88,7 @@ A control can fail only if its test supplies the input that separates the two be
 | Label refusals at core, anchors, ledger and CLI | The case variants include `Human` for actor kind and `LOCAL_KEY` for assurance. |
 | `hf902_signature_syntax_classification` | An odd-length text holding a non-hex byte, `0G0`, classified as odd length; a text with two invalid bytes, classified at the first offset. |
 | `hf902_exact_length_signature_schemes` | For `ed25519` and `piv-ed25519`, on a grant and a revocation: an uppercased copy of the envelope's valid signature, asserted to differ from the original, and that signature with one character replaced by `g`. Both are 128 characters and give `expected lowercase hexadecimal digits only`. A 126-character text holding `g` gives the length message. |
-| `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length; even text over the limit holding `g`, which reports the limit. |
+| `hf902_variable_length_signature_schemes` | For `fido2-ed25519` and `webauthn-p256`, on both acts: empty, odd, and within-limit uppercase and non-hex text; odd text over the limit, which reports odd length; even text over the limit holding `g`, which reports the limit. For `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519`, on both acts: empty, odd, uppercase and non-hex text, each with its exact message, so that a private copy of the shared rule in the anchor decoder is detected. |
 | `hf902_envelope_check_order` | Both labels invalid, on both acts, at three places. Direct verification reaches validation. `verify_verifier_postconditions` and `verify_revocation_verifier_postconditions` are called directly with the proof of the unaltered envelope, because verification would refuse first. `attach_mandate_evidence` and `attach_revocation_evidence` each take a fresh token from the unaltered envelope. All report the actor kind. |
 | `hf902_row_check_order` | Two faults in each adjacent pair of the load order: assurance and actor kind, actor kind and signer key, signer key and signature text, then signature text with the now stale entry hash. |
 
@@ -175,9 +175,9 @@ Use a disposable copy of the candidate. Show the named tests passing, apply one 
 | Change one of the nine spellings in `format_actor_kind` or `format_assurance` | Core, anchor and ledger literal tests; for actor kinds also the CLI test |
 | Make the core `parse_actor_kind` also accept `Human` | Core, anchor, ledger and CLI label refusal tests |
 | Make the core `parse_assurance` also accept `LOCAL_KEY` | Core, anchor and ledger label refusal tests |
-| Remove the empty guard of `validate_signature_hex` | Core classification and ledger write and reload tests |
-| Remove the odd-length guard of `validate_signature_hex` | Core classification and ledger write and reload tests |
-| Remove the digit check of `validate_signature_hex` | Core classification and ledger write and reload tests |
+| Remove the empty guard of `validate_signature_hex` | Core classification and ledger write and reload tests; `hf902_variable_length_signature_schemes` for `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519` |
+| Remove the odd-length guard of `validate_signature_hex` | Core classification and ledger write and reload tests; `hf902_variable_length_signature_schemes` for `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519` |
+| Remove the digit check of `validate_signature_hex` | Core classification and ledger write and reload tests; `hf902_variable_length_signature_schemes` for `ssh-sk-ed25519`, `ssh-sk-p256` and `openpgp-ed25519` |
 | Move the digit check of `validate_signature_hex` above its odd-length guard | `hf902_signature_syntax_classification` |
 | Remove the length comparison of `validate_lower_hex_exact` | `hf902_exact_length_signature_schemes` |
 | Remove the digit check of `validate_lower_hex_exact` | `hf902_exact_length_signature_schemes`: the uppercase copy now verifies and the `g` case reports the `hex` crate's text |

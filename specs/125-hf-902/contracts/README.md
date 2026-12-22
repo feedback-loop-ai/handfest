@@ -19,6 +19,7 @@ No signature, type, command or option is added or changed. The delivery pins the
 | --- | --- |
 | Core syntax check | `SignatureHexError::Empty`, `OddLength { bytes }`, `InvalidDigit { offset }` |
 | Ledger write and load | `LedgerError::Integrity("invalid revocation signature_hex: expected non-empty even lowercase hex")` |
+| Core evidence views, grant and revocation | `EvidenceBindingError::InvalidSignatureHex(cause)`, where the cause is the core refusal above. Anchors report it as `AnchorError::EvidenceBinding`. Existing HF-107 tests pin both. |
 | Exact-length decoders | `AnchorError::InvalidSignature` with `expected 128 lowercase hex chars, got N` or `expected lowercase hexadecimal digits only` |
 | Variable-length decoders | `AnchorError::InvalidSignature` with `expected non-empty lowercase hex string`, `expected even-length lowercase hex string, got N chars` or `expected lowercase hexadecimal digits only` |
 | Bounded decoders, over limit | `AnchorError::InvalidSignature` with `hex payload length A bytes exceeds maximum M bytes` |
