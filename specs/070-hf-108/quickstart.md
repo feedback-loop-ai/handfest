@@ -140,5 +140,7 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty | hook case `hf108 unpinned value` |
 | Hook recognizes `trust_config_failed` and its codes | hook case `hf108 startup codes` |
 | Hook exactly-one check | hook case `hf108 hook choice` |
+| Hook forwards the tenant, dropped and then sent under another flag name | `hf108_hook_shared_cases`, on `permit_two_tenants` and `other_tenant_owner` |
+| Hook forwards the policy, replaced by `--unpinned` | `hf108_hook_shared_cases`, on `other_owner` |
 | Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |
 | Templates name a policy | `assert_mcp_args_safe` on the shipped templates, and hook case `hf108 template flags` on the installed copies |

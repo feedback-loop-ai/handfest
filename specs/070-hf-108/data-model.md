@@ -86,10 +86,21 @@ Subsumption uses the existing `ResourceSel::subsumes`. The overlap test is a new
 | Example, chain rooted in Bob, resource from arguments | Result |
 | --- | --- |
 | Rule `*` owned by Alice, rule `acme/app` owned by Bob | Omitted, the refusing rule covers the admitting one |
+| Rule `acme/*` owned by Alice, rule `acme/app` owned by Bob, grant `ON */app` | Omitted, only because the refusing rule covers the admitting one |
 | Rule `acme/*` owned by Alice, rule `*` owned by Bob, grant `ON acme/app` | Omitted, the refusing rule covers the grant |
 | Rule `other/*` owned by Bob, grant `ON acme/*` | Omitted, no common resource |
 | Rule `acme/*` owned by Alice, rule `*` owned by Bob, grant `ON *` | Listed, `other/x` is permitted |
 | Rule `acme/*` owned by Bob, grant `ON */app` | Listed, `acme/app` is permitted |
+
+Three of these rows are the fixtures of the guard controls, because each stays omitted through one clause alone. Removing that clause must list the tool.
+
+| Clause | Fixture | Test |
+| --- | --- | --- |
+| A refusing rule subsumes `q` | Rules `acme/*` and `acme/app`, grant `ON */app` | `hf108_discovery_covering_rule` |
+| A refusing rule subsumes `p` | Rules `acme/*` and `*`, grant `ON acme/app` | `hf108_discovery_covered_grant` |
+| No string matches both | Rule `other/*`, grant `ON acme/*` | `hf108_discovery_disjoint_grant` |
+
+The first row of the example table cannot serve the covering-rule control: there `*` also subsumes every grant pattern.
 
 ### Consequences to document
 
