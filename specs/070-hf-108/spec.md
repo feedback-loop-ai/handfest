@@ -150,7 +150,7 @@ Before implementation starts, on the main revision that contains the shipped HF-
 | 6 | RA-10 holds, RA-11 changed | Done |
 | 7 | The analysis of this planning run judges these corrections. The task list asks for a new one if the delivery parent differs | **Open** |
 
-The commission says that HF-107 changed the revocation and witness paths after the draft revision. This checkout does not show that for product source: between `3581cdd17` and `77b81c1` the ledger and CLI witness code is identical, and the one revocation change is HF-102 in `crates/handfest-core/src/revocation.rs`. Any HF-107 change to those paths was therefore already in the draft revision.
+The commission says that HF-107 changed the revocation and witness paths after the draft revision. This checkout does not show that for product source: between `3581cdd17` and `77b81c1` the ledger and CLI witness code is identical, and the one revocation change is HF-102 in `crates/handfest-core/src/revocation.rs`. Any HF-107 change to those paths was therefore already in the draft revision. Clarification repeated the comparison and agrees: the commits after `3581cdd17` change revocation tests under the ledger, CLI and MCP crates, but no ledger, CLI, PEP or proxy product source.
 
 ### Design rows
 
@@ -163,7 +163,7 @@ Design owns these. DA-1, DA-3, DA-4, DA-8 to DA-11 and DA-14 hold by reading. DA
 | D-3 | DA-7 | The new guide `docs/guides/folder.md` runs `handfest check` at lines 110 and 119 and starts `handfest-mcp` at lines 196 to 207. Add it to the manifest, the documentation work and its proof. Without the added setting all three refuse |
 | D-4 | DA-12 | `README.md` has no dependency graph and no command of a gated binary now. Drop that graph correction and its documentation check, which can never pass. In `ARCHITECTURE.md` the `CLI -->` edges are at lines 89 to 92 and the `tools/list` sentence at line 176. `docs/security-model.md` lines 17 and 124 and `docs/reference/cli.md` lines 5, 225, 252 and 276 hold. A new diagram at `ARCHITECTURE.md:7` shows enforcement without a policy step; decide whether to extend it |
 | D-5 | Plan and research wording | Both give HF-107's open review as a reason not to edit `evidence.rs`. HF-107 has shipped. The choice can stand on another reason |
-| D-6 | Guard table | [Review finding 1](#review-findings-at-bbb4b0e) needs a control for each forwarding call. None is listed for the policy rule's call into the existing gate, or for the merge of supplied revocations inside the ledger's policy transaction. The revocation options of the MCP, exec and HTTP binaries have `revoked_static` cases but no listed control |
+| D-6 | Guard table | [Review finding 1](#review-findings-at-bbb4b0e) needs a control for each forwarding call. Controls are missing for calls 6, 7, 8 and 10 of the [forwarding calls](#forwarding-calls) |
 | D-7 | Shared revoked rows | The cutoff must be at or before the evaluation time (HF-102). On a witnessed ledger the revocation must be recorded through the same witness setting, or the missing checkpoint refuses the call before any ruling |
 | D-8 | Contracts resolution table | The single-tenant case of `trust_tenant_forbidden` is listed above `trust_tenant_invalid`, which wins for it. Split that row |
 | D-9 | Revision text | Plan, research and quickstart still describe the draft revision. Name the planning revision |
@@ -188,10 +188,10 @@ None of these four is merged. Each statement below assumes its absence.
 
 | Story | What depends on it | If it lands first |
 | --- | --- | --- |
-| HF-110, persisted charge commitments | FR-009, FR-010 and FR-012: the ledger writes v1 receipts whose denial reason carries the policy cause, and schema and rows do not change. SC-005's receipt hashes. DA-4, DA-5 and both ledger splits | Return to specification if the ledger then writes v2 receipts: a v2 denial has a closed code and no text, so FR-010's cause cannot be recorded. Both change the same ledger transaction |
+| HF-110, persisted charge commitments | FR-009, FR-010 and FR-012: the ledger writes v1 receipts whose denial reason carries the policy cause, and schema and rows do not change. SC-005's receipt hashes. In the design, the unchanged state of the [data model](data-model.md#state-and-constraints), the old-ledger row of [contract compatibility](contracts/README.md#compatibility), DA-4, DA-5 and both ledger splits. In the tasks, T009 to T011 and the baseline of T001 and T032. Its [brief](../../backlog/stories/HF-110.md) persists charges in the decision transaction, so the policy path would have to persist them too, with none for a denial | Return to specification if the ledger then writes v2 receipts: a v2 denial has a closed code and no text, so FR-010's cause cannot be recorded. Both change the same ledger transaction |
 | HF-910, ledger lock and journal errors on slow storage ([record](../../docs/reference/p256-conformance.md#failed-attempts)) | SC-003's concurrency trial, where a ledger error fails the trial, SC-006's workspace tests and the test run at each commit | Recheck the trial and the gates. Until then they can fail on a slow disk for reasons outside HF-108. This story neither fixes nor waives that |
-| HF-907, popup confirmation | No requirement and no planned product path | Only `Cargo.lock` may need merging |
-| HF-904, installed guidance for a custom home | The installer, template and plugin guide work of FR-014 and its installed-copy check. Its brief is not in this checkout | Recheck `plugins/install.sh`, the templates and the plugin guides |
+| HF-907, popup confirmation | No requirement and no planned product path ([brief](../../backlog/stories/HF-907.md)) | `Cargo.lock` or a shared document may need merging, and DA-12 line numbers may move |
+| HF-904, installed guidance for a custom home | The installer, template and plugin guide work of FR-014, the installed-template row of contract compatibility, and T024, T030 and T038 ([brief](../../backlog/stories/HF-904.md)) | Recheck `plugins/install.sh`, the templates, the installed `SKILL.md` files and the plugin guides. The policy path that the templates name must follow the selected home |
 
 ## Clarifications
 
@@ -254,7 +254,24 @@ Commits `12d3409` and `2834f36` answer the five points. Each answer was read aga
 | 2, low: fixed resource ID in tool listing | Confirmed. With the ID dropped, the omitted example of the data model is listed, so the control can fail |
 | 3, low: bounded read | Confirmed. The counting reader makes an unbounded read return another error and take more bytes |
 | 4, info: invalid tenant with a single-tenant policy | Confirmed: the invalid tenant wins, stated in the contracts and tested by T013. Table wording in D-8 |
-| 5, info: evidence requirement after chain replacement | Confirmed: after a reload, a denial shows that the policy still applies and a permit that meets a requirement shows that the evidence survived |
+| 5, info: evidence requirement after chain replacement | Confirmed: after a reload, a denial shows that the binding still applies and a permit that meets a requirement shows that the evidence survived. Requirements cannot be lost apart from the binding, which holds the whole policy as one value |
+
+#### Forwarding calls
+
+Every call that carries revocations toward a permit on a planned policy-bound path, read on the planning revision. Controls are those of the [guard table](quickstart.md#guard-removal). Pre-gate denials and the discovery status check do not consult the policy and cannot permit, so they are not listed.
+
+| Call | Forwarding call | Source today | Listed control |
+| --- | --- | --- | --- |
+| 1 | `check` without a witness, supplied files into the ledger | `cmd_check` in `crates/handfest-cli/src/main.rs:591` and `:611`; `witness.rs:153` | Yes |
+| 2 | `check --witness ots` | `witness.rs:174`, feature `witness-ots` | Yes |
+| 3 | Witnessed ledger, `Disabled` return | `crates/handfest-ledger/src/anchored.rs:172` | Yes |
+| 4 | Witnessed ledger, atomic evaluation | `anchored.rs`, the `AtomicEvalRequest` of the same method | Yes |
+| 5 | Recorded revocations loaded in the transaction | `crates/handfest-ledger/src/sqlite.rs:251` | Yes |
+| 6 | Supplied revocations merged with the recorded ones | `sqlite.rs:252` | **No** |
+| 7 | Merged set passed from the transaction to the rule | `sqlite.rs:254`, planned as `TrustBinding::authorize` | **No** |
+| 8 | Policy rule into the existing gate | planned in `crates/handfest-core/src/trust.rs` | **No** |
+| 9 | Engine into the ledger | `crates/handfest-pep/src/engine.rs:176` | Yes |
+| 10 | Revocation option of each enforcement binary and `with_revocations` of the engine and proxies | `handfest-mcp` `main.rs:259`, `proxy.rs:123`; `handfest-exec` `main.rs:223`; `handfest-http` `main.rs:228`, `proxy.rs:148`; `engine.rs:82` | **No** |
 
 ### Checked
 
@@ -266,4 +283,5 @@ Commits `12d3409` and `2834f36` answer the five points. Each answer was read aga
 - Compatibility: FR-012, US4 and SC-005. The fixture digest matches. The twelve-step baseline was not rerun.
 - Clarification of the revised specification: all nine first-review findings have a row above, and RA-1, RA-11, RA-12 and RA-13 match source. Both `check` modes require a ledger, so each can record a denial. The every-hop binding rule agrees across the failure table, FR-007, FR-008, FR-010 and SC-002. No new question arose. Nothing was compiled or run.
 - Delivery prerequisites: HF-107, shipped, and the recheck list above, carried out against main `77b81c1` as far as reading allows.
+- Clarification of the specification rechecked on the planning revision: the product diff from `3581cdd17` to `77b81c1`, the revocation forwarding calls, the reload, discovery, bounded-read and tenant-precedence answers, the manifest count of 50 existing and 24 free paths, the fixture digest and the unmerged-story briefs. The rows owed by design and tasks change no requirement. No new question arose. Nothing was compiled or run.
 - Measurable success: SC-001 to SC-006. SC-001 now names the omitted-fact case, and the US2 example no longer implies that two key schemes can sign the same words.
