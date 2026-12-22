@@ -34,7 +34,7 @@ Where several fields are faulty, the first one listed is reported. "Signature" m
 | --- | --- |
 | Direct envelope verification, both acts | After canonical words and proof shape: actor kind, assurance, signer key, signature. Each scheme verifier reads the signature itself, after the shared envelope checks. |
 | Registry verification (`AnchorRegistry`), both acts | Signer key syntax and scheme support, then the direct order |
-| Verifier postconditions (`verify_verifier_postconditions`, `verify_revocation_verifier_postconditions`) | Signer key (it parses and matches the proof), actor kind, assurance |
+| Verifier postconditions (`verify_verifier_postconditions`, `verify_revocation_verifier_postconditions`) | Signer key (it parses, the proof matches it, and the proof matches the key the canonical words name), actor kind, assurance |
 | Evidence attachment (`attach_mandate_evidence`, `attach_revocation_evidence`) | Signer key syntax, actor kind, assurance, signature text |
 | Evidence binding (`authenticate_mandate_evidence`, `authenticate_revocation_evidence`, and the postconditions of a result with an attachment) | Assurance, then signature text. Authentication always reads the text; the postconditions read it only for a result that carries an attachment. |
 | Ledger row load | After the row's chain, identity and words checks: assurance, actor kind, signer key, signature text, entry hash |

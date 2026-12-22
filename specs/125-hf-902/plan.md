@@ -8,7 +8,7 @@ The tradeoff: consistency and check order stay proven by tests and mutation cont
 
 A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run of this delivery against independently written spellings, and it exercises `human` and `local_key` alone. This delivery compares the other seven spellings with `f49a673` by no run of its own. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier test-only probes of the anchor and ledger codecs on that revision, covering all nine spellings and 49 refusals. The evidence may cite them as baseline observations, not as delivery evidence. Any other statement about the seven rests on reading that revision's sources and says so.
 
-This design rests on source reading and Git queries. It was first drawn on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c` and rechecked on the planning revision. The planning authors built and tested nothing. One planning review compiled the affected crates offline from an archive of `3581cdd17`. That is not gate evidence, and core shipping source has changed since. No Rust toolchain is reachable from the seat that rechecked this design, so no compile of the planning revision is claimed, and the gates on the prepared revision remain delivery work. The search and scope blocks of the [quickstart](quickstart.md) pass on this checkout; the scope block's final comparison, of the planning revision with a head that changes planning files alone, proves nothing yet.
+This design rests on source reading and Git queries. It was first drawn on the then unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c` and rechecked on the planning revision. The planning authors built and tested nothing. One planning review compiled the affected crates offline from an archive of `3581cdd17`, and core shipping source has changed since. The seat that wrote this design has no Rust toolchain. That limits the seat, not the workspace: the review of `befb953`, whose product tree is that of the planning revision, reports that one of its seats built offline with cargo 1.98.0. That build records no command or result here. Neither compile is gate evidence, and the gates on the prepared revision remain delivery work. The search and scope blocks of the [quickstart](quickstart.md) pass on this checkout; the scope block's final comparison, of the planning revision with a head that changes planning files alone, proves nothing yet.
 
 ### Existing source
 
@@ -69,7 +69,7 @@ Each row is an order listed under FR-004. "Places" are the shipping functions th
 | Direct: labels and signer key, then signature | The twelve verifier functions: grant and revocation for Ed25519 (shared with PIV), OpenPGP, ssh-sk Ed25519, ssh-sk P-256, FIDO2 and WebAuthn | Signature text `0G` with, in turn, an invalid actor kind, an invalid assurance and a signer key that parses and matches the words but has the undecodable value `00`. All seven schemes, both acts. |
 | Direct: P-256 key, then signature | `verify_ssh_sk_p256`, `verify_revocation_ssh_sk_p256`, WebAuthn `verify_envelope` | The `00` key with `0G`, as above |
 | Registry: signer key, then the direct order | `AnchorRegistry::verify`, `AnchorRegistry::verify_revocation` | Invalid actor kind with a key that does not parse, and with an unsupported scheme |
-| Postconditions: signer key, actor kind | The two `..._postconditions_header` functions (key parse) and the two `enforce_..._identity_postconditions` functions (key match) | Invalid actor kind with a key that does not parse, and with a key that differs from the proof |
+| Postconditions: signer key, actor kind | The two `..._postconditions_header` functions (key parse) and the two `enforce_..._identity_postconditions` functions (two key matches: envelope, then canonical words) | Invalid actor kind with a key that does not parse, with a key that differs from the proof, and with a key that the proof matches but the canonical words do not name |
 | Postconditions: actor kind, assurance | The two `enforce_..._identity_postconditions` functions | Both labels invalid |
 | Evidence attachment: signer key, actor kind, assurance | `parse_signed_header_fields` | Each adjacent pair invalid, on both attach functions |
 | Evidence attachment: assurance, signature text | `attach_mandate_evidence`, `attach_revocation_evidence` | Invalid assurance and `0G` |
@@ -81,6 +81,10 @@ Each row is an order listed under FR-004. "Places" are the shipping functions th
 | Canonical syntax: odd length, first invalid byte | `validate_signature_hex` | `0G0` |
 
 The pair empty then odd length is exempt in the canonical syntax check and the bounded decoder: empty text has even length, so no input is faulty in both. Removal controls still prove each guard.
+
+Both postcondition functions match the proof's signer key twice before they read the actor kind: against the envelope, then against the key the canonical words name. An envelope key that differs from the proof stops at the first match, so it cannot see a read placed between the two. The third input of that row takes the result of the unaltered envelope and gives the envelope's `signer_key` and the result's public `proof.signer_key` the same second valid key, while the words still name the first. It reports `ProofSignerMismatch` with source `Mandate` for a grant and `Revocation` for a revocation, and each act has a control that moves the actor-kind read between the matches.
+
+The measure is the order of the listed steps. Where one step makes several checks, such as reading a label and then comparing it, no detection is claimed of another step moved between them, apart from this signer case. The evidence records that limitation.
 
 An evidence token sealed with no verified property and no claim yields no attachment. The binding tests therefore seal one verified property, and first assert that the result carries an attachment.
 
@@ -115,6 +119,17 @@ These are source and Git readings. A row with work left open is not done.
 | DA-05 | Holds: all eight paths are free. | Check again. |
 | DA-06 | Holds: anchor, ledger and CLI shipping source is unchanged since `3581cdd17`. Core `revocation.rs` changed which of two admitted envelopes a snapshot keeps; `validate_verified_revocation`, which the ledger write calls first, is unchanged. No new deciding place was found. | Repeat on the prepared revision. |
 | DA-07 | Holds: `exercise_authenticated_pair` still supplies a malformed proof with `0G`. | Run the test. |
+
+### Second review return
+
+The four points at information level that the review of `befb953` left, as recorded in the [specification](spec.md#second-review-return). The design answers them as follows. Nothing here has been run.
+
+| Finding | Design answer |
+| --- | --- |
+| `postcondition-actor-kind-move-between-signer-checks` | The third input and the two controls under [Check orders](#check-orders), with the limitation for other checks inside one step. |
+| `quickstart-mktemp-scratch-not-persistent` | What a later command reads stays in the ignored `.brokkr/state/hf902`, and each [quickstart](quickstart.md#setup) block that uses it sets the path again. Mutation edits are recorded with `diff -ru`, because Git does not see those copies. |
+| `toolchain-reachability-understated` | The paragraph under [Approach](#approach) limits the missing toolchain to the authoring seat. The task list and checklist belong to the tasks phase. |
+| `da03-sqlite-ledger-sources-wording` | No change: DA-03 here already names the identical files. |
 
 ### Unmerged stories
 
@@ -153,4 +168,4 @@ Commands, mutation controls and the cross-revision procedure are in [quickstart]
 | SC-007 | Inauthentic record loads, inspects as absent for all six requirements and fails verification with `AnchorError::InvalidSignature`; the valid record verifies through the verifier call; through the binary, stored records of all four actor kinds verify again and the inauthentic one is refused by ID; existing HF-107 evidence tests pass unchanged. |
 | SC-008 | Each A31 and C8 entry has severity, observation, definitions, both uses, test names, revision and limitation, and its commands reproduce on the candidate. |
 | SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty; from the prepared revision the only changes under `crates/` are added files, and both diffs have controls that report differences; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |
-| SC-010 | Every row of [Check orders](#check-orders) passes, and reversing its pair at each listed place, in a disposable copy, fails a named test. The exempt pair has removal controls alone. |
+| SC-010 | Every row of [Check orders](#check-orders) passes, and reversing its pair at each listed place, in a disposable copy, fails a named test, as does moving either actor-kind read between the two signer matches. The exempt pair has removal controls alone. |

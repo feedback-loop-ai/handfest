@@ -11,7 +11,7 @@ The story adds no type, column or persisted state. It constrains existing values
 | `ActorKind::Human`, `Org`, `Agent`, `Service` | `human`, `org`, `agent`, `service` |
 | `AssuranceLevel::LocalKey`, `CryptoWallet`, `Passkey`, `SubstantialEidas`, `QualifiedQes` | `local_key`, `crypto_wallet`, `passkey`, `substantial_eidas`, `qualified_qes` |
 
-Both enums are closed. Matching is byte exact, with no trimming, case folding, alias or normalization. The nine spellings, the two syntax rules above the schemes and the order in which faulty fields are reported are all constraints to preserve; none is stored as state of its own.
+Both enums are closed. Matching is byte exact, with no trimming, case folding, alias or normalization. The nine spellings, their byte-exact matching, the canonical signature syntax and the order in which faulty fields are reported are all constraints to preserve; none is stored as state of its own.
 
 ### Signature text
 
@@ -45,4 +45,4 @@ The `revocations` table holds `seq`, `prev_entry_hash`, `entry_hash`, `revocatio
 
 ### Transient test state
 
-The drivers read `HF902_WRITE_DB` or `HF902_READ_DB` (public record), `HF902_PAIRS_WRITE_DB` or `HF902_PAIRS_READ_DB` (pairs) and `HF902_FIXTURE` (fixture path on a tree without it). A write path must not exist and a read path must exist. Setting both members of a pair is a test failure. With neither set, the test writes and reads inside its own temporary directory, so normal test runs exercise it. Each run prints its role and path, and the pair run prints all 20 revocation IDs and entry hashes before its first assertion. Databases and archive trees stay outside the repository.
+The drivers read `HF902_WRITE_DB` or `HF902_READ_DB` (public record), `HF902_PAIRS_WRITE_DB` or `HF902_PAIRS_READ_DB` (pairs) and `HF902_FIXTURE` (fixture path on a tree without it). A write path must not exist and a read path must exist. Setting both members of a pair is a test failure. With neither set, the test writes and reads inside its own temporary directory, so normal test runs exercise it. Each run prints its role and path, and the pair run prints all 20 revocation IDs and entry hashes before its first assertion. Databases and archive trees of the cross-revision runs stay in the ignored `.brokkr/state/hf902`, out of every diff and commit.
