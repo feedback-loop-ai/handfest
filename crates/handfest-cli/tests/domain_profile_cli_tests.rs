@@ -1464,3 +1464,76 @@ fn legacy_checks_reproduce_the_frozen_verdicts_and_receipts() {
         assert_eq!(receipts[0].receipt_hash.to_string(), hash);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn approval_requests_for_profiled_drafts_leave_no_envelope() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use handfest_approver::daemon::{ApproverDaemon, BoundSocket, SocketMode};
+    use handfest_approver::prompt::{
+        ApprovalOutcome, ApprovalPrompt, PromptError, WysiwysPromptView,
+    };
+
+    struct Approving(Arc<AtomicUsize>);
+    impl ApprovalPrompt for Approving {
+        fn prompt(&mut self, _: &WysiwysPromptView) -> Result<ApprovalOutcome, PromptError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(ApprovalOutcome::Approved)
+        }
+    }
+
+    let bench = Bench::new();
+    fs::set_permissions(bench.dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = fs::canonicalize(bench.dir.path())
+        .unwrap()
+        .join("approver.sock");
+    let bound = BoundSocket::bind(&socket, SocketMode::OwnerOnly).unwrap();
+    let prompts = Arc::new(AtomicUsize::new(0));
+    let prompt = Approving(prompts.clone());
+    let mut daemon =
+        ApproverDaemon::new(actor(0), prompt, "local-ed25519", Duration::from_secs(10)).unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            daemon.serve_one(bound.listener()).unwrap();
+        }
+    });
+    let request = |draft: &str, extra: &[&str]| {
+        let mut args = vec!["request", "--socket", socket.to_str().unwrap()];
+        args.extend([
+            "--mandate",
+            draft,
+            "--valid-from",
+            START,
+            "--valid-until",
+            END,
+        ]);
+        args.extend(extra);
+        bench.run(&args)
+    };
+    let draft = words(&[mail(0, TERMS)]).remove(0);
+    bench.put("profiled.hf", &draft);
+    for extra in [&["--out", "signed.json"][..], &[]] {
+        let refused = request("profiled.hf", extra);
+        assert_eq!((refused.code, refused.stdout.as_str()), (Some(1), ""));
+        assert!(
+            refused.stderr.contains("invalid_mandate"),
+            "{}",
+            refused.stderr
+        );
+        assert!(refused.stderr.contains("profile_context_required"));
+        assert!(!bench.path("signed.json").exists());
+        assert_eq!(prompts.load(Ordering::SeqCst), 0);
+    }
+    let legacy = words(&[Hop(None, 0, TERMS.into())]).remove(0);
+    bench.put("legacy.hf", &legacy);
+    let approved = request("legacy.hf", &["--out", "signed.json"]);
+    let id = MandateId::sha256(legacy.as_bytes());
+    assert_eq!(approved.succeeded(), format!("{id}\n"));
+    assert!(bench.path("signed.json").exists());
+    server.join().unwrap();
+    assert_eq!(prompts.load(Ordering::SeqCst), 1);
+}

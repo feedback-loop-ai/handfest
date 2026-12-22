@@ -943,3 +943,52 @@ fn serve_until_restores_listener_blocking_mode_for_subsequent_serve_one() {
         .expect("serve_one must succeed instead of failing with WouldBlock");
     server.join().unwrap();
 }
+
+#[test]
+fn profiled_drafts_are_refused_before_the_prompt_and_unprofiled_ones_still_sign() {
+    let (_dir, dir_path) = restricted_tempdir();
+    let sock_path = dir_path.join("profiled.sock");
+    let bound = BoundSocket::bind(&sock_path, SocketMode::OwnerOnly).unwrap();
+    let (signer, sign_calls) = CountingSigner::new([0x53; 32]);
+    let legacy = non_canonical_draft(&signer.key_id());
+    let digest = "a".repeat(64);
+    let profiled = legacy.replacen(
+        "HANDFEST v1  \n",
+        &format!("HANDFEST v1\nPROFILE ops.v1 sha256:{digest}\n"),
+        1,
+    );
+    let ast = parse_mandate(&profiled).unwrap();
+    assert!(ast.profile().is_some() && !profiled.contains("LIMIT"));
+    let canonical = try_render_canonical(&ast).unwrap();
+    let prompt = RecordingPrompt::new(Ok(ApprovalOutcome::Approved));
+    let mut daemon =
+        ApproverDaemon::new(signer, prompt, "local-ed25519", Duration::from_secs(5)).unwrap();
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            daemon.serve_one(bound.listener()).unwrap();
+        }
+        daemon
+    });
+
+    let send = |mandate_text: String| {
+        let request = SignRequest {
+            mandate_text,
+            valid_from: 100,
+            valid_until: 200,
+            anchor_id: None,
+        };
+        request_signature(&sock_path, &request, Some(Duration::from_secs(5))).unwrap()
+    };
+    for draft in [profiled, canonical] {
+        let SignResponse::Error { code, message } = send(draft) else {
+            panic!("profiled draft was not refused");
+        };
+        assert_eq!(code, ERR_INVALID_MANDATE);
+        assert_eq!(message, "profile_context_required");
+        assert_eq!(sign_calls.load(Ordering::SeqCst), 0);
+    }
+    assert!(matches!(send(legacy), SignResponse::Approved { .. }));
+    let daemon = server.join().unwrap();
+    assert_eq!(daemon.prompt().seen.len(), 1);
+    assert_eq!(sign_calls.load(Ordering::SeqCst), 1);
+}
