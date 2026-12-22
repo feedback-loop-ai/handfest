@@ -10,6 +10,8 @@ Keep a single procedure body in the operator guide and pin its exact reviewed by
 
 The reader’s record name may already be taken in a legacy home, since [initialization](../../crates/handfest-cli/src/init.rs#L151) accepts an agent key there. The metadata checks of the lookup would admit a private key file and then read it. Refuse the entry before the reader is published, and remember a passed check with an empty file whose name carries the home’s identity. The important tradeoff is repeat installation against simplicity. Refusing every existing entry needs no new state but breaks the idempotent refresh that the brief requires. The evidence file keeps refresh working, at the cost of one more persisted public file and a refusal after a copy or restore that changes the directory identity. [Reservation contract](contracts/README.md#reserved-reader-record-name)
 
+Add the preview to the [CLI reference](../../docs/reference/cli.md) as a fifteenth delivery path and compare that entry with the built binary. The tradeoff is a wider approved path list against a reference that claims to cover every subcommand and would otherwise be wrong on delivery. The comparison sits in the Rust preview tests, which already have the built binary. Every preview value is a string parsed at run time, so status 2 means a wrong argument shape and status 1 a refused value. [Reference entry](contracts/README.md#cli-reference-entry)
+
 ## Alternatives
 
 | Alternative | Tradeoff |
@@ -26,6 +28,8 @@ The reader’s record name may already be taken in a legacy home, since [initial
 | Infer earlier publication from the installed skills or templates | No new file. Selecting another installation rewrites the skills, so the evidence is lost, and reading file contents at another name can reach an operator file as well. |
 | Store a digest or marker text inside the evidence file | Could record the reader version. Checking it means opening an entry at a second name that could itself hold private data. A name and metadata suffice for the question asked. |
 | Check again just before publication | Narrows but cannot close the window, and a late refusal would follow managed writes. The stated limitation covers it. |
+| Leave the CLI reference out and record a follow-up | Keeps fourteen paths. The delivery gate then forbids correcting the reference in this story, and the repository ships an incomplete one. |
+| Check the reference entry by review only | No test code. A later flag or status change would leave the entry stale without a failing check. |
 | Record opens with `strace` | Attributes processes and sees failed attempts. It needs an extra tool and ptrace permission, and resolving relative paths and descriptors in its output is fragile. `inotify` is available to the standard library on the Linux checks and watches the object through any spelling. |
 
 ## Evidence
@@ -85,4 +89,6 @@ An offline test of the existing [argument parser](../../crates/handfest-cli/src/
 ## Reserved name and recorder calibration
 
 On Linux, disposable probes ran the proposed Bash presence test against a regular file, FIFO, directory, symbolic link, dangling link and second hard link at the reserved name, and against an absent name. It reported each entry present and the absent name absent, with no `inotify` open or access event on any entry. An unlistable home failed the chain, which the installer must treat as indeterminate by checking status. In a separate probe a `cat` of the name, and of a second hard link to it, produced open and access events, while a listing and `stat` produced none on the entry. These observations support the mechanism only. SC-010 must repeat them with the real installer and lookup on the delivered revision. No installer change exists yet.
+
+A further probe on Linux found that `inotify_add_watch` returns `EACCES` for a directory once its read permission is removed, and for a file inside it once search permission is removed. Watches added before the mode change stayed live: they reported the open and read of a marker in a mode 0300 home. The permission trials therefore add their watches first.
 

@@ -39,6 +39,8 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 - Harness file destinations stay under the installing user's home. Script defaults, active policy preservation, modes, packaged configuration placeholders, key schemes, and template and hook formats keep their existing contracts. The Claude hook's existing colon-separated chain cannot represent a colon within a mandate filename or parent directory. JSON/TOML argument arrays and shell quoting are independent of that delimiter. Use Python 3's standard library for the operator-side JSON check. The installer remains independent of the JSON reader. Simultaneous installers have no added coordination contract. [Installer](../../../plugins/install.sh) · [Claude hook `resolve_chain`](../../../plugins/claude-code/hooks/pre-tool-use.sh)
 - Install over a prior copy with the same selected location to refresh the instructions and templates. Keep the bootstrapped profile and existing active policy. Refresh any user-adopted config deliberately using the new guidance, preserving local edits and replacing the example actor argument only if needed. No schema or ledger migration is required.
 - The corrected installer adds one refusal and one public file. A selected home that already holds anything at `profile-reader.v1.confirmed` is refused unless it carries the installer’s [publication evidence](#reserved-reader-record-name) for that same physical directory. A first successful install adds one empty 0644 evidence file to the selected home. Repeat installations keep it unchanged. A home copied or restored to a new device or inode identity, with a record present, is refused until the operator retires the record.
+- The corrected installer refuses a selected home that it cannot search or list, because it cannot tell whether the reserved name is in use. The existing installer restored mode 0700 on such a home and continued. The operator restores their own read and search access and runs it again.
+- `preview-revocation` is an added subcommand. Existing subcommands, their flags and outputs are unchanged, and the [CLI reference](#cli-reference-entry) records the addition.
 
 ### Selected staging configuration
 
@@ -498,6 +500,29 @@ Use `handfest preview-revocation --by-kind KIND --by-name=NAME --by-key PUBLIC_I
 Keep dispatch in the existing CLI and isolate the argument record and conversion in its preview module. Use the shared actor-kind parser, core KeyId and MandateId parsers, strict RFC 3339 UTC parser, ActorDecl without attributes, RevocationTarget and RevocationAst constructors, then `try_render_canonical_revocation`. No alternate encoder for canonical words, time or quoting. Serialize the exact UTF-8 byte slice as one JSON array with a final transport LF. Human-readable text is reviewed only after the installed display checks. The command requires no home, input file, stdin, private key, agent or device. A valid preview is neither a grant nor a verified signature. Keep the existing signer, writer, domain policy and ledger behavior intact. Invalid input or output failure must produce nonzero status and no successful handoff. No command, flag or output change to existing operations.
 
 After explicit review, preserve every original public operand and checked binding. Run the same preview again and require byte equality with the approved snapshot before releasing an inert or human vector. For an eligible signer under the existing checks, the explicit actor kind, name, effective time, target and optional reason in the writer must yield exactly those text bytes. Enforce the separate post-writer body comparison regardless of earlier preview success. A changed input, missing capability or disagreement stops the operation.
+
+### CLI reference entry
+
+`docs/reference/cli.md` documents the preview as shipped. Add `### handfest preview-revocation` under the `handfest` section, name the preview in the binary summary, and name both of its outputs in the general account of subcommand output. The entry lists exactly the long flags the built command accepts apart from `--help`: `--timestamp-only`, `--by-kind`, `--by-name`, `--by-key`, `--effective`, `--target-key`, `--target-mandate` and `--reason`. It states which belong to each operation, which are required, and that values starting with a minus sign use the equals form. It takes no shared signer flag. Qualify the reference’s revision note so that it does not claim this entry was checked at the revision it names.
+
+Both operations read values as strings and parse them with the shared parsers inside the preview module. A wrong argument shape is therefore a Clap error, and a refused value is a runtime error. The entry records these outcomes in a table.
+
+| Case | Exit status | Output |
+| --- | --- | --- |
+| Rendering success | 0 | One LF-terminated line on stdout holding a JSON array of integer octets. Empty stderr. |
+| `--timestamp-only` success | 0 | One LF-terminated canonical decimal integer on stdout. Empty stderr. |
+| `--help` | 0 | Plain-text usage on stdout. |
+| Usage error: unknown or duplicate flag, missing flag value, mixed operations, missing rendering option, both or neither target, non-UTF-8 value | 2 | Plain-text diagnostic on stderr. Empty stdout. |
+| Refused value: timestamp (an explicit empty value included), actor kind, name, KeyId, mandate ID, reason or rendering | 1 | `error: <message>` on stderr. Empty stdout. |
+| Output write or flush failure | 1 | `error: <message>` on stderr where it can still be written. No success status. |
+
+Write stdout with checked writes and a checked flush, never with `println!`, so a closed or full output returns status 1. The entry also states the read-only limits: no home, input file, stdin, ledger, socket, signer, key material or device, and no grant or verified signature. Timestamps follow the existing core domain from year 0000 through 9999.
+
+The check lives in `crates/handfest-cli/tests/revoke_preview_tests.rs`. It reads this entry from the workspace, compares its flag list with the long flags printed by the built command’s `--help`, runs a success, a refused value and a usage error for each operation, and compares status and framing with the table. Its comparison takes the entry text as an argument, so removing a flag, adding one, or changing a status or framing row in an in-memory copy must each fail.
+
+### Argument parse harness
+
+`Cli` is private to the `handfest` binary crate, so an integration test cannot call `Cli::try_parse_from`. Put the harness in a `#[cfg(test)]` module of `crates/handfest-cli/src/revoke_preview.rs`, which as a child of the crate root can see `Cli` and `parse_timestamp_arg`. It parses built-in literal vectors in an ordinary `cargo test`. The observer in `plugins/tests/test-operator-handoffs.py` also writes the vectors it captured to a private file, names that file in an environment variable and runs that one test by its exact name, locked and offline. The test then parses the captured vectors instead. The observer requires a successful status and a report of exactly one passed test, so a filter that matches nothing cannot pass. Nothing is dispatched.
 
 ### Profile name operands
 
