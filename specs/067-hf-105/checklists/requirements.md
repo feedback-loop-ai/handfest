@@ -19,3 +19,5 @@ Checked items cover verified requirement quality and task traceability. All 23 d
 - [X] Review 825 requires each of seven recorder claims to be withdrawn individually and the task-mark baseline corrected. T023 identifies the seven labels, scopes all 28 artifacts to their recorded comparison revision, retains the separate member and chief positions and preserves historical failures. It requires a direct approval-to-actual-delivery comparison for all 23 marks. The separate post-verification journal comparison binds the verified descendant to that approval and the report's final test SHA.
 
 T015 specifies two independently observed archive entry names and wrong-name controls for FR-004. T022 and T023 cover each parent edge in both FR-006 history ranges and require separate reverted-marker evidence.
+
+FR-006 and SC-006 separate the approval-to-test command from the full delivery command. The first accepts open task marks. The second requires all marks, the exact approved paths and every edge in both ranges.
