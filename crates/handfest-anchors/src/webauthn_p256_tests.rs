@@ -879,3 +879,205 @@ fn revocations_verify_under_their_own_challenge_domain_only() {
         })
     );
 }
+
+/// Asserts every field of a verified mandate against the public envelope that carried it.
+fn assert_p256_mandate(signed: &SignedMandate, verified: &VerifiedMandate) {
+    let expected = VerifiedMandate {
+        ast: handfest_core::cnl::parse_mandate(&signed.canonical_words).unwrap(),
+        proof: VerifiedAnchorProof {
+            anchor_id: signed.anchor_id.clone(),
+            assurance: AssuranceLevel::Passkey,
+            signer_key: signed.signer_key.parse().unwrap(),
+            actor_kind: handfest_core::ActorKind::Human,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+        },
+    };
+    assert_eq!(verified, &expected);
+}
+
+/// Checks each adapter result exactly before recording it for the offline replay.
+pub(crate) struct AdapterRecorder {
+    check: &'static str,
+    records: Vec<serde_json::Value>,
+    accepted: usize,
+}
+
+impl AdapterRecorder {
+    pub(crate) fn new(check: &'static str) -> Self {
+        Self {
+            check,
+            records: Vec::new(),
+            accepted: 0,
+        }
+    }
+
+    /// `refusal` is the replay outcome and the exact diagnostic, or `None` for an acceptance.
+    pub(crate) fn record(
+        &mut self,
+        case: &'static str,
+        signed: &SignedMandate,
+        actual: Result<VerifiedMandate, AnchorError>,
+        refusal: Option<(&'static str, &str)>,
+    ) {
+        let check = self.check;
+        println!(
+            "HF105-ACTUAL {check} {case} signature_hex={} result={actual:?}",
+            signed.signature_hex
+        );
+        let (status, outcome) = match (&actual, refusal) {
+            (Ok(verified), None) => {
+                assert_p256_mandate(signed, verified);
+                self.accepted += 1;
+                ("accept", "VerifiedMandate")
+            }
+            (Err(error), Some((outcome, message))) => {
+                let expected = AnchorError::InvalidSignature(message.to_owned());
+                assert_eq!(error, &expected, "{check} {case}");
+                ("refuse", outcome)
+            }
+            _ => panic!("{check} {case}: expected refusal {refusal:?}, observed {actual:?}"),
+        };
+        self.records.push(serde_json::json!({
+            "check": check, "case": case, "status": status, "outcome": outcome
+        }));
+    }
+
+    /// Requires exactly the named cases in order, then prints them with their totals.
+    pub(crate) fn finish(self, inventory: &[&str]) {
+        let recorded: Vec<_> = self.records.iter().map(|row| &row["case"]).collect();
+        assert_eq!(recorded, inventory, "{} case inventory", self.check);
+        for row in &self.records {
+            println!("HF105 {row}");
+        }
+        let executed = self.records.len();
+        let counts = serde_json::json!({
+            "declared": executed,
+            "executed": executed,
+            "accepted": self.accepted,
+            "refused": executed - self.accepted,
+            "unsupported": 0
+        });
+        let summary = serde_json::json!({"check": self.check, "counts": counts});
+        println!("HF105 {summary}");
+    }
+}
+
+// Public pre-signed specimen, copied from the constants of the same name in
+// crates/handfest-cli/tests/webauthn_p256_cli_tests.rs. Every variation below edits these bytes.
+const KEY_ID: &str = "webauthn-p256:040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794";
+const DISPATCHER_KEY_ID: &str =
+    "ed25519:d759793bbc13a2819a827c76adb6fba8a49aee007f49f2d0992d99b825ad2c48";
+const AUTH_DATA_UP_UV_B64: &str = "qS9bfwm/tQcwEMkK6Zp+TyT38buIZEteFeoO35DOHiAFAAAABw==";
+const MANDATE_CLIENT_DATA_B64: &str = "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMHlQTlItcGtZTTZnTHB5ZmpzaTZQR2EyNlY5V3BGaVdDMW9uc1J2R3VaayIsIm9yaWdpbiI6Imh0dHBzOi8vaGFuZGZlc3QubG9jYWwiLCJjcm9zc09yaWdpbiI6ZmFsc2V9";
+const MANDATE_SIGNATURE_B64: &str = "MEQCICRkoviBPgBymbnAvu+cjW2NF0cLMrugMpwUXwz8YLaDAiBfonItLSUitq75XFH1B3uHenOI13JR8jtTRoSxg5amkw==";
+
+/// The mandate that `MANDATE_SIGNATURE_B64` signs, carrying `der` as its signature field.
+fn presigned_mandate(auth_data: &[u8], client_data_json: &str, der: Vec<u8>) -> SignedMandate {
+    let envelope =
+        WebauthnAssertionEnvelope::new(RP_ID, auth_data.to_vec(), client_data_json, der).unwrap();
+    SignedMandate {
+        canonical_words: format!(
+            "HANDFEST v1\n\
+             FROM human \"Valentin\" (key: {KEY_ID})\n\
+             TO agent \"Dispatcher\" (key: {DISPATCHER_KEY_ID})\n\
+             DELEGATION max 1 hop\n\
+             ALLOW git.pr.merge\n\
+             ON repo \"feedback-loop-ai/*\"\n"
+        ),
+        anchor_id: "biometric-webauthn".into(),
+        assurance: "passkey".into(),
+        actor_kind: "human".into(),
+        signer_key: KEY_ID.into(),
+        valid_from: 1_795_539_600,
+        valid_until: 1_795_568_400,
+        signature_hex: hex::encode(envelope.encode()),
+    }
+}
+
+/// Inserts one redundant sign byte into the DER INTEGER whose tag sits at `tag`.
+fn with_sign_byte(der: &[u8], tag: usize) -> Vec<u8> {
+    let mut der = der.to_vec();
+    assert_eq!(der[tag], 0x02);
+    der.insert(tag + 2, 0);
+    der[tag + 1] += 1;
+    der[1] += 1;
+    der
+}
+
+#[test]
+fn p256_conformance_webauthn() {
+    let decode = |b64| handfest_core::base64::decode_standard(b64).unwrap();
+    let auth_data = decode(AUTH_DATA_UP_UV_B64);
+    let client_data = String::from_utf8(decode(MANDATE_CLIENT_DATA_B64)).unwrap();
+    let low = decode(MANDATE_SIGNATURE_B64);
+    let (r, s) = parse_der_ecdsa_signature(&low).unwrap();
+    let twin = scalar_complement(&s);
+    let high = encode_der_ecdsa_signature(&r, &twin);
+    assert_eq!((low.len(), high.len()), (70, 71));
+
+    // Both S forms are valid at the primitive, so only WebAuthn policy separates them.
+    let key = hex::decode(KEY_ID.strip_prefix("webauthn-p256:").unwrap()).unwrap();
+    let key = P256PublicKey::from_sec1_uncompressed(&key).unwrap();
+    let client_hash = sha256_bytes(client_data.as_bytes());
+    let prehash = sha256_bytes(&[auth_data.as_slice(), &client_hash].concat());
+    for form in [s, twin] {
+        assert_eq!(key.verify_prehash(&prehash, &r, &form), Ok(()));
+    }
+
+    let mut outside = low.clone();
+    outside.push(0);
+    let mut inside = outside.clone();
+    inside[1] += 1;
+    let long_r = with_sign_byte(&low, 2);
+    let long_s = with_sign_byte(&low, 4 + usize::from(low[3]));
+    let mut records = AdapterRecorder::new("p256_conformance_webauthn");
+    let mut run = |case, der, refusal| {
+        let signed = presigned_mandate(&auth_data, &client_data, der);
+        let actual = verify_webauthn_p256(&signed);
+        records.record(case, &signed, actual, refusal);
+    };
+    run("low-s", low, None);
+    for (case, der, outcome, message) in [
+        (
+            "high-s",
+            high,
+            "InvalidSignature:high-s",
+            "WebAuthn ECDSA signature is not low-S (malleable high-S encoding)",
+        ),
+        (
+            "redundant-r",
+            long_r,
+            "InvalidSignature:redundant-r-der-integer",
+            "non-canonical leading zero byte in ECDSA r DER INTEGER",
+        ),
+        (
+            "redundant-s",
+            long_s,
+            "InvalidSignature:redundant-s-der-integer",
+            "non-canonical leading zero byte in ECDSA s DER INTEGER",
+        ),
+        (
+            "trailing-outside",
+            outside,
+            "InvalidSignature:der-sequence-length",
+            "ECDSA signature DER SEQUENCE length byte 0x44 does not match its 69 content byte(s)",
+        ),
+        (
+            "trailing-inside",
+            inside,
+            "InvalidSignature:der-trailing-bytes",
+            "ECDSA signature DER SEQUENCE has 1 trailing byte(s)",
+        ),
+    ] {
+        run(case, der, Some((outcome, message)));
+    }
+    records.finish(&[
+        "low-s",
+        "high-s",
+        "redundant-r",
+        "redundant-s",
+        "trailing-outside",
+        "trailing-inside",
+    ]);
+}
