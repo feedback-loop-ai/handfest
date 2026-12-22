@@ -759,17 +759,7 @@ fn hung_list_clients_times_out() {
     );
 }
 
-/// An attempt that spends its time before the popup shows nothing about a hung one. Each attempt
-/// must still be denied in time, and one of them must reach the popup.
 fn hung_popup_times_out() {
-    let reached = (0..20).any(|_| hung_popup_attempt() == 2);
-    assert!(
-        reached,
-        "expected list-clients and popup, without a client-wide dismissal"
-    );
-}
-
-fn hung_popup_attempt() -> usize {
     let kp = Ed25519Keypair::from_secret_bytes([0x47; 32]);
     let view = sample_view(&kp);
     let (release_popup_tx, release_popup_rx) = mpsc::channel::<()>();
@@ -794,9 +784,12 @@ fn hung_popup_attempt() -> usize {
         elapsed < Duration::from_millis(800),
         "hung display-popup exceeded caller deadline: {elapsed:?}"
     );
-    let calls = recorded_runner.calls().len();
-    assert!(calls <= 2, "no client-wide dismissal: {calls}");
-    calls
+    let calls = recorded_runner.calls();
+    assert_eq!(
+        calls.len(),
+        2,
+        "expected list-clients and popup, without a client-wide dismissal"
+    );
 }
 
 struct ToggleDisplayDetector {
