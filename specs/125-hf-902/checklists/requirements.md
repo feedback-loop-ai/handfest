@@ -1,0 +1,33 @@
+# HF-902 requirements quality checklist
+
+These items judge the written requirements against the brief and the source at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`. A checked box is not implementation or test evidence: nothing was built or run. Delivery progress stays in the [task list](../tasks/handfest.md). Source-dependent items are rechecked after HF-107 merges into main.
+
+## Functional requirements
+
+- [X] CHK001 FR-001 is bounded: it separates the canonical definitions from the scheme validators, and the ledger wrappers, anchor codecs and decoders read in source delegate as it describes.
+- [X] CHK002 FR-002 lists every accepted spelling, and the lists match the core formatter for all four actor kinds and five assurance labels.
+- [X] CHK003 FR-003 states the syntax and fault order unambiguously, matching the core signature check.
+- [X] CHK004 FR-004 names an order for each consumer that matches anchor validation, stored-row decoding and both scheme validators.
+- [X] CHK005 FR-005 names each preserved value and interface, each observable through fixed values, cross-revision runs or an empty shipping diff.
+- [X] CHK006 FR-006 is checkable from manifests and the dependency tree; the ledger manifest read has no anchor dependency.
+- [X] CHK007 FR-007 identifies both sides of the comparison and requires their revisions in evidence, as brief criterion 3 asks.
+- [X] CHK008 FR-008 keeps spelling, loading and verification distinct, matching brief criterion 4 and the evidence-free decoded record.
+- [X] CHK009 FR-009 names both findings and every entry item; the review file records A31 and C8 as medium with the quoted encoding concern.
+- [X] CHK010 FR-010 traces to the four acceptance criteria and the delivery section of the brief.
+
+## Success criteria
+
+- [X] CHK011 SC-001 is countable in both directions at each boundary, and a search of CLI tests confirms that none passes --by-kind today.
+- [X] CHK012 SC-002 lists the minimum refusal cases, exact expected outcomes and the one case a process argument cannot carry.
+- [X] CHK013 SC-003 gives numeric boundaries; 128 characters and the FIDO2 and WebAuthn limits of 16710 and 20816 bytes agree with source.
+- [X] CHK014 SC-004 values were recomputed from the public fixture: revocation ID, entry hash, signing-input length and digest all match.
+- [X] CHK015 SC-005 is feasible as written on source reading: the historical revision exports the needed verify, sign-payload, record and read APIs, has the CLI test dependencies and shows no manifest or schema difference.
+- [X] CHK016 SC-006 is countable at 20 pairs with four compared values and states that the pairs are encoding evidence alone.
+- [X] CHK017 SC-007 has distinct pass and refusal outcomes that the decoded record and verifier interfaces can express.
+- [X] CHK018 SC-008 is complete or not per finding entry, with reproducible commands.
+- [X] CHK019 SC-009 gives gate, dependency, coverage, inventory and size outcomes that a reviewer can check; whether the toolchain can produce branch coverage is left to delivery.
+
+## Coverage of the set
+
+- [X] CHK020 Every user story has functional requirements, success criteria, implementation tasks and proof tasks.
+- [X] CHK021 Refusal cases, compatibility regressions, out-of-scope work and revision-dependent assumptions are stated, with no unresolved question.
