@@ -169,6 +169,18 @@ Analysis at `128f86a` found that the managed success record attests verified res
 | Limit the denial to direct use | Smallest design | Narrows FR-004, which covers the managed child too. A design cannot make that requirement change. |
 | A denial-only T record with no K, F or Z (chosen) | Exact denial on both paths and an honest record | One more record type, one publication rule and one charged reservation per occurrence. |
 
+### Home of the state transition
+
+Analysis at `2e6b197` found that the library check for the lost-terminal denial had to reach states B and K, while the claim and recovery code that writes them is compiled only into the executable.
+
+| Choice | Outcome | Cost |
+| --- | --- | --- |
+| One compare, write and reread function in the shared lifetime module (chosen) | The library check and both targets use the same production write. Role preconditions stay in their role files. | The function cannot enforce who calls it. The role rules and role checks do. |
+| Move claim and recovery into shared source | The library check calls the real claim | Private-role code enters the library, against FR-009 and position A10. |
+| Write the state bytes directly in the test | Smallest change | A substitute writer, so SC-006 gets no production event. |
+
+The kernel binding comparison moves to the retirement module. Only the library decides release, so a copy in the shared module would be unused in the executable and fail the warning gate.
+
 ### Host observations for this renewal
 
 These were run in this design phase on Linux `7.0.0-38-generic` with disposable local objects. They inform the design and give no delivery credit. No Rust toolchain was available to this seat, so nothing was compiled and no test of the product ran.

@@ -65,7 +65,7 @@ The additional modules below divide the existing responsibilities into bounded u
 | Additional path | Responsibility |
 | --- | --- |
 | `crates/handfest-approver/src/tmux_namespace.rs` | Own shared directory identity and bounded no-follow, nonblocking handle reads. Caller base checks belong in tmux_attempt.rs. Shared staging and removal belong in tmux_stage.rs. |
-| `crates/handfest-approver/src/tmux_lifetime.rs` | Own the foreground record codec, kernel binding and lock primitives that both targets use. Release temporary locks on every probe exit. |
+| `crates/handfest-approver/src/tmux_lifetime.rs` | Own the `server.state` codec and its [one checked transition](data-model.md#one-state-transition), the foreground record layout, the kernel binding collection and the lock primitives that both targets use. Release temporary locks on every probe exit. |
 | `crates/handfest-approver/tests/tmux_native_attachment_tests.rs` | Exercise both production callers with stock multi-client selection, attachment replacement and mutable eligibility at each applicable sample. |
 | `crates/handfest-approver/tests/tmux_native_lifetime_tests.rs` | Exercise both real native preclaim foregrounds and the separate paired undispatched reservation trials, including each exit and credit. |
 | `crates/handfest-approver/src/tmux_modes.rs` | Keep terminal discipline, lossless input mode changes and shared terminal snapshot restoration together. |
@@ -153,7 +153,9 @@ A source file compiled into both targets contains only items that both targets u
 
 No shared source declares a test module, so no unit test runs once per target. The library parents declare the unit suites and `main.rs` declares `tmux_exec_tests.rs`, which receives the inline tests now in `main.rs`. `tmux_capture.rs` declares `tmux_capture_tests.rs` without a Unix gate, so the portable cases compile and filter on every platform.
 
-`tmux_stream_owner.rs` holds the direct decision sequence that both front ends call. `tmux_popup.rs` is the public library entry over it and `tmux_managed.rs` holds the ordinary executable entry. Foreground claim and registration live in `tmux_foreground.rs`, the completion probe in `tmux_retirement.rs`, and only the record codec, kernel binding and lock primitives in `tmux_lifetime.rs`.
+`tmux_stream_owner.rs` holds the direct decision sequence that both front ends call. `tmux_popup.rs` is the public library entry over it and `tmux_managed.rs` holds the ordinary executable entry. Foreground claim and registration live in `tmux_foreground.rs`, the completion probe and the [kernel binding comparison](data-model.md#kernel-binding) in `tmux_retirement.rs`, and only the shared record items, the [one state transition](data-model.md#one-state-transition), the binding collection and the lock primitives in `tmux_lifetime.rs`.
+
+Where only one target encodes or decodes a record, that direction lives with its sole user. The shared file holds the common layout and the directions both targets use. This keeps one layout per record and no unused item in either target.
 
 `tmux_control.rs` draws the fresh random token for private parent names, challenges and submission tags. Use [the existing lowercase encoder](../../crates/handfest-core/src/ast/mod.rs#L109) for every spelling. Keep one encoder. `protocol.rs` keeps the forbidden-character predicate. The private roles never revalidate display characters and carry no copy. `tmux_stream_identity.rs` owns file and device identity conversion. `tmux_reply.rs` owns the reply grammar, and the standalone drain stays in `prompt.rs` as its only user.
 
@@ -254,7 +256,7 @@ Each row has its own entry in the [check matrix](quickstart.md#review-2624-check
 
 | Position | Design change | Owners |
 | --- | --- | --- |
-| A1 · high | Full input-setting image with readback, flow check for any output kind, restoration outcomes that never approve. A managed tail on a lost terminal denies through the [T record](data-model.md#buffered-tail-on-a-lost-terminal) without claiming restoration or releasing capacity. | `tmux_modes.rs`, `tmux_terminal.rs`, `tmux_stream_owner.rs`, `tmux_control.rs`, `tmux_managed.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs`, `tmux_foreground.rs`, `tmux_outcome.rs` |
+| A1 · high | Full input-setting image with readback, flow check for any output kind, restoration outcomes that never approve. A managed tail on a lost terminal denies through the [T record](data-model.md#buffered-tail-on-a-lost-terminal) without claiming restoration or releasing capacity. | `tmux_modes.rs`, `tmux_terminal.rs`, `tmux_stream_owner.rs`, `tmux_managed.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs`, `tmux_foreground.rs`, `tmux_outcome.rs` |
 | A2 · high | A handed-off charge needs registered proof. Retained owners have no expiry. Disposal stays retryable. Publication rechecks F and exclusion. | `tmux_reservation.rs`, `tmux_retirement.rs`, `tmux_outcome.rs`, `tmux_stage.rs` |
 | A3 · high | Exhaustive scope and binding dispatch, deadline check at handoff, abandoned ready children killed and reaped. | `tmux_command.rs`, `tmux_launch.rs` |
 | A4 · high | Ownership bound first, state read before record write, no K or Z without verification, worker failure never a denial, channel closed before wait. | `tmux_foreground.rs`, `tmux_recovery.rs`, `tmux_managed_cleanup.rs` |
@@ -296,4 +298,5 @@ The tasks artifacts are renewed from this design. No planned path is added.
 | [Lost-terminal denial](data-model.md#buffered-tail-on-a-lost-terminal), position rows A1 and A6 | T004 for the T record, T012 and T013 for the three roles, T010 and T014 for the charge and publication | T020, T022, T024 |
 | [Tag 2 binding and floored budget](quickstart.md#binding-and-budget-checks), position row A7 with T010 listed | T009 and T010 | T018, T019, T024 |
 | `failed_wait` control, position row A2 | T010 | T018, T024 |
+| [One state transition](data-model.md#one-state-transition), analysis at `2e6b197`. The binding comparison sits in `tmux_retirement.rs`. | T010 for the shared function, its caller use and the comparison, T012 and T013 for the role callers | T018, T020, T022, T024 |
 | [Executable-side test command](quickstart.md#setup), five selected tests | None | T022, T025 |
