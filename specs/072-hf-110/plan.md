@@ -130,7 +130,7 @@ The review of the planning set at `81b6da2` returned one medium, four low and tw
 
 The statement that a writer's success is always held by a mark or a copy is corrected in [research](research.md#a-log-that-loses-a-saved-record) and the [data model](data-model.md#checkpoint-publication): it holds for a write that anchors, not for a revocation that a batching host records before any record covers it.
 
-The task list predates these seven points. Tasks must carry them: the repair refusal and its ninth code (T050, T053, T054, T057 and T059), the step for an unreadable file (T059, T065, T071 and T072), the transition's log path (T020, T024, T038, T070 and T075), the printed word (T007, T057 and T071), the named test (T070), the restated assertions (T029, which now says they are unchanged) and the documentation passages (T047 and T048).
+The task corrections that followed from these seven points are in the task list since `8fa3331`.
 
 #### The first review, rechecked
 
