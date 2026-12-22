@@ -86,7 +86,7 @@ Proposed files:
 
 `sqlite_tests.rs`, `ledger_tests.rs`, `witness_tests.rs`, `hardening_and_denial_tests.rs` and `preflight_open.rs` are not edited. In `anchored.rs` only the rustdoc of `verify_audit_snapshot_with_witness` and `verify_ledger_witness_checkpoints` changes; no code line does.
 
-`preflight_tests.rs` changes only where the loop it calls has moved and where `JournalProbe::Hot` gains a value. Its assertions keep their strength.
+Existing tests in `preflight_tests.rs` change only where the loop they call has moved, where `JournalProbe::Hot` gains a value and where a journal probe call gains the caller kind. Existing calls pass the new-open kind. The file also gains the descriptor tests of T003 and T004. Existing assertions keep their strength.
 
 ### Requirement coverage
 
