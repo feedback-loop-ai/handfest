@@ -1,6 +1,6 @@
 # HF-902 requirements quality checklist
 
-These items judge the written requirements against the brief and the source at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`. A checked box is not implementation or test evidence: nothing was built or tested. The quickstart search and scope blocks were run at that revision. Delivery progress stays in the [task list](../tasks/handfest.md). Source-dependent items are rechecked after HF-107 merges into main.
+These items judge the written requirements against the brief and the source at `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`. A checked box is not implementation or test evidence: no gate was run, and the compile made by one planning review is not gate evidence. The quickstart search and scope blocks were run at that revision. Delivery progress stays in the [task list](../tasks/handfest.md). Source-dependent items are rechecked after HF-107 merges into main.
 
 ## Functional requirements
 

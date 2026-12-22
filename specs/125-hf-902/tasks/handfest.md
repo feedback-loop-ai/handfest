@@ -1,6 +1,6 @@
 # HF-902 delivery tasks
 
-Proof and records only: eight new files, and no change to any shipping source, manifest, schema, fixture or existing test file. Commands, test names, inputs and mutation controls are in the [quickstart](../quickstart.md). Nothing was built or tested during planning. Every source fact, function name and test name below comes from the unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, so T002 rechecks them on merged main before any test is written.
+Proof and records only: eight new files, and no change to any shipping source, manifest, schema, fixture or existing test file. Commands, test names, inputs and mutation controls are in the [quickstart](../quickstart.md). No gate was run during planning; one planning review compiled the affected crates offline, which is not gate evidence. Every source fact, function name and test name below comes from the unmerged HF-107 revision `3581cdd17c04b903e9ad92de7793b7aff8d96f6c`, so T002 rechecks them on merged main before any test is written.
 
 ## Prerequisites on the prepared revision
 

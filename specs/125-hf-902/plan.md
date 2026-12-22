@@ -8,7 +8,7 @@ The tradeoff: consistency and check order stay proven by tests and mutation cont
 
 A second consequence must be stated in the evidence. The prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the one run of this delivery against independently written spellings, and it exercises `human` and `local_key` alone. This delivery compares the other seven spellings with `f49a673` by no run of its own. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier test-only probes of the anchor and ledger codecs on that revision, covering all nine spellings and 49 refusals. The evidence may cite them as baseline observations, not as delivery evidence. Any other statement about the seven rests on reading that revision's sources and says so.
 
-This design rests on source reading and Git queries. The planning runs built and tested nothing. Rust 1.98.0 is installed on this host, and a planning review compiled the affected crates offline from an archive of the planning revision; the gates on the prepared revision remain delivery work. The searches and the diff controls of the [quickstart](quickstart.md) were run against this checkout.
+This design rests on source reading and Git queries. The planning authors built and tested nothing. Rust 1.98.0 is installed on this host, and one planning review compiled the affected crates offline from an archive of the planning revision. That is not gate evidence: the gates on the prepared revision remain delivery work. The searches and the diff controls of the [quickstart](quickstart.md) were run against this checkout.
 
 ### Existing source
 

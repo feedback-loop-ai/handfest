@@ -45,7 +45,7 @@ After HF-107 merges into main, every row below is rechecked on the merged revisi
 | RD-07 | The ledger depends on core and has no dependency on anchors. | The crate dependency graph and feature sets. |
 | RD-08 | The existing tests named above exist, and the test files that would take new cases are below 2,000 lines. | Test inventory, gap list and file sizes, including `crates/handfest-core/tests/evidence_tests.rs` at 1,750 lines and `crates/handfest-cli/src/main_tests.rs` at 1,994, which has no room for new cases. |
 | RD-09 | Main changes absent from this checkout, including the receipt work of HF-109, add no consumer of these fields. | Diff current main against this revision for the files and symbols above. |
-| RD-10 | Gate status is unknown: nothing was built for planning, and the baseline refers to compilation and test failures in `POST-65.md`, which this checkout lacks. | Run the SC-009 gates on the prepared revision before any change, and report any failure there separately from HF-902 changes. |
+| RD-10 | Gate status is unknown: no gate was run for planning. One planning review compiled the affected crates offline, which is not gate evidence, and the baseline refers to compilation and test failures in `POST-65.md`, which this checkout lacks. | Run the SC-009 gates on the prepared revision before any change, and report any failure there separately from HF-902 changes. |
 
 ## User scenarios
 
