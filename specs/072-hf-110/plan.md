@@ -97,13 +97,13 @@ These files exist at the planning revision.
 | FR-001 | Every write path appends a v2 frame inside the transaction that reads revocations and usage and changes counters. | SC-001, SC-003 |
 | FR-002 | Counter updates are a function of the frame's charge groups, including zero amounts. Denial frames have none. | SC-001 |
 | FR-003 | The shared evaluator gives the same verdict and reason. Error variants and messages are kept, including the invalid-timestamp pre-gate error through one core helper. | SC-005 |
-| FR-004 | Cursor, detail presence, ledger chain, boundary and exact two-way counter comparison. | SC-004 |
+| FR-004 | Cursor, ledger chain, boundary, exact two-way counter comparison folded from the carried amounts, and a reason exactly on denials. | SC-004 |
 | FR-005 | The cursor and the boundary count refuse v1 after v2. The frame decoder refuses other versions and charged denials. One read transaction, no writes. | SC-004 |
 | FR-006 | Track records use verdict, actor, leaf mandate and time, which both versions expose. | SC-004 |
-| FR-007 | Exclusive transaction with audit, signature and witness checks before any DDL, using the witnessed audit's tail rule. A write-ahead-log v1 source has its mode restored first. A second run is refused. | SC-006, SC-007 |
+| FR-007 | Exclusive transaction with audit, signature, staged-file and witness checks before any DDL, using the tail rule of the caller's policy (SyncStrict for the command). A write-ahead-log v1 source has its mode restored first. A second run is refused. | SC-006, SC-007 |
 | FR-008 | Rows are copied column for column with their sequence numbers. No frame is produced for old rows. | SC-006 |
 | FR-009 | Boundary and carried rows, their hash and the carried-plus-committed comparison. | SC-006, SC-012 |
-| FR-010 | `LedgerCoverage` in every audit snapshot and CLI audit result. | SC-006 |
+| FR-010 | `LedgerCoverage` in every audit snapshot and CLI audit result, with a committed amount marked not representable where no decimal holds it. | SC-006 |
 | FR-011 | Exclusive lock orders writers. The layout check, renamed tables and tombstone views refuse every earlier revision ([by path](research.md#earlier-programs)). `04f08b8` changes only the journal mode. A later rollback-journal refusal may restore it, which FR-011 allows, and no receipt, revocation, counter, row or schema object changes. Current writers restore the mode and carry on. | SC-007, SC-009 |
 | FR-012 | The exact pre-revocation layout maps to `LedgerError::PreRevocation`, decided before any write. Its text warns about usage restarting at zero. | SC-008 |
 | FR-013 | New files start in the new layout. Writable paths refuse v1 with the command and write nothing. `revoke` refuses before it loads a signer or writes `--out`. Read-only audit accepts v1. | SC-014 |

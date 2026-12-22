@@ -104,7 +104,7 @@ A witnessed write does this inside its transaction. Steps 1 to 7 apply only when
 2. If `<log>` exists, open it for append, so that an unwritable log refuses before commit. Create and change nothing.
 3. Write the record to `<log>.pending` and sync the file and, on Unix, its directory. A failure here removes the file and refuses the write.
 4. Set `PRAGMA locking_mode = EXCLUSIVE` and commit, which keeps the write lock. A commit error follows the next section.
-5. Rename `<log>.pending` to `<log>.committed` and sync the directory. This is the mark.
+5. Rename `<log>.pending` to `<log>.committed` and sync the directory. This is the mark, and it counts only when both succeed.
 6. With the lock still held, append the line to `<log>`, creating it if absent, and sync it (and the directory if created).
 7. Remove the staged file.
 8. Set `locking_mode = NORMAL` and read once, which releases the lock. This runs on every path.
@@ -115,13 +115,13 @@ Nothing but steps 3 to 7 of the write that staged it, the failed-commit rule and
 
 ### A commit that reports an error
 
-In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing) and reads the ledger on a new connection. It looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
+In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing; the handle is then unusable) and reads the ledger on a new connection. That connection takes an exclusive transaction and keeps it while the staged file is marked or removed. It touches a staged file only if its bytes are the record this write staged, since a repair and a later writer may have run in between. An in-memory ledger has no second connection and reads on its own once the transaction has ended. The writer looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
 
 | Reading | Action | Result |
 | --- | --- | --- |
 | The entry is there | Mark the staged file. Do not publish | `CheckpointUnpublished`, `CommittedWithError`, or `CommittedUnmarked` if the mark fails |
 | It is not | Remove `<log>.pending` | The original storage error, as now. If removal fails, the file stays for repair |
-| The ledger cannot be read | Keep `<log>.pending` | `CheckpointUnpublished`, `Unknown` |
+| The lock or the reading fails | Keep `<log>.pending` | `CheckpointUnpublished`, `Unknown` |
 
 Later writers cannot change the reading: witnessed writers are refused while the staged file exists, and other writers only append after that position. With in-memory checkpoint storage a persisted write keeps its record in memory and returns `CommittedWithError`; there is nothing to repair. Writes without a checkpoint keep the present commit path in the normal locking mode. T002 confirms that a failed commit there persists nothing; if it does not, those writes re-read in the same way.
 

@@ -178,7 +178,7 @@ After `committed_record_not_in_ledger`, the way out is a ledger copy that holds 
 | `AuditSnapshot` | Adds `coverage`. |
 | `verify_audit_snapshot_with_witness` | Returns `(AuditSnapshot, WitnessCoverage)` or `WitnessAuditFailure`, which keeps the present `LedgerError` and adds coverage. |
 | `verify_ledger_witness_checkpoints`, `AnchoredLedger::verify_witness_checkpoints` | Unchanged signatures. Both now also refuse with `RepairRequired` while a staged file exists. |
-| `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe the commit before the hook returns. |
+| `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe a successful commit before the hook returns. A failed `COMMIT` is reported to the hook as persisted, absent or unknown, from a new reading under a new exclusive lock. |
 | `checkpoint_staged_paths` (new) | Takes the log path and returns the two staged paths and the set-aside prefix. |
 | `LedgerCheckpoint` | Adds `ledger_tip_hash: Option<[u8; 32]>`. |
 | `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `RepairRequired`, `CheckpointUnpublished` (with its state), `RepairRefused` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail, unpublished checkpoint). |

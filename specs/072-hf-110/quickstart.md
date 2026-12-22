@@ -20,7 +20,7 @@ cargo test --locked -p handfest-ledger --test transition_boundary_tests
 cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
 cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
-cargo test --locked -p handfest-cli --test repair_cli_tests
+cargo test --locked -p handfest-cli --features witness-ots --test repair_cli_tests
 # A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
 for module in write::tests:: transition::tests:: repair::tests::; do
     cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
@@ -96,7 +96,7 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 
 The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append and around setting aside, and requires the files of one uninterrupted run after a second run. It also runs two repairs at once.
 
-`repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness; the command needs no witness to repair. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
+`repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness. The command needs no witness feature to repair, but the witnessed `check` and `revoke` lines exist only in a `witness-ots` build; their refusal comes before any `ots` call. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
 `transition_cli_tests` covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
 
@@ -156,7 +156,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Fixture digests match before and after every refused write, read-only audit and transition attempt on the pre-revocation files.
 - In the US1 scenario exactly one of four retries permits. The root shows 2 calls and 5 USD. The child shows 2 calls, 5 USD and 3 EUR. A separate process sees the same totals and the further request is denied without charge.
 - All 48 races on each filesystem stay within budget and equal the committed charges. Any lock or hot-journal refusal is printed and counted with no retry, and leaves no partial state.
-- Each injected failure leaves prior counts, tip, counters and log bytes. The next accepted record links to the prior tip.
+- Each injected failure that did not persist leaves prior counts, tip, counters and log bytes. The next accepted record links to the prior tip, after a repair where a staged file was left. A commit error after persisting keeps the write and its staged record.
 - Each alteration returns `LedgerError::Integrity` and leaves the file digest unchanged. The unaltered control passes.
 - A writer killed before commit leaves the checkpoint log byte-identical, and no case truncates a log.
 - Every leftover staged file stops witnessed writes until one repair, and no other operation changes it.

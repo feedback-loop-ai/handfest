@@ -213,4 +213,4 @@ For the staged file, adding it to the refused paths through one helper keeps the
 
 **Keep the refusal and report nothing more.** No output change, but a partly witnessed ledger would get no position, which SC-013 and FR-020 require. Rejected.
 
-**Keep the refusal for audit and let the transition accept a verified prefix.** A partly witnessed v1 ledger would move without a manual step. A history rewritten after the last retained record, with the log cut to match, would become carried amounts unreported. Rejected; the operator moving the log aside is a visible act with the same stated result as a ledger never witnessed.
+**Keep the refusal for audit and let the transition accept any verified prefix.** A partly and strictly witnessed v1 ledger would move without a manual step. A history rewritten after the last retained record, with the log cut to match, would become carried amounts unreported. Rejected; the operator moving the log aside is a visible act with the same stated result as a ledger never witnessed.
