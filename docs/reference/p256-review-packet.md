@@ -1,6 +1,6 @@
 # P-256 verifier: packet for an independent review
 
-This packet lets an outside reviewer identify, build and check Handfest's P-256 verifier from a clone of this repository and the public sources named here. It contains no review. **No independent review of this code exists yet.** Everything the project has run is an internal test result.
+This packet lets an outside reviewer identify, build and check Handfest's P-256 verifier from a clone of this repository and the public sources named here. It contains no review. **No independent review of this code exists yet** (`unverified U6`). Everything the project has run is an internal test result.
 
 The [decision record](p256-dependency-decision.md) explains why the review is wanted. The reviewer does not need it.
 
@@ -17,7 +17,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 ## Content under review
 
 * The reviewed files are those of `552f6662922a54398e3e20124a4b0cbf60648f4e`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
-* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file.
+* The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
 git clone https://github.com/feedback-loop-ai/handfest.git
@@ -27,6 +27,7 @@ git checkout --detach "$revision"
 ```
 
 * Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=8 failed=0 not_verified=5`, the revision and the umask (`internal`).
+* The runner alone does not notice a block or file that was removed from this packet. `python3 scripts/test-review-packet.py` does. It also damages disposable clones to show that the runner fails (`internal`).
 * The runner is a convenience. Each block also runs by hand with `bash` from the repository root. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
 
 ## Scope
@@ -333,7 +334,7 @@ DIGESTS
 
 * Any input outside the two corpora, the ten adapter cases, the one revocation and the unit tests.
 * Any library in place of the verifier. No library has been run against these corpora.
-* Timing, power or other side channels, and the compiled code.
+* Timing, power or other side channels, and the compiled code (`unverified U4`).
 * Slow disks. No packet command tests storage.
 * The open questions above. A green run answers none of them.
 
