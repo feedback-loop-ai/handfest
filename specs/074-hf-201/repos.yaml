@@ -55,8 +55,10 @@
         "docs/examples/domain-profiles/mail-v1.json",
         "docs/examples/domain-profiles/object-storage-v1.handfest",
         "docs/examples/domain-profiles/object-storage-v1.json",
+        "docs/guides/README.md",
         "docs/guides/domain-profiles.md",
         "docs/reference/cli.md",
+        "docs/status.md",
         "specs/grammar.ebnf"
       ]
     }

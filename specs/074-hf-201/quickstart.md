@@ -345,6 +345,8 @@ Observe successful authentication of the retained source in each command and ref
 
 For the refusal order, repeat both commands with an authentic two-hop source whose root is unprofiled and whose child carries a PROFILE binding, with a matching record. Require status 1, empty stdout and only `legacy source required at hop 1` plus LF, with the same zero counts. Moving the source check after the structural validator must produce an attenuation diagnostic and fail this trial.
 
+**No signer access before the refusal, T031 and T034.** For the hop 0 and hop 1 refusals, observe every open, metadata lookup and copy of each signer path from process start to exit, in both commands. Require zero of each and zero signer captures. First show on the accepted legacy issue case that the observer records the expected signer open, so a blind observer cannot pass. Repeat both refusals of issue with the signer files absent and require exactly the same legacy source refusal. Moving signer capture ahead of the profile scan must fail both the count and the absent-file trial.
+
 Use the [retained original files](#signing-the-reviewed-snapshot) in the exact guide sequence. For each original hop separately, use a test-owned verifier wrapper. After successful verification and before proof operand extraction replace the original working pathname with a second valid envelope for the same canonical ID with different, independently authenticated endpoints. Keep both windows valid for the verification instant. Confirm the replacement happened and that independently verified IDs match while proof windows differ. Assert that the comparison, signing invocation and authenticated replacement all use the initially verified endpoints. A change to an initially captured endpoint against the independently approved review record fails before signing even if the working file is subsequently repaired. Assert zero signer calls and no output. Reopening the mutable original for extraction must fail the endpoint assertion. Clean every private copy on every exit. Keep the separate child-only mismatch and working draft replacement checks.
 
 ## Unsigned chain and anchor controls
@@ -433,7 +435,7 @@ Check equality of the canonical words, ID, selected PROFILE, new parent, signer,
 
 ## Shared snapshot regression
 
-In separate clean checkouts of exact HF-905 commit `fb754e0f003d5d3eb3245dfddefac0175f2a6125` and the implementation candidate, record the full revision and run all five exact filters. The prepare pin `47610f17ead33a941c5bab479d17448f31988207` identifies the inherited planning draft only. Require one executed passing test per filter in each revision. The source loops cover mandate and key targets, both file orders, both file/ledger assignments and six times per arrangement on each surface. [HF-905 per-case evidence contract](../128-hf-905/quickstart.md)
+In separate clean checkouts of exact HF-905 commit `fb754e0f003d5d3eb3245dfddefac0175f2a6125` and the implementation candidate, record the full revision and run all five exact filters. The paused run's prepare pin `47610f17ead33a941c5bab479d17448f31988207` identifies the inherited planning draft only. Require one executed passing test per filter in each revision. The source loops cover mandate and key targets, both file orders, both file/ledger assignments and six times per arrangement on each surface. [HF-905 per-case evidence contract](../128-hf-905/quickstart.md)
 
 ```bash
 git rev-parse --verify HEAD
