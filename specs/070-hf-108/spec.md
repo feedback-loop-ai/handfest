@@ -195,5 +195,6 @@ The first review of the nine artifacts returned low and informational findings, 
 - Concurrency: FR-009 and SC-003.
 - Review follow-up: the binding inquiry, the KeyId syntax, the witness modes, the CI features and the length of `run` were read from source. Nothing was compiled or run.
 - Compatibility: FR-012, US4 and SC-005. The fixture digest matches. The twelve-step baseline was not rerun.
+- Clarification of the revised specification: all nine first-review findings have a row above, and RA-1, RA-11, RA-12 and RA-13 match source. Both `check` modes require a ledger, so each can record a denial. The every-hop binding rule agrees across the failure table, FR-007, FR-008, FR-010 and SC-002. No new question arose. Nothing was compiled or run.
 - Delivery prerequisites: HF-107 and the recheck list above. Current main was not examined.
 - Measurable success: SC-001 to SC-006. SC-001 now names the omitted-fact case, and the US2 example no longer implies that two key schemes can sign the same words.
