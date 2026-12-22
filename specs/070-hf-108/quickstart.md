@@ -111,6 +111,7 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Unknown or duplicate field | `hf108_unknown_and_duplicate_fields_refused` |
 | Schema version | `hf108_unknown_schema_refused` |
 | Size limit and regular-file check | `hf108_policy_load_bounds` |
+| Bounded read in the loader, replaced by reading to the end | `hf108_policy_read_bound`, which counts the bytes taken from an endless reader that fails past one byte over the limit |
 | Empty rules, actions or owners | `hf108_empty_sets_refused` |
 | No applicable rule refuses | `hf108_uncovered_refused` |
 | Tenant filter | `hf108_other_tenant_rules_ignored` |
@@ -137,13 +138,19 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Witnessed path applies the policy, one control each for `SyncStrict` and `BatchEvery` | `hf108_witnessed_refusal` |
 | Disabled witness delegates to the policy method, replaced by the policy-free method | `hf108_disabled_witness_refusal` |
 | `check --witness ots` applies the binding, replaced by the policy-free call | `hf108_check_witnessed_refusal`, run with `--features witness-ots` |
-| Binding kept across reload | `hf108_reload_keeps_policy` |
+| Binding kept across reload | `hf108_reload_keeps_policy`, which requires both an untrusted denial and a permit that meets an evidence requirement after a file reload |
 | Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
 | Discovery omits only certain refusals: treat a refusing rule that covers neither pattern as covering | `hf108_discovery_foreclosure` |
 | Refusing rule covering an admitting rule's pattern | `hf108_discovery_covering_rule` |
 | Refusing rule covering the grant's pattern | `hf108_discovery_covered_grant` |
 | Admitting rule with no resource in common with the grant | `hf108_discovery_disjoint_grant` |
 | Foreclosure consulted by `tools/list` | `hf108_discovery_omits_tool` |
+| Fixed resource ID passed to foreclosure by `tools/list`, replaced by none | `hf108_discovery_omits_fixed_tool`, on one omitted and one listed tool with a fixed ID |
+| Revocations passed by the engine's policy call, replaced by an empty snapshot | `hf108_engine_forwards_revocations`, on `revoked_static` |
+| Revocations passed by the pinned `check` call, replaced by an empty snapshot | `hf108_check_forwards_revocations`, on `revoked_static` |
+| Revocations passed by the pinned `check --witness ots` call, replaced by an empty snapshot | `hf108_check_witnessed_forwards_revocations`, on `revoked_static`, run with `--features witness-ots` |
+| Revocations passed by the witnessed ledger, one control each for the `Disabled` return and the atomic return | `hf108_witness_forwards_revocations`, on `revoked_static` in every witness setting |
+| Recorded revocations loaded in the policy transaction, replaced by the supplied ones alone | `hf108_ledger_revocation_refused`, on `revoked_ledger` in every witness setting |
 | Strict UTF-8, replaced by lossy decoding | `hf108_non_utf8_refused` |
 | Tenancy declaration mandatory | `hf108_tenancy_declaration_mandatory` |
 | Rule tenant required in `multi` and forbidden in `single` | `hf108_rule_tenant_declaration_refused` |

@@ -199,6 +199,8 @@ One ledger and one root grant limited to one call, with two leaves delegated fro
 | `limit_used` | E E | A second call under a one-call limit | Existing limit denial |
 | `denied_and_untrusted` | E | The grant refuses the action and only another key is an owner | Existing action denial |
 | `wrong_actor` | E E E | The requester is not the leaf's `TO` key | Existing actor denial |
+| `revoked_ledger` | E E | The root grant is revoked by its signer and the revocation is recorded in the ledger | Existing revoked-mandate denial at hop 0 |
+| `revoked_static` | E E | The same revocation is supplied only as a file or snapshot and is absent from the ledger | Existing revoked-mandate denial at hop 0 |
 | `binding_altered` | P | Single, `user_presence` at `root`, hop 0 altered | `evidence_binding hop=0` |
 | `binding_unselected` | P P P | Single, `user_presence` at `root`, hop 1 altered | `evidence_binding hop=1` |
 | `binding_no_requirement` | P P | Single, hop 1 altered | `evidence_binding hop=1` |
@@ -208,6 +210,8 @@ One ledger and one root grant limited to one call, with two leaves delegated fro
 The last five rows are the altered-result cases: a public proof field of the named hop is changed after verification. Each unmet-evidence denial also asserts its requirement name. Rows for the other four requirements are not repeated here, because no shipped verifier establishes them; SC-002 covers them in core and SC-005 covers all six at `check`. The matched-pair and state matrices of SC-001 and SC-002 remain in `trust_gate_tests.rs`.
 
 The `P` signer is a disposable software key. It uses only existing public items: `Ed25519Keypair` as a `MandateSigner` for the raw signature, `Fido2AssertionEnvelope::encode`, `format_fido2_ed25519_key_id` and `MandateId::sha256` for the two digests. No dependency is added. The label states that no real gesture took place.
+
+In both revoked rows the policy admits the chain, so a policy-bound call that drops the revocations turns the denial into a permit. The core rule receives either revocation in its snapshot argument. Every other surface that reaches `revoked_static` passes it through its own revocation option or `with_revocations`, and the test first asserts that the ledger holds no revocation. Each witness setting runs both rows.
 
 ### Untrusted inputs
 
@@ -231,10 +235,11 @@ Existing startup checks remove one more case at one surface. `load_and_verify_ch
 | Where the shared table runs | Cases |
 | --- | --- |
 | Core rule, `GateEngine`, and the MCP, exec and HTTP library proxies, which accept a supplied verified chain | Every case. An altered-result case takes a `P` hop as the shipped FIDO2 verifier returns it, with its evidence attached, then alters a public proof field that the existing checks accept, such as `proof.anchor_id` to another well-formed value. A plain Ed25519 result carries no attachment and would report absent evidence instead |
-| `check` in each mode, the exec binary, the HTTP binary and the hook script | Every case except the altered-result cases. The `ots` mode of `check` runs only in a `witness-ots` build |
+| `check` in each mode, the exec binary and the HTTP binary | Every case except the altered-result cases. The `ots` mode of `check` runs only in a `witness-ots` build |
+| The hook script | Every case except the altered-result cases and `revoked_static`, because the hook has no setting for a revocation file. `revoked_ledger` reaches it through the ledger |
 | The MCP binary | Every case except the altered-result cases and `wrong_actor`. `wrong_actor` has its own startup assertion: exit 1, code `chain_invalid`, no receipt and no upstream start |
 
-Each run states its surface and asserts that the names of the cases it left out are exactly those listed here: none for a library run, the altered-result cases for `check`, exec, HTTP and the hook on files, and those with `wrong_actor` for the MCP binary. A filter therefore cannot silently drop coverage. The equal-verdict criterion compares every surface on the cases it reaches.
+Each run states its surface and asserts that the names of the cases it left out are exactly those listed here: none for a library run, the altered-result cases for `check`, exec and HTTP on files, those with `revoked_static` for the hook, and those with `wrong_actor` for the MCP binary. A filter therefore cannot silently drop coverage. The equal-verdict criterion compares every surface on the cases it reaches.
 
 The hook run lives with the `check` run because it needs the same chain, policy and policy-map files, including the software `P` signer that a shell script cannot provide. It starts `plugins/claude-code/hooks/pre-tool-use.sh` with the built binary, a cleared environment holding only `PATH` and the hook's own variables, and a fixed `HANDFEST_NOW`. `HANDFEST_TENANT` is set exactly when the case is multi-tenant, so a hook that drops or misnames it fails `permit_two_tenants`, whose expected result is a permit. The hook already needs Bash and Python 3. If either is absent the test fails; it does not skip. `test-hooks-trust.sh` keeps the choice, variable, startup-code and template cases.
 
