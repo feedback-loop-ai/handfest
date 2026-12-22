@@ -203,10 +203,12 @@ fn t015_consulted_value_and_identity_mutation_changes_digest() {
         resource_kind: "doc".into(),
         resource_id: "d1".into(),
     };
-    let [base, other_value, other_field] = [
+    let [base, other_value, other_field, composed, decomposed] = [
         ("resource.tag", "ok-alpha"),
         ("resource.tag", "ok-beta"),
         ("resource.label", "ok-alpha"),
+        ("resource.tag", "ok-caf\u{e9}"),
+        ("resource.tag", "ok-cafe\u{301}"),
     ]
     .map(|(field, value)| {
         let chain = make_prefix_chain(field);
@@ -232,6 +234,9 @@ fn t015_consulted_value_and_identity_mutation_changes_digest() {
     assert_eq!(base.charges(), other_value.charges());
     assert_ne!(base.evidence(), other_value.evidence());
     assert_ne!(base.evidence(), other_field.evidence());
+    // The two spellings render alike but differ in bytes, so the digest must tell them apart.
+    assert_eq!(composed.charges(), decomposed.charges());
+    assert_ne!(composed.evidence(), decomposed.evidence());
 }
 
 #[test]

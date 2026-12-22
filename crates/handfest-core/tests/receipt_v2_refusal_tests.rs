@@ -1918,3 +1918,36 @@ fn t016_three_hop_matched_child_mandate() {
         (&f, t),
     );
 }
+
+#[test]
+fn t016_call_counter_reaches_u64_max_then_refuses_overflow() {
+    let (ch, id, req) = single_mandate_with(vec![], vec![Quota::Calls(u64::MAX)]);
+    let facts = VerifiedFacts::new();
+    let observed = |prior: u64| {
+        let mut obs = Vec::new();
+        push_full_preamble(&mut obs, &ch, &req, FIXTURE_NOW, true, true);
+        obs.push(oracle::obs_call_prior(0, 0, Some(prior)));
+        obs
+    };
+    let mut usage = QuotaSnapshot::new();
+    usage.set_calls(id, u64::MAX - 1);
+    permit(
+        &ch,
+        &req,
+        &facts,
+        &usage,
+        FIXTURE_NOW,
+        (&[(id, 1, vec![])], &observed(u64::MAX - 1)),
+    );
+    usage.set_calls(id, u64::MAX);
+    verify_denial_case(&DenialCase {
+        chain: &ch,
+        req: &req,
+        facts: &facts,
+        usage: &usage,
+        now: FIXTURE_NOW,
+        v1_reason: &format!("hop 0 ({id}): call counter overflow"),
+        code: RefusalCode::CallCounterOverflow,
+        obs: &observed(u64::MAX),
+    });
+}
