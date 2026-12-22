@@ -31,15 +31,17 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 `SqliteLedger::open`, `open_existing` and every write transaction return `LedgerError::TransitionRequired(path)` for a v1 ledger. The message is
 
 ```
-ledger '<path>' uses the v1 format and must be transitioned before any write; run: handfest transition-ledger --ledger '<canonical path>'
+ledger '<canonical path>' uses the v1 format and must be transitioned before any write; run: handfest transition-ledger --ledger '<canonical path>'
 ```
 
-The refusal writes nothing to the ledger in either journal mode. The command it names applies the transition's checks and can refuse. The path is absolute. On Unix one quoting function writes it for every printed command, in POSIX shell only:
+In this and every other message of this contract, `'<path>'` and `'<canonical path>'` stand for the whole word that the quoting function below writes for that path, its own quotes included. This holds where a message names a file and where it puts the file in a command, so each such message is one line whatever the path.
+
+The refusal writes nothing to the ledger in either journal mode. The command it names applies the transition's checks and can refuse. The path is absolute. On Unix one quoting function writes it, in every message and printed command, in POSIX shell only:
 
 - normally single-quoted, with each embedded quote written as `'\''`;
 - with control characters or bytes that are not UTF-8, as `"$(printf '...')"`. Printable ASCII stands for itself except `%` (written `%%`), `\` (`\134`) and `'` (`\047`), and every other byte is a backslash and three octal digits.
 
-Command substitution drops trailing newlines, and a literal newline would break the message over several lines. For a path that ends in newlines the word therefore omits them and appends `${nl%_}` once for each, and the printed command is preceded by `nl=$(printf '\012_'); `, for example
+Command substitution drops trailing newlines, and a literal newline would break the message over several lines. For a path that ends in newlines the word therefore omits them and appends `${nl%_}` once for each, the same word wherever the path stands, and each printed command, but not a mere name of the file, is preceded by `nl=$(printf '\012_'); `, for example
 
 ```
 nl=$(printf '\012_'); handfest repair-checkpoint --ledger "$(printf '...')${nl%_}"

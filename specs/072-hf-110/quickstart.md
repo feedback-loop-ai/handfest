@@ -177,11 +177,15 @@ Run these only if T002 shows that a failed commit can persist in the normal lock
 
 A control that keeps a host's failure prefix, and one that reports a persisted write as the storage error, must each fail.
 
+### Command-line, transition and audit cases
+
 `repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness. The command needs no witness feature to repair, but the witnessed `check` and `revoke` lines exist only in a `witness-ots` build; their refusal comes before any `ots` call. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. The refusal is one line for a path ending in a newline, and its command runs under `sh`. A test in the CLI `repair_tests.rs` renders the `check` and `revoke` lines for every `UnpublishedState` and requires that only `Committed` says no new revoke is needed and that `CommittedUnmarked` and `Unknown` say to revoke again after a restore. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed`, `.copying`, a published file and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with those bytes unchanged and nothing recorded, and an absent file of each name is not created. A log directory that can be written but not listed also refuses, with a storage error and no `--out` file; run that case as a user that the mode binds. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
-`transition_cli_tests` covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
+`transition_cli_tests` requires the whole transition refusal, the file it names and its command, to be one line: from the library message and from `check`, `revoke` and `init`, for a path with a quote and a space, with a control character, with a byte that is not UTF-8 and with a trailing newline.
 
-`transition_boundary_tests` also covers the transition's copies. `transition_keeps_copies_of_first_covering_records` transitions `v1_sum` (one copy) and `v1_revoked` (two), each byte-identical to its log line, with the log unchanged. `refused_transition_leaves_no_copy` runs every refusal and fails the making of the second copy, the directory sync and the commit, and finds no `.published-` or `.copying` file that was not there before. In `transition::tests`, a child killed at each point of the copying leaves only whole copies of logged lines, or a `.copying` file that nothing reads, and a rerun completes with the same files.
+`transition_cli_tests` also covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
+
+`transition_boundary_tests` also covers the transition's copies. `transition_keeps_copies_of_first_covering_records` transitions `v1_sum` (one copy) and `v1_revoked` (two), each byte-identical to its log line, with the log unchanged. `refused_transition_leaves_no_copy` runs every refusal of a check and finds no `.published-` or `.copying` file that was not there before. The later faults need injection, which the integration suite does not have: the test of the same name in `transition::tests` fails the write, sync and rename of the second copy, the directory sync and the commit, with the same result. Also in `transition::tests`, a child killed at each point of the copying leaves only whole copies of logged lines, or a `.copying` file that nothing reads, and a rerun completes with the same files.
 
 `transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log`, `transition_refuses_log_ahead_of_ledger`, `transition_refuses_unpublished_checkpoint`, `transition_batch_every_accepts_within_threshold` and `transition_batch_every_refuses_beyond_threshold`. The last two cover the latest permit at N-1 and N positions past the last checkpoint, a missing log below N, and uncovered revocations with and without anchoring of revocations; the accepted ledger then gains a checkpoint.
 
@@ -227,7 +231,8 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Retain only for the records of revocation writers and repair | `batched_permit_record_that_first_covers_a_revocation_is_kept` |
 | Keep no copy in the transition | `revocation_published_before_transition_is_held` |
 | Write the transition's copy directly at its retained name | the killed-child copy case in `transition::tests` |
-| Leave the copies of a refused transition | `refused_transition_leaves_no_copy` |
+| Leave the copies or the copying file of a failed transition | `transition::tests::refused_transition_leaves_no_copy`, which injects the faults; the `transition_boundary_tests` case of that name sees only refusals that come before any copy |
+| Write either path of the transition refusal without the quoting function | the one-line assertion of `transition_cli_tests` |
 | Report plain success when a revocation's mark and retention both fail | `failed_mark_and_retention_is_not_plain_success` |
 | Retain a published record under the set-aside name | `lost_published_revocation_refuses_writes_and_witnessed_audit` |
 | Require set-aside records in the log | `set_aside_record_is_not_required` |
@@ -268,7 +273,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Every leftover staged file stops witnessed writes until one repair, and no other operation changes it.
 - Repair deletes no record. Where a sync fails it reports `storage_error` and the staged file keeps its path.
 - An older ledger restored after an unpublished revocation stays refused.
-- The printed command for a path with control characters, non-UTF-8 bytes and trailing newlines is one line and runs under `sh`.
+- Each refusal that names a path with control characters, non-UTF-8 bytes or trailing newlines is one whole line, and its printed command runs under `sh`.
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
