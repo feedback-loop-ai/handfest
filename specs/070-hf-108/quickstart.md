@@ -99,7 +99,7 @@ done)
 
 ### Guard removal
 
-Apply each change in a temporary copy, require the named test to fail, restore, require it to pass.
+Apply each change in a temporary copy, require the named test to fail by assertion, restore, require it to pass. A compile error proves nothing. A row with several guards is one control per guard. If a type makes a guard impossible to remove, record that with the source line instead of a failure.
 
 | Removed or weakened guard | Failing test |
 | --- | --- |
@@ -122,7 +122,23 @@ Apply each change in a temporary copy, require the named test to fail, restore, 
 | Witnessed path applies the policy | `hf108_witnessed_refusal` |
 | Binding kept across reload | `hf108_reload_keeps_policy` |
 | Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
-| Discovery omits only certain refusals | `hf108_discovery_foreclosure` |
+| Discovery omits only certain refusals: treat a refusing rule that covers neither pattern as covering | `hf108_discovery_foreclosure` |
+| Refusing rule covering an admitting rule's pattern | `hf108_discovery_covering_rule` |
+| Refusing rule covering the grant's pattern | `hf108_discovery_covered_grant` |
+| Admitting rule with no resource in common with the grant | `hf108_discovery_disjoint_grant` |
+| Foreclosure consulted by `tools/list` | `hf108_discovery_omits_tool` |
+| Strict UTF-8, replaced by lossy decoding | `hf108_non_utf8_refused` |
+| Tenancy declaration mandatory | `hf108_tenancy_declaration_mandatory` |
+| Rule tenant required in `multi` and forbidden in `single` | `hf108_rule_tenant_declaration_refused` |
+| Tenant character set and length, in a rule and in the flag | `hf108_tenant_characters_refused` for the rule, `hf108_tenant_flag_characters_refused` for the flag |
+| `require` mandatory, replaced by an empty default | `hf108_require_field_mandatory` |
+| `evidence` and `hop` mandatory, one control each with a default | `hf108_requirement_fields_mandatory` |
+| Duplicate rule, action, owner and requirement, one control each | `hf108_duplicate_entries_refused` |
+| Invalid pattern, action, owner, evidence and hop values | `hf108_invalid_values_refused` |
+| Flags resolved before the ledger opens, one control per binary with resolution moved below the open | `hf108_refusal_precedes_ledger` in the CLI, MCP, exec and HTTP trust tests |
+| Hook refuses a set but empty policy or tenant variable | hook case `hf108 empty variables` |
+| Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty | hook case `hf108 unpinned value` |
+| Hook recognizes `trust_config_failed` and its codes | hook case `hf108 startup codes` |
 | Hook exactly-one check | hook case `hf108 hook choice` |
 | Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |
 | Templates name a policy | `assert_mcp_args_safe` on the shipped templates, and hook case `hf108 template flags` on the installed copies |

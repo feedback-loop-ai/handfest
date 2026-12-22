@@ -6,7 +6,7 @@
 
 One pure rule in `handfest-core` wraps the existing evaluator. It runs the existing gate first and, only when that gate permits, applies the trust policy and may replace the permit with a denial receipt. The ledger calls the wrapped rule inside the same exclusive transaction that loads revocations and quotas. Every surface installs the same validated binding of policy and tenant. Existing signatures, receipt bytes and schema do not change.
 
-This was designed on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus the specification commits, corrected at `a2c91a2` after the first analysis and at `6c0825b` after the second. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
+This was designed on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus the specification commits, corrected at `a2c91a2` after the first analysis at `6c0825b` after the second and again after the third, which was made at `c50cff0`. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
 
 ### Current behavior and planned change
 
@@ -63,9 +63,9 @@ An agent that can edit the launcher configuration or the policy file controls th
 | FR-008 | The wrapper returns the existing verdict and receipt untouched unless the existing verdict is a permit. Pre-decision denial paths do not consult the policy. Policy causes are ordered by stage, then by `(hop, requirement)` in a sorted set. |
 | FR-009 | The ledger runs the wrapped rule inside the exclusive transaction. A refusal is an ordinary `Deny` receipt, so the existing code skips every counter update, never reaches execution or credential loading, and audits as before. |
 | FR-010 | `TrustDenial` holds the policy identity, tenant and `TrustCause`. Its `Display` is the only source of the reason text and contains no caller-supplied text. The identity is the SHA-256 of the exact policy bytes. The engine and ledger return the typed value beside the decision. |
-| FR-011 | One core rule, one format and one flag resolver. The engine only accepts a binding when its ledger implements `TrustPolicyLedger`, so an unsupporting backend fails to compile. The binding is held by the engine and survives chain replacement. MCP discovery omits a tool when the outcome is already certain. The hook enforces the exactly-one rule itself, so an older binary cannot make it unpinned. |
+| FR-011 | One core rule, one format and one flag resolver. The engine only accepts a binding when its ledger implements `TrustPolicyLedger`, so an unsupporting backend fails to compile. The binding is held by the engine and survives chain replacement. MCP discovery omits a tool when refusal is certain in the sense FR-011 defines, by the pattern test under [Discovery foreclosure](data-model.md#discovery-foreclosure). The hook enforces the exactly-one rule itself, so an older binary cannot make it unpinned. |
 | FR-012 | All additions are new items. No existing type gains a field and no existing enum gains a variant. Receipts, schema and stored rows are untouched. An admitted request returns the gate's own receipt. |
-| FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. |
+| FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. Those entry points are `authorize` and `authorize_with_revocations` in core `gate.rs`; the evaluation methods of `ReceiptLedger` and `TransactionalLedger` in ledger `lib.rs` and of `SqliteLedger` in `sqlite.rs`; `GateEngine::new` and `ledger_mut` in `engine.rs`; `McpProxy::new`, `from_chain_files` and `from_chain_files_with_verifier`; and `HttpProxy::new`. |
 | FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, CLI reference, security model, architecture, status and plugin guides link to it and add the setting to their commands. Adding is not enough: the security model's root-pinning statement, the two dependency graphs and the CLI reference's error and code lists become false and are rewritten, as under [Documentation corrections](#documentation-corrections). |
 
 ### Hook suite
@@ -137,21 +137,60 @@ Commands and the guard-removal table are in [quickstart.md](quickstart.md). Test
 | --- | --- |
 | SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders; uncovered resource and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
 | SC-002 | Six requirements times verified, claimed and absent times `root`, `leaf`, `every`, with root, middle and leaf differing, plus moved and mis-bound evidence. Identity, signature and seal use a disposable verifier built on the public seal and attach functions, labeled as such. Signature cases need a human `FROM` and seal cases an organization `FROM` on the selected hop. |
-| SC-003 | The shared case table runs through the core rule, `GateEngine`, `check` in direct and policy-map modes, `handfest-mcp`, `handfest-exec` and `handfest-http`, to the reach set out under [Case reach](#case-reach). The hook cannot load that Rust table, so its script runs a permit and one case for each of `no_applicable_rule`, `untrusted_owner_root` and `unmet_evidence`, and compares verdict and reason with `check` on a copied ledger. Each denial asserts one new receipt, unchanged counters on every hop, no upstream or credential access and a clean audit. A concurrent one-call trial mixes a permitted and a refused leaf under one limited root and records at most one permit and one charge. |
+| SC-003 | The [shared case table](#shared-case-table) runs through the core rule, `GateEngine`, `check` in direct and policy-map modes, `handfest-mcp`, `handfest-exec` and `handfest-http`, to the reach set out under [Case reach](#case-reach). The hook cannot load that Rust table, so its script runs a permit, one case for each of `no_applicable_rule`, `untrusted_owner_root` and `unmet_evidence`, and the missing-fact case, and compares verdict and reason with `check` on a copied ledger. Each denial asserts one new receipt, unchanged counters on every hop, no upstream or credential access and a clean audit. A concurrent one-call trial mixes a permitted and a refused leaf under one limited root and records at most one permit and one charge. |
 | SC-004 | One test per invalid input and pairing asserts its own typed variant, and at the binaries the code and message, that no ledger file appears or changes and that the upstream sentinel is absent. Identity equality is compared across surfaces; one edit each to owner, requirement, selector, tenant, resource and action changes it; an unknown `schema` is refused. |
 | SC-005 | Capture the twelve steps with the unchanged parent binary, then require equal verdicts, reasons, receipt hashes and quota state from the candidate with `--unpinned` and with the compatible policy: two permits, ten denials, fixture digest `d48b9c4f5dfdc39c842912084166e6d070241d9a4108498d248f5cb97768a7a4`. Add each of the six requirements alone and require both permits to become uncharged denials. Compare the two modes decision by decision from copies of the same prior ledger, which is the identical-history condition of the compatibility requirement. Start each binary and the hook with neither and with both choices. |
 | SC-006 | Format, locked Clippy, locked workspace tests, `witness-ots` tests, core `no_std` host and `thumbv7em-none-eabihf` builds, hook suite. Separate line and branch counts for every changed decision file. Each row of the guard table fails its named test and passes after restore. The acceptance trace below is filled with evidence; medium or higher residuals block shipment. |
+
+### Shared case table
+
+`trust_cases.rs` defines these rows and no surface may drop one except as [Case reach](#case-reach) allows. Under Grants, each letter is the signer of one hop from root to leaf: `E` is Ed25519, which carries no evidence, and `P` is FIDO2 with verified presence and claimed verification. Unless a row says otherwise, the grant and the request match, the root signer is an owner and `require` is empty.
+
+| Case | Grants | Tenancy and policy | Expected |
+| --- | --- | --- | --- |
+| `permit_one` | E | Single | Permit |
+| `permit_two_tenants` | E E | Multi, tenant `acme`. A rule of tenant `globex` for the same resource lists another owner | Permit |
+| `permit_three_overlap` | E E E | Single, two overlapping rules that both list the root signer | Permit |
+| `uncovered_resource` | E | Single, the rule covers another resource | `no_applicable_rule` |
+| `uncovered_action` | E E | Single, the rule covers another action | `no_applicable_rule` |
+| `uncovered_tenant` | E E E | Multi, the chosen tenant has no rule for the resource, the other tenant admits it | `no_applicable_rule` |
+| `other_owner` | E | Single, only another key is an owner | `untrusted_owner_root` |
+| `other_tenant_owner` | E E | The policy and chain of `permit_two_tenants` with tenant `globex` | `untrusted_owner_root` |
+| `later_hop_owner` | E E E | Single, only the signer of hop 1 is an owner | `untrusted_owner_root` |
+| `overlap_owner` | E | Single, two overlapping rules, one of which omits the root signer | `untrusted_owner_root` |
+| `root_met` | P E E | Single, `user_presence` at `root` | Permit |
+| `root_unmet` | E P P | Single, `user_presence` at `root` | `unmet_evidence hop=0` |
+| `leaf_met` | E E P | Single, `user_presence` at `leaf` | Permit |
+| `leaf_unmet` | P P E | Single, `user_presence` at `leaf` | `unmet_evidence hop=2` |
+| `every_met` | P P P | Single, `user_presence` at `every` | Permit |
+| `every_unmet` | P E P | Single, `user_presence` at `every` | `unmet_evidence hop=1` |
+| `claimed_only` | P | Single, `user_verification` at `root` | `unmet_evidence hop=0` |
+| `tenant_unmet` | E P | Multi, `user_presence` at `root` | `unmet_evidence hop=0` |
+| `grant_action` | E E | The policy covers an action the grant does not allow | Existing action denial |
+| `missing_fact` | E | The grant needs a fact that the request or mapping does not supply | Existing missing-fact denial |
+| `limit_used` | E E | A second call under a one-call limit | Existing limit denial |
+| `denied_and_untrusted` | E | The grant refuses the action and only another key is an owner | Existing action denial |
+| `wrong_actor` | E E E | The requester is not the leaf's `TO` key | Existing actor denial |
+| `binding_altered` | P | Single, `user_presence` at `root`, proof altered after verification | `evidence_binding hop=0` |
+
+Each evidence denial also asserts its requirement name. Rows for the other four requirements are not repeated here, because no shipped verifier establishes them; SC-002 covers them in core and SC-005 covers all six at `check`. The matched-pair and state matrices of SC-001 and SC-002 remain in `trust_gate_tests.rs`.
+
+The `P` signer is a disposable software key. It uses only existing public items: `Ed25519Keypair` as a `MandateSigner` for the raw signature, `Fido2AssertionEnvelope::encode`, `format_fido2_ed25519_key_id` and `MandateId::sha256` for the two digests. No dependency is added. The label states that no real gesture took place.
 
 ### Case reach
 
 `evidence_binding` arises only when the visible grant or proof of a verified mandate differs from the copy retained at attachment (`check_retained_projection` in `crates/handfest-core/src/evidence.rs`). That takes an alteration in memory after verification, so no run that verifies its own chain files can produce it.
 
-| Where the shared table runs | Policy causes |
-| --- | --- |
-| Core rule, `GateEngine`, and the MCP, exec and HTTP library proxies, which accept a supplied verified chain | All four. The `evidence_binding` case takes a grant whose verified result carries evidence, made with a disposable test verifier and the public attach functions, then alters a public proof field that the existing checks accept, such as `proof.anchor_id` to another well-formed value. A plain Ed25519 result carries no attachment and would report absent evidence instead |
-| `check`, the exec binary, any other run of a binary on chain files, and the hook | `no_applicable_rule`, `untrusted_owner_root`, `unmet_evidence` |
+Existing startup checks remove one more case at one surface. `load_and_verify_chain_atomic` in `crates/handfest-mcp/src/reloader.rs` refuses a leaf whose `TO` key is not the configured actor, so the `handfest-mcp` binary never starts with that chain. The other binaries start and record the denial.
 
-The table marks each case as supplied by files or only by a verified chain. A file-based run asserts that it ran every file case and that each case it left out expects `evidence_binding`, so a filter cannot silently drop coverage. The equal-verdict criterion therefore compares all surfaces on the file cases and the library surfaces on the binding case.
+| Where the shared table runs | Cases |
+| --- | --- |
+| Core rule, `GateEngine`, and the MCP, exec and HTTP library proxies, which accept a supplied verified chain | Every case. `binding_altered` takes a grant whose verified result carries evidence, made with a disposable test verifier and the public attach functions, then alters a public proof field that the existing checks accept, such as `proof.anchor_id` to another well-formed value. A plain Ed25519 result carries no attachment and would report absent evidence instead |
+| `check` in each mode, the exec binary and the HTTP binary | Every case except `binding_altered` |
+| The MCP binary | Every case except `binding_altered` and `wrong_actor`. `wrong_actor` has its own startup assertion: exit 1, code `chain_invalid`, no receipt and no upstream start |
+| The hook | `permit_one`, `uncovered_resource`, `other_owner`, `root_unmet` and `missing_fact`, written in its own script |
+
+Each run states its surface and asserts that the names of the cases it left out are exactly those listed here: none for a library run, `binding_altered` for `check`, exec and HTTP on files, and `binding_altered` with `wrong_actor` for the MCP binary. A filter therefore cannot silently drop coverage. The equal-verdict criterion compares every surface on the cases it reaches.
 
 | Brief acceptance item | Evidence |
 | --- | --- |
@@ -180,14 +219,15 @@ The specification's RA-1 to RA-11 and its recheck list still apply. The design a
 | DA-10 | CI runs the hook suite; the suite starts `handfest-mcp` directly twice and holds templates to the closed flag sets of `assert_mcp_args_safe`, and it has no other direct call of a gated binary | Repeat the search, and recheck the flag sets and CI steps |
 | DA-11 | `check_retained_projection` is the only source of a binding error at decision time, `VerifiedMandate` exposes `ast` and `proof`, and no binary accepts an already verified chain | Recheck the error source, the field visibility and each binary's inputs |
 | DA-12 | The statements under [Documentation corrections](#documentation-corrections) are the ones this change falsifies, at the lines given. The brief and specification cite `docs/security-model.md#L123`; the root-pinning text is on line 124 here | Search the documents again, relocate each statement and the cited line |
+| DA-13 | The `handfest-mcp` binary refuses a wrong-actor chain at startup and the exec and HTTP binaries do not; `glob_subsumes` is exact for `*`-only patterns; the public items named for the `P` signer exist; an agent may sign with a FIDO2 key | Reread the reloader, each `build_proxy`, the pattern functions and those items |
 
 A difference that changes a requirement returns to specification. A difference in paths or interfaces returns to design. Analysis is rerun either way.
 
 ### What must be rechecked before implementation
 
 1. The seven steps under [Recheck after HF-107 merges](spec.md#recheck-after-hf-107-merges).
-2. DA-1 to DA-12 above, recording each result.
+2. DA-1 to DA-13 above, recording each result.
 3. Capture the twelve-step baseline on that parent before any edit.
 4. Check `repos.yaml` against the parent tree: each path listed as existing must exist, and each proposed path must still be free.
 
-The task list at `6c0825b` predates the [documentation corrections](#documentation-corrections), the [unit fixtures](#existing-unit-fixtures) and DA-12. Regenerated tasks must carry all three: the CLI and HTTP product tasks name their fixtures, the text task names each correction, its proof runs the documentation checks, and the caller inventory assumption includes both unit test files.
+The task list carries the [shared case table](#shared-case-table) and its reach per surface, DA-13 and the full guard table. It also carries the [documentation corrections](#documentation-corrections), the [unit fixtures](#existing-unit-fixtures) and DA-12: the CLI and HTTP product tasks name their fixtures, the text task names each correction, its proof runs the documentation checks, and the caller inventory assumption includes both unit test files.

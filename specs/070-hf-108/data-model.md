@@ -71,7 +71,25 @@ A refusal builds a new receipt from the gate's chain IDs, the raw request, the s
 
 ### Discovery foreclosure
 
-Used only by MCP `tools/list`. With a static resource ID, apply steps 2 to 5. With a resource ID taken from arguments, take the rules that match tenant, kind and action under any pattern, and foreclose only if every one of them would refuse by itself (true when there are none). Any non-empty subset then refuses too, so a listed tool may still be denied but an omitted one can never be permitted. An empty chain forecloses.
+Used only by MCP `tools/list`. With a static resource ID, apply steps 2 to 5. With a resource ID taken from arguments, take the rules that match tenant, kind and action under any pattern. Apply steps 3 to 5 to each alone, which splits them into admitting and refusing rules. For each `ON` pattern `p` of that kind in the leaf grant and each admitting rule with pattern `q`, the pair is dead when one of these holds:
+
+- no string matches both `p` and `q`
+- some refusing rule's pattern subsumes `p`
+- some refusing rule's pattern subsumes `q`
+
+Foreclose when every pair is dead, which includes having no admitting rule or no such `ON` pattern. An empty chain forecloses.
+
+An omitted tool can never be permitted. A permitted resource must match some `p`, because every hop's `ON` is checked, and at least one rule, none of which refuses. So it matches some admitting `q`, and no refusing pattern matches it, which makes that pair live. The converse is not claimed. If only several refusing patterns together cover a pair, the tool stays listed and its calls are refused, as FR-011 allows.
+
+Subsumption uses the existing `ResourceSel::subsumes`. The overlap test is a new private function in `trust.rs` for `*`-only patterns: it walks both patterns together, and a `*` in either may match any run of bytes. It compares bytes, needs memory linear in the shorter pattern and reads only the operator's policy and the signed grant.
+
+| Example, chain rooted in Bob, resource from arguments | Result |
+| --- | --- |
+| Rule `*` owned by Alice, rule `acme/app` owned by Bob | Omitted, the refusing rule covers the admitting one |
+| Rule `acme/*` owned by Alice, rule `*` owned by Bob, grant `ON acme/app` | Omitted, the refusing rule covers the grant |
+| Rule `other/*` owned by Bob, grant `ON acme/*` | Omitted, no common resource |
+| Rule `acme/*` owned by Alice, rule `*` owned by Bob, grant `ON *` | Listed, `other/x` is permitted |
+| Rule `acme/*` owned by Bob, grant `ON */app` | Listed, `acme/app` is permitted |
 
 ### Consequences to document
 
