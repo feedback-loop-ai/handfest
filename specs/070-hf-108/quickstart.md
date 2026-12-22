@@ -78,6 +78,7 @@ Run from the repository root on the candidate. Each command fails on this design
 grep -qF -e '--unpinned' docs/security-model.md
 grep -qE '^ *CLI --> PEP$' ARCHITECTURE.md
 grep -qE '^ *CLI --> PEP$' README.md
+grep -F 'Filters `tools/list` candidates' ARCHITECTURE.md | grep -qi 'trust policy'
 grep -F 'command-specific structured JSON errors' docs/reference/cli.md | grep -qF trust_config_failed
 (for code in trust_choice_missing trust_choice_conflict trust_tenant_forbidden \
     trust_tenant_invalid trust_policy_unreadable trust_policy_too_large \
@@ -117,6 +118,8 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Resource-pattern filter of a rule | `hf108_rule_pattern_filter`, on `uncovered_resource` |
 | Action filter of a rule | `hf108_rule_action_filter`, on `uncovered_action` |
 | Resource-kind filter in discovery | `hf108_discovery_kind_filter`, on both kind examples of the data model |
+| Tenant filter in discovery | `hf108_discovery_tenant_filter`, on both tenant examples of the data model |
+| Action filter in discovery | `hf108_discovery_action_filter`, on both action examples of the data model |
 | Owner compared at the root | `hf108_later_hop_owner_refused` |
 | Every overlapping rule consulted | `hf108_overlap_order_independent` |
 | Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |

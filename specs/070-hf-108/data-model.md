@@ -59,7 +59,7 @@ Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForb
 ### Ruling
 
 1. Run the existing gate. A denial is returned as it is.
-2. Select the rules whose tenant equals the binding's tenant (absent equals absent), whose resource kind and pattern match and whose actions match. None gives `NoApplicableRule`. `ResourceSel::matches` compares the ID pattern alone, so the kind is compared separately, as `gate.rs` does.
+2. Select the rules whose tenant equals the binding's tenant (absent equals absent), whose resource kind and pattern match and whose actions match. None gives `NoApplicableRule`. `ResourceSel::matches` compares the ID pattern alone, so the kind is compared separately, as `gate.rs` does. One private helper compares tenant, kind and action for both the ruling and discovery.
 3. If the root signer key is missing from any selected owner set, give `UntrustedOwnerRoot`.
 4. For every hop from 0 to the leaf, whether or not a requirement selects it and also when every `require` is empty, inspect its attached evidence. The first error gives `EvidenceBinding` for that hop. A grant with no attachment gives no error.
 5. Unite the selected requirements into a sorted set of `(hop index, requirement)`. `root` is 0, `leaf` is the last index, `every` is all of them.
@@ -94,6 +94,10 @@ Subsumption uses the existing `ResourceSel::subsumes`. The overlap test is a new
 | Rule `acme/*` owned by Bob, grant `ON */app` | Listed, `acme/app` is permitted |
 | Rule `*` of kind `repo` owned by Bob, grant `ON` `*` of kind `board`, tool mapped to `board` | Omitted, no rule of that kind |
 | Rule `*` of kind `repo` owned by Alice, rule `*` of kind `board` owned by Bob, grant `ON` `*` of kind `board`, tool mapped to `board` | Listed, the refusing rule is of another kind |
+| Tenant `acme` chosen, rule `*` of tenant `globex` owned by Bob | Omitted, no rule of that tenant |
+| Tenant `acme` chosen, rule `*` of tenant `globex` owned by Alice, rule `*` of tenant `acme` owned by Bob | Listed, the refusing rule is of another tenant |
+| Rule `*` for another action owned by Bob | Omitted, no rule for that action |
+| Rule `*` for another action owned by Alice, rule `*` for the mapped action owned by Bob | Listed, the refusing rule is for another action |
 
 Three of these rows are the fixtures of the guard controls, because each stays omitted through one clause alone. Removing that clause must list the tool.
 
