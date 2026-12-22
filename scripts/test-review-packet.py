@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Exercise the review packet runner on temporary repositories and disposable clones."""
 
+from collections import Counter
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -13,6 +15,51 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/check-review-packet.py"
 PACKET = "docs/reference/p256-review-packet.md"
+P256 = "crates/handfest-anchors/src/p256.rs"
+OFFLINE = {  # rules in each expect block
+    "reviewed-files": 29,
+    "toolchain": 2,
+    "corpora": 4,
+    "primitive": 1,
+    "adapter-ssh-sk": 2,
+    "adapter-webauthn": 2,
+    "mcp-revocation": 1,
+    "duplicate-versions": 1,
+}
+NETWORK = ("fetch", "nist-upstream", "wycheproof-upstream", "upstream-statements", "crate-archives")
+REVIEWED = (
+    P256,
+    "crates/handfest-anchors/src/p256_tests.rs",
+    "crates/handfest-anchors/src/ssh_sk_p256.rs",
+    "crates/handfest-anchors/src/ssh_sk_p256_tests.rs",
+    "crates/handfest-anchors/src/ssh_sk.rs",
+    "crates/handfest-anchors/src/webauthn_p256.rs",
+    "crates/handfest-anchors/src/webauthn_p256_tests.rs",
+    "crates/handfest-anchors/src/webauthn_p256_signer.rs",
+    "crates/handfest-anchors/src/webauthn_p256_signer_tests.rs",
+    "crates/handfest-anchors/src/fido2.rs",
+    "crates/handfest-anchors/src/lib.rs",
+    "crates/handfest-anchors/src/revocation.rs",
+    "crates/handfest-anchors/src/error.rs",
+    "crates/handfest-anchors/src/lower_hex.rs",
+    "crates/handfest-core/src/base64.rs",
+    "crates/handfest-core/src/exact_json.rs",
+    "crates/handfest-anchors/tests/p256_conformance.rs",
+    "crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp",
+    "crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json",
+    "crates/handfest-anchors/tests/fixtures/p256/LICENSE.wycheproof",
+    "crates/handfest-anchors/tests/fixtures/p256/manifest.json",
+    "crates/handfest-anchors/tests/fixtures/p256/.gitattributes",
+    "crates/handfest-mcp/tests/p256_revocation_conformance.rs",
+    "crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json",
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/handfest-anchors/Cargo.toml",
+    "deny.toml",
+    "rust-toolchain.toml",
+)
+sys.dont_write_bytecode = True
+PARSE = runpy.run_path(str(RUNNER))["parse"]
 IDENTITY = ("-c", "user.name=packet-test", "-c", "user.email=none",
             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
 
@@ -240,6 +287,110 @@ class Refusals(Scratch):
         done = subprocess.run([sys.executable, str(RUNNER), "--skip"], text=True, capture_output=True)
         self.assertEqual((done.stdout, done.returncode),
                          ("REFUSED: unrecognized arguments: --skip\n", 1))
+
+
+def difference(kind, actual, expected):
+    """Name every item that is missing, repeated or not expected."""
+    actual, expected = Counter(list(actual)), Counter(list(expected))
+    return [f"missing {kind} {item}" for item in sorted((expected - actual).elements())] + [
+        f"unexpected {kind} {item}" for item in sorted((actual - expected).elements())]
+
+
+def inventory(text):
+    """Compare a packet with the blocks, rule counts and reviewed files listed above."""
+    commands = PARSE(text)
+    problems = difference("offline block", [c.name for c in commands if not c.network], OFFLINE)
+    problems += difference("network block", [c.name for c in commands if c.network], NETWORK)
+    for command in commands:
+        wanted = OFFLINE.get(command.name)
+        if wanted is not None and len(command.rules) != wanted:
+            problems.append(f"{command.name} has {len(command.rules)} rule(s), expected {wanted}")
+        if command.name == "reviewed-files":
+            listed = re.findall(r"^[0-9a-f]{64}  (.+)$", command.script, re.MULTILINE)
+            problems += difference("reviewed file", listed, REVIEWED)
+    return problems
+
+
+class PacketInventory(unittest.TestCase):
+    def test_real_packet_holds_every_block_rule_and_reviewed_file(self):
+        self.assertEqual(inventory((ROOT / PACKET).read_text(encoding="utf-8")), [])
+
+
+class PacketControls(unittest.TestCase):
+    """Damage committed content in a disposable clone. Full runs need the populated Cargo cache."""
+
+    @classmethod
+    def setUpClass(cls):
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        cls.repo = Path(scratch.name) / "clone"
+        git(ROOT, "clone", "--quiet", "--no-hardlinks", str(ROOT), str(cls.repo))
+        cls.base = git(cls.repo, "rev-parse", "HEAD")
+        cls.packet = (cls.repo / PACKET).read_text(encoding="utf-8")
+
+    def setUp(self):
+        self.addCleanup(git, self.repo, "reset", "--quiet", "--hard", self.base)
+
+    def edit(self, *changes):
+        """Commit the packet with each old text, present exactly once, replaced."""
+        text = self.packet
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        commit(self.repo, {PACKET: text})
+
+    def full_run(self, failing=None, reason=None):
+        """Require one named failure, or none, with every other block passing."""
+        done = run(self.repo)
+        lines = [f"FAIL {name}: {reason}" if name == failing else f"PASS {name}" for name in OFFLINE]
+        self.assertEqual(sorted(done.stdout.splitlines()[:-1]), sorted(
+            lines + [f"NOT-VERIFIED {name}: needs network" for name in NETWORK]), done.stderr)
+        failed = int(failing is not None)
+        self.assertIn(f"SUMMARY passed={8 - failed} failed={failed} not_verified=5 ", done.stdout)
+        self.assertEqual(done.returncode, failed)
+        return done
+
+    def test_failing_command_is_named(self):
+        script = next(c.script for c in PARSE(self.packet) if c.name == "primitive")
+        self.edit((script, "false"))
+        self.full_run("primitive", "exit status 1")
+
+    def test_altered_reviewed_file_is_named(self):
+        source = (self.repo / P256).read_text(encoding="utf-8")
+        commit(self.repo, {P256: source + "// altered\n"})
+        done = self.full_run("reviewed-files", "exit status 1")
+        self.assertIn(f"{P256}: FAILED", done.stderr.splitlines())
+
+    def test_wrong_expected_count_is_named(self):
+        self.edit(('"accepted":3,', '"accepted":4,'))
+        wrong = ('HF105 {"check":"p256_conformance_nist_sigver","counts":{"accepted":4,'
+                 '"declared":15,"executed":15,"refused":12,"unsupported":0}}')
+        self.full_run("corpora", f"expected 1 line(s) starting '{wrong}', found 0")
+
+    def test_shortened_packet_fails_the_inventory(self):
+        start = self.packet.index("```sh packet:corpora ")
+        end = self.packet.index("```\n", self.packet.index("```expect:corpora\n")) + len("```\n")
+        blocks = self.packet[start:end]
+        prose = re.sub("(?m)^```(sh packet|expect):corpora.*$", "```text", blocks)
+        rule = "1 test result: ok. 28 passed; 0 failed; 0 ignored;\n"
+        digest = re.search(rf"^[0-9a-f]{{64}}  {re.escape(P256)}\n", self.packet, re.MULTILINE)[0]
+        for changes, problems in (
+            ([(blocks, "")], ["missing offline block corpora"]),
+            ([(blocks, prose)], ["missing offline block corpora"]),
+            ([(rule, "")], ["corpora has 3 rule(s), expected 4"]),
+            ([(digest, ""), (f"1 {P256}: OK\n", "")],
+             ["reviewed-files has 28 rule(s), expected 29", f"missing reviewed file {P256}"]),
+        ):
+            with self.subTest(problems=problems):
+                self.edit(*changes)
+                self.assertEqual(inventory((self.repo / PACKET).read_text(encoding="utf-8")), problems)
+                git(self.repo, "reset", "--quiet", "--hard", self.base)
+
+    def test_restored_clone_passes(self):
+        self.edit(('"accepted":3,', '"accepted":4,'))
+        git(self.repo, "reset", "--quiet", "--hard", self.base)
+        self.assertEqual(inventory((self.repo / PACKET).read_text(encoding="utf-8")), [])
+        self.assertIn(f"revision={self.base} ", self.full_run().stdout)
 
 
 if __name__ == "__main__":
