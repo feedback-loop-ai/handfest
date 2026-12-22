@@ -180,7 +180,6 @@ fn a_failed_signature_ends_the_run_with_nothing_left() {
 
 #[test]
 fn an_authentic_output_that_differs_from_the_approval_is_never_published() {
-    let mut bench = Bench::new(chain(3));
     let cases: &[(&str, Variant)] = &[
         ("policy mismatch", |_, words| {
             *words = words.replace("<= 100.0", "<= 99.0")
@@ -191,19 +190,18 @@ fn an_authentic_output_that_differs_from_the_approval_is_never_published() {
         ("end mismatch", |hop, _| hop.end -= 1),
         ("end mismatch", |hop, _| hop.end += 1),
     ];
-    for hop in 0..3 {
+    for (len, hop) in [(1, 0), (3, 0), (3, 1), (3, 2)] {
+        let mut bench = Bench::new(chain(len));
+        let last = format!("sign {}", len - 1);
         for (line, change) in cases {
             let (mut other, mut words) = (bench.hops[hop].clone(), bench.drafts[hop].clone());
             change(&mut other, &mut words);
-            bench.after = at(
-                "sign 2",
-                &staged(&bench, "other", hop, &sign(&other, &words)),
-            );
+            bench.after = at(&last, &staged(&bench, "other", hop, &sign(&other, &words)));
             bench.refused(&bench.issue(), &format!("{line} at hop {hop}"));
-            assert_eq!(bench.count("sign"), 3);
+            assert_eq!(bench.count("sign"), len);
         }
         let forged = damaged(sign(&bench.hops[hop], &bench.drafts[hop]));
-        bench.after = at("sign 2", &staged(&bench, "forged", hop, &forged));
+        bench.after = at(&last, &staged(&bench, "forged", hop, &forged));
         bench.refused(
             &bench.issue(),
             &format!("authentication failed at hop {hop}"),
@@ -219,9 +217,9 @@ fn an_authentic_output_that_differs_from_the_approval_is_never_published() {
             matches!(*source, AnchorError::InvalidSignature(_)),
             "{source}"
         );
+        bench.after.clear();
+        bench.issued();
     }
-    bench.after.clear();
-    bench.issued();
 }
 
 #[test]
