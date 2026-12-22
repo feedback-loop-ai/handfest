@@ -45,6 +45,8 @@ For the build and replay, keep a separate expected full candidate commit from th
 
 ## Evidence for signed decisions and private file lifetimes
 
+Each private item (signer copy, source, plan, record and definition copy, child stdout file, child stderr file and working directory) has one owner in the capture module. It records the created identity and every open instance, then moves through open, closed, removed and confirmed absent. Publication requires every item confirmed absent and, as a separate condition, no open instance. A failed close, removal or lookup leaves the item unresolved and stops publication.
+
 The signed decision record includes the pinned revision, grant and proof family, target, storage assignment, decision path, actual connection, ordered hook events and change-counter endpoints. Keep the receipt and complete quota row snapshots separate from this log. A priming grant belongs to its own window.
 
 A provisional envelope has one open instance from exclusive creation through the release rename. The trace starts a new lifetime at every open even with a reused number. Moving the original handle preserves its identity. The trace must bind every byte range returned to authentication to that uninterrupted instance. Each private capture has distinct removal and absence observations. The publication barrier requires every required observation and zero unresolved errors.
