@@ -2,9 +2,9 @@
 
 ## Approach
 
-SQLite writers record the delivered HF-109 v2 frame as the record of each decision and apply counter changes read from that frame. A new ledger layout holds the frozen v1 history, the v2 records, an explicit coverage boundary and a ledger hash chain that carries the refusal text. Checkpoints gain one optional field that commits to that chain, and are published to the log only after the decision commits. One explicit command moves a v1 ledger across. [Spec](spec.md) · [Decision and alternatives](research.md) · [Data](data-model.md) · [Interface](contracts/README.md) · [Proof](quickstart.md)
+SQLite writers record the delivered HF-109 v2 frame as the record of each decision and apply counter changes read from that frame. A new ledger layout holds the frozen v1 history, the v2 records, an explicit coverage boundary and a ledger hash chain that carries the refusal text. Checkpoints gain one optional field that commits to that chain, and are published to the log only after the decision commits. A write left unpublished stops later witnessed writes until an explicit repair command runs. One explicit command moves a v1 ledger across. [Spec](spec.md) · [Decision and alternatives](research.md) · [Data](data-model.md) · [Interface](contracts/README.md) · [Proof](quickstart.md)
 
-The change is `072-hf-110`. Prepare pinned `873183a6e`, which contains HF-102, HF-905, HF-109 and the two-parent integration `238033ed6`. The operator ruling of 2026-12-22 stands: writers refuse an untransitioned ledger.
+The change is `072-hf-110`. Prepare pinned `873183a6e`, which contains HF-102, HF-905, HF-109 and the two-parent integration `238033ed6`. Both operator rulings of 2026-12-22 stand: writers refuse an untransitioned ledger, and an interrupted witnessed write stops witnessed writes until it is repaired, with no automatic recovery.
 
 ### Open requirement defect
 
@@ -14,18 +14,34 @@ Analyze then returned two design gaps, both closed here without changing a requi
 
 A second analysis returned four more, again without a requirement change. `revoke --out` could overwrite the new staged checkpoint file. `revoke` loaded and used its signer before it opened the ledger, so SC-014 could not be met. The retry statement for an unpublished revocation was too broad. The named in-crate test filter could match no test. Items 9 and 10 below and the [quickstart](quickstart.md) close them. The task list follows this design: it adds the `revoke.rs` work and uses these test names.
 
+The review of that plan ended in a security hold, and the operator then ruled out automatic recovery. This revision answers both.
+
+| Finding | Answer |
+| --- | --- |
+| Recovery deleted the only record of a stored revocation after a restore | No recovery. Repair refuses it with no override (items 10 and 12, SC-016) |
+| A failed `COMMIT` can persist | Read the ledger again before removing anything (item 10, SC-018) |
+| The committed sum alone can leave the decimal range | Fold from the carried amount and report not representable (item 5) |
+| `$'...'` stays literal under `dash` | A POSIX `printf` form, run under `sh` (item 9) |
+| Claims about uncovered ledgers ignored `BatchEvery` | Limited to SyncStrict; the transition takes the host's policy (items 6 and 11) |
+| A stale cross-reference in the specification | Removed |
+| The authenticated matrix was under-specified | SC-010 shapes named in the proof task |
+| No proof that v1 evidence stays unavailable | Asserted on every transitioned v1 record |
+| The README install text had no warning | `README.md` is a planned path |
+
+An earlier analysis also asked for two proofs. Audit requires a stored reason exactly on denials, tested with recomputed hashes, and the coverage report at boundary position 0 has its own assertions.
+
 ### Current behavior
 
 These files exist at the planning revision.
 
 | Path | What it does now |
 | --- | --- |
-| `crates/handfest-ledger/src/sqlite.rs` | Three write paths (`evaluate_and_record_atomic`, `record_denial_atomic`, `record_denial_with_revocations_atomic`) and `record_revocation_atomic`, each in one `BEGIN EXCLUSIVE` transaction. They record v1 rows. `SqliteLedger::open` sets the journal mode before it checks the layout; `open_existing` checks first. It is 791 lines, at the 800-line ceiling. |
+| `crates/handfest-ledger/src/sqlite.rs` | Three write paths (`evaluate_and_record_atomic`, `record_denial_atomic`, `record_denial_with_revocations_atomic`) and `record_revocation_atomic`, each in one `BEGIN EXCLUSIVE` transaction. They record v1 rows. `SqliteLedger::open` sets the journal mode before it checks the layout; `open_existing` checks first. It is 791 lines, at the 800-line ceiling. `commit_tx_or_rollback_guard` treats every commit error as nothing persisted. |
 | `crates/handfest-ledger/src/quotas.rs` | `compute_quota_updates` derives new totals from the request facts, separately from anything the receipt commits. |
 | `crates/handfest-ledger/src/audit.rs` | `verify_and_project_in_conn` checks v1 rows and reconstructs call totals. `validate_quota_sum_row` checks only the shape of each sum. |
 | `crates/handfest-ledger/src/schema.rs` | `verify_schema_integrity` compares exact DDL for one layout on open and before each write. |
 | `crates/handfest-ledger/src/checkpoint_store.rs`, `witness.rs`, `anchored.rs` | Checkpoints commit receipt and revocation positions and tips. `append_checkpoint_to_file` writes and syncs the log before `COMMIT`, and `PendingSidecarAppend::drop` truncates it only on unwind or a returned error, so a killed writer leaves an extra record that later reads as rollback. |
-| `verify_policy_tail_coverage` in `anchored.rs`, `audit_snapshot_with_witness` in the CLI `witness.rs` | Witnessed audit requires strict tail coverage: a permit or revocation after the last record is an error. Witnessed writers apply the same check under their policy. |
+| `verify_policy_tail_coverage` in `anchored.rs`, `audit_snapshot_with_witness` in the CLI `witness.rs` | Witnessed audit requires strict tail coverage: a permit or revocation after the last record is an error. Witnessed writers apply the same check under their policy, and its `BatchEvery` arm accepts uncovered records below the threshold. |
 | `crates/handfest-core/src/gate.rs`, `gate/evaluation.rs` | `authorize_v2_with_revocations` returns a frame and no reason text. `LegacySink` and `V2Sink` drive the same `evaluate_decision`. |
 | `crates/handfest-pep/src/engine.rs` | `GateEngine` returns `DecisionReceipt` to the command, HTTP and MCP enforcement points. |
 | `crates/handfest-cli/src/main.rs`, `witness.rs` | `check`, `audit` and `verify`. |
@@ -37,13 +53,14 @@ These files exist at the planning revision.
 2. **Counters come from the receipt.** A permit adds each charge group of its own frame to the prior snapshot. `compute_quota_updates` stops reading facts. Overflow and the `i64` call bound keep their typed `QuotaAccounting` errors and happen before any insert. A denial has no charge group, so it cannot touch a counter.
 3. **New layout.** `receipts_v1` holds the copied v1 rows. `receipts_v2` holds `frame`, `detail` and `entry_hash`. `revocation_log` holds the copied revocation chain. `coverage_boundary`, `carried_calls` and `carried_sums` hold the boundary. The old names `receipts` and `revocations` become views with no usable columns, so SQL from an earlier rollback-journal build fails on read and write even if it never checks the schema.
 4. **Ledger chain.** Each v2 record has an `entry_hash` over the previous entry, the receipt hash and the refusal text. The first entry starts from the boundary hash. One 32-byte tip therefore commits to the boundary, the carried totals, every later charge and every stored reason.
-5. **Audit.** Verify v1 rows and v2 frames through core's `ReceiptCursor`, then the boundary, then the ledger chain. Expected totals are the carried totals plus the committed charges. Compare both counter tables as exact key sets with canonical decimal text. Untransitioned v1 ledgers keep the present checks and report sums as not reconstructed. All of it reads one transaction.
-6. **Transition.** `SqliteLedger::transition` classifies the layout without writing, restores rollback-journal mode for a v1 ledger only, then takes one exclusive transaction and, inside it, classifies again, runs the full v1 audit, calls the host's revocation authentication, verifies any checkpoint log at the canonical path under the witnessed audit's tail rule, rebuilds the layout, then runs the v2 audit as a postcondition and commits. Any failure drops the transaction.
+5. **Audit.** Verify v1 rows and v2 frames through core's `ReceiptCursor`, then the boundary, then the ledger chain. Expected totals start from the carried totals and add each committed charge in record order, as writers do. Compare both counter tables as exact key sets with canonical decimal text. Require a stored reason exactly on denials. Untransitioned v1 ledgers keep the present checks and report sums as not reconstructed. All of it reads one transaction.
+6. **Transition.** `SqliteLedger::transition` classifies the layout without writing, restores rollback-journal mode for a v1 ledger only, then takes one exclusive transaction and, inside it, classifies again, runs the full v1 audit, calls the host's revocation authentication, refuses a staged file beside the ledger, verifies any checkpoint log at the canonical path under the tail rule of the policy the caller passes (the command passes SyncStrict), rebuilds the layout, then runs the v2 audit as a postcondition and commits. Any failure drops the transaction.
 7. **Checkpoints.** `LedgerCheckpoint` gains `ledger_tip_hash`. It is absent on old records, whose digest bytes are unchanged, and is hashed under a new domain prefix when present.
 8. **Classify before writing.** Every writable open and the transition disable checkpoint-on-close and read the layout before any pragma that can write. A v1 or pre-revocation ledger is refused unchanged, including one in write-ahead-log mode with frames left by a killed process. Only a v2 ledger or an empty file proceeds to set the journal mode.
-9. **Enforcement points.** Writable opening of a v1 ledger returns `LedgerError::TransitionRequired`. Command, HTTP and MCP proxies open the ledger at startup, so they refuse before any tool starts or credential loads. Each write transaction repeats the layout check. `revoke --ledger` moves its opening of an existing ledger ahead of the signer: it calls `SqliteLedger::open` before `resolve_signer`, keeps the handle and records through it. A missing ledger is still created only after signing. Receipt-returning APIs change from `DecisionReceipt` to `ReceiptV2`.
-10. **Publish after commit.** A witnessed writer anchors, syncs the record to `<log>.pending`, commits while keeping the write lock, appends the record to the log and only then releases the lock and returns. A writer killed before commit has not touched the log. The next witnessed write publishes a staged record only if it extends the log and matches the committed chains, and otherwise discards it. Recovery only appends, so a log ahead of its ledger is still refused. `PendingSidecarAppend` and its truncation are removed. Writes without a checkpoint keep the present commit path. The ledger crate gives the staged path one public helper, `checkpoint_staged_path`, and `revoke --out` refuses that path and its aliases as it refuses the log.
-11. **One tail rule.** Witnessed audit keeps its refusal of an uncovered permit or revocation and adds the covered position to it. The transition applies the same rule to a log that is present, and accepts a missing log. Trailing denials pass.
+9. **Enforcement points.** Writable opening of a v1 ledger returns `LedgerError::TransitionRequired`. One quoting function writes paths into printed commands in POSIX shell. Command, HTTP and MCP proxies open the ledger at startup, so they refuse before any tool starts or credential loads. Each write transaction repeats the layout check. `revoke --ledger` moves its opening of an existing ledger ahead of the signer: it calls `SqliteLedger::open` before `resolve_signer`, keeps the handle and records through it. A missing ledger is still created only after signing. Receipt-returning APIs change from `DecisionReceipt` to `ReceiptV2`.
+10. **Publish after commit, never recover.** A witnessed writer anchors, syncs the record to `<log>.pending`, commits while keeping the write lock, renames the file to `<log>.committed`, appends the record to the log, removes the file and only then releases the lock and returns. A writer killed before commit has not touched the log. Every later witnessed write is refused in its pre-check while a staged file exists, and no later write, opening or audit touches it. A failed `COMMIT` is followed by a reading of the ledger on a new connection, and the file is removed only when the write is absent. `PendingSidecarAppend` and its truncation are removed. Writes without a checkpoint keep the present commit path. The ledger crate gives the staged paths one public helper, `checkpoint_staged_paths`, and `revoke --out` refuses them and set-aside files as it refuses the log.
+11. **One tail rule.** Witnessed audit keeps its refusal of an uncovered permit or revocation and adds the covered position to it. The transition command applies the same strict rule to a log that is present, and accepts a missing log. A library host passes its own policy, so a healthy `BatchEvery` ledger transitions and keeps its log. Trailing denials pass.
+12. **One repair command.** `handfest repair-checkpoint` checks ledger, log and staged record under one ledger lock, appends the record when the ledger holds its write and otherwise refuses. A record known to have committed has no override. An unconfirmed one can be set aside by an explicit option, which keeps it. It never changes the ledger and only appends to the log ([table](data-model.md#repair)).
 
 ### Planned paths
 
@@ -56,6 +73,10 @@ These files exist at the planning revision.
 | `crates/handfest-ledger/src/reconcile.rs` | Expected totals, exact comparison and coverage reports, moved out of `audit.rs`. |
 | `crates/handfest-ledger/src/transition.rs` | The transition and its refusals. |
 | `crates/handfest-ledger/src/witness_audit.rs` | Offline checkpoint verification, the tail rule and coverage, moved out of `anchored.rs`. |
+| `crates/handfest-ledger/src/staged.rs` | Staged paths, exclusive staging, the mark, publication, setting aside and the unpublished report. |
+| `crates/handfest-ledger/src/repair.rs`, `repair_tests.rs` | The repair, and its in-crate kill cases under `repair::tests::`. |
+| `crates/handfest-ledger/tests/checkpoint_repair_tests.rs` | Refusal until repair, restored ledgers and batched witnessing. |
+| `crates/handfest-cli/src/repair.rs`, `crates/handfest-cli/tests/repair_cli_tests.rs` | `handfest repair-checkpoint`, its refusal line and audit's report. |
 | `crates/handfest-ledger/src/write_tests.rs`, `transition_tests.rs` | In-crate failure injection and process termination at each step. `write.rs` and `transition.rs` mount them as `mod tests`, like `sqlite_tests.rs`, so the test names begin `write::tests::` and `transition::tests::`. |
 | `crates/handfest-ledger/tests/common/mod.rs` | Fixture copying, digests, chains and requests shared by the new suites. |
 | `crates/handfest-ledger/tests/reconciliation_tests.rs` | US1 scenario, mixed fixture, races and tampering. |
@@ -91,18 +112,24 @@ These files exist at the planning revision.
 | FR-016 | The stored frame is the evaluator's own result. | SC-010, SC-011 |
 | FR-017 | v1 rows stay v1 and report evidence and charges as unavailable. | SC-006, SC-011 |
 | FR-018 | `ledger_tip_hash` commits to the boundary even before the first v2 record. | SC-012 |
-| FR-019 | Old checkpoint encoding and digest are unchanged. Publication and recovery only append, and `revoke --out` refuses the log and the staged path. A record without the new field is accepted up to the boundary, including position 0. | SC-006, SC-012 |
+| FR-019 | Old checkpoint encoding and digest are unchanged. Publication and repair only append, and `revoke --out` refuses the log and the staged files. A record without the new field is accepted up to the boundary, including position 0. | SC-006, SC-012 |
 | FR-020 | Witnessed audit reports the covered positions and whether a verified checkpoint carries the ledger tip, on success and on an uncovered-tail refusal. Nothing beyond the last verified record is claimed. | SC-013 |
+| FR-021 | A pre-check in every witnessed write refuses while a staged file exists. No other write, opening or audit changes it. | SC-015 |
+| FR-022 | The ordered checks and the action table of repair, with typed results. | SC-015, SC-017 |
+| FR-023 | The mark and any partial append prove a commit and have no override. An unmarked record needs the option and is retained. | SC-016, SC-017 |
+| FR-024 | Each repair step leaves a state the table resolves to the same end. | SC-017 |
+| FR-025 | Audit reports the staged kind and whether the ledger holds the write. Witnessed verifiers and the transition refuse. | SC-016 |
+| FR-026 | The failed-commit rule reads the ledger on a new connection and returns a typed state. | SC-018 |
 
 | ID | Measurable check |
 | --- | --- |
 | SC-001 | `reconciliation_tests` runs the US1 amounts and the mixed fixture, then re-reads them in a child process. Each denial adds one record and no counter change. |
 | SC-002 | 48 four-writer races with `TMPDIR` on disk and again on tmpfs, with every storage error printed and counted. |
-| SC-003 | A named hook after each step fails or aborts, including after the staged record is synced and before `COMMIT`. Record count, tip, counters and log bytes equal their prior values, and the next decision links to the prior tip. Aborts after `COMMIT` show recovery publishing the record. `revoke --out` aimed at the staged path or an alias of it leaves the staged bytes unchanged. |
-| SC-004 | One mutation per FR-004 and FR-005 class. Exact `Integrity` variant, unchanged file digest and an unaltered control. |
+| SC-003 | A named hook after each step fails or aborts, including after the staged record is synced and before `COMMIT`. Record count, tip, counters and log bytes equal their prior values. A kill that leaves a staged file needs repair with the explicit option before the next decision links to the prior tip. `revoke --out` aimed at a staged or set-aside file or an alias of it leaves its bytes unchanged. |
+| SC-004 | One mutation per FR-004 and FR-005 class. Exact `Integrity` variant, unchanged file digest and an unaltered control. A reason added to a permit and one removed from a denial, with every later hash recomputed. |
 | SC-005 | Locked format, lint and test gates for default and all features, plus LLVM line and branch reports. |
-| SC-006 | No-permit, call-only, sum and revocation-only v1 fixtures, and the sum fixture switched to write-ahead-log mode. Compare every old cell before and after, then permit and deny. |
-| SC-007 | Fail and abort at each transition step, run twice, use failing sources, including each tail case, and race writers. |
+| SC-006 | No-permit, call-only, sum and revocation-only v1 fixtures, and the sum fixture switched to write-ahead-log mode. Compare every old cell before and after, then permit and deny. Assert the report at boundary position 0, unavailable evidence and charges on each v1 record and a committed sum that no decimal holds. |
+| SC-007 | Fail and abort at each transition step, run twice, use failing sources, including each tail case, and race writers. Transition a batched ledger under its policy, and refuse one beyond it and one with a staged file. |
 | SC-008 | The three published digests match after each refused write, audit and transition. |
 | SC-009 | Planning-revision programs, newly started and already running, leave transitioned and new ledgers byte-identical. The `04f08b8` program is refused on both with every row and schema object unchanged. The planning-revision program is then refused on each with rows and schema objects still unchanged. A current writer records the next decision and audit reports the earlier totals. |
 | SC-010 | Both insertion orders and storage assignments, both proof shapes and both target kinds, against `receipt_v2_oracle.rs`. |
@@ -110,6 +137,10 @@ These files exist at the planning revision.
 | SC-012 | Recompute local hashes after altering a carried amount, the boundary or a charge, or remove covered records. A retained post-transition checkpoint refuses each. |
 | SC-013 | Unwitnessed, partly witnessed and fully witnessed ledgers report exact positions. Partly witnessed means trailing denials, which pass, or a later permit or revocation, which fails and still reports the position. |
 | SC-014 | Each entry point refuses with unchanged bytes. `revoke` with a signer that cannot load still reports the ledger refusal and writes no `--out` file. The printed command runs under `sh` and the same request and revocation then record. |
+| SC-015 | Fault and kill at each point after staging, for a permit and a revocation, a new and an existing log, SyncStrict and `BatchEvery`. Then the refusal line, one repair and the next write. |
+| SC-016 | Copy the ledger, fail the append of a revocation, restore the copy. Writes, witnessed audit and repair with and without the option refuse, and both files keep their bytes. Controls that drop what the ledger lacks or recover on the next write fail. |
+| SC-017 | Kill before commit, then repair without and with the option. Kill repair at each of its steps and rerun. Run it twice. Each refusal code leaves all files unchanged. |
+| SC-018 | Commit then report an error, report an error without committing, and make the reading fail. The control that removes the staged file on any commit error fails. |
 
 ### Dependencies on this revision
 
@@ -118,8 +149,14 @@ These files exist at the planning revision.
 | The source layout is the current four tables, one index and `sqlite_sequence`. | The classifier, copy statements, tombstones, v1 fixtures, SC-009 base and published digests. New stored proof fields would change `revocation_log`, the v1 source and the entry hashes. |
 | `VerifiedAnchorProof`, `VerifiedRevocation` and evidence scopes are as now. HF-107 is about this evidence model and asks to keep legacy proof decoding. | `authorize_v2_with_reason`, stored revocation columns, frozen vectors, the oracle, SC-010 and SC-011. |
 | `evaluate_decision` and its two sinks are the only evaluator. | The single-evaluation claim and verdict and reason equality. |
-| `sqlite.rs` (791 lines), `main.rs` in the CLI (766), `anchored.rs` (734), `audit.rs` (701), `witness_tests.rs` (1,985), `receipt_v2_gate_tests.rs` (1,852) and `mcp_tests.rs` (2,011) are near or over their ceilings. | The module split and the moved test double. Coverage rendering for the command line goes in `transition.rs`. Offline verification moves from `anchored.rs` to `witness_audit.rs`, and staging and recovery go in `checkpoint_store.rs`. Thirteen checkpoint literals in `witness_tests.rs` gain one line each; if other edits pass 2,000, move builders into the new ledger `tests/common/mod.rs`. |
+| `sqlite.rs` (791 lines), `main.rs` in the CLI (766), `anchored.rs` (734), `audit.rs` (701), `witness_tests.rs` (1,985), `receipt_v2_gate_tests.rs` (1,852) and `mcp_tests.rs` (2,011) are near or over their ceilings. | The module split and the moved test double. Coverage rendering for the command line goes in `transition.rs`. Offline verification moves from `anchored.rs` to `witness_audit.rs`, and staging and publication go in `staged.rs`. Thirteen checkpoint literals in `witness_tests.rs` gain one line each; if other edits pass 2,000, move builders into the new ledger `tests/common/mod.rs`. |
 | Checkpoint fields and digest are as now. | The new field, both domain prefixes and monotonicity rules. |
+| A checkpoint commits to positions and tips, and a revocation entry hash depends only on its predecessor and envelope. | The match that repair makes, the lost-revocation step in the interface and SC-016. |
+| The policies are `Disabled`, `SyncStrict` and `BatchEvery`, with the present tail arms. | The transition's argument, the SyncStrict limits in the documents, SC-007 and SC-015. |
+| Only the `handfest` command witnesses, at the canonical log path. | The refusal line, the hosts that refuse and the repair command's log path. |
+| SQLite can report a commit error for a persisted row only in the exclusive locking mode. Reproduced by review on 3.46.1, not on the bundled build. | The failed-commit rule, T002 and SC-018. |
+| `Decimal::checked_add` is exact with 28 places and a 128-bit coefficient. | The audit fold, the committed difference and its not-representable case. |
+| `README.md` holds the short install text. | Where the upgrade warning goes. |
 | The log is written only by `AnchoredLedger` through `TransactionalLedger`'s atomic methods, with the present tail policy. | The publication order, the added hook, every implementer of the trait and the coverage rules. |
 | `PRAGMA locking_mode = EXCLUSIVE`, set inside the transaction, keeps the write lock past `COMMIT` until `NORMAL` and one read. Replayed on SQLite 3.46.1; the bundled build of `libsqlite3-sys` 0.30.1 was not run. | Confirm first at implementation with the reader test. |
 | `LedgerError` variants and the `ReceiptLedger` signatures are as now. | Every match site, test double and enforcement point. |
@@ -136,12 +173,12 @@ Delivery also needs the ignored C5 folder and builds of `873183a6e` and `04f08b8
 - **Seams.** Verification of revocation signatures and witnesses is supplied by the host, so the ledger gains no dependency on anchors. Enforcement points keep using `ReceiptLedger`.
 - **One home.** Receipt encoding and chain linking stay in core. The timestamp refusal, the boundary hash, the entry hash and the command quoting each have one function.
 - **Exception.** The ledger's refusal text names the `handfest` command so that four hosts do not each format it. This is deliberate and limited to that message.
-- **Typed, closed sets.** Layout, transition refusal and coverage state are exhaustive enums. No untyped JSON value enters storage. An unpublished checkpoint has its own error variant.
-- **Fail closed.** The tail refusal is not relaxed. Three costs follow. A partly witnessed v1 ledger is refused by the transition until the operator moves its log aside. A failed log append after commit leaves a charge for an action that never runs. A busy or unreadable existing ledger now stops `revoke --ledger` before it writes `--out`; running it without `--ledger` still produces the signed file.
-- **Ceilings.** The new modules keep production files under 800 lines, functions under 100 lines and parameters at seven or fewer. `mcp_tests.rs` already exceeds the test ceiling; moving its test double out brings it under.
+- **Typed, closed sets.** Layout, transition refusal and coverage state are exhaustive enums. No untyped JSON value enters storage. An unpublished checkpoint and a repair refusal have their own error variants and exhaustive states.
+- **Fail closed.** The tail refusal is not relaxed. Four costs follow. A partly and strictly witnessed v1 ledger is refused by the transition until the operator moves its log aside. A failed or killed witnessed write after commit leaves a charge for an action that never runs, and it stops witnessed writes until repair. A busy or unreadable existing ledger now stops `revoke --ledger` before it writes `--out`; running it without `--ledger` still produces the signed file.
+- **Ceilings.** `main.rs` in the CLI takes only the two new subcommand arms, whose arguments live in their own modules. The new modules keep production files under 800 lines, functions under 100 lines and parameters at seven or fewer. `mcp_tests.rs` already exceeds the test ceiling; moving its test double out brings it under.
 - **Dependencies.** One development dependency, the workspace `sha2`, lets ledger tests use the existing independent oracle. No runtime dependency.
 - **Deterministic.** Nothing is estimated or inferred. Unknown history is reported as unknown.
 
 ## Verification
 
-Run the commands in the [quickstart](quickstart.md). Implementation may report success only with the locked format, Clippy and test gates green for default and all features, the new suites, the publication abort tests, the plugin hook tests, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only.
+Run the commands in the [quickstart](quickstart.md). Implementation may report success only with the locked format, Clippy and test gates green for default and all features, the new suites, the publication abort tests, the plugin hook tests, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only. The failed-commit tests inject the observed result at the commit step; only the T002 probe produces it from a real sync failure.

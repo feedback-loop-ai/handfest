@@ -19,11 +19,13 @@ cargo test --locked -p handfest-ledger --test reconciliation_tests
 cargo test --locked -p handfest-ledger --test transition_boundary_tests
 cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
+cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
+cargo test --locked -p handfest-cli --test repair_cli_tests
 # A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
-for module in write::tests:: transition::tests::; do
+for module in write::tests:: transition::tests:: repair::tests::; do
     cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
 done
-cargo test --locked -p handfest-ledger --lib -- write::tests:: transition::tests::
+cargo test --locked -p handfest-ledger --lib -- write::tests:: transition::tests:: repair::tests::
 cargo test --locked -p handfest-cli --test transition_cli_tests
 cargo test --locked -p handfest-cli --test witness_cli_tests
 cargo test --locked -p handfest-cli --test revocation_cli_tests
@@ -61,25 +63,44 @@ The prior-program script makes its own temporary worktrees, target directories, 
 
 ### Named checkpoint cases
 
-The `write::tests` module (`write_tests.rs`) kills a child process or injects a fault at each point, with a mock witness, for a new and an existing log, a permit and a revocation:
+The `write::tests` module (`write_tests.rs`) kills a child process or injects a fault at each point, with a mock witness, for a new and an existing log, a permit and a revocation. "Repair" means `repair_checkpoint`.
 
 | Test | Kill or fault | Expected |
 | --- | --- | --- |
-| `abort_after_staging_leaves_log_unchanged` | After the staged sync, before `COMMIT` | Log bytes and ledger unchanged. The next write removes the staged file |
-| `abort_after_commit_is_published_by_next_write` | After `COMMIT`, before the append | Audit reports an uncovered tail, then passes after the next witnessed write |
-| `abort_during_append_is_completed` | Part of the line appended | Recovery appends the remainder only |
-| `abort_before_staged_removal_publishes_once` | After the append | One record, no duplicate |
-| `failed_publication_returns_checkpoint_unpublished` | Append error | Typed error, charge kept, later write publishes |
-| `retry_after_unpublished_revocation` | Append error, then each retry on a fresh copy | An identical envelope adds no entry. A later effective time adds a second entry. The same ID with other signature bytes is refused. All three publish the staged record |
+| `abort_after_staging_needs_explicit_set_aside` | After the staged sync, before `COMMIT` | Log and ledger unchanged. Writes refused. Plain repair refuses; with the option the record is retained and the next write links to the prior tip |
+| `abort_after_commit_before_mark` | After `COMMIT`, before the rename | Writes refused. Plain repair publishes |
+| `abort_after_mark_before_append` | After the rename | Writes refused. Plain repair publishes |
+| `abort_during_append_is_completed_by_repair` | Part of the line appended | Repair appends the remainder only |
+| `abort_before_staged_removal_publishes_once` | After the append | `already_published`, one record |
+| `failed_publication_returns_checkpoint_unpublished` | Append error | `Committed`, charge kept, writes refused until repair |
+| `failed_mark_and_append_returns_unmarked` | Rename and append errors | `CommittedUnmarked` |
+| `commit_error_after_persist_keeps_record` | Commit, then report an error | `CommittedWithError`, staged file kept and marked, repair covers it once |
+| `commit_error_without_persist_leaves_prior_state` | Report an error without committing | The present storage error, no staged file, the next write goes on |
+| `commit_error_unreadable_keeps_record` | Report an error and fail the reading | `Unknown`, staged file kept |
 | `reader_never_observes_commit_without_record` | Reader during publication | Blocks, then sees both |
-| `log_ahead_of_ledger_is_refused_and_not_truncated` | Older ledger, with and without a staged file | Rollback refusal, log bytes unchanged |
-| `torn_log_without_matching_staged_record_is_refused` | Partial line, absent or other staged file | Present integrity error, both files unchanged |
+| `retry_after_unpublished_revocation` | Append error, then repair and each retry on a fresh copy | Before repair all are refused. After it an identical envelope adds no entry, a later effective time adds a second and other signature bytes are refused |
 
-`revocation_cli_tests` covers the staged path: `revoke_out_refuses_staged_checkpoint` aims `--out` at it directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with the staged bytes unchanged, and an absent staged file is not created.
+`checkpoint_repair_tests` uses the public API:
+
+| Test | Setup | Expected |
+| --- | --- | --- |
+| `witnessed_writes_refused_until_repair` | Unpublished permit and revocation | Permit, both denial kinds, revocation and idempotent revocation all refuse with `RepairRequired`; files unchanged |
+| `opening_audit_and_next_write_do_not_recover` | The same | Every file keeps its bytes |
+| `repair_refuses_older_ledger_after_unpublished_revocation` | Copy the ledger, fail the append of a revocation, restore the copy | Writes refused, witnessed audit fails, repair refuses `committed_record_not_in_ledger` with and without the option, log and staged bytes unchanged |
+| `repair_refuses_older_ledger_after_unpublished_permit` | The same for a permit, with and without later writes by a host that does not witness | The same |
+| `repair_publishes_revocation_recorded_again` | After the restore, record the identical revocation without a witness | Plain repair publishes it |
+| `repair_refuses_partly_appended_record_missing_from_ledger` | Partial line, restored ledger, unmarked staged file | `committed_record_not_in_ledger` |
+| `repair_refusals_change_no_file` | One case for each other code | Exact code, all digests equal |
+| `repair_twice_changes_nothing` | A repaired ledger | `nothing_to_repair` |
+| `batch_every_interrupted_write_refuses_all_writes_then_resumes` | `BatchEvery(2)`, interrupted anchoring permit | Below-threshold permits and denials refused; after repair they succeed and the next checkpoint is gained |
+
+The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append and around setting aside, and requires the files of one uninterrupted run after a second run. It also runs two repairs at once.
+
+`repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness; the command needs no witness to repair. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
 `transition_cli_tests` covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
 
-`transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log` and `transition_refuses_log_ahead_of_ledger`.
+`transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log`, `transition_refuses_log_ahead_of_ledger`, `transition_refuses_unpublished_checkpoint`, `transition_batch_every_accepts_within_threshold` and `transition_batch_every_refuses_beyond_threshold`. The last two cover the latest permit at N-1 and N positions past the last checkpoint, a missing log below N, and uncovered revocations with and without anchoring of revocations; the accepted ledger then gains a checkpoint.
 
 `coverage_witness_tests` covers the audit side: `audit_without_log`, `audit_reports_position_before_trailing_denials`, `audit_refuses_uncovered_permit_with_position`, `audit_refuses_uncovered_revocation_with_position`, `audit_refuses_empty_log`, `audit_refuses_log_ahead_without_coverage` and `audit_withholds_coverage_on_pin_mismatch`. The existing CLI test `audit_verify_witness_detects_sidecar_tail_truncation_after_two_ots_permits` keeps its assertions and also checks `through_seq` 1.
 
@@ -105,9 +126,18 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Evaluate the reason separately from the frame using an altered snapshot | stored reason case |
 | Append to the log before `COMMIT` | `write_tests` abort between staged sync and commit |
 | Release the write lock before publishing | `write_tests` concurrent reader case |
-| Truncate the log during recovery, or publish a staged record that does not match the ledger | `write_tests` rollback cases |
-| Skip recovery | `write_tests` abort after commit |
-| Drop the staged path from the refused `--out` paths | `revoke_out_refuses_staged_checkpoint` |
+| Publish or discard a staged record in a witnessed write's pre-check | `opening_audit_and_next_write_do_not_recover` |
+| Set aside or discard every staged record that the ledger lacks, with or without the option | `repair_refuses_older_ledger_after_unpublished_revocation` |
+| Skip the mark | The same test, where the option would then set the record aside |
+| Set an unconfirmed record aside without the option | `abort_after_staging_needs_explicit_set_aside` |
+| Remove the staged file on any commit error | `commit_error_after_persist_keeps_record` |
+| Truncate the log, or publish a record that does not match the ledger | `checkpoint_repair_tests` restore and partial-line cases |
+| Let audit succeed with a staged file | `repair_refuses_older_ledger_after_unpublished_revocation` |
+| Delete instead of retaining a set-aside record | `abort_after_staging_needs_explicit_set_aside` |
+| Accept a missing or extra stored reason | the two reason cases of `reconciliation_tests` |
+| Sum the charges without the carried amount | the large-sum case of `reconciliation_tests` |
+| Fill v1 evidence or charges in the ledger reader | `transition_boundary_tests` unavailable assertion |
+| Drop the staged files from the refused `--out` paths | `revoke_out_refuses_staged_checkpoint` |
 | Load the signer before opening the ledger | `revoke_refuses_before_loading_signer` |
 | Verify the transition's log without the strict tail | `transition_boundary_tests` uncovered cases |
 | Attach coverage to a rollback or mismatch refusal | `coverage_witness_tests` |
@@ -129,12 +159,16 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Each injected failure leaves prior counts, tip, counters and log bytes. The next accepted record links to the prior tip.
 - Each alteration returns `LedgerError::Integrity` and leaves the file digest unchanged. The unaltered control passes.
 - A writer killed before commit leaves the checkpoint log byte-identical, and no case truncates a log.
+- Every leftover staged file stops witnessed writes until one repair, and no other operation changes it.
+- An older ledger restored after an unpublished revocation stays refused.
+- The printed command for a path with control characters and non-UTF-8 bytes runs under `sh`.
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
 - Old programs from `873183a6e` are refused and every file digest is unchanged.
 - The `04f08b8` program is refused with every row and schema object unchanged. The `873183a6e` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
+- A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 

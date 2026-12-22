@@ -2,7 +2,7 @@
 
 ## Decision
 
-Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
+Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
 
 The evidence is in the code at `873183a6e`:
 
@@ -15,6 +15,9 @@ The evidence is in the code at `873183a6e`:
 - `append_checkpoint_to_file` in `checkpoint_store.rs` syncs the record before `commit_tx_or_rollback_guard` runs `COMMIT`. Only `PendingSidecarAppend::drop` removes it, and a killed process runs no drop. SC-003 cannot pass with that order, and the extra record then reads as rollback.
 - `cmd_revoke` in the CLI `revoke.rs` calls `resolve_signer` and signs before `SqliteLedger::open`, and `FORBIDDEN_LEDGER_OUT_SUFFIXES` names each file beside the ledger that `--out` may not replace. A new file beside the log is not in that list.
 - `record_revocation_tx` returns without inserting only for an identical envelope. The same ID with other signature or proof bytes is an integrity error.
+- `commit_tx_or_rollback_guard` in `sqlite.rs` treats every `COMMIT` error as nothing persisted.
+- `verify_policy_tail_coverage` in `anchored.rs` has a `BatchEvery` arm that accepts uncovered records below its threshold.
+- `Decimal::checked_add` is exact and returns nothing when the result does not fit.
 - `audit_snapshot_with_witness` in the CLI passes `require_strict_tail=true`, so a permit or revocation after the last record fails. `witness_cli_tests.rs` requires that failure for a truncated log, which looks the same as a log that never covered those records.
 
 The main tradeoff is cost against what an auditor can rely on. The design changes a public receipt type across four hosts, adds a checkpoint field and rebuilds the layout. In return an earlier program cannot quietly keep writing, and one retained checkpoint covers carried amounts, later charges and refusal text.
@@ -145,21 +148,52 @@ Run with SQLite 3.46.1, the content digest is the same on every line. The first 
 
 **Refuse a write-ahead-log v1 ledger.** Simpler than restoring its mode, but FR-007 names it as a source and no other program path could then repair it. Rejected.
 
+### Interrupted witnessed writes
+
+The operator decided on 2026-12-22 that there is no automatic recovery: a write interrupted or failing between commit and publication stops later witnessed writes until a repair command runs. The design choices left were where the evidence of the write lives, and what repair may do when the ledger lacks it.
+
+**Where the evidence lives.** The record is staged beside the log before commit, so every committed witnessed write has a record outside the ledger file, and an older ledger cannot take it away. It is renamed once the commit returns. The rename is the mark that separates a write known to have committed from one that may not have. A partial append to the log proves the same, since appending only follows a commit.
+
+**The case no file can decide.** A writer killed before its commit and one killed after it but before the mark, followed by a restore to the previous state, leave identical files. Four answers were compared.
+
+- **Set it aside automatically when repair runs (simplest).** One command clears every leftover, but a committed revocation could then be dropped from the live checks by an operator who was asked nothing. Rejected.
+- **Never set it aside.** Fail closed, but a single kill before commit would stop witnessed writes for good. Rejected.
+- **Commit an intent row to the ledger before each witnessed write.** A ledger holding the row and lacking the write would show that it never committed. It adds a second committed transaction to every witnessed write and a table to the layout, and a file copy taken while the write was in flight still defeats it. Rejected.
+- **Refuse, and set aside only on an explicit option, keeping the record.** Chosen. The operator makes the one judgment the software cannot, the message says what to establish first, and nothing is deleted.
+
+**The restored ledger.** The earlier draft recovered on the next witnessed write and discarded a staged record that did not match the ledger. It claimed that no caller had been told of such a record. That was false: a caller of `CheckpointUnpublished` had been told that the revocation was stored. Restoring an older ledger then removed the only record of it, permitted the revoked mandate and passed witnessed audit. The review held the plan on this, and both the recovery and the claim are gone.
+
+**The commit that fails and persists.** The review reproduced, on SQLite 3.46.1 with an injected sync failure, that in the exclusive locking mode `COMMIT` can return an error while the row persists. The present `commit_tx_or_rollback_guard` treats every commit error as nothing persisted. Removing the staged record on that basis would leave a committed permit with no record anywhere. The writer therefore reads the ledger again on a new connection before it removes anything. Rereading on the failed connection was rejected, since its cache may not match the disk. Leaving every failed commit for repair was rejected, since an ordinary full disk would then need an operator.
+
+**What this does not solve.** Staging cannot rebuild a lost write, since a checkpoint holds hashes. Someone who can delete the staged file removes the evidence, as with the log. Hosts that do not witness keep writing and are not protected by any of it.
+
 ### Checkpoint publication
 
 **Keep the append before commit and trim the log at the next start (simplest).** A log ahead of its ledger is also what a rollback looks like, so trimming it would hide one. Rejected.
 
 **Keep the append before commit and record an intent to trim.** Truncation would be limited to one named record, but the log would stop being append-only and an intent left after a commit would authorize removing a real record. Rejected.
 
-**Queue the record in a ledger table and append it after commit.** Atomic with the decision without comparing chains. It adds a table to the new layout and ties the queue to one log, while a host chooses the log path. Rejected.
+**Append after commit with no staged record.** Nothing to repair after a kill before commit, but a kill after commit leaves no evidence outside the ledger, and a restore removes the write unnoticed. Rejected.
+
+**Queue the record in a ledger table and append it after commit.** Atomic with the decision, but a restore of the ledger removes the queue with the write. Rejected.
 
 **Replace the log by renaming a new copy over it.** No partial line can occur, but every publication rewrites existing records, which FR-019 forbids. Rejected.
 
 **Publish after releasing the lock, taking it again.** No locking-mode change, but a reader or writer can see a commit without its record, so a concurrent audit would report truncation. Present tests guard against that. Rejected.
 
-**Return SC-003 to specification.** Not needed; the staged order meets it as written.
+The chosen order costs a second file, a rename and a directory sync in each anchoring write, a repair command and new outcomes after commit. It changes one present behavior: a returned publication error used to trim the log and let later writes continue.
 
-The chosen order costs a second file, one recovery step and a new failure after commit. It gives up one detection: a writer that dies between commit and publication leaves a decision that a later restore can remove unnoticed. No caller was told of that decision.
+### Batched witnessing
+
+`verify_policy_tail_coverage` lets a `BatchEvery` host leave permits uncovered below its threshold, and revocations when it does not anchor them, and `healthy_batch_every_below_threshold_allows_missing_and_zero_byte_sidecar` writes on such a ledger. A strict transition rule would refuse it. **Pass the host's policy to the library transition** is chosen. **Add batching options to the command** would create a surface for a host that no shipped program is. **Always apply the strict rule and tell the operator to move the log aside** breaks that host's writer. Repair needs no policy, because it publishes one record that the writer had already anchored.
+
+### Committed sums
+
+Three answers to a committed amount that no decimal holds. **Report it as not representable and reconcile by folding from the carried amount** is chosen. **Refuse the permit that would cause it** adds a refusal to a ledger whose total still fits, against FR-003. **Widen the decimal type** changes core for a report field.
+
+### Printed commands
+
+`$'...'` is not POSIX. `dash`, the `/bin/sh` here, keeps it literal and so names another file. `"$(printf '...')"` with octal escapes gave the same bytes under `dash` as the intended path in a check during planning, including a tab, `%`, a backslash, a quote, a non-UTF-8 byte and a newline. **Naming bash in the message** was rejected, since a minimal host may not have it.
 
 ### `revoke` before the signer
 
