@@ -1426,6 +1426,107 @@ fn hf107_typed_spellings() {
     );
 }
 
+fn syntax(line: usize, message: &str) -> ParseError {
+    ParseError::Syntax {
+        line,
+        message: message.into(),
+    }
+}
+
+fn bad_ident(line: usize, token: &str) -> ParseError {
+    ParseError::Ast {
+        line,
+        error: AstError::InvalidIdent(token.into()),
+    }
+}
+
+fn clause_grant() -> String {
+    format!("HANDFEST v1\nFROM human \"A\" (key: {})\nTO human \"B\" (key: {})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n", k(0x11), k(0x22))
+}
+
+/// Applies each single edit to a valid grant and requires exactly the stated refusal.
+fn assert_clause_refusals(cases: &[(&str, &str, ParseError)]) {
+    let grant = clause_grant();
+    parse_mandate(&grant).unwrap();
+    for (old, new, expected) in cases {
+        let edited = grant.replacen(old, new, 1);
+        assert_ne!(edited, grant, "{old} -> {new}");
+        assert_eq!(
+            parse_mandate(&edited).as_ref(),
+            Err(expected),
+            "{old} -> {new}"
+        );
+    }
+}
+
+#[test]
+fn hf107_cnl_actor_clause_refusals() {
+    assert_clause_refusals(&[
+        ("FROM h", "FROMh", syntax(2, "expected space")),
+        ("human \"A", "human\"A", syntax(2, "expected space")),
+        ("\"A\"", "A", syntax(2, "expected '\"'")),
+        ("\"A\" (", "\"A\"(", syntax(2, "expected space")),
+        ("(key", "[key", syntax(2, "expected '('")),
+        ("(key", "(id", syntax(2, "expected 'key:'")),
+        ("key: ", "key:", syntax(2, "expected space")),
+        ("1)", "1 x)", syntax(2, "expected ','")),
+        ("1)", "1, 1: true)", bad_ident(2, "1")),
+        ("1)", "1, a true)", syntax(2, "expected ':'")),
+        ("1)", "1, a:true)", syntax(2, "expected space")),
+        ("1)", "1, a: ?)", syntax(2, "invalid scalar literal '?'")),
+        ("1)", "1) x", syntax(2, "unexpected trailing text 'x'")),
+    ]);
+    let reserved = syntax(2, "duplicate reserved attribute 'key'");
+    let repeated = syntax(2, "duplicate actor attribute 'a'");
+    assert_clause_refusals(&[
+        ("1)", "1, key: true)", reserved),
+        ("1)", "1, a: true, a: true)", repeated),
+    ]);
+}
+
+#[test]
+fn hf107_cnl_delegation_action_and_resource_clause_refusals() {
+    let unit = syntax(4, "expected 'hop' or 'hops', found 'steps'");
+    assert_clause_refusals(&[
+        ("DELEGATION", "DELEGATE", syntax(4, "expected 'DELEGATION'")),
+        ("ION max", "IONmax", syntax(4, "expected space")),
+        ("max", "min", syntax(4, "expected 'max'")),
+        ("max 0", "max0", syntax(4, "expected space")),
+        ("max 0", "max x", syntax(4, "expected unsigned integer")),
+        ("0 hops", "0hops", syntax(4, "expected space")),
+        ("0 hops", "0 9", bad_ident(4, "9")),
+        ("0 hops", "0 steps", unit),
+        ("hops", "hops x", syntax(4, "unexpected trailing text 'x'")),
+        ("ALLOW", "PERMIT", syntax(5, "expected 'ALLOW'")),
+        ("ALLOW ", "ALLOW", syntax(5, "expected space")),
+        ("read", "read x", syntax(5, "unexpected trailing text 'x'")),
+        ("ON r", "AT r", syntax(6, "expected 'ON'")),
+        ("ON r", "ONr", syntax(6, "expected space")),
+        ("ON repo", "ON 9", bad_ident(6, "9")),
+        ("repo ", "repo", syntax(6, "expected space")),
+        ("\"org/app\"", "org/app", syntax(6, "expected '\"'")),
+        (
+            "app\"",
+            "app\" x",
+            syntax(6, "unexpected trailing text 'x'"),
+        ),
+    ]);
+}
+
+/// Spaces that end a key or an action are separators, never part of the token.
+#[test]
+fn hf107_cnl_spaces_end_key_and_action_tokens() {
+    let grant = clause_grant();
+    for (old, new) in [("1)", "1 )"), ("git.read", "git.read ")] {
+        let spaced = grant.replacen(old, new, 1);
+        assert_ne!(spaced, grant);
+        assert_eq!(parse_mandate(&spaced), parse_mandate(&grant));
+        assert!(
+            parse_canonical(&spaced).is_err_and(|e| matches!(e, ParseError::NonCanonical { .. }))
+        );
+    }
+}
+
 #[test]
 fn hf107_cnl_required_lines() {
     let (sk, tk) = (k(0x11), k(0x22));

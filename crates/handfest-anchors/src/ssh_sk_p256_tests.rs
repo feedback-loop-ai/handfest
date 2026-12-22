@@ -1114,6 +1114,67 @@ mod hf107_ssh_sk_p256 {
     }
 
     #[test]
+    fn hf107_ssh_sk_p256_refuses_runner_output_and_malformed_envelopes() {
+        struct FixedOutput(Result<Vec<u8>, AnchorError>);
+        impl CommandRunner for FixedOutput {
+            fn run(&self, _: &str, _: &[&str], _: &[u8]) -> Result<CommandOutput, AnchorError> {
+                self.0.clone().map(|stdout| CommandOutput {
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let secret = [0x51u8; 32];
+        let (_, g, r) = mk_envelopes(&secret, ActorKind::Human, BTreeMap::new(), 1, 1, false);
+        let pub_line = format_openssh_p256_pub(&secret, APP, None);
+        let payload = signing_payload(&g);
+        let sign = |output| {
+            SshSkP256Signer::from_pub_str("id_ecdsa_sk.pub", &pub_line, FixedOutput(output))
+                .unwrap()
+                .sign_payload(&payload)
+        };
+        let raw = hex::decode(&g.signature_hex).unwrap();
+        assert_eq!(sign(Ok(wrap_sshsig_pem(&raw))), Ok(raw));
+        let failed = AnchorError::CommandFailed {
+            program: "ssh-keygen".into(),
+            status: Some(1),
+            stderr: "boom".into(),
+        };
+        assert_eq!(sign(Err(failed.clone())), Err(failed));
+        assert_eq!(
+            sign(Ok(b"no armor".to_vec())),
+            Err(AnchorError::InvalidSignature(
+                "invalid SSHSIG PEM armor delimiters".into()
+            ))
+        );
+        // Authentic output for the revocation act must not pass as this grant's signature.
+        let other_act = wrap_sshsig_pem(&hex::decode(&r.signature_hex).unwrap());
+        let refused = sign(Ok(other_act)).unwrap_err();
+        assert!(
+            matches!(refused, AnchorError::InvalidSignature(ref m) if m.contains("namespace")),
+            "{refused:?}"
+        );
+
+        let (mut bad_g, mut bad_r) = (g, r.clone());
+        bad_g.signature_hex = "zz".into();
+        bad_r.signature_hex = "zz".into();
+        let refusal = verify_ssh_sk_p256(&bad_g).unwrap_err();
+        assert!(matches!(refusal, AnchorError::InvalidSignature(ref m) if m.contains("hex")));
+        assert_eq!(verify_revocation_ssh_sk_p256(&bad_r).unwrap_err(), refusal);
+
+        let mut off_curve = r;
+        let key = off_curve.signer_key.clone();
+        let flipped = if key.ends_with('0') { '1' } else { '0' };
+        let moved = format!("{}{flipped}", &key[..key.len() - 1]);
+        off_curve.canonical_words = off_curve.canonical_words.replace(&key, &moved);
+        off_curve.signer_key = moved;
+        assert!(matches!(
+            verify_revocation_ssh_sk_p256(&off_curve),
+            Err(AnchorError::InvalidPublicKey(m)) if m.contains("not on curve")
+        ));
+    }
+
+    #[test]
     fn hf107_ssh_sk_p256_human_org_attributed_flags_binding_and_namespaces() {
         let secret = [0x62u8; 32];
         let reg = AnchorRegistry::default_registry();

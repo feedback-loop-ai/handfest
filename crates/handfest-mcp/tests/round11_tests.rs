@@ -1035,7 +1035,7 @@ fn run_echo_ok_upstream(
 
 #[expect(
     dead_code,
-    reason = "the cutoff cases in this shared test fixture run in the CLI unit and integration targets"
+    reason = "the cutoff cases run in the CLI targets; the Cargo artifact resolver runs in the anchors, approver and CLI unit targets"
 )]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;

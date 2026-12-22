@@ -31,8 +31,9 @@ use handfest_core::revocation::{
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 
 use crate::shared_fixtures::cargo_artifacts::{
-    collect_rlib_dirs, current_test_fingerprint_json, find_profile_dir, fixture_rlib_for_test,
-    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib,
+    collect_rlib_dirs, current_test_unit, find_profile_dir, fixture_rlib_for_test, resolve_rlib,
+    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib, Layout,
+    TestUnit,
 };
 use crate::shared_fixtures::{build_fido2_assertion_hex, build_fido2_assertion_hex_with_ext};
 
@@ -1630,14 +1631,9 @@ fn extract_doc_snippet(doc: &str, name: &str) -> String {
 
 fn current_core_rlibs() -> (std::path::PathBuf, std::path::PathBuf) {
     let profile = find_profile_dir();
-    let test_fingerprint = current_test_fingerprint_json(&profile);
-    let core = fixture_rlib_for_test(&profile, &test_fingerprint, "handfest_core", &[]);
-    let anchors = fixture_rlib_for_test(
-        &profile,
-        &test_fingerprint,
-        "handfest_anchors",
-        &["handfest_core"],
-    );
+    let test = current_test_unit(&profile);
+    let core = fixture_rlib_for_test(&profile, &test, "handfest_core", &[]);
+    let anchors = fixture_rlib_for_test(&profile, &test, "handfest_anchors", &["handfest_core"]);
     (core, anchors)
 }
 #[test]
@@ -1683,21 +1679,19 @@ fn hf107_downstream_examples_ignore_stale_pairs_when_current_build_present() {
             .set_modified(stale_time)
             .unwrap();
     }
-    let test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{core_hash}],[0,\"handfest_anchors\",false,{anchors_hash}]]}}"
-    ))
-    .unwrap();
+    let test = TestUnit::synthetic(
+        Layout::Legacy,
+        &[
+            ("handfest_core", core_hash),
+            ("handfest_anchors", anchors_hash),
+        ],
+    );
     assert_eq!(
-        fixture_rlib_for_test(profile, &test_fingerprint, "handfest_core", &[]),
+        fixture_rlib_for_test(profile, &test, "handfest_core", &[]),
         core_rlib
     );
     assert_eq!(
-        fixture_rlib_for_test(
-            profile,
-            &test_fingerprint,
-            "handfest_anchors",
-            &["handfest_core"]
-        ),
+        fixture_rlib_for_test(profile, &test, "handfest_anchors", &["handfest_core"]),
         anchors_rlib,
         "must use the current test build pair, not a newer stale pair"
     );
@@ -1747,22 +1741,25 @@ fn hf107_downstream_examples_mixed_layout_uses_active_build_unit() {
     );
     let built_core_rlib = write_build_rlib(mixed_profile, "handfest_core", core_suffix);
     let built_anchors_rlib = write_build_rlib(mixed_profile, "handfest_anchors", anchors_suffix);
-    let mixed_test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{mixed_core_hash}],[0,\"handfest_anchors\",false,{mixed_anchors_hash}]]}}"
-    ))
-    .unwrap();
+    let mixed_test = TestUnit::synthetic(
+        Layout::BuildUnit,
+        &[
+            ("handfest_core", mixed_core_hash),
+            ("handfest_anchors", mixed_anchors_hash),
+        ],
+    );
     let mixed_dirs = collect_rlib_dirs(mixed_profile);
     assert!(mixed_dirs.contains(&legacy_deps));
     assert!(mixed_dirs.contains(&built_core_rlib.parent().unwrap().to_path_buf()));
     assert!(mixed_dirs.contains(&built_anchors_rlib.parent().unwrap().to_path_buf()));
     assert_eq!(
-        fixture_rlib_for_test(mixed_profile, &mixed_test_fingerprint, "handfest_core", &[]),
+        fixture_rlib_for_test(mixed_profile, &mixed_test, "handfest_core", &[]),
         built_core_rlib
     );
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_anchors",
             &["handfest_core"]
         ),
@@ -1776,19 +1773,73 @@ fn hf107_downstream_examples_mixed_layout_uses_active_build_unit() {
     assert_ne!(legacy_core_rlib, built_core_rlib);
     assert_ne!(legacy_anchors_rlib, built_anchors_rlib);
     assert_eq!(
-        fixture_rlib_for_test(mixed_profile, &mixed_test_fingerprint, "handfest_core", &[]),
+        fixture_rlib_for_test(mixed_profile, &mixed_test, "handfest_core", &[]),
         built_core_rlib
     );
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_anchors",
             &["handfest_core"]
         ),
         built_anchors_rlib
     );
 }
+
+/// Every way a candidate can be unusable is refused on its own, and a build in the other layout
+/// is never considered, in both directions.
+#[test]
+fn hf107_downstream_resolver_rejects_each_unusable_candidate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path();
+    let deps = [("handfest_core", 0x11u64), ("handfest_anchors", 0x22u64)];
+    let resolve = |layout| {
+        let test = TestUnit::synthetic(layout, &deps);
+        resolve_rlib(profile, &test, "handfest_anchors", &["handfest_core"])
+    };
+    type WriteFingerprint =
+        fn(&std::path::Path, &str, &str, u64, &[(&str, u64)]) -> std::path::PathBuf;
+    type WriteRlib = fn(&std::path::Path, &str, &str) -> std::path::PathBuf;
+    let layouts: [(Layout, WriteFingerprint, WriteRlib); 2] = [
+        (Layout::Legacy, write_fingerprint, write_synthetic_rlib),
+        (Layout::BuildUnit, write_build_fingerprint, write_build_rlib),
+    ];
+    let mut usable = Vec::new();
+    for (layout, fingerprint, rlib) in layouts {
+        assert_eq!(resolve(layout), Err(vec![]), "{layout:?}");
+        let anchors = "handfest_anchors";
+        let absent = rlib(profile, anchors, "aaaaaaaaaaaaaaaa");
+        std::fs::remove_file(&absent).unwrap();
+        fingerprint(profile, anchors, "aaaaaaaaaaaaaaaa", 0x22, &deps[..1]);
+        let foreign = rlib(profile, anchors, "bbbbbbbbbbbbbbbb");
+        let other_core = [("handfest_core", 0x33)];
+        fingerprint(profile, anchors, "bbbbbbbbbbbbbbbb", 0x22, &other_core);
+        rlib(profile, anchors, "cccccccccccccccc");
+        let broken = fingerprint(profile, anchors, "cccccccccccccccc", 0x22, &deps[..1])
+            .join("lib-handfest_anchors.json");
+        std::fs::write(&broken, "{").unwrap();
+        let rejected = resolve(layout).unwrap_err();
+        assert_eq!(rejected.len(), 3, "{rejected:?}");
+        assert_eq!(
+            rejected[..2],
+            [
+                format!("missing artifact {}", absent.display()),
+                format!("{} links another handfest_core build", foreign.display()),
+            ]
+        );
+        let unreadable = format!("unreadable fingerprint {}: ", broken.display());
+        assert!(rejected[2].starts_with(&unreadable), "{rejected:?}");
+        let current = rlib(profile, anchors, "dddddddddddddddd");
+        fingerprint(profile, anchors, "dddddddddddddddd", 0x22, &deps[..1]);
+        assert_eq!(resolve(layout), Ok(current.clone()));
+        usable.push((layout, current));
+    }
+    for (layout, current) in usable {
+        assert_eq!(resolve(layout), Ok(current), "{layout:?}");
+    }
+}
+
 fn run_downstream_rustc(
     dirs: &[std::path::PathBuf],
     core_rlib: &std::path::Path,

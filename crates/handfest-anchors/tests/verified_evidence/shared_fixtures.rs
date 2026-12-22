@@ -430,10 +430,34 @@ fn run_child(test: &str, stall: bool) {
 
 /// Cargo fingerprint and rlib resolution shared by the HF-107 downstream probes.
 ///
-/// Supports both the legacy `.fingerprint`/`deps` layout and the active
-/// `build/<package>/<unit>/{fingerprint,out}` layout, including mixed target profiles.
+/// Supports both the legacy `.fingerprint`/`deps` layout and the
+/// `build/<package>/<unit>/{fingerprint,out}` layout, including mixed target profiles. A test
+/// and its dependencies always come from one Cargo invocation, so candidates are taken only from
+/// the layout that holds the running test.
 pub(crate) mod cargo_artifacts {
     use std::path::{Path, PathBuf};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Layout {
+        Legacy,
+        BuildUnit,
+    }
+
+    /// Cargo's record of the running test: the layout holding it and its dependency hashes.
+    pub(crate) struct TestUnit {
+        pub(crate) layout: Layout,
+        pub(crate) fingerprint: serde_json::Value,
+    }
+
+    impl TestUnit {
+        pub(crate) fn synthetic(layout: Layout, deps: &[(&str, u64)]) -> Self {
+            let fingerprint = serde_json::from_str(&fingerprint_json(deps)).unwrap();
+            Self {
+                layout,
+                fingerprint,
+            }
+        }
+    }
 
     pub(crate) fn collect_rlib_dirs(profile_dir: &Path) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
@@ -464,37 +488,44 @@ pub(crate) mod cargo_artifacts {
             .to_path_buf()
     }
 
-    pub(crate) fn current_test_fingerprint_json(profile: &Path) -> serde_json::Value {
+    pub(crate) fn current_test_unit(profile: &Path) -> TestUnit {
         let exe = std::env::current_exe().unwrap();
         let stem = exe.file_stem().unwrap().to_str().unwrap();
         let unit_hash = stem.rsplit_once('-').expect("test binary unit hash").1;
         let parent = exe.parent().unwrap();
-        let fingerprint_dir = if parent.file_name().and_then(|n| n.to_str()) == Some("out") {
-            parent.parent().unwrap().join("fingerprint")
-        } else {
-            std::fs::read_dir(profile.join(".fingerprint"))
-                .unwrap()
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .find(|dir| {
-                    dir.is_dir()
-                        && dir
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
-                })
-                .expect("current test fingerprint directory")
-        };
+        let (layout, fingerprint_dir) =
+            if parent.file_name().and_then(|n| n.to_str()) == Some("out") {
+                let unit = parent.parent().unwrap();
+                (Layout::BuildUnit, unit.join("fingerprint"))
+            } else {
+                let dir = std::fs::read_dir(profile.join(".fingerprint"))
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .find(|dir| {
+                        dir.is_dir()
+                            && dir
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .is_some_and(|name| name.ends_with(&format!("-{unit_hash}")))
+                    })
+                    .expect("current test fingerprint directory");
+                (Layout::Legacy, dir)
+            };
         let json_path = std::fs::read_dir(&fingerprint_dir)
             .unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
             .expect("current test fingerprint json");
-        serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap()
+        TestUnit {
+            layout,
+            fingerprint: serde_json::from_str(&std::fs::read_to_string(json_path).unwrap())
+                .unwrap(),
+        }
     }
 
-    pub(crate) fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
+    fn dependency_hash(fingerprint: &serde_json::Value, crate_name: &str) -> u64 {
         fingerprint["deps"]
             .as_array()
             .expect("fingerprint deps")
@@ -519,111 +550,120 @@ pub(crate) mod cargo_artifacts {
 
     fn fingerprint_candidates(
         profile: &Path,
+        layout: Layout,
         crate_name: &str,
         metadata_hash: u64,
     ) -> Vec<PathBuf> {
         let expected = format!("{:016x}", metadata_hash.swap_bytes());
-        let mut legacy: Vec<PathBuf> = std::fs::read_dir(profile.join(".fingerprint"))
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|dir| dir.is_dir())
-            .collect();
-        legacy.sort();
-        let mut built: Vec<PathBuf> = std::fs::read_dir(profile.join("build"))
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .flat_map(|pkg| std::fs::read_dir(pkg.path()).into_iter().flatten())
-            .filter_map(Result::ok)
-            .map(|unit| unit.path().join("fingerprint"))
-            .filter(|dir| dir.is_dir())
-            .collect();
-        built.sort();
-        built
-            .into_iter()
-            .chain(legacy)
-            .filter(|dir| {
-                std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
-                    .is_ok_and(|text| text.trim() == expected)
-            })
-            .collect()
+        let children = |dir: PathBuf| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+        };
+        let mut dirs: Vec<PathBuf> = match layout {
+            Layout::Legacy => children(profile.join(".fingerprint")).collect(),
+            Layout::BuildUnit => children(profile.join("build"))
+                .flat_map(children)
+                .map(|unit| unit.join("fingerprint"))
+                .collect(),
+        };
+        dirs.sort();
+        dirs.retain(|dir| {
+            std::fs::read_to_string(dir.join(format!("lib-{crate_name}")))
+                .is_ok_and(|text| text.trim() == expected)
+        });
+        dirs
     }
 
-    fn artifact_from_fingerprint_dir(
+    fn artifact_path(
         profile: &Path,
+        layout: Layout,
         crate_name: &str,
         fingerprint_dir: &Path,
-    ) -> Option<PathBuf> {
-        let (out_dir, suffix) =
-            if fingerprint_dir.file_name().and_then(|n| n.to_str()) == Some("fingerprint") {
-                let unit = fingerprint_dir.parent()?;
-                (unit.join("out"), unit.file_name()?.to_str()?.to_string())
-            } else {
-                let suffix = fingerprint_dir
-                    .file_name()?
-                    .to_str()?
-                    .rsplit_once('-')?
-                    .1
-                    .to_string();
-                (profile.join("deps"), suffix)
-            };
-        let rlib = out_dir.join(format!("lib{crate_name}-{suffix}.rlib"));
+    ) -> PathBuf {
+        let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_string();
+        let (out_dir, suffix) = match layout {
+            Layout::BuildUnit => {
+                let unit = fingerprint_dir.parent().unwrap();
+                (unit.join("out"), name(unit))
+            }
+            Layout::Legacy => {
+                let dir_name = name(fingerprint_dir);
+                let suffix = dir_name.rsplit_once('-').expect("fingerprint unit hash").1;
+                (profile.join("deps"), suffix.to_string())
+            }
+        };
+        out_dir.join(format!("lib{crate_name}-{suffix}.rlib"))
+    }
+
+    /// Returns the candidate's artifact, or why that candidate cannot be the linked build.
+    fn check_candidate(
+        profile: &Path,
+        test: &TestUnit,
+        crate_name: &str,
+        matched_deps: &[&str],
+        dir: &Path,
+    ) -> Result<PathBuf, String> {
+        let rlib = artifact_path(profile, test.layout, crate_name, dir);
         if !rlib.is_file() {
-            return None;
+            return Err(format!("missing artifact {}", rlib.display()));
+        }
+        let json = dir.join(format!("lib-{crate_name}.json"));
+        let fingerprint: serde_json::Value = std::fs::read_to_string(&json)
+            .map_err(|err| err.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string()))
+            .map_err(|err| format!("unreadable fingerprint {}: {err}", json.display()))?;
+        for dep in matched_deps {
+            let expected = dependency_hash(&test.fingerprint, dep);
+            if !dependency_matches(&fingerprint, dep, expected) {
+                return Err(format!("{} links another {dep} build", rlib.display()));
+            }
         }
         let rmeta = rlib.with_extension("rmeta");
-        Some(if rmeta.is_file() { rmeta } else { rlib })
+        Ok(if rmeta.is_file() { rmeta } else { rlib })
+    }
+
+    /// Resolves the library the running test was linked against, or every rejected candidate.
+    pub(crate) fn resolve_rlib(
+        profile: &Path,
+        test: &TestUnit,
+        crate_name: &str,
+        matched_deps: &[&str],
+    ) -> Result<PathBuf, Vec<String>> {
+        let hash = dependency_hash(&test.fingerprint, crate_name);
+        let mut rejected = Vec::new();
+        for dir in fingerprint_candidates(profile, test.layout, crate_name, hash) {
+            match check_candidate(profile, test, crate_name, matched_deps, &dir) {
+                Ok(artifact) => return Ok(artifact),
+                Err(reason) => rejected.push(reason),
+            }
+        }
+        Err(rejected)
     }
 
     pub(crate) fn fixture_rlib_for_test(
         profile: &Path,
-        test_fingerprint: &serde_json::Value,
+        test: &TestUnit,
         crate_name: &str,
         matched_deps: &[&str],
     ) -> PathBuf {
-        let hash = dependency_hash(test_fingerprint, crate_name);
-        let candidates = fingerprint_candidates(profile, crate_name, hash);
-        if candidates.is_empty() {
-            panic!("missing build fingerprint for {crate_name} hash {hash}");
-        }
-        let mut artifact_seen = false;
-        let mut mismatch = None;
-        for dir in candidates {
-            let Some(rlib) = artifact_from_fingerprint_dir(profile, crate_name, &dir) else {
-                continue;
-            };
-            artifact_seen = true;
-            let Ok(text) = std::fs::read_to_string(dir.join(format!("lib-{crate_name}.json")))
-            else {
-                continue;
-            };
-            let Ok(fingerprint) = serde_json::from_str::<serde_json::Value>(&text) else {
-                continue;
-            };
-            let mut failed = None;
-            for dep in matched_deps {
-                let expected = dependency_hash(test_fingerprint, dep);
-                if !dependency_matches(&fingerprint, dep, expected) {
-                    failed = Some(*dep);
-                    break;
-                }
-            }
-            if let Some(dep) = failed {
-                mismatch.get_or_insert((crate_name.to_string(), dep.to_string()));
-                continue;
-            }
-            return rlib;
-        }
-        if let Some((crate_name, dep)) = mismatch {
-            panic!("selected {crate_name} build was not linked against the candidate {dep} build");
-        }
-        assert!(
-            artifact_seen,
-            "matching build fingerprint without candidate artifact for {crate_name} hash {hash}"
-        );
-        unreachable!("candidate fingerprint loop must return or record a mismatch")
+        resolve_rlib(profile, test, crate_name, matched_deps).unwrap_or_else(|rejected| {
+            panic!(
+                "no current {crate_name} build in the {:?} layout of {}; rejected candidates: {rejected:?}",
+                test.layout,
+                profile.display()
+            )
+        })
+    }
+
+    fn fingerprint_json(deps: &[(&str, u64)]) -> String {
+        let deps_json: Vec<String> = deps
+            .iter()
+            .map(|(name, hash)| format!("[0,\"{name}\",false,{hash}]"))
+            .collect();
+        format!("{{\"deps\":[{}]}}", deps_json.join(","))
     }
 
     fn write_fingerprint_files(
@@ -638,13 +678,9 @@ pub(crate) mod cargo_artifacts {
             format!("{:016x}", metadata_hash.swap_bytes()),
         )
         .unwrap();
-        let deps_json: Vec<String> = deps
-            .iter()
-            .map(|(name, hash)| format!("[0,\"{name}\",false,{hash}]"))
-            .collect();
         std::fs::write(
             dir.join(format!("lib-{crate_name}.json")),
-            format!("{{\"deps\":[{}]}}", deps_json.join(",")),
+            fingerprint_json(deps),
         )
         .unwrap();
     }

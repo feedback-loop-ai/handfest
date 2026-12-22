@@ -1074,7 +1074,7 @@ fn gate_engine_record_chain_unavailable_denial_uses_empty_chain_ids_and_exact_re
 
 #[expect(
     dead_code,
-    reason = "issuer-statement helpers in shared_fixtures are consumed by MCP and approver targets"
+    reason = "issuer statements and bounded workers run in the anchors, MCP and approver targets; the cutoff cases run in the CLI targets; the Cargo artifact resolver runs in the anchors, approver and CLI unit targets"
 )]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;

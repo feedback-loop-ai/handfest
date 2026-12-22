@@ -432,7 +432,7 @@ mod hf107_ledger_compat {
 
     use handfest_core::ast::Scalar;
     use handfest_core::cnl::parse_canonical;
-    use handfest_core::envelope::{format_actor_kind, format_assurance};
+    use handfest_core::envelope::format_actor_kind;
     use handfest_core::evidence::{
         check_revocation_binding, CheckedRevocationEnvelopeView, EnvelopeProofView,
         EvidenceBindingError, EvidenceDecision, EvidenceRequirement, EvidenceStatus,
@@ -440,6 +440,7 @@ mod hf107_ledger_compat {
     use handfest_core::revocation::{
         parse_canonical_revocation, render_canonical_revocation, RevocationId,
     };
+    use rusqlite::types::Value;
 
     const PINNED_SQL: &str = include_str!("fixtures/hf107-v1-revocation.sql");
     const PINNED_HASH: &str =
@@ -576,114 +577,163 @@ mod hf107_ledger_compat {
         assert_binding_mismatch_display();
     }
 
+    fn first_row_value(conn: &Connection, column: &str) -> Value {
+        conn.query_row(
+            &format!("SELECT {column} FROM revocations WHERE seq = 1"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn set_first_row(conn: &Connection, column: &str, value: &Value) {
+        let sql = format!("UPDATE revocations SET {column} = ?1 WHERE seq = 1");
+        assert_eq!(conn.execute(&sql, [value]).unwrap(), 1);
+    }
+
+    /// Stores `edits` in the first row, returns the exact integrity refusal, and restores the row.
+    fn corrupted_refusal(
+        conn: &Connection,
+        reopened: &SqliteLedger,
+        edits: &[(&str, Value)],
+        expected_proof: &VerifiedAnchorProof,
+    ) -> String {
+        let original: Vec<Value> = edits
+            .iter()
+            .map(|(column, _)| first_row_value(conn, column))
+            .collect();
+        for (column, value) in edits {
+            set_first_row(conn, column, value);
+        }
+        let refusal = reopened.list_stored_revocations().unwrap_err();
+        for ((column, _), value) in edits.iter().zip(&original) {
+            set_first_row(conn, column, value);
+        }
+        let restored = reopened.list_stored_revocations().unwrap();
+        assert_eq!(restored[0].verified.proof, *expected_proof);
+        match refusal {
+            LedgerError::Integrity(message) => message,
+            other => panic!("{edits:?}: {other:?}"),
+        }
+    }
+
     fn assert_corrupt_precedence(
         conn: &Connection,
         reopened: &SqliteLedger,
-        orig_kind: &str,
-        orig_assur: &str,
         expected_proof: &VerifiedAnchorProof,
     ) {
-        // Corrupt actor_kind only -> Integrity citing robot
-        conn.execute(
-            "UPDATE revocations SET actor_kind = 'robot' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        let e_act = reopened.list_stored_revocations().unwrap_err();
-        assert!(
-            matches!(e_act, LedgerError::Integrity(ref s) if s.contains("robot")),
-            "got {e_act:?}"
-        );
-        // Corrupt assurance only -> Integrity citing LOCAL_KEY
-        conn.execute(
-            "UPDATE revocations SET actor_kind = ?1, assurance = 'LOCAL_KEY' WHERE seq = 1",
-            [orig_kind],
-        )
-        .unwrap();
-        let e_ass = reopened.list_stored_revocations().unwrap_err();
-        assert!(
-            matches!(e_ass, LedgerError::Integrity(ref s) if s.contains("LOCAL_KEY")),
-            "got {e_ass:?}"
-        );
-        // Corrupt BOTH while keeping original hash -> assurance wins before actor & hash!
-        conn.execute(
-            "UPDATE revocations SET actor_kind = 'robot', assurance = 'LOCAL_KEY' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        let e_both = reopened.list_stored_revocations().unwrap_err();
-        assert_eq!(e_both.to_string(), e_ass.to_string());
-        // Restore both -> full original typed proof reopens cleanly
-        conn.execute(
-            "UPDATE revocations SET actor_kind = ?1, assurance = ?2 WHERE seq = 1",
-            [orig_kind, orig_assur],
-        )
-        .unwrap();
+        let text = |value: &str| Value::Text(value.into());
+        let refusal =
+            |edits: &[(&str, Value)]| corrupted_refusal(conn, reopened, edits, expected_proof);
+        for (column, value, message) in [
+            ("actor_kind", "robot", "unknown revocation actor_kind 'robot'"),
+            ("assurance", "LOCAL_KEY", "unknown revocation assurance 'LOCAL_KEY'"),
+            ("prev_entry_hash", "bad", "seq 1: invalid revocations.prev_entry_hash: invalid mandate id: must start with 'sha256:'"),
+            ("entry_hash", "bad", "revocation seq 1: invalid entry_hash: invalid mandate id: must start with 'sha256:'"),
+            ("revocation_id", "bad", "revocation seq 1: invalid revocation_id: invalid revocation id: must start with 'sha256:'"),
+            ("signer_key", "bad", "revocation seq 1: invalid signer_key: invalid key id: expected '<scheme>:<value>'"),
+            ("signature_hex", "zz", "invalid revocation signature_hex: expected non-empty even lowercase hex"),
+        ] {
+            assert_eq!(refusal(&[(column, text(value))]), message);
+        }
+        // Both spellings corrupt under the original entry hash: assurance is reported first.
         assert_eq!(
-            reopened.list_stored_revocations().unwrap()[0]
-                .verified
-                .proof,
-            *expected_proof
+            refusal(&[
+                ("actor_kind", text("robot")),
+                ("assurance", text("LOCAL_KEY")),
+            ]),
+            "unknown revocation assurance 'LOCAL_KEY'"
         );
+        // A value of the wrong storage class is refused by the column that holds it.
+        for (index, column, kind) in [
+            (1, "prev_entry_hash", "nullable TEXT"),
+            (2, "entry_hash", "TEXT"),
+            (3, "revocation_id", "TEXT"),
+            (4, "canonical_words", "TEXT"),
+            (5, "anchor_id", "TEXT"),
+            (6, "assurance", "TEXT"),
+            (7, "actor_kind", "TEXT"),
+            (8, "signer_key", "TEXT"),
+            (9, "valid_from", "INTEGER"),
+            (10, "valid_until", "INTEGER"),
+            (11, "signature_hex", "TEXT"),
+        ] {
+            assert_eq!(
+                refusal(&[(column, Value::Blob(vec![0]))]),
+                format!("invalid {kind} value in revocations.{column}: Invalid column type Blob at index: {index}, name: {column}")
+            );
+        }
+    }
 
-        let (orig_entry, orig_rev_id, orig_signer): (String, String, String) = conn
+    /// Recording must stop on damage it meets on the way, and must leave the table as it was.
+    #[test]
+    fn hf107_row_record_refuses_damaged_ledger_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("damaged.sqlite");
+        let row = |seed: &str| {
+            let by = actor(ActorKind::Human, "Alice", key('a'));
+            let target = RevocationTarget::Mandate(MandateId::sha256(seed.as_bytes()));
+            let proof = proof_for(&by, 100, 200);
+            VerifiedRevocation::legacy(RevocationAst::new(by, target, 100, None).unwrap(), proof)
+        };
+        let sig = "ab".repeat(64);
+        // The entry hash the third row will have, computed on an identical twin ledger.
+        let mut twin = SqliteLedger::open_in_memory().unwrap();
+        for seed in ["one", "two", "three"] {
+            twin.record_revocation(&row(seed), &sig).unwrap();
+        }
+        let third = twin.verified_chain_hashes().unwrap().revocation_hashes[2];
+        let third_hash = format!("sha256:{}", handfest_core::ast::encode_lower_hex(&third));
+
+        let mut ledger = SqliteLedger::open(&db).unwrap();
+        ledger.record_revocation(&row("one"), &sig).unwrap();
+        ledger.record_revocation(&row("two"), &sig).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        let count = || -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM revocations", [], |r| r.get(0))
+                .unwrap()
+        };
+
+        let anchor = first_row_value(&conn, "anchor_id");
+        set_first_row(&conn, "anchor_id", &Value::Blob(vec![0]));
+        assert!(matches!(
+            ledger.record_revocation(&row("one"), &sig),
+            Err(LedgerError::Integrity(m)) if m.starts_with("invalid TEXT value in revocations.anchor_id: ")
+        ));
+        set_first_row(&conn, "anchor_id", &anchor);
+
+        let first_hash = first_row_value(&conn, "entry_hash");
+        set_first_row(&conn, "entry_hash", &Value::Text(third_hash));
+        assert!(matches!(
+            ledger.record_revocation(&row("three"), &sig),
+            Err(LedgerError::Storage(m)) if m == "UNIQUE constraint failed: revocations.entry_hash"
+        ));
+        set_first_row(&conn, "entry_hash", &first_hash);
+
+        let latest: String = conn
             .query_row(
-                "SELECT entry_hash, revocation_id, signer_key FROM revocations WHERE seq = 1",
+                "SELECT entry_hash FROM revocations WHERE seq = 2",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |r| r.get(0),
             )
             .unwrap();
-        conn.execute(
-            "UPDATE revocations SET entry_hash = 'bad' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
+        let set_latest = |value: &str| {
+            conn.execute(
+                "UPDATE revocations SET entry_hash = ?1 WHERE seq = 2",
+                [value],
+            )
+            .unwrap()
+        };
+        set_latest("bad");
         assert!(matches!(
-            reopened.list_stored_revocations().unwrap_err(),
-            LedgerError::Integrity(ref msg)
-                if msg == "revocation seq 1: invalid entry_hash: invalid mandate id: must start with 'sha256:'"
+            ledger.record_revocation(&row("three"), &sig),
+            Err(LedgerError::Integrity(m)) if m == "corrupt latest revocation entry_hash: invalid mandate id: must start with 'sha256:'"
         ));
-        conn.execute(
-            "UPDATE revocations SET entry_hash = ?1 WHERE seq = 1",
-            [&orig_entry],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE revocations SET revocation_id = 'bad' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        assert!(matches!(
-            reopened.list_stored_revocations().unwrap_err(),
-            LedgerError::Integrity(ref msg)
-                if msg == "revocation seq 1: invalid revocation_id: invalid revocation id: must start with 'sha256:'"
-        ));
-        conn.execute(
-            "UPDATE revocations SET revocation_id = ?1 WHERE seq = 1",
-            [&orig_rev_id],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE revocations SET signer_key = 'bad' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
-        assert!(matches!(
-            reopened.list_stored_revocations().unwrap_err(),
-            LedgerError::Integrity(ref msg)
-                if msg == "revocation seq 1: invalid signer_key: invalid key id: expected '<scheme>:<value>'"
-        ));
-        conn.execute(
-            "UPDATE revocations SET signer_key = ?1 WHERE seq = 1",
-            [&orig_signer],
-        )
-        .unwrap();
-        assert_eq!(
-            reopened.list_stored_revocations().unwrap()[0]
-                .verified
-                .proof,
-            *expected_proof
-        );
+        assert_eq!(count(), 2);
+        set_latest(&latest);
+
+        ledger.record_revocation(&row("three"), &sig).unwrap();
+        assert_eq!(ledger.list_stored_revocations().unwrap().len(), 3);
     }
 
     #[test]
@@ -739,10 +789,8 @@ mod hf107_ledger_compat {
             assert_eq!(rows[i].verified.proof.actor_kind, *kind);
             assert_eq!(rows[i].verified.proof.assurance, *level);
         }
-        let orig_kind = format_actor_kind(expected[0].1);
-        let orig_assur = format_assurance(expected[0].2);
         let conn = Connection::open(&db).unwrap();
-        assert_corrupt_precedence(&conn, &reopened, orig_kind, orig_assur, &expected[0].3);
+        assert_corrupt_precedence(&conn, &reopened, &expected[0].3);
         let _ = RevocationId::sha256(b"x");
     }
 }

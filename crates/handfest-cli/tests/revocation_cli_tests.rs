@@ -7,6 +7,7 @@ use std::process::Command;
 use handfest_anchors::{Ed25519Keypair, SignedRevocation};
 use handfest_core::ast::MandateId;
 use handfest_core::cnl::parse_mandate;
+use handfest_core::revocation::parse_canonical_revocation;
 use serde_json::Value;
 
 fn handfest_bin() -> Command {
@@ -353,9 +354,105 @@ fn cli_revoke_target_key_effective_now_stdout() {
         .contains(&format!("TARGET key {}", f.agent.key_id())));
 }
 
+fn assert_verify(args: &[&str], refusal: Option<&str>) {
+    let out = handfest_bin().arg("verify").args(args).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    match refusal {
+        None => assert!(out.status.success(), "{args:?}: {stderr}"),
+        Some(text) => {
+            assert!(!out.status.success(), "{args:?} must refuse");
+            assert!(out.stdout.is_empty(), "{args:?} must not report success");
+            assert_eq!(stderr, format!("error: {text}\n"));
+        }
+    }
+}
+
+#[test]
+fn hf107_verify_refuses_parented_root_missing_input_and_bad_now() {
+    let f = CliFixture::new();
+    let (root, child) = (
+        f.root_signed.to_str().unwrap(),
+        f.child_signed.to_str().unwrap(),
+    );
+    assert_verify(&[root, child], None);
+    // The child alone is authentically signed, yet cannot stand as the root of a chain.
+    let parented = "root mandate must not declare a PARENT digest";
+    assert_verify(&[child], Some(parented));
+    let missing = f._dir.path().join("absent.json");
+    let missing = missing.to_str().unwrap();
+    let absent = format!("failed to read '{missing}': No such file or directory (os error 2)");
+    assert_verify(&[missing], Some(&absent));
+    assert_verify(
+        &[root, child, "--now", "soon"],
+        Some("invalid --now 'soon': expected RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds"),
+    );
+}
+
+/// Without `--now` a supplied revocation is judged by the system clock, never skipped. The two
+/// effective times lie decades or more on either side of any plausible clock.
+#[test]
+fn hf107_verify_judges_revocations_by_system_clock_without_now() {
+    let f = CliFixture::new();
+    for (effective, revoked) in [
+        ("2001-01-01T00:00:00Z", true),
+        ("9999-01-01T00:00:00Z", false),
+    ] {
+        let path = f._dir.path().join(format!("{revoked}.rev.json"));
+        let path = path.to_str().unwrap();
+        let out = handfest_bin()
+            .args(["revoke", "--target-mandate", &f.root_id.to_string()])
+            .args(["--key", f.alice_key_path.to_str().unwrap()])
+            .args(["--effective", effective, "--out", path])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let signed: SignedRevocation = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let words = parse_canonical_revocation(&signed.canonical_words).unwrap();
+        let refusal = format!(
+            "mandate chain revoked: hop 0: mandate {} revoked by {}",
+            f.root_id,
+            words.revocation_id()
+        );
+        let args = [
+            f.root_signed.to_str().unwrap(),
+            f.child_signed.to_str().unwrap(),
+            "--revocation",
+            path,
+        ];
+        assert_verify(&args, revoked.then_some(refusal.as_str()));
+    }
+}
+
+#[test]
+fn hf107_check_refuses_bad_facts_and_missing_chain() {
+    let f = CliFixture::new();
+    let missing = f._dir.path().join("absent.json");
+    let missing = missing.to_str().unwrap();
+    let absent = format!("failed to read '{missing}': No such file or directory (os error 2)");
+    let root = f.root_signed.to_str().unwrap();
+    for (chain, facts, refusal) in [
+        (root, "[]", "facts JSON must be a top-level object"),
+        (missing, "{}", absent.as_str()),
+    ] {
+        let out = handfest_bin()
+            .args(["check", "--ledger", f.ledger_path.to_str().unwrap()])
+            .args(["--chain", chain, "--facts", facts])
+            .args(["--actor-key", &f.agent.key_id().to_string()])
+            .args(["--action", "git.pr.merge", "--resource-kind", "repo"])
+            .args(["--resource-id", "feedback-loop-ai/handfest"])
+            .args(["--now", "2026-11-26T12:00:00Z"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr, format!("error: {refusal}\n"));
+        assert!(!f.ledger_path.exists(), "refused before opening the ledger");
+    }
+}
+
 #[expect(
     dead_code,
-    reason = "bounded workers are exercised by the anchor and host targets"
+    reason = "bounded workers run in the anchors, MCP and approver targets; the Cargo artifact resolver runs in the anchors, approver and CLI unit targets"
 )]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;

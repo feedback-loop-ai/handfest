@@ -1011,3 +1011,108 @@ fn hf107_checked_empty_binding_preserves_error_and_source() {
         Some(EvidenceBindingError::Unattached)
     ));
 }
+
+#[test]
+fn hf107_anchor_error_display_and_source() {
+    use handfest_core::cnl::ParseError;
+    use std::error::Error;
+
+    let parse = || ParseError::Syntax {
+        line: 2,
+        message: "bad".into(),
+    };
+    let window = format!("timestamp 5 outside {MIN_RFC3339_TIMESTAMP}..={MAX_RFC3339_TIMESTAMP}");
+    let empty = "mandate chain must contain at least one mandate";
+    let hop_text = format!("chain hop 1: {empty}");
+    let hop = AnchorError::ChainHop {
+        hop: 1,
+        source: Box::new(AnchorError::EmptyChain),
+    };
+    for (err, text, source) in [
+        (
+            AnchorError::InvalidSecretKey("short".into()),
+            "invalid anchor secret key: short",
+            None,
+        ),
+        (
+            AnchorError::NonCanonicalMandate(parse()),
+            "invalid or non-canonical mandate: line 2: bad",
+            Some("line 2: bad"),
+        ),
+        (
+            AnchorError::NonCanonicalRevocation(parse()),
+            "invalid or non-canonical revocation: line 2: bad",
+            Some("line 2: bad"),
+        ),
+        (
+            AnchorError::InvalidActorKind("robot".into()),
+            "unknown actor kind 'robot'",
+            None,
+        ),
+        (
+            AnchorError::InvalidAssurance("max".into()),
+            "unknown assurance level 'max'",
+            None,
+        ),
+        (AnchorError::InvalidTimestamp(5), window.as_str(), None),
+        (hop, hop_text.as_str(), Some(empty)),
+    ] {
+        assert_eq!(err.to_string(), text);
+        assert_eq!(err.source().map(ToString::to_string).as_deref(), source);
+    }
+}
+
+/// Every Ed25519 device revocation adapter refuses a wrong header first, then non-hex signature
+/// text, then an unparseable signature.
+#[test]
+fn hf107_revocation_adapters_refuse_header_text_and_packet() {
+    use handfest_anchors::{
+        verify_revocation_fido2_ed25519, verify_revocation_openpgp_ed25519,
+        verify_revocation_ssh_sk_ed25519, SignedRevocation,
+    };
+    use handfest_core::gate::VerifiedRevocation;
+
+    type Verify = fn(&SignedRevocation) -> Result<VerifiedRevocation, AnchorError>;
+    let adapters: [(&str, Verify); 3] = [
+        ("fido2-ed25519", verify_revocation_fido2_ed25519),
+        ("ssh-sk-ed25519", verify_revocation_ssh_sk_ed25519),
+        ("openpgp-ed25519", verify_revocation_openpgp_ed25519),
+    ];
+    let public = Ed25519Keypair::from_secret_bytes([0x31; 32]).public_key_bytes();
+    for (scheme, verify) in adapters {
+        let key = KeyId::new(scheme, handfest_core::ast::encode_lower_hex(&public)).unwrap();
+        let mut signed = SignedRevocation {
+            canonical_words: format!(
+                "HANDFEST REVOKE v1\nBY human \"Alice\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-26T17:15:00Z\n",
+                MandateId::sha256(b"target")
+            ),
+            anchor_id: "device".into(),
+            assurance: "local_key".into(),
+            actor_kind: "human".into(),
+            signer_key: key.to_string(),
+            valid_from: 100,
+            valid_until: 200,
+            signature_hex: "zz".into(),
+        };
+        assert_eq!(
+            verify(&signed).unwrap_err(),
+            AnchorError::UnsupportedAssurance {
+                expected: AssuranceLevel::Passkey,
+                actual: AssuranceLevel::LocalKey,
+            },
+            "{scheme}"
+        );
+        signed.assurance = "passkey".into();
+        let text = verify(&signed).unwrap_err();
+        assert!(
+            matches!(text, AnchorError::InvalidSignature(ref m) if m.contains("hex")),
+            "{scheme}: {text:?}"
+        );
+        signed.signature_hex = "00".into();
+        let packet = verify(&signed).unwrap_err();
+        assert!(
+            matches!(packet, AnchorError::InvalidSignature(ref m) if !m.contains("hex")),
+            "{scheme}: {packet:?}"
+        );
+    }
+}

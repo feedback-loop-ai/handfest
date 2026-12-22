@@ -983,14 +983,15 @@ fn audit_snapshot_with_witness_reports_storage_error_on_sidecar_path_permission_
 
 #[expect(
     dead_code,
-    reason = "issuer-statement helpers in shared_fixtures are consumed by MCP and approver targets"
+    reason = "issuer statements and bounded workers run in the anchors, MCP and approver targets"
 )]
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
 mod shared_fixtures;
 
 use self::shared_fixtures::cargo_artifacts::{
-    collect_rlib_dirs, current_test_fingerprint_json, find_profile_dir, fixture_rlib_for_test,
-    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib,
+    collect_rlib_dirs, current_test_unit, find_profile_dir, fixture_rlib_for_test,
+    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib, Layout,
+    TestUnit,
 };
 
 mod hf107_cli_unit {
@@ -1740,13 +1741,8 @@ mod hf107_cli_unit {
 
 fn current_ledger_rlib() -> std::path::PathBuf {
     let profile = find_profile_dir();
-    let test_fingerprint = current_test_fingerprint_json(&profile);
-    fixture_rlib_for_test(
-        &profile,
-        &test_fingerprint,
-        "handfest_ledger",
-        &["handfest_core"],
-    )
+    let test = current_test_unit(&profile);
+    fixture_rlib_for_test(&profile, &test, "handfest_ledger", &["handfest_core"])
 }
 
 #[test]
@@ -1779,17 +1775,15 @@ fn hf107_downstream_ledger_error_ignores_stale_metadata() {
         .unwrap()
         .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
         .unwrap();
-    let test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{core_hash}],[0,\"handfest_ledger\",false,{ledger_hash}]]}}"
-    ))
-    .unwrap();
+    let test = TestUnit::synthetic(
+        Layout::Legacy,
+        &[
+            ("handfest_core", core_hash),
+            ("handfest_ledger", ledger_hash),
+        ],
+    );
     assert_eq!(
-        fixture_rlib_for_test(
-            profile,
-            &test_fingerprint,
-            "handfest_ledger",
-            &["handfest_core"]
-        ),
+        fixture_rlib_for_test(profile, &test, "handfest_ledger", &["handfest_core"]),
         ledger_rlib,
         "must use the current test build, not a newer cached ledger"
     );
@@ -1823,17 +1817,20 @@ fn hf107_downstream_ledger_error_mixed_layout_uses_active_build_unit() {
         &[("handfest_core", mixed_core_hash)],
     );
     let built_ledger_rlib = write_build_rlib(mixed_profile, "handfest_ledger", suffix);
-    let mixed_test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{mixed_core_hash}],[0,\"handfest_ledger\",false,{mixed_ledger_hash}]]}}"
-    ))
-    .unwrap();
+    let mixed_test = TestUnit::synthetic(
+        Layout::BuildUnit,
+        &[
+            ("handfest_core", mixed_core_hash),
+            ("handfest_ledger", mixed_ledger_hash),
+        ],
+    );
     let mixed_dirs = collect_rlib_dirs(mixed_profile);
     assert!(mixed_dirs.contains(&legacy_deps));
     assert!(mixed_dirs.contains(&built_ledger_rlib.parent().unwrap().to_path_buf()));
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_ledger",
             &["handfest_core"]
         ),
@@ -1844,7 +1841,7 @@ fn hf107_downstream_ledger_error_mixed_layout_uses_active_build_unit() {
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_ledger",
             &["handfest_core"]
         ),

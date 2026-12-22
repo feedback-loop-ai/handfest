@@ -1177,6 +1177,50 @@ fn hf107_attachment_postconditions_legacy_precedence_and_pre_reseal() {
     }
 }
 
+/// The BY-line guards must refuse on their own: envelope and proof stay exactly as signed and
+/// only the returned AST names another key or another kind.
+#[test]
+fn hf107_attachment_postconditions_revocation_by_source() {
+    use handfest_anchors::ProofIdentitySource::Revocation;
+    let signed: SignedRevocation =
+        serde_json::from_str(include_str!("../fixtures/hf107-v1-revocation.json")).unwrap();
+    let verified = verify_revocation_ed25519(&signed).unwrap();
+    assert_eq!(
+        verify_revocation_verifier_postconditions(&signed, &verified),
+        Ok(())
+    );
+    let ast = &verified.ast;
+    let (by, other) = (ast.by(), KeyId::new("ed25519", "11".repeat(32)).unwrap());
+    let cases = [
+        (
+            (ActorKind::Human, other.clone()),
+            AnchorError::ProofSignerMismatch {
+                source: Revocation,
+                expected: other.to_string(),
+                actual: signed.signer_key.clone(),
+            },
+        ),
+        (
+            (ActorKind::Service, by.key().clone()),
+            AnchorError::ProofActorKindMismatch {
+                source: Revocation,
+                expected: ActorKind::Service,
+                actual: ActorKind::Human,
+            },
+        ),
+    ];
+    for ((kind, key), expected) in cases {
+        let by = ActorDecl::new(kind, by.name(), key, by.attrs().clone()).unwrap();
+        let reason = ast.reason().map(str::to_string);
+        let ast = RevocationAst::new(by, ast.target().clone(), ast.effective_at(), reason).unwrap();
+        let returned = VerifiedRevocation::legacy(ast, verified.proof.clone());
+        assert_eq!(
+            verify_revocation_verifier_postconditions(&signed, &returned),
+            Err(expected)
+        );
+    }
+}
+
 #[derive(Default)]
 struct Activity {
     active: usize,

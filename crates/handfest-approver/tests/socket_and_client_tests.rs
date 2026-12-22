@@ -693,8 +693,9 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
 mod shared_fixtures;
 
 use crate::shared_fixtures::cargo_artifacts::{
-    collect_rlib_dirs, current_test_fingerprint_json, find_profile_dir, fixture_rlib_for_test,
-    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib,
+    collect_rlib_dirs, current_test_unit, find_profile_dir, fixture_rlib_for_test,
+    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib, Layout,
+    TestUnit,
 };
 
 mod hf107_approver {
@@ -1340,6 +1341,130 @@ mod hf107_approver {
         }
     }
 
+    /// Seals its own attached result a second time, so evidence binding fails inside `verify`.
+    struct ResealingVerifier;
+
+    impl AnchorVerifier for ResealingVerifier {
+        fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+            let attached = verify_fido2_ed25519(signed)?;
+            assert_eq!(check_bind(signed, &attached), Ok(()));
+            let token = authenticate_mandate_evidence(signed, |_| {
+                Ok((attached, Default::default(), Default::default()))
+            })?;
+            attach_mandate_evidence(signed, token)
+        }
+    }
+
+    #[test]
+    fn hf107_approver_evidence_verifier_refusal_keeps_typed_cause() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_verifier_refusal_keeps_typed_cause",
+            false,
+            run_verifier_refusal_keeps_typed_cause,
+        );
+    }
+
+    fn run_verifier_refusal_keeps_typed_cause() {
+        let (_dir, dir_path) = canonical_tempdir();
+        let (_, ga, _) = make_fido_pair(&kp(0x41));
+        let peer = BoundedPeer::spawn(&dir_path, "reseal.sock", ga.clone(), 2000);
+        let err = request_and_verify_signature(
+            &peer.sock,
+            &sign_req_for(&ga),
+            &ResealingVerifier,
+            Some(Duration::from_secs(2)),
+        )
+        .unwrap_err();
+        assert_eq!(peer.join(), Ok(PeerExit::Replied));
+        let cause = EvidenceBindingError::AlreadyAttached;
+        assert!(
+            matches!(err, ClientError::EvidenceBinding(ref got) if *got == cause),
+            "got {err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!("returned signed mandate failed verification: {cause}")
+        );
+        let source = err.source().unwrap().downcast_ref::<EvidenceBindingError>();
+        assert_eq!(source, Some(&cause));
+    }
+
+    #[test]
+    fn hf107_approver_evidence_each_window_bound_must_match() {
+        crate::shared_fixtures::bounded_trial(
+            "hf107_approver::hf107_approver_evidence_each_window_bound_must_match",
+            false,
+            run_each_window_bound_must_match,
+        );
+    }
+
+    fn run_each_window_bound_must_match() {
+        let (_dir, dir_path) = canonical_tempdir();
+        let (_, ga, _) = make_fido_pair(&kp(0x41));
+        let registry = AnchorRegistry::default_registry();
+        // The grant stays valid and authentic; at most one requested bound differs per case.
+        for (idx, (from, until)) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut request = sign_req_for(&ga);
+            request.valid_from += from;
+            request.valid_until += until;
+            let peer = BoundedPeer::spawn(&dir_path, &format!("win_{idx}.sock"), ga.clone(), 2000);
+            let timeout = Some(Duration::from_secs(2));
+            let result = request_and_verify_signature(&peer.sock, &request, &registry, timeout);
+            assert_eq!(peer.join(), Ok(PeerExit::Replied));
+            if idx == 0 {
+                assert_eq!(result.unwrap().signed_mandate, ga);
+                continue;
+            }
+            let err = result.unwrap_err();
+            assert!(
+                matches!(err, ClientError::VerificationFailed(ref detail)
+                    if detail == "returned validity window does not match requested window"),
+                "from {from:+} until {until:+}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hf107_client_error_display_and_source() {
+        let cases = [
+            (
+                ClientError::Protocol(ProtocolError::TruncatedFrame),
+                "protocol error: wire frame ended with EOF before newline",
+                true,
+            ),
+            (
+                ClientError::Connect {
+                    path: "/run/a.sock".into(),
+                    source: io::Error::new(io::ErrorKind::ConnectionRefused, "refused"),
+                },
+                "failed to connect to approver socket '/run/a.sock': refused",
+                true,
+            ),
+            (
+                ClientError::EmptyResponse,
+                "approver daemon closed connection without sending a response",
+                false,
+            ),
+            (
+                ClientError::DaemonError {
+                    code: "timeout".into(),
+                    message: "no decision".into(),
+                },
+                "approver daemon error (timeout): no decision",
+                false,
+            ),
+        ];
+        for (err, text, has_source) in cases {
+            assert_eq!(err.to_string(), text);
+            let source = err.source().map(ToString::to_string);
+            assert_eq!(source.is_some(), has_source, "{text}");
+            assert!(source.is_none_or(|cause| text.ends_with(&cause)), "{text}");
+        }
+    }
+
     #[test]
     fn hf107_approver_evidence_bounded_peer_cancel_and_stuck_child() {
         crate::shared_fixtures::bounded_trial(
@@ -1379,10 +1504,10 @@ mod hf107_approver {
 
 fn current_approver_rlib() -> PathBuf {
     let profile = find_profile_dir();
-    let test_fingerprint = current_test_fingerprint_json(&profile);
+    let test = current_test_unit(&profile);
     fixture_rlib_for_test(
         &profile,
-        &test_fingerprint,
+        &test,
         "handfest_approver",
         &["handfest_core", "handfest_anchors"],
     )
@@ -1432,14 +1557,18 @@ fn hf107_downstream_client_error_ignores_stale_metadata() {
         .unwrap()
         .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
         .unwrap();
-    let test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{core_hash}],[0,\"handfest_anchors\",false,{anchors_hash}],[0,\"handfest_approver\",false,{approver_hash}]]}}"
-    ))
-    .unwrap();
+    let test = TestUnit::synthetic(
+        Layout::Legacy,
+        &[
+            ("handfest_core", core_hash),
+            ("handfest_anchors", anchors_hash),
+            ("handfest_approver", approver_hash),
+        ],
+    );
     assert_eq!(
         fixture_rlib_for_test(
             profile,
-            &test_fingerprint,
+            &test,
             "handfest_approver",
             &["handfest_core", "handfest_anchors"]
         ),
@@ -1483,17 +1612,21 @@ fn hf107_downstream_client_error_mixed_layout_uses_active_build_unit() {
         ],
     );
     let built_approver_rlib = write_build_rlib(mixed_profile, "handfest_approver", suffix);
-    let mixed_test_fingerprint: serde_json::Value = serde_json::from_str(&format!(
-        "{{\"deps\":[[0,\"handfest_core\",false,{mixed_core_hash}],[0,\"handfest_anchors\",false,{mixed_anchors_hash}],[0,\"handfest_approver\",false,{mixed_approver_hash}]]}}"
-    ))
-    .unwrap();
+    let mixed_test = TestUnit::synthetic(
+        Layout::BuildUnit,
+        &[
+            ("handfest_core", mixed_core_hash),
+            ("handfest_anchors", mixed_anchors_hash),
+            ("handfest_approver", mixed_approver_hash),
+        ],
+    );
     let mixed_dirs = collect_rlib_dirs(mixed_profile);
     assert!(mixed_dirs.contains(&legacy_deps));
     assert!(mixed_dirs.contains(&built_approver_rlib.parent().unwrap().to_path_buf()));
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_approver",
             &["handfest_core", "handfest_anchors"]
         ),
@@ -1504,7 +1637,7 @@ fn hf107_downstream_client_error_mixed_layout_uses_active_build_unit() {
     assert_eq!(
         fixture_rlib_for_test(
             mixed_profile,
-            &mixed_test_fingerprint,
+            &mixed_test,
             "handfest_approver",
             &["handfest_core", "handfest_anchors"]
         ),
