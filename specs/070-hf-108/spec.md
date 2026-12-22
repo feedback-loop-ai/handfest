@@ -48,7 +48,7 @@ Given an operator who edits one owner key, when the next process starts, then it
 
 ### US4 Keep an explicit single-tenant deployment working (P1)
 
-Given the public v1 grant used by the [compatibility baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md) and a single-tenant policy that names its issuer as owner of the resources it covers and requires no evidence, when the recorded twelve-step sequence runs, then verdicts, reasons, receipt hashes and quota state equal those of the same sequence without the policy on the same revision. Given the same policy with any one evidence requirement added, when the first otherwise permitted step runs, then it is denied and uncharged.
+Given the public v1 grant used by the [compatibility baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md) and a single-tenant policy that names its issuer as owner of the resources it covers and requires no evidence, when the recorded twelve-step sequence runs, then verdicts, reasons, receipt hashes and quota state equal those of the same sequence run with the explicit unpinned option on the same revision. Given the same command with neither a policy nor that option, when it starts, then it refuses to run and names both choices. Given the same policy with any one evidence requirement added, when the first otherwise permitted step runs, then it is denied and uncharged.
 
 ## Failure cases
 
@@ -56,6 +56,7 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 | --- | --- |
 | Policy file unreadable, over its size limit, malformed, of unknown version, with unknown or duplicate fields or values, no rules, a rule with no owner key or action, or no declared tenancy | Refused as a whole, with a typed error, before any ledger write, upstream start or credential load |
 | Multi-tenant policy with no tenant, single-tenant policy with a tenant, or a tenant with no policy | The same refusal as above |
+| `handfest check`, an enforcement point or the hook started with neither a policy nor the explicit unpinned option, or with both | Refused with its own typed error that names the two choices, before any ledger write, upstream start or credential load. The hook blocks the tool call |
 | Well-formed tenant, resource or action with no applicable rule | Recorded denial, uncharged |
 | Root signer is not an owner under every applicable rule, including an owner key that appears only at a later hop | Recorded denial, uncharged |
 | Required evidence is claimed only or absent on a selected hop, including a result decoded without fresh verification | Recorded denial, uncharged |
@@ -68,7 +69,7 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 ## Functional requirements
 
 - **FR-001** (US1) The trust policy is a closed, typed document with an explicit format version and an explicit tenancy declaration, either single-tenant or multi-tenant. It is read once at the boundary and applies in full or not at all. Every case in the first failure row is refused. Resource patterns and action patterns mean what they mean in a v1 grant.
-- **FR-002** (US1) The policy, the tenant and the choice to use them come only from the operator, the launcher or a trusted embedding server. Nothing supplied by the agent, the tool arguments, the request or the grant can set or change them. In a multi-tenant policy each rule belongs to exactly one tenant and a tenant matches exactly, with no wildcard. A single-tenant policy names no tenant. A multi-tenant policy requires a supplied tenant; a single-tenant policy, or the absence of a policy, refuses one.
+- **FR-002** (US1) The policy, the tenant and the choice to use them come only from the operator, the launcher or a trusted embedding server. Nothing supplied by the agent, the tool arguments, the request or the grant can set or change them. In a multi-tenant policy each rule belongs to exactly one tenant and a tenant matches exactly, with no wildcard. A single-tenant policy names no tenant. A multi-tenant policy requires a supplied tenant; a single-tenant policy, or the explicit unpinned option, refuses one. The unpinned option comes from the same trusted sources.
 - **FR-003** (US1) A rule applies to a request when tenant, resource kind, resource pattern and action all match. With no applicable rule the request is refused. With several, the root signer key must be an owner under every one, and all their evidence requirements apply. Rule order never changes a ruling, and adding an overlapping rule never admits a new owner or removes a requirement.
 - **FR-004** (US1) Owner trust compares the verified signer key of the root grant with the rule's keys, exactly. Actor names, attributes, kinds, assurance labels and keys appearing at later hops do not establish ownership. There is no "any owner" value. The acting actor is still determined by the leaf grant, and the existing actor checks are unchanged.
 - **FR-005** (US2) Each evidence requirement names one of the six categories and one hop selector: root, leaf or every. No selector or category is implied. A rule with no requirement says so explicitly.
@@ -77,10 +78,10 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 - **FR-008** (US3) The policy is consulted for a request the existing checks would permit, and can only turn that permit into a denial. Every existing denial keeps its verdict, reason and receipt hash, and existing pre-decision denials keep their precedence. Among policy causes the order is: no applicable rule, untrusted owner root, then unmet evidence at the lowest hop, in the order listed under Terms.
 - **FR-009** (US3) The policy ruling is part of the same atomic decision as revocations and quotas. A policy denial is recorded as a hash-chained receipt attributed to the actor, chain, action, resource and time, and changes no counter at any hop. The protected tool, command or upstream is not invoked and no credential is loaded. Existing audit accepts the ledger.
 - **FR-010** (US3) A policy denial carries a documented, deterministic, machine-readable cause naming the policy identity, the tenant where one applies and the category, plus the hop and requirement for evidence. Library callers get it as a typed value. Caller-controlled text in it is escaped. The policy identity is derived from the policy's content alone: equal content gives an equal identity on every surface, and content that rules differently gives a different one.
-- **FR-011** (US3) Every surface in Scope applies one definition of the rule and accepts one policy format. A surface cannot silently ignore a supplied policy or tenant: it applies them or refuses to run. A long-running enforcement point applies the policy loaded at startup to every decision, including after chain reload. MCP tool discovery omits a tool whose refusal is already certain from what is known at discovery; the call-time ruling remains authoritative. The hook passes its operator-configured policy and tenant to `handfest check` and blocks the tool call if they are configured but unusable.
+- **FR-011** (US3) Every surface in Scope applies one definition of the rule and accepts one policy format. A surface cannot silently ignore a supplied policy or tenant: it applies them or refuses to run. A long-running enforcement point applies the policy loaded at startup to every decision, including after chain reload. MCP tool discovery omits a tool whose refusal is already certain from what is known at discovery; the call-time ruling remains authoritative. The hook passes its operator-configured policy and tenant to `handfest check` and blocks the tool call if they are configured but unusable. `handfest check`, the three enforcement points and the hook refuse to run unless the operator supplies either a policy or an explicit option that says to run unpinned. Neither, or both, is an error. Omission never selects unpinned operation.
 - **FR-012** (US4) Signed v1 grants and revocations, KeyIds, mandate IDs, receipt and checkpoint encodings, ledger schema and stored rows are unchanged, and existing public library entry points keep their signatures and behavior. Over an identical prior history, a request that a policy admits produces the same receipt hash and quota changes as without the policy.
-- **FR-013** (US4) With no trust policy and no tenant supplied, every surface rules exactly as on the parent revision. This establishes no owner binding and no evidence requirement, and the documentation says so wherever the option is described. [NEEDS CLARIFICATION: Q1 below asks whether this stands or whether surfaces must refuse to run without a policy or an explicit opt-out.]
-- **FR-014** (US4) Documentation states the policy format, combination and precedence rules, every refusal, a single-tenant and a multi-tenant example, which shipping schemes can satisfy which requirement, the restart needed after a policy edit, and the limits listed under Assumptions.
+- **FR-013** (US4) With the explicit unpinned option and no tenant, `handfest check`, the enforcement points and the hook rule exactly as on the parent revision. Library entry points called without a policy also rule as on the parent revision, and need no option (FR-012). Unpinned operation establishes no owner binding and no evidence requirement, and the documentation says so wherever the option or those entry points are described.
+- **FR-014** (US4) Documentation states the policy format, combination and precedence rules, every refusal, a single-tenant and a multi-tenant example, the one setting an existing invocation must add, which shipping schemes can satisfy which requirement, the restart needed after a policy edit, and the limits listed under Assumptions.
 
 ## Success criteria
 
@@ -88,7 +89,7 @@ Given the public v1 grant used by the [compatibility baseline](../../.brokkr/sta
 - **SC-002** (US2) All six categories are exercised in verified, claimed-only and absent states with each of the three hop selectors, on chains where the root, a middle and the leaf grant differ in evidence. Only verified permits. Evidence moved to an unselected hop, or bound to another grant, does not permit. Categories no shipping verifier establishes are proved with a disposable test verifier and labeled as such.
 - **SC-003** (US3) One shared set of cases gives equal verdicts and policy causes through every surface in Scope. For each denial: exactly one new receipt, unchanged counters for every hop, no upstream invocation or credential load, and a passing audit. Concurrent requests with a one-call limit, mixing policy-permitted and policy-refused chains, permit at most one and charge only the permit.
 - **SC-004** (US3) Every invalid policy and tenant combination in the failure table is refused with its own typed error before any ledger file is created or changed and before an upstream starts. Equal policy content yields one identity on all surfaces; changing an owner, requirement, selector, tenant, resource or action changes it. An unknown format version is refused.
-- **SC-005** (US4) On the integrated parent, the baseline's twelve steps are first captured without any change. The candidate then reproduces that capture both without a policy and with the compatible single-tenant policy: two permits, ten denials, and identical reasons, receipt hashes and quota state. The pinned grant file keeps SHA-256 `d48b9c4f5dfdc39c842912084166e6d070241d9a4108498d248f5cb97768a7a4`. Each of the six requirements added alone turns both permits into uncharged denials. Across every test case, no request denied without the policy is permitted with it.
+- **SC-005** (US4) On the integrated parent, the baseline's twelve steps are first captured without any change. The candidate then reproduces that capture both with the explicit unpinned option and with the compatible single-tenant policy: two permits, ten denials, and identical reasons, receipt hashes and quota state. The pinned grant file keeps SHA-256 `d48b9c4f5dfdc39c842912084166e6d070241d9a4108498d248f5cb97768a7a4`. Each of the six requirements added alone turns both permits into uncharged denials. Across every test case, no request denied in unpinned operation is permitted with the policy. Each binary and the hook, started with neither choice and with both, refuses before any ledger file is created or changed and before an upstream starts.
 - **SC-006** (US3) Formatting, locked all-target Clippy, locked workspace tests, affected optional features and the core `no_std` build pass. Changed decision paths have 100% line and branch coverage, and removing each new guard fails a named test. Each acceptance criterion in the brief is traced to recorded evidence, with tested results separated from assumptions. A medium or higher residual blocks shipment.
 
 ## Assumptions
@@ -134,11 +135,13 @@ Before implementation starts, on the main revision that contains the shipped HF-
 
 ## Clarifications
 
-One material question is open (Q1). It needs an operator ruling before design.
+No question is open. Q1 was ruled by the operator on 2026-12-22.
 
-### Open
+### Operator ruling
 
-**Q1. What does a surface do when no trust policy is supplied?** [NEEDS CLARIFICATION: operator ruling needed. Choose A, B or C.]
+**Q1. What does a surface do when no trust policy is supplied?** Ruled C by the operator on 2026-12-22: `handfest check`, the three enforcement points and the hook require a policy or an explicit unpinned option. Library entry points are unchanged.
+
+The options considered:
 
 | Option | Behavior | Consequences |
 | --- | --- | --- |
@@ -146,15 +149,13 @@ One material question is open (Q1). It needs an operator ruling before design.
 | **B.** Policy required | Every surface refuses without a policy. A single-tenant deployment writes one | No surface runs unpinned by accident. Every existing invocation of `check`, the enforcement points and the hook fails until configured. Library entry points change or gain an opt-out, so FR-012, FR-013, US4 and SC-005 change and the twelve-step baseline can no longer be reproduced without a policy. |
 | **C.** Binaries require a choice | `check`, the three enforcement points and the hook refuse unless given a policy or an explicit option that says to run unpinned. Library entry points are unchanged | No binary runs unpinned by accident. Each existing invocation needs one added setting. Embedders calling the library remain unpinned unless they apply a policy. FR-011, FR-013, US4 and SC-005 change: "without a policy" becomes "with the explicit unpinned option". FR-012 stands. |
 
-FR-013, US4 and SC-005 are currently written for A. That is a drafting position, not a ruling.
+Reason: the house rules require refusal when in doubt ([§7](../../docs/house-rules.md)), and an omitted option must not remove protection silently. This checkout has no release tag and the packages await a [first tagged release](../../docs/status.md#L86), so the change is cheaper now than later. No installed deployment was checked. Each existing invocation needs one added setting.
 
-**Recommendation of this clarification, not approved.** C. The house rules require refusal when in doubt ([§7](../../docs/house-rules.md)). This checkout has no release tag and the packages await a [first tagged release](../../docs/status.md#L86), so changing how binaries are started is likely cheaper now than later. No installed deployment was checked.
-
-**Why the repository does not settle it.** The brief asks this story to define how "explicit single-tenant configurations remain compatible". "Explicit" may mean that only a declared configuration is assured of compatibility. The [compatibility baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md), cited by the brief, asks to recheck "the legacy and policy-aware behaviors", which suggests both remain, without saying on which surfaces or whether omission is allowed. The [HF-107 migration note](../../docs/reference/verified-evidence.md) keeps legacy callers working for that story only. No operator ruling on this was found in the commission or the brief. The choice decides whether an omitted option fails open.
+Applied in US4, the failure table, FR-002, FR-011, FR-013, FR-014 and SC-005. The option's name and form belong to design.
 
 ### Resolved
 
-These rest on the sources named. None is a new operator ruling.
+These rest on the sources named. None of these is an operator ruling.
 
 | Question | Answer | Source |
 | --- | --- | --- |
