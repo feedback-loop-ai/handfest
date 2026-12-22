@@ -21,3 +21,5 @@ Checked items cover verified requirement quality and task traceability. All 23 d
 T015 specifies two independently observed archive entry names and wrong-name controls for FR-004. T022 and T023 cover each parent edge in both FR-006 history ranges and require separate reverted-marker evidence.
 
 FR-006 and SC-006 separate the approval-to-test command from the full delivery command. The first accepts open task marks. The second requires all marks, the exact approved paths and every edge in both ranges.
+
+SC-006 allows a draft before T022. After verification retain the actual delivery, independently bind the fourth SHA and verify ancestry, all additional parent edges and the approval comparison. Test a sibling with the same tree, a clean child, equality and a reverted inert marker.
