@@ -17,12 +17,12 @@ An empty file becomes v2 with an empty boundary in one transaction.
 
 ### Opening order
 
-Every writable open and the transition:
+Every writable open, the transition and repair:
 
 1. open the connection, set the busy timeout and `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`;
 2. classify in one read transaction;
 3. refuse `PreRevocation`, `Integrity` or, for writers, `TransitionRequired` without running any other statement;
-4. only for v2 or an empty file, set `journal_mode = DELETE`, `synchronous` and `foreign_keys`, then check or create the layout under `BEGIN IMMEDIATE`.
+4. except in repair, which changes no journal mode, only for v2 or an empty file set `journal_mode = DELETE`, `synchronous` and `foreign_keys`, then check or create the layout under `BEGIN IMMEDIATE`.
 
 Refusals therefore leave a cleanly closed file byte-identical in either journal mode, and do not checkpoint a write-ahead log into the file. A hot rollback journal is still recovered by the first read, as at the planning revision, which restores the last committed state.
 
@@ -97,12 +97,14 @@ For a file log a checkpoint is in one of these files. All sit beside the log.
 
 `<log>.pending` is created exclusively with mode 0600 and no link following, so no writer overwrites a staged record. `checkpoint_staged_paths` is the one definition of the two staged paths and the set-aside prefix, used by writers, repair, audit, the transition and `revoke --out`. With `--ledger`, `--out` refuses each of them beside every form of the ledger path, directly or through a symlink or hard link, as it refuses `<log>`. Without `--ledger` no ledger is named and, as for the log today, nothing is checked. In-memory checkpoint storage has no staged state.
 
+A staged file exists when anything is at either staged path: a regular file, a symlink or a directory. A path that cannot be examined refuses the write with a storage error. Repair and audit read a staged file without following a link and treat anything but a regular file as unreadable.
+
 A witnessed write does this inside its transaction. Steps 1 to 7 apply only when it anchors a checkpoint.
 
 0. Pre-check: if a staged file exists, refuse with `RepairRequired` before the log is read for policy and before evaluation. Every witnessed write runs this, including denials, idempotent revocations and batched permits that will not anchor.
 1. Anchor and validate the proof.
 2. If `<log>` exists, open it for append, so that an unwritable log refuses before commit. Create and change nothing.
-3. Write the record to `<log>.pending` and sync the file and, on Unix, its directory. A failure here removes the file and refuses the write.
+3. Write the record to `<log>.pending` and sync the file and, on Unix, its directory. Any failure from here up to `COMMIT` removes the file and refuses the write; a file that cannot be removed stays for repair.
 4. Set `PRAGMA locking_mode = EXCLUSIVE` and commit, which keeps the write lock. A commit error follows the next section.
 5. Rename `<log>.pending` to `<log>.committed` and sync the directory. This is the mark, and it counts only when both succeed.
 6. With the lock still held, append the line to `<log>`, creating it if absent, and sync it (and the directory if created).
@@ -115,7 +117,7 @@ Nothing but steps 3 to 7 of the write that staged it, the failed-commit rule and
 
 ### A commit that reports an error
 
-In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing; the handle is then unusable) and reads the ledger on a new connection. That connection takes an exclusive transaction and keeps it while the staged file is marked or removed. It touches a staged file only if its bytes are the record this write staged, since a repair and a later writer may have run in between. An in-memory ledger has no second connection and reads on its own once the transaction has ended. The writer looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
+In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing; the handle is then unusable) and reads the ledger on a new connection. That connection takes an exclusive transaction and keeps it while the staged file is marked or removed. It touches a staged file only if its bytes are the record this write staged, since a repair and a later writer may have run in between. Where the entry is there and this write's staged file no longer is, there is nothing to mark and the state is `CommittedUnmarked`, which claims the least. An in-memory ledger has no second connection and reads on its own once the transaction has ended. The writer looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
 
 | Reading | Action | Result |
 | --- | --- | --- |
@@ -123,7 +125,9 @@ In the exclusive locking mode a failed journal sync can make `COMMIT` return an 
 | It is not | Remove `<log>.pending` | The original storage error, as now. If removal fails, the file stays for repair |
 | The lock or the reading fails | Keep `<log>.pending` | `CheckpointUnpublished`, `Unknown` |
 
-Later writers cannot change the reading: witnessed writers are refused while the staged file exists, and other writers only append after that position. With in-memory checkpoint storage a persisted write keeps its record in memory and returns `CommittedWithError`; there is nothing to repair. Writes without a checkpoint keep the present commit path in the normal locking mode. T002 confirms that a failed commit there persists nothing; if it does not, those writes re-read in the same way.
+Later writers cannot change the reading: witnessed writers are refused while the staged file exists, and other writers only append after that position. With in-memory checkpoint storage a persisted write keeps its record in memory and returns `CommittedWithError`; there is nothing to repair. Writes without a checkpoint, and the transition, keep the present commit path in the normal locking mode. T002 confirms that a failed commit there persists nothing; if it does not, they re-read in the same way, and a transition that persisted is reported as transitioned.
+
+A mark after a commit error records that the entry was read back, not that it is durable. If power is then lost and the ledger reverts, repair refuses with no override. A revocation can be recorded again. A permit cannot, so witnessed writes on that log stay refused until a ledger copy holds it.
 
 ### Unpublished states
 
@@ -131,14 +135,14 @@ Later writers cannot change the reading: witnessed writers are refused while the
 | --- | --- | --- | --- |
 | `Committed` | Commit succeeded and was marked; publication failed | `.committed` | Recorded and charged, or stored. A revocation needs no new `revoke` unless the ledger is restored from an older copy |
 | `CommittedWithError` | Commit returned an error, the entry is in the ledger and was marked | `.committed` | In the ledger now. Durability across power loss is not confirmed; check with `audit` after repair |
-| `CommittedUnmarked` | The entry is in the ledger but neither the mark nor a published record exists | `.pending` | In the ledger now. Repair could not tell this write from one that never committed, so after any restore of the ledger record the revocation again |
-| `Unknown` | Commit returned an error and the ledger could not be read | `.pending` | May or may not be recorded. Check with `audit` after repair |
+| `CommittedUnmarked` | The entry is in the ledger but neither a successful mark nor a published record exists | `.pending`, or `.committed` where the rename happened and its directory sync failed | In the ledger now. Repair could not tell this write from one that never committed, so after any restore of the ledger record the revocation again |
+| `Unknown` | Commit returned an error and the ledger could not be read | `.pending` | May or may not be recorded. Check with `audit` after repair. Record a revocation again if it is absent, and after any restore of the ledger |
 
-In every case nothing runs. Retrying a `check` is a new decision with a new charge.
+Only `Committed` says that a stored revocation needs no new `revoke`. In every case nothing runs. Retrying a `check` is a new decision with a new charge.
 
 ### Repair
 
-`repair_checkpoint(ledger, log, set_aside_unconfirmed)` holds one exclusive ledger transaction from its first check to its last step. It classifies the layout first, as in the opening order, runs no statement that writes to the ledger or changes its journal mode, and ends by rolling back. It accepts v1 and v2. Below, R is the complete lines of `<log>`, t any bytes after the last newline and S the staged record.
+`repair_checkpoint(ledger, log, set_aside_unconfirmed)` holds one exclusive ledger transaction from its first check to its last step. It classifies the layout first, as in the opening order, and again inside that transaction. It runs no statement that writes to the ledger or changes its journal mode, and ends by rolling back. Opening the ledger lets SQLite recover a hot journal left by a killed writer, which restores the last committed state. Read-only audit refuses such a ledger until then, as now. It accepts v1 and v2. Below, R is the complete lines of `<log>`, t any bytes after the last newline and S the staged record.
 
 It checks, in order, and the first failure ends the run with nothing changed:
 
@@ -147,6 +151,8 @@ It checks, in order, and the first failure ends the run with nothing changed:
 3. at most one staged file exists.
 
 Then the first matching row applies.
+
+The ledger holds S's write when it has at least `receipt_seq` receipts and `revocation_seq` revocations and, at those positions, the same receipt hash, revocation tip hash and `ledger_tip_hash` as S, each under the rules of [checkpoints](#checkpoints). Later entries do not matter: hosts that do not witness may have written since. A shorter or different history lacks the write.
 
 | Staged file and log | Action | Result |
 | --- | --- | --- |
@@ -157,18 +163,20 @@ Then the first matching row applies.
 | S is not one complete well-formed record | Refuse | `invalid_staged_record` |
 | S equals the last record of R, t empty | Remove the staged file | `already_published` |
 | S does not extend R, or t is not a prefix of S's line | Refuse | `invalid_log` |
-| S matches the ledger chains, including the ledger tip | Append the rest of S's line, sync, remove the staged file | `published` |
+| The ledger holds S's write | Append the rest of S's line, sync, remove the staged file | `published` |
 | The ledger lacks S's write, and the file is `.committed` or t is not empty | Refuse, with or without the option | `committed_record_not_in_ledger` |
 | The ledger lacks S's write, `.pending`, t empty, without the option | Refuse | `unconfirmed_record_not_in_ledger` |
 | The same with `set_aside_unconfirmed` | Set aside | `set_aside` |
 
-Setting aside moves the staged file to `<log>.set-aside-<SHA-256 of its bytes>`, never replacing a file that holds different bytes, and syncs the directory. It changes neither log nor ledger. Repair only appends to the log. It never truncates, rewrites or reorders it, and removes a staged file only once that record is durably in the log.
+Setting aside moves the staged file to `<log>.set-aside-<SHA-256 of its bytes>` and syncs the directory. Where that name already holds the same bytes, only the staged file is removed. Where it holds anything else, repair refuses `invalid_staged_record`. Setting aside changes neither log nor ledger. Repair only appends to the log. It never truncates, rewrites or reorders it, and removes a staged file only once that record is durably in the log.
 
-An interrupted repair leaves the starting files; or a longer prefix of S in t with the staged file intact, which the next run completes; or a published record with the staged file still there, which the next run reports as `already_published`; or the finished state. Two runs serialize on the ledger lock and the second finds nothing to repair.
+A storage error during a step ends the run with `storage_error` and leaves what an interruption at that point would leave. An interrupted repair leaves the starting files; or a longer prefix of S in t with the staged file intact, which the next run completes; or a published record with the staged file still there, which the next run reports as `already_published`; or the finished state. Two runs serialize on the ledger lock and the second finds nothing to repair.
 
 The result also gives the covered receipt and revocation positions and whether a permit or revocation is later than the last record. Repair applies no witness policy. Where records stay uncovered, as after permits by a host that does not witness, a strict writer stays refused by its present tail rule.
 
-**What a restore can and cannot hide.** A record is published only against a ledger that holds its write, and a log ahead of its ledger is still refused. An unpublished record whose commit is known is refused for as long as the ledger lacks it, so restoring an older ledger after a caller was told that a revocation is stored leaves witnessed writes refused, witnessed audit failing and repair refusing. One case rests on the operator. A writer that died, or could not write the mark, between commit and publication leaves an unmarked record. If an older ledger is then restored and the operator chooses to set that record aside, the only live check on that write is gone. The record is kept. A writer that died returned nothing to its caller; one that returned `CommittedUnmarked` or `Unknown` did not say the write would survive a restore.
+**What a restore can and cannot hide.** A record is published only against a ledger that holds its write, and a log ahead of its ledger is still refused. An unpublished record whose commit is known is refused for as long as the ledger lacks it, so restoring an older ledger after a caller was told that a revocation is stored leaves witnessed writes refused, witnessed audit failing and repair refusing. A restored copy from before the transition is a v1 ledger. It refuses every write and the transition refuses the staged file, so a lost revocation cannot be recorded in it and no current host permits anything from it. The way out is a copy that holds the write or, for an unmarked record only, the explicit option and then the transition.
+
+One case rests on the operator. A writer that died, or could not write the mark, between commit and publication leaves an unmarked record. If an older ledger is then restored and the operator chooses to set that record aside, the only live check on that write is gone. The record is kept. A writer that died returned nothing to its caller; one that returned `CommittedUnmarked` or `Unknown` told a revoker to record the revocation again after any restore.
 
 ### Witness coverage rules
 
@@ -187,7 +195,7 @@ A permit or revocation is uncovered when it is later than the last record of the
 
 A later permit or revocation from a path that does not witness cannot be told from a truncated log, so it is not reported as success. The refusal reports the covered position when every present record verified, any expected head matched and the only fault is an uncovered permit or revocation, or a missing or empty log. No other failure reports coverage.
 
-Writers keep their present policy checks. A SyncStrict writer accepts no further witnessed write on a ledger with an uncovered permit or revocation, or with permits and no log. A `BatchEvery(N)` writer accepts more. Permits may be uncovered while the latest permit is fewer than N positions past the last checkpoint, the log may be missing or empty while the latest permit's position is below N, and uncovered revocations are accepted when it does not anchor revocations. Such a ledger gains later checkpoints in the normal way. This change alters neither policy.
+Writers keep their present policy checks. A SyncStrict writer accepts no further witnessed write on a ledger with an uncovered permit or revocation, or with a permit or revocation and no log. A `BatchEvery(N)` writer accepts more. Permits may be uncovered while the latest permit is fewer than N positions past the last checkpoint, the log may be missing or empty while the latest permit's position is below N, and uncovered revocations are accepted when it does not anchor revocations. Such a ledger gains later checkpoints in the normal way. This change alters neither policy.
 
 ### Transition
 

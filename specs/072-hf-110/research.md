@@ -165,6 +165,12 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 **The commit that fails and persists.** The review reproduced, on SQLite 3.46.1 with an injected sync failure, that in the exclusive locking mode `COMMIT` can return an error while the row persists. The present `commit_tx_or_rollback_guard` treats every commit error as nothing persisted. Removing the staged record on that basis would leave a committed permit with no record anywhere. The writer therefore reads the ledger again on a new connection before it removes anything. Rereading on the failed connection was rejected, since its cache may not match the disk. Leaving every failed commit for repair was rejected, since an ordinary full disk would then need an operator.
 
+**What the unmarked results say.** A caller whose write is in the ledger without a mark, or cannot be read back, is told to record a revocation again after any restore. Only a marked write is described as needing no new revoke, since only its record has no override.
+
+**Marking a write read back after a commit error.** Leaving it unmarked would let an operator set it aside although the ledger had held it. Marking it keeps the refusal closed. The cost is that a failed sync followed by power loss can leave a permit that nothing can restore.
+
+**Matching a staged record.** Repair compares the record with the ledger at the record's own positions. Requiring it to be the current tip would be simpler, but a host that does not witness moves the tip and would leave repair refusing for good.
+
 **What this does not solve.** Staging cannot rebuild a lost write, since a checkpoint holds hashes. Someone who can delete the staged file removes the evidence, as with the log. Hosts that do not witness keep writing and are not protected by any of it.
 
 ### Checkpoint publication
@@ -193,7 +199,7 @@ Three answers to a committed amount that no decimal holds. **Report it as not re
 
 ### Printed commands
 
-`$'...'` is not POSIX. `dash`, the `/bin/sh` here, keeps it literal and so names another file. `"$(printf '...')"` with octal escapes gave the same bytes under `dash` as the intended path in a check during planning, including a tab, `%`, a backslash, a quote, a non-UTF-8 byte and a newline. **Naming bash in the message** was rejected, since a minimal host may not have it.
+`$'...'` is not POSIX. `dash`, the `/bin/sh` here, keeps it literal and so names another file. `"$(printf '...')"` with octal escapes gave the same bytes under `dash` as the intended path in a check during planning, including a tab, `%`, a backslash, a quote, a non-UTF-8 byte and a newline. A trailing newline needs more, since command substitution drops it. A single-quoted literal newline splits the refusal over two lines, which FR-021 forbids. Setting `nl=$(printf '\012_')` before the command and appending `${nl%_}` keeps one line; a check during design ran that form under `dash` and `bash`. **Naming bash in the message** was rejected, since a minimal host may not have it.
 
 ### `revoke` before the signer
 
