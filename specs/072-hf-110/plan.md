@@ -49,6 +49,25 @@ Later specification and clarification passes added the following, and this revis
 
 An earlier analysis also asked for two proofs. Audit requires a stored reason exactly on denials, tested with recomputed hashes, and the coverage report at boundary position 0 has its own assertions. Both are in the measures for SC-004 and SC-006.
 
+This run's first analysis found no gap in either operator ruling and returned six points of wording and proof. No requirement, path or mechanism changes.
+
+| Point | Answer |
+| --- | --- |
+| "Both witnessed verifiers" was ambiguous: there are three, and the count | Each is named, and the lost-record proof requires each on its own ([interface](contracts/README.md#lost-saved-record), [cases](quickstart.md#named-lost-record-cases)). The same now holds for the staged-file refusal |
+| The quickstart placed new command-line unit tests in `main_tests.rs` | They are in `repair_tests.rs`, as this plan and the tasks say |
+| The `--out` proof left out two kinds of path and the listing error | All are in `revoke_out_refuses_staged_checkpoint`, with a mutation |
+| The interface named one exception to a failed transition changing nothing | It names all three, and a failed run also removes its copying file |
+
+The task list is the tasks phase's file. These corrections are for it:
+
+| Tasks | Correction |
+| --- | --- |
+| T068, T070 | Name `checkpoint_count` and the three verifiers instead of "both witnessed verifiers". T070 requires the refusal from each one by one, under `Disabled` too, where writes still succeed |
+| T052, T054 | The staged-file refusal is required of each of the three verifiers, with a partly staged file beside files that otherwise verify |
+| T020, T075 | A failed run also removes its copying file |
+| T046, T026, T027 | Each gains a prerequisite: T046 needs T068, T026 needs T020 and T027 needs T051 |
+| T031 | "Remove the staged file before the log sync" and "remove it on any commit error" are two controls |
+
 These changes need this work and proof:
 
 - The probe fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
@@ -123,7 +142,7 @@ These files exist at the planning revision.
 11. **One tail rule.** Witnessed audit keeps its refusal of an uncovered permit or revocation and adds the covered position to it. The transition command applies the same strict rule to a log that is present, and accepts a missing log. A library host passes its own policy, so a healthy `BatchEvery` ledger transitions and keeps its log. Trailing denials pass.
 12. **One repair command.** `handfest repair-checkpoint` checks ledger, log and staged record under one ledger lock, appends the record when the ledger holds its write and otherwise refuses. A record known to have committed has no override. An unconfirmed one can be set aside by an explicit option. It never changes the ledger, only appends to the log and deletes no record: a published record leaves its staged path only after the log and its directory are synced, and it is kept as a retained copy ([table](data-model.md#repair)).
 13. **A commit error without a checkpoint.** T002 probes the normal locking mode on the bundled SQLite. If no failed commit persists, nothing changes. If one does, the writer reads the ledger again and returns `CommitUnconfirmed`, and each host selects it ahead of its failure prefix ([rule](data-model.md#a-commit-error-where-no-checkpoint-is-anchored), [hosts](contracts/README.md#commit-errors-without-a-checkpoint)).
-14. **A lost saved record refuses.** One function lists `<log>.published-*`, requires each to be a regular, readable, well-formed record that matches its name and requires its bytes as a complete line of the log. Every witnessed writer, verifier and count, repair and the transition call it under the ledger lock before the staged-file and log checks. Failure is `LedgerError::PublishedRecordLost`. Nothing writes a line back, moves a copy or reads a set-aside file. The same module says which records are saved: repair's, and each that is the first to cover a revocation.
+14. **A lost saved record refuses.** One function lists `<log>.published-*`, requires each to be a regular, readable, well-formed record that matches its name and requires its bytes as a complete line of the log. Every witnessed writer, `checkpoint_count`, all three witnessed verifiers (`AnchoredLedger::verify_witness_checkpoints`, `verify_ledger_witness_checkpoints`, `verify_audit_snapshot_with_witness`), repair and the transition call it under the ledger lock before the staged-file and log checks. Failure is `LedgerError::PublishedRecordLost`. Nothing writes a line back, moves a copy or reads a set-aside file. The same module says which records are saved: repair's, and each that is the first to cover a revocation.
 
 ### Planned paths
 
@@ -212,8 +231,8 @@ These files exist at the planning revision.
 | SC-017 | Kill before commit, then repair without and with the option. A partly staged record needs no option and is kept. Kill repair at each of its steps and rerun. Run two repairs at once, then a third. Each refusal code leaves all files unchanged. Failing the log sync and the directory sync, after an append and on an already published record, gives `storage_error` with the staged file in place. A control that moves it without the sync fails. Every record published or found published leaves an unchanged retained copy. |
 | SC-018 | Commit then report an error, report an error without committing, and make the reading fail. The control that removes the staged file on any commit error fails. Where T002 requires it, the same persisted case on a denial, a below-threshold permit, unwitnessed writes and the transition, reported by each host with no checkpoint or repair text. |
 | SC-019 | One command run for each success status and each refusal code, and a usage error, asserting exit 0, 1 and 2, the typed JSON and, on refusal, unchanged digests. `repair_cli_tests` runs once without features and once with `witness-ots`. |
-| SC-020 | `audit_reports_every_unpublished_state` crosses each staged kind with a ledger that holds and one that lacks the write, compares the report, requires unchanged digests and a failing witnessed verification. A control in which audit publishes, marks, moves or removes the record fails. |
-| SC-021 | `lost_published_revocation_refuses_writes_and_witnessed_audit`: witnessed permit, copy the ledger, leave a revocation unpublished, repair, remove its line, restore the copy, then require the typed refusal from every write kind and from witnessed audit with unchanged files. Removing the check must fail it. |
+| SC-020 | `audit_reports_every_unpublished_state` crosses each staged kind with a ledger that holds and one that lacks the write, compares the report, requires unchanged digests and a failing result from each of the three witnessed verifiers. A control in which audit publishes, marks, moves or removes the record fails. |
+| SC-021 | `lost_published_revocation_refuses_writes_and_witnessed_audit`: witnessed permit, copy the ledger, leave a revocation unpublished, repair, remove its line, restore the copy, then require the typed refusal from every write kind, from `checkpoint_count` and from each of the three witnessed verifiers, with unchanged files. Removing the check from any one of them must fail it. |
 | SC-022 | `lost_checkpoint_tests` covers the current ledger under `SyncStrict` and `BatchEvery`, an older log with an older ledger for a repaired and a writer-published revocation, one first covered by a batched permit and one published before the transition, missing and empty logs, a v1 copy, every fault, set-aside records, repair, plain audit and an unwitnessed write, with the five controls. |
 | SC-023 | The way-out and move-aside cases on disposable files, 64 copies with one line removed, and `documentation_describes_lost_checkpoint`. |
 

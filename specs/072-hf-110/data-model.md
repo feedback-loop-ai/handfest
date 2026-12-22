@@ -150,8 +150,9 @@ Any fault is `LedgerError::PublishedRecordLost`, which carries every faulty copy
 
 | Caller | When |
 | --- | --- |
-| Every anchored write under a witness policy, `checkpoint_count` | After the layout check, before the staged-file pre-check and the log's policy checks |
-| Witnessed verification, offline and on the anchored ledger, under any policy | After the ledger audit, before every log check, including a missing or empty log |
+| Every anchored write under a witness policy | After the layout check, before the staged-file pre-check and the log's policy checks |
+| `AnchoredLedger::checkpoint_count`, under any policy | Before the log's policy checks. It does not look at staged files |
+| The three witnessed verifiers, `AnchoredLedger::verify_witness_checkpoints`, `verify_ledger_witness_checkpoints` and `verify_audit_snapshot_with_witness`, under any policy | After the ledger audit, before every log check, including a missing or empty log |
 | Repair | After the ledger audit, before the log chain check and before anything moves |
 | Transition | After the v1 audit and revocation authentication, before the staged-file check |
 | `audit_snapshot_with_checkpoint_path` | Reports the faulty copies, or that it cannot check, and does not fail for either |
@@ -291,7 +292,7 @@ Writers keep their present policy checks. A SyncStrict writer accepts no further
 
 **Copies for records published before this change.** For every line of the log verified in step 5 whose record is the first to cover a revocation, the transition ensures `<log>.published-<SHA-256 of the line's bytes>`, using the raw bytes and never a new serialization. A name that already exists passed step 4 and holds them, so it is skipped. Otherwise the transition removes anything left at `<log>.copying` by an interrupted run, creates that file exclusively (mode 0600, no link following), writes the line, syncs it and renames it to the retained name, so a partly written copy is never at a retained name. After the last copy it syncs the directory, on Unix. All of this precedes the commit. A copy that cannot be made or made durable refuses the transition with `storage_error`.
 
-A refused transition leaves no new copy: every refusal that a check can raise comes before step 8, and a failure in step 8 or a commit error that left nothing persisted removes the copies that this run created, and no others. Where a removal fails too, or the process is killed, what stays is a copy of a line that the log holds, which the check accepts and a rerun reuses. A persisted or unreadable commit keeps the copies.
+A refused transition leaves no new copy: every refusal that a check can raise comes before step 8, and a failure in step 8 or a commit error that left nothing persisted removes the copying file and the copies that this run created, and no other copy. Where a removal fails too, or the process is killed, what stays is a copy of a line that the log holds, which the check accepts and a rerun reuses, or the copying file, which nothing reads and a later run that makes a copy replaces. A persisted or unreadable commit keeps the copies.
 
 A killed process leaves a rollback journal, since the mode is restored before the transaction starts. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
 

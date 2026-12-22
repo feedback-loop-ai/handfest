@@ -10,7 +10,7 @@ handfest transition-ledger --ledger <PATH>
 
 It takes no other option. It judges the checkpoint log by the SyncStrict tail rule. It never creates a ledger or a checkpoint log. Before it commits it keeps a [retained copy](#lost-saved-record) of every record in that log that is the first to cover a revocation; a run that refuses leaves none. A v1 ledger left in write-ahead-log mode is first returned to rollback mode, even if a later check then refuses it; no row changes. The running binary supplies the revocation signature check and the compiled-in witness verifiers, so a log with OpenTimestamps proofs needs a `witness-ots` build.
 
-Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure exits 1, changes nothing (the one [exception](#commit-errors-without-a-checkpoint) is `commit_unconfirmed`) and prints `{"error":"ledger_transition_failed","code":"...","message":"..."}` on stderr.
+Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure exits 1, leaves every row and every byte of the checkpoint log as before, and can differ from the starting files in three ways only: a v1 ledger that was in write-ahead-log mode may stay in rollback mode; a retained copy of a line that the log holds, or the unread `<log>.copying`, may stay where removing it failed too; and with [`commit_unconfirmed`](#commit-errors-without-a-checkpoint) the ledger is, or may be, in the new format. It prints `{"error":"ledger_transition_failed","code":"...","message":"..."}` on stderr.
 
 | Code | Cause |
 | --- | --- |
@@ -149,10 +149,10 @@ checkpoint copy '<path>' fails its check (<fault>): a saved checkpoint record mu
 | `handfest audit --verify-witness` | Exit 1, `"code": "published_record_lost"`, the message after the present `audit witness checkpoint verification failed: ` prefix |
 | `handfest audit` | Exit 0 when the ledger checks pass; the copy is listed in `lost_checkpoints` |
 | `handfest repair-checkpoint` | Exit 1, code `published_record_lost`, nothing changed, also with nothing staged |
-| `handfest transition-ledger` | Exit 1, code `published_record_lost`, nothing changed |
-| Library: anchored write methods, `checkpoint_count`, both witnessed verifiers, `repair_checkpoint`, `SqliteLedger::transition` | `LedgerError::PublishedRecordLost` |
+| `handfest transition-ledger` | Exit 1, code `published_record_lost`. No row, copy or log changes; a v1 ledger in write-ahead-log mode may already be back in rollback mode |
+| Library: anchored write methods, `AnchoredLedger::checkpoint_count`, `AnchoredLedger::verify_witness_checkpoints`, `verify_ledger_witness_checkpoints`, `verify_audit_snapshot_with_witness`, `repair_checkpoint`, `SqliteLedger::transition` | `LedgerError::PublishedRecordLost` |
 
-Not refused: every `SqliteLedger` write and every host with `WitnessPolicy::Disabled`, including `handfest check` and `revoke` without `--witness ots` and the command, HTTP and MCP proxies as shipped; in-memory checkpoint storage; `handfest verify` and `init`. These read no checkpoint file. A host without a witness can therefore permit on an older ledger while witnessed audit fails.
+Not refused: every `SqliteLedger` write and every write by a host with `WitnessPolicy::Disabled`, including `handfest check` and `revoke` without `--witness ots` and the command, HTTP and MCP proxies as shipped; in-memory checkpoint storage; `handfest verify` and `init`. These read no checkpoint file. The count and the three verifiers ask about a log and therefore apply the check under any policy of the anchored ledger. A host without a witness can therefore permit on an older ledger while witnessed audit fails.
 
 ### Way out
 
@@ -217,7 +217,7 @@ Success exits 0 and prints
 
 `published` and `already_published` are reported only after the log, and on Unix its directory, have been synced by this run ([order](../data-model.md#repair)). A failed sync is `storage_error` and the staged file keeps its path.
 
-A failure exits 1 and prints `{"error":"checkpoint_repair_failed","code":"...","message":"..."}` on stderr. A refusal, which is every code but `storage_error`, changes no file. A storage error can strike during publication or setting aside and leave what an interrupted run leaves, such as a longer partial line, which the next run completes. Usage errors exit 2, as for other subcommands.
+A failure exits 1 and prints `{"error":"checkpoint_repair_failed","code":"...","message":"..."}` on stderr. A refusal, which is every code but `storage_error`, changes no file, beyond SQLite's own recovery of a hot journal when the ledger is opened. A storage error can strike during publication or setting aside and leave what an interrupted run leaves, such as a longer partial line, which the next run completes. Usage errors exit 2, as for other subcommands.
 
 | Code | Cause |
 | --- | --- |
@@ -251,9 +251,9 @@ After `committed_record_not_in_ledger`, the way out is a ledger copy that holds 
 | `SqliteLedger::list_receipts` | Returns `Vec<RecordedDecision>`. |
 | `SqliteLedger::transition` (new) | Takes the path, a witness registry, a revocation authentication function and the host's tail policy, `SyncStrict` or `BatchEvery`. It verifies and keeps copies from the canonical log only. |
 | `AuditSnapshot` | Adds `coverage`. |
-| `verify_audit_snapshot_with_witness` | Returns `(AuditSnapshot, WitnessCoverage)` or `WitnessAuditFailure`, which keeps the present `LedgerError` and adds coverage. |
-| `verify_ledger_witness_checkpoints`, `AnchoredLedger::verify_witness_checkpoints` | Unchanged signatures. Both now refuse with `PublishedRecordLost` for a faulty retained copy and then with `RepairRequired` while a staged file exists, including where the log is missing or empty and they would otherwise return 0. |
-| `AnchoredLedger::checkpoint_count` | Unchanged signature. It counts records and verifies no proof, and now also refuses with `PublishedRecordLost`. |
+| `verify_audit_snapshot_with_witness` | Returns `(AuditSnapshot, WitnessCoverage)` or `WitnessAuditFailure`, which keeps the present `LedgerError` and adds coverage. It refuses with `PublishedRecordLost` and `RepairRequired` as the other two verifiers do. |
+| `verify_ledger_witness_checkpoints`, `AnchoredLedger::verify_witness_checkpoints` | Unchanged signatures. Each now refuses with `PublishedRecordLost` for a faulty retained copy, ahead of every log error, and with `RepairRequired` while a staged file exists and nothing else fails, including where the log is missing or empty and it would otherwise return 0. |
+| `AnchoredLedger::checkpoint_count` | Unchanged signature. It counts records and verifies no proof, and now also refuses with `PublishedRecordLost`. It does not look at staged files. |
 | `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe a successful commit before the hook returns. A failed `COMMIT` is reported to the hook as persisted, absent or unknown, from a new reading under a new exclusive lock. |
 | `checkpoint_staged_paths` (new) | Takes the log path and returns the two staged paths, the two retained prefixes and the transition's copying path. |
 | `LedgerCheckpoint` | Adds `ledger_tip_hash: Option<[u8; 32]>`. |
