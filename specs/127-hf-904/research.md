@@ -22,7 +22,6 @@ Add the preview to the [CLI reference](../../docs/reference/cli.md) as a fifteen
 | Add a runtime wrapper around the direct server | Can extend checking to automatic starts. Changes the packaged command line and startup boundary and requires separate commissioning. |
 | Check only the guide delimiters and the template slots | Simpler preflight accepts a nonempty block after an interior approval instruction has been deleted. A trusted pin detects the deletion even with all template slots intact. |
 | Assert separately computed expected paths in tests | Gives a small fixture but misses a mutated published source or dropped guard. Compare independently established expected facts with operands and observed transitions obtained from the actual published procedure. |
-
 | Refuse every installation while anything holds the reader record name | Smallest rule, no evidence file. Every refresh after provisioning would need the operator to retire the record first, which changes the brief’s guarantee and needs an operator decision. |
 | Tell a record from a key by reading the entry | No new state. It opens the file the rule exists to protect. |
 | Infer earlier publication from the installed skills or templates | No new file. Selecting another installation rewrites the skills, so the evidence is lost, and reading file contents at another name can reach an operator file as well. |
@@ -30,6 +29,9 @@ Add the preview to the [CLI reference](../../docs/reference/cli.md) as a fifteen
 | Check again just before publication | Narrows but cannot close the window, and a late refusal would follow managed writes. The stated limitation covers it. |
 | Leave the CLI reference out and record a follow-up | Keeps fourteen paths. The delivery gate then forbids correcting the reference in this story, and the repository ships an incomplete one. |
 | Check the reference entry by review only | No test code. A later flag or status change would leave the entry stale without a failing check. |
+| Treat a selected home that fails `-e` as absent | Simplest reading of a new installation. `legacy/missing/..` fails `-e`, yet `mkdir -p` then reaches `legacy` with whatever it holds. |
+| Work out where `..` below a missing directory will lead and check there | Keeps those selections working. It duplicates the traversal of `mkdir` in Bash for a spelling with no evident use. Refusing is smaller and fails closed. |
+| Create the home first and check presence afterwards | Uses the real traversal. A refusal would then follow a managed write, against FR-012. |
 | Record opens with `strace` | Attributes processes and sees failed attempts. It needs an extra tool and ptrace permission, and resolving relative paths and descriptors in its output is fragile. `inotify` is available to the standard library on the Linux checks and watches the object through any spelling. |
 
 ## Evidence
@@ -92,3 +94,4 @@ On Linux, disposable probes ran the proposed Bash presence test against a regula
 
 A further probe on Linux found that `inotify_add_watch` returns `EACCES` for a directory once its read permission is removed, and for a file inside it once search permission is removed. Watches added before the mode change stayed live: they reported the open and read of a marker in a mode 0300 home. The permission trials therefore add their watches first.
 
+A further probe on the planning host made a home with a marker at the reserved name and tested `<parent>/missing/../<home>` and `<home>/missing/..`. Both failed `-e`, on the selection and on the name below it, and after `mkdir -p` both reached the marker. A dangling link with a trailing slash failed `-L`. The earlier presence rule, which looked only at the nearest existing ancestor, would have published the reader over such a home. This is a probe of the shell and `mkdir`, not of an installer change.

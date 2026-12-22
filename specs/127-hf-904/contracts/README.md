@@ -40,6 +40,7 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 - Install over a prior copy with the same selected location to refresh the instructions and templates. Keep the bootstrapped profile and existing active policy. Refresh any user-adopted config deliberately using the new guidance, preserving local edits and replacing the example actor argument only if needed. No schema or ledger migration is required.
 - The corrected installer adds one refusal and one public file. A selected home that already holds anything at `profile-reader.v1.confirmed` is refused unless it carries the installer’s [publication evidence](#reserved-reader-record-name) for that same physical directory. A first successful install adds one empty 0644 evidence file to the selected home. Repeat installations keep it unchanged. A home copied or restored to a new device or inode identity, with a record present, is refused until the operator retires the record.
 - The existing installer restores mode 0700 on a selected home that it cannot search or list, and continues. The corrected installer changes this. It refuses an unsearchable home, and an unlisted home where the metadata tests find no entry, as [undetermined](#installer-refusal). It refuses an unlisted home whose entry lacks publication evidence as occupied. Each refusal comes before the mode change, so the operator restores their own read and search access and runs it again. A searchable, unlisted home holding both the entry and valid evidence is a permitted repeat installation: it proceeds without opening the entry and restores mode 0700 as before.
+- The existing installer creates its way through a selection such as `new/..` when `new` does not exist. The corrected installer refuses `..` after the first missing component as [undetermined](#installer-refusal) and creates nothing. The operator selects the intended directory without that traversal. `..` among existing components, including through a linked ancestor, keeps working.
 - `preview-revocation` is an added subcommand. Existing subcommands, their flags and outputs are unchanged, and the [CLI reference](#cli-reference-entry) records the addition.
 
 ### Selected staging configuration
@@ -558,15 +559,19 @@ The literal `profile-reader.v1.confirmed` directly under the selected physical h
 
 `plugins/install.sh` checks the name after the existing argument, `HOME`, control character and anchoring checks, before it reads any content inside an existing selected home and before the first managed write. It uses metadata and a listing of the home directory only. It never opens, reads, follows, moves, deletes or replaces the entry. A mode change is a managed write, so the existing `chmod 0700` on the home runs only after this check passes and a refusal leaves every mode as it was.
 
+Before this check the installer requires `find` and `stat` to resolve with `command -v`. A missing home is determined without either, so finding the gap later would follow creation of that home. The [guide byte and checksum preflight](#installed-operator-procedure) likewise refuses before any managed write, which includes creating a missing home.
+
 Presence has three results.
 
 | Result | Determination |
 | --- | --- |
 | Present | `-e` or `-L` succeeds on the literal name from inside the physical home, or a successful listing names it. `-e` follows the filesystem’s own name matching, so a case variant on a case-ignoring filesystem counts. |
-| Absent | The home is a searchable, readable directory, its listing succeeds without that name and both tests fail. Or the home itself does not exist, is not a link and its nearest existing ancestor is a searchable directory. |
-| Indeterminate | Every other outcome, including an unsearchable or unreadable home, a failed listing, a dangling home link or a home that is not a directory. |
+| Absent | The home is a searchable, readable directory, its listing succeeds without that name and both tests fail. Or the home does not exist and can only be created as a new directory: in the selected absolute spelling, the first component that fails `-e` is not a link, its parent is a searchable directory and no later component is `..`. |
+| Indeterminate | Every other outcome, including an unsearchable or unreadable home, a failed listing, a dangling link at or on the way to the home, `..` after the first missing component or a home that is not a directory. |
 
 The listing is `find . ! -name . -prune -name profile-reader.v1.confirmed -print`, run after `CDPATH= cd -P --` into the home, with its status checked. It descends into no child and opens no entry. A symbolic link, dangling link, directory, FIFO, socket, extra hard link and regular file are all present entries.
+
+The missing-home rule exists because `-e` fails on `legacy/missing/..` while `mkdir -p` creates `missing` and arrives at `legacy`, which may hold a private file at the reserved name. Walk the same string that `mkdir` and publication will use, one prefix at a time and without a trailing slash, since `-L` is false on `link/`. Empty and `.` components redirect nothing. A `..` among components that already exist keeps working, because the test and `mkdir` resolve it the same way. Never create a directory to settle presence.
 
 ### Publication evidence
 
@@ -594,6 +599,7 @@ Each refusal exits with status 1, writes one fixed line to stderr, prints no rea
 | `installer.reader-name.occupied` | The reserved name is in use without evidence. Nothing was changed. Move your own file to another private location yourself, or retire your earlier record, and run the installer again. |
 | `installer.reader-name.indeterminate` | It could not be established whether the reserved name is in use. Nothing was changed. |
 | `installer.reader-name.evidence` | An unexpected entry holds the installer’s evidence name. Nothing was changed. |
+| `installer.tool.missing` | `find` or `stat` is not available. Nothing was changed. |
 | `setup.reader-name.reserved` | A proposed agent or signer location reaches the reserved name, or that cannot be ruled out. No init operand is offered. |
 
 ### Setup locations
