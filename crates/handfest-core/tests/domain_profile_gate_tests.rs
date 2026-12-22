@@ -980,3 +980,41 @@ fn profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge
     forged.proof.signer_key = key(5);
     assert!(RevocationSnapshot::new().insert(forged).is_err());
 }
+
+#[test]
+fn every_kind_keeps_its_own_scope_in_grants_and_requests() {
+    let body = OPS
+        .replace(
+            "\"resource_kinds\": [\"mailbox\"]",
+            "\"resource_kinds\": [\"memo\", \"note\"]",
+        )
+        .replace("[\"object\"]", "[\"memo\"]")
+        .replace(
+            "\"mailbox\": { \"meaning\": \"One mailbox\", \"id_scope\": \"org/*\" }",
+            "\"memo\": { \"meaning\": \"One memo\", \"id_scope\": \"objects/team/*\" }",
+        )
+        .replace(
+            "\"object\": { \"meaning\": \"One stored object\", \"id_scope\": \"org/*\" }",
+            "\"note\": { \"meaning\": \"One note\", \"id_scope\": \"objects/public/*\" }",
+        );
+    let registry = ProfileRegistry::build(&[(pin(&body), body.as_bytes())]).unwrap();
+    for (kind, own, other) in [("memo", "team", "public"), ("note", "public", "team")] {
+        let terms = |id: &str| format!("ALLOW mail.send\nON {kind} \"objects/{id}\"");
+        for tail in ["a", "*"] {
+            let crossed = terms(&format!("{other}/{tail}"));
+            let chain = chain(Some(&pin(&body)), &[&crossed]);
+            let error = resolve_profiled_chain(&chain, &registry).unwrap_err();
+            assert_eq!(error.code(), "profile_selector_out_of_scope");
+            assert!(error.to_string().starts_with("hop 0: "), "{error}");
+        }
+        let case = Case::with_definition(&body, &[&terms(&format!("{own}/a"))]);
+        let ask = |id: String| Case {
+            request: request(2, "mail.send", kind, &id),
+            ..case.clone()
+        };
+        ask(format!("objects/{own}/a")).permits();
+        ask(format!("objects/{other}/a")).refuses(Code::ResourceOutOfScope, None, None);
+        // In scope, but outside the exact selector: the signed ON clause decides.
+        ask(format!("objects/{own}/b")).refuses(Code::ResourceNotMatched, 0, None);
+    }
+}
