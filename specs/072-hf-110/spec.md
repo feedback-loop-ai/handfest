@@ -24,6 +24,8 @@ Failure cases: a counter or decimal leaving its storable range; a storage error,
 
 Given a ledger holding a v1 permit and a v1 denial with stored sum totals, when the operator moves it to the new format and later permits a transfer, then the old records and hashes are unchanged, the new record links to the old tip, and audit reports each sum total as a carried amount that it could not reconstruct plus the amount committed since.
 
+Given that ledger after a program upgrade and before the operator moves it, when any request is decided or a revocation is recorded, then it is refused, nothing is recorded, the message gives the exact transition command and a read-only audit still works.
+
 Given one of the pre-revocation ledgers, when any current writer or the transition is run on it, then it is refused with the reason and the file is byte-identical afterwards. [Three prior ledgers](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md)
 
 Failure cases: a source ledger that already fails audit or disagrees with its retained checkpoints; interruption partway; a second transition attempt; writers running during the transition; an earlier program opening the result.
@@ -56,7 +58,7 @@ Failure cases: only a checkpoint taken before the transition; a missing or trunc
 - **FR-010** (US2) Every audit report must state its coverage: whether the whole history is covered, or where the boundary lies and, for each mandate, unit and field, the carried, committed and stored amounts. Carried sums must be labelled as not reconstructed. Unavailable history must never be shown as zero, and a report over partial history must never claim full reconciliation. A ledger with no v1 permit reports complete sum coverage.
 - **FR-011** (US2) The transition and concurrent decisions must order cleanly: a decision commits entirely before the boundary as v1 or entirely after it as v2, or is refused with nothing recorded. No charge is lost or counted twice. A program of an earlier revision, including one that already had the ledger open, must be refused on its next read or write of an upgraded ledger without modifying it.
 - **FR-012** (US2) Pre-revocation ledgers must be refused by every write path and by the transition, with a typed reason and unchanged bytes. The refusal and the documentation must warn that a new ledger starts quota usage at zero.
-- **FR-013** (US2) New ledgers must start in the new format with complete coverage. What ordinary writers do with a v1 ledger that has not been transitioned must be one documented rule, and ordinary opening must never alter an existing ledger's format. Read-only audit of an untransitioned v1 ledger must keep working. [NEEDS CLARIFICATION: see the open question under Clarifications]
+- **FR-013** (US2) New ledgers must start in the new format with complete coverage. On a current-format v1 ledger that has not been transitioned, every write path, including recording a revocation, must refuse with one typed error, permit nothing and leave the file unchanged. The error must state that the ledger needs the transition and give the exact command that performs it. No writer may transition a ledger on its own, and ordinary opening must never alter an existing ledger's format. Read-only audit of an untransitioned v1 ledger must keep working.
 - **FR-014** (US2) Stored history for each new denial must keep the reason text that callers receive, under the same tamper evidence and checkpoint coverage as its receipt, without changing the v2 receipt bytes.
 - **FR-015** (US3) Stored decisions must preserve the delivered revocation rule: eligibility at `max(effective_at, proof.valid_from)`, inclusive; the first admitted envelope on equal cutoffs; continuing effect after an admitted proof ends; distinct statement IDs independent; mandate and key targets alike.
 - **FR-016** (US3) A stored decision's single evidence digest must commit to what was actually consulted from the winning envelope. A reached matching target contributes its effective time, the proof start only when that check runs, and the issuer only when authority is consulted.
@@ -80,20 +82,23 @@ Failure cases: only a checkpoint taken before the transition; a missing or trunc
 - **SC-011** (US3) A disposable control that skips a consulted observation while keeping the verdict fails the digest assertion. The delivery records an independent review of the actual two-parent diff of the integration commit and reruns SC-010 on the delivered revision.
 - **SC-012** (US4) Against a retained post-transition checkpoint, alteration of a carried amount, the boundary or a covered charge with all local hashes recomputed, and removal of covered records, each fail. Pre-transition checkpoints still verify.
 - **SC-013** (US4) Audit of unwitnessed, partly witnessed and fully witnessed ledgers reports the exact covered position in each case and no coverage beyond it.
+- **SC-014** (US2) On disposable untransitioned v1 ledgers, every decision path in scope and revocation recording refuse with the typed error of FR-013, start no protected tool, load no credential and leave each file byte-identical. Read-only audit succeeds. Running the command named in the error, as printed, completes the transition, after which the same request and the same revocation are recorded.
 
 ## Clarifications
 
-One question is open and needs an operator ruling. The answers below it come from the brief, delivered contracts and the code at the planning revision. None of them records a new operator approval.
+No question is open. The operator ruled on writers and untransitioned ledgers on 2026-12-22. The other answers come from the brief, delivered contracts and the code at the planning revision. None of those records an operator approval.
 
-### Open
+### Operator ruling
 
-**What do writers do with a current-format v1 ledger that has not been transitioned?** [NEEDS CLARIFICATION: choose A, B or C]
+**What do writers do with a current-format v1 ledger that has not been transitioned?** Ruled A by the operator on 2026-12-22: refuse until someone runs the transition. The refusal message gives the exact command.
 
-- **A (proposed, not approved):** an explicit operator transition. Until then every write, including recording a revocation, is refused and records nothing. No sum is added outside the commitments. After a program upgrade the command-line, MCP, command and HTTP enforcement points permit nothing on that ledger until the operator acts, and new revocations cannot be stored in it.
-- **B:** an explicit transition. Until then writers keep recording v1. Enforcement and revocation recording continue, but the upgraded program keeps adding permits whose amounts can never be reconstructed, for as long as nobody runs the transition. Both write paths must be kept and proved.
-- **C:** the first write transitions the ledger. No operator step, but the file changes irreversibly without consent and earlier programs stop working on it. No current path alters the schema of an existing ledger, and an ordinary writer does not perform all the checks that FR-007 requires first.
+The options considered:
 
-Why this is not settled: the [brief](../../.brokkr/state/tasks/handfest-roadmap/HF-110.md) asks for a safe migration and for commitments persisted with the decision, but does not say whether upgraded writers may continue on an untransitioned ledger. [HF-109](../071-hf-109/spec.md#assumptions) says existing storage callers must retain a working v1 path "through the separate persistence rollout", which can be read as lasting through this change (B) or only until it (A or C). The [schema check](../../crates/handfest-ledger/src/schema.rs) and [ledger opening](../010-ledger-opening/spec.md) show refusal rather than in-place alteration, which weighs against C but does not choose between A and B. The answer fixes FR-013 and the upgrade behavior that operators see.
+- **A (ruled):** an explicit operator transition. Until then every write, including recording a revocation, is refused and records nothing. No sum is added outside the commitments. After a program upgrade the command-line, MCP, command and HTTP enforcement points permit nothing on that ledger until the operator acts, and new revocations cannot be stored in it.
+- **B (rejected):** an explicit transition with v1 writes until then. The upgraded program would keep adding permits whose amounts can never be reconstructed, and both write paths would have to be kept and proved.
+- **C (rejected):** the first write transitions the ledger. The file would change irreversibly without consent, and an ordinary writer does not perform all the checks that FR-007 requires first.
+
+Consequence: upgrading the program stops every agent that uses an existing ledger until the transition is run. The upgrade documentation must say so before the upgrade step. A revocation that arrives in that interval cannot be stored in the ledger. Nothing is permitted from that ledger meanwhile, and the operator must record it after the transition and before resuming work. [HF-109](../071-hf-109/spec.md#assumptions) keeps a working v1 path for storage callers "through the separate persistence rollout"; under this ruling that path ends for SQLite writers with this change, and v1 receipts stay readable. Applied in US2, FR-013 and SC-014. The command's name and form belong to design.
 
 ### Answered
 
@@ -103,7 +108,7 @@ Why this is not settled: the [brief](../../.brokkr/state/tasks/handfest-roadmap/
 
 **Who may run the transition, and what does it trust?** Whoever can write the ledger file and its directory; this change adds no separate identity check. The ledger crate accepts [externally verified proof metadata](../011-persisted-revocations/spec.md), so the host running the transition supplies the revocation signature and witness verifiers. FR-007 applies the existing fail-closed audit: a checkpoint log that the running program cannot verify (unsupported witness kind, pending proof or unavailable verifier) refuses the transition and leaves the source unchanged. A deleted checkpoint log cannot be told apart from a ledger that was never witnessed, and the result claims no earlier external coverage.
 
-**Can an untransitioned v1 ledger still be audited?** Yes, read-only, under every answer to the open question. The brief requires honest reporting of unreconstructable amounts, [HF-109](../071-hf-109/spec.md) keeps v1 receipts readable and [ledger audit](../012-ledger-audit/spec.md) is a delivered operation. FR-013 states this.
+**Can an untransitioned v1 ledger still be audited?** Yes, read-only. The brief requires honest reporting of unreconstructable amounts, [HF-109](../071-hf-109/spec.md) keeps v1 receipts readable and [ledger audit](../012-ledger-audit/spec.md) is a delivered operation. FR-013 states this.
 
 **Which earlier programs does the refusal proof cover?** SC-009 demonstrates the planning revision, which re-checks the exact schema inside each read and write transaction. The pre-revocation build refuses the current schema when opening. Other intermediate builds are not individually demonstrated. FR-011 still applies to them, so design and analysis must show how it holds for a build that does not re-check on every write.
 
