@@ -23,7 +23,7 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-010 states the report contents, the label for carried sums, the bans on showing unavailable history as zero and on claiming full reconciliation over partial history, and how an amount that cannot be represented is reported.
 - [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal. It covers every earlier revision, while SC-009 demonstrates two of them.
 - [X] FR-012 requires a typed reason, unchanged bytes and a warning that new-ledger usage starts at zero.
-- [X] FR-013 defines the new-ledger default, one typed refusal with the exact command, no automatic transition and continued read-only audit, and requires the upgrade warning before the first build or install step on each of seven named pages.
+- [X] FR-013 defines the new-ledger default, one typed refusal with the exact command, no automatic transition and continued read-only audit, and requires the upgrade warning before the first build or install step on each of eight named pages.
 - [X] FR-014 requires the caller's reason text under the receipt's tamper evidence and checkpoint coverage without changing frame bytes.
 - [X] FR-015 gives the inclusive eligibility formula, the tie rule, continuing effect, independent statement IDs and both target kinds.
 - [X] FR-016 says which observations of the winning envelope the single digest commits to and under which condition.

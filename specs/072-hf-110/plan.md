@@ -53,7 +53,7 @@ These changes need this work and proof:
 
 - The probe fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
 - If it selects the typed outcome: the variant and its reading, a tenth transition code, the command-line lines, the MCP prefix change and the [library and host proofs](quickstart.md#commit-errors-without-a-checkpoint).
-- The warning on all seven pages, and its test with the anchor rule.
+- The warning on all eight pages, and its test with the anchor rule.
 - The failed-sync sentence in both documents, and `documentation_states_failed_sync_exception`.
 - `scripts/test-packaging.sh` in the final gate run.
 
@@ -94,7 +94,7 @@ These files exist at the planning revision.
 
 ### Planned paths
 
-[`repos.yaml`](repos.yaml) is the exact list. The new files are below. All other listed files exist, including the seven pages that carry the upgrade warning.
+[`repos.yaml`](repos.yaml) is the exact list. The new files are below. All other listed files exist, including the eight pages that carry the upgrade warning.
 
 | Proposed path | Responsibility |
 | --- | --- |
@@ -190,7 +190,7 @@ These files exist at the planning revision.
 | The command-line and MCP prefixes are the only host wording that would claim a persisted write was lost, and every host takes ledger errors from the ledger's typed variants. | The host table, any new host or write path and each error match. |
 | A successful sync proves durability except after a failed one. The Linux behavior after a failed sync is recalled, not looked up or reproduced. | The durability order, the retained copy, R16 and any new publication path or reader of the log. |
 | `Decimal::checked_add` is exact with 28 places and a 128-bit coefficient. Core has no subtraction, so the committed difference is `checked_add` of the negated carried amount. | The audit fold, the committed difference and its not-representable case. |
-| Seven Markdown pages give the build and install steps, at the lines listed in the interface, and the folder walkthrough shows captured `handfest audit` output. | New steps or pages, the anchor rule, the captured output and `scripts/test-packaging.sh`. |
+| Seven Markdown pages and the package site index give the build and install steps, at the lines listed in the interface, and the folder walkthrough shows captured `handfest audit` output. | New steps or pages, the anchor rule, the captured output and `scripts/test-packaging.sh`. |
 | The command, HTTP and MCP proxies open the ledger while they are built, before any tool, listener, upstream or credential. `cargo clippy --all-targets` also compiles `crates/handfest-cli/examples/paper2_bench.rs`, which should build unchanged because it names no receipt type. | The startup order behind SC-014, and the manifest if either stops holding. |
 | The log is written only by `AnchoredLedger` through `TransactionalLedger`'s atomic methods, with the present tail policy. | The publication order, the added hook, every implementer of the trait and the coverage rules. |
 | `PRAGMA locking_mode = EXCLUSIVE`, set inside the transaction, keeps the write lock past `COMMIT` until `NORMAL` and one read. Replayed on SQLite 3.46.1; the bundled build of `libsqlite3-sys` 0.30.1 was not run. | Confirm first at implementation with the reader test. |
