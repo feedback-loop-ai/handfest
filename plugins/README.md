@@ -44,13 +44,16 @@ The installer, each installed skill and the printed handoff carry the same two a
 
    Stop on any refusal. A missing ledger or policy in an installation you have used is lost data to recover.
 
-5. **Refresh of a bound installation.** Never run a bare `./plugins/install.sh` over an existing selection. Run `handfest_load_audited || exit 1`, receive the trusted checkout with `handfest_receive_path checkout`, set `handfest_checkout="$handfest_path"` and run:
+5. **Refresh of a bound installation.** Never run a bare `./plugins/install.sh` over an existing selection. Load the [checked procedures](../docs/guides/quickstart.md#7-checked-procedures) and run `handfest_load_audited || exit 1`. Then:
    ```bash
-   "$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"
+   handfest_receive_path checkout || exit 1
+   handfest_checkout="$handfest_path"
+   handfest_refresh || exit 1
    ```
+   This runs `"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"` once, after your confirmation. It stops before the installer if the active policy is missing, and prints the handoff only if that policy is unchanged.
    The two printed assignments must equal your current ones. Your profile, edited policy, public record and ledger stay unchanged.
 
-6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Receive the previous directory with `handfest_receive_path home` and the checkout as above. Never guess it from the environment, the working directory or a default. Check that its active policy exists, run the same command, then provision the reader.
+6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Load the definitions from `plugins/profile-reader.bash` of the trusted checkout. Receive the previous directory with `handfest_receive_path home` and set `handfest_home="$handfest_path"`. Never guess it from the environment, the working directory or a default. Then run the three commands above and provision the reader.
    If the installer refuses with `installer.reader-name.occupied`, an older installation has a file of yours at the reserved name. It was not opened or changed. Move it to another private location yourself, update your own references to it and run the upgrade again. If it was your signer, give the new location explicitly from then on, as with `handfest_choose_signer --ssh-key "$moved_file"`. Do not edit the profile.
 
 `handfest_anchor_file` refuses every route to the reserved name before an agent or signer file is used. It checks at that moment only. If you move files or change links afterwards, check again.

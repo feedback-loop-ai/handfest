@@ -14,9 +14,7 @@ import hashlib
 import importlib.util
 import json
 import os
-import pty
 import re
-import select
 import shlex
 import shutil
 import socket
@@ -27,20 +25,20 @@ import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # the checkout stays clean
 _SPEC = importlib.util.spec_from_file_location("guidance", Path(__file__).resolve().with_name("test-installed-guidance.py"))
 guidance = importlib.util.module_from_spec(_SPEC)
+sys.modules["guidance"] = guidance
 _SPEC.loader.exec_module(guidance)
-ok = guidance.ok
+ok, Terminal = guidance.ok, guidance.Terminal
 REPO_ROOT, QUICKSTART_DOC = guidance.REPO_ROOT, guidance.QUICKSTART_DOC
 capture_bin_id, create_initialized_ledger = guidance.capture_bin_id, guidance.create_initialized_ledger
 extract_common_reader_from_installer, four_copies = guidance.extract_common_reader_from_installer, guidance.four_copies
 invoke, make_profile, write_profile = guidance.invoke, guidance.make_profile, guidance.write_profile
 run_installer, run_provision_block = guidance.run_installer, guidance.run_provision_block
-run_profile_py_direct, snapshot_tree = guidance.run_profile_py_direct, guidance.snapshot_tree
+run_profile_py_direct, snapshot_tree, proxy_vector = guidance.run_profile_py_direct, guidance.snapshot_tree, guidance.proxy_vector
 
 PRINCIPAL = "ed25519:" + "11" * 32
 AGENT = "ed25519:" + "22" * 32
@@ -91,8 +89,7 @@ def quoted(name: str) -> str:
 
 
 def draft_text(name: str, principal: str = PRINCIPAL, agent: str = AGENT) -> str:
-    return (f'HANDFEST v1\nFROM human {quoted(name)} (key: {principal})\nTO agent "agent-custom" (key: {agent})\n'
-            'DELEGATION max 0 hops\nALLOW git.pr.merge\nON repo "handfest"\nLIMIT 5 calls\n')
+    return (f'HANDFEST v1\nFROM human {quoted(name)} (key: {principal})\nTO agent "agent-custom" (key: {agent})\n' 'DELEGATION max 0 hops\nALLOW git.pr.merge\nON repo "handfest"\nLIMIT 5 calls\n')
 
 
 def revocation_text(name: str, target: str, reason: str | None = None, kind: str = "human", at: str = AT) -> str:
@@ -131,8 +128,7 @@ class Home:
         self.signer = base / "key with space.json"
         self.signer.write_text("inert\n")
         create_initialized_ledger(self.root / "state" / "handfest-ledger.sqlite")
-        self.profile = make_profile(str(self.root), principal_name=name, principal_key_id=PRINCIPAL,
-                                             signer_kind="local-ed25519", signer_hint=str(self.signer), agent_key_id=AGENT)
+        self.profile = make_profile(str(self.root), principal_name=name, principal_key_id=PRINCIPAL, signer_kind="local-ed25519", signer_hint=str(self.signer), agent_key_id=AGENT)
         write_profile(str(self.root), self.profile)
         identity = capture_bin_id(str(self.adapter))
         done = run_provision_block(self.skills["agy"].read_text(), str(self.adapter), identity, str(base))
@@ -156,73 +152,6 @@ class Home:
 
     def pending(self) -> list[str]:
         return [entry.name for entry in self.mandates.iterdir() if entry.name.endswith(".pending")]
-
-
-LAUNCHER = ("import fcntl, os, sys, termios\n"
-            "fcntl.ioctl(int(sys.argv[2]), termios.TIOCSCTTY, 0)\n"
-            "os.set_inheritable(int(sys.argv[2]), True)\n"
-            "os.execvp('bash', ['bash', '--noprofile', '--norc', '-c', open(sys.argv[1]).read(), '_', *sys.argv[3:]])")
-
-
-@dataclass
-class Terminal:
-    """Run Bash on its own terminal and answer each fresh confirmation prompt."""
-
-    home: Home
-    command: str
-    args: list[str] = ()
-    stdin: bytes = b""
-    answers: list[bytes] | None = None
-    on_prompt: Callable[[int], object] | None = None
-    script: str | None = None
-    extra: dict[str, str] | None = None
-
-    def __post_init__(self) -> None:
-        home = self.home
-        self.shown, self.prompts = bytearray(), 0
-        program = home.base / "program.bash"
-        program.write_text("set -uo pipefail\n" + (self.script or home.script("agy")) + self.command, encoding="utf-8")
-        master, slave = pty.openpty()
-        process = subprocess.Popen(
-            [sys.executable, "-I", "-c", LAUNCHER, str(program), str(slave), *self.args], start_new_session=True, pass_fds=(slave,), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, cwd=home.base,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": str(home.user), **(self.extra or {})})
-        os.close(slave)
-        try:
-            process.stdin.write(self.stdin)
-            process.stdin.close()
-            process.stdin = None
-            self._drive(process, master)
-            self.out, self.err = process.communicate(timeout=30)
-        finally:
-            os.close(master)
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-        self.status = process.returncode
-        assert b"Traceback" not in self.err, self.err.decode()
-
-    def _drive(self, process: subprocess.Popen[bytes], master: int) -> None:
-        deadline = time.monotonic() + 60
-        while process.poll() is None and time.monotonic() < deadline:
-            if not select.select([master], [], [], 0.05)[0]:
-                continue
-            try:
-                self.shown += os.read(master, 65536)
-            except OSError:
-                return
-            if self.shown.count(b"Type CONFIRM now:") > self.prompts:
-                self.prompts += 1
-                if self.on_prompt:
-                    self.on_prompt(self.prompts)
-                with (self.home.base / "log").open("a") as log:
-                    log.write(json.dumps({"key": "consent"}) + "\n")
-                answer = (self.answers or [b"CONFIRM\n"] * self.prompts)[self.prompts - 1]
-                os.write(master, answer)
-
-    @property
-    def refusal(self) -> str:
-        return self.err.decode("utf-8").strip()
 
 
 SHOW = '\nstatus=$?\nprintf "%s\\n" "${handfest_published-UNSET}"\nexit "$status"\n'
@@ -279,8 +208,7 @@ class Model:
     def script(self) -> str:
         return (f"handfest_home={shlex.quote(str(self.spelling))}\nhandfest_root_id='{self.root_id}'\n" + extract_common_reader_from_installer())
 
-    def bash(self, command: str, *args: str, strict: bool = False, before: str = "",
-             cwd: Path | None = None, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    def bash(self, command: str, *args: str, strict: bool = False, before: str = "", cwd: Path | None = None, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
         body = ("set -euo pipefail\n" if strict else "") + self.script() + before + command
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", **(extra or {})}
         return subprocess.run(["bash", "-c", body, "_", *args], cwd=cwd or self.base, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
@@ -299,8 +227,7 @@ class Model:
 
 
 FULL_CALLS = ("handfest_load_public", "handfest_load_audited", "handfest_load_writable")
-FIRST_CALLS = {f"handfest_first_ledger {REVIEWED_ACTOR}": "state/handfest-ledger.sqlite", "handfest_first_policy": "policy-map.json",
-               "handfest_first_witness": "state/witnessed-ledger.sqlite"}
+FIRST_CALLS = {f"handfest_first_ledger {REVIEWED_ACTOR}": "state/handfest-ledger.sqlite", "handfest_first_policy": "policy-map.json", "handfest_first_witness": "state/witnessed-ledger.sqlite"}
 
 
 def expected_refusal(never: str, call: str) -> str:
@@ -330,8 +257,7 @@ def operation_trial(base: Path, real: str, never: str, strict: bool) -> None:
             assert seen["ledger_path"] == str(model.root / "state/handfest-ledger.sqlite") and len(seen) == 12, where
             assert [entry[1] for entry in model.calls()].count("audit") == (call != "handfest_load_public"), where
         else:
-            assert seen == {"handfest_bin": str(model.program), "handfest_bin_id": model.identity,
-                            "handfest_first_path": str(model.root / FIRST_CALLS[call])}, where
+            assert seen == {"handfest_bin": str(model.program), "handfest_bin_id": model.identity, "handfest_first_path": str(model.root / FIRST_CALLS[call])}, where
     assert snapshot_tree(model.root) == before
     if never == "none":
         return
@@ -370,11 +296,9 @@ def test_operation_arguments(base: Path, real: str) -> None:
     for bad, count in (("", 0), ("a,b:c", 0), ("ed25519:<hex>", 0), ("no-colon", 3)):
         assert run("first-ledger", bad) == (1, b"", "reader.actor.invalid", count), bad
     assert run("inspect-ledger") == (0, b"MISSING-LEDGER-V1\n", "", 2)
-    for field, count in (("principal_key_id", 1), ("agent_key_id", 2)):
-        write_profile(str(model.root), {**model.profile, field: "no-colon"})
-        assert run("first-ledger", good) == (1, b"", "reader.key.invalid", count), field
-    write_profile(str(model.root), {**model.profile, "agent_key_id": other})
-    assert run("first-ledger", good) == (1, b"", "reader.actor.invalid", 3)
+    for field, value, code, count in (("principal_key_id", "no-colon", "key", 1), ("agent_key_id", "no-colon", "key", 2), ("agent_key_id", other, "actor", 3)):
+        write_profile(str(model.root), {**model.profile, field: value})
+        assert run("first-ledger", good) == (1, b"", f"reader.{code}.invalid", count), field
     write_profile(str(model.root), model.profile)
     assert run("first-ledger", good) == (0, destination, "", 3)
     for call in ("handfest_first_ledger", "handfest_first_ledger ''", f"handfest_first_ledger {good} x", "handfest_load_public ordinary"):
@@ -506,6 +430,10 @@ def test_diagnostics(base: Path, real: str) -> None:
         record.write_bytes(bad)
         record.chmod(0o600)
         expect("reader.confirmation.invalid")
+    fields = raw[:-1].split(b":")
+    for place, field in enumerate(fields):
+        record.write_bytes(b":".join([*fields[:place], field + b"61", *fields[place + 1:]]) + b"\n")
+        expect("reader.confirmation.invalid" if place < 4 else "reader.executable.identity")
     record.write_bytes(raw)
     record.chmod(0o640)
     expect("reader.confirmation.invalid")
@@ -570,8 +498,7 @@ def test_anchored_operands(base: Path, real: str) -> None:
 
 
 def test_reader_operations(handfest_bin: str) -> None:
-    parts = (test_operation_matrix, test_operation_arguments, test_first_use_companions, test_restricted_framing,
-             test_anchored_operands, test_physical_bytes, test_root_aliases, test_diagnostics)
+    parts = (test_operation_matrix, test_operation_arguments, test_first_use_companions, test_restricted_framing, test_anchored_operands, test_physical_bytes, test_root_aliases, test_diagnostics)
     with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=4) as pool:
         for number, part in enumerate(parts):
             (Path(td) / str(number)).mkdir()
@@ -610,23 +537,20 @@ class Desk:
             text = text.replace(old, new)
         return text
 
-    def case(self, route: str, reason: str | None = "-x", record: bool = False, start: str = "=" + START, end: str = "=" + END,
-             effective: str = AT) -> tuple[str, list[str], dict[str, object]]:
+    def case(self, route: str, reason: str | None = "-x", record: bool = False, start: str = "=" + START, end: str = "=" + END, effective: str = AT) -> tuple[str, list[str], dict[str, object]]:
         """Return one shell command, its arguments and the synthetic envelope a correct writer would produce."""
         if route in ("sign", "request"):
             command = [f"handfest_{route}", "draft.hf", "out.json", "--by-kind", "human", "--valid-from" + start, "--valid-until" + end]
             command += ["--socket", str(self.socket)] if route == "request" else []
             return "\"$@\"", command, envelope(self.words, START_SECOND, END_SECOND)
         target, selector = REVOKERS[route]
-        command = ["handfest_revoke", "out.json", *selector, "--by-kind", "human", "--by-name-token", json.dumps(self.home.name, ensure_ascii=False),
-                   "--by-key", PRINCIPAL, "--effective", effective]
+        command = ["handfest_revoke", "out.json", *selector, "--by-kind", "human", "--by-name-token", json.dumps(self.home.name, ensure_ascii=False), "--by-key", PRINCIPAL, "--effective", effective]
         command += [f"--reason={reason}"] if reason is not None else []
         command += ["--record"] if record else []
         command += ["--valid-from" + start] * (start != "=" + START) + ["--valid-until" + end] * (end != "=" + END)
         return "\"$@\"", command, envelope(revocation_text(self.home.name, target, reason, at=effective), AT_SECOND, LAST_SECOND)
 
-    def run(self, case: tuple[str, list[str], dict[str, object]], output: object = None, status: int = 0, rules: tuple = (),
-            changes: tuple = (), first: bool = False, **options) -> Terminal:
+    def run(self, case: tuple[str, list[str], dict[str, object]], output: object = None, status: int = 0, rules: tuple = (), changes: tuple = (), first: bool = False, **options) -> Terminal:
         ordered = [*rules, self.verified] if first else [self.verified, *rules]
         self.home.control(case[2] if output is None else output, status, ordered)
         return Terminal(self.home, case[0] + SHOW, case[1], script=self.altered(*changes), **options)
@@ -762,9 +686,7 @@ def test_writer_outputs(base: Path, real: str) -> None:
         for name, change in (("signer_key", lambda value: OTHER), ("actor_kind", lambda value: "org"), ("valid_from", lambda value: value + 1),
                              ("valid_until", lambda value: value - 1), ("canonical_words", lambda value: value.removesuffix("\n"))):
             refuse(route, record, "operator.envelope." + name, lambda good, n=name, c=change: {**good, n: c(good[n])}, True)
-    edits = [lambda text: text.replace("LIMIT 5", "LIMIT 6")]
-    for edit in edits:
-        refuse("sign", False, "operator.envelope.canonical_words", lambda good, e=edit: {**good, "canonical_words": e(good["canonical_words"])})
+    refuse("sign", False, "operator.envelope.canonical_words", lambda good: {**good, "canonical_words": good["canonical_words"].replace("LIMIT 5", "LIMIT 6")})
     for prefix in ("BY ", "TARGET ", "EFFECTIVE ", "REASON "):
         refuse("file", True, "operator.envelope.canonical_words", lambda good, p=prefix: {
             **good, "canonical_words": "".join(row + "\n" for row in good["canonical_words"].splitlines() if not row.startswith(p))})
@@ -805,8 +727,7 @@ def test_previews(base: Path, real: str) -> None:
     trials = []
     for route in REVOKERS:
         for record in (False, True):
-            for code, change in (("operator.preview.refused", {"status": 1}), ("operator.preview.refused", {"stderr": "note\n"}),
-                                 ("operator.preview.changed", {"words": "other reason"})):
+            for code, change in (("operator.preview.refused", {"status": 1}), ("operator.preview.refused", {"stderr": "note\n"}), ("operator.preview.changed", {"words": "other reason"})):
                 def second(desk, r=route, k=record, c=code, x=change):
                     case = desk.case(r, record=k)
                     words = desk.case(r, x.get("words", "-x"))[2]["canonical_words"]
@@ -829,8 +750,7 @@ def test_previews(base: Path, real: str) -> None:
         if number > 2:
             shift = str(START_SECOND + 1 if number == 3 else END_SECOND - 1).encode() + b"\n"
             for route in ("sign", "request"):
-                trials.append(lambda desk, n=number, s=shift, r=route: desk.refuses(
-                    "operator.validity.changed", desk.case(r), rules=(rule("timestamp", n, s),)))
+                trials.append(lambda desk, n=number, s=shift, r=route: desk.refuses("operator.validity.changed", desk.case(r), rules=(rule("timestamp", n, s),)))
     for start, end in (("=" + END, "=" + START), ("=" + START, "=" + START), ("=now+1h", "=" + END), ("=2026-02-29T00:00:00Z", "=" + END), ("=", "=" + END)):
         trials.append(lambda desk, s=start, e=end: desk.refuses("operator.validity.refused", desk.case("sign", start=s, end=e)))
     for answer in (b"NO\n", b"confirm\n", b"CONFIRM \n", b"\n", b"\x04"):
@@ -872,22 +792,16 @@ def test_replacements(base: Path, real: str) -> None:
                  ("hashlib.sha256(prior[4]).hexdigest() if prior else \"nothing", "\"unknown\" if prior else \"nothing"))
         target.write_bytes(prior)
         assert desk.run(replace, on_prompt=edit, changes=blind).status == 0, "without the byte comparison the edit would be lost"
-    for kind in ("directory", "link", "dangling", "twin"):
-        target.is_dir() and not target.is_symlink() and target.rmdir()
+    peer = desk.home.base / "peer"
+    peer.write_bytes(prior)
+    for kind, make in (("directory", target.mkdir), ("link", lambda: target.symlink_to(peer)), ("dangling", lambda: target.symlink_to("/nowhere")), ("twin", lambda: os.link(peer, target))):
         target.unlink(missing_ok=True)
-        peer = desk.home.base / "peer"
-        peer.unlink(missing_ok=True)
-        peer.write_bytes(prior)
-        if kind == "directory":
-            target.mkdir()
-        elif kind == "twin":
-            os.link(peer, target)
-        else:
-            target.symlink_to(peer if kind == "link" else desk.home.base / "nowhere")
+        make()
         for extra in ([], ["--replace"]):
             case = desk.case("sign")
             found = desk.run((case[0], [*case[1], *extra], case[2]))
             assert (found.status, found.refusal, peer.read_bytes()) == (1, "operator.destination.refused", prior), (kind, extra)
+        kind == "directory" and target.rmdir()
     ok("SC-005 confirmed replacement, same-inode edits after consent, unusual targets and the lost-edit control")
 
 
@@ -966,8 +880,7 @@ def test_chain_results(base: Path, real: str) -> None:
     trials = []
     for record in (False, True):
         for result in results:
-            trials.append(lambda desk, r=json.dumps(result).encode(), k=record: desk.refuses(
-                "operator.chain.mismatch", desk.case("file", record=k), rules=(rule("verify", 1, r),), first=True))
+            trials.append(lambda desk, r=json.dumps(result).encode(), k=record: desk.refuses("operator.chain.mismatch", desk.case("file", record=k), rules=(rule("verify", 1, r),), first=True))
         for fault, code in ((dict(status=1), "refused"), (dict(stderr="x"), "refused"), (dict(stdout=b'{"status":"verified","status":"verified"}'), "mismatch")):
             trials.append(lambda desk, f=fault, c=code, k=record: desk.refuses(
                 "operator.chain." + c, desk.case("file", record=k), rules=(rule("verify", 1, **{"stdout": json.dumps(good).encode(), **f}),), first=True))
@@ -990,8 +903,7 @@ def test_validity_vectors(base: Path, real: str) -> None:
         ("-4", "-1", -4, -1), (None, "-1", -3, -1), ("-4", None, -4, LAST_SECOND), (None, None, -3, LAST_SECOND))]
 
     def trial(desk: Desk, route: str, start: str | None, end: str | None, first: int, last: int, record: bool) -> None:
-        text, words, good = desk.case(route, record=record, effective=early if route in REVOKERS else AT,
-                                      start="=" + (start or START), end="=" + (end or END))
+        text, words, good = desk.case(route, record=record, effective=early if route in REVOKERS else AT, start="=" + (start or START), end="=" + (end or END))
         desk.succeeds((text, words, {**good, "valid_from": first, "valid_until": last}))
         call, = desk.home.calls("revoke" if route in REVOKERS else route)
         assert [word for word in call if word.startswith("--valid-")] == [f"--valid-from={start}"] * bool(start) + [f"--valid-until={end}"] * bool(end)
@@ -1022,6 +934,18 @@ def test_clap_vectors(base: Path) -> None:
     ok(f"SC-005 {len(CAPTURED)} captured vectors through the real argument parser in one exact test")
 
 
+def check_ssh_answers(desk: Desk) -> None:
+    """A public file alone gives no command for its bare name, and any SSH signer needs the answer that it works here."""
+    sk, stem = "ssh-sk-ed25519:" + "11" * 32, desk.home.base / "ssh one"
+    write_profile(str(desk.home.root), {**desk.home.profile, "principal_key_id": sk, "signer_kind": "ssh-sk", "signer_hint": str(stem)})
+    Path(f"{stem}.pub").write_text("inert\n")
+    for usable, route, given in ((False, "key", ""), (False, "digest", ".pub"), (True, "key", ""), (True, "file", ".pub")):
+        words, _ = desk.case(route), usable and stem.write_text("inert\n")
+        case = (words[0], [sk if word == PRINCIPAL else word for word in words[1]] + ["--", "--ssh-key", f"{stem}.pub"] * bool(given), words[2])
+        found = desk.refuses("operator.consent.missing" if usable or given else "setup.reader-name.reserved", case, answers=[b"NO\n"])
+        assert (b"This SSH identity can sign in this terminal now" in found.shown) == bool(usable or given) == (f'--ssh-key={stem}{given}"'.encode() in found.shown)
+
+
 def test_procedure_arguments(base: Path, real: str) -> None:
     """Names, targets, times and signer options refuse before consent, and good alternatives pass."""
     desk = Desk(base, real)
@@ -1038,8 +962,7 @@ def test_procedure_arguments(base: Path, real: str) -> None:
     refusals = [("operator.effective.invalid", change("--effective", ["--effective", bad])) for bad in ("now", "now+1h", "2028-02-29", "2028-02-29T23:59:59+00:00")]
     refusals += [("operator.name.invalid", change("--by-name-token", ["--by-name-token", bad]))
                  for bad in (desk.home.name, token[:-1], token + "x", '"agent-custom"', json.dumps(desk.home.name), token + token, "7")]
-    refusals += [("operator.name.invalid", (key[0], ["handfest_revoke", bad, *key[1][2:]], key[2]))
-                 for bad in ("../x.json", ".x.json", "x.hf", ".json", "a/b.json", "x\u2028.json")]
+    refusals += [("operator.name.invalid", (key[0], ["handfest_revoke", bad, *key[1][2:]], key[2])) for bad in ("../x.json", ".x.json", "x.hf", ".json", "a/b.json", "x\u2028.json")]
     refusals += [("operator.target.invalid", (key[0], [*key[1], "--target-mandate", IDS[0]], key[2])),
                  ("operator.target.invalid", (key[0], [word for word in key[1] if word not in ("--target-key", OTHER)], key[2])),
                  ("operator.target.invalid", (key[0], [*key[1], "--by-name=" + desk.home.name], key[2]))]
@@ -1068,6 +991,8 @@ def test_procedure_arguments(base: Path, real: str) -> None:
     # The stored hint belongs to the principal only. Another key needs its own signer and must match the draft.
     desk.refuses("operator.signer.invalid", (mandate[0], [*mandate[1], "--by-key", AGENT], mandate[2]))
     desk.refuses("operator.actor.mismatch", (mandate[0], [*mandate[1], "--by-key", AGENT, "--", "--key", str(other)], mandate[2]))
+    assert b"SSH identity" not in raw.shown
+    check_ssh_answers(desk)
     ok(f"SC-003 {len(refusals)} wrong names, targets, times and signer operands stop before consent, with reserved locations")
 
 
@@ -1161,8 +1086,7 @@ class Bench(Desk):
         self.project = self.home.base / "project"
         self.project.mkdir()
 
-    def do(self, command: str, args: tuple = (), rules: tuple = (), changes: tuple = (), output: object = b"",
-           extra: dict[str, str] | None = None, **options) -> Terminal:
+    def do(self, command: str, args: tuple = (), rules: tuple = (), changes: tuple = (), output: object = b"", extra: dict[str, str] | None = None, **options) -> Terminal:
         """Run published text in the operator terminal. Later rules never hide an explicit one."""
         self.home.control(output, 0, [*rules, *([] if any(rule_["key"] == "verify" for rule_ in rules) else [self.verified])])
         (self.home.base / "answers").write_text(json.dumps(self.answers), encoding="utf-8")
@@ -1270,8 +1194,7 @@ def test_witnessed_first_use(base: Path, real: str) -> None:
         bench.stops("reader.witness.occupied", published, (IDS[0],), rules=(one,), on_prompt=lambda _, late=entry: late.write_bytes(b"late"))
         assert entry.read_bytes() == b"late" and not bench.acted("check")
         entry.unlink()
-    bench.stops("reader.confirmation.missing", published, (IDS[0],), rules=(one,),
-                on_prompt=lambda _: (bench.root / "profile-reader.v1.confirmed").rename(bench.home.base / "record"))
+    bench.stops("reader.confirmation.missing", published, (IDS[0],), rules=(one,), on_prompt=lambda _: (bench.root / "profile-reader.v1.confirmed").rename(bench.home.base / "record"))
     (bench.home.base / "record").rename(bench.root / "profile-reader.v1.confirmed")
     assert not bench.acted("check") and snapshot_tree(bench.root) == before
     bench.passes(published, (IDS[0],), rules=(one,))
@@ -1306,6 +1229,10 @@ def test_first_writes(base: Path, real: str) -> None:
 
     refused("adoption.consent.missing", answers=[b"NO\n"])
     refused("adoption.source.invalid", on_prompt=lambda _: source.write_bytes(example.replace(b"tools", b"TOOLS")))
+    twin = bench.home.base / "equal bytes"
+    twin.write_bytes(example)
+    twin.chmod(stat.S_IMODE(source.stat().st_mode))
+    refused("adoption.source.invalid", on_prompt=lambda _: twin.replace(source))
     refused("reader.policy.occupied", b"late", on_prompt=lambda _: target.write_bytes(b"late"))
     write = "                count = os.write(fd, rest)\n                require(count > 0)\n                rest = rest[count:]\n            owned"
     bench.passes(published, changes=((write, write.replace("rest)\n", "rest[:9])\n", 1)),))
@@ -1314,6 +1241,9 @@ def test_first_writes(base: Path, real: str) -> None:
     for new, left in ((write.replace("os.write(fd, rest)", "0"), b""), (write.replace("rest = rest[count:]", "raise OSError"), example),
                       (write.replace("            owned", "            os.write(fd, b'x')\n            owned"), example + b"x")):
         refused("adoption.policy.incomplete", left, changes=((write, new),))
+    ending = "            os.close(fd)\n        require(snapshot(home.fd, POLICY)"
+    for new in (ending.replace("close(fd)\n", "close(fd)\n            raise OSError\n"), ending.replace("require(", "require(False and ")):
+        refused("adoption.policy.incomplete", example, changes=((ending, new),))
     default = bench.home.user / ".handfest"
     refused("adoption.source.invalid", changes=(('target == home.join(POLICY)', f'home.join(POLICY) == {str(default / "policy-map.json")!r}'),))
     bench.passes(published)
@@ -1347,19 +1277,13 @@ def client_files(bench: Bench) -> dict[str, tuple[str, str]]:
     return found
 
 
-def proxy_vector(root: Path, chain: str = "root.signed.json", policy: str = "policy-map.json", tail: tuple[str, ...] = ("@modelcontextprotocol/server-github",)) -> list[str]:
-    return ["handfest-mcp", "--chain", f"{root}/mandates/{chain}", "--ledger", f"{root}/state/handfest-ledger.sqlite", "--actor-key", AGENT,
-            "--policy-map", f"{root}/{policy}", "--", "npx", "-y", *tail]
-
-
 def test_client_configurations(base: Path, real: str) -> None:
     """Published saving steps accept only the complete reviewed command and unchanged neighbors."""
     bench = Bench(base, real)
     decoy = Bench(base, real)
     vector = proxy_vector(bench.root)
     edited, before = bench.home.base / "edited", bench.home.base / "before"
-    published = ('edited=$1 before=$2 config_base=$3 config_relative=$4\nshift 4\nexpected_proxy=("$@")\n'
-                 + guide_block('handfest_publish_file "$config_base" "$config_relative" replace'))
+    published = ('edited=$1 before=$2 config_base=$3 config_relative=$4\nshift 4\nexpected_proxy=("$@")\n' + guide_block('handfest_publish_file "$config_base" "$config_relative" replace'))
     for name, (after_text, before_text) in client_files(bench).items():
         saved = bench.project / name
         saved.write_text(before_text)
@@ -1417,8 +1341,7 @@ def test_destinations(base: Path, real: str) -> None:
     late = bench.project / "x.json"
     bench.stops("operator.destination.changed", command, (bench.project, "x.json", "new"), stdin=good, on_prompt=lambda _: late.write_bytes(b"late"))
     assert late.read_bytes() == b"late" and peer.read_bytes() == good
-    bench.stops("operator.destination.changed", command, (bench.project, "old.json", "replace"), stdin=good,
-                on_prompt=lambda _: (bench.project / "old.json").write_bytes(b'{"a":9}\n'))
+    bench.stops("operator.destination.changed", command, (bench.project, "old.json", "replace"), stdin=good, on_prompt=lambda _: (bench.project / "old.json").write_bytes(b'{"a":9}\n'))
     late.unlink()
     for relative, mode in (("x.json", "new"), ("old.json", "replace")):
         assert bench.passes(command, (bench.project, relative, mode), stdin=good).out == os.fsencode(bench.project / relative)
@@ -1904,55 +1827,165 @@ def test_two_hosts(base: Path, real: str) -> None:
     ok("SC-008 Mode 3b: canonical export, exact import, reuse, same-identity decoy, legacy comment and both endpoints withheld")
 
 
-def check_qoder_slots(guide: str) -> None:
-    """The five published Qoder slots fill one exact proxy vector, and each decoy changes it."""
-    qoder, = [json.loads(text) for text in re.findall(r"```json\n(.*?)^```$", guide, re.M | re.S) if "staging-fs-handfest" in text]
-    entry, slots = qoder["mcpServers"]["staging-fs-handfest"], dict(re.findall(r'^- `"(<SELECTED_[A-Z_]+>)"` -> `"([^"]+)"`', guide, re.M))
-    values = {"$mandates_dir": "/h/mandates", "$ledger_path": "/h/state/handfest-ledger.sqlite", "$agent_key_id": AGENT, "$handfest_home": "/h", "$handfest_staging": "/srv/shared"}
-    filled = [entry["command"], *(re.sub(r"\$\w+", lambda name: values[name[0]], slots.get(word, word)) for word in entry["args"])]
-    assert "env" not in entry and filled == proxy_vector(Path("/h"), "live-fs.signed.json", "staging-fs-policy-map.json", ("@modelcontextprotocol/server-filesystem", "/srv/shared"))
-    for place in range(len(slots)):
-        name = list(slots)[place]
-        assert [entry["command"], *(re.sub(r"\$\w+", lambda word: values[word[0]], {**slots, name: "/decoy"}.get(word, word)) for word in entry["args"])] != filled
+def typed_path(path: object) -> bytes:
+    """Independent printable record of one path, as an operator enters it."""
+    data = os.fsencode(str(path))
+    return b"%d\n%s.\n" % (len(data), b"".join(data[at:at + 64].hex().encode() + b"\n" for at in range(0, len(data), 64)))
 
 
-def check_topologies_and_sources(guide: str, texts: dict[Path, str]) -> None:
-    """Each topology names its procedure, and each consumer its own template."""
-    for section, needs in (("### 6.1", "shared-procedure"), ("### 6.2", "background-service"), ("#### Mode 3a", "background-service"),
-                           ("#### Mode 3b", "handfest_import_public"), ("### 6.4", "shared-procedure")):
-        part = guide.split(section + " ", 1)[1].split("\n###", 1)[0].split("\n---", 1)[0]
-        assert needs in part, section
-    for consumer, name in (("agy", "agy-mcp.json"), ("claude", "claude-mcp.json"), ("settings hook", "claude-settings.json"), ("codex", "codex-config.toml"), ("dsh", "dsh-mcp.json")):
-        assert f"handfest_check_sources {consumer} || exit 1" in guide and f'"$handfest_home/templates/{name}"' in guide, consumer
-    for path, tool in ((guidance.CODEX_README, "codex"), (guidance.DSH_README, "dsh")):
-        assert texts[path].count("expected_proxy=(") == 1 and f"handfest_check_sources {tool} || exit 1" in texts[path] and "Replace the **entire**" in texts[path]
+def test_transfer_roles(base: Path, real: str) -> None:
+    """Every role shows one decoded path and needs an answer typed after its prompt."""
+    skill = Home(base, real).skills["codex"].read_text(encoding="utf-8")
+    odd = base / "odd \x15 'dir'\t"
+    odd.mkdir()
+    (odd / "-file\t.pub").write_text("inert\n")
+    plain = base / "plain 'dir' ü"
+    plain.mkdir()
+    for role, path in (("home", plain), ("checkout", plain), ("binary", Path(real)), *((role, odd / "-file\t.pub") for role in ("principal", "agent", "draft", "destination"))):
+        record = invoke(skill, 'handfest_encode_path "$1"', base, str(path)).stdout
+        assert record == typed_path(path)
+        after = 'handfest_capture_identity "$handfest_path" && printf %s "$handfest_captured_id"' if role == "binary" else 'printf %s "$handfest_path"'
+        command = f"handfest_receive_path {role} && {after}"
+        for typed_ahead in (b"CONFIRM\n", b"CON"):
+            status, data, _ = guidance.terminal_invocation(skill, command, record + typed_ahead, b"\x04")
+            assert status and not data, (role, typed_ahead)
+        status, data, shown = guidance.terminal_invocation(skill, command, record)
+        assert status == 0 and data.decode() == (capture_bin_id(real) if role == "binary" else str(path)) and json.dumps(str(path)).encode() in shown, role
+    ok("SC-002 seven transfer roles with typed-ahead answers discarded and one fresh confirmation each")
 
 
-def test_published_texts() -> None:
-    """The guides name one procedure, all six consumers and no superseded instruction."""
-    guide = QUICKSTART_DOC.read_text(encoding="utf-8")
-    texts = {path: path.read_text(encoding="utf-8") for path in (
-        QUICKSTART_DOC, guidance.PLUGINS_README, guidance.CODEX_README, guidance.DSH_README, guidance.AGY_SKILL_SRC, guidance.CLAUDE_SKILL_SRC)}
-    for path, text in texts.items():
-        assert "--effective now" not in text and "handfest_load_public audit" not in text and "$pending_output" not in text and "/home/you/" not in text, path
-        assert "profile-reader.v1.confirmed" in text and ("handfest_revoke" in text or path == guidance.PLUGINS_README), path
-    later = guide[guide.index("## 3. Start"):]
-    assert not re.search(r"^\s*\./plugins/install\.sh\s*$", later, re.M), "no bare reinstall after setup"
-    drafts = re.findall(r"^handfest_draft \S+\.hf \S+\.json <<HANDFEST_DRAFT \|\| exit 1\n(HANDFEST v1\n.*?)^HANDFEST_DRAFT$", guide, re.M | re.S)
-    assert len(drafts) == 5
-    for body in drafts:
-        assert all(body.count(name) == 1 for name in ("$principal_name_q", "$principal_key_id", "$agent_name_q", "$agent_key_id")) and "`" not in body and "$(" not in body
-    check_qoder_slots(guide)
-    check_topologies_and_sources(guide, texts)
-    ok("SC-003 published guides: one procedure, five drafts, five Qoder slots, every topology and each consumer source")
+def test_refresh(base: Path, real: str) -> None:
+    """A guided refresh or legacy upgrade needs the active policy, runs the confirmed installer once and keeps that policy."""
+    bench = Bench(base, real)
+    trusted, decoy = (guidance.copy_sources(bench.home.base).parents[1] for _ in range(2))
+    for tree, words in ((trusted, "trusted tree"), (decoy, "decoy tree")):
+        with (tree / "plugins" / "agy" / "SKILL.md").open("a") as source:
+            source.write(f"\n{words}\n")
+    (decoy / "way").symlink_to(trusted / "docs")
+    checkout, policy = f"{decoy}/way/..", bench.root / "policy-map.json"
+    policy.write_bytes(b'{"tools":{"kept":{"action":"a.b","resource_kind":"k"}}}\n')
+    kept, block_ = policy.read_bytes(), guide_block("handfest_refresh || exit 1")
+    legacy = guide_block("unset handfest_root_id") + block_
+    assigned, bound = "\n".join(bench.program.split("\n")[:2]) + "\n", bench.program
+    environment = {"HANDFEST_HOME": "/decoy", "CDPATH": str(base)}
+    for route in ("bound", "legacy"):
+        bench.program = bound if route == "bound" else bound.replace(assigned, "")
+        words, typed = (block_, typed_path(checkout)) if route == "bound" else (legacy, typed_path(bench.root))
+        first = [b"CONFIRM\n"] if route == "bound" else [b"CONFIRM\n" + typed_path(checkout), b"CONFIRM\n"]
+        options = {"typed": typed, "extra": environment}
+        last = len(first) + 1
+
+        def stopped(code: str, change: Callable[[], object], at: int = last, answer: bytes = b"CONFIRM\n", changes: tuple = ()) -> None:
+            bench.home.skills["codex"].write_text("any installer run replaces this\n")
+            before = snapshot_tree(bench.home.user)
+            found = bench.stops(code, words, answers=[*first, answer], on_prompt=lambda number: change() if number == at else None, changes=changes, **options)
+            assert found.out == b"" and (changes or snapshot_tree(bench.home.user) == before), (route, code)
+
+        found = bench.passes(words, answers=[*first, b"CONFIRM\n"], **options)
+        assert found.prompts == last and assigned.encode() in found.out + b"\n" and policy.read_bytes() == kept
+        assert "\ntrusted tree\n" in bench.home.skills["codex"].read_text() and not (bench.home.user / ".handfest").exists()
+        stopped("adoption.consent.missing", lambda: None, answer=b"NO\n")
+        aside = bench.home.base / "aside"
+        for at in (1, last):
+            stopped("adoption.refresh.policy", lambda: policy.rename(aside), at)
+            assert not policy.exists(), "a lost policy is never replaced"
+            aside.rename(policy)
+        stopped("adoption.refresh.changed", lambda: policy.write_bytes(kept.replace(b"kept", b"lost")))
+        policy.write_bytes(kept)
+        stopped("adoption.refresh.source", lambda: (trusted / "plugins" / "install.sh").chmod(0o644), 1)
+        (trusted / "plugins" / "install.sh").chmod(0o755)
+        # Without its policy check the same loss lets the installer publish its example.
+        stopped("adoption.refresh.changed", lambda: policy.rename(aside), 1, changes=(("        require(policy)\n", ""),))
+        assert policy.read_bytes() == (REPO_ROOT / "plugins" / "policy-map.example.json").read_bytes()
+        aside.replace(policy)
+    bench.program = bound
+    found = bench.do(block_, answers=[b"CONFIRM\n"] * 2, changes=(('"${bound[0]}" --handfest-home "$handfest_home")"', '"${bound[0]}")"'),), typed=typed_path(checkout))
+    assert found.status == 0 and assigned.encode() not in found.out and (bench.home.user / ".handfest").is_dir(), "the omitted flag selects another home"
+    ok("SC-002 guided refresh and legacy upgrade: one confirmed installer, selected binding, and no run after a lost or changed policy")
+
+
+def test_setup_options(base: Path, real: str) -> None:
+    """Every published setup option gives one exact init vector, and an unsafe file or name gives none."""
+    bench = Bench(base, real)
+    (bench.root / "profile.json").unlink()
+    keys, prepare = bench.home.base / "keys 'x'", "handfest_prepare_init || exit 1\n"
+    keys.mkdir(mode=0o700)
+    for name in ("card.pub", "cred.json", "only-handle"):
+        (keys / name).write_text("inert\n")
+    receive = guide_block("handfest_receive_path principal || exit 1")
+    other = receive.replace("anchor_file ssh", "anchor_file principal")
+    known = (rule("keyid", None, b"ssh-sk-ed25519:00\n"),)
+
+    def option(snippet: str, before: str = "", **options) -> Terminal:
+        return bench.do(prepare + before + guide_block(snippet), rules=known, **options)
+
+    pair = '"$handfest_bin" keyid --%s "$principal_file"'
+    fingerprint = "0123456789abcdef0123456789ABCDEF01234567!"
+    trials = [("--key", keys / "new key", 'handfest_new_key "$new_key_path"', 'new_key_path=$1\n', {"args": (keys / "new key",)}),
+              ("--ssh-key", keys / "card", pair % "ssh-key", receive, {"typed": typed_path(f"{keys}/card")}),
+              ("--ssh-key", keys / "card.pub", pair % "ssh-key", receive, {"typed": typed_path(f"{keys}/./card.pub")}),
+              ("--fido2-cred", keys / "cred.json", pair % "fido2-cred", other, {"typed": typed_path(keys / "cred.json")}),
+              ("--gpg-key", fingerprint, '"$handfest_bin" keyid --gpg-key', "gpg_fpr=$1\n", {"args": (fingerprint,)}),
+              ("--piv-pubkey", keys / "card.pub", pair % "piv-pubkey", other, {"typed": typed_path(keys / "card.pub")}),
+              ("--webauthn-p256", bench.root / "biometric.json", "biometric.json new", "biometric_json='{\"bridge\":\"x\"}'\n", {})]
+    for flag, operand, snippet, before, options in trials:
+        found = option(snippet, before, **options)
+        assert found.status == 0 and bench.acted("init") == [["init", "--dir", str(bench.root), "--principal-name", "Valentin", flag, str(operand)]], (flag, found.refusal)
+    reserved = bench.root / "profile-reader.v1.confirmed"
+    for snippet, before, options in ((trials[0][2], trials[0][3], trials[0][4]), (trials[6][2], trials[6][3], {}), (trials[1][2], receive, {"typed": typed_path(keys / "only-handle")}),
+                                     (trials[4][2], "gpg_fpr=$1\n", {"args": ("01234",)}), *((pair % kind, text, {"typed": typed_path(reserved)}) for kind, text in (("ssh-key", receive), ("piv-pubkey", other)))):
+        assert option(snippet, before, **options).status != 0 and not bench.acted("init"), "an existing output or unsafe file gives no init"
+    enroll = "handfest_anchor_file new \"$new_handle.pub\""
+    assert option(enroll, "new_handle=$1\n", args=(keys / "fresh",)).status == 0 and bench.acted("ssh-keygen") == [["-t", "ed25519-sk", "-f", str(keys / "fresh")]]
+    for taken in ("card", "only-handle"):
+        assert option(enroll, "new_handle=$1\n", args=(keys / taken,)).status != 0 and not bench.acted("ssh-keygen"), "an existing name never enrolls"
+    write_profile(str(bench.root), bench.home.profile)
+    assert option(trials[4][2], "gpg_fpr=$1\n", args=(fingerprint,)).refusal == "setup.profile.present" and not bench.acted("init")
+    ok("SC-002 six published setup options: one exact init vector each, companion reuse, and no init or enrollment over existing names")
+
+
+def test_demo_steps(base: Path, real: str) -> None:
+    """The practice steps of Section 4 and the live vector of Section 5 use only the selected installation."""
+    bench = Bench(base, real)
+    start, end = "2026-11-28T08:00:00Z", "2026-11-28T16:00:00Z"
+    seconds = [calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ")) for moment in (start, end)]
+    head, draft, signed = "handfest_load_public || exit 1\n", bench.mandates / "demo-draft.hf", bench.mandates / "demo-root.signed.json"
+    bench.passes(head + guide_block("handfest_draft demo-draft.hf"))
+    text = draft.read_text(encoding="utf-8")
+    assert f"FROM human {quoted(bench.home.name)} (key: {PRINCIPAL})\n" in text and f"(key: {AGENT})\n" in text
+    limits = [f"--valid-from={start}", f"--valid-until={end}", "--out"]
+    for route, before, expected in (("request", 'handfest_socket=$1\n', ["request", "--socket", str(bench.socket), "--mandate", str(draft)]),
+                                    ("sign", "", ["sign", "--mandate", str(draft), f"--key={bench.home.signer}"])):
+        signed.unlink(missing_ok=True)
+        bench.passes(head + before + guide_block(f"handfest_{route} demo-draft.hf"), (bench.socket,), output=envelope(text, *seconds))
+        assert [call[:-1] for call in bench.acted(route)] == [[*expected, *limits]] and signed.is_file()
+    moment, one = "2026-11-28T12:00:00Z", rule("verify", None, ONE_HOP)
+    for snippet, target, words, reason, name in (("handfest_revoke demo-root", IDS[0], ["--mandate", str(signed)], "Session completed", "demo-root.revoked.json"),
+                                                 ("--reason='Agent key retired'", AGENT, ["--target-key", AGENT], "Agent key retired", "agent.revoked.json")):
+        body = envelope(revocation_text(bench.home.name, target, reason, at=moment), calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ")), LAST_SECOND)
+        bench.passes(head + f"reviewed_root_id=$1 revoke_at={moment}\n" + guide_block(snippet), (IDS[0],), rules=(one,), output=body)
+        assert [call[:-1] for call in bench.acted("revoke")] == [["revoke", *words, "--effective", moment, "--by-kind", "human", f"--by-name={bench.home.name}",
+                                                                  f"--reason={reason}", f"--key={bench.home.signer}", "--ledger", str(bench.ledger), "--out"]]
+        assert (bench.mandates / name).is_file()
+    bench.passes(guide_block('"$handfest_bin" audit \\\n  --ledger "$ledger_path"'))
+    assert bench.acted("audit")[-1] == ["audit", "--ledger", str(bench.ledger), "--actor-key", AGENT]
+    (bench.mandates / "live-fs.signed.json").write_text("{}\n")
+    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\")\n" + guide_block("handfest_verified_chain 1 --chain live-fs")
+    operands = (IDS[0], bench.stand_ins / "handfest-mcp", "/srv/shared", bench.project)
+    found = bench.passes(live + 'printf "%s\\n" "${expected_proxy[@]}"', operands, rules=(one,))
+    assert found.out.decode().splitlines() == proxy_vector(bench.root, "live-fs.signed.json", "staging-fs-policy-map.json", ("@modelcontextprotocol/server-filesystem", "/srv/shared"))
+    bench.stops("adoption.placement.exposed", live, (*operands[:3], bench.home.base), rules=(one,))
+    bench.ledger.rename(bench.home.base / "kept ledger")
+    bench.stops("reader.ledger.missing", live, operands, rules=(one,))
+    assert not bench.ledger.exists() and not bench.acted("audit", "verify")
+    ok("SC-005 published practice draft, request, signature, both revocations and audit, and the live vector of the selected home")
 
 
 def main() -> int:
     handfest_bin = guidance.locate_handfest_bin()
-    test_published_texts()
     test_reader_operations(handfest_bin)
     first = (test_writer_routes, test_validity_vectors, test_writer_outputs, test_output_controls, test_previews, test_replacements, test_races, test_changed_inputs,
-             test_chain_results, test_procedure_arguments, test_drafts, test_gate_sequence, test_witnessed_first_use, test_first_writes, test_client_configurations,
+             test_chain_results, test_procedure_arguments, test_drafts, test_gate_sequence, test_witnessed_first_use, test_first_writes, test_client_configurations, test_refresh, test_transfer_roles, test_setup_options, test_demo_steps,
              test_destinations, test_isolation, test_sources_and_sockets, test_live_mandates, test_hook_environment, test_service_adoption,
              test_codex_configurations, test_two_hosts, test_installed_copies)
     with tempfile.TemporaryDirectory(prefix="h") as td, ThreadPoolExecutor(max_workers=4) as pool:

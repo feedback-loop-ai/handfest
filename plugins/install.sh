@@ -360,7 +360,7 @@ GUIDE_SRC="${SCRIPT_DIR%/*}/docs/guides/quickstart.md"
 PROCEDURE_BEGIN='<!-- HANDFEST_OPERATOR_PROCEDURE_BEGIN -->'
 PROCEDURE_END='<!-- HANDFEST_OPERATOR_PROCEDURE_END -->'
 # SHA-256 of the reviewed procedure between those two lines. Change it only with a reviewed text.
-PROCEDURE_SHA256='23a898a3511689edc533b022247866530ea9784c00eb3bdb47ad7b8612147048'
+PROCEDURE_SHA256='dde8797de1e1bb387c1d20a9c6cea311142c02870202491e44caa198a4bdb71a'
 capture_source() {
   local src="$1" copy="$2"
   [[ ! -L "$src" && -f "$src" && -r "$src" && "$(stat_nlink "$src")" == 1 ]] || refuse_installation installer.source.invalid

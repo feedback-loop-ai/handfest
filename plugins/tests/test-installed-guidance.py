@@ -24,12 +24,14 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
 import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = REPO_ROOT / "plugins" / "install.sh"
@@ -85,22 +87,11 @@ def locate_handfest_bin() -> str:
         cand = REPO_ROOT / rel
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
-    proc = subprocess.run(
-        ["cargo", "build", "--locked", "--offline", "-p", "handfest-cli", "--bin", "handfest", "--message-format=json"],
-        cwd=REPO_ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=True,
-    )
-    for line in proc.stdout.splitlines():
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if obj.get("reason") == "compiler-artifact" and obj.get("executable"):
-            if Path(obj["executable"]).name == "handfest":
-                return obj["executable"]
+    command = ["cargo", "build", "--locked", "--offline", "-p", "handfest-cli", "--bin", "handfest", "--message-format=json"]
+    for line in subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.splitlines():
+        obj = json.loads(line)
+        if obj.get("reason") == "compiler-artifact" and Path(obj.get("executable") or "").name == "handfest":
+            return obj["executable"]
     raise RuntimeError("Could not locate handfest binary via Cargo JSON output")
 
 
@@ -124,63 +115,16 @@ def create_initialized_ledger(path: Path) -> None:
 
 def decode_bash_safe_quoted(expr: str) -> str:
     """Decode restricted single-quoted + adjacent $'\\xHH' Bash grammar as pure data."""
-    out = bytearray()
-    i, n = 0, len(expr)
-    assert n >= 2, f"empty bash literal: {expr!r}"
-    while i < n:
-        if expr[i] == "'":
-            j = expr.find("'", i + 1)
-            assert j != -1, f"unterminated single quote in {expr!r}"
-            out.extend(expr[i + 1 : j].encode("utf-8"))
-            i = j + 1
-        elif expr.startswith("\\'", i):
-            out.extend(b"'")
-            i += 2
-        elif expr.startswith("$'", i):
-            j = expr.find("'", i + 2)
-            assert j != -1, f"unterminated ANSI-C quote in {expr!r}"
-            body = expr[i + 2 : j]
-            k = 0
-            while k < len(body):
-                assert body[k : k + 2] == "\\x" and k + 4 <= len(body), f"unexpected ANSI-C escape: {body!r}"
-                out.append(int(body[k + 2 : k + 4], 16))
-                k += 4
-            i = j + 1
-        else:
-            raise AssertionError(f"unexpected token in restricted bash literal at {i}: {expr!r}")
-    return out.decode("utf-8")
+    words = re.findall(r"'[^']*'|\\'|\$'(?:\\x[0-9a-f]{2})+'", expr)
+    assert words and "".join(words) == expr, f"unexpected token in restricted bash literal: {expr!r}"
+    return b"".join(bytes.fromhex(word[2:-1].replace("\\x", "")) if word[0] == "$" else word.strip("'\\").encode() or b"'" * (word == "\\'") for word in words).decode("utf-8")
 
 
 def decode_systemd_quoted(raw: str) -> str:
     """Decode a systemd ExecStart double-quoted string with \\\\, \\\", %%, $$, \\xHH."""
-    out = bytearray()
-    i, n = 0, len(raw)
-    while i < n:
-        ch = raw[i]
-        if ch == "\\":
-            assert i + 1 < n
-            nxt = raw[i + 1]
-            if nxt in ("\\", '"'):
-                out.extend(nxt.encode("utf-8"))
-                i += 2
-            elif nxt == "x":
-                assert i + 4 <= n
-                out.append(int(raw[i + 2 : i + 4], 16))
-                i += 4
-            else:
-                raise AssertionError(f"unexpected systemd escape \\{nxt} in {raw!r}")
-        elif ch == "%":
-            assert i + 1 < n and raw[i + 1] == "%", f"unescaped % in {raw!r}"
-            out.extend(b"%")
-            i += 2
-        elif ch == "$":
-            assert i + 1 < n and raw[i + 1] == "$", f"unescaped $ in {raw!r}"
-            out.extend(b"$")
-            i += 2
-        else:
-            out.extend(ch.encode("utf-8"))
-            i += 1
-    return out.decode("utf-8")
+    words = re.findall(r'\\[\\"]|\\x[0-9a-f]{2}|%%|\$\$|[^\\"%$]', raw)
+    assert "".join(words) == raw, f"unexpected systemd escape in {raw!r}"
+    return b"".join(bytes.fromhex(word[2:]) if word.startswith("\\x") else word[-1].encode() for word in words).decode("utf-8")
 
 
 def assert_no_raw_terminal_controls(text: str, label: str) -> None:
@@ -189,12 +133,6 @@ def assert_no_raw_terminal_controls(text: str, label: str) -> None:
         if cp in (0x09, 0x0A):
             continue
         assert not (cp < 0x20 or cp == 0x7F or 0x80 <= cp <= 0x9F), (f"raw control U+{cp:04X} found in {label}")
-
-
-def extract_block(text: str, begin: str, end: str) -> str:
-    hits = list(re.finditer(rf"^{re.escape(begin)}\n(.*?)^{re.escape(end)}$", text, re.M | re.S))
-    assert len(hits) == 1, f"expected exactly 1 {begin}..{end} block, got {len(hits)}"
-    return hits[0].group(1)
 
 
 def extract_common_reader_from_installer() -> str:
@@ -225,17 +163,7 @@ def extract_rendered_assignments(text: str) -> tuple[str, str]:
 
 def cli_absolutize_lexical(path_str: str, cwd: str) -> str:
     """Mirror crates/handfest-cli/src/init.rs::absolutize_lexical_path."""
-    raw = path_str if path_str.startswith("/") else os.path.join(cwd, path_str)
-    parts: list[str] = []
-    for comp in raw.split("/"):
-        if comp in ("", "."):
-            continue
-        if comp == "..":
-            if parts:
-                parts.pop()
-        else:
-            parts.append(comp)
-    return "/" + "/".join(parts)
+    return "/" + os.path.normpath(os.path.join(cwd, path_str)).lstrip("/")
 
 
 def make_profile(
@@ -276,20 +204,8 @@ def run_installer(
     installer_path: Path = INSTALLER,
 ) -> subprocess.CompletedProcess[bytes]:
     env = {k: v for k, v in os.environ.items() if k not in ("HANDFEST_HOME", "CDPATH")}
-    env["HOME"] = fake_home
-    if env_override:
-        for k, v in env_override.items():
-            if v is None:
-                env.pop(k, None)
-            else:
-                env[k] = v
-    return subprocess.run(
-        ["bash", str(installer_path), *(args or [])],
-        cwd=cwd or str(REPO_ROOT),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    env = {k: v for k, v in {**env, "HOME": fake_home, **(env_override or {})}.items() if v is not None}
+    return subprocess.run(["bash", str(installer_path), *(args or [])], cwd=cwd or str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def skill_paths(fake_home: str) -> dict[str, Path]:
@@ -301,34 +217,19 @@ def skill_paths(fake_home: str) -> dict[str, Path]:
     }
 
 
+def proxy_operands(entry: dict[str, object]) -> dict[str, object]:
+    args = entry["args"]
+    flags = {"chain": "--chain", "ledger": "--ledger", "actor": "--actor-key", "policy": "--policy-map"}
+    return {"command": entry["command"], "args": args, **{name: args[args.index(flag) + 1] for name, flag in flags.items()}}
+
+
 def decode_templates(hf_home: str) -> dict[str, object]:
-    tdir = Path(hf_home) / "templates"
-    res: dict[str, object] = {}
-    for name in ("agy-mcp.json", "claude-mcp.json", "dsh-mcp.json"):
-        obj = json.loads((tdir / name).read_text(encoding="utf-8"))
-        args = obj["mcpServers"]["github-handfest"]["args"]
-        res[name] = {
-            "command": obj["mcpServers"]["github-handfest"]["command"],
-            "chain": args[args.index("--chain") + 1],
-            "ledger": args[args.index("--ledger") + 1],
-            "actor": args[args.index("--actor-key") + 1],
-            "policy": args[args.index("--policy-map") + 1],
-            "args": args,
-        }
-    codex = tomllib.loads((tdir / "codex-config.toml").read_text(encoding="utf-8"))
-    cargs = codex["mcp_servers"]["github_handfest"]["args"]
-    res["codex-config.toml"] = {
-        "command": codex["mcp_servers"]["github_handfest"]["command"],
-        "chain": cargs[cargs.index("--chain") + 1],
-        "ledger": cargs[cargs.index("--ledger") + 1],
-        "actor": cargs[cargs.index("--actor-key") + 1],
-        "policy": cargs[cargs.index("--policy-map") + 1],
-        "args": cargs,
-    }
-    cset = json.loads((tdir / "claude-settings.json").read_text(encoding="utf-8"))
-    cmd_str = cset["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    res["claude-settings.json"] = {"matcher": cset["hooks"]["PreToolUse"][0]["matcher"], "hook_argv": shlex.split(cmd_str)}
-    svc = (tdir / "handfest-approver.service").read_text(encoding="utf-8")
+    texts = {path.name: path.read_text(encoding="utf-8") for path in (Path(hf_home) / "templates").iterdir()}
+    res: dict[str, object] = {name: proxy_operands(json.loads(texts[name])["mcpServers"]["github-handfest"]) for name in ("agy-mcp.json", "claude-mcp.json", "dsh-mcp.json")}
+    res["codex-config.toml"] = proxy_operands(tomllib.loads(texts["codex-config.toml"])["mcp_servers"]["github_handfest"])
+    group = json.loads(texts["claude-settings.json"])["hooks"]["PreToolUse"][0]
+    res["claude-settings.json"] = {"matcher": group["matcher"], "hook_argv": shlex.split(group["hooks"][0]["command"])}
+    svc = texts["handfest-approver.service"]
     m = re.search(r'^ExecStart=%h/\.local/bin/handfest-approver --socket "((?:[^"\\]|\\.)+)" --key "((?:[^"\\]|\\.)+)" --prompt auto$', svc, re.M)
     assert m, f"ExecStart not matched in systemd template:\n{svc}"
     res["handfest-approver.service"] = {"raw": svc, "socket": decode_systemd_quoted(m.group(1)), "signer": decode_systemd_quoted(m.group(2))}
@@ -355,30 +256,20 @@ def check_skill_semantics(skill_text: str, expected_home: str, expected_root_id:
             errors.append(f"handfest_home mismatch: {got_home!r} != {expected_home!r}")
         if expected_root_id is not None and got_id != expected_root_id:
             errors.append(f"handfest_root_id mismatch: {got_id!r} != {expected_root_id!r}")
-    if re.search(r"(?<!or )(?<!consult )~/.handfest/mandates/", body):
-        errors.append("skill body hardcodes ~/.handfest/mandates/")
-    if re.search(r"(?<!or )(?<!consult )~/.handfest/state/", body):
-        errors.append("skill body hardcodes ~/.handfest/state/")
+    for name in ("mandates", "state"):
+        if re.search(rf"(?<!or )(?<!consult )~/.handfest/{name}/", body):
+            errors.append(f"skill body hardcodes ~/.handfest/{name}/")
     return errors
 
 
 def snapshot_tree(root: Path) -> dict[str, tuple[int, bytes | str]]:
     snap: dict[str, tuple[int, bytes | str]] = {}
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort()
-        filenames.sort()
-        dp = Path(dirpath)
-        st = os.lstat(dp)
-        snap[str(dp.relative_to(root))] = (stat.S_IMODE(st.st_mode), "DIR")
-        for fn in filenames:
-            fp = dp / fn
-            fst = os.lstat(fp)
-            if stat.S_ISLNK(fst.st_mode):
-                snap[str(fp.relative_to(root))] = (stat.S_IMODE(fst.st_mode), f"LNK:{os.readlink(fp)}")
-            elif stat.S_ISREG(fst.st_mode):
-                snap[str(fp.relative_to(root))] = (stat.S_IMODE(fst.st_mode), fp.read_bytes())
-            else:
-                snap[str(fp.relative_to(root))] = (stat.S_IMODE(fst.st_mode), f"SPECIAL:{fst.st_mode}")
+    for folder, _, files in os.walk(root, followlinks=False):
+        snap[os.path.relpath(folder, root)] = (stat.S_IMODE(os.lstat(folder).st_mode), "DIR")
+        for path in (Path(folder) / name for name in files):
+            st = os.lstat(path)
+            kept = f"LNK:{os.readlink(path)}" if stat.S_ISLNK(st.st_mode) else path.read_bytes() if stat.S_ISREG(st.st_mode) else f"SPECIAL:{st.st_mode}"
+            snap[os.path.relpath(path, root)] = (stat.S_IMODE(st.st_mode), kept)
     return snap
 
 
@@ -396,7 +287,7 @@ def invoke(skill, cmd, cwd, *args, extra_env=None, strict=True):
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C.UTF-8"}
     env.update(extra_env or {})
     body = ("set -euo pipefail\n" if strict else "") + reader_script(skill) + cmd
-    return subprocess.run(["bash", "-c", body, "_", *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    return subprocess.run(["bash", "-c", body, "_", *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, start_new_session=True)
 
 
 LOADERS = {"profile": "handfest_load_public", "audit": "handfest_load_audited", "revocation": "handfest_load_writable"}
@@ -423,44 +314,81 @@ printf "%s" "$handfest_init_dir"
 ''', cwd, handfest_bin, handfest_bin_id)
 
 
-def terminal_invocation(skill, command, record=b"", answer=b"CONFIRM\n"):
-    """Drive the installed Bash through its own controlling terminal with redirected stdin."""
-    master, slave = pty.openpty()
-    launcher = ("import fcntl, os, sys, termios\n"
-                "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
-                "os.set_inheritable(os.dup(0), True)\n"
-                "os.dup2(os.open(os.devnull, os.O_RDONLY), 0)\n"
-                "os.execlp('bash', 'bash', '-c', sys.argv[1])")
-    p = subprocess.Popen([sys.executable, "-I", "-c", launcher, reader_script(skill) + command],
-                         start_new_session=True, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    os.close(slave)
-    data = bytearray()
-    sent = False
-    try:
-        if record:
-            assert os.write(master, record) == len(record)
-        deadline = time.monotonic() + 10
-        while p.poll() is None and time.monotonic() < deadline:
-            if not select.select([master], [], [], 0.1)[0]:
+LAUNCHER = ("import fcntl, os, sys, termios\n"
+            "fcntl.ioctl(int(sys.argv[2]), termios.TIOCSCTTY, 0)\n"
+            "os.set_inheritable(int(sys.argv[2]), True)\n"
+            "os.execvp('bash', ['bash', '--noprofile', '--norc', '-c', open(sys.argv[1]).read(), '_', *sys.argv[3:]])")
+
+
+@dataclass
+class Terminal:
+    """Run Bash on its own terminal and answer each fresh confirmation prompt."""
+
+    home: SimpleNamespace
+    command: str
+    args: list[str] = ()
+    stdin: bytes = b""
+    typed: bytes = b""
+    answers: list[bytes] | None = None
+    on_prompt: Callable[[int], object] | None = None
+    script: str | None = None
+    extra: dict[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        home = self.home
+        self.shown, self.prompts = bytearray(), 0
+        program = home.base / "program.bash"
+        program.write_text("set -uo pipefail\n" + (self.script or home.script("agy")) + self.command, encoding="utf-8")
+        master, slave = pty.openpty()
+        os.write(master, self.typed)
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", LAUNCHER, str(program), str(slave), *self.args], start_new_session=True, pass_fds=(slave,), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, cwd=home.base,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": str(home.user), **(self.extra or {})})
+        os.close(slave)
+        try:
+            process.stdin.write(self.stdin)
+            process.stdin.close()
+            process.stdin = None
+            self._drive(process, master)
+            self.out, self.err = process.communicate(timeout=30)
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        self.status = process.returncode
+        assert b"Traceback" not in self.err, self.err.decode()
+
+    def _drive(self, process: subprocess.Popen[bytes], master: int) -> None:
+        deadline = time.monotonic() + 60
+        while process.poll() is None and time.monotonic() < deadline:
+            if not select.select([master], [], [], 0.05)[0]:
                 continue
             try:
-                chunk = os.read(master, 4096)
+                self.shown += os.read(master, 65536)
             except OSError:
-                break
-            if not chunk:
-                break
-            data.extend(chunk)
-            if not sent and b"Type CONFIRM now:" in data:
-                assert os.write(master, answer) == len(answer)
-                sent = True
-        out, err = p.communicate(timeout=3)
-        assert b"Traceback" not in err
-        return p.returncode, out, bytes(data)
-    finally:
-        os.close(master)
-        if p.poll() is None:
-            p.kill()
-            p.wait()
+                return
+            if self.shown.count(b"Type CONFIRM now:") > self.prompts:
+                self.prompts += 1
+                if self.on_prompt:
+                    self.on_prompt(self.prompts)
+                with (self.home.base / "log").open("a") as log:
+                    log.write(json.dumps({"key": "consent"}) + "\n")
+                answer = (self.answers or [b"CONFIRM\n"] * self.prompts)[self.prompts - 1]
+                os.write(master, answer)
+
+    @property
+    def refusal(self) -> str:
+        return self.err.decode("utf-8").strip()
+
+
+def terminal_invocation(skill, command, record=b"", answer=b"CONFIRM\n"):
+    """Drive the installed Bash through its own controlling terminal with redirected stdin."""
+    with tempfile.TemporaryDirectory() as td:
+        place = SimpleNamespace(base=Path(td), user=Path(td))
+        done = Terminal(place, command, typed=record, answers=[answer], script=reader_script(skill))
+        return done.status, done.out, bytes(done.shown)
 
 
 def test_path_transfer(base, skill):
@@ -544,6 +472,7 @@ def test_t006_selection_escaping_and_provisioning(handfest_bin: str) -> None:
         ok("SC-001 selection matrix, special chars, template decoding, and description-only reversion controls")
 
         test_installation_controls(base, inv_cwd)
+        test_escaping_controls(base)
 
         test_confirmation_record_binding(base, handfest_bin, later_cwd)
 
@@ -586,8 +515,15 @@ def test_t007_legacy_bootstrap_worktree_and_pty(handfest_bin: str, legacy_tree: 
             assert json.loads((custom_leg / "profile.json").read_text(encoding="utf-8")) == cprof
             assert json.loads((def_home / "profile.json").read_text(encoding="utf-8")) == def_prof
             st_l = os.stat(custom_leg)
-            for sk_name, sk_path in skill_paths(str(fhome)).items():
-                assert check_skill_semantics(sk_path.read_text(encoding="utf-8"), str(custom_leg), f"{st_l.st_dev}:{st_l.st_ino}") == []
+            create_initialized_ledger(custom_leg / "state" / "handfest-ledger.sqlite")
+            for provisioned in (False, True):
+                for sk_path in skill_paths(str(fhome)).values():
+                    upgraded = sk_path.read_text(encoding="utf-8")
+                    assert check_skill_semantics(upgraded, str(custom_leg), f"{st_l.st_dev}:{st_l.st_ino}") == []
+                    looked = run_extracted_skill_lookup(upgraded, str(later_cwd))
+                    assert (looked.returncode == 0) == provisioned and (cprof["agent_key_id"].encode() in looked.stdout) == provisioned, looked.stderr
+                if not provisioned:
+                    assert run_provision_block(upgraded, handfest_bin, bin_id, str(later_cwd)).returncode == 0
             ok("SC-002 legacy prepare-pin 3-skill failure control (5403C11) and corrected upgrade pass")
         else:
             not_run("SC-002 legacy control 5403C11 and its real upgrade", "no historical tree was given on the command line")
@@ -671,11 +607,9 @@ def test_t008_compatibility_modes_and_refusals() -> None:
         assert "Restart=on-failure" in svc_raw and "RestartSec=2" in svc_raw and "WantedBy=default.target" in svc_raw
         assert "compat-$${USER}-100%%-home" in svc_raw
         assert stat.S_IMODE(os.lstat(custom / "hooks" / "pre-tool-use.sh").st_mode) == 0o755
-        for rel in (
-            "agy-mcp.json", "claude-mcp.json", "claude-settings.json",
-            "codex-config.toml", "dsh-mcp.json", "policy-map.example.json", "handfest-approver.service",
-        ):
-            assert stat.S_IMODE(os.lstat(custom / "templates" / rel).st_mode) == 0o644
+        modes = {path.name: stat.S_IMODE(os.lstat(path).st_mode) for path in (custom / "templates").iterdir()}
+        assert modes == dict.fromkeys(("agy-mcp.json", "claude-mcp.json", "claude-settings.json", "codex-config.toml", "dsh-mcp.json",
+                                       "policy-map.example.json", "handfest-approver.service"), 0o644)
 
         # Repeat install after editing policy-map.json and writing profile.json
         edited_policy = '{"tools":{"custom_edited":true}}\n'
@@ -712,8 +646,7 @@ def run_profile_py_direct(
     operation: tuple[str, ...] = ("ordinary",),
 ) -> subprocess.CompletedProcess[bytes]:
     cmd = [sys.executable, "-I", "-", profile_path, handfest_bin, root_id, bin_id, *operation]
-    return subprocess.run(cmd, input=reader_program().encode("utf-8"), cwd=cwd, env={**os.environ, **(extra_env or {})},
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+    return subprocess.run(cmd, input=reader_program().encode("utf-8"), cwd=cwd, env={**os.environ, **(extra_env or {})}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
 
 
 def test_transport(skill, later, selected):
@@ -888,14 +821,9 @@ def test_t009_t010_deep_controls(handfest_bin: str) -> None:
         rec_log = base / "probe-calls.jsonl"
         rec_prog = rec_dir / "handfest"
         rec_prog.write_text(
-            f'#!/usr/bin/env python3\nimport json, os, sys\n'
-            f'data = sys.stdin.buffer.read()\n'
-            f'with open({str(rec_log)!r}, "a", encoding="utf-8") as fh:\n'
+            f'#!/usr/bin/env python3\nimport json, os, sys\ndata = sys.stdin.buffer.read()\nwith open({str(rec_log)!r}, "a", encoding="utf-8") as fh:\n'
             f'    fh.write(json.dumps({{"argv": sys.argv, "stdin": data.decode("utf-8")}}) + "\\n")\n'
-            f'if os.environ.get("FORCE_PROBE_FAIL") == "1": sys.exit(2)\n'
-            f'sys.stdout.buffer.write(data)\n',
-            encoding="utf-8",
-        )
+            f'if os.environ.get("FORCE_PROBE_FAIL") == "1": sys.exit(2)\nsys.stdout.buffer.write(data)\n', encoding="utf-8")
         os.chmod(rec_prog, 0o755)
         chosen_dot = f"{rec_dir}/./handfest"
         bid_dot = capture_bin_id(chosen_dot)
@@ -986,6 +914,9 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
     write_profile(str(alias_a), custom_prof)
     create_initialized_ledger(real_a / "state" / "handfest-ledger.sqlite")
 
+    def copy(name: str) -> str:
+        return skill_paths(str(fhome_p))[name].read_text(encoding="utf-8")
+
     for sk_name, sk_path in skill_paths(str(fhome_p)).items():
         res_pre = run_extracted_skill_lookup(sk_path.read_text(encoding="utf-8"), str(later_cwd))
         assert res_pre.returncode != 0 and res_pre.stdout == b"", f"{sk_name} should fail before provisioning"
@@ -1002,20 +933,16 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
 
     chosen_with_dot = f"{bin_dir}/./handfest"
     bin_id_dot = capture_bin_id(chosen_with_dot)
-    bad_prov = run_provision_block(skill_paths(str(fhome_p))["agy"].read_text(encoding="utf-8"), str(custom_bin), bin_id_dot, str(later_cwd))
+    bad_prov = run_provision_block(copy("agy"), str(custom_bin), bin_id_dot, str(later_cwd))
     assert bad_prov.returncode != 0 and not (real_a / "profile-reader.v1.confirmed").exists()
-    good_prov = run_provision_block(skill_paths(str(fhome_p))["agy"].read_text(encoding="utf-8"), chosen_with_dot, bin_id_dot, str(later_cwd))
+    good_prov = run_provision_block(copy("agy"), chosen_with_dot, bin_id_dot, str(later_cwd))
     assert good_prov.returncode == 0, good_prov.stderr.decode()
     rec_file = real_a / "profile-reader.v1.confirmed"
     assert stat.S_IMODE(os.lstat(rec_file).st_mode) == 0o600 and os.lstat(rec_file).st_nlink == 1
-    assert run_provision_block(skill_paths(str(fhome_p))["agy"].read_text(encoding="utf-8"), chosen_with_dot, bin_id_dot, str(later_cwd)).returncode != 0
+    assert run_provision_block(copy("agy"), chosen_with_dot, bin_id_dot, str(later_cwd)).returncode != 0
 
     for sk_name, sk_path in skill_paths(str(fhome_p)).items():
-        res = run_extracted_skill_lookup(
-            sk_path.read_text(encoding="utf-8"),
-            str(later_cwd),
-            extra_env={"PATH": f"{decoy_path_dir}:{os.environ['PATH']}"},
-        )
+        res = run_extracted_skill_lookup(sk_path.read_text(encoding="utf-8"), str(later_cwd), extra_env={"PATH": f"{decoy_path_dir}:{os.environ['PATH']}"})
         assert res.returncode == 0, f"{sk_name} unattended lookup failed: {res.stderr.decode()}"
         lines = res.stdout.decode("utf-8").splitlines()
         assert lines[0] == f'OUT:{json.dumps(custom_prof["principal_name"], ensure_ascii=False)}'
@@ -1025,14 +952,14 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
         assert lines[9] == f"BIN:{chosen_with_dot}"
 
     os.chmod(rec_file, 0o644)
-    assert run_extracted_skill_lookup(skill_paths(str(fhome_p))["agy"].read_text(encoding="utf-8"), str(later_cwd)).returncode != 0
+    assert run_extracted_skill_lookup(copy("agy"), str(later_cwd)).returncode != 0
     os.chmod(rec_file, 0o600)
     tmp_bin = bin_dir / "handfest.new"
     shutil.copy2(custom_bin, tmp_bin)
     os.replace(tmp_bin, custom_bin)
-    assert run_extracted_skill_lookup(skill_paths(str(fhome_p))["claude"].read_text(encoding="utf-8"), str(later_cwd)).returncode != 0
+    assert run_extracted_skill_lookup(copy("claude"), str(later_cwd)).returncode != 0
     rec_file.unlink()
-    assert run_provision_block(skill_paths(str(fhome_p))["agy"].read_text(encoding="utf-8"), str(custom_bin), capture_bin_id(str(custom_bin)), str(later_cwd)).returncode == 0
+    assert run_provision_block(copy("agy"), str(custom_bin), capture_bin_id(str(custom_bin)), str(later_cwd)).returncode == 0
     for sub in ("mandates", "state", "hooks", "templates"):
         (real_b / sub).mkdir(exist_ok=True)
     write_profile(str(real_b), make_profile(str(real_b), principal_name="InstB", agent_key_id="ed25519:" + "44" * 32))
@@ -1044,7 +971,7 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
         assert r_repoint.returncode != 0 and r_repoint.stdout == b"", f"{sk_name} allowed repointed alias!"
     alias_a.unlink()
     alias_a.symlink_to(real_a)
-    assert run_extracted_skill_lookup(skill_paths(str(fhome_p))["codex"].read_text(encoding="utf-8"), str(later_cwd)).returncode == 0
+    assert run_extracted_skill_lookup(copy("codex"), str(later_cwd)).returncode == 0
     ok("SC-001 provisioning, /./ spelling, unattended 3-skill lookup, executable replacement, and two-session alias refusal")
 
 
@@ -1056,19 +983,11 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
 
     for sub in ("mandates", "state", "hooks", "templates"):
         git_marker = real_target / sub / ".git"
-        for kind in ("dir", "file", "dangling"):
-            if kind == "dir":
-                git_marker.mkdir()
-            elif kind == "file":
-                git_marker.write_text("gitdir: /nonexistent\n", encoding="utf-8")
-            else:
-                git_marker.symlink_to("/nonexistent-git-target")
+        for make in (git_marker.mkdir, lambda: git_marker.write_text("gitdir: /nonexistent\n"), lambda: git_marker.symlink_to("/nonexistent-git-target")):
+            make()
             rb = check()
-            assert rb.returncode != 0 and rb.stdout == b"", f"worktree {sub}/.git ({kind}) not rejected"
-            if kind == "dir":
-                git_marker.rmdir()
-            else:
-                git_marker.unlink()
+            assert rb.returncode != 0 and rb.stdout == b"", f"worktree {sub}/.git not rejected"
+            git_marker.rmdir() if git_marker.is_dir() else git_marker.unlink()
     assert check().returncode == 0
     root_git = real_target / ".git"
     root_git.mkdir()
@@ -1079,14 +998,10 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
     peer_agent = base / "peer-agent.key.json"
     peer_agent.write_text("{}\n", encoding="utf-8")
     sel_agent = real_target / "agent.key.json"
-    os.link(peer_agent, sel_agent)
-    assert check().returncode != 0
-    sel_agent.unlink()
-    sel_agent.symlink_to(peer_agent)
-    assert check().returncode != 0
-    sel_agent.unlink()
-    sel_agent.write_text("{}\n", encoding="utf-8")
-    assert check().returncode != 0
+    for make in (lambda: os.link(peer_agent, sel_agent), lambda: sel_agent.symlink_to(peer_agent), lambda: sel_agent.write_text("{}\n")):
+        sel_agent.unlink(missing_ok=True)
+        make()
+        assert check().returncode != 0
     reuse = 'handfest_prepare_init --reuse-agent && printf %s "$handfest_init_dir"'
     status, value, _ = terminal_invocation(sk_txt, reuse, answer=b"NO\n")
     assert status and not value
@@ -1097,15 +1012,11 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
     peer_ledger = base / "peer.sqlite"
     create_initialized_ledger(peer_ledger)
     sel_ledger = real_target / "state" / "handfest-ledger.sqlite"
-    os.link(peer_ledger, sel_ledger)
-    assert check().returncode != 0
-    sel_ledger.unlink()
-    sel_ledger.symlink_to(peer_ledger)
-    assert check().returncode != 0
-    sel_ledger.unlink()
-    sel_ledger.write_bytes(b"")
-    assert check().returncode != 0
-    sel_ledger.unlink()
+    for make in (lambda: os.link(peer_ledger, sel_ledger), lambda: sel_ledger.symlink_to(peer_ledger), lambda: sel_ledger.symlink_to("/nonexistent"),
+                 sel_ledger.mkdir, lambda: sel_ledger.write_bytes(b"")):
+        make()
+        assert check().returncode != 0
+        sel_ledger.rmdir() if sel_ledger.is_dir() else sel_ledger.unlink()
     create_initialized_ledger(sel_ledger)
     assert check().returncode == 0
 
@@ -1125,6 +1036,7 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
     ok("SC-002 default agent preflight, ledger-before-bootstrap, and unprivileged effective setup access")
 
     test_path_transfer(base, sk_txt)
+    test_guard_controls(base, handfest_bin)
 
 
 def test_preflight_refusals(base) -> None:
@@ -1155,17 +1067,12 @@ def test_preflight_refusals(base) -> None:
     peer_file = peer / "marker.json"
     peer_file.write_text('{"peer":true}\n', encoding="utf-8")
     snap_peer = snapshot_tree(peer)
-    for sub in ("mandates", "state", "hooks", "templates"):
-        bad_h = base / f"bad-child-{sub}"
-        bad_h.mkdir()
-        (bad_h / sub).symlink_to(peer)
-        assert run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)]).returncode != 0
-        (bad_h / sub).unlink()
-        (bad_h / sub).symlink_to("/nonexistent-dangling")
-        assert run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)]).returncode != 0
-        (bad_h / sub).unlink()
-        (bad_h / sub).write_text("regular-file", encoding="utf-8")
-        assert run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)]).returncode != 0
+    for sub, bad_h in ((sub, place) for sub in ("mandates", "state", "hooks", "templates") for place in (base / f"bad-child-{sub}", fhome_r / ".handfest")):
+        bad_h.mkdir(exist_ok=True)
+        for make in (lambda: (bad_h / sub).symlink_to(peer), lambda: (bad_h / sub).symlink_to("/nonexistent-dangling"), lambda: (bad_h / sub).write_text("regular-file")):
+            make()
+            assert run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)] if bad_h.parent == base else []).returncode != 0
+            (bad_h / sub).unlink()
     # Hard-linked policy-map.json refused
     hl_h = base / "bad-hardlink-policy"
     hl_h.mkdir()
@@ -1191,36 +1098,17 @@ def test_preflight_refusals(base) -> None:
 
 
 def test_invalid_profile_encodings(bin_id, handfest_bin, later, pf, ppath, root_id, valid_prof) -> None:
-    bad_raws: list[tuple[str, str]] = [
-        ("dup-agent-1", json.dumps(valid_prof)[:-1] + ', "agent_key_id": "ed25519:' + "99" * 32 + '"}'),
-        ("dup-agent-esc", json.dumps(valid_prof)[:-1] + ', "agent\\u005fkey_id": "ed25519:' + "99" * 32 + '"}'),
-        ("dup-schema", json.dumps(valid_prof)[:-1] + ', "schema": "handfest.profile/v1"}'),
-        ("wrong-schema", json.dumps({**valid_prof, "schema": "handfest.profile/v2"})),
-        ("non-object", '["not", "an", "object"]'),
-        ("missing-field", json.dumps({k: v for k, v in valid_prof.items() if k != "signer_hint"})),
-        ("extra-field", json.dumps({**valid_prof, "unexpected": "x"})),
-        ("nonstring-field", json.dumps({**valid_prof, "agent_name": 42})),
-        ("unknown-signer", json.dumps({**valid_prof, "signer_kind": "unknown-kind"})),
-        ("embedded-lf", json.dumps({**valid_prof, "agent_name": "ok-prefix\nevil-suffix"})),
-        ("embedded-nul", json.dumps({**valid_prof, "agent_name": "ok-prefix\x00evil-suffix"})),
-        ("embedded-cr", json.dumps({**valid_prof, "agent_name": "ok-prefix\revil-suffix"})),
-        ("empty-val", json.dumps({**valid_prof, "agent_name": ""})),
-        ("blank-ws", json.dumps({**valid_prof, "principal_name": " \u2003 "})),
-        ("cc-tab", json.dumps({**valid_prof, "principal_name": "a\tb"})),
-        ("cc-nel", json.dumps({**valid_prof, "agent_name": "a\u0085b"})),
-        ("equal-ids", json.dumps({**valid_prof, "agent_key_id": valid_prof["principal_key_id"]})),
-        ("placeholder-agent-1", json.dumps({**valid_prof, "agent_key_id": "ed25519:<agent-public-key-hex>"})),
-        ("placeholder-agent-2", json.dumps({**valid_prof, "agent_key_id": "ed25519:<agent-pub-hex>"})),
-        ("placeholder-prin", json.dumps({**valid_prof, "principal_key_id": "ed25519:<principal-pub-hex>"})),
-        ("placeholder-hex", json.dumps({**valid_prof, "agent_key_id": "ssh-sk-ed25519:<hex>"})),
-        ("bad-id-no-colon", json.dumps({**valid_prof, "agent_key_id": "fixture-agent"})),
-        ("bad-id-digit", json.dumps({**valid_prof, "agent_key_id": "1bad:abcd"})),
-        ("bad-id-delim", json.dumps({**valid_prof, "agent_key_id": "ed25519:aa),extra"})),
-        ("bad-id-space", json.dumps({**valid_prof, "agent_key_id": "ed25519:aa bb"})),
-        ("rel-mandates", json.dumps({**valid_prof, "mandates_dir": "mandates"})),
-        ("rel-ledger", json.dumps({**valid_prof, "ledger_path": "state/handfest-ledger.sqlite"})),
-        ("rel-policy", json.dumps({**valid_prof, "policy_map_path": "policy-map.json"})),
-    ]
+    text = json.dumps(valid_prof)
+    bad_raws = [("non-object", '["not", "an", "object"]'), ("missing-field", json.dumps({k: v for k, v in valid_prof.items() if k != "signer_hint"}))]
+    bad_raws += [(f"dup-{line}", f"{text[:-1]}, {line}}}") for line in ('"agent_key_id": "ed25519:99"', '"agent\\u005fkey_id": "ed25519:99"', '"schema": "handfest.profile/v1"')]
+    bad_raws += [(f"{name}-{value!r}", json.dumps({**valid_prof, name: value})) for name, value in (
+        ("schema", "handfest.profile/v2"), ("unexpected", "x"), ("agent_name", 42), ("signer_kind", "unknown-kind"),
+        ("agent_name", "ok-prefix\nevil-suffix"), ("agent_name", "ok-prefix\x00evil-suffix"), ("agent_name", "ok-prefix\revil-suffix"),
+        ("agent_name", ""), ("principal_name", " \u2003 "), ("principal_name", "a\tb"), ("agent_name", "a\u0085b"),
+        ("agent_key_id", valid_prof["principal_key_id"]), ("agent_key_id", "ed25519:<agent-public-key-hex>"), ("agent_key_id", "ed25519:<agent-pub-hex>"),
+        ("principal_key_id", "ed25519:<principal-pub-hex>"), ("agent_key_id", "ssh-sk-ed25519:<hex>"), ("agent_key_id", "fixture-agent"),
+        ("agent_key_id", "1bad:abcd"), ("agent_key_id", "ed25519:aa),extra"), ("agent_key_id", "ed25519:aa bb"),
+        ("mandates_dir", "mandates"), ("ledger_path", "state/handfest-ledger.sqlite"), ("policy_map_path", "policy-map.json"))]
     for cp in FORBIDDEN_DISPLAY_CHARS:
         bad_raws.append((f"wysiwys-p-{cp:04x}", json.dumps({**valid_prof, "principal_name": f"A{chr(cp)}B"})))
         bad_raws.append((f"wysiwys-a-{cp:04x}", json.dumps({**valid_prof, "agent_name": f"A{chr(cp)}B"})))
@@ -1651,8 +1539,7 @@ def constructed_legacy(user: Path, home: Path) -> None:
     for path in skill_paths(str(user)).values():
         path.parent.mkdir(parents=True)
         path.write_text("---\nname: handfest\ndescription: legacy\n---\nRead ~/.handfest/profile.json\n")
-    for name in ("agy-mcp.json", "claude-mcp.json", "claude-settings.json", "codex-config.toml", "dsh-mcp.json",
-                 "handfest-approver.service", "policy-map.example.json"):
+    for name in ("agy-mcp.json", "claude-mcp.json", "claude-settings.json", "codex-config.toml", "dsh-mcp.json", "handfest-approver.service", "policy-map.example.json"):
         (home / "templates" / name).write_text("{}\n")
     (home / "hooks" / "pre-tool-use.sh").write_text("#!/bin/sh\nexit 2\n")
     (home / "hooks" / "pre-tool-use.sh").chmod(0o755)
@@ -1896,8 +1783,7 @@ def test_setup_locations(base: Path, maker, real: str) -> None:
 
     def offer(route: object, state: str = "existing", script: str = use, change: tuple[str, str] = ("", "")):
         body = reader_script(skill).replace(*change, 1) + script
-        return recorded(home, [record], lambda: subprocess.run(
-            ["bash", "-c", body, "_", state, str(route)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30))
+        return recorded(home, [record], lambda: subprocess.run(["bash", "-c", body, "_", state, str(route)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30))
 
     os.unlink(side / "twin")
     for route in routes:
@@ -1932,8 +1818,7 @@ def test_reservation(handfest_bin: str, legacy_tree: Path | None) -> None:
         base, jobs, shapes = Path(td), [], []
         for name, maker in makers.items():
             fixture = Legacy(base, maker, None)
-            shapes.append({(root, path): (mode, value == "DIR") for root in ("user", "legacy home")
-                           for path, (mode, value) in snapshot_tree(fixture.base / root).items()})
+            shapes.append({(root, path): (mode, value == "DIR") for root in ("user", "legacy home") for path, (mode, value) in snapshot_tree(fixture.base / root).items()})
             jobs += [pool.submit(test_occupied_name, base, maker, handfest_bin), pool.submit(test_evidence_rules, base, maker),
                      pool.submit(test_routed_homes, base, maker), pool.submit(test_setup_locations, base, maker, handfest_bin)]
         assert all(shape == shapes[0] for shape in shapes), "the constructed home drifted from the historical one"
@@ -1945,6 +1830,56 @@ def test_reservation(handfest_bin: str, legacy_tree: Path | None) -> None:
         not_run("SC-010 open and read observations, with the failing control of trial 4", "this platform has no inotify")
 
 
+REVIEWED_AGENT = "ed25519:" + "22" * 32
+
+
+def proxy_vector(root: Path, chain: str = "root.signed.json", policy: str = "policy-map.json", tail: tuple[str, ...] = ("@modelcontextprotocol/server-github",)) -> list[str]:
+    return ["handfest-mcp", "--chain", f"{root}/mandates/{chain}", "--ledger", f"{root}/state/handfest-ledger.sqlite", "--actor-key", REVIEWED_AGENT,
+            "--policy-map", f"{root}/{policy}", "--", "npx", "-y", *tail]
+
+
+def check_qoder_slots(guide: str) -> None:
+    """The five published Qoder slots fill one exact proxy vector, and each decoy changes it."""
+    qoder, = [json.loads(text) for text in re.findall(r"```json\n(.*?)^```$", guide, re.M | re.S) if "staging-fs-handfest" in text]
+    entry, slots = qoder["mcpServers"]["staging-fs-handfest"], dict(re.findall(r'^- `"(<SELECTED_[A-Z_]+>)"` -> `"([^"]+)"`', guide, re.M))
+    values = {"$mandates_dir": "/h/mandates", "$ledger_path": "/h/state/handfest-ledger.sqlite", "$agent_key_id": REVIEWED_AGENT, "$handfest_home": "/h", "$handfest_staging": "/srv/shared"}
+    filled = [entry["command"], *(re.sub(r"\$\w+", lambda name: values[name[0]], slots.get(word, word)) for word in entry["args"])]
+    assert "env" not in entry and filled == proxy_vector(Path("/h"), "live-fs.signed.json", "staging-fs-policy-map.json", ("@modelcontextprotocol/server-filesystem", "/srv/shared"))
+    for place in range(len(slots)):
+        name = list(slots)[place]
+        assert [entry["command"], *(re.sub(r"\$\w+", lambda word: values[word[0]], {**slots, name: "/decoy"}.get(word, word)) for word in entry["args"])] != filled
+
+
+def check_topologies_and_sources(guide: str, texts: dict[Path, str]) -> None:
+    """Each topology names its procedure, and each consumer its own template."""
+    for section, needs in (("### 6.1", "shared-procedure"), ("### 6.2", "background-service"), ("#### Mode 3a", "background-service"),
+                           ("#### Mode 3b", "handfest_import_public"), ("### 6.4", "shared-procedure")):
+        part = guide.split(section + " ", 1)[1].split("\n###", 1)[0].split("\n---", 1)[0]
+        assert needs in part, section
+    for consumer, name in (("agy", "agy-mcp.json"), ("claude", "claude-mcp.json"), ("settings hook", "claude-settings.json"), ("codex", "codex-config.toml"), ("dsh", "dsh-mcp.json")):
+        assert f"handfest_check_sources {consumer} || exit 1" in guide and f'"$handfest_home/templates/{name}"' in guide, consumer
+    for path, tool in ((CODEX_README, "codex"), (DSH_README, "dsh")):
+        assert texts[path].count("expected_proxy=(") == 1 and f"handfest_check_sources {tool} || exit 1" in texts[path] and "Replace the **entire**" in texts[path]
+
+
+def test_published_texts() -> None:
+    """The guides name one procedure, all six consumers and no superseded instruction."""
+    guide = QUICKSTART_DOC.read_text(encoding="utf-8")
+    texts = {path: path.read_text(encoding="utf-8") for path in (QUICKSTART_DOC, PLUGINS_README, CODEX_README, DSH_README, AGY_SKILL_SRC, CLAUDE_SKILL_SRC)}
+    for path, text in texts.items():
+        assert "--effective now" not in text and "handfest_load_public audit" not in text and "$pending_output" not in text and "/home/you/" not in text, path
+        assert "profile-reader.v1.confirmed" in text and ("handfest_revoke" in text or path == PLUGINS_README), path
+    later = guide[guide.index("## 3. Start"):]
+    assert not re.search(r"^\s*\./plugins/install\.sh\s*$", later, re.M), "no bare reinstall after setup"
+    drafts = re.findall(r"^handfest_draft \S+\.hf \S+\.json <<HANDFEST_DRAFT \|\| exit 1\n(HANDFEST v1\n.*?)^HANDFEST_DRAFT$", guide, re.M | re.S)
+    assert len(drafts) == 5
+    for body in drafts:
+        assert all(body.count(name) == 1 for name in ("$principal_name_q", "$principal_key_id", "$agent_name_q", "$agent_key_id")) and "`" not in body and "$(" not in body
+    check_qoder_slots(guide)
+    check_topologies_and_sources(guide, texts)
+    ok("SC-003 published guides: one procedure, five drafts, five Qoder slots, every topology and each consumer source")
+
+
 def run_operator_proofs(handfest_bin: str) -> None:
     """Run the operator module in its own isolated Python. A missing or failing module fails this proof."""
     module = Path(__file__).resolve().with_name("test-operator-handoffs.py")
@@ -1953,11 +1888,88 @@ def run_operator_proofs(handfest_bin: str) -> None:
         raise RuntimeError(f"operator handoff proofs failed with status {done.returncode}")
 
 
+def test_escaping_controls(base: Path) -> None:
+    """A removed, doubled or partial escape loses exactly the decoded path that depends on it."""
+    chosen = str(base / "esc \x0c1 \u009b4 \\u000c ü")
+    control, c1 = 'fmt+="\\\\\\\\u00${hh}"', "b2 >= 0x80 && b2 <= 0x9F"
+
+    def decoded(script: Path) -> tuple[bool, bool]:
+        user = Path(tempfile.mkdtemp(prefix="esc-", dir=base))
+        done = run_installer(str(user), ["--handfest-home", chosen], installer_path=script)
+        assert done.returncode == 0, done.stderr
+        found = []
+        for read in (lambda: {decode_templates(chosen)[name]["chain"] for name in ("agy-mcp.json", "codex-config.toml")} == {f"{chosen}/mandates/root.signed.json"},
+                     lambda: assert_no_raw_terminal_controls(done.stdout.decode(), "handoff") is None and extract_rendered_assignments(done.stdout.decode())[0] == chosen):
+            try:
+                found.append(read())
+            except (AssertionError, ValueError):
+                found.append(False)
+        return found[0], found[1]
+
+    assert decoded(INSTALLER) == (True, True)
+    for old, new, expected in ((control, 'fmt+="\\\\x${hh}"', (False, True)), (control, control.replace("u00", "\\\\\\\\u00"), (False, True)), (c1, "0", (True, False)),
+                               ('fmt+="\\x27\\x24\\x27\\\\\\\\xc2\\\\\\\\x${hh2}', 'fmt+="\\xc2\\x27\\x24\\x27\\\\\\\\x${hh2}', (True, False))):
+        assert decoded(altered_installer(base, old, new)) == expected, (old, new)
+    assert decoded(INSTALLER) == (True, True)
+    ok("SC-001 removed, doubled and partial escapes each lose the path that depends on them")
+
+
+def test_guard_controls(base: Path, real: str) -> None:
+    """All four copies hold in both shells, and each removed access guard loses only its own refusal."""
+    user, home, repo = base / "guard user", base / "guard home", base / "repo"
+    for path in (user, repo / ".git"):
+        path.mkdir(parents=True)
+    texts = {place: four_copies(user, run_installer(str(user), ["--handfest-home", str(place)]).stdout) for place in (repo / "inside", home)}
+    assert decode_templates(str(repo / "inside"))["agy-mcp.json"]["chain"] == f"{repo}/inside/mandates/root.signed.json", "an in-tree home is still localized"
+    ledger, state = home / "state" / "handfest-ledger.sqlite", home / "state"
+    for place in texts:
+        assert run_provision_block(texts[place][0], real, capture_bin_id(real), str(base)).returncode == 0
+
+    def setup(text: str, strict: bool = True) -> tuple[bytes, bytes]:
+        done = invoke(text, 'handfest_prepare_init && printf %s "$handfest_init_dir"', base, strict=strict)
+        return done.stdout, done.stderr
+
+    for number, strict in ((number, strict) for number in range(4) for strict in (False, True)):
+        assert setup(texts[repo / "inside"][number], strict) == (b"", b"setup.worktree.refused\n")
+        assert setup(texts[home][number], strict) == (os.fsencode(home), b"")
+        (state / ".git").symlink_to("/nonexistent")
+        assert setup(texts[home][number], strict) == (b"", b"setup.worktree.refused\n")
+        (state / ".git").unlink()
+
+    def without(*removed: tuple[str, str], call: str = "handfest_load_writable") -> str:
+        text = reader_script(texts[home][0])
+        for old, new in removed:
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        done = subprocess.run(["bash", "-c", text + call], cwd=base, stdin=subprocess.DEVNULL, capture_output=True)
+        assert (done.returncode == 0) == (not done.stderr), done
+        return done.stderr.decode().strip()
+
+    create_initialized_ledger(base / "peer ledger")
+    os.link(base / "peer ledger", ledger)
+    assert without(call="handfest_prepare_init") == "reader.audit.failed" and without((" and st.st_nlink == 1", ""), call="handfest_prepare_init") == ""
+    ledger.unlink()
+    create_initialized_ledger(ledger)
+    write_profile(str(home), make_profile(str(home)))
+    folder_guard = ('            access(home.join("state"), os.W_OK | os.X_OK)\n            access(path', "            access(path")
+    file_guard = (("access(path, os.R_OK | os.W_OK)", "access(path, os.R_OK)"), ("LEDGER, os.O_RDWR | SAFE", "LEDGER, os.O_RDONLY | SAFE"))
+    if os.geteuid() == 0:
+        not_run("SC-003 removed access guards", "the effective user is root, so modes restrict nothing")
+    for path, mode, own, other in ((ledger, 0o444, file_guard, (folder_guard,)), (state, 0o500, (folder_guard,), file_guard)) if os.geteuid() else ():
+        usual = stat.S_IMODE(path.stat().st_mode)
+        path.chmod(mode)
+        assert (without(), without(*other), without(*own)) == ("reader.access.denied", "reader.access.denied", ""), path.name
+        path.chmod(usual)
+    assert without() == ""
+    ok("SC-002 four copies in both shells refuse Git trees, and removed link or access guards lose their own refusal")
+
+
 def main() -> int:
     legacy_tree = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     handfest_bin = locate_handfest_bin()
     print(f"Using handfest binary: {handfest_bin}")
     tasks = [
+        test_published_texts,
         test_distribution_and_parent_guards,
         lambda: test_published_handoff(handfest_bin),
         lambda: test_t006_selection_escaping_and_provisioning(handfest_bin),

@@ -80,11 +80,25 @@ handfest_load_public || exit 1
 
 Continue only on success. `reader.profile.missing` means that this installation has no profile yet. Any other identifier is a stop. A missing ledger or policy in an installation you have used is lost data. Recover it from your own records. Never create a replacement.
 
-**Refresh or upgrade.** For a bound installation run `handfest_load_audited || exit 1` first. Receive the trusted checkout with `handfest_receive_path checkout`, set `handfest_checkout="$handfest_path"` and run the command below. The two printed assignments must equal your current ones. Load the new definitions and look up the profile again. For skills older than this binding, receive the previous directory with the role `home`, set `handfest_home="$handfest_path"` from it, check that its active policy exists, and then run the same command. Never guess an old location. A legacy installation then needs the provisioning above. See [`plugins/README.md`](../../plugins/README.md#selected-home-onboarding-refresh--upgrade).
+**Refresh or upgrade.** Load both blocks of [Section 7](#7-checked-procedures) as well. For a bound installation run `handfest_load_audited || exit 1` first. Receive the trusted checkout and run the refresh:
 
 ```bash
-"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"
+handfest_receive_path checkout || exit 1
+handfest_checkout="$handfest_path"
+handfest_refresh || exit 1
 ```
+
+It needs the active policy of this installation, shows the exact installer command and waits for your confirmation. Then it checks both again, runs the installer once and prints the new handoff only if the policy is still the same file with the same bytes. A missing policy stops before the installer, because the installer would put the packaged example in its place. The two printed assignments must equal your current ones. Load the new definitions and look up the profile again.
+
+For skills older than this binding there are no assignments yet. Load the definitions from `plugins/profile-reader.bash` of the trusted checkout and both blocks of Section 7. Receive the previous directory and never guess it, then run the block above:
+
+```bash
+handfest_receive_path home || exit 1
+handfest_home="$handfest_path"
+unset handfest_root_id
+```
+
+A legacy installation then needs the provisioning above. See [`plugins/README.md`](../../plugins/README.md#selected-home-onboarding-refresh--upgrade).
 
 **First initialization.** Only for `reader.profile.missing`, run this in your own terminal:
 
@@ -885,7 +899,8 @@ class Session:
             notes = "".join(f"{name}: {json.dumps(value)}\n" for name, value in facts)
             show(self.tty, f"\n{title}\nComplete text, {len(text)} bytes, one final line feed:\n{rows}{notes}")
         with check("operator.consent.missing"):
-            confirm(self.tty, "Exact command", vector)
+            local = any(word.startswith("--ssh-key=") for word in vector)
+            confirm(self.tty, "This SSH identity can sign in this terminal now. Exact command" if local else "Exact command", vector)
 
 def check_kind(words, kind):
     """Require the exact version line of the expected kind and content after it."""
@@ -1497,12 +1512,17 @@ def first_policy(stack, args):
     """Publish the reviewed installed example once. Any failure is left for recovery."""
     home, _, _, (target,) = bound(stack, args)
     raw = installed(stack, home, "policy")
+    with check("adoption.source.invalid"):
+        folder = child(stack, home.fd, "templates")
+        source = snapshot(folder, SOURCES["policy"])
+        require(source and source[4] == raw)
     with check("adoption.consent.missing"):
         confirm(terminal(stack), "This installation never had an active policy. Publish exactly this example",
                 [home.join("templates/" + SOURCES["policy"]), raw.decode("utf-8"), target])
     home.recheck()
     with check("adoption.source.invalid"):
         require(installed(stack, home, "policy") == raw and target == home.join(POLICY))
+        require(snapshot(folder, SOURCES["policy"]) == source)
     with check("adoption.policy.incomplete"):
         try:
             fd = os.open(POLICY, os.O_RDWR | os.O_CREAT | os.O_EXCL | SAFE, 0o600, dir_fd=home.fd)
@@ -1519,6 +1539,20 @@ def first_policy(stack, args):
             os.close(fd)
         require(snapshot(home.fd, POLICY) == (owned, stat.S_IFREG | 0o600, os.geteuid(), 1, raw))
     return [target]
+
+def refresh(stack, args):
+    """Bind the trusted installer and the active policy of one existing installation."""
+    path, root_id, checkout = args
+    with check("reader.root.identity"):
+        home = Home(stack, path + "/profile.json", root_id or "{}:{}".format(*ident(os.stat(path))))
+    with check("adoption.refresh.source"):
+        tool = physical(checkout)[0] + "/plugins/install.sh"
+        resolved, identity = capture(tool)
+        require(resolved == tool)
+    with check("adoption.refresh.policy"):
+        policy = snapshot(home.fd, POLICY)
+        require(policy)
+    return [tool, identity, hashlib.sha256(repr((home.root_id, policy)).encode("utf-8")).hexdigest()]
 
 def new_key(stack, args):
     """Let the confirmed CLI create one software key and link it to an absent name."""
@@ -1595,7 +1629,7 @@ def public_import(stack, args):
 
 STEPS = {"sources": sources, "publish": publish_file, "client": client, "unit": unit, "staging": staging,
          "placement": placement, "hook": hook, "socket": socket_path, "consent": consent, "first-policy": first_policy,
-         "new-key": new_key, "public-export": public_export, "public-import": public_import}
+         "refresh": refresh, "new-key": new_key, "public-export": public_export, "public-import": public_import}
 try:
     with contextlib.ExitStack() as stack:
         result = "".join(value + "\n" for value in STEPS[sys.argv[1]](stack, sys.argv[2:]))
@@ -1679,6 +1713,22 @@ handfest_choose_signer() {
     operand="$handfest_file"
   fi
   handfest_signer_args=("$flag" "$operand")
+}
+# Refresh or upgrade handfest_home with the installer of the trusted handfest_checkout.
+# The active policy must exist and stay the same. Prints the new handoff only then.
+handfest_refresh() {
+  local handoff
+  local -a _hf_lines=() bound=()
+  [[ $# == 0 && -n "${handfest_home-}" && -n "${handfest_checkout-}" ]] || return 1
+  _hf_adopt 3 refresh "$handfest_home" "${handfest_root_id-}" "$handfest_checkout" || return 1
+  bound=("${_hf_lines[@]}")
+  handfest_consent "Refresh this existing installation" "${bound[0]}" --handfest-home "$handfest_home" || return 1
+  _hf_adopt 3 refresh "$handfest_home" "${handfest_root_id-}" "$handfest_checkout" || return 1
+  [[ "${_hf_lines[*]}" == "${bound[*]}" ]] || { _hf_refuse adoption.refresh.changed; return 1; }
+  handoff="$("${bound[0]}" --handfest-home "$handfest_home")" || return 1
+  _hf_adopt 3 refresh "$handfest_home" "${handfest_root_id-}" "$handfest_checkout" || return 1
+  [[ "${_hf_lines[*]}" == "${bound[*]}" ]] || { _hf_refuse adoption.refresh.changed; return 1; }
+  printf '%s\n' "$handoff"
 }
 # Create one private software key at an absent absolute name.
 handfest_new_key() { local -a _hf_lines=(); [[ $# == 1 ]] && _hf_adopt_bound 1 new-key "$1"; }
