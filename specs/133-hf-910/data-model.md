@@ -14,7 +14,19 @@ Nothing is persisted. The database schema, receipt format, sidecar files and jou
 | identity | the `FileIdentity` of the handle's registry guard, so lock evidence is about the file the handle reads |
 | lock source | the namespace link and lock table paths. `open_read_only` passes `/proc/self/ns/pid` and `/proc/locks` to a crate-private opener; only tests pass others |
 
-Writable and in-memory handles have no such field and skip the gate. A read-only connection gets busy timeout 0 at open. Writable connections keep 5,000 ms.
+Writable and in-memory handles have no such field and skip the gate. A read-only connection gets busy timeout 0 at open.
+
+### Writer lock wait
+
+Writable and in-memory connections install a busy handler in place of the 5 s busy timeout.
+
+| Value | Constraint |
+| --- | --- |
+| wait start | one instant per thread; taken anew when SQLite's retry count is zero |
+| limit | the handler gives up once 5 s have passed since the wait start |
+| poll | 1 ms |
+
+A thread is inside at most one SQLite call while it waits, so connections on one thread cannot mix their starts. SQLite restarts the count for each separately prepared statement and continues it across two lock waits of one statement, which then share the 5 s ([research](research.md#writer-side-evidence)).
 
 ### Journal observation
 

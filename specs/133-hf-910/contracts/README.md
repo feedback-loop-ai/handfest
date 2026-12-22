@@ -8,6 +8,10 @@ The operations covered are `SqliteLedger::open_read_only` and, on the handle it 
 
 Documented waiting contract: one call waits for writers for at most 5 s in total. The limit includes the 500 ms recovery grace and every lock attempt. It does not include verification work or a caller's witness callback.
 
+Documented slow-disk limit: the 5 s includes the time other writers spend syncing to disk. Where one sync takes about 100 ms or more, healthy contention can exceed it and is reported as `ledger busy:`.
+
+Writable and in-memory handles: the same 5 s for a lock wait, the same error (`LedgerError::Storage`, `database is locked`), now asked again every 1 ms. Two lock waits inside one statement share the 5 s, as with SQLite's own timeout.
+
 Documented evidence limit: the writer of a journal that SQLite would read through is established only from the Linux lock table. Without a listed writer, absence is trusted only in the initial PID namespace with a table that lists the reader's own lock. Otherwise a new open waits for the journal and fails at 5 s as writer not established, and an open reader returns the committed snapshot.
 
 | Situation | Result | Message |
@@ -56,5 +60,6 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | New open in that process, uncached file | `Storage`, descriptor cap | same |
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Longest writer wait in one open | about 10.5 s | 5 s |
+| Writable handle behind a lock | asks again after sleeps of up to 100 ms; `database is locked` after 5 s | asks again every 1 ms; same error and bound |
 
 Containers usually run outside the initial PID namespace, and macOS has no lock table. There, an abandoned zero-magic journal is still refused at a new open, but it is no longer named as needing recovery, and each such open takes 5 s.

@@ -2,32 +2,37 @@
 
 ## Setup
 
-Run from a clean checkout on Linux with the repository on ext4 and `/dev/shm` on tmpfs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. Base checks use a separate worktree of `4e64623`. Run the copied controls in a second base worktree, so the campaign's base stays unchanged.
+Run from a clean checkout on Linux with the repository on ext4, `/dev/shm` on tmpfs and at least six CPUs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. The campaign's base is a separate worktree of `4e64623` that stays unmodified. The base controls and stage A are already recorded ([research](research.md#results-recorded-by-the-earlier-run)).
 
 ```sh
 readlink /proc/self/ns/pid
 cat /proc/2/comm || true
+git status --porcelain
+git rev-parse HEAD HEAD:crates/handfest-ledger
+wc -lc /proc/locks
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 
-# Public-API controls. Also copy the file into the base worktree and run it there.
+# Public-API controls.
 cargo test -p handfest-ledger --locked --test read_beside_writer_tests -- --nocapture
+```
 
-mkdir -p target/hf910-disk
+### Full-binary campaign (SC-002)
 
-# Full-binary campaign: stage A, stage B and SC-002.
-#   REVS     label=checkout pairs. Stage A and B: "base=$BASE". SC-002: "base=$BASE cand=$PWD".
-#   ROUNDS   20 for stage A and SC-002, 40 for stage B (start the competing load below first).
-#   FEATURES empty or --all-features.
+Save this block as `target/hf910-campaign.sh`. A line's fifth field is the exit status; anything but 0 is a failure and its log is kept. `REVS` is a list of label=checkout pairs and defaults to base and this checkout. For SC-002 run it once per feature set with no added load.
+
+```sh
 # BASE is a worktree of 4e64623 that stays unmodified (no copied control file).
 BASE=$PWD/target/hf910-base
 [ -d "$BASE" ] || git worktree add --detach "$BASE" 4e64623
-REVS=${REVS:-"base=$BASE"}
+REVS=${REVS:-"base=$BASE cand=$PWD"}
 ROUNDS=${ROUNDS:-20}
 FEATURES=${FEATURES-}
+ROOTS=${ROOTS:-"$PWD/target/hf910-disk /dev/shm"}
+mkdir -p target/hf910-disk
 lists=$(mktemp -d "$PWD/target/hf910-disk/lists.XXXXXX")
 
 # Build every revision's binaries first.
@@ -46,7 +51,7 @@ for round in $(seq 1 "$ROUNDS"); do
   for rev in $REVS; do
     label=${rev%%=*} dir=${rev#*=}
     while read -r bin; do
-      for root in "$PWD/target/hf910-disk" /dev/shm; do
+      for root in $ROOTS; do
         tmp=$(mktemp -d "$root/hf910.XXXXXX")
         status=0
         (cd "$dir/crates/handfest-ledger" &&
@@ -58,28 +63,65 @@ for round in $(seq 1 "$ROUNDS"); do
     done <"$lists/$label"
   done
 done
+```
 
-# Competing load for stage B and SC-003. Stop it afterwards with: kill $(jobs -p)
+```sh
+ROUNDS=20 FEATURES= sh target/hf910-campaign.sh | tee target/hf910-sc002-default.txt
+ROUNDS=20 FEATURES=--all-features sh target/hf910-campaign.sh | tee target/hf910-sc002-all.txt
+```
+
+The implementation run uses `ROUNDS=1` for both, to show that the script works.
+
+### Competing load
+
+Used by SC-003 and the FR-004 measurement. Start it in the shell that runs them and stop it afterwards.
+
+```sh
+mkdir -p target/hf910-disk
 for i in 1 2 3 4 5 6; do taskset -c 0-5 sh -c 'while :; do :; done' & done
 for i in 1 2; do
   sh -c "while :; do dd if=/dev/zero of=target/hf910-disk/load.$i bs=4k count=256 oflag=dsync 2>/dev/null; done" &
 done
+# ... run the measurement, then: kill $(jobs -p)
+```
 
-# SC-003: 100 consecutive disk runs of each preserved test.
+### Preserved concurrency tests (SC-003)
+
+With the competing load running. The implementation run uses `RUNS=1`.
+
+```sh
+RUNS=${RUNS:-100}
+for FEATURES in "" --all-features; do
 for name in \
   concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors \
   audit_snapshot_stays_consistent_under_concurrent_writes \
   concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit \
   audit_snapshot_isolates_concurrent_writer_between_verify_and_track_record; do
   fails=0
-  for i in $(seq 1 100); do
+  for i in $(seq 1 "$RUNS"); do
     tmp=$(mktemp -d "$PWD/target/hf910-disk/one.XXXXXX")
     TMPDIR="$tmp" taskset -c 0-5 cargo test -p handfest-ledger $FEATURES --locked "$name" \
       >"$tmp.log" 2>&1 || { fails=$((fails + 1)); echo "FAIL $name $tmp.log"; }
     grep -q "^test .*$name \.\.\. " "$tmp.log" || echo "NOT RUN $name $tmp.log"
     rm -rf "$tmp"
   done
-  echo "$name $FEATURES failures=$fails/100"
+  echo "$name $FEATURES failures=$fails/$RUNS"
+done
+done
+```
+
+### Wait measurement (FR-004)
+
+The patches and what they time are described in the [plan](plan.md#wait-measurement). Apply each to its own disposable worktree, start the competing load and run the campaign on disk only:
+
+```sh
+git worktree add --detach target/hf910-wait-base 4e64623
+git worktree add --detach target/hf910-wait-cand HEAD
+git -C target/hf910-wait-base apply "$PWD/.brokkr/state/hf910/fr004-base.patch"
+git -C target/hf910-wait-cand apply "$PWD/.brokkr/state/hf910/fr004-candidate.patch"
+for FEATURES in "" --all-features; do
+  HF910_WAITLOG="$PWD/target/hf910-waits$FEATURES.log" FEATURES=$FEATURES ROOTS="$PWD/target/hf910-disk" \
+    REVS="base=$PWD/target/hf910-wait-base cand=$PWD/target/hf910-wait-cand" sh target/hf910-campaign.sh
 done
 ```
 
@@ -103,7 +145,8 @@ Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists
 
 The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
 
-- Candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated.
-- Base stage A or B records at least one disk failure.
+- On the campaign host, candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated. Base failures there are reported and do not count against SC-002.
+- On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)).
+- The recorded base stage A holds the required disk failures.
 - Memory results are listed but support no reliability claim.
-- Record host, filesystem types, PID namespace, revision, feature set, load, round count and every result in the run notes. Logs and scratch data stay out of the commit.
+- Record host, filesystem types, PID namespace, revision, the `crates/handfest-ledger` tree hash, the size of `/proc/locks`, feature set, load, round count and every result. Logs and scratch data stay out of the commit.

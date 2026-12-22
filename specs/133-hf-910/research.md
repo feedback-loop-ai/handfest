@@ -2,7 +2,7 @@
 
 ## Decision
 
-Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through.
+Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through. Readers ask again every 50 µs and writers every 1 ms, under the same 5 s. What a slow disk can still exceed is stated, not hidden.
 
 SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. The design keeps that refusal for abandoned journals where the reader can prove no writer holds them, excuses a listed writer, and otherwise follows FR-007. A missing lock table entry alone proves nothing.
 
@@ -31,14 +31,14 @@ Measured in a disposable directory outside the worktree, Python SQLite 3.46.1, i
 
 `unshare` failed in this box, so the omission of an outer namespace's locks was not reproduced.
 
-### Behaviour relied on but not measured here
+### Behaviour relied on
 
-These come from knowledge of the SQLite pager and the Linux kernel, whose sources are not in this checkout. The implementer confirms them against the bundled source and the kernel documentation or source.
+The design first took these from knowledge of the SQLite pager and the Linux kernel. The earlier run checked them. In the bundled SQLite 3.46.0 the hot-journal check uses `F_GETLK` on the RESERVED byte and treats a journal it cannot open as hot, and the EXCLUSIVE lock is taken before the journal magic is written. `PID_NS_INIT_INO` is `0xEFFFFFFC` in `linux/nsfs.h`. The namespace filtering of `fs/locks.c` was not confirmed: no kernel source was available.
 
 - A writer writes the journal magic only after it has the EXCLUSIVE lock, under `synchronous = FULL`.
 - SQLite's hot-journal check asks for the RESERVED lock with `F_GETLK`, which sees holders in any PID namespace. When it then cannot open the journal, it assumes the journal is hot. This explains the transient results below.
 - `/proc/locks` skips a lock whose owner has no process ID in the namespace of that `/proc` (`fs/locks.c`).
-- The initial PID namespace has inode `0xEFFFFFFC`, which the link shows as `pid:[4026531836]` (`include/linux/proc_ns.h`). Confirm with `readlink /proc/self/ns/pid` on a host outside any container.
+- The initial PID namespace has inode `0xEFFFFFFC`, which the link shows as `pid:[4026531836]`. The campaign host confirms it with `readlink /proc/self/ns/pid`.
 
 ### Transient rollback-required results
 
@@ -67,6 +67,35 @@ A second comparison delayed each `fsync` and `fdatasync` through a preloaded lib
 
 At 100 ms the failures left at 50 µs were in `audit_snapshot_stays_consistent_under_concurrent_writes`. A further run with the writer handler also at 50 µs gave no clear gain: at 200 ms the concurrent writers test failed 10 of 10 with the 1 ms writer handler and 9 of 10 with 50 µs. So on a disk where one sync takes about 100 ms or more, healthy contention can exceed the 5 s bound. The busy report is then accurate. This story does not raise the bound, and the public documentation states the limit.
 
+### Results recorded by the earlier run
+
+Run `hf-910-residual-correction-make--f463a9a4`, 2026-12-22. Development host: Linux 7.0.0-38-generic, ext4 and tmpfs, 24 test threads on CPUs 8 to 13, fresh `TMPDIR` per process, a shared host with unrelated load, outside the initial PID namespace. Logs are in `.brokkr/state/hf910` of this checkout and are not committed.
+
+| Run | Revision and load | Result |
+| --- | --- | --- |
+| Stage A (`stageA.txt`): 20 rounds of all 7 ledger test binaries, default and all features | base `4e64623`, no added load | disk: 20 of 280 processes failed (hardening 12, ledger 4, unit 3, witness 1). Memory: 0 of 280. |
+| Instrumented base (`instr-base-load.txt`): 40 rounds, default features, ext4 | base, competing load | 36 of 280 processes failed. |
+| Separated controls (`base-controls-full.log`) | base, public-API file | 11 tests failed, 3 passed. Exclusive lock without a journal: `database is locked` after 5.0 s. Live writer's journal, new open: recovery required after 500 ms; open reader: snapshot. Killed writer, synced magic: recovery required at open, a storage error on an open reader. Killed writer, zeroed magic: recovery required at open, snapshot on an open reader. |
+| Descriptor test (`t003-base.log`) | base registry | Failed at journal generation 64 with `deferred raw-open fd cap (64) reached`. |
+| Full campaign (`sc002.txt`), default features only | `4e64623` and candidate `0b453f9` | Base: disk 10 of 140 failed, memory 0 of 140. Candidate: disk 4 of 160, memory 1 of 160. |
+
+The candidate's five failures at `0b453f9` stay on record. Three were lock waits over the bound in the preserved hardening and witness tests. Two were gate tests that depended on machine load: a journal reported as needing recovery when it should have cleared, and a live lock table that omitted the reader's own lock. `5396d22` corrected those two tests. The run then stopped as blocked when `opens_and_audits_during_back_to_back_transactions_stay_consistent` exceeded the reader bound under heavy disk load. None of these candidate results meets SC-002 or SC-003.
+
+Stage A's disk failures were `database is locked`, in preserved tests, in fresh writable opens and in a child process of a quota test, and the base recovery refusal of a live writer's journal (C1, C2).
+
+### Writer-side evidence
+
+Declared and run on the instrumented base (`t019.txt`, waits in `waits-base-writer.log`): 150 rounds of the witness writers test and 60 of the hardening writers test, ext4, CPUs 8 to 13, competing load, commits counted only after they completed. 25 of 150 witness rounds and 0 of 60 hardening rounds failed, with `database is locked` or the base recovery refusal.
+
+| Failed waits | Saw another commit complete | Saw none |
+| --- | --- | --- |
+| Writer lock waits | 10, with one to five commits | 6 |
+| Reader lock waits | 15 | 3 |
+
+So writers, like readers, miss free moments while SQLite's handler sleeps up to 100 ms. This is the condition for replacing the writers' `busy_timeout`. A handler polling at 50 µs for writers gave no clear gain over 1 ms (below), so writers poll every 1 ms.
+
+SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: the count starts again for a separately prepared statement and continues across two lock waits of one statement. The handler times from the count's zero, so two waits inside one statement share 5 s. SQLite's own timeout handler works from the same count, so this is unchanged from the base and only ever shortens a wait.
+
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
@@ -85,6 +114,9 @@ At 100 ms the failures left at 50 µs were in `audit_snapshot_stays_consistent_u
 | `F_GETLK` through a new dependency | A dependency change is out of scope. `F_GETLK` also does not report the caller's own process, so an in-process writer stays invisible. |
 | Ask SQLite for RESERVED through a second alias of the database with a planted journal | Creates files and links the ledger inode. |
 | WAL journal mode | Changes the storage format and read-only deployment, both out of scope. |
+| Keep SQLite's `busy_timeout` on writable handles. The simplest form: no writer code. | The measured writer waits above missed free moments, and a preserved test failed on them. |
+| Pause writers for 2 ms or 5 ms after a commit | Slows every writer, including those with no reader. The operator did not choose it. |
+| Change the back-to-back test or raise the bound so the loaded disk passes | Hides the slow-disk limit. Operator decision 3 states it instead. |
 | Skip the zero-magic refusal on every open reader and let SQLite decide | Those readers would read through an abandoned journal even where the reader can prove no writer holds it, against FR-006. |
 | Trust any lock table that lists no writer (the earlier design) | A writer outside the reader's PID namespace is omitted, so a healthy writer would be reported as needing recovery, against FR-002. |
 | Never conclude absence from the table; report recovery only on SQLite's answer. The simpler form: no namespace or own-lock check. | Fails safe and is smaller, but on an ordinary Linux host every abandoned zero-magic journal would be writer not established and open readers would read through it. FR-006 and SC-004 require refusal where the reader can see every writer. |
