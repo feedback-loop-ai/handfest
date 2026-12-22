@@ -88,7 +88,7 @@ def quoted(name: str) -> str:
 
 
 def draft_text(name: str, principal: str = PRINCIPAL, agent: str = AGENT) -> str:
-    return (f'HANDFEST v1\nFROM human {quoted(name)} (key: {principal})\nTO agent "agent-custom" (key: {agent})\n' 'DELEGATION max 0 hops\nALLOW git.pr.merge\nON repo "handfest"\nLIMIT 5 calls\n')
+    return (f'HANDFEST v1\nFROM human {quoted(name)} (key: {principal})\nTO agent "agent-custom" (key: {agent})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo "handfest"\nLIMIT 5 calls\n')
 
 
 def revocation_text(name: str, target: str, reason: str | None = None, kind: str = "human", at: str = AT) -> str:
@@ -161,6 +161,10 @@ RECORDER = r'''#!/usr/bin/python3 -I
 import json, os, sys
 with open(@LOG@, "a", encoding="utf-8") as log:
     log.write(json.dumps(sys.argv) + "\n")
+if os.path.exists(@LOG@ + ".move"):
+    link, target = json.load(open(@LOG@ + ".move"))
+    os.unlink(link)
+    os.symlink(target, link)
 if sys.argv[1:2] in (["fmt"], ["audit"], ["keyid"], ["verify"]):
     os.execv(@REAL@, [@REAL@, *sys.argv[1:]])
 '''
@@ -338,11 +342,9 @@ def test_restricted_framing(base: Path, real: str) -> None:
     good = f"FIRST-LEDGER-V1\n{model.root}/state/handfest-ledger.sqlite\n"
     shim = ('python3() { case " $* " in *" --lookup "*) printf "%s\\n" /confirmed six ;; ' '*) printf "%s" "$wire"; return "$producer" ;; esac; }\n')
     full = "".join(f"value{i}\n" for i in range(9))
-    for wire, producer, passes in (
-            (good, 0, True), (good, 1, False), (good, 3, False), (good[:-1], 0, False), (good + "x\n", 0, False),
+    for wire, producer, passes in ((good, 0, True), (good, 1, False), (good, 3, False), (good[:-1], 0, False), (good + "x\n", 0, False), (good + "x", 0, False),
             (good + "END-PROFILE-V1\n", 0, False), (good.replace("LEDGER", "POLICY"), 0, False), ("MISSING-LEDGER-V1\n", 0, False),
-            (full, 0, False), ("", 0, False), (good.replace("handfest-ledger", "witnessed-ledger"), 0, False),
-            (good.replace(str(model.root), str(foreign.root)), 0, False)):
+            (full, 0, False), ("", 0, False), (good.replace("handfest-ledger", "witnessed-ledger"), 0, False), (good.replace(str(model.root), str(foreign.root)), 0, False)):
         before = shim + f"wire={shlex.quote(wire)}\nproducer={producer}\n"
         error, status, seen = model.probe(f"handfest_first_ledger {REVIEWED_ACTOR}", before=before)
         assert (status == "0") == passes and bool(seen) == passes, (wire, producer, error)
@@ -407,9 +409,9 @@ def test_root_aliases(base: Path, real: str) -> None:
     way.symlink_to(target)
     bound = Model(base, real, root=target, spelling=way)
     assert bound.probe("handfest_load_public")[1] == "0"
-    way.unlink()
-    way.symlink_to(other.root)
-    assert bound.probe("handfest_load_public") == ("reader.root.identity", "1", {})
+    Path(f"{bound.log}.move").write_text(json.dumps([str(way), str(other.root)]))
+    for calls in (1, 0):  # moved during the first parser call, then already moved
+        assert bound.probe("handfest_load_public") == ("reader.root.identity", "1", {}) and (len(bound.calls()) > 0) == bool(calls)
     ok("SC-007 retargeted profile aliases keep the selected bytes and a moved trusted traversal stops lookup")
 
 
@@ -703,8 +705,7 @@ def test_output_controls(base: Path, real: str) -> None:
     head = '    for name, expected in (("canonical_words", plan.text.decode("utf-8")), ("signer_key", plan.key),\n'
     case = desk.case("sign")
     changed = {**case[2], "canonical_words": case[2]["canonical_words"].replace("LIMIT 5", "LIMIT 6")}
-    for code, old, new, output in (
-            ("canonical_words", head, '    for name, expected in (("signer_key", plan.key),\n', changed),
+    for code, old, new, output in (("canonical_words", head, '    for name, expected in (("signer_key", plan.key),\n', changed),
             ("signer_key", head, '    for name, expected in (("canonical_words", plan.text.decode("utf-8")),\n', {**case[2], "signer_key": OTHER}),
             ("actor_kind", '("actor_kind", plan.actor), ("valid_from", window[0])', '("valid_from", window[0])', {**case[2], "actor_kind": "org"}),
             ("valid_until", '("valid_from", window[0]), ("valid_until", window[1])', '("valid_from", window[0])', {**case[2], "valid_until": END_SECOND - 1})):
@@ -1149,8 +1150,7 @@ def test_gate_sequence(base: Path, real: str) -> None:
     one = rule("verify", None, ONE_HOP)
     chain = f"{bench.mandates}/demo-root.signed.json"
     expected = ["check", "--require-existing-ledger", "--ledger", str(bench.ledger), "--chain", chain, "--actor-key", AGENT, "--action", "git.pr.merge",
-                "--resource-kind", "repo", "--resource-id", "feedback-loop-ai/handfest", "--facts", '{"resource.environment":"staging"}',
-                "--now", "2026-11-28T09:00:00Z"]
+                "--resource-kind", "repo", "--resource-id", "feedback-loop-ai/handfest", "--facts", '{"resource.environment":"staging"}', "--now", "2026-11-28T09:00:00Z"]
     bench.passes(published, (IDS[0],), rules=(one,))
     assert [entry["key"] for entry in bench.home.log() if entry["key"] in ("audit", "verify", "check")] == ["audit", "verify", "check"]
     assert bench.acted("check") == [expected] and bench.acted("audit") == [["audit", "--ledger", str(bench.ledger)]]
@@ -1164,7 +1164,7 @@ def test_gate_sequence(base: Path, real: str) -> None:
     for fault in bad:
         bench.stops("reader.audit.failed", published, (IDS[0],), rules=(one, rule("audit", None, **fault)))
         assert not bench.acted("verify", "check"), fault
-    for fault in (dict(status=1, stdout=ONE_HOP), dict(stdout=ONE_HOP.replace(b"verified", b"x"))):
+    for fault in (dict(status=1, stdout=ONE_HOP), dict(stdout=ONE_HOP.replace(b"verified", b"x")), dict(stdout=ONE_HOP.replace(b'"hops": 1', b'"hops": true'))):
         found = bench.do(published, (IDS[0],), rules=(rule("verify", None, **fault),))
         assert found.status == 1 and found.refusal.startswith("operator.chain.") and len(bench.acted("audit")) == 1 and not bench.acted("check")
     check_gate_ledgers(bench, published, one)
@@ -1295,7 +1295,7 @@ def test_client_configurations(base: Path, real: str) -> None:
         assert [entry["command"], *entry["args"]] == vector and "env" not in entry
         saved.write_text(before_text)
         wrong = [vector[:place] + [other] + vector[place + 1:] for place, other in (*enumerate(proxy_vector(decoy.root)), (1, "--x"), (12, "other"))
-                 if other != vector[place]] + [vector[:-1], [*vector, "x"], ["env", *vector], vector[1:]]
+                 if other != vector[place]] + [vector[:-1], [*vector, "x"], ["env", *vector], vector[1:], [vector[0], *vector[3:5], *vector[1:3], *vector[5:]]]
         for changed in wrong:
             bench.stops("adoption.client.command", published, (*operands, *changed))
         for code, change in (("unrelated", lambda servers: servers["other"].update(command="lost")), ("unrelated", lambda servers: servers.pop("other")),

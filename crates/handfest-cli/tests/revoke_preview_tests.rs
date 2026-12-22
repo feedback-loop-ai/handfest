@@ -13,11 +13,19 @@ const DIGEST: &str = "sha256:333333333333333333333333333333333333333333333333333
 const HARD_NAME: &str = "-A\"l\\ i\u{200c}ce \\u0041 é";
 const HARD_NAME_QUOTED: &str = "\"-A\\\"l\\\\ i\u{200c}ce \\\\u0041 é\"";
 
+/// The built command with an empty environment. A coverage run keeps its own output location.
+fn preview_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_handfest"));
+    command.arg("preview-revocation").env_clear();
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command
+}
+
 fn preview<S: AsRef<OsStr>>(args: &[S]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_handfest"))
-        .arg("preview-revocation")
+    preview_command()
         .args(args)
-        .env_clear()
         .stdin(Stdio::null())
         .output()
         .expect("run preview")
@@ -247,10 +255,8 @@ fn preview_creates_nothing_in_its_working_directory_or_home() {
         vec!["--timestamp-only=1".to_string()],
         rendering_args("2028-02-29T23:59:59Z", DIGEST, None),
     ] {
-        let status = Command::new(env!("CARGO_BIN_EXE_handfest"))
-            .arg("preview-revocation")
+        let status = preview_command()
             .args(args)
-            .env_clear()
             .env("HOME", dir.path())
             .env("HANDFEST_HOME", dir.path())
             .current_dir(dir.path())
@@ -318,10 +324,8 @@ fn observe(case: &'static str, args: &[String]) -> Observed {
 #[cfg(target_os = "linux")]
 fn observe_full_output(args: &[String]) -> Observed {
     let full = File::options().write(true).open("/dev/full").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_handfest"))
-        .arg("preview-revocation")
+    let output = preview_command()
         .args(args)
-        .env_clear()
         .stdout(full)
         .stderr(Stdio::piped())
         .output()
@@ -449,9 +453,8 @@ fn reference_entry_matches_the_built_command() {
 fn output_failure_on_a_closed_pipe_exits_one() {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let output = Command::new(env!("CARGO_BIN_EXE_handfest"))
-        .args(["preview-revocation", "--timestamp-only=1"])
-        .env_clear()
+    let output = preview_command()
+        .arg("--timestamp-only=1")
         .stdout(writer)
         .stderr(Stdio::piped())
         .output()

@@ -135,7 +135,7 @@ mod tests {
     use clap::Parser;
     use serde::Deserialize;
 
-    use super::write_checked_line;
+    use super::{parse_target, required, write_checked_line};
     use crate::{parse_timestamp_arg, Cli, Commands};
 
     /// Names a file of vectors captured by the operator handoff observer.
@@ -235,6 +235,21 @@ mod tests {
         let vectors: Vec<Vector> = serde_json::from_str(&raw).expect("vector file format");
         assert!(!vectors.is_empty(), "no vectors to parse");
         vectors.iter().for_each(assert_vector);
+    }
+
+    /// The argument parser already refuses these shapes. The conversion refuses them on its own.
+    #[test]
+    fn missing_values_and_ambiguous_targets_are_errors() {
+        assert_eq!(
+            required("by-key", None),
+            Err("missing --by-key".to_string())
+        );
+        for (key, mandate) in [(None, None), (Some("ed25519:00"), Some("sha256:00"))] {
+            assert_eq!(
+                parse_target(key, mandate),
+                Err("exactly one of --target-key or --target-mandate must be supplied".to_string())
+            );
+        }
     }
 
     struct Failing {

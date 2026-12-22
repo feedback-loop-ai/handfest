@@ -429,12 +429,8 @@ def test_t006_selection_escaping_and_provisioning(handfest_bin: str) -> None:
             ("default-empty", None, {"HANDFEST_HOME": ""}, None),
             ("abs-env", None, {"HANDFEST_HOME": str(base / "abs env home")}, str(base / "abs env home")),
             ("rel-env-spaces", None, {"HANDFEST_HOME": "rel env home"}, str(inv_cwd / "rel env home")),
-            (
-                "rel-flag-overrides-env",
-                ["--handfest-home", "flag wins 'q' \"dq\" \\u000c &|$`% данни 朱"],
-                {"HANDFEST_HOME": str(base / "ignored env home")},
-                str(inv_cwd / "flag wins 'q' \"dq\" \\u000c &|$`% данни 朱"),
-            ),
+            ("rel-flag-overrides-env", ["--handfest-home", "flag wins 'q' \"dq\" \\u000c &|$`% данни 朱"], {"HANDFEST_HOME": str(base / "ignored env home")},
+             str(inv_cwd / "flag wins 'q' \"dq\" \\u000c &|$`% данни 朱")),
         ]
         for label, args, env_ov, exp in cases:
             fhome = base / f"home-{label}"
@@ -590,8 +586,7 @@ def test_t008_compatibility_modes_and_refusals() -> None:
         i_line = re.search(r"^handfest_root_id='[0-9]+:[0-9]+'$", out1, re.M).group(0)
         for sk_name, src_path in (("agy", AGY_SKILL_SRC), ("claude", CLAUDE_SKILL_SRC), ("codex", AGY_SKILL_SRC)):
             expected_rendered = (
-                src_path.read_text(encoding="utf-8")
-                .replace("handfest_home='/path/to/handfest-config'", h_line, 1)
+                src_path.read_text(encoding="utf-8").replace("handfest_home='/path/to/handfest-config'", h_line, 1)
                 .replace("handfest_root_id='INSTALL_ROOT_ID'", i_line, 1)
                 .replace("# HANDFEST_COMMON_PROFILE_READER\n", common_ref, 1)
                 .replace(PROCEDURE_SLOT, guide_procedure(), 1)
@@ -1180,7 +1175,7 @@ def test_distribution_and_parent_guards() -> None:
         (selected / "hooks").symlink_to(indirect)
         snapshot = snapshot_tree(base)
         result = run_installer(str(home), ["--handfest-home", str(selected)], installer_path=script)
-        assert result.returncode == 1 and snapshot_tree(base) == snapshot
+        assert result.returncode == 1 and result.stderr == b"error: unsafe managed directory\n" and snapshot_tree(base) == snapshot
         alternate = base / "outside"
         parents = home / ".claude" / "skills"
         parents.mkdir(parents=True)
@@ -1203,6 +1198,15 @@ def check_short_records(record: Path, confirmed: list[str]) -> None:
         assert (result.returncode, result.stdout, result.stderr) == (1, b"", expected_line)
         assert record.exists() == present and (not present or record.read_bytes() == b"mine\n")
     record.unlink()
+
+
+def check_printed_setup(state: Path, handoff: Callable[[], bytes]) -> None:
+    """The installer prints setup for a home without a profile, but never beside a remnant ledger file."""
+    for suffix in ("-journal", "-wal", "-shm", ".checkpoints.jsonl", ".unrelated"):
+        (state / f"handfest-ledger.sqlite{suffix}").symlink_to("/nonexistent")
+        text = handoff()
+        assert (b"\nSetup is withheld:" in text, b"\nThe selected home has no profile." in text) == (suffix != ".unrelated", suffix == ".unrelated"), suffix
+        (state / f"handfest-ledger.sqlite{suffix}").unlink()
 
 
 def test_published_handoff(handfest_bin: str) -> None:
@@ -1243,6 +1247,7 @@ def test_published_handoff(handfest_bin: str) -> None:
         assert run_provision_block(rendered[0], handfest_bin, identity, str(base)).returncode == 0
         assert stat.S_IMODE(record.stat().st_mode) == 0o600
         assert run_extracted_skill_lookup(rendered[0], str(base)).stderr == b"reader.profile.missing\n"
+        check_printed_setup(selected / "state", lambda: subprocess.run(launch, cwd=base, env=env, capture_output=True, check=True, timeout=20).stdout)
         create_initialized_ledger(selected / "state" / "handfest-ledger.sqlite")
         write_profile(str(selected), make_profile(str(selected)))
         results = [run_extracted_skill_lookup(text, str(base)) for text in rendered]
@@ -1285,8 +1290,7 @@ os.open, os.access = opened, permitted
         assert code.count("\ntry:\n    main(") == 1
         body = code.replace("\ntry:\n    main(", "\n" + probe + "\ntry:\n    main(")
         body += "\nfinally:\n    print(','.join(observed), file=sys.stderr)\n"
-        job = subprocess.run(["python3", "-I", "-", "--lookup", str(selected / "profile.json"), root_id],
-                             input=body.encode(), env={"PATH": os.environ["PATH"]},
+        job = subprocess.run(["python3", "-I", "-", "--lookup", str(selected / "profile.json"), root_id], input=body.encode(), env={"PATH": os.environ["PATH"]},
                              capture_output=True, cwd=base, timeout=10)
         assert b"Traceback" not in job.stderr and b"synthetic-private-value" not in job.stderr
         if failure == "none":
@@ -1421,7 +1425,7 @@ def test_missing_tools(base: Path) -> None:
                     .replace("check_reader_name\npreflight_skill", "[[ -n \"${missing_tool-}\" ]] || check_reader_name\npreflight_skill")
                     .replace("$(stat_nlink \"$src\")", "1"), encoding="utf-8")
     bash = {"PATH": toolbox(base, *TOOLS, "sha256sum")}
-    for removed in ("find", "stat", "tr", "cmp", "mktemp", "sha256sum"):
+    for removed in ("find", "stat", "tr", "cmp", "cp", "mktemp", "sha256sum"):
         env = {"PATH": toolbox(base, *(tool for tool in (*TOOLS, "sha256sum") if tool != removed))}
         for selected in (home, base / "absent without tool"):
             before = snapshot_tree(user), snapshot_tree(home)
@@ -1450,6 +1454,11 @@ def test_installer_inputs() -> None:
     with tempfile.TemporaryDirectory() as td:
         for part in (test_checksum_tools, test_source_refusals, test_missing_tools):
             part(Path(td))
+        for removed in ("cat", "chmod", "mv", "sed"):  # these stop partway without a handoff, and a complete repeat succeeds
+            kept = [tool for tool in (*TOOLS, "sha256sum") if tool != removed]
+            for tools, status in ((kept, 127), ((*kept, removed), 0)):
+                done = run_installer(td, ["--handfest-home", f"{td}/partial {removed}"], {"PATH": toolbox(Path(td), *tools)})
+                assert done.returncode == status and bool(done.stdout) == (status == 0), (removed, done)
 
 
 RESERVED = "profile-reader.v1.confirmed"
