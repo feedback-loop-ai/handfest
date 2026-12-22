@@ -1139,7 +1139,7 @@ pub(crate) mod fixtures {
 /// Shared observations and assertion helpers for the denial and revocation matrices.
 pub(crate) mod refusals {
     use super::fixtures::{
-        expected_code, frame_v2, k, kind_tag, make_verified_mandate, make_verified_revocation,
+        dec, expected_code, frame_v2, k, kind_tag, make_verified_mandate, make_verified_revocation,
         GroupSpec, FIXTURE_NOW,
     };
     extern crate std;
@@ -1161,8 +1161,9 @@ pub(crate) mod refusals {
         VerifiedMandate, VerifiedRevocation,
     };
     use handfest_core::receipt::{
-        ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState, ReceiptCursor,
-        ReceiptInput, ReceiptVersion, RefusalCode, VerdictV2, VerifiedReceipt,
+        ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState, MandateChargeGroup,
+        ReceiptCursor, ReceiptInput, ReceiptResource, ReceiptV2, ReceiptVersion, RefusalCode,
+        VerdictV2, VerifiedReceipt, VerifiedVerdict,
     };
     use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
     use handfest_core::{ActorKind, AssuranceLevel, Verdict};
@@ -1322,6 +1323,82 @@ pub(crate) mod refusals {
         (obs_count, preimage.len(), ev_digest, frame, trailer)
     }
 
+    /// The values that one independent frame was built from, as every reader must report them.
+    struct Reads<'a> {
+        prev: Option<MandateId>,
+        chain: &'a [VerifiedMandate],
+        req: &'a ActionRequest,
+        now: i64,
+        verdict: VerdictV2,
+        groups: &'a [GroupSpec<'a>],
+    }
+
+    impl Reads<'_> {
+        /// Compares `receipt` with `frame`, appends it after `prefix`, and reads each public
+        /// accessor of the produced receipt, the decoded receipt and the verified view.
+        fn check(&self, receipt: &ReceiptV2, frame: &[u8], prefix: Option<&[u8]>) {
+            assert_eq!(receipt.encode(), frame);
+            let (body, trailer) = frame.split_at(frame.len() - 32);
+            let tip = MandateId(trailer.try_into().unwrap());
+            // An evaluated body ends with the digest that the oracle sealed.
+            let digest = EvidenceDigest(body[body.len() - 32..].try_into().unwrap());
+            let mut cursor = ReceiptCursor::new();
+            if let Some(prefix) = prefix {
+                cursor.append(ReceiptInput::V2(prefix)).unwrap();
+            }
+            let view = cursor.append(ReceiptInput::V2(frame)).unwrap();
+            cursor.verify_tip(Some(tip)).unwrap();
+
+            let ids: Vec<_> = self.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
+            let (actor, action) = (&self.req.actor_key, self.req.action.as_str());
+            let (kind, id) = (&*self.req.resource_kind, &*self.req.resource_id);
+            for read in [receipt, view.as_v2().unwrap()] {
+                assert_eq!(
+                    (read.prev_receipt_hash(), read.receipt_hash()),
+                    (self.prev, tip)
+                );
+                assert_eq!((read.chain_ids(), read.actor_key()), (&ids[..], actor));
+                assert_eq!((read.action(), read.timestamp()), (action, self.now));
+                assert_eq!((read.resource_kind(), read.resource_id()), (kind, id));
+                assert_eq!(read.verdict(), self.verdict);
+                assert_eq!(read.evidence(), EvidenceState::Evaluated(digest));
+                self.check_charges(read.charges());
+            }
+            assert_eq!(view.version(), ReceiptVersion::V2);
+            assert_eq!(
+                (view.prev_receipt_hash(), view.receipt_hash()),
+                (self.prev, tip)
+            );
+            assert_eq!((view.chain_ids(), view.actor_key()), (&ids[..], actor));
+            assert_eq!((view.action(), view.timestamp()), (action, self.now));
+            assert_eq!(view.resource(), ReceiptResource::Structured { kind, id });
+            assert_eq!(view.verdict(), VerifiedVerdict::V2(self.verdict));
+            assert_eq!(view.evidence(), EvidenceKnowledge::Evaluated(digest));
+            let ChargeKnowledge::Known(charges) = view.charges() else {
+                panic!("v2 charges must be known");
+            };
+            self.check_charges(charges);
+        }
+
+        fn check_charges(&self, charges: &[MandateChargeGroup]) {
+            assert_eq!(charges.len(), self.groups.len());
+            for (group, (id, calls, sums)) in charges.iter().zip(self.groups) {
+                assert_eq!((group.mandate_id(), group.calls()), (*id, *calls));
+                let read = group
+                    .sums()
+                    .iter()
+                    .map(|s| (s.unit(), s.field(), s.amount()));
+                let expected = sums
+                    .iter()
+                    .map(|(unit, field, text)| (*unit, *field, dec(text)));
+                assert!(
+                    read.eq(expected),
+                    "decoded sums differ from the literal charges"
+                );
+            }
+        }
+    }
+
     type DenialResult = (MandateId, usize, usize, [u8; 32], Vec<u8>, [u8; 32]);
 
     pub(crate) struct DenialCase<'a> {
@@ -1391,30 +1468,17 @@ pub(crate) mod refusals {
             c.now,
             prev,
         );
+        let reads = Reads {
+            prev,
+            chain: c.chain,
+            req: c.req,
+            now: c.now,
+            verdict: VerdictV2::Deny(c.code),
+            groups: &[],
+        };
         for r2 in [&r2_a, &r2_b] {
-            assert_eq!(r2.verdict(), VerdictV2::Deny(c.code));
-            assert!(r2.charges().is_empty());
-            assert_eq!(
-                r2.evidence(),
-                EvidenceState::Evaluated(EvidenceDigest(ev_dig))
-            );
-            assert_eq!(r2.encode(), exp_frame);
+            reads.check(r2, &exp_frame, prefix);
             assert_eq!(r2.receipt_hash(), MandateId(exp_tr));
-            let mut cursor = ReceiptCursor::new();
-            if let Some(frame) = prefix {
-                cursor.append(ReceiptInput::V2(frame)).unwrap();
-            }
-            let view = cursor.append(ReceiptInput::V2(&r2.encode())).unwrap();
-            assert_eq!(
-                (view.version(), view.prev_receipt_hash()),
-                (ReceiptVersion::V2, prev)
-            );
-            assert_eq!(view.charges(), ChargeKnowledge::Known(&[]));
-            assert_eq!(
-                view.evidence(),
-                EvidenceKnowledge::Evaluated(EvidenceDigest(ev_dig))
-            );
-            cursor.verify_tip(Some(MandateId(exp_tr))).unwrap();
         }
         (r1_a.receipt_hash, cnt, pre_len, ev_dig, exp_frame, exp_tr)
     }
@@ -1442,29 +1506,29 @@ pub(crate) mod refusals {
         groups.sort_by_key(|group| group.0);
         let digest = EvidenceDigest(oracle::encode_evidence_preimage(exp.1).2);
         let evidence = EvidenceState::Evaluated(digest);
-        let (frame, tip) = frame_v2(None, &ids, req, now, VerdictV2::Permit, &groups, evidence);
+        let (frame, _) = frame_v2(None, &ids, req, now, VerdictV2::Permit, &groups, evidence);
+        let reads = Reads {
+            prev: None,
+            chain,
+            req,
+            now,
+            verdict: VerdictV2::Permit,
+            groups: &groups,
+        };
         for receipt in [
             authorize_v2(chain, req, facts, usage, now, None),
             authorize_v2_with_revocations(chain, req, facts, usage, &empty_revs, now, None),
         ] {
-            assert_eq!(receipt.verdict(), VerdictV2::Permit);
-            assert_eq!(receipt.evidence(), evidence);
-            assert_eq!(
-                (receipt.encode(), receipt.receipt_hash()),
-                (frame.clone(), tip)
-            );
-            let mut cursor = ReceiptCursor::new();
-            let view = cursor.append(ReceiptInput::V2(&frame)).unwrap();
-            assert_eq!(view.charges(), ChargeKnowledge::Known(receipt.charges()));
-            cursor.verify_tip(Some(tip)).unwrap();
+            reads.check(&receipt, &frame, None);
         }
         frame
     }
 
     pub(crate) type FramePin<'a> = (usize, usize, usize, &'a str, &'a str);
 
-    /// Compares an exercised genesis frame with its fixed evidence and trailer vector.
+    /// Compares an exercised genesis frame with its fixed mandate IDs, evidence and trailer.
     pub(crate) fn pinned_genesis(
+        chain_ids: &[MandateId],
         frame: &[u8],
         obs: &[oracle::OracleObservation],
         pin: FramePin<'_>,
@@ -1474,6 +1538,7 @@ pub(crate) mod refusals {
         check_pins((count, preimage.len(), digest, frame, tip), pin);
         let mut cursor = ReceiptCursor::new();
         let view = cursor.append(ReceiptInput::V2(frame)).unwrap();
+        assert_eq!(view.chain_ids(), chain_ids);
         assert_eq!(
             view.evidence(),
             EvidenceKnowledge::Evaluated(EvidenceDigest(digest))
@@ -1537,13 +1602,12 @@ pub(crate) mod refusals {
             v1h: Option<&str>,
             ft: (&[u8], [u8; 32]),
         ) {
-            assert_rev_denial_orders(
-                self.chain,
-                self.req,
-                self.facts,
+            let reason = rsn.into();
+            self.check_orders(
                 items,
-                self.now,
-                (rsn, v1h, code, ft.0, ft.1),
+                (Verdict::Deny { reason }, v1h),
+                VerdictV2::Deny(code),
+                ft,
             );
         }
         pub(crate) fn check_permit(
@@ -1552,14 +1616,47 @@ pub(crate) mod refusals {
             v1h: Option<&str>,
             ft: (&[u8], [u8; 32]),
         ) {
-            assert_rev_permit_orders(
-                self.chain,
-                self.req,
-                self.facts,
-                items,
-                self.now,
-                (v1h, ft.0, ft.1),
-            );
+            self.check_orders(items, (Verdict::Permit, v1h), VerdictV2::Permit, ft);
+        }
+
+        /// Runs the explicit gate pair with `items` inserted in both orders.
+        fn check_orders(
+            &self,
+            items: &[VerifiedRevocation],
+            v1: (Verdict, Option<&str>),
+            verdict: VerdictV2,
+            (frame, tip): (&[u8], [u8; 32]),
+        ) {
+            let (chain, req, facts, now) = (self.chain, self.req, self.facts, self.now);
+            let mut groups: Vec<GroupSpec<'_>> = match verdict {
+                VerdictV2::Permit => chain
+                    .iter()
+                    .map(|vm| (vm.ast.mandate_id(), 1, vec![]))
+                    .collect(),
+                VerdictV2::Deny(_) => vec![],
+            };
+            groups.sort_by_key(|group| group.0);
+            let reads = Reads {
+                prev: None,
+                chain,
+                req,
+                now,
+                verdict,
+                groups: &groups,
+            };
+            let usage = QuotaSnapshot::new();
+            for rev_order in [false, true] {
+                let snap = snap_from(items, rev_order);
+                let (legacy, r1) =
+                    authorize_with_revocations(chain, req, facts, &usage, &snap, now, None);
+                assert_eq!(legacy, v1.0);
+                if let Some(h) = v1.1 {
+                    assert_eq!(encode_lower_hex(r1.receipt_hash.as_bytes()), h);
+                }
+                let r2 = authorize_v2_with_revocations(chain, req, facts, &usage, &snap, now, None);
+                reads.check(&r2, frame, None);
+                assert_eq!(r2.receipt_hash(), MandateId(tip));
+            }
         }
     }
 
@@ -1605,7 +1702,8 @@ pub(crate) mod refusals {
             list.reverse();
         }
         for r in list {
-            snap.insert(r).unwrap();
+            let id = r.ast.revocation_id();
+            assert_eq!(snap.insert(r).unwrap(), id);
         }
         snap
     }
@@ -1812,72 +1910,6 @@ pub(crate) mod refusals {
             ),
             (exp.0, exp.1, exp.2, exp.3.into(), exp.4.into())
         );
-    }
-
-    fn assert_rev_denial_orders(
-        chain: &[VerifiedMandate],
-        req: &ActionRequest,
-        facts: &VerifiedFacts,
-        items: &[VerifiedRevocation],
-        now: i64,
-        exp: (&str, Option<&str>, RefusalCode, &[u8], [u8; 32]),
-    ) {
-        let empty_u = QuotaSnapshot::new();
-        for rev_ord in [false, true] {
-            let snap = snap_from(items, rev_ord);
-            let (v1, r1) =
-                authorize_with_revocations(chain, req, facts, &empty_u, &snap, now, None);
-            assert_eq!(
-                v1,
-                Verdict::Deny {
-                    reason: exp.0.into()
-                }
-            );
-            if let Some(h) = exp.1 {
-                assert_eq!(encode_lower_hex(r1.receipt_hash.as_bytes()), h);
-            }
-            let r2 = authorize_v2_with_revocations(chain, req, facts, &empty_u, &snap, now, None);
-            assert_eq!(
-                (
-                    r2.verdict(),
-                    r2.charges().is_empty(),
-                    r2.encode().as_slice(),
-                    r2.receipt_hash()
-                ),
-                (VerdictV2::Deny(exp.2), true, exp.3, MandateId(exp.4))
-            );
-            let mut c = ReceiptCursor::new();
-            c.append(ReceiptInput::V2(&r2.encode())).unwrap();
-            c.verify_tip(Some(MandateId(exp.4))).unwrap();
-        }
-    }
-
-    fn assert_rev_permit_orders(
-        chain: &[VerifiedMandate],
-        req: &ActionRequest,
-        facts: &VerifiedFacts,
-        items: &[VerifiedRevocation],
-        now: i64,
-        exp: (Option<&str>, &[u8], [u8; 32]),
-    ) {
-        let empty_u = QuotaSnapshot::new();
-        for rev_ord in [false, true] {
-            let snap = snap_from(items, rev_ord);
-            let (v1, r1) =
-                authorize_with_revocations(chain, req, facts, &empty_u, &snap, now, None);
-            assert_eq!(v1, Verdict::Permit);
-            if let Some(h) = exp.0 {
-                assert_eq!(encode_lower_hex(r1.receipt_hash.as_bytes()), h);
-            }
-            let r2 = authorize_v2_with_revocations(chain, req, facts, &empty_u, &snap, now, None);
-            assert_eq!(
-                (r2.encode().as_slice(), r2.receipt_hash()),
-                (exp.1, MandateId(exp.2))
-            );
-            let mut c = ReceiptCursor::new();
-            c.append(ReceiptInput::V2(&r2.encode())).unwrap();
-            c.verify_tip(Some(MandateId(exp.2))).unwrap();
-        }
     }
 
     pub(crate) fn rep_key(c: char) -> KeyId {

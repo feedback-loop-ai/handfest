@@ -1285,10 +1285,8 @@ fn t006_exhaustive_raw_and_freshly_hashed_prefix_truncation_sweeps() {
             let mut cursor = ReceiptCursor::new();
             assert_eq!(cursor.append(ReceiptInput::V2(prefix)), Err(trunc_err));
             assert_eq!((cursor.last_hash(), cursor.last_version()), (None, None));
-            if cut == 0 || cut == RECEIPT_V2_DOMAIN.len() || cut == vec_frame.len() - 1 {
-                cursor.append(ReceiptInput::V2(&v_none)).unwrap();
-                cursor.verify_tip(Some(tip_none)).unwrap();
-            }
+            cursor.append(ReceiptInput::V2(&v_none)).unwrap();
+            cursor.verify_tip(Some(tip_none)).unwrap();
             raw_count += 1;
         }
         for cut in RECEIPT_V2_DOMAIN.len()..(vec_frame.len() - 32) {
@@ -1301,10 +1299,8 @@ fn t006_exhaustive_raw_and_freshly_hashed_prefix_truncation_sweeps() {
             let mut cursor = ReceiptCursor::new();
             assert_eq!(cursor.append(ReceiptInput::V2(&hashed)), Err(trunc_err));
             assert_eq!((cursor.last_hash(), cursor.last_version()), (None, None));
-            if cut == RECEIPT_V2_DOMAIN.len() || cut == vec_frame.len() - 33 {
-                cursor.append(ReceiptInput::V2(&v_none)).unwrap();
-                cursor.verify_tip(Some(tip_none)).unwrap();
-            }
+            cursor.append(ReceiptInput::V2(&v_none)).unwrap();
+            cursor.verify_tip(Some(tip_none)).unwrap();
             hashed_count += 1;
         }
     }

@@ -128,17 +128,16 @@ fn t015_multi_item_permit_denial_empty_pregate_and_consulted_sensitivity() {
     );
 
     let r_pg = build_denial_receipt_v2(vec![], &fix_req, 1_800_000_000, None).unwrap();
+    let pre_gate_hash = "51961cc9efcc96c0e4b66ec20adf89d970abde17beed8d7e1e13b44ea9eb959e";
     assert_eq!(r_pg.evidence(), EvidenceState::NotEvaluated);
+    assert_eq!(r_pg.receipt_hash(), MandateId(hex32(pre_gate_hash)));
     assert_empty_genesis_row(
         "P07_empty_pre_gate",
         &r_pg.encode(),
         &fix_req,
         VerdictV2::Deny(RefusalCode::PreGate),
         EvidenceState::NotEvaluated,
-        (
-            153,
-            "51961cc9efcc96c0e4b66ec20adf89d970abde17beed8d7e1e13b44ea9eb959e",
-        ),
+        (153, pre_gate_hash),
     );
 }
 
@@ -660,6 +659,7 @@ fn t015_five_final_genesis_evidence_and_frame_vectors() {
     let groups = [(fixed_call_id, 1, vec![])];
     let permitted = permit(&ch_calls, &req, &facts, &u0, now, (&groups, &at_zero));
     pinned_genesis(
+        &[fixed_call_id],
         &permitted,
         &at_zero,
         (
@@ -685,6 +685,7 @@ fn t015_five_final_genesis_evidence_and_frame_vectors() {
     );
     let denied = deny(&ch_calls, &req, &facts, &u1, now, expected).4;
     pinned_genesis(
+        &[fixed_call_id],
         &denied,
         &at_one,
         (
@@ -731,6 +732,7 @@ fn t015_final_genesis_max_decimal_and_boolean_vectors() {
     let groups = [(fixed_sum_id, 1, vec![("USD", "resource.amount", max_lit)])];
     let permitted = permit(&ch_sum, &req, &facts, &uz, now, (&groups, &at_max));
     pinned_genesis(
+        &[fixed_sum_id],
         &permitted,
         &at_max,
         (
@@ -774,7 +776,12 @@ fn t015_final_genesis_max_decimal_and_boolean_vectors() {
             &observed[..],
         );
         let denied = deny(&ch_sum, &req, &f, &uz, now, expected).4;
-        let verified = pinned_genesis(&denied, &observed, (16, 613, 240, ev_hex, tr_hex));
+        let verified = pinned_genesis(
+            &[fixed_sum_id],
+            &denied,
+            &observed,
+            (16, 613, 240, ev_hex, tr_hex),
+        );
         emit_prepare_row_verified(case_id, &denied, &verified);
     }
 }
@@ -1506,11 +1513,13 @@ fn t016_expired_revocation_proof_parity_and_unread_expiry() {
     rev_expired.proof.valid_until = ts("2026-11-24T17:30:00Z");
     assert!(rev_expired.proof.valid_until < now);
 
-    let rev_id = rev_expired.ast.revocation_id();
+    let admit = |rev: &VerifiedRevocation| RevocationSnapshot::new().insert(rev.clone()).unwrap();
+    let rev_id = admit(&rev_expired);
 
     // Only the unread proof expiry differs, now after `now`.
     let mut rev_unexpired = rev_expired.clone();
     rev_unexpired.proof.valid_until = ts("2026-12-01T00:00:00Z");
+    assert_eq!(admit(&rev_unexpired), rev_id);
 
     let mut expected_ev = IndepEvidence::default();
     expected_ev.add_valid_preamble(&chain, &req, now, false);

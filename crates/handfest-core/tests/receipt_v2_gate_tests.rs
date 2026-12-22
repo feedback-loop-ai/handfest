@@ -822,6 +822,7 @@ fn t013_t014_max_decimal_and_repeated_call_bounds() {
         let groups = [(expected_call_id, 1, vec![])];
         let permitted = permit(&chain, &req, &facts, &u0, now, (&groups, &at_zero));
         let v0 = pinned_genesis(
+            &[expected_call_id],
             &permitted,
             &at_zero,
             (
@@ -844,6 +845,7 @@ fn t013_t014_max_decimal_and_repeated_call_bounds() {
         );
         let denied = deny(&chain, &req, &facts, &u1, now, expected).4;
         let v1 = pinned_genesis(
+            &[expected_call_id],
             &denied,
             &at_one,
             (
@@ -905,6 +907,7 @@ fn t013_max_positive_i128_decimal_scale_zero_permit() {
         (&groups, &observed),
     );
     let v_max = pinned_genesis(
+        &[fixed_max_id],
         &f_max,
         &observed,
         (
