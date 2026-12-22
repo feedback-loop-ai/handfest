@@ -416,28 +416,31 @@ grep -i -A 12 'security warning' "$work/source/p256-0.13.2/README.md"
 
 All results here are `internal`: runs by the project of its own tests. They are not a review or an audit. They come from Linux x86_64 with Rust 1.98.0 and an offline Cargo cache.
 
-The first table was observed on 23 December 2026 at `5e196c80fcaa1a77886100e5b68a86a12cb18c38`. Later commits of this story change only this record.
+The first table was observed on 23 December 2026 at `ced8b84029b66ab2b0885eb7e38c3f9b25a3f531`. Later commits of this story change only this record.
 
 | Check | Umask | Temporary files | Result |
 | --- | --- | --- | --- |
 | `cargo fmt --all -- --check` | 0077 | not used | Passed |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0077 | on disk | Passed |
-| `cargo test --workspace --locked --no-fail-fast` | 0022, then 0002 | on disk | Passed once each, 963 tests |
+| `cargo test --workspace --locked --no-fail-fast` | 0022 | on disk | **Failed**, exit 101. `audit_snapshot_stays_consistent_under_concurrent_writes` in `handfest-ledger`: `Storage("database is locked")`. 962 passed |
+| `cargo test --workspace --locked --no-fail-fast` | 0002 | on disk | Passed, 963 tests |
 | `cargo test --workspace --locked` | 0022, then 0002 | in memory | Passed once each, 963 tests |
 | `cargo test --locked -p handfest-cli --features witness-ots` | 0077 | on disk | Passed, 90 tests |
 | `python3 scripts/check-review-packet.py` | 0022, then 0002 | on disk | Exit 0 each time, `passed=8 failed=0 not_verified=5` |
-| `python3 scripts/test-review-packet.py` | 0022, then 0002 | on disk | Passed each time, 31 tests |
+| `python3 scripts/test-review-packet.py` | 0022, then 0002 | on disk | Passed each time, 29 tests |
 
-The second table was observed on 22 December 2026 at `62e03cfc2509e311d750a784ed807ef58c3d43c3`. The Rust sources, manifests and lockfile are the same at both revisions.
+The second table holds the earlier workspace test runs: at `62e03cfc2509e311d750a784ed807ef58c3d43c3` on 22 December 2026 and at `5e196c80fcaa1a77886100e5b68a86a12cb18c38` on 23 December 2026. The Rust sources, manifests and lockfile are the same at all three revisions.
 
-| Check | Umask | Temporary files | Result |
+| Check and revision | Umask | Temporary files | Result |
 | --- | --- | --- | --- |
-| `cargo test --workspace --locked` | 0022 | on disk | Passed, 963 tests |
-| `cargo test --workspace --locked` | 0002 | on disk | **Failed**, exit 101. `concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit` in `handfest-ledger`: `Storage("database is locked")`. 787 tests passed before the run stopped, and 23 targets did not run |
-| The same with `--no-fail-fast` | 0002 | on disk | **Failed**, exit 101. `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `handfest-ledger`: `hot rollback journal … requires recovery before read-only audit`. 962 passed |
-| `cargo test --workspace --locked` | 0022, then 0002 | in memory | Passed once each, 963 tests |
+| `cargo test --workspace --locked` at `62e03cf` | 0022 | on disk | Passed, 963 tests |
+| The same | 0002 | on disk | **Failed**, exit 101. `concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader_audit` in `handfest-ledger`: `Storage("database is locked")`. 787 tests passed before the run stopped, and 23 targets did not run |
+| The same with `--no-fail-fast`, at `62e03cf` | 0002 | on disk | **Failed**, exit 101. `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `handfest-ledger`: `hot rollback journal … requires recovery before read-only audit`. 962 passed |
+| `cargo test --workspace --locked` at `62e03cf` | 0022, then 0002 | in memory | Passed once each, 963 tests |
+| `cargo test --workspace --locked --no-fail-fast` at `5e196c8` | 0022, then 0002 | on disk | Passed once each, 963 tests |
+| `cargo test --workspace --locked` at `5e196c8` | 0022, then 0002 | in memory | Passed once each, 963 tests |
 
-* **The two failures stand.** The later passes on disk do not replace them, because nothing that could fix the tests changed. For temporary files on disk, the requirement that the workspace tests pass under umask 0002 is not reliably met.
+* **The three failures stand.** No pass on disk replaces them, because nothing that could fix the tests changed. For temporary files on disk, the requirement that the workspace tests pass under umask 0022 and 0002 is not reliably met under either.
 * **The umask is not the likely cause.** On 22 December `cargo test --locked -p handfest-ledger --no-fail-fast` ran eight times on disk under each umask, in turn. Two of eight runs failed under 0022 and two of eight under 0002, always in one of the four ledger tests that the [HF-105 record](p256-conformance.md#failed-attempts) lists. This story changes nothing in `handfest-ledger`.
 * **In-memory runs say nothing about slow disks.** The defect is open and belongs to HF-910.
 * **Not run.** The five network blocks of the packet against their real sources, every library item of the [evaluation](#library-evaluation), `cargo deny check advisories` against a current database, and any test on another platform.
