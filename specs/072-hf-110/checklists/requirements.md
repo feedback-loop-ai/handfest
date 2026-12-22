@@ -20,7 +20,7 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-007 states the source, the checks that precede any change, the witness policy that judges the log, refusal of an unpublished checkpoint, atomicity, repetition and the one permitted journal-mode restore.
 - [X] FR-008 lists what is preserved and forbids re-encoding, backfill and estimates.
 - [X] FR-009 names the contents of the coverage boundary, its tamper evidence and the later sum check.
-- [X] FR-010 states the report contents, the label for carried sums, the ban on showing unknown history as zero when coverage is complete and how an amount that cannot be represented is reported.
+- [X] FR-010 states the report contents, the label for carried sums, the bans on showing unavailable history as zero and on claiming full reconciliation over partial history, and how an amount that cannot be represented is reported.
 - [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal. It covers every earlier revision, while SC-009 demonstrates two of them.
 - [X] FR-012 requires a typed reason, unchanged bytes and a warning that new-ledger usage starts at zero.
 - [X] FR-013 defines the new-ledger default, one typed refusal with the exact command, no automatic transition and continued read-only audit.
@@ -33,9 +33,9 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-020 requires the covered position and boundary inclusion and forbids claims beyond them or about historical correctness.
 - [X] FR-021 states which writes are refused, when, until what, that nothing else changes the unpublished record and that the command line prints one exact line.
 - [X] FR-022 lists what repair checks, the one case in which it publishes and what it must never do to the log, the ledger or a committed record.
-- [X] FR-023 separates a known commit, refused with no override, from an unknown one, which needs an explicit operator choice and keeps the record.
-- [X] FR-024 gives a comparable result for an interrupted and a repeated repair.
-- [X] FR-025 states what read-only audit reports and that witnessed verification and the transition do not proceed.
+- [X] FR-023 separates a known commit, refused with no override, from a partly staged record, set aside unasked, and a complete unconfirmed one, which needs an explicit operator choice. It keeps every set-aside record and limits what a caller may be told about a stored revocation.
+- [X] FR-024 orders a repair one at a time with other writes and repairs and gives a comparable result for an interrupted and a repeated one.
+- [X] FR-025 states what read-only audit reports and that witnessed verification does not succeed; FR-007 states that the transition refuses.
 - [X] FR-026 forbids inferring failure from a commit error and fixes what the outcome may claim.
 
 ## Success criteria
@@ -49,12 +49,12 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] SC-007 covers interruption at each step, repetition, a failing source and writer races, with only the prior or completed state allowed, and both witness policies.
 - [X] SC-008 names the three pre-revocation files and compares their published digests after every attempt.
 - [X] SC-009 names both earlier programs, their order and what stays unchanged after each. The other earlier revisions are recorded as not demonstrated.
-- [X] SC-010 fixes the envelope pair shapes, orders, assignments, target kinds and decision times, and uses an independently written oracle.
+- [X] SC-010 fixes the envelope pair shapes, orders, assignments, target kinds and decision points relative to the cutoffs, and uses an independently written oracle.
 - [X] SC-011 requires a control that fails on a skipped observation with an unchanged verdict, a review of the two-parent diff and a rerun on the delivered revision.
 - [X] SC-012 requires failure after recomputed local hashes and removed covered records, with old checkpoints still verifying.
 - [X] SC-013 requires the exact covered position for unwitnessed, partly and fully witnessed ledgers. The wording does not say whether a partly witnessed audit passes or fails; the design's coverage rules fix that.
 - [X] SC-014 covers every write entry point, unchanged files, no tool or credential use and a printed command that completes the transition and works under `sh`.
 - [X] SC-015 fixes the write kinds, log states, policies and interruption points and the state after one repair.
-- [X] SC-016 names the restored-ledger case that must be refused three ways and the two controls that must fail it.
-- [X] SC-017 fixes the kill-before-commit result, resumability, repetition and unchanged files on every refusal.
+- [X] SC-016 names the restored-ledger case that must be refused three ways, forbids an unmarked result that says no new revoke is needed and names the two controls that must fail it.
+- [X] SC-017 fixes the kill-before-commit result, the unasked set-aside of a partly staged record, resumability, two runs at once, repetition and unchanged files on every refusal.
 - [X] SC-018 pairs a persisted and an unpersisted commit error with a control that must fail.
