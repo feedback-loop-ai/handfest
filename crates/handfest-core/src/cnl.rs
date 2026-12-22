@@ -4,14 +4,20 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt::{self, Write};
+use core::fmt;
 
 use crate::ast::{
-    format_rfc3339_utc, is_valid_field_path, is_valid_ident, parse_rfc3339_utc, ActionPat,
-    ActorDecl, AstError, Decimal, HandfestAst, HandfestAstBuilder, KeyId, MandateId, Predicate,
-    PredicateOp, Quota, ResourceSel, Scalar,
+    is_valid_field_path, is_valid_ident, parse_rfc3339_utc, ActionPat, ActorDecl, AstError,
+    Decimal, HandfestAst, HandfestAstBuilder, KeyId, MandateId, Predicate, PredicateOp, Quota,
+    ResourceSel, Scalar,
 };
+use crate::profile::{ProfileDigest, ProfileRef};
 use crate::{ActorKind, MANDATE_VERSION};
+
+mod render;
+
+pub use render::{render_canonical, try_render_canonical};
+pub(crate) use render::{write_actor, write_quoted};
 
 /// Error returned when parsing or canonical-validating a `HANDFEST v1` mandate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +48,7 @@ pub fn parse_mandate(input: &str) -> Result<HandfestAst, ParseError> {
 
     expect_exact_line(&lines, &mut idx, MANDATE_VERSION)?;
 
+    let profile = parse_optional_profile(&lines, &mut idx)?;
     let parent = parse_optional_parent(&lines, &mut idx)?;
     let from = parse_actor_line(&lines, &mut idx, "FROM")?;
     let to = parse_actor_line(&lines, &mut idx, "TO")?;
@@ -59,6 +66,7 @@ pub fn parse_mandate(input: &str) -> Result<HandfestAst, ParseError> {
     }
 
     HandfestAstBuilder {
+        profile,
         parent,
         from,
         to,
@@ -75,66 +83,6 @@ pub fn parse_mandate(input: &str) -> Result<HandfestAst, ParseError> {
     })
 }
 
-/// Validates `ast` and renders it into its unique canonical `HANDFEST v1` Controlled-English string.
-pub fn try_render_canonical(ast: &HandfestAst) -> Result<String, AstError> {
-    ast.validate()?;
-    Ok(render_canonical(ast))
-}
-
-/// Renders a validated `HandfestAst` into its unique canonical `HANDFEST v1` Controlled-English string.
-#[must_use]
-pub fn render_canonical(ast: &HandfestAst) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "{MANDATE_VERSION}");
-    if let Some(parent) = ast.parent() {
-        let _ = writeln!(out, "PARENT {parent}");
-    }
-    out.push_str("FROM ");
-    write_actor(&mut out, ast.from());
-    out.push('\n');
-
-    out.push_str("TO ");
-    write_actor(&mut out, ast.to());
-    out.push('\n');
-
-    let hop_word = if ast.max_hops() == 1 { "hop" } else { "hops" };
-    let _ = writeln!(out, "DELEGATION max {} {hop_word}", ast.max_hops());
-
-    out.push_str("ALLOW ");
-    for (i, pat) in ast.allow().iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        let _ = write!(out, "{pat}");
-    }
-    out.push('\n');
-
-    out.push_str("ON ");
-    for (i, sel) in ast.on().iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(sel.kind());
-        out.push(' ');
-        write_quoted(&mut out, sel.pattern());
-    }
-    out.push('\n');
-
-    for (i, pred) in ast.where_clauses().iter().enumerate() {
-        out.push_str(if i == 0 { "WHERE " } else { "  AND " });
-        write_predicate(&mut out, pred);
-        out.push('\n');
-    }
-
-    for (i, quota) in ast.limits().iter().enumerate() {
-        out.push_str(if i == 0 { "LIMIT " } else { "  AND " });
-        write_quota(&mut out, quota);
-        out.push('\n');
-    }
-
-    out
-}
-
 /// Parses a `HANDFEST v1` mandate and rejects any input that is not byte-for-byte canonical.
 pub fn parse_canonical(input: &str) -> Result<HandfestAst, ParseError> {
     let ast = parse_mandate(input)?;
@@ -143,108 +91,6 @@ pub fn parse_canonical(input: &str) -> Result<HandfestAst, ParseError> {
         return Err(ParseError::NonCanonical { expected });
     }
     Ok(ast)
-}
-
-/// Writes an escaped double-quoted string literal.
-pub(crate) fn write_quoted(out: &mut String, value: &str) {
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-pub(crate) fn write_actor(out: &mut String, actor: &ActorDecl) {
-    out.push_str(actor_kind_str(actor.kind()));
-    out.push(' ');
-    write_quoted(out, actor.name());
-    let _ = write!(out, " (key: {}", actor.key());
-    for (k, v) in actor.attrs() {
-        out.push_str(", ");
-        out.push_str(k);
-        out.push_str(": ");
-        write_scalar(out, v);
-    }
-    out.push(')');
-}
-
-fn actor_kind_str(kind: ActorKind) -> &'static str {
-    match kind {
-        ActorKind::Human => "human",
-        ActorKind::Org => "org",
-        ActorKind::Agent => "agent",
-        ActorKind::Service => "service",
-    }
-}
-
-fn write_scalar(out: &mut String, scalar: &Scalar) {
-    match scalar {
-        Scalar::Str(s) => write_quoted(out, s),
-        Scalar::Timestamp(ts) => out.push_str(&format_rfc3339_utc(*ts)),
-        Scalar::Decimal(d) => {
-            let _ = write!(out, "{d}");
-        }
-        Scalar::Int(n) => {
-            let _ = write!(out, "{n}");
-        }
-        Scalar::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-    }
-}
-
-fn write_predicate(out: &mut String, pred: &Predicate) {
-    out.push_str(pred.field_path());
-    match pred.op() {
-        PredicateOp::Eq(v) => {
-            out.push_str(" == ");
-            write_scalar(out, v);
-        }
-        PredicateOp::Gte(v) => {
-            out.push_str(" >= ");
-            write_scalar(out, v);
-        }
-        PredicateOp::Gt(v) => {
-            out.push_str(" > ");
-            write_scalar(out, v);
-        }
-        PredicateOp::Lte(v) => {
-            out.push_str(" <= ");
-            write_scalar(out, v);
-        }
-        PredicateOp::Lt(v) => {
-            out.push_str(" < ");
-            write_scalar(out, v);
-        }
-        PredicateOp::In(set) => {
-            out.push_str(" IN {");
-            for (i, item) in set.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_scalar(out, item);
-            }
-            out.push('}');
-        }
-        PredicateOp::Prefix(pfx) => {
-            out.push_str(" PREFIX ");
-            write_quoted(out, pfx);
-        }
-    }
-}
-
-fn write_quota(out: &mut String, quota: &Quota) {
-    match quota {
-        Quota::Calls(n) => {
-            let word = if *n == 1 { "call" } else { "calls" };
-            let _ = write!(out, "{n} {word}");
-        }
-        Quota::Sum { max, unit, field } => {
-            let _ = write!(out, "{max} {unit} sum({field})");
-        }
-    }
 }
 
 pub(crate) fn split_lines_with_header<'a>(
@@ -292,6 +138,29 @@ pub(crate) fn expect_exact_line(
     }
     *idx += 1;
     Ok(())
+}
+
+fn parse_optional_profile(
+    lines: &[&str],
+    idx: &mut usize,
+) -> Result<Option<ProfileRef>, ParseError> {
+    let Some(&line) = lines.get(*idx) else {
+        return Ok(None);
+    };
+    if line != "PROFILE" && !line.starts_with("PROFILE ") {
+        return Ok(None);
+    }
+    let mut cur = Cursor::new(line, *idx + 1);
+    cur.advance("PROFILE".len());
+    cur.expect_spaces()?;
+    let id = cur.take_while(|b| b != b' ');
+    cur.expect_spaces()?;
+    let digest = ProfileDigest::parse(cur.take_while(|b| b != b' '))
+        .map_err(|error| cur.syntax(error.to_string()))?;
+    cur.expect_eol()?;
+    let profile = ProfileRef::new(id, digest).map_err(|error| cur.ast(error))?;
+    *idx += 1;
+    Ok(Some(profile))
 }
 
 fn parse_optional_parent(lines: &[&str], idx: &mut usize) -> Result<Option<MandateId>, ParseError> {

@@ -9,7 +9,7 @@ use handfest_anchors::{
     AnchorError, AnchorRegistry, AnchorVerifier, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::MandateId;
-use handfest_core::gate::{verify_chain_structure, RevocationSnapshot, VerifiedMandate};
+use handfest_core::gate::{verify_legacy_chain_structure, RevocationSnapshot, VerifiedMandate};
 
 use crate::error::PepError;
 
@@ -64,8 +64,11 @@ pub fn verify_revocations(signed: &[SignedRevocation]) -> Result<RevocationSnaps
 
 /// Validates structural chain invariants (root parent absence, parent digest linking, and
 /// monotonic lattice narrowing) and returns the ordered [`MandateId`] list.
+///
+/// Enforcement points have no trusted profile definitions, so an otherwise valid chain that pins a
+/// profile is refused at its first profiled hop.
 pub fn validate_verified_chain(verified: &[VerifiedMandate]) -> Result<Vec<MandateId>, PepError> {
-    verify_chain_structure(verified).map_err(PepError::ChainStructure)
+    verify_legacy_chain_structure(verified).map_err(PepError::ChainStructure)
 }
 
 /// Reads and deserializes ordered [`SignedMandate`] JSON envelope files from disk.

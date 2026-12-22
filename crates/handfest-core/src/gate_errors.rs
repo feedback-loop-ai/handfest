@@ -5,6 +5,7 @@ use core::fmt;
 
 use crate::ast::{AstError, KeyId};
 use crate::lattice::NarrowError;
+use crate::profile::PROFILE_CONTEXT_REQUIRED;
 use crate::ActorKind;
 
 /// Structured error returned when a mandate chain violates static structural invariants.
@@ -25,6 +26,30 @@ pub enum ChainStructureError {
         hop: usize,
         source: Box<NarrowError>,
     },
+    /// A mandate pins a profile, but this consumer has no trusted profile context.
+    ProfileContextRequired {
+        hop: usize,
+    },
+}
+
+impl ChainStructureError {
+    /// Returns the stable machine-readable code of this failure.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::AttenuationFailed { source, .. }
+                if matches!(**source, NarrowError::ProfileMismatch { .. }) =>
+            {
+                "profile_mismatch"
+            }
+            Self::ProfileContextRequired { .. } => PROFILE_CONTEXT_REQUIRED,
+            Self::EmptyChain
+            | Self::RootHasParent
+            | Self::InvalidMandateAst { .. }
+            | Self::MaxHopsExceeded { .. }
+            | Self::AttenuationFailed { .. } => "attenuation_failed",
+        }
+    }
 }
 
 impl fmt::Display for ChainStructureError {
@@ -51,6 +76,9 @@ impl fmt::Display for ChainStructureError {
                     hop + 1
                 )
             }
+            Self::ProfileContextRequired { hop } => {
+                write!(f, "hop {hop}: {PROFILE_CONTEXT_REQUIRED}")
+            }
         }
     }
 }
@@ -60,7 +88,10 @@ impl core::error::Error for ChainStructureError {
         match self {
             Self::InvalidMandateAst { source, .. } => Some(source),
             Self::AttenuationFailed { source, .. } => Some(source.as_ref()),
-            Self::EmptyChain | Self::RootHasParent | Self::MaxHopsExceeded { .. } => None,
+            Self::EmptyChain
+            | Self::RootHasParent
+            | Self::MaxHopsExceeded { .. }
+            | Self::ProfileContextRequired { .. } => None,
         }
     }
 }

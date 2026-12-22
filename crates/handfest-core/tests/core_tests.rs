@@ -300,6 +300,7 @@ fn ast_rejects_injection_control_chars_and_invalid_invariants() {
     let from = ActorDecl::new(ActorKind::Human, "alice", key_a, BTreeMap::new()).unwrap();
     let to = ActorDecl::new(ActorKind::Agent, "bot", key_b, BTreeMap::new()).unwrap();
     let empty_allow = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: from.clone(),
         to: to.clone(),
@@ -313,6 +314,7 @@ fn ast_rejects_injection_control_chars_and_invalid_invariants() {
     assert_eq!(empty_allow, Err(AstError::EmptyActions));
 
     let empty_on = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: from.clone(),
         to: to.clone(),
@@ -327,6 +329,7 @@ fn ast_rejects_injection_control_chars_and_invalid_invariants() {
 
     // Unvalidated Quota::Sum passed directly to HandfestAstBuilder::build is rejected too
     let evil_quota_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from,
         to,

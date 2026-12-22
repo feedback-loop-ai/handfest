@@ -45,6 +45,7 @@ fn build_chain_with_quota() -> (ActorDecl, ActorDecl, Vec<VerifiedMandate>, Acti
     let vu = ts("2026-11-26T20:00:00Z");
 
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: alice.clone(),
         to: agent.clone(),
@@ -457,6 +458,7 @@ mod duplicate_cutoffs {
         let grant = |parent: Option<MandateId>, from: ActorDecl, to: ActorDecl| {
             let proof = proof_for(&from, at(0), at(36_000));
             let ast = HandfestAstBuilder {
+                profile: None,
                 parent,
                 from,
                 to,

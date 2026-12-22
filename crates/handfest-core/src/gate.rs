@@ -1,5 +1,7 @@
 //! Deterministic chain evaluator and hash-chained `DecisionReceipt`.
 
+mod evaluation;
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -9,21 +11,26 @@ use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    is_valid_ident, is_valid_quoted_str, is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId,
-    MandateId, Predicate, PredicateOp, Quota, Scalar,
+    is_valid_quoted_str, is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId, MandateId,
+    Predicate, Scalar,
 };
 use crate::gate_errors::ProofMetaError;
 pub use crate::gate_errors::{ChainStructureError, ProofShapeError, RuntimeChainError};
-use crate::gate_format::{
-    format_action, format_fact_scalar, format_resource, hash_str, write_escaped_receipt_quoted,
-    write_escaped_receipt_token,
+use crate::gate_format::{format_action, format_resource, hash_str};
+use crate::lattice::{subsumes_with_parent_id, NarrowError};
+use crate::profile::{
+    check_request, ProfileFacts, ProfileRefusal, ResolvedProfiledChain, PROFILE_CONTEXT_REQUIRED,
 };
-use crate::lattice::{scalar_satisfies, subsumes_with_parent_id, NarrowError};
 pub use crate::revocation::{
     check_chain_revocations, DenyReason, RevocationProofError, RevocationSnapshot,
     VerifiedRevocation,
 };
 use crate::{ActorKind, AssuranceLevel, Verdict};
+
+use evaluation::{check_request_syntax, evaluate_policy, evaluate_predicate};
+
+/// Intrinsic field whose only value is the explicit trusted evaluation time.
+pub(crate) const CONTEXT_TIME: &str = "context.time";
 
 /// Normalized cryptographic / regulatory verification proof supplied by an external trust anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,16 +346,44 @@ fn build_receipt(
 pub fn verify_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
-    if chain.is_empty() {
-        return Err(ChainStructureError::EmptyChain);
+    verify_structure(&asts(chain))
+}
+
+/// Verifies the same invariants as [`verify_chain_structure`] on unsigned drafts. Proves nothing
+/// about signatures.
+pub fn verify_draft_chain_structure(
+    drafts: &[HandfestAst],
+) -> Result<Vec<MandateId>, ChainStructureError> {
+    verify_structure(&drafts.iter().collect::<Vec<_>>())
+}
+
+/// Verifies chain structure for a consumer without trusted profile context.
+///
+/// After every structural check, refuses the first hop that pins a profile.
+pub fn verify_legacy_chain_structure(
+    chain: &[VerifiedMandate],
+) -> Result<Vec<MandateId>, ChainStructureError> {
+    let chain_ids = verify_chain_structure(chain)?;
+    match chain.iter().position(|vm| vm.ast.profile().is_some()) {
+        Some(hop) => Err(ChainStructureError::ProfileContextRequired { hop }),
+        None => Ok(chain_ids),
     }
-    if chain[0].ast.parent().is_some() {
+}
+
+fn asts(chain: &[VerifiedMandate]) -> Vec<&HandfestAst> {
+    chain.iter().map(|vm| &vm.ast).collect()
+}
+
+fn verify_structure(chain: &[&HandfestAst]) -> Result<Vec<MandateId>, ChainStructureError> {
+    let Some(root) = chain.first() else {
+        return Err(ChainStructureError::EmptyChain);
+    };
+    if root.parent().is_some() {
         return Err(ChainStructureError::RootHasParent);
     }
     let mut chain_ids = Vec::with_capacity(chain.len());
-    for (hop, vm) in chain.iter().enumerate() {
-        let mid = vm
-            .ast
+    for (hop, ast) in chain.iter().enumerate() {
+        let mid = ast
             .try_mandate_id()
             .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
         chain_ids.push(mid);
@@ -390,7 +425,7 @@ fn verify_chain_runtime_prevalidated(
     }
 
     verify_proofs(chain, now)?;
-    verify_attenuation_with_ids(chain, chain_ids)?;
+    verify_attenuation_with_ids(&asts(chain), chain_ids)?;
 
     let leaf = &chain[chain.len() - 1];
     if leaf.ast.to().key() != actor_key {
@@ -402,6 +437,21 @@ fn verify_chain_runtime_prevalidated(
     Ok(())
 }
 
+/// Checks every condition that precedes the request itself: proofs, attenuation, acting key and
+/// active revocations.
+fn check_runtime_and_revocations(
+    chain: &[VerifiedMandate],
+    chain_ids: &[MandateId],
+    actor_key: &KeyId,
+    revocations: &RevocationSnapshot,
+    now: i64,
+) -> Result<(), String> {
+    verify_chain_runtime_prevalidated(chain, Some(chain_ids), actor_key, now)
+        .map_err(|err| err.to_string())?;
+    crate::revocation::check_chain_revocations_with_ids(chain, chain_ids, revocations, now)
+        .map_err(|deny| deny.to_string())
+}
+
 fn evaluate_chain(
     chain: &[VerifiedMandate],
     chain_ids: &[MandateId],
@@ -411,32 +461,84 @@ fn evaluate_chain(
     revocations: &RevocationSnapshot,
     now: i64,
 ) -> Result<(), String> {
-    verify_chain_runtime_prevalidated(chain, Some(chain_ids), &request.actor_key, now)
-        .map_err(|err| err.to_string())?;
-    crate::revocation::check_chain_revocations_with_ids(chain, chain_ids, revocations, now)
-        .map_err(|deny| deny.to_string())?;
+    check_runtime_and_revocations(chain, chain_ids, &request.actor_key, revocations, now)?;
+    if chain.iter().any(|vm| vm.ast.profile().is_some()) {
+        return Err(PROFILE_CONTEXT_REQUIRED.to_string());
+    }
+    check_request_syntax(request)?;
+    evaluate_policy(chain, chain_ids, request, facts, usage, now).map_err(|denial| denial.message)
+}
 
-    if !is_valid_concrete_action(&request.action) {
-        return Err(format!(
-            "invalid concrete action '{}'",
-            format_action(&request.action)
-        ));
-    }
-    if !is_valid_ident(&request.resource_kind) {
-        let mut escaped = String::with_capacity(request.resource_kind.len());
-        write_escaped_receipt_token(&mut escaped, &request.resource_kind);
-        return Err(format!("invalid resource kind '{escaped}'"));
-    }
-    if !is_valid_quoted_str(&request.resource_id) {
-        let mut escaped = String::with_capacity(request.resource_id.len() + 2);
-        write_escaped_receipt_quoted(&mut escaped, &request.resource_id);
-        return Err(format!("invalid resource id {escaped}"));
-    }
+/// Profile-aware decision: the ordinary receipt plus typed detail for profile-level refusals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfiledDecision {
+    /// Receipt in the existing format. A profile-level denial's reason is exactly its code.
+    pub receipt: DecisionReceipt,
+    /// Present only when the vocabulary, an observation or a signed grant term refused the
+    /// request. Runtime, revocation and request syntax denials keep their ordinary reason.
+    pub refusal: Option<ProfileRefusal>,
+}
 
-    for (i, (vm, mid)) in chain.iter().zip(chain_ids.iter()).enumerate() {
-        evaluate_mandate(i, vm, *mid, request, facts, usage, now)?;
-    }
-    Ok(())
+/// Deterministically evaluates a profile-bound chain against its pinned vocabulary.
+///
+/// Runtime proof, actor and revocation checks run first, then request syntax, the concrete
+/// request's vocabulary, every required observation, and finally each signed grant in root-first
+/// order. Without a resolved chain, [`authorize_with_revocations`] denies profiled mandates.
+#[must_use]
+pub fn authorize_profiled(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ProfiledDecision {
+    let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
+    let precondition =
+        check_runtime_and_revocations(chain, chain_ids, &request.actor_key, revocations, now)
+            .and_then(|()| check_request_syntax(request));
+    let (verdict, refusal) = match precondition {
+        Err(reason) => (Verdict::Deny { reason }, None),
+        Ok(()) => match evaluate_profiled(resolved, request, facts, usage, now) {
+            Ok(()) => (Verdict::Permit, None),
+            Err(refusal) => (
+                Verdict::Deny {
+                    reason: refusal.to_string(),
+                },
+                Some(refusal),
+            ),
+        },
+    };
+    let receipt = build_receipt(
+        chain_ids.to_vec(),
+        request.actor_key.clone(),
+        &request.action,
+        (&request.resource_kind, &request.resource_id),
+        now,
+        verdict,
+        prev_receipt_hash,
+    );
+    ProfiledDecision { receipt, refusal }
+}
+
+fn evaluate_profiled(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    usage: &QuotaSnapshot,
+    now: i64,
+) -> Result<(), ProfileRefusal> {
+    let facts = check_request(resolved, request, facts)?;
+    evaluate_policy(
+        resolved.chain(),
+        resolved.chain_ids(),
+        request,
+        &facts,
+        usage,
+        now,
+    )
+    .map_err(|denial| denial.refusal)
 }
 
 fn validate_proof_meta(
@@ -527,18 +629,17 @@ fn verify_proofs(chain: &[VerifiedMandate], now: i64) -> Result<(), RuntimeChain
 }
 
 fn verify_attenuation_with_ids(
-    chain: &[VerifiedMandate],
+    chain: &[&HandfestAst],
     chain_ids: Option<&[MandateId]>,
 ) -> Result<(), ChainStructureError> {
     for i in 0..chain.len().saturating_sub(1) {
         let parent_id = match chain_ids {
             Some(ids) => ids[i],
             None => chain[i]
-                .ast
                 .try_mandate_id()
                 .map_err(|source| ChainStructureError::InvalidMandateAst { hop: i, source })?,
         };
-        if let Err(err) = subsumes_with_parent_id(&chain[i].ast, parent_id, &chain[i + 1].ast) {
+        if let Err(err) = subsumes_with_parent_id(chain[i], parent_id, chain[i + 1]) {
             return Err(match err {
                 NarrowError::HopOverflow {
                     parent_max_hops,
@@ -566,203 +667,9 @@ pub fn evaluate_predicate_if_known(
     facts: &VerifiedFacts,
     now: i64,
 ) -> Option<bool> {
-    if pred.field_path() == "context.time" || facts.get(pred.field_path()).is_some() {
+    if pred.field_path() == CONTEXT_TIME || facts.get(pred.field_path()).is_some() {
         Some(evaluate_predicate(0, pred, facts, now).is_ok())
     } else {
         None
     }
-}
-
-fn evaluate_mandate(
-    hop: usize,
-    vm: &VerifiedMandate,
-    mid: MandateId,
-    request: &ActionRequest,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-    now: i64,
-) -> Result<(), String> {
-    if !vm
-        .ast
-        .allow()
-        .iter()
-        .any(|pat| pat.matches(&request.action))
-    {
-        return Err(format!(
-            "hop {hop}: action '{}' not allowed",
-            request.action
-        ));
-    }
-    if !vm
-        .ast
-        .on()
-        .iter()
-        .any(|sel| sel.kind() == request.resource_kind && sel.matches(&request.resource_id))
-    {
-        return Err(format!(
-            "hop {hop}: resource '{}' not matched",
-            format_resource(&request.resource_kind, &request.resource_id)
-        ));
-    }
-    for pred in vm.ast.where_clauses() {
-        evaluate_predicate(hop, pred, facts, now)?;
-    }
-    for quota in vm.ast.limits() {
-        evaluate_quota(hop, mid, quota, facts, usage)?;
-    }
-    Ok(())
-}
-
-fn evaluate_predicate(
-    hop: usize,
-    pred: &Predicate,
-    facts: &VerifiedFacts,
-    now: i64,
-) -> Result<(), String> {
-    let time_val = Scalar::Timestamp(now);
-    let fact_val = if pred.field_path() == "context.time" {
-        &time_val
-    } else {
-        facts.get(pred.field_path()).ok_or_else(|| {
-            format!(
-                "hop {hop}: missing required verified fact '{}'",
-                pred.field_path()
-            )
-        })?
-    };
-
-    check_predicate_type(hop, pred, fact_val)?;
-    if let Scalar::Timestamp(ts) = fact_val {
-        if !is_valid_timestamp(*ts) {
-            return Err(format!(
-                "hop {hop}: timestamp fact '{}' value {ts} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z",
-                pred.field_path()
-            ));
-        }
-    }
-
-    if !scalar_satisfies(fact_val, pred.op()) {
-        return Err(format!(
-            "hop {hop}: predicate on '{}' failed for value {}",
-            pred.field_path(),
-            format_fact_scalar(fact_val)
-        ));
-    }
-    Ok(())
-}
-
-fn check_predicate_type(hop: usize, pred: &Predicate, fact_val: &Scalar) -> Result<(), String> {
-    match pred.op() {
-        PredicateOp::Eq(expected) => {
-            if fact_val.kind() != expected.kind() {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': expected {:?}, got {:?}",
-                    pred.field_path(),
-                    expected.kind(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::Gte(expected)
-        | PredicateOp::Gt(expected)
-        | PredicateOp::Lte(expected)
-        | PredicateOp::Lt(expected) => {
-            if matches!(expected, Scalar::Bool(_)) || fact_val.kind() != expected.kind() {
-                return Err(format!(
-                    "hop {hop}: invalid ordered comparison on '{}': expected {:?}, got {:?}",
-                    pred.field_path(),
-                    expected.kind(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::Prefix(_) => {
-            if !matches!(fact_val, Scalar::Str(_)) {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': PREFIX requires Str, got {:?}",
-                    pred.field_path(),
-                    fact_val.kind()
-                ));
-            }
-        }
-        PredicateOp::In(set) => {
-            if set.is_empty() {
-                return Err(format!(
-                    "hop {hop}: empty IN set on '{}'",
-                    pred.field_path()
-                ));
-            }
-            if !set.iter().any(|v| v.kind() == fact_val.kind()) {
-                return Err(format!(
-                    "hop {hop}: type mismatch on '{}': IN set has no {:?} elements",
-                    pred.field_path(),
-                    fact_val.kind()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn evaluate_quota(
-    hop: usize,
-    mid: MandateId,
-    quota: &Quota,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-) -> Result<(), String> {
-    match quota {
-        Quota::Calls(max) => {
-            let used = usage.calls_for(&mid);
-            let Some(next) = used.checked_add(1) else {
-                return Err(format!("hop {hop} ({mid}): call counter overflow"));
-            };
-            if next > *max {
-                return Err(format!(
-                    "hop {hop} ({mid}): call quota exhausted ({used}/{max})"
-                ));
-            }
-            Ok(())
-        }
-        Quota::Sum { max, unit, field } => {
-            if max.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative sum quota limit on '{field}'"
-                ));
-            }
-            let fact_val = facts.get(field).ok_or_else(|| {
-                format!("hop {hop} ({mid}): missing required fact '{field}' for sum quota")
-            })?;
-            let Scalar::Decimal(delta) = fact_val else {
-                return Err(format!(
-                    "hop {hop} ({mid}): type mismatch for sum quota fact '{field}': expected Decimal, got {:?}",
-                    fact_val.kind()
-                ));
-            };
-            if delta.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative value for sum quota fact '{field}'"
-                ));
-            }
-            let used = usage.sum_for(&mid, unit, field);
-            if used.is_negative() {
-                return Err(format!(
-                    "hop {hop} ({mid}): negative prior sum quota usage for '{field}'"
-                ));
-            }
-            let Some(next) = used.checked_add(delta) else {
-                return Err(format!("hop {hop} ({mid}): sum quota arithmetic overflow"));
-            };
-            if next > *max {
-                return Err(format!(
-                    "hop {hop} ({mid}): sum quota exceeded for '{field}' ({next} {unit} > {max} {unit})"
-                ));
-            }
-            Ok(())
-        }
-    }
-}
-
-fn is_valid_concrete_action(action: &str) -> bool {
-    !action.is_empty() && action.split('.').all(is_valid_ident)
 }
