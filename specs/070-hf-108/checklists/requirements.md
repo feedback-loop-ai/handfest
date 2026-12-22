@@ -1,10 +1,10 @@
 # HF-108 requirements checklist
 
-These checks cover the wording and traceability of the requirements, read against the specification, design and open tasks and against source on planning revision 66c296fc5c576d98834a63d4e45ac88495b1d6da, which contains main 77b81c18d7a02b0979e6d5b4a2559ae901d36a36. They were repeated after design commit c23c5f0, which changed no product file. They record no implementation progress and no test result. Nothing was compiled and no Rust or hook test was run; only the document checks of the quickstart and the structural artifact gate were run, the former on the unchanged tree, where all of them fail. The two external issues cited by the brief were not read. [Specification](../spec.md) · [Design contract](../contracts/README.md) · [Verification quickstart](../quickstart.md) · [Open tasks](../tasks/handfest.md)
+These checks cover the wording and traceability of the requirements, read against the specification, design and open tasks and against source on planning revision 66c296fc5c576d98834a63d4e45ac88495b1d6da, which contains main 77b81c18d7a02b0979e6d5b4a2559ae901d36a36. They were repeated after design commits c23c5f0 and 86c1397, neither of which changed a product file. They record no implementation progress and no test result. Nothing was compiled and no Rust or hook test was run; only the document checks of the quickstart and the structural artifact gate were run, the former on the unchanged tree, where all of them fail. The two external issues cited by the brief were not read. [Specification](../spec.md) · [Design contract](../contracts/README.md) · [Verification quickstart](../quickstart.md) · [Open tasks](../tasks/handfest.md)
 
 ## US1 Owner authority
 
-- [X] FR-001 names a closed, versioned document, whole-or-nothing loading and every refused shape in the failure table. The data model gives each fault a typed variant. T002 implements it and T006 and T008 prove it.
+- [X] FR-001 names a closed, versioned document, whole-or-nothing loading and every refused shape in the failure table. The data model gives each fault a typed variant. T002 implements it and T006 and T008 prove it. The bounded, non-blocking file load is in T012, and T013 observes the size limit, the regular-file check on the opened file and a FIFO with no writer.
 - [X] FR-002 lists the only permitted sources of the policy, tenant and unpinned choice, the legal tenant pairings and exact tenant matching. T002 implements it, T006 and T013 cover pairings, and T028 covers request headers.
 - [X] FR-003 defines applicability, the result of no applicable rule and order-independent combination that only tightens. T003 implements it and T006 covers overlaps in both orders.
 - [X] FR-004 names the compared value and excludes names, kinds, labels and later hops, leaving actor checks unchanged, and refuses any owner entry containing *. T002 and T003 implement it, T006 covers the later-hop owner and wrong actor, and T008 names the wildcard variant and entries.
@@ -15,7 +15,7 @@ These checks cover the wording and traceability of the requirements, read agains
 - [X] FR-005 requires one of six names and one of three selectors with no default, and an explicit empty list. T004 implements it and T007 proves the matrix.
 - [X] FR-006 binds requirements to resource and action at any depth and evidence to its own grant. T004 and T007 cover differing and moved evidence.
 - [X] FR-007 allows only verified evidence, keeps a binding failure distinct from absence, requires every grant's attached evidence to bind whether or not a rule selects its hop, and requires propagation through reload. T004 orders the binding pass before any requirement, and T007, T013 and T026 cover these. The public inquiry it relies on was read on this revision, as RA-1 and DA-1 state.
-- [X] SC-002 states the full state, selector and requirement product, requires labeled disposable verifiers for categories no shipping verifier establishes and names the refusal controls, including a result altered on each hop, selected or not, reported ahead of unmet evidence. T007 assigns it, and T013 carries the five altered-result shared cases.
+- [X] SC-002 states the full state, selector and requirement product, requires labeled disposable verifiers for categories no shipping verifier establishes and names the refusal controls, including a result altered on each hop, selected or not, reported ahead of unmet evidence, and requires the lowest unmet hop and on it the first unmet requirement, whatever the order of rules and lists. T004 orders one sorted set, T007 assigns the matrix, the ordering cases and the lowest binding hop, and T013 carries the five altered-result shared cases.
 
 ## US3 One attributable ruling
 
@@ -56,8 +56,15 @@ These checks cover the wording and traceability of the requirements, read agains
 - [X] The order of the hook's refusals (FR-011, SC-004): T017 states it and T029 asserts missing_config for an empty policy variable with and without the unpinned setting and for an empty tenant variable, and the unpinned code beside an empty policy variable.
 - [X] The other two findings ask for no task change: T025 already requires all three witnessed test names that the quickstart lists, and the stale forwarding status was a statement in the specification.
 
+## Analysis findings at 45f7696
+
+- [X] The reported requirement (FR-003, FR-008, SC-002): T007 names hf108_lowest_unmet_reported with its four cases and the exact hop and requirement of each, and T041 removes the sorted set and its key order as two controls.
+- [X] The guards that analysis and design found without a binding test or control (SC-006): the lowest binding hop is in T007 and T041, the non-blocking open in T012, T013 and T041, each tenant pairing in T013 and T041, and both kinds of overlapping pair in T006 and T041.
+- [X] The regular-file control can fail by its named test: T013 gives hf108_policy_load_bounds a file that reads without error and is not regular, since a directory fails the read with or without the check. This fixture is chosen here; none of these controls has been run.
+- [X] The stale statement that analysis had not rerun is replaced below. The stale forwarding status was a statement in the specification and asks for no task change.
+
 ## Prerequisite and recorded decisions
 
 - [X] HF-107 has shipped and is in the planning revision. The task list keeps it as the prerequisite of T001, records the operator decision that allowed planning on the unmerged revision and carries the revision assumptions (RA-1 to RA-13, DA-1 to DA-14 and TA-1 to TA-10) and their recheck on the delivery parent. Baselines, inventories and every check that needs a build are left open.
 - [X] The operator ruling C of 2026-12-22 on a missing policy is carried into the failure table, FR-002, FR-011, FR-013, FR-014 and SC-005 and into the tasks without change.
-- [X] The design's table of first review findings was compared row by row with the tasks: the eight rows that ask for a task change are carried, and the provenance row asks for none. Whether this resolves each finding is for the independent analysis, which has not rerun.
+- [X] The design's table of first review findings was compared row by row with the tasks: the eight rows that ask for a task change are carried, and the provenance row asks for none. Whether this resolves each finding is for the independent analysis. It ran at 47e9542 and at 45f7696, and the present revision awaits a new run.
