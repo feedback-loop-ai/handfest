@@ -205,7 +205,15 @@ impl Round {
     }
 
     fn park(&self) {
+        self.request();
+        self.await_parked();
+    }
+
+    fn request(&self) {
         self.0.store(Self::REQUESTED, Ordering::SeqCst);
+    }
+
+    fn await_parked(&self) {
         eventually("parked round", || {
             self.0.load(Ordering::SeqCst) == Self::PARKED
         });
@@ -1035,9 +1043,14 @@ fn tmux_failed_submission_terminates_a_live_client_at_once() {
             let outcome = run(route, &fake, pool, 1_000, |timeline| {
                 let watch = Watch::start(&fake).hold_disposal();
                 timeline.at(100);
+                fake.round.request();
                 fake.release("ready");
                 watch.await_cutoff(100);
-                // The clock stands still, so no cutoff can have ended the client.
+                // The clock stands still, so no cutoff can have ended the client. The held round
+                // then observes both ends together with the wait.
+                fake.round.await_parked();
+                fake.await_unreaped_exit();
+                fake.round.resume();
                 eventually("termination", || fake.is_reaped());
                 timeline.still_waiting();
                 timeline.at(350);
