@@ -502,7 +502,7 @@ fn prepare_review(work: &mut PrivateDir, handfest: &Path, plan: &Path) -> Result
     Ok(render_review(reference, definition, &hops))
 }
 
-fn issue(paths: [&Path; 4], temp: &Path) -> Result<String, Refusal> {
+pub(crate) fn issue(paths: [&Path; 4], temp: &Path) -> Result<String, Refusal> {
     let mut work = PrivateDir::create(temp).map_err(release_failed)?;
     let mut stage = None;
     let prepared = prepare_issue(&mut work, &mut stage, paths);
@@ -693,4 +693,41 @@ pub(crate) fn compare_outputs(
         compare_hop(hop, &actual, approved, sources)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IDS: [&str; 2] = [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    ];
+
+    fn decode(stdout: String) -> Result<Vec<MandateId>, ResponseFault> {
+        preflight_ids(&Reply {
+            success: true,
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn unknown_and_repeated_members_keep_their_typed_errors() {
+        let [first, second] = IDS;
+        let member = format!("\"draft_ids\":[\"{first}\",\"{second}\"]");
+        let ids = decode(format!("{{{member}}}\n")).unwrap();
+        let ids = <[MandateId; 2]>::try_from(ids).unwrap();
+        assert_eq!(ids.map(|id| id.to_string()), IDS);
+        assert!(matches!(
+            decode(format!("{{{member},\"extra\":0}}\n")),
+            Err(ResponseFault::UnknownKey(error)) if error.key == "extra"
+        ));
+        assert_eq!(
+            decode(format!("{{{member},{member}}}\n")),
+            Err(ResponseFault::Json(JsonError::DuplicateKey(
+                "draft_ids".into()
+            )))
+        );
+    }
 }

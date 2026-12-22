@@ -233,6 +233,10 @@ impl PrivateDir {
     /// An entry this invocation did not create is left in place, with the directory that holds it.
     /// Every step is attempted, and the first failure is returned.
     pub(crate) fn remove(self) -> io::Result<()> {
+        if !self.is_named() {
+            // Another directory has this name now. Nothing in it is looked at.
+            return Err(mismatch("private directory was replaced"));
+        }
         let live = self.files.iter().filter_map(|one| one.file.metadata().ok());
         let created: Vec<_> = live.map(|meta| identity(&meta)).collect();
         // Identities are compared while the original handles still pin their inodes.
@@ -241,7 +245,6 @@ impl PrivateDir {
         };
         let entries = fs::read_dir(&self.path).into_iter().flatten().flatten();
         let ours: Vec<_> = entries.map(|entry| entry.path()).filter(is_ours).collect();
-        let named = self.is_named();
         let names: Vec<_> = self.files.into_iter().map(|file| file.path).collect();
         drop(self.handle);
 
@@ -251,9 +254,6 @@ impl PrivateDir {
         }
         for path in ours.iter().chain(&names) {
             result = result.and(confirm_absent(path));
-        }
-        if !named {
-            return result.and(Err(mismatch("private directory was replaced")));
         }
         result
             .and(fs::remove_dir(&self.path))
@@ -276,5 +276,138 @@ pub(crate) fn confirm_absent(path: &Path) -> io::Result<()> {
         Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn private_dir() -> (tempfile::TempDir, PrivateDir) {
+        let parent = tempfile::TempDir::new().unwrap();
+        let dir = PrivateDir::create(parent.path()).unwrap();
+        (parent, dir)
+    }
+
+    fn is_empty(dir: &tempfile::TempDir) -> bool {
+        fs::read_dir(dir.path()).unwrap().next().is_none()
+    }
+
+    /// Accepts `space` bytes and then fails like a full device.
+    struct Full {
+        space: usize,
+    }
+
+    impl Write for Full {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.space == 0 {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            let taken = bytes.len().min(self.space);
+            self.space -= taken;
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_partial_write_is_an_error() {
+        let copy = |space| fill(&mut &b"four"[..], &mut Full { space }).map_err(|err| err.kind());
+        assert_eq!(copy(4), Ok(()));
+        assert_eq!(copy(3), Err(io::ErrorKind::StorageFull));
+    }
+
+    #[test]
+    fn a_private_file_keeps_its_mode_owner_link_and_identity() {
+        let (parent, mut dir) = private_dir();
+        let index = dir.create_file("one").unwrap();
+        let path = dir.file(index).path().to_path_buf();
+        dir.file(index).check().unwrap();
+        chmod(&path, 0o640);
+        dir.file(index).check().unwrap_err();
+        chmod(&path, 0o600);
+        fs::hard_link(&path, dir.path().join("two")).unwrap();
+        dir.file(index).check().unwrap_err();
+        fs::remove_file(dir.path().join("two")).unwrap();
+        dir.file(index).check().unwrap();
+        fs::rename(&path, parent.path().join("moved")).unwrap();
+        File::create(&path).unwrap();
+        chmod(&path, 0o600);
+        dir.file(index).check().unwrap_err();
+    }
+
+    #[test]
+    fn an_unexpected_owner_stops_a_capture_and_its_copy_is_removed() {
+        let (parent, mut dir) = private_dir();
+        let input = tempfile::NamedTempFile::new().unwrap();
+        dir.capture_signer(input.path(), "first").unwrap();
+        dir.owner += 1;
+        dir.capture_signer(input.path(), "second").unwrap_err();
+        assert_eq!(dir.files.len(), 2);
+        dir.remove().unwrap();
+        assert!(is_empty(&parent));
+    }
+
+    #[test]
+    fn an_existing_name_is_never_opened() {
+        let (parent, mut dir) = private_dir();
+        let path = dir.path().join("taken");
+        fs::write(&path, "kept").unwrap();
+        let error = dir.create_file("taken").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        dir.remove().unwrap_err();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        assert!(!is_empty(&parent));
+    }
+
+    #[test]
+    fn removal_reports_what_it_could_not_remove_or_confirm() {
+        let (parent, mut dir) = private_dir();
+        dir.create_file("one").unwrap();
+        let path = dir.path().to_path_buf();
+        chmod(&path, 0o500);
+        let error = dir.remove().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(path.join("one").exists());
+        chmod(&path, 0o700);
+        fs::remove_dir_all(&path).unwrap();
+        assert!(is_empty(&parent));
+    }
+
+    #[test]
+    fn a_replaced_directory_is_left_alone() {
+        let (parent, mut dir) = private_dir();
+        dir.create_file("one").unwrap();
+        let path = dir.path().to_path_buf();
+        assert!(dir.is_named());
+        fs::rename(&path, parent.path().join("moved")).unwrap();
+        assert!(!dir.is_named());
+        fs::create_dir(&path).unwrap();
+        assert!(!dir.is_named());
+        fs::rename(parent.path().join("moved/one"), path.join("one")).unwrap();
+        dir.remove().unwrap_err();
+        assert!(path.join("one").exists());
+    }
+
+    #[test]
+    fn only_a_missing_name_is_absent() {
+        let parent = tempfile::TempDir::new().unwrap();
+        let name = parent.path().join("name");
+        confirm_absent(&name).unwrap();
+        std::os::unix::fs::symlink(parent.path().join("nowhere"), &name).unwrap();
+        let kind = |path: &Path| confirm_absent(path).unwrap_err().kind();
+        assert_eq!(kind(&name), io::ErrorKind::AlreadyExists);
+        chmod(parent.path(), 0o600);
+        assert_eq!(kind(&name), io::ErrorKind::PermissionDenied);
+        chmod(parent.path(), 0o700);
     }
 }
