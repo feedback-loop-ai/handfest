@@ -6,7 +6,7 @@ Deliver proof and records. Change no shipping source, manifest, schema or fixtur
 
 The tradeoff: consistency stays proven by tests and mutation controls rather than enforced by new types. The ledger keeps two one-line formatter wrappers, and the two signing functions keep their own `hex::encode` calls. In return there is no new public surface, no change to any signed or stored byte and no added conflict with the pending HF-107 merge. A second consequence must be stated in the evidence: the prepared revision and the candidate carry identical shipping code, so their round trip checks stability. The `f49a673` control is the run that compares two independent implementations of the spellings.
 
-This design rests on source reading alone. No compiler was available in the planning environment, so nothing here was built or run.
+This design rests on source reading and Git queries. No compiler was available in the planning environment, so nothing here was built or tested. The searches and the diff controls of the [quickstart](quickstart.md) were run at the planning revision.
 
 ### Existing source
 
@@ -39,11 +39,11 @@ These seven paths form the [delivery manifest](repos.yaml). Existing tests and a
 
 | Requirement | Design decision |
 | --- | --- |
-| FR-001 | Keep the one definition in core. Show delegation by changing one spelling or guard in a disposable copy and observing failures at core, anchor, ledger and CLI boundaries. The exact and bounded validators stay scheme rules. No encoder or signing-time check is added. |
+| FR-001 | Keep the one definition in core. Show delegation by changing one spelling or guard in a disposable copy and observing failures at core, anchor, ledger and CLI boundaries. The exact and bounded validators stay scheme rules. No encoder or signing-time check is added. Search shipping sources for a second definition, requiring hits in the canonical module and, as a control, the old copies at `f49a673`. |
 | FR-002 | Literal tables written by hand in the tests, never produced by a formatter, fix the four actor kinds and five assurance labels in both directions. |
 | FR-003 | Assert `SignatureHexError` variants and offsets in core, the single ledger message and each decoder message in anchors. |
 | FR-004 | Assert exact variants and messages, plus multi-fault inputs for anchor order (actor kind first), ledger order (assurance first) and decoder order (length or bound before digits). |
-| FR-005 | Shipping sources and manifests are identical between the prepared revision and the candidate, shown by an empty diff. Fixed values and cross-revision runs cover bytes, hashes, codecs, duplicate and conflict outcomes. No migration. |
+| FR-005 | Shipping sources and manifests are identical between the prepared revision and the candidate, shown by an empty diff whose pathspecs first report the HF-107 changes since `f49a673`. Fixed values and cross-revision runs cover bytes, hashes, codecs, duplicate and conflict outcomes. No migration. |
 | FR-006 | No dependency edge changes. The ledger tests use no anchor crate. Record the ledger dependency tree and the empty manifest diff. |
 | FR-007 | Two environment-driven test drivers write on one revision and read on another. The evidence names the prepared revision, the tested code revision and, in run notes, the reviewed candidate. |
 | FR-008 | An inauthentic well-shaped record loads structurally, reports every evidence property as absent and is refused by the verifier. HF-107 evidence tests run unchanged. |
@@ -94,4 +94,4 @@ Commands, mutation controls and the cross-revision procedure are in [quickstart]
 | SC-006 | 20 pairs across prepared and candidate revisions in both directions, against literal column text and pinned IDs and hashes, labelled as encoding evidence alone. |
 | SC-007 | Inauthentic record loads, inspects as absent for all six requirements and fails verification with `AnchorError::InvalidSignature`; the valid record verifies through the verifier call; existing HF-107 evidence tests pass unchanged. |
 | SC-008 | Each A31 and C8 entry has severity, observation, definitions, both uses, test names, revision and limitation, and its commands reproduce on the candidate. |
-| SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |
+| SC-009 | Format, Clippy, default and all-feature tests pass; ledger dependency tree shows no anchor crate; shipping and manifest diff is empty and its source and fixture controls report differences; every prepared-revision test is present; line and branch coverage recorded; files within limits; all four brief criteria mapped. |

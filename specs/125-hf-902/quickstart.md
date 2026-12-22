@@ -23,11 +23,33 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 cargo test --workspace --all-features --locked -- --list > "$hf902_out/tests-prepared"
-git grep -nE '"(local_key|crypto_wallet|passkey|substantial_eidas|qualified_qes|human|org|agent|service)"' -- 'crates/*/src'
-git grep -nE "b'a'\.\.=b'f'|is_ascii_hexdigit" -- 'crates/*/src'
 ```
 
-Classify every search hit as in [research](research.md#search-for-a-second-definition). Capture the 20 revocation IDs and entry hashes for the pair driver from P by running its write role with `--nocapture`, before any other edit, and keep that output.
+Then search for a second definition. The pathspec needs `:(glob)` and `/**`: without them Git matches the wildcard against the whole file path, so `crates/*/src` selects no file and the search cannot fail. The block therefore requires hits in the canonical module, and requires the same searches to find the old ledger and anchor copies at `f49a673`.
+
+```bash
+(
+set -e
+labels='"(local_key|crypto_wallet|passkey|substantial_eidas|qualified_qes|human|org|agent|service)"'
+hexrule="b'a'\.\.=b'f'|is_ascii_hexdigit"
+src=':(glob)crates/*/src/**'
+old=f49a673035cf1cc217d08e74ba1a41781357225f
+git grep -nE "$labels" -- "$src" > "$hf902_out/labels"
+git grep -nE "$hexrule" -- "$src" > "$hf902_out/hex"
+grep -q '^crates/handfest-core/src/envelope.rs:' "$hf902_out/labels"
+grep -q '^crates/handfest-core/src/envelope.rs:' "$hf902_out/hex"
+git grep -nE "$labels" "$old" -- "$src" > "$hf902_out/labels-old"
+git grep -nE "$hexrule" "$old" -- "$src" > "$hf902_out/hex-old"
+grep -q "^$old:crates/handfest-anchors/src/lib.rs:.*=> \"local_key\"" "$hf902_out/labels-old"
+grep -q "^$old:crates/handfest-ledger/src/revocations.rs:.*=> \"local_key\"" "$hf902_out/labels-old"
+grep -q "^$old:crates/handfest-anchors/src/lower_hex.rs:6:" "$hf902_out/hex-old"
+grep -q "^$old:crates/handfest-ledger/src/revocations.rs:123:" "$hf902_out/hex-old"
+cat "$hf902_out/labels" "$hf902_out/hex"
+echo 'search controls passed'
+)
+```
+
+The block must end with `search controls passed`. Classify every printed hit as in [research](research.md#search-for-a-second-definition). Capture the 20 revocation IDs and entry hashes for the pair driver from P by running its write role with `--nocapture`, before any other edit, and keep that output.
 
 ### Focused tests
 
@@ -100,9 +122,30 @@ As a negative control, change one pinned value in a disposable copy of the reade
 
 ### Scope and layering checks
 
+The diff over shipping paths must be empty. An empty diff proves this only if its pathspecs select files, so the block first requires the source and fixture pathspecs to report the HF-107 changes since `f49a673`, and every pathspec to select tracked files. The control ends at the planning revision `3581cdd17`, or at the prepared revision, which contains HF-107, if the merge left that commit unavailable.
+
 ```bash
+(
+set -e
 hf902_p=$(cat "$hf902_out/prepared")
-git diff --exit-code "$hf902_p" HEAD -- 'crates/*/src' Cargo.toml 'crates/*/Cargo.toml' Cargo.lock deny.toml 'crates/*/tests/fixtures'
+hf902_h=f49a673035cf1cc217d08e74ba1a41781357225f
+hf902_k=3581cdd17c04b903e9ad92de7793b7aff8d96f6c
+git cat-file -e "$hf902_k^{commit}" || hf902_k=$hf902_p
+src=':(glob)crates/*/src/**'
+fixtures=':(glob)crates/*/tests/fixtures/**'
+test -n "$(git diff --name-only "$hf902_h" "$hf902_k" -- "$src")"
+test -n "$(git diff --name-only "$hf902_h" "$hf902_k" -- "$fixtures")"
+for spec in "$src" "$fixtures" Cargo.toml 'crates/*/Cargo.toml' Cargo.lock deny.toml; do
+    test -n "$(git ls-files -- "$spec")"
+done
+git diff --exit-code "$hf902_p" HEAD -- "$src" "$fixtures" Cargo.toml 'crates/*/Cargo.toml' Cargo.lock deny.toml
+echo 'scope check passed'
+)
+```
+
+The block must end with `scope check passed`. Then check layering and the test inventory.
+
+```bash
 cargo tree -p handfest-ledger -e normal,dev,build --all-features --locked
 cargo test --workspace --all-features --locked -- --list > "$hf902_out/tests-candidate"
 ```

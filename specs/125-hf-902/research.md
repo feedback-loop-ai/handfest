@@ -10,7 +10,7 @@ The brief asks for one canonical definition used by anchor envelopes and stored 
 
 | Observation | Source |
 | --- | --- |
-| At `f49a673` the ledger and anchors each held their own `match` tables and signature rule. HF-107 replaced them with delegation. | `git diff f49a673 3581cdd17 -- crates/handfest-ledger/src/revocations.rs`, and `git show f49a673:crates/handfest-anchors/src/lib.rs` |
+| At `f49a673` the ledger and anchors each held their own `match` tables and signature rule, and core `cnl.rs` held its own actor-kind tables. HF-107 replaced them with delegation. | `git diff f49a673 3581cdd17 -- crates/handfest-ledger/src/revocations.rs`, and `git show f49a673:crates/handfest-anchors/src/lib.rs` |
 | Schema DDL, the entry-hash function and the manifests are unchanged between those revisions. | The same diff; an empty diff of `Cargo.toml`, crate manifests and `Cargo.lock` |
 | The anchor round-trip test compares each formatter with its own parser, so a changed spelling passes it. | [`multi_hop_verify_chain_and_wire_helpers`](../../crates/handfest-anchors/tests/anchors_tests.rs) |
 | The 20-pair ledger test compares decoded values. Stored column literals are pinned for `human` and `local_key` alone. | [`hf107_row_compatibility_20_pairs_and_corrupt_precedence` and the SQL fixture](../../crates/handfest-ledger/tests/revocation_tests.rs) |
@@ -21,12 +21,14 @@ The brief asks for one canonical definition used by anchor envelopes and stored 
 
 ### Search for a second definition
 
-Quoted label literals in `crates/*/src` were searched, along with lowercase-hex predicates.
+Quoted label literals and lowercase-hex predicates were searched with `git grep` over `':(glob)crates/*/src/**'`, using the patterns in [quickstart](quickstart.md#before-any-change). The plain pathspec `'crates/*/src'` matches no file and must not be used. At `3581cdd17` the label search finds its nine definition lines in `envelope.rs` and the hex search finds the nibble table there. As a control, both searches at `f49a673` find the separate copies in ledger `revocations.rs` and in anchors `lib.rs` and `lower_hex.rs`.
 
 | Hit | Classification |
 | --- | --- |
 | `handfest-core/src/envelope.rs` label and nibble tables | The canonical definitions. |
 | Label literals in `handfest-anchors/src/evidence.rs`, `handfest-core/src/evidence/tests.rs`, `handfest-cli/src/sign.rs` | Test code. |
+| Label literals in anchors `ssh_sk_p256_tests.rs`, `webauthn_p256_tests.rs` and `webauthn_p256_signer_tests.rs`, and CLI `main_tests.rs` and `init_tests.rs` | Test code. |
+| Quoted labels at `handfest-anchors/src/lib.rs:668` | A doc comment on a parser that delegates to core. |
 | `"agent"` default in `handfest-cli/src/init.rs` | An actor display name. |
 | `"service"` in `handfest-exec/src/argv.rs` | A resource kind. |
 | Hex handling in `core/src/exact_json.rs`, `http/src/http1_target.rs`, `http/src/http1_wire.rs` | JSON escapes and HTTP framing. |
