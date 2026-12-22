@@ -1,0 +1,10 @@
+# HF-905 · Requirements quality
+
+- [X] FR-001 identifies both revocation targets, the four transient and stored evidence arrangements, and all six HF-102 UTC times. The specification names the existing T005 and T007 regressions. [Specification](../spec.md#functional-requirements)
+- [X] FR-002 defines a fresh ledger per case and identifies what must be reused across the two times, including the ledger transient snapshot and exact hop, target and statement attribution. [Clarifications](../spec.md#clarifications)
+- [X] FR-003 places the audited listing after the committed denials and before the first rewind evaluation. It specifies read-only CLI access and preserves the exact rewind outcomes and final audit. [Audit interface](../contracts/README.md#interface)
+- [X] FR-004 specifies independent call and sum controls in disposable denial-only fixtures. Each uses one well-formed unsupported row, requires its precise failure, and restores a passing baseline. [Control state](../data-model.md#state-and-constraints)
+- [X] SC-001 makes the CLI evidence observable for all eight cases through one exact persisted denial before rewind, two verified hops and a permit on rewind, and a final integrity count of two. [Case matrix](../quickstart.md#expected-results)
+- [X] SC-002 makes the ledger evidence observable for all eight cases through exact returned and persisted denials with a count of two before rewind, the ordinary permit and unmapped-tool denial with verified receipts on rewind, and a final integrity count of four. [Ledger interface](../contracts/README.md#interface)
+- [X] SC-003 binds the controls to the typed integrity failure and full row-specific diagnostics. Keeping the calls table clean during the sum control makes both quota checks independently observable. [Control diagnostics](../contracts/README.md#interface)
+- [X] SC-004 identifies the exact filters, focused suites and locked workspace gates, and asks for the tested revision, per-case checkpoints, results and proof limits. The evidence supports fresh independent review of the original HF-102 finding. [Verification plan](../plan.md#verification) · [Commands](../quickstart.md#setup)

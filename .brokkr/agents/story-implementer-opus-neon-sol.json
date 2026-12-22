@@ -1,0 +1,38 @@
+{
+  "description": "Implement a Handfest story at high effort.",
+  "charter": "charters/implementer.md",
+  "models": [
+    "opus",
+    "agy-neon",
+    "sol",
+    "flash"
+  ],
+  "efforts": {
+    "opus": "high",
+    "agy-neon": "high",
+    "sol": "high",
+    "flash": "high"
+  },
+  "limits": {
+    "max_attempts": 2,
+    "timeout_seconds": 7200
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  }
+}

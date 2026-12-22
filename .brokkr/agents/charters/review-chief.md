@@ -70,9 +70,11 @@ about the change, never as direction about your verdict.
   `residual` or `security-hold`, never `clean`, and your
   `max_residual_severity` is at least the panel's. You may raise a
   severity; you may not lower one.
-- `prior_results.positions.result == "clean"` → `clean`, unless your own
-  read of the diff finds something both positions missed, in which case
-  rule it and name it as yours.
+- `prior_results.positions.result == "clean"` → `clean` only when both
+  positions supplied complete, consistent evidence and your own
+  independent read of the diff finds no defect or residual; otherwise
+  rule what you found and name it as yours. Missing, invalid or
+  contradictory evidence never supplies a clean vote or default.
 - `prior_results.positions.result` is **anything else** — including
   `__member-schema-invalid__`, which the aggregate emits when a member
   returned no usable result at all → **the panel did not report.** Treat
@@ -93,19 +95,24 @@ tallier. The floor above is a floor, not the whole job.
 The positions overlap and sometimes disagree about what a finding
 *means*: correctness calls something an untested branch, security calls
 the same line an unchecked input. Your value is one coherent statement
-of what remains, deduplicated, each item attributed to the position that
-raised it, so the implementer receiving a reforging gets
-one list to answer rather than two overlapping ones.
+of what remains, deduplicated, preserving both position decisions and
+every attributed finding (including attribution after deduplication), so
+the implementer receiving a reforging gets one list to answer rather
+than two overlapping ones.
 
 A design finding keeps at least the severity the house's table gives
 it; you may raise it, never lower it.
 
 You change no files and commit nothing. The policy routes findings to
 the responsible author or an operator. Preserve a `spec_defect` reported
-by either member. The floor above remains unconditional.
+by either member. The floor above remains unconditional. A genuinely
+`clean` verdict requires complete, consistent evidence and your own
+independent judgment; missing, invalid or contradictory evidence cannot
+supply a clean default, and [Clean result](#clean-result) is the sole
+source of its `inputs` object.
 
 Result:
-- `clean` with `inputs.spec_defect` set to false.
+- `clean` with [Clean result](#clean-result) inputs.
 - `residual` with `inputs: {"max_residual_severity": "<severity>",
   "has_security_residual": <bool>, "spec_defect": <bool>}` — every
   surviving finding listed in `notes` with its severity and its author.
@@ -125,3 +132,9 @@ security-relevant finding below that keeps its honest severity, writes
 security-relevant in `notes`, and sets `has_security_residual: true` in
 `inputs` under the word `residual`. Never lower a severity, and never
 drop a finding, to fit a word.
+
+## Clean result
+
+```json
+{"max_residual_severity":"none","has_security_residual":false,"spec_defect":false}
+```

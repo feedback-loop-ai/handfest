@@ -1,0 +1,35 @@
+{
+  "description": "Review the change for security and misuse at high effort.",
+  "charter": "charters/review-adversarial.md",
+  "models": [
+    "opus",
+    "astra"
+  ],
+  "efforts": {
+    "opus": "high",
+    "astra": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  },
+  "results": [
+    "clean",
+    "residual",
+    "security-hold"
+  ]
+}

@@ -530,9 +530,7 @@ fn cli_sign_flags_reject_conflict_or_missing_and_parse_keyid() {
     );
 }
 
-#[test]
-fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+fn ssh_sk_public_fixture() -> (String, String) {
     let sk = ed25519_dalek::SigningKey::from_bytes(&[0x44; 32]);
     let mut blob = Vec::new();
     for field in [
@@ -546,24 +544,26 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     let pub_line = format!(
         "{} {} test@yubikey\n",
         handfest_anchors::SSH_SK_ED25519_SSH_TYPE,
-        encode_test_b64(&blob)
+        handfest_core::base64::encode_standard(&blob)
     );
-
-    let key_handle = dir.path().join("id_ed25519_sk");
-    let pub_path = dir.path().join("id_ed25519_sk.pub");
-    // Write deliberately unreadable/invalid private key placeholder so we prove it is not read.
-    fs::write(
-        &key_handle,
-        "-----BEGIN OPENSSH PRIVATE KEY-----\nDO-NOT-READ\n",
-    )
-    .unwrap();
-    fs::write(&pub_path, &pub_line).unwrap();
 
     let expected_key_id = format!(
         "{}:{}",
         handfest_anchors::SSH_SK_ED25519_SCHEME,
         hex::encode(sk.verifying_key().as_bytes())
     );
+
+    (pub_line, expected_key_id)
+}
+
+#[test]
+fn resolve_signer_loads_ssh_sk_pub_and_companion_pub() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (pub_line, expected_key_id) = ssh_sk_public_fixture();
+    let key_handle = dir.path().join("id_ed25519_sk");
+    let pub_path = dir.path().join("id_ed25519_sk.pub");
+    fs::write(&key_handle, b"dummy handle").unwrap();
+    fs::write(&pub_path, pub_line).unwrap();
 
     let from_pub = resolve_signer(&SignerConfig::SshSk {
         key_path: pub_path.clone(),
@@ -585,9 +585,9 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
         handfest_anchors::AssuranceLevel::Passkey
     );
 
-    // Missing companion .pub fails closed without reading private key.
+    // This portable fixture checks selection. Read observation is a separate Unix test.
     let orphan = dir.path().join("orphan_key");
-    fs::write(&orphan, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+    fs::write(&orphan, b"dummy orphan").unwrap();
     let err = resolve_signer(&SignerConfig::SshSk { key_path: orphan })
         .err()
         .expect("missing companion .pub must fail");
@@ -595,28 +595,9 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     assert!(err.contains("never reads private key"));
 }
 
-fn encode_test_b64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
+#[cfg(unix)]
+#[path = "ssh_sk_read_observer_tests.rs"]
+mod ssh_sk_read_observer;
 
 #[test]
 fn run_sign_rejects_missing_or_both_key_sources_defensively() {
@@ -1646,10 +1627,17 @@ mod hf107_cli_unit {
             let one = crate::load_verify_revocations(paths, None).unwrap();
             assert_eq!(one.len(), 1);
             check_cutoff_winner(one.iter().next().unwrap().1, &f, &l, pair.file);
-            for src in [&[][..], paths] {
+            // A strictly earlier cutoff wins. The file is loaded first, so it keeps a tie.
+            let combined = if pair.ledger.0 < pair.file.0 {
+                (&l, &f, pair.ledger)
+            } else {
+                (&f, &l, pair.file)
+            };
+            for (src, (own, other, inputs)) in [(&[][..], (&l, &f, pair.ledger)), (paths, combined)]
+            {
                 let result = crate::load_verify_revocations(src, Some(&db)).unwrap();
                 assert_eq!(result.len(), 1);
-                check_cutoff_winner(result.iter().next().unwrap().1, &l, &f, pair.ledger);
+                check_cutoff_winner(result.iter().next().unwrap().1, own, other, inputs);
             }
         }
     }
@@ -1699,26 +1687,33 @@ mod hf107_cli_unit {
                 })
             );
 
-            for snap in [
-                crate::load_verify_revocations(&[], Some(&l_path)).unwrap(),
-                crate::load_verify_revocations(std::slice::from_ref(&f_path), Some(&l_path))
-                    .unwrap(),
+            // Both start together, so the file keeps the tie whichever of them ends later.
+            for (files, own, other, end, uv) in [
+                (&[][..], &l_rev, &f_rev, ledger_end, EvidenceStatus::Absent),
+                (
+                    std::slice::from_ref(&f_path),
+                    &f_rev,
+                    &l_rev,
+                    t + 100,
+                    EvidenceStatus::ClaimedOnly {
+                        source: uv_src.clone(),
+                    },
+                ),
             ] {
+                let snap = crate::load_verify_revocations(files, Some(&l_path)).unwrap();
+                assert_eq!(snap.len(), 1);
                 let win = snap.iter().next().unwrap().1;
-                assert_eq!(win.proof.valid_until, ledger_end);
-                assert_eq!(check_r_bind(&l_rev, win), Ok(()));
+                assert_eq!(win.proof.valid_until, end);
+                assert_eq!(check_r_bind(own, win), Ok(()));
                 assert_eq!(
-                    check_r_bind(&f_rev, win),
+                    check_r_bind(other, win),
                     Err(EvidenceBindingError::InconsistentProof)
                 );
                 assert_eq!(
                     win.inspect(EvidenceRequirement::UserPresence),
                     Ok(EvidenceStatus::Verified)
                 );
-                assert_eq!(
-                    win.inspect(EvidenceRequirement::UserVerification),
-                    Ok(EvidenceStatus::Absent)
-                );
+                assert_eq!(win.inspect(EvidenceRequirement::UserVerification), Ok(uv));
                 assert_eq!(
                     win.satisfies(EvidenceRequirement::UserVerification),
                     Ok(EvidenceDecision::Unsatisfied)
@@ -1741,9 +1736,9 @@ mod hf107_cli_unit {
         // 2. Identical proof fields with competing assertions (A=UP-only 0x01, B=UP+UV 0x05) in BOTH orders!
         let rev_a = make_fido_rev(&fido, target, "ident", 0x01, 10, t - 60, t + 100);
         let rev_b = make_fido_rev(&fido, target, "ident", 0x05, 11, t - 60, t + 100);
-        for (tag, f_rev, l_rev, ledger_has_uv) in [
-            ("fA_lB", &rev_a, &rev_b, true),
-            ("fB_lA", &rev_b, &rev_a, false),
+        for (tag, f_rev, l_rev, file_has_uv) in [
+            ("fA_lB", &rev_a, &rev_b, false),
+            ("fB_lA", &rev_b, &rev_a, true),
         ] {
             let f_path = dir.path().join(format!("id_{tag}.json"));
             let l_path = dir.path().join(format!("id_{tag}.sqlite"));
@@ -1759,9 +1754,9 @@ mod hf107_cli_unit {
                 .unwrap();
             assert_eq!(comb.len(), 1);
             let win = comb.iter().next().unwrap().1;
-            assert_eq!(check_r_bind(l_rev, win), Ok(()));
+            assert_eq!(check_r_bind(f_rev, win), Ok(()));
             assert_eq!(
-                check_r_bind(f_rev, win),
+                check_r_bind(l_rev, win),
                 Err(EvidenceBindingError::WrongEnvelope)
             );
             assert_eq!(
@@ -1772,7 +1767,7 @@ mod hf107_cli_unit {
                 win.satisfies(EvidenceRequirement::UserPresence),
                 Ok(EvidenceDecision::Satisfied)
             );
-            let exp_uv = if ledger_has_uv {
+            let exp_uv = if file_has_uv {
                 EvidenceStatus::ClaimedOnly {
                     source: uv_src.clone(),
                 }

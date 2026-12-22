@@ -1,0 +1,12 @@
+# Research on interval cutoff evidence
+
+## Decision
+
+Preserve the counting algorithms and use the [interval membership measurement contract](contracts/README.md#interval-membership-measurement) to distinguish cutoff refusal from a later missing-member refusal. One private callback parameter and colocated tests give a deterministic probe count. The integration fixtures exercise the production dispatch and gate verdicts. The [supplemental fixtures](plan.md#supplemental-verification-fixtures) specify the boundary and set-length mutations that exercise the measured path. [Lattice domain](../../crates/handfest-core/src/lattice/domain.rs#L271) · [Existing lattice test](../../crates/handfest-core/tests/lattice_tests.rs#L751) · [Existing gate test](../../crates/handfest-core/tests/gate_tests.rs#L886)
+
+Retain conservative decimal counting. `band_coord` maps equivalent encodings to one numeric coordinate and orders bands by value. For endpoints separated by a complete band, that band alone has at least `M − q` distinct values, where `M = i128::MAX` and `q = floor(M / 10)`. This exceeds even a 64-bit `usize::MAX`. Returning `None` lets the implication check refuse before walking, including when a particular interval has an exact count that could fit in `u128`. The [state model](data-model.md) gives the bound for all three kinds of band. [Decimal implementation](../../crates/handfest-core/src/ast/decimal.rs#L278) · [Review ledger](../../.brokkr/state/ledger/slice-1-core-residuals-close-the-e0a75250.md)
+
+## Alternatives
+
+- Add only verdict-level wide fixtures and correct the helper documentation. This needs fewer edits, and the gate fixture still improves boundary evidence. Both required wide cases nevertheless deny after bypassing the integer guard. The `[0, 1_000_000_000]` walk reaches the missing `3` on its fourth lookup, and the full `i64` walk misses its first value. The mutation would go undetected. [Integer branch](../../crates/handfest-core/src/lattice/domain.rs#L306) · [Review ledger](../../.brokkr/state/ledger/slice-1-core-residuals-close-the-e0a75250.md)
+- Compute exact counts across every crossed decimal band. This could answer additional counting questions with bounded band iteration, but adds arithmetic paths and proof obligations for an outcome with no consumer. Every skipped-band interval already exceeds the parent set capacity. Keep the helper's intentional partial result and document the reason. [Helper](../../crates/handfest-core/src/ast/decimal.rs#L317) · [Clarified contract](spec.md#clarifications)

@@ -233,3 +233,34 @@ impl From<ProofMetaError> for ProofShapeError {
         }
     }
 }
+
+impl ChainStructureError {
+    pub(crate) const fn to_v2_refusal_code(&self) -> crate::receipt::EvaluatedRefusalCode {
+        use crate::receipt::EvaluatedRefusalCode;
+        match self {
+            Self::EmptyChain => EvaluatedRefusalCode::EmptyChain,
+            Self::RootHasParent => EvaluatedRefusalCode::InvalidRoot,
+            Self::InvalidMandateAst { .. } => EvaluatedRefusalCode::InvalidMandate,
+            Self::MaxHopsExceeded { .. } | Self::AttenuationFailed { .. } => {
+                EvaluatedRefusalCode::Attenuation
+            }
+        }
+    }
+}
+
+impl RuntimeChainError {
+    pub(crate) const fn to_v2_refusal_code(&self) -> crate::receipt::EvaluatedRefusalCode {
+        use crate::receipt::EvaluatedRefusalCode;
+        match self {
+            Self::Structure(err) => err.to_v2_refusal_code(),
+            Self::InvalidTimestamp { .. } => EvaluatedRefusalCode::InvalidTime,
+            Self::InvalidAnchorId { .. }
+            | Self::ProofSignerMismatch { .. }
+            | Self::ProofActorKindMismatch { .. }
+            | Self::ProofTimestampOutOfRange { .. }
+            | Self::InvalidProofValidityWindow { .. }
+            | Self::OutsideProofValidityWindow { .. } => EvaluatedRefusalCode::InvalidProof,
+            Self::ActorKeyMismatch { .. } => EvaluatedRefusalCode::ActorMismatch,
+        }
+    }
+}
