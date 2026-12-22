@@ -1,0 +1,118 @@
+# HF-108 contracts
+
+## Interface
+
+### Binaries
+
+`handfest check`, `handfest-mcp`, `handfest-exec` and `handfest-http` gain:
+
+| Flag | Meaning |
+| --- | --- |
+| `--trust-policy <PATH>` | Regular file holding a `handfest.trust-policy/v1` document |
+| `--tenant <ID>` | Tenant for a multi-tenant policy |
+| `--unpinned` | Run with no owner binding and no evidence requirement |
+
+Exactly one of `--trust-policy` and `--unpinned` is required. The flags are optional to the argument parser so that the refusal is typed. `handfest verify`, `audit` and `revoke` do not accept them.
+
+Resolution happens before any ledger open, listener, upstream start or credential load, in this order:
+
+| Condition | Code |
+| --- | --- |
+| neither choice | `trust_choice_missing` |
+| both | `trust_choice_conflict` |
+| tenant with `--unpinned` or with a single-tenant policy | `trust_tenant_forbidden` |
+| tenant outside the allowed characters | `trust_tenant_invalid` |
+| file missing, unreadable or not a regular file | `trust_policy_unreadable` |
+| over 1 MiB | `trust_policy_too_large` |
+| unknown `schema` | `trust_policy_version` |
+| any other document fault | `trust_policy_invalid` |
+| multi-tenant policy without a tenant | `trust_tenant_required` |
+
+A code groups related faults. `TrustConfigError` keeps the exact `TrustPolicyError` as its source and `message` is that variant's text, so each fault in the [data model](../data-model.md#policy-document) stays distinct. The single-tenant case of `trust_tenant_forbidden` is found after the document loads. The first two messages name both choices. The file is opened without blocking, using the existing `UNIX_O_NONBLOCK` flag, and read to at most one byte past the limit.
+
+Each surface keeps its error envelope, on `stderr` with exit 1:
+
+| Surface | Line |
+| --- | --- |
+| `handfest check` | `{"error":"trust_config_failed","code":…,"message":…}` |
+| `handfest-mcp`, `handfest-http` | `{"error":"startup_failed","code":…,"message":…}` |
+| `handfest-exec` | `{"error":"exec_error","code":…,"message":…}` |
+
+Decision outputs keep their present shapes. A policy refusal appears as the existing `reason` field of the `check` JSON, MCP `-32001` data, exec `handfest_denied` line and HTTP 403 body.
+
+### Hook
+
+| Variable | Meaning |
+| --- | --- |
+| `HANDFEST_TRUST_POLICY` | Forwarded as `--trust-policy` |
+| `HANDFEST_TENANT` | Forwarded as `--tenant` |
+| `HANDFEST_UNPINNED` | `1` forwards `--unpinned`; unset, empty or `0` does not; any other value blocks |
+
+The hook itself requires exactly one of policy and unpinned, with the same two choice codes, naming the variables. A set but empty policy or tenant variable blocks with `missing_config`. It recognizes `trust_config_failed` with the codes above and reports that code. Every failure exits 2.
+
+### Cause grammar
+
+```text
+trust-policy <sha256:hex> [tenant="<id>"] cause=no_applicable_rule
+trust-policy <sha256:hex> [tenant="<id>"] cause=untrusted_owner_root
+trust-policy <sha256:hex> [tenant="<id>"] cause=unmet_evidence hop=<n> requirement=<name>
+trust-policy <sha256:hex> [tenant="<id>"] cause=evidence_binding hop=<n> requirement=<name> error="<binding error>"
+```
+
+`tenant` appears only for a multi-tenant binding. `<binding error>` is the fixed `Display` text of `EvidenceBindingError`; inspection can return only the inconsistent act, signer and proof variants, none of which carries input. No action, resource, actor or header text enters the line. The receipt's own action and resource fields stay escaped as today. No existing denial reason begins with `trust-policy `.
+
+### Library
+
+```rust
+// handfest_core::trust
+TrustPolicy::from_json_bytes(&[u8]) -> Result<TrustPolicy, TrustPolicyError>
+TrustPolicy::id(&self) -> TrustPolicyId
+TrustPolicy::bind(self, Option<TenantId>) -> Result<TrustBinding, TrustPolicyError>
+TenantId::parse(&str) -> Result<TenantId, TrustPolicyError>
+TrustBinding::authorize(&self, GateInputs<'_>) -> TrustRuling
+TrustBinding::forecloses(&self, &[VerifiedMandate], action, resource_kind, Option<&str>) -> bool
+
+// handfest_ledger, implemented by SqliteLedger and AnchoredLedger
+trait TrustPolicyLedger: ReceiptLedger {
+    fn evaluate_and_record_with_trust(&mut self, AtomicEvalRequest<'_>, &TrustBinding)
+        -> Result<TrustRuling, LedgerError>;
+}
+trait TransactionalTrustPolicyLedger: TransactionalLedger + TrustPolicyLedger {
+    // the existing pre-insert and pre-commit hooks, returning (TrustRuling, G)
+    fn evaluate_and_record_atomic_with_trust(..);
+}
+
+// handfest_pep
+GateEngine::with_trust_policy(self, TrustBinding) -> Self        // where L: TrustPolicyLedger
+GateEngine::authorize_at_ruled(&mut self, request, facts, now)
+    -> Result<(GateDecision, Option<TrustDenial>), PepError>
+GateEngine::trust_forecloses(&self, action, resource_kind, Option<&str>) -> bool
+resolve_trust_mode(&TrustFlags) -> Result<TrustMode, TrustConfigError>
+
+// handfest_mcp and handfest_http
+McpProxy::with_trust_policy(self, TrustBinding) -> Self
+HttpProxy::with_trust_policy(self, TrustBinding) -> Self
+```
+
+Every `TrustPolicyLedger` implementation must rule through `TrustBinding::authorize` with revocations, usage and tip read inside the same atomic write, charge only on permit and fail closed. `authorize` and `authorize_at` on a configured engine apply the binding. A caller that writes through `ledger_mut` with the policy-free ledger methods makes a policy-free decision; the rustdoc says so.
+
+A trusted embedding server serving several tenants holds one binding per tenant and chooses from its own authenticated context.
+
+## Compatibility
+
+| Item | Effect |
+| --- | --- |
+| Grants, revocations, KeyIds, mandate IDs, receipt and checkpoint bytes, schema, rows | Unchanged |
+| Existing public functions, traits, structs and enum variants | Unchanged signatures and behavior |
+| `handfest check`, the three enforcement points, the hook | **Breaking:** an invocation without a choice now refuses |
+| Exit codes and decision JSON | Unchanged |
+| Crate graph | `handfest-cli` depends on `handfest-pep` |
+| Old ledgers | Open and audit unchanged; old binaries read ledgers that contain policy denials, which are ordinary receipts |
+
+### Migration
+
+Add one setting to each existing invocation: `--unpinned` (or `HANDFEST_UNPINNED=1`) to keep the old ruling, or a policy. A single-tenant policy that keeps the old decisions lists the existing grant issuer as owner of each resource and action it covers, with `"require": []`; anything it does not cover is then denied. Update the hook script and the binary together. Installed harness templates are copies and are not rewritten in place.
+
+### Rollback
+
+A previous binary rejects the new flags, so a rollback removes them with the downgrade. A pinned deployment loses owner and evidence checks by downgrading. No data needs conversion. A policy edit needs a process restart; the hook picks it up on its next call.

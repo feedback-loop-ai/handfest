@@ -1,0 +1,106 @@
+# HF-108 verification quickstart
+
+## Setup
+
+Run the Rust matrix on the implementation revision, which must start from a main revision containing the shipped HF-107. Use the repository toolchain, the local dependency cache, the `thumbv7em-none-eabihf` target and disposable keys, grants, ledgers and policies. Keep captures, databases and coverage output outside the delivery tree.
+
+This planning seat had no Rust toolchain. None of the Rust, hook or capture commands below has been run for this design. Test names beginning `hf108_` and the capture script do not exist yet.
+
+The design check needs a clean commit:
+
+```bash
+python3 .brokkr/recipes/spec/scripts/spec-gate.py design 070-hf-108
+```
+
+### 1. Baseline on the unchanged parent
+
+Do this before editing anything. Build the parent binary, then run the capture script, which is added first as an uncommitted file and changes no product source:
+
+```bash
+cargo build --locked --bin handfest
+python3 -I scripts/hf108-compat-capture.py target/debug/handfest
+```
+
+The script replays the [twelve steps](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md#reproducing-the-observed-behavior) through `check` on one disposable ledger. For each step it prints the verdict, reason, receipt hash and stored quota calls, with a fresh `handfest audit`. Extra arguments are passed to `check`. Paste the parent output into `trust_compat_tests.rs` as constants; do not generate expectations from the candidate.
+
+### 2. Candidate
+
+```bash
+export CARGO_NET_OFFLINE=true
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+
+cargo test --locked -p handfest-ledger --features witness-ots
+cargo test --locked -p handfest-cli --features witness-ots
+
+cargo check -p handfest-core --no-default-features --locked
+cargo check -p handfest-core --no-default-features --locked --target thumbv7em-none-eabihf
+cargo clippy -p handfest-core --all-targets --no-default-features --locked -- -D warnings
+cargo test -p handfest-core --no-default-features --locked
+
+bash plugins/tests/test-hooks.sh
+
+cargo build --locked --bin handfest
+python3 -I scripts/hf108-compat-capture.py target/debug/handfest --unpinned
+python3 -I scripts/hf108-compat-capture.py target/debug/handfest \
+    --trust-policy crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json
+
+cargo test --workspace --locked hf108_
+hf108_cov=$(mktemp -d)
+cargo +nightly llvm-cov --branch --workspace --all-features --locked \
+    --json --output-path "$hf108_cov/coverage.json"
+```
+
+The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence.
+
+### 3. Operator walkthrough
+
+With a disposable grant issued by a key you control, write a policy naming that key:
+
+```json
+{"schema":"handfest.trust-policy/v1","tenancy":"single","rules":[
+  {"resource_kind":"repo","resource_pattern":"acme/app","actions":["git.pr.merge"],
+   "owners":["ed25519:<hex of the issuer key>"],"require":[]}]}
+```
+
+Run `handfest check` with `--trust-policy`, then with another owner key, then with `"require":[{"evidence":"user_presence","hop":"root"}]` on the Ed25519 grant, then with neither option.
+
+## Expected results
+
+| Run | Expected |
+| --- | --- |
+| Baseline, `--unpinned` and compatible policy | Identical output: permits at steps 8 and 10, ten denials, the same reasons, receipt hashes and calls used |
+| Any one requirement added to the compatible policy | Steps 8 and 10 deny with `unmet_evidence hop=0`; calls used stays 0. Step 11 then also denies for evidence, because no quota was consumed, so its reason differs from the baseline |
+| Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
+| Candidate commands | All exit 0 |
+| Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
+
+### Guard removal
+
+Apply each change in a temporary copy, require the named test to fail, restore, require it to pass.
+
+| Removed or weakened guard | Failing test |
+| --- | --- |
+| Require a choice | `hf108_neither_choice_refused` |
+| Refuse both choices | `hf108_both_choices_refused` |
+| Tenant pairing | `hf108_tenant_pairing_refused` |
+| Unknown or duplicate field | `hf108_unknown_and_duplicate_fields_refused` |
+| Schema version | `hf108_unknown_schema_refused` |
+| Size limit and regular-file check | `hf108_policy_load_bounds` |
+| Empty rules, actions or owners | `hf108_empty_sets_refused` |
+| No applicable rule refuses | `hf108_uncovered_refused` |
+| Tenant filter | `hf108_other_tenant_rules_ignored` |
+| Owner compared at the root | `hf108_later_hop_owner_refused` |
+| Every overlapping rule consulted | `hf108_overlap_order_independent` |
+| Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |
+| Only satisfied passes | `hf108_claimed_and_absent_refused` |
+| Binding error refuses | `hf108_misbound_evidence_refused` |
+| Existing denial returned first | `hf108_existing_denial_unchanged` |
+| Ruling inside the transaction, no charge | `hf108_refusal_uncharged_atomic` |
+| Witnessed path applies the policy | `hf108_witnessed_refusal` |
+| Binding kept across reload | `hf108_reload_keeps_policy` |
+| Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
+| Discovery omits only certain refusals | `hf108_discovery_foreclosure` |
+| Hook exactly-one check | hook case `hf108 hook choice` |
+| Templates name a policy | hook case `hf108 template flags` |

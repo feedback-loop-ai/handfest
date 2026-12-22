@@ -1,0 +1,132 @@
+# HF-108 design plan
+
+[Brief](../../.brokkr/state/tasks/handfest-roadmap/HF-108.md) · [Clarified requirements](spec.md) · [Alternatives](research.md) · [Data model](data-model.md) · [Contracts](contracts/README.md) · [Verification](quickstart.md) · [Delivery paths](repos.yaml)
+
+## Approach
+
+One pure rule in `handfest-core` wraps the existing evaluator. It runs the existing gate first and, only when that gate permits, applies the trust policy and may replace the permit with a denial receipt. The ledger calls the wrapped rule inside the same exclusive transaction that loads revocations and quotas. Every surface installs the same validated binding of policy and tenant. Existing signatures, receipt bytes and schema do not change.
+
+This was designed on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus the specification commits. Nothing was compiled or run: no Rust toolchain is available in this planning seat.
+
+### Current behavior and planned change
+
+| Existing source | Behavior on this revision | Planned change |
+| --- | --- | --- |
+| `crates/handfest-core/src/gate.rs` `authorize_with_revocations`, private `build_receipt` | Checks chain, revocations, syntax and each hop's terms. No owner or evidence rule | Widen `build_receipt` to `pub(crate)` and add the unpinned note to the public rustdoc. The rule itself goes in a new module |
+| `crates/handfest-core/src/evidence.rs` `VerifiedMandate::satisfies`; `evidence/properties.rs` `EvidenceRequirement` | Answers six inquiries. The derived order of the enum equals the order under Terms in the specification | Consumed unchanged |
+| `crates/handfest-core/src/ast/mod.rs` `ActionPat`, `ResourceSel`, `KeyId`; `exact_json.rs` `parse_exact_json`, `reject_unknown_keys` | Grant matching and strict JSON with duplicate-key refusal | Reused to decode and match the policy |
+| `crates/handfest-ledger/src/sqlite.rs` `evaluate_and_record_atomic` | Runs the gate inside `BEGIN EXCLUSIVE`, inserts the receipt and charges on permit | Move the transaction body to a child module `sqlite_eval.rs` that takes an optional binding |
+| `crates/handfest-ledger/src/anchored.rs` `AnchoredLedger` | Witnessed evaluation through `TransactionalLedger` | Share the checkpoint staging step and add the policy path in `anchored_trust.rs` |
+| `crates/handfest-pep/src/engine.rs` `GateEngine::authorize_at` | Records actor mismatch before the gate, otherwise calls the ledger | Add an installable binding and a method that returns the typed cause |
+| `crates/handfest-cli/src/main.rs` `cmd_check` and `witness.rs` `evaluate_with_witness` | Calls the ledger directly, without `handfest-pep` | Move `check` to `check.rs`, add the three flags and depend on `handfest-pep` for flag resolution |
+| `handfest-mcp` `proxy.rs` `is_tool_permitted`, `handle_tools_call`; `handfest-http` `proxy.rs` `handle_request`; `handfest-exec` `main.rs` `build_proxy` | Decide through `GateEngine` | Resolve flags before the ledger opens and install the binding. MCP discovery also omits foreclosed tools |
+| `plugins/claude-code/hooks/pre-tool-use.sh` | Invokes `handfest check` from environment settings | Require exactly one choice, forward it and pass through the typed startup code |
+
+### Proposed new paths
+
+| Purpose | Paths |
+| --- | --- |
+| Pure policy types, matching, ruling and decoding | `crates/handfest-core/src/trust.rs`, `crates/handfest-core/src/trust/decode.rs` |
+| Ledger paths under a policy | `crates/handfest-ledger/src/sqlite_eval.rs`, `crates/handfest-ledger/src/anchored_trust.rs` |
+| Flag resolution and bounded file load, one home for four binaries | `crates/handfest-pep/src/trust.rs` |
+| CLI split | `crates/handfest-cli/src/check.rs`, `crates/handfest-cli/src/check_tests.rs` |
+| Core, ledger and engine proofs | `crates/handfest-core/tests/trust_policy_tests.rs`, `crates/handfest-core/tests/trust_gate_tests.rs`, `crates/handfest-ledger/tests/trust_ledger_tests.rs`, `crates/handfest-pep/tests/trust_engine_tests.rs`, `crates/handfest-pep/tests/common/trust_cases.rs` |
+| Surface proofs | `crates/handfest-cli/tests/trust_cli_tests.rs`, `crates/handfest-cli/tests/trust_compat_tests.rs`, `crates/handfest-mcp/tests/trust_mcp_tests.rs`, `crates/handfest-exec/tests/trust_exec_tests.rs`, `crates/handfest-http/tests/trust_http_tests.rs`, `plugins/tests/test-hooks-trust.sh` |
+| MCP binary tests moved out of an oversized file | `crates/handfest-mcp/tests/mcp_bin_tests.rs` |
+| Compatibility inputs | `crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json`, `scripts/hf108-compat-capture.py` |
+| Operator material | `plugins/trust-policy.example.json`, `docs/reference/trust-policy.md` |
+
+All other paths in [repos.yaml](repos.yaml) exist on this revision. Many of them change only because every existing invocation must now add one setting.
+
+### Trust boundaries
+
+| Input | Who may set it | Never taken from |
+| --- | --- | --- |
+| Policy file, tenant, unpinned choice | Operator, launcher or trusted embedding server, through process arguments, hook environment or library values | Tool arguments, request headers, grant text, policy maps |
+| Root signer and evidence | The selected `AnchorVerifier`, after its postconditions | Actor names, attributes, kinds, assurance labels, device descriptions |
+| Action and resource | The existing mapping layer, unchanged | |
+
+An agent that can edit the launcher configuration or the policy file controls the policy. This is the same assumption as for mapping files and ledgers today, and the documentation states it.
+
+### Requirement design
+
+| Requirement | Design |
+| --- | --- |
+| FR-001 | `TrustPolicy::from_json_bytes` is the only constructor. It enforces the 1 MiB limit, UTF-8, duplicate-free JSON, the `schema` version, the closed field sets, the tenancy declaration and non-empty rules, actions and owners. It returns a whole policy or a typed `TrustPolicyError`. Patterns are `ActionPat` and `ResourceSel`, so they mean what they mean in a grant. |
+| FR-002 | `TrustPolicy::bind` takes an optional `TenantId` and yields a `TrustBinding` only for a legal pairing, so a multi-tenant ruling without a tenant cannot be expressed. Tenants are compared byte for byte and their character set has no `*`. `resolve_trust_mode` reads only the three operator flags. |
+| FR-003 | Applicable rules are those matching tenant, resource kind, resource pattern and action. None is a refusal. The root key must be in every applicable owner set and the requirement sets are united, so rule order cannot matter and another overlapping rule can only tighten. |
+| FR-004 | The compared value is `chain[0].proof.signer_key`, which the gate has already bound to the root `FROM` key. Exact `KeyId` equality, no wildcard. The leaf actor check is unchanged. |
+| FR-005 | Each requirement is a pair of one of six names and `root`, `leaf` or `every`. Both are mandatory and `require` must be present even when empty. |
+| FR-006 | Selectors resolve against the actual chain length at each decision. Each selected hop is asked on its own grant's attachment only. |
+| FR-007 | Only `EvidenceDecision::Satisfied` passes. An `Err` from `satisfies` becomes the `evidence_binding` cause with the typed error. Evidence reaches the decision because the CLI and all three enforcement points, including reload, keep the verifier's `VerifiedMandate` values whole. |
+| FR-008 | The wrapper returns the existing verdict and receipt untouched unless the existing verdict is a permit. Pre-decision denial paths do not consult the policy. Policy causes are ordered by stage, then by `(hop, requirement)` in a sorted set. |
+| FR-009 | The ledger runs the wrapped rule inside the exclusive transaction. A refusal is an ordinary `Deny` receipt, so the existing code skips every counter update, never reaches execution or credential loading, and audits as before. |
+| FR-010 | `TrustDenial` holds the policy identity, tenant and `TrustCause`. Its `Display` is the only source of the reason text and contains no caller-supplied text. The identity is the SHA-256 of the exact policy bytes. The engine and ledger return the typed value beside the decision. |
+| FR-011 | One core rule, one format and one flag resolver. The engine only accepts a binding when its ledger implements `TrustPolicyLedger`, so an unsupporting backend fails to compile. The binding is held by the engine and survives chain replacement. MCP discovery omits a tool when the outcome is already certain. The hook enforces the exactly-one rule itself, so an older binary cannot make it unpinned. |
+| FR-012 | All additions are new items. No existing type gains a field and no existing enum gains a variant. Receipts, schema and stored rows are untouched. An admitted request returns the gate's own receipt. |
+| FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. |
+| FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, CLI reference, security model, architecture, status and plugin guides link to it and add the setting to their commands. |
+
+### Order of work
+
+1. On the integrated parent, before any edit, run the recheck list below and capture the twelve-step baseline.
+2. Core policy types, decoder and ruling with their tests.
+3. Ledger, then engine and flag resolution.
+4. CLI split, then the CLI and the three enforcement points, then existing caller updates.
+5. Hook, templates, scripts and documentation.
+6. Surface parity, compatibility, coverage and guard-removal evidence.
+
+## House rules
+
+The policy rule stays in `#![no_std]` core with `alloc` and the existing SHA-256 dependency. File reading stays in `handfest-pep`, persistence in the ledger and rendering at each surface. No external crate is added; `handfest-cli` gains the internal `handfest-pep` dependency, which changes `Cargo.lock`. Errors are typed, closed sets are matched exhaustively, and no lint suppression is planned. See the [house rules](../../docs/house-rules.md).
+
+File ceilings on this revision drive three splits. `crates/handfest-cli/src/main.rs` is 797 lines, `crates/handfest-ledger/src/sqlite.rs` 791 and `crates/handfest-core/src/gate.rs` 769, against 800. `crates/handfest-mcp/tests/mcp_tests.rs` is already 2011 lines against 2000, so its binary tests move to `mcp_bin_tests.rs` with shared fixtures in `tests/common/mod.rs` rather than growing it. `crates/handfest-cli/src/main_tests.rs` (1994) loses its `check` tests to `check_tests.rs`. `plugins/tests/test-hooks.sh` (1858) sources the new trust script.
+
+One stated exception to package independence: CLI, MCP, exec and HTTP tests include `crates/handfest-pep/tests/common/trust_cases.rs` by relative `#[path]`, to keep a single case table.
+
+## Verification
+
+Commands and the guard-removal table are in [quickstart.md](quickstart.md). Tests carry the `hf108_` prefix. Each criterion is recorded with command, candidate revision and observed output, and tested results are listed apart from assumptions.
+
+| Criterion | Measurable check |
+| --- | --- |
+| SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders; uncovered resource and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
+| SC-002 | Six requirements times verified, claimed and absent times `root`, `leaf`, `every`, with root, middle and leaf differing, plus moved and mis-bound evidence. Identity, signature and seal use a disposable verifier built on the public seal and attach functions, labeled as such. Signature cases need a human `FROM` and seal cases an organization `FROM` on the selected hop. |
+| SC-003 | The shared case table runs through the core rule, `GateEngine`, `check` in direct and policy-map modes, `handfest-mcp`, `handfest-exec` and `handfest-http`. The hook cannot load that Rust table, so its script runs a permit and one case per cause and compares verdict and reason with `check` on a copied ledger. Each denial asserts one new receipt, unchanged counters on every hop, no upstream or credential access and a clean audit. A concurrent one-call trial mixes a permitted and a refused leaf under one limited root and records at most one permit and one charge. |
+| SC-004 | One test per invalid input and pairing asserts its own typed variant, and at the binaries the code and message, that no ledger file appears or changes and that the upstream sentinel is absent. Identity equality is compared across surfaces; one edit each to owner, requirement, selector, tenant, resource and action changes it; an unknown `schema` is refused. |
+| SC-005 | Capture the twelve steps with the unchanged parent binary, then require equal verdicts, reasons, receipt hashes and quota state from the candidate with `--unpinned` and with the compatible policy: two permits, ten denials, fixture digest `d48b9c4f5dfdc39c842912084166e6d070241d9a4108498d248f5cb97768a7a4`. Add each of the six requirements alone and require both permits to become uncharged denials. Compare the two modes decision by decision from copies of the same prior ledger, which is the identical-history condition of the compatibility requirement. Start each binary and the hook with neither and with both choices. |
+| SC-006 | Format, locked Clippy, locked workspace tests, `witness-ots` tests, core `no_std` host and `thumbv7em-none-eabihf` builds, hook suite. Separate line and branch counts for every changed decision file. Each row of the guard table fails its named test and passes after restore. The acceptance trace below is filled with evidence; medium or higher residuals block shipment. |
+
+| Brief acceptance item | Evidence |
+| --- | --- |
+| Correct and wrong owner, actor, tenant, action and evidence, including delegation | SC-001, SC-002 |
+| Denials attributable and uncharged | SC-003 |
+| Policy versioning | SC-004 |
+| Absence of required facts | SC-001 omitted fact; SC-002 absent and claimed evidence |
+| Same rule across CLI and enforcement points | SC-003 |
+| Single-tenant compatibility | SC-005 |
+
+## Revision assumptions
+
+The specification's RA-1 to RA-11 and its recheck list still apply. The design adds these, all read from this revision.
+
+| ID | Assumption | Recheck after HF-107 is on main |
+| --- | --- | --- |
+| DA-1 | `VerifiedMandate::satisfies` returns `Result<EvidenceDecision, EvidenceBindingError>` and `EvidenceRequirement` derives `Ord` in Terms order | Signature, variants and declaration order |
+| DA-2 | `seal_mandate_evidence` and `attach_mandate` are public, so a test verifier can produce every category | Both still public and accept a disposable verifier's result |
+| DA-3 | `verify_chain`, `verify_mandate_chain_with` and `ChainReloader` keep the verifier's values whole | Follow each path again, including review repairs |
+| DA-4 | `AtomicEvalRequest`, `TransactionalLedger` hooks and `AnchoredLedger` staging have their present shapes | HF-109 and HF-110 both edit these transactions; redo the two splits against them |
+| DA-5 | `build_receipt` produces the only receipt format | With HF-109 present, the policy denial must use the producer and version that the gate used |
+| DA-6 | Line counts listed under House rules | Recount before and after; adjust splits |
+| DA-7 | The callers to update are those in `repos.yaml` | Repeat the search for `check`, `handfest-mcp`, `handfest-exec` and `handfest-http` invocations across tests, scripts, plugins and documents |
+| DA-8 | The fixture grant and `UNIX_O_NONBLOCK` in `handfest-pep` exist | Digest and symbol |
+| DA-9 | FIDO2 and SSH security keys verify presence; WebAuthn verifies presence and verification; no shipped scheme verifies the other four | Reread verifiers and the evidence reference |
+
+A difference that changes a requirement returns to specification. A difference in paths or interfaces returns to design. Analysis is rerun either way.
+
+### What must be rechecked before implementation
+
+1. The seven steps under [Recheck after HF-107 merges](spec.md#recheck-after-hf-107-merges).
+2. DA-1 to DA-9 above, recording each result.
+3. Capture the twelve-step baseline on that parent before any edit.
+4. Check `repos.yaml` against the parent tree: each path listed as existing must exist, and each proposed path must still be free.
