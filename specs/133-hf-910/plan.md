@@ -143,6 +143,8 @@ By operator decision 2 of 2026-12-22 the evidence is split.
 
 On the development host, whose disk is shared with unrelated work, two kinds of failure are reported with their logs, do not stop the run and meet no criterion: a preserved test that fails only because a lock wait exceeded the bound (`ledger busy` or `database is locked`), and, in a disk-backed run only, the same for `opens_and_audits_during_back_to_back_transactions_stay_consistent`, which stays unchanged. Every other failure, such as an integrity error, a recovery report or a wrong count, is a defect on either host. The workspace gates of SC-008 must pass.
 
+**Ceiling overrun.** A busy or not-established call that returns the right error one second or more after the bound is neither of the two kinds. The specification classes it as a defect on either host. This host has shown it: in round 27 of the instrumented candidate run, a new open whose writer was not established took 6.44 s and an open reader beside a blocking writer took 6.38 s ([research](research.md#results-recorded-by-the-earlier-run)). The cause was not established. If it happens again, the run keeps the log, records the call, elapsed time and load, and looks for the cause in the crate. It changes no assertion and repeats nothing to get a pass: a later pass does not replace the failure. The task stays unmarked until a correction in the crate accounts for it. If none is found, the run stops and reports to the operator. Treating such an overrun like the two kinds above would need a change to the specification.
+
 ### Base reproduction and cause (FR-010, SC-006)
 
 The base campaign and controls are done and are not repeated ([research](research.md#results-recorded-by-the-earlier-run)). Stage A recorded disk failures and none in memory, so stage B was not needed to reproduce. The controls separate an exclusive lock without a journal, a live writer's nonempty journal (C1) and a journal left by a killed writer (C4). C2 rests on the instrumented base copy and C3 on the descriptor test run against the base registry. The implementation run copies these results, with revision, host, filesystems, load, repetitions and every failure, into its run notes.
@@ -192,13 +194,30 @@ By operator decision 2 of 2026-12-22 the full SC-002 and SC-003 campaigns and th
 
 Load declared here, before any run: 20 rounds of every ledger test binary for each feature set on ext4, 24 test threads on six CPUs, under the quickstart competing load, base and delivered revision alternating.
 
-The implementation run writes two disposable patches, `.brokkr/state/hf910/fr004-base.patch` and `fr004-candidate.patch`, and the operator takes them to the campaign host. Neither is committed. Both log to the file named by `HF910_WAITLOG`, and both are applied only to disposable copies.
+The implementation run writes two disposable patches, `.brokkr/state/hf910/fr004-base.patch` and `fr004-candidate.patch`, and the operator takes them to the campaign host. Neither is committed, and both are applied only to disposable copies.
 
-| Figure | Candidate | Base `4e64623` | Bound |
+**Which lines count.** Many tests hold locks on purpose, some past 5 s, so a line must say whose wait it is. Each patch gives the ledger of every measured test a file name of its own that begins `measured-`, replacing the old name wherever that test uses it and changing no assertion. The back-to-back test seeds its ledger through a shared helper, so its patch renames the seeded file. Each line holds the revision label (`base` or `cand`, written into that patch), the process ID, the ledger's file name, the statement or figure, the outcome and the time. Only lines whose file name begins `measured-` count. That leaves out every deliberate control in the other tests. All binaries still run, so the load is the declared one.
+
+| Measured test | Revisions |
+| --- | --- |
+| The four preserved tests that SC-003 names | both |
+| `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly` (writable opens of one fresh database) | both |
+| `concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race` (two writers) | both |
+| `opens_and_audits_during_back_to_back_transactions_stay_consistent` | delivered revision only, reported apart: the campaign base has no such test |
+
+Two preserved tests contain a short deliberate step. The transient-journal test plants a journal for about 30 ms, and the snapshot isolation test holds its read for 50 ms against a writer. Their lines count and are far below the bound.
+
+**What is timed.** Both patches log at the same statements, so each line has a ledger.
+
+| Figure | Base `4e64623` | Candidate | Bound |
 | --- | --- | --- | --- |
-| Read-only call | Entry of `ReadGate::begin_with` to the returned transaction | The preflight journal loop plus each statement that takes SHARED | 5 s per call |
-| Writable lock wait | The largest elapsed time the busy handler sees in each wait; a wait that gave up is listed as failed | Time of `BEGIN IMMEDIATE` and of `COMMIT`, marked as upper bounds because they include work and syncs | 5 s per lock wait |
-| Recovery observation | The longest time one recovery record lived before another observation cleared it | not applicable | 500 ms grace |
+| Read-only call | The preflight journal loop plus each statement that takes SHARED | Entry of `ReadGate::begin_with` to the returned transaction | 5 s per call |
+| Writable lock wait, every write | `BEGIN EXCLUSIVE` of the four write paths in `sqlite.rs` | the same statements | 5 s per lock wait |
+| Writable lock wait, writable open | `BEGIN IMMEDIATE` of the schema check (`verify_existing_schema` or `initialize_or_verify_schema` in `schema.rs`), `PRAGMA journal_mode = DELETE` and the `COMMIT` of that schema transaction | the same statements | 5 s per lock wait |
+| Writable lock wait, read on a writable handle | The first statement of its transaction that reads | the same statements | 5 s per lock wait |
+| Recovery observation | not applicable | The longest time one recovery record lived before another observation cleared it | 500 ms grace |
+
+A base figure for a writable handle is the time of the whole statement. It is marked as an upper bound, because it includes work and syncs. The candidate logs that time too and, beside it, the largest elapsed time its busy handler saw inside the statement, which is the wait figure. A wait that gave up is listed as failed.
 
 A successful candidate call cannot wait much past 5 s, so what refutes the bound is a healthy call or writer that fails as busy under this load. A live writer reported as needing recovery refutes the grace.
 
@@ -209,7 +228,7 @@ A successful candidate call cannot wait much past 5 s, so what refutes the bound
 | SC-001 | The live-writer and release-before-bound tests pass on Linux ext4, including the held-past-500 ms and separate-process cases. None reports recovery. |
 | SC-002 | The operator runs 20 rounds of every binary, per feature set, on ext4 and tmpfs, 24 threads on six CPUs, fresh `TMPDIR` per process, with zero failures before the merge. This run shows with one round that the script builds, runs every binary and reports a failure, and records the campaign as open. |
 | SC-003 | The operator runs the four named tests 100 consecutive times each on ext4, per feature set, under the competing load. This run shows that each runs and that a skipped one is reported, and records the campaign as open. |
-| SC-004 | The busy and hot-journal tests assert category, elapsed time, unchanged bytes and a successful later audit. The one-second ceiling above the bound stays, also inside the SC-002 campaign. |
+| SC-004 | The busy and hot-journal tests assert category, elapsed time, unchanged bytes and a successful later audit. The one-second ceiling above the bound stays, also inside the SC-002 campaign. An overrun on the development host is [a defect](#where-each-check-runs). |
 | SC-005 | Existing tests cover symlink, non-file, unreadable, database-header, WAL, truncated, non-SQLite, replaced path, integrity errors, symlinked ledger and the clearing journal. The new tests add the reader-lock, not-established and writer-held cases. Record the test name per case. |
 | SC-006 | The recorded stage A, the three controls, the cause table and every development-host failure. The candidate campaigns and the FR-004 figures are recorded as open with the campaign host as their source, and no result is claimed for them. |
 | SC-007 | A removed-guard failure and restored pass for every row of the guard table. |

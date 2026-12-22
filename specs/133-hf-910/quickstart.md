@@ -112,7 +112,7 @@ done
 
 ### Wait measurement (FR-004)
 
-The patches and what they time are described in the [plan](plan.md#wait-measurement). Apply each to its own disposable worktree, start the competing load and run the campaign on disk only:
+The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, time in microseconds, and for a candidate writable statement the busy handler's time. Apply each patch to its own disposable worktree, start the competing load and run the campaign on disk only:
 
 ```sh
 git worktree add --detach target/hf910-wait-base 4e64623
@@ -123,7 +123,17 @@ for FEATURES in "" --all-features; do
   HF910_WAITLOG="$PWD/target/hf910-waits$FEATURES.log" FEATURES=$FEATURES ROOTS="$PWD/target/hf910-disk" \
     REVS="base=$PWD/target/hf910-wait-base cand=$PWD/target/hf910-wait-cand" sh target/hf910-campaign.sh
 done
+
+# Count only the measured ledgers: longest successful time, handler time and failures per figure.
+for log in target/hf910-waits*.log; do
+  echo "== $log"
+  awk -F'\t' '$3 ~ /^measured-/ { k = $1 " " $3 " " $4; seen[k] = 1
+      if ($5 != "ok") fail[k]++; else { if ($6 + 0 > t[k]) t[k] = $6 + 0; if ($7 + 0 > h[k]) h[k] = $7 + 0 } }
+    END { for (k in seen) print k, "max_us=" t[k] + 0, "handler_us=" h[k] + 0, "failed=" fail[k] + 0 }' "$log" | sort
+done
 ```
+
+The summary must name the ledger of every measured test for its revision. A missing one means a patch missed a test or a statement, and the measurement does not count.
 
 ## Expected results
 
@@ -146,7 +156,7 @@ Absence is provable when `/proc/2/comm` reads `kthreadd` and `/proc/locks` lists
 The gate tests also run both zeroed-magic cases with supplied and withheld evidence, so both outcomes are asserted in any namespace.
 
 - On the campaign host, candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated. Base failures there are reported and do not count against SC-002.
-- On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)).
+- On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)). A call that returns the right error a second or more after the bound is not one of these: it is a defect.
 - The recorded base stage A holds the required disk failures.
 - Memory results are listed but support no reliability claim.
 - Record host, filesystem types, PID namespace, revision, the `crates/handfest-ledger` tree hash, the size of `/proc/locks`, feature set, load, round count and every result. Logs and scratch data stay out of the commit.

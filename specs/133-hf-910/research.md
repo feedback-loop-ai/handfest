@@ -74,12 +74,28 @@ Run `hf-910-residual-correction-make--f463a9a4`, 2026-12-22. Development host: L
 | Run | Revision and load | Result |
 | --- | --- | --- |
 | Stage A (`stageA.txt`): 20 rounds of all 7 ledger test binaries, default and all features | base `4e64623`, no added load | disk: 20 of 280 processes failed (hardening 12, ledger 4, unit 3, witness 1). Memory: 0 of 280. |
+| Instrumented base (`instr-base.txt`): 20 rounds, all binaries, default features | base, no added load | disk: 2 of 140 processes failed (hardening). Memory: 0 of 140. |
 | Instrumented base (`instr-base-load.txt`): 40 rounds, default features, ext4 | base, competing load | 36 of 280 processes failed. |
+| Separated controls, earlier version of the file (`base-controls-default.log`) | base, public-API file | 4 tests failed, 1 passed. |
 | Separated controls (`base-controls-full.log`) | base, public-API file | 11 tests failed, 3 passed. Exclusive lock without a journal: `database is locked` after 5.0 s. Live writer's journal, new open: recovery required after 500 ms; open reader: snapshot. Killed writer, synced magic: recovery required at open, a storage error on an open reader. Killed writer, zeroed magic: recovery required at open, snapshot on an open reader. |
 | Descriptor test (`t003-base.log`) | base registry | Failed at journal generation 64 with `deferred raw-open fd cap (64) reached`. |
 | Full campaign (`sc002.txt`), default features only | `4e64623` and candidate `0b453f9` | Base: disk 10 of 140 failed, memory 0 of 140. Candidate: disk 4 of 160, memory 1 of 160. |
+| Instrumented candidate (`instr-cand.txt`): 30 rounds, all binaries, default features, ext4 | copy of `0b453f9`, no added load | 9 of 240 processes failed, [listed below](#candidate-failures). |
+| Prototypes under load (`variants.txt`): 15 rounds, the concurrency tests of 4 binaries, 60 processes for each option, ext4 | instrumented copies of `0b453f9`, competing load | Failed processes: 1 ms reader poll 2 (back-to-back overrun); 50 µs, the chosen poll, 1 (back-to-back overrun); 2 ms writer pause 1 (hardening, `ledger busy`); 5 ms pause 0. |
+| Prototypes, ambient (`variants-ambient.txt`): 20 rounds, 80 processes for each option, ext4 | the same, no added load | 1 ms poll 4 (hardening 2 and ledger 2, `ledger busy`); 50 µs 0; 2 ms pause 1 (the preserved ledger test's own 10 s writer timer); 5 ms pause 2 (that timer 1, back-to-back overrun 1). |
 
-The candidate's five failures at `0b453f9` stay on record. Three were lock waits over the bound in the preserved hardening and witness tests. Two were gate tests that depended on machine load: a journal reported as needing recovery when it should have cleared, and a live lock table that omitted the reader's own lock. `5396d22` corrected those two tests. The run then stopped as blocked when `opens_and_audits_during_back_to_back_transactions_stay_consistent` exceeded the reader bound under heavy disk load. None of these candidate results meets SC-002 or SC-003.
+The writer-side run is in [the next section](#writer-side-evidence). Guard removals fail on purpose and are not listed. The instrumented copies write a log line for every wait, so their counts are not comparable with the uninstrumented runs.
+
+### Candidate failures
+
+No candidate run so far meets SC-002 or SC-003.
+
+- `sc002.txt`, five processes: three lock waits over the bound in the preserved hardening and witness tests, and two gate tests that depended on machine load (a journal reported as needing recovery when it should have cleared, and a live lock table that omitted the reader's own lock).
+- `instr-cand.txt`, nine processes: the preserved ledger snapshot test twice and the preserved hardening test twice (`ledger busy`); the clearing-journal gate test once (recovery reported); and the public-API file four times. Three of those four are overruns of `opens_and_audits_during_back_to_back_transactions_stay_consistent` (rounds 20, 21 and 23).
+- The fourth, round 27, is two ceiling overruns: `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove` (new open not established, 6.44 s) and `blocking_writer_with_a_journal_is_busy_at_open_and_on_an_open_reader` (open reader, 6.38 s). Both returned the right error, later than the one-second ceiling above the bound. That public-API binary took 20 s where it usually took about 10 s, and the hardening binary of the same round took 59 s. The cause was not established. The [plan](plan.md#where-each-check-runs) says how a recurrence is handled.
+- The prototype runs, in the table above. The 50 µs prototype is the closest to the committed poll.
+
+`5396d22` made the two load-dependent gate tests independent of load. The earlier run later stopped as blocked when the back-to-back test exceeded the reader bound under heavy disk load. That log is not in `.brokkr/state/hf910`; the record is the stopped run's report.
 
 Stage A's disk failures were `database is locked`, in preserved tests, in fresh writable opens and in a child process of a quota test, and the base recovery refusal of a live writer's journal (C1, C2).
 
@@ -92,7 +108,7 @@ Declared and run on the instrumented base (`t019.txt`, waits in `waits-base-writ
 | Writer lock waits | 10, with one to five commits | 6 |
 | Reader lock waits | 15 | 3 |
 
-So writers, like readers, miss free moments while SQLite's handler sleeps up to 100 ms. This is the condition for replacing the writers' `busy_timeout`. A handler polling at 50 µs for writers gave no clear gain over 1 ms (below), so writers poll every 1 ms.
+So writers, like readers, miss free moments while SQLite's handler sleeps up to 100 ms. This is the condition for replacing the writers' `busy_timeout`. A handler polling at 50 µs for writers gave no clear gain over 1 ms ([Poll interval and slow disks](#poll-interval-and-slow-disks)), so writers poll every 1 ms.
 
 SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: the count starts again for a separately prepared statement and continues across two lock waits of one statement. The handler times from the count's zero, so two waits inside one statement share 5 s. SQLite's own timeout handler works from the same count, so this is unchanged from the base and only ever shortens a wait.
 
