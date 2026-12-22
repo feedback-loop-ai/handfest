@@ -1,5 +1,6 @@
 //! The real executable as managed foreground, recovery and worker on a disposable terminal. Every
-//! case plays only the caller: it owns the private files, the lease and the final wait.
+//! case plays only the caller: it owns the private files, the lease and the final wait. The daemon
+//! entry of the executable is checked with a disposable key and only refusing prompts.
 #![cfg(unix)]
 
 use std::fs::{self, File};
@@ -550,6 +551,208 @@ mod processes {
             assert!(stderr.contains("blocked dismissal signals"), "{stderr}");
             assert_eq!(job.terminal.shown(), "", "{name}");
             job.require_restored("Y", NOTHING);
+        }
+    }
+}
+
+/// The daemon entry of the same executable with a disposable key. Nothing here approves.
+#[cfg(target_os = "linux")]
+mod daemon {
+    use handfest_anchors::Ed25519Keypair;
+    use handfest_approver::client::request_signature;
+    use handfest_approver::protocol::{SignRequest, SignResponse, ERR_PROMPT_FAILED};
+    use handfest_core::ast::KeyId;
+    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+
+    use super::*;
+
+    /// Private directory with a key, a socket path and the only programs of the daemon.
+    struct Host {
+        _base: tempfile::TempDir,
+        root: PathBuf,
+        signer: KeyId,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let base = tempfile::TempDir::new().unwrap();
+            let root = base.path().canonicalize().unwrap();
+            let key = Ed25519Keypair::from_secret_bytes([0x42; 32]);
+            let encoded = serde_json::to_string(&key.to_key_file()).unwrap();
+            write_private(&root.join("key.json"), encoded.as_bytes());
+            for (program, script) in [
+                ("zenity", "#!/bin/sh\nexit 1\n"),
+                ("tmux", "#!/bin/sh\necho 'no server' >&2\nexit 3\n"),
+            ] {
+                let path = root.join(program);
+                fs::write(&path, script).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            Self {
+                signer: key.key_id(),
+                _base: base,
+                root,
+            }
+        }
+
+        /// Daemon behind the words of `launcher`, with `extra` arguments.
+        fn command(&self, launcher: &[&str], extra: &[&str]) -> Command {
+            let mut words = launcher.to_vec();
+            words.push(env!("CARGO_BIN_EXE_handfest-approver"));
+            let mut command = Command::new(words[0]);
+            command
+                .args(&words[1..])
+                .arg("--socket")
+                .arg(self.root.join("approver.sock"))
+                .arg("--key")
+                .arg(self.root.join("key.json"))
+                .args(extra)
+                .env("PATH", &self.root)
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .stdin(Stdio::null())
+                .stderr(Stdio::piped());
+            command
+        }
+
+        fn request(&self) -> SignResponse {
+            let (signer, agent) = (&self.signer, "2".repeat(64));
+            let request = SignRequest {
+                mandate_text: format!(
+                    "HANDFEST v1\nFROM human \"V\" (key: {signer})\nTO agent \"B\" (key: ed25519:{agent})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/app\"\n"
+                ),
+                valid_from: 1_760_000_000,
+                valid_until: 1_760_003_600,
+                anchor_id: None,
+            };
+            request_signature(&self.root.join("approver.sock"), &request, Some(PATIENCE)).unwrap()
+        }
+
+        /// Refusal of a daemon that must end before it listens.
+        fn refusal(&self, launcher: &[&str], extra: &[&str]) -> (Option<i32>, String) {
+            let refused = ended(self.command(launcher, extra).spawn().unwrap());
+            assert!(!self.root.join("approver.sock").exists());
+            refused
+        }
+    }
+
+    /// Runs `converse` against a listening daemon and then ends it through a failing accept.
+    fn serve(host: &Host, mut command: Command, converse: impl FnOnce()) -> (Option<i32>, String) {
+        let child = command.spawn().unwrap();
+        let socket = host.root.join("approver.sock");
+        eventually("socket", || socket.exists());
+        converse();
+        let process = Pid::from_child(&child);
+        let before = prlimit(Some(process), Resource::Nofile, limit_of(4_096)).unwrap();
+        assert!(before.current.is_none_or(|current| current > 16));
+        prlimit(Some(process), Resource::Nofile, limit_of(0)).unwrap();
+        // The accept that already waits still returns. The next one finds no descriptor.
+        drop(std::os::unix::net::UnixStream::connect(&socket));
+        ended(child)
+    }
+
+    /// Status and standard error of a daemon that ends by itself.
+    fn ended(mut child: Child) -> (Option<i32>, String) {
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > PATIENCE {
+                let _ = child.kill();
+                panic!("the daemon never ended");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    const fn limit_of(descriptors: u64) -> Rlimit {
+        Rlimit {
+            current: Some(descriptors),
+            maximum: Some(4_096),
+        }
+    }
+
+    #[test]
+    fn approver_daemon_answers_through_each_selected_prompt() {
+        for (mode, is_denied) in [("auto", false), ("tmux", false), ("desktop", true)] {
+            let host = Host::new();
+            let extra = ["--prompt", mode, "--timeout-secs", "30"];
+            let command = host.command(&["/usr/bin/env"], &extra);
+            let (status, stderr) = serve(&host, command, || match host.request() {
+                SignResponse::Denied { .. } => assert!(is_denied, "{mode}"),
+                SignResponse::Error { code, .. } => {
+                    assert!(!is_denied, "{mode}");
+                    assert_eq!(code, ERR_PROMPT_FAILED);
+                }
+                SignResponse::Approved { .. } => panic!("{mode} approved"),
+            });
+            assert_eq!(status, Some(1), "{mode}: {stderr}");
+            assert!(stderr.starts_with("handfest-approver listening on "));
+            let failure = stderr.lines().nth(1).unwrap();
+            assert!(failure.starts_with("error: "), "{failure}");
+        }
+    }
+
+    const CONTROLLED: [&str; 2] = ["/usr/bin/setsid", "--ctty"];
+
+    #[test]
+    fn approver_daemon_asks_on_its_controlling_terminal() {
+        let (host, terminal) = (Host::new(), Terminal::open());
+        let mut command = host.command(&CONTROLLED, &["--prompt", "tty"]);
+        terminal.attach(&mut command);
+        let (status, _) = serve(&host, command, || {
+            std::thread::scope(|scope| {
+                let answering = scope.spawn(|| {
+                    eventually("question", || terminal.shown().contains(QUESTION));
+                    terminal.type_bytes(b"no\n");
+                });
+                let SignResponse::Denied { reason } = host.request() else {
+                    panic!("a refusal did not deny");
+                };
+                assert_eq!(reason, "operator denied request");
+                answering.join().unwrap();
+            });
+        });
+        assert_eq!(status, Some(1));
+
+        // Without a terminal, or with descriptors for only one of its directions, nothing starts.
+        let host = Host::new();
+        let (status, stderr) = host.refusal(&["/usr/bin/setsid"], &["--prompt", "tty"]);
+        assert_eq!(status, Some(1));
+        assert!(stderr.contains("/dev/tty for reading"), "{stderr}");
+        let mut limited = CONTROLLED.to_vec();
+        limited.extend(["/bin/sh", "-c", "ulimit -n 4; exec \"$0\" \"$@\""]);
+        let mut command = host.command(&limited, &["--prompt", "tty"]);
+        terminal.attach(&mut command);
+        let (status, stderr) = ended(command.spawn().unwrap());
+        assert_eq!(status, Some(1));
+        assert!(stderr.contains("/dev/tty for writing"), "{stderr}");
+    }
+
+    #[test]
+    fn approver_daemon_refuses_unusable_arguments_before_listening() {
+        let host = Host::new();
+        for (extra, status, needle) in [
+            (["--prompt", "other"], 2, "invalid value 'other'"),
+            (["--timeout-secs", "0"], 1, "timeout"),
+            (["--anchor-id", "bad\nid"], 1, "invalid default anchor_id"),
+        ] {
+            let (code, stderr) = host.refusal(&["/usr/bin/env"], &extra);
+            assert_eq!(code, Some(status), "{stderr}");
+            assert!(stderr.contains(needle), "{stderr}");
+        }
+        // Neither a missing key nor a socket below a missing directory starts a daemon.
+        let (key, absent) = (host.root.join("key.json"), host.root.join("absent/x"));
+        for (socket, key) in [(host.root.join("s"), &absent), (absent.clone(), &key)] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_handfest-approver"));
+            command.arg("--socket").arg(&socket).arg("--key").arg(key);
+            let child = command.stderr(Stdio::piped()).spawn().unwrap();
+            let (code, stderr) = ended(child);
+            assert_eq!(code, Some(1), "{stderr}");
+            assert!(stderr.starts_with("error: ") && !socket.exists());
         }
     }
 }
