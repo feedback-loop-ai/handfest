@@ -6,6 +6,7 @@
       "name": "handfest",
       "base": "main",
       "paths": [
+        "ARCHITECTURE.md",
         "crates/handfest-anchors/src/lib.rs",
         "crates/handfest-approver/src/daemon.rs",
         "crates/handfest-approver/src/protocol.rs",
@@ -59,6 +60,7 @@
         "docs/guides/domain-profiles.md",
         "docs/reference/cli.md",
         "docs/status.md",
+        "packaging/README.md",
         "specs/grammar.ebnf"
       ]
     }

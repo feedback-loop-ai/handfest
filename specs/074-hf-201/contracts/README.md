@@ -186,6 +186,26 @@ Capture one private signer file for each required hop before the first identity 
 
 After issuing to private provisional paths, authenticate the full new chain, then compare the exact authenticated canonical words and IDs, pins, parent relationship and all proof operands against the retained reviewed plans before publishing any file. Finish authentication of the complete provisional chain before comparing any reviewed hop. On signature failure require the exact typed hop and cause internally and only `authentication failed at hop N` publicly. With successful authentication, check canonical words before the derived ID and use the fixed first mismatch by hop. On an isolated proof start or end discrepancy use `start mismatch at hop N` or `end mismatch at hop N` respectively. For the authenticated child policy substitution the only public diagnostic is `policy mismatch at hop 1`. On any failure publish nothing, retain the original sources and retire all temporary materials.
 
+## Migration refusal texts
+
+Each refusal below returns status 1, empty stdout and only the given line plus LF on stderr, with private cleanup and nothing published. N is the zero-based hop. No line carries a file value, path, identifier or OS error. These lines add to the fixed texts stated elsewhere in this contract and replace none of them.
+
+| Refusal | Line | When |
+|---|---|---|
+| Undecodable, unknown or duplicate member in the working record | `invalid working record` | Before any capture of a signer |
+| The same in the approved record | `invalid approved record` | Before any capture of a signer |
+| Empty plan, or hop counts that differ between the records | `hop count mismatch` | Before any capture of a signer |
+| A source member mapped more than once | `duplicate clause mapping at hop N` | Before any signing |
+| An entry naming a source or replacement member that does not exist | `extra clause mapping at hop N` | Before any signing |
+| Complete proposed and approved mappings that differ in target, term or meaning | `clause mapping mismatch at hop N` | Issue only, before any signing |
+| Aliased, failed or partial signer copy, or a wrong mode, owner or link count | `signer capture failed at hop N` | Before any identity lookup, and at the recheck before signing |
+| Actor kind differs | `actor kind mismatch at hop N` | Before any signing, and after authentication |
+| Assurance differs | `assurance mismatch at hop N` | Before any signing, and after authentication |
+| No explicit `--anchor-id` in the retained arguments | `missing anchor at hop N` | Before any signing |
+| Anchor differs | `anchor mismatch at hop N` | Before any signing, and after authentication |
+
+Report one refusal, the first in this order. Decode the working record, then the approved record, then compare hop counts. Validate the proposed mapping and then, at issue, the approved mapping. Within each take hops in ascending order and at each hop check missing, duplicate, extra and unmapped replacement in that order. Compare the two mappings only when both are complete. The signer comparison stays at its identity lookup. After every lookup passes, compare the other proof operands by ascending hop and at each hop in the order actor kind, assurance, missing anchor, anchor, start, end. After signing and authentication of the whole provisional chain, take hops in ascending order and at each hop compare canonical words, ID, signer, actor kind, assurance, anchor, start and end. The `signer mismatch`, `start mismatch` and `end mismatch` lines apply both before and after signing.
+
 ## Migration across a delegated chain
 
 Preserve the order and cardinality of the authenticated source chain in review, capture, comparison, unsigned preflight, issuance, final authentication and release. Refuse an empty plan or any mismatch in counts or hop correspondence. Derive each non-root parent link from its immediate replacement predecessor's canonical ID. Authenticate and compare every link. A three-hop chain is a required example. No special two-hop limit applies.
