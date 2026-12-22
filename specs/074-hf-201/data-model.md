@@ -45,7 +45,7 @@ For the build and replay, keep a separate expected full candidate commit from th
 
 ## Evidence for signed decisions and private file lifetimes
 
-Each private item (signer copy, source, plan, record and definition copy, child stdout file, child stderr file and working directory) has one owner in the capture module. It records the created identity and every open instance, then moves through open, closed, removed and confirmed absent. Publication requires every item confirmed absent and, as a separate condition, no open instance. A failed close, removal or lookup leaves the item unresolved and stops publication.
+Each private item (signer copy, source, plan, record and definition copy, child stdout file, child stderr file and working directory) has one owner in the capture module. It records the created identity and every open instance, then moves through open, closed, removed and confirmed absent. Publication requires every item confirmed absent and, as a separate condition, no open instance. A failed removal or lookup leaves the item unresolved and stops publication. The workspace forbids `unsafe` and safe standard-library Rust discards file close errors, so no close failure is modelled. Closure means dropping every owned open instance, and the descriptor observation at rename entry proves it.
 
 The signed decision record includes the pinned revision, grant and proof family, target, storage assignment, decision path, actual connection, ordered hook events and change-counter endpoints. Keep the receipt and complete quota row snapshots separate from this log. A priming grant belongs to its own window.
 
