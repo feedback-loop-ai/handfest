@@ -49,13 +49,13 @@ Later specification and clarification passes added the following, and this revis
 
 An earlier analysis also asked for two proofs. Audit requires a stored reason exactly on denials, tested with recomputed hashes, and the coverage report at boundary position 0 has its own assertions. Both are in the measures for SC-004 and SC-006.
 
-The task list predates this revision. The tasks phase has to add:
+These changes need this work and proof:
 
-- T002 fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
-- If it selects the typed outcome: the variant and reading in T051, the transition code in T020 and T024, the command-line lines in T053, the MCP prefix change in T021 and the library and host proofs of the [quickstart](quickstart.md#commit-errors-without-a-checkpoint) in T028, T030 and T040. T040 then counts ten transition codes, otherwise nine.
-- The three plugin pages and the packaging page in T047, and the seven pages with the anchor rule in T061.
-- The failed-sync sentence in T059 and `documentation_states_failed_sync_exception` in T057.
-- `scripts/test-packaging.sh` in T049.
+- The probe fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
+- If it selects the typed outcome: the variant and its reading, a tenth transition code, the command-line lines, the MCP prefix change and the [library and host proofs](quickstart.md#commit-errors-without-a-checkpoint).
+- The warning on all seven pages, and its test with the anchor rule.
+- The failed-sync sentence in both documents, and `documentation_states_failed_sync_exception`.
+- `scripts/test-packaging.sh` in the final gate run.
 
 ### Current behavior
 
