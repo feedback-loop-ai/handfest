@@ -1,5 +1,6 @@
 //! Reference CLI for formatting, signing, verifying, checking, and auditing `handfest` mandates.
 
+mod domain_profiles;
 mod facts;
 mod init;
 mod keyid;
@@ -7,8 +8,10 @@ mod policy_check;
 mod request;
 mod revoke;
 mod sign;
+mod verify;
 mod witness;
 
+use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,23 +20,25 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use handfest_anchors::{verify_chain, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{is_valid_timestamp, parse_rfc3339_utc, KeyId};
-use handfest_core::cnl::{parse_mandate, try_render_canonical};
-use handfest_core::gate::{check_chain_revocations, ActionRequest};
-use handfest_core::lattice::subsumes;
+use handfest_core::gate::ActionRequest;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger};
 use serde_json::json;
 
+use crate::domain_profiles::{
+    cmd_profile_preflight, load_draft, parse_profile_operands, require_reviewable_profiled,
+    CommandError, Environment,
+};
 use crate::facts::parse_facts_arg;
 use crate::init::{run_init_cli, InitCliArgs};
 use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
 use crate::policy_check::resolve_policy_map_request;
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{
-    current_utc_unix_seconds, load_and_verify_revocations, run_revoke_cli,
-    verify_stored_revocations_signatures, RevokeCliArgs,
+    load_and_verify_revocations, load_envelope, run_revoke_cli, EnvelopeError, RevokeCliArgs,
 };
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
+use crate::verify::{cmd_verify, VerifyArgs};
 use crate::witness::{
     cmd_audit, evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
 };
@@ -153,25 +158,24 @@ enum Commands {
         /// Optional path to write the SignedMandate JSON (prints JSON to stdout if omitted).
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Trusted local profile definition `<id>@sha256:<digest>=<path>` (repeatable).
+        #[arg(long = "profile", value_name = "PROFILE")]
+        profiles: Vec<String>,
     },
     /// Requests an out-of-band WYSIWYS signature from a running `handfest-approver` daemon.
     Request(RequestCliArgs),
     /// Signs a canonical HANDFEST REVOKE v1 statement and optionally records it in a ledger.
     Revoke(RevokeCliArgs),
     /// Verifies 1+ signed mandates as a delegation chain (signatures + lattice narrowing + revocations).
-    Verify {
-        /// Ordered signed mandate JSON files (root first, leaf last).
+    Verify(VerifyArgs),
+    /// Checks an unsigned canonical draft chain against its pinned profile and prints the draft IDs.
+    ProfilePreflight {
+        /// Trusted local profile definition `<id>@sha256:<digest>=<path>` (repeatable).
+        #[arg(long = "profile", value_name = "PROFILE")]
+        profiles: Vec<String>,
+        /// Ordered canonical HANDFEST v1 draft files (root first, leaf last).
         #[arg(required = true)]
-        signed: Vec<PathBuf>,
-        /// Optional signed revocation JSON files to check against the chain (repeatable).
-        #[arg(long = "revocation")]
-        revocations: Vec<PathBuf>,
-        /// Optional SQLite ledger database path whose persisted revocations are also checked.
-        #[arg(long)]
-        ledger: Option<PathBuf>,
-        /// Optional evaluation UTC timestamp for checking revocation EFFECTIVE times (defaults to now).
-        #[arg(long)]
-        now: Option<String>,
+        drafts: Vec<PathBuf>,
     },
     /// Evaluates a request against a mandate chain, records receipt & quotas in SQLite,
     /// and exits 0 on Permit or non-zero on Deny.
@@ -253,18 +257,23 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err}");
+            eprintln!("{}", err.render());
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(cli: Cli) -> Result<ExitCode, String> {
+fn run(cli: Cli) -> Result<ExitCode, CommandError> {
+    run_with(cli, &Environment::default())
+}
+
+/// Dispatches one parsed command. Profile-aware commands reach their side effects through `env`.
+fn run_with(cli: Cli, env: &Environment) -> Result<ExitCode, CommandError> {
     match cli.command {
         Commands::Fmt { file } => cmd_fmt(&file),
-        Commands::Keygen { out } => cmd_keygen(out.as_deref()),
-        Commands::Keyid(args) => run_keyid_cli(args),
-        Commands::Init(args) => run_init_cli(args),
+        Commands::Keygen { out } => Ok(cmd_keygen(out.as_deref())?),
+        Commands::Keyid(args) => Ok(run_keyid_cli(args)?),
+        Commands::Init(args) => Ok(run_init_cli(args)?),
         Commands::Sign {
             mandate,
             key,
@@ -280,7 +289,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             valid_until,
             anchor_id,
             out,
+            profiles,
         } => {
+            let profiles = parse_profile_operands(&profiles)?;
             let signer = build_signer_config(
                 key,
                 ssh_key,
@@ -293,23 +304,23 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 webauthn_p256,
             )?;
             let anchor_id = anchor_id.unwrap_or_else(|| signer.default_anchor_id().to_string());
-            cmd_sign(&SignArgs {
+            let args = SignArgs {
                 mandate_path: mandate,
                 signer,
                 valid_from,
                 valid_until,
                 anchor_id,
                 out,
-            })
+                profiles,
+            };
+            cmd_sign(&args, env)
         }
-        Commands::Request(args) => run_request_cli(args),
-        Commands::Revoke(args) => run_revoke_cli(args),
-        Commands::Verify {
-            signed,
-            revocations,
-            ledger,
-            now,
-        } => cmd_verify(&signed, &revocations, ledger.as_deref(), now.as_deref()),
+        Commands::Request(args) => Ok(run_request_cli(args)?),
+        Commands::Revoke(args) => Ok(run_revoke_cli(args)?),
+        Commands::Verify(args) => cmd_verify(&args, env),
+        Commands::ProfilePreflight { profiles, drafts } => {
+            cmd_profile_preflight(&profiles, &drafts, env)
+        }
         Commands::Check {
             ledger,
             chain,
@@ -335,7 +346,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 resource_id,
                 facts,
             )?;
-            cmd_check(&CheckArgs {
+            Ok(cmd_check(&CheckArgs {
                 ledger,
                 chain,
                 actor_key,
@@ -344,19 +355,19 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 require_existing_ledger,
                 revocations,
                 witness,
-            })
+            })?)
         }
         Commands::Audit {
             ledger,
             actor_key,
             verify_witness,
             expected_checkpoint,
-        } => cmd_audit(
+        } => Ok(cmd_audit(
             &ledger,
             actor_key.as_deref(),
             verify_witness,
             expected_checkpoint.as_deref(),
-        ),
+        )?),
     }
 }
 
@@ -451,12 +462,10 @@ pub(crate) fn build_signer_config(
     }
 }
 
-fn cmd_fmt(file: &Path) -> Result<ExitCode, String> {
-    let raw = fs::read_to_string(file)
-        .map_err(|err| format!("failed to read '{}': {err}", file.display()))?;
-    let ast = parse_mandate(&raw).map_err(|err| format!("parse error: {err}"))?;
-    let canonical = try_render_canonical(&ast).map_err(|err| format!("render error: {err}"))?;
-    print!("{canonical}");
+fn cmd_fmt(file: &Path) -> Result<ExitCode, CommandError> {
+    let draft = load_draft(file, "parse error", None)?;
+    require_reviewable_profiled(&draft)?;
+    print!("{}", draft.canonical);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -472,74 +481,6 @@ fn cmd_keygen(out: Option<&Path>) -> Result<ExitCode, String> {
     } else {
         println!("{json_text}");
     }
-    Ok(ExitCode::SUCCESS)
-}
-
-fn cmd_verify(
-    paths: &[PathBuf],
-    revocation_paths: &[PathBuf],
-    ledger_path: Option<&Path>,
-    now_raw: Option<&str>,
-) -> Result<ExitCode, String> {
-    let signed = load_signed_mandates(paths)?;
-    let verified =
-        verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-
-    if verified[0].ast.parent().is_some() {
-        return Err("root mandate must not declare a PARENT digest".to_string());
-    }
-    for (hop, pair) in verified.windows(2).enumerate() {
-        subsumes(&pair[0].ast, &pair[1].ast).map_err(|err| {
-            format!(
-                "attenuation check failed at hop {hop} -> {}: {err}",
-                hop + 1
-            )
-        })?;
-    }
-
-    let mut chain_id_strings = Vec::with_capacity(verified.len());
-    for vm in &verified {
-        let mid = vm
-            .ast
-            .try_mandate_id()
-            .map_err(|err| format!("failed to hash mandate: {err}"))?;
-        chain_id_strings.push(mid.to_string());
-    }
-
-    let mut revocations = load_and_verify_revocations(revocation_paths)?;
-    if let Some(lp) = ledger_path {
-        let ledger = SqliteLedger::open_read_only(lp)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
-        let stored = ledger
-            .list_stored_revocations()
-            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
-        verify_stored_revocations_signatures(&stored)?;
-        for record in stored {
-            revocations.insert(record.verified).map_err(|err| {
-                format!("invalid stored revocation {}: {err}", record.revocation_id)
-            })?;
-        }
-    }
-
-    if !revocations.is_empty() || now_raw.is_some() {
-        let now = match now_raw {
-            Some(raw) => parse_timestamp_arg("now", raw)?,
-            None => current_utc_unix_seconds()?,
-        };
-        if let Err(deny) = check_chain_revocations(&verified, &revocations, now) {
-            return Err(format!("mandate chain revoked: {deny}"));
-        }
-    }
-
-    let output = json!({
-        "status": "verified",
-        "hops": verified.len(),
-        "chain_ids": chain_id_strings,
-    });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -579,7 +520,7 @@ fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
         },
     };
 
-    let signed = load_signed_mandates(&args.chain)?;
+    let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
     let extra_revocations = load_and_verify_revocations(&args.revocations)?;
@@ -656,33 +597,54 @@ fn emit_existing_ledger_open_error(path: &Path, err: &LedgerError) {
     eprintln!("{payload}");
 }
 
-fn load_signed_mandates(paths: &[PathBuf]) -> Result<Vec<SignedMandate>, String> {
-    let mut mandates = Vec::with_capacity(paths.len());
-    for path in paths {
-        let raw = fs::read_to_string(path)
-            .map_err(|err| format!("failed to read '{}': {err}", path.display()))?;
-        let signed: SignedMandate = serde_json::from_str(&raw)
-            .map_err(|err| format!("invalid SignedMandate JSON in '{}': {err}", path.display()))?;
-        mandates.push(signed);
-    }
-    Ok(mandates)
+fn load_signed_mandates(paths: &[PathBuf]) -> Result<Vec<SignedMandate>, EnvelopeError> {
+    paths
+        .iter()
+        .map(|path| load_envelope(path, "SignedMandate"))
+        .collect()
 }
 
-pub(crate) fn parse_timestamp_arg(flag: &str, raw: &str) -> Result<i64, String> {
-    if let Ok(ts) = parse_rfc3339_utc(raw) {
-        return Ok(ts);
-    }
-    if let Ok(ts) = raw.parse::<i64>() {
-        if is_valid_timestamp(ts) {
-            return Ok(ts);
+/// Rejected UTC timestamp operand of `--{flag}`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TimestampError {
+    Malformed { flag: &'static str, raw: String },
+    OutOfRange { flag: &'static str, timestamp: i64 },
+}
+
+impl fmt::Display for TimestampError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Malformed { flag, raw } => write!(
+                f,
+                "invalid --{flag} '{raw}': expected RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds"
+            ),
+            Self::OutOfRange { flag, timestamp } => write!(
+                f,
+                "--{flag} timestamp {timestamp} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
+            ),
         }
-        return Err(format!(
-            "--{flag} timestamp {ts} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
-        ));
     }
-    Err(format!(
-        "invalid --{flag} '{raw}': expected RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds"
-    ))
+}
+
+pub(crate) fn parse_timestamp(flag: &'static str, raw: &str) -> Result<i64, TimestampError> {
+    if let Ok(timestamp) = parse_rfc3339_utc(raw) {
+        return Ok(timestamp);
+    }
+    let Ok(timestamp) = raw.parse::<i64>() else {
+        return Err(TimestampError::Malformed {
+            flag,
+            raw: raw.to_string(),
+        });
+    };
+    if !is_valid_timestamp(timestamp) {
+        return Err(TimestampError::OutOfRange { flag, timestamp });
+    }
+    Ok(timestamp)
+}
+
+/// String adapter of [`parse_timestamp`] for commands without typed diagnostics.
+pub(crate) fn parse_timestamp_arg(flag: &'static str, raw: &str) -> Result<i64, String> {
+    parse_timestamp(flag, raw).map_err(|err| err.to_string())
 }
 
 #[cfg(unix)]

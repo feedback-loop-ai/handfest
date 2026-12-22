@@ -1,4 +1,5 @@
 use super::*;
+use handfest_core::cnl::{parse_mandate, try_render_canonical};
 
 #[test]
 fn classify_existing_ledger_open_error_maps_all_variants() {
@@ -35,7 +36,6 @@ fn classify_existing_ledger_open_error_maps_all_variants() {
 fn cmd_audit_with_registry_verifies_witness_and_detects_rollback() {
     use handfest_core::ast::parse_rfc3339_utc;
     use handfest_core::base64::encode_standard;
-    use handfest_core::cnl::parse_mandate;
     use handfest_core::gate::VerifiedFacts;
     use handfest_ledger::{
         default_checkpoint_sidecar_path, AnchoredLedger, CheckpointWitness, LedgerCheckpoint,
@@ -358,7 +358,7 @@ fn sign_canonical_with_signer_accepts_non_ed25519_boxed_signer() {
         "yubikey-5",
     )
     .unwrap_err();
-    assert!(bad_ts.contains("invalid --valid-from"));
+    assert!(bad_ts.to_string().contains("invalid --valid-from"));
 }
 
 #[test]
@@ -640,9 +640,11 @@ fn run_sign_rejects_missing_or_both_key_sources_defensively() {
                 valid_until: "2026-11-25T01:00:00Z".to_string(),
                 anchor_id: None,
                 out: None,
+                profiles: Vec::new(),
             },
         })
-        .expect_err("defensive key source guard must fail closed");
+        .expect_err("defensive key source guard must fail closed")
+        .to_string();
         assert!(err.contains("--key") && err.contains("--ssh-key"));
     }
 }
@@ -745,7 +747,6 @@ fn make_signed_test_revocation(
 #[test]
 fn cmd_audit_with_registry_rejects_malformed_expected_checkpoint_and_real_signed_revocation_substitution(
 ) {
-    use handfest_core::cnl::parse_mandate;
     use handfest_core::gate::VerifiedFacts;
     use handfest_ledger::{
         default_checkpoint_sidecar_path, verify_ledger_witness_checkpoints, AnchoredLedger,
@@ -871,7 +872,6 @@ fn execute_audit_with_registry_reports_forged_revocation_sig_as_structured_error
 
 #[test]
 fn execute_audit_with_registry_reports_stationary_duplicate_checkpoint_as_structured_error() {
-    use handfest_core::cnl::parse_mandate;
     use handfest_core::gate::VerifiedFacts;
     use handfest_ledger::{
         default_checkpoint_sidecar_path, AnchoredLedger, ReceiptLedger, StoredCheckpoint,
