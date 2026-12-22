@@ -136,7 +136,7 @@ The four points at information level that the review of `befb953` left, as recor
 | Story | What depends on it |
 | --- | --- |
 | [HF-110](../../backlog/stories/HF-110.md) | The SC-005 historical control, DA-03, the unchanged schema in the [data model](data-model.md) and the absence of migration in [contracts](contracts/README.md) describe a tree without its storage migration. If the prepared revision contains it, FR-005 still bars changes made by HF-902, those rows are rechecked, and a ledger that `f49a673` cannot open is reported upstream. |
-| HF-910 | The SC-009 gates, and every test, cross-revision run and control that uses an on-disk ledger, can meet the recorded lock timeouts. Report such a failure separately; it is neither fixed nor waived here. |
+| HF-910 | The SC-009 gates, and every test, cross-revision run and control that uses an on-disk ledger, can meet the recorded lock timeouts. Report such a failure separately; it is neither fixed nor waived here. The [quickstart](quickstart.md) keeps temporary test files in memory and runs every target with `--no-fail-fast`, so one such failure cannot hide later targets. |
 | [HF-907](../../backlog/stories/HF-907.md) | No requirement depends on it. The consumer maps here and in research include the approver daemon; recheck that entry if the prepared revision contains it. |
 | [HF-904](../../backlog/stories/HF-904.md) | Nothing in this plan. |
 
@@ -150,6 +150,7 @@ Coverage follows rule 10 on the functions that implement these fields, listed in
 | --- | --- |
 | The three `hex` crate `map_err` closures in `lower_hex.rs` | The core validator has already required an even number of lowercase digits, and the fixed decoder has required the exact length. |
 | `ExactHexError::LengthNotRepresentable` in `decode_lower_hex_fixed` | Its callers use small constant sizes, so doubling cannot overflow. |
+| The `map_err` closure on `CheckedRevocationEnvelopeView::new` in `record_revocation_tx`, `ledger/src/revocations.rs` | The constructor fails only on its signature text check, and `validate_signature_hex` has already applied the same core rule to the same text a few lines earlier. |
 
 No other exception is planned. Missing branch data leaves the coverage evidence open.
 

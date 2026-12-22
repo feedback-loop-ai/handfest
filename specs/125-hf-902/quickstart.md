@@ -27,15 +27,16 @@ echo 'prepared revision recorded'
 )
 ```
 
-Run the gates only after that block printed `prepared revision recorded`.
+Run the gates only after that block printed `prepared revision recorded`. Temporary test files go to a private directory in memory, as in the verification gate, because ledger tests can meet the HF-910 lock timeouts on a slow disk. `--no-fail-fast` lets every target run and be listed when one fails. Neither makes a failure acceptable: SC-009 still requires every test to pass, and each failure is reported by name.
 
 ```bash
 export CARGO_NET_OFFLINE=true
 hf902_out=$PWD/.brokkr/state/hf902
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo test --workspace --all-features --locked
+export TMPDIR=$(mktemp -d /dev/shm/hf902.XXXXXX)
+cargo test --workspace --locked --no-fail-fast
+cargo test --workspace --all-features --locked --no-fail-fast
 cargo test --workspace --all-features --locked -- --list > "$hf902_out/tests-prepared"
 ```
 
@@ -298,7 +299,8 @@ Use a locally installed `cargo-llvm-cov` with a branch-instrumented toolchain an
 
 ```bash
 hf902_out=$PWD/.brokkr/state/hf902
-cargo +nightly llvm-cov --branch --workspace --all-features --locked --json --output-path "$hf902_out/coverage.json"
+export TMPDIR=$(mktemp -d /dev/shm/hf902.XXXXXX)
+cargo +nightly llvm-cov --branch --workspace --all-features --locked --no-fail-fast --json --output-path "$hf902_out/coverage.json"
 ```
 
 Report line and branch counts separately for the label and hex functions in `core/src/envelope.rs`, the five wrappers and their call sites in `ledger/src/revocations.rs`, the three decoders in `anchors/src/lower_hex.rs`, the four label functions in `anchors/src/lib.rs` and their call sites in `lib.rs`, `revocation.rs` and `evidence.rs`, the authenticate and attach functions in `anchors/src/evidence.rs`, the signature check of both envelope views in `core/src/evidence.rs`, the empty-signature guards of both signing functions and the `--by-kind` arm and `verify_stored_revocations_signatures` in `cli/src/revoke.rs`. No shipped verifier accepts an assurance other than `local_key` or `passkey`, so no valid stored record can exercise this function's reconstruction of the other three through a shipped verifier. Their spellings are covered by the core label tests; `passkey` is exercised by the existing `hf107_stored_signature_refusal`. Justify only the arms listed in the [plan](plan.md#house-rules).

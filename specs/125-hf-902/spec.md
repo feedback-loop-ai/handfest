@@ -230,7 +230,7 @@ Run `hf-902-planning-only-follow-brok-c24c43ee` repeated the source checks at he
 | Unmerged stories | The statements under [Unmerged stories](#unmerged-stories) stand for HF-110, HF-910, HF-907 and HF-904. |
 | Signer-match input of SC-010 | Both acts can be given it: the legacy result constructors and the proof fields are public. |
 
-The return on `befb953` is later than the `0d4fdbc` review and stays on record. At this head its design and tasks changes are still to be made: the signer-match input and control, persistent scratch in place of `mktemp`, and the remaining toolchain and compile wording.
+The return on `befb953` is later than the `0d4fdbc` review and stays on record. Its design and tasks changes were made in `251bf2d` and `dbc81ce`: the signer-match input and control, persistent scratch in place of `mktemp`, and the remaining toolchain and compile wording.
 
 ## Review observations
 
@@ -259,9 +259,9 @@ The later review at `0d4fdbc` found nothing above information level. Commit `d77
 
 ## Second review return
 
-The review of commit `befb953` found no specification defect and no security finding, and four points at information level. This specification answers its own two and states what the other two require. The plan, quickstart, research, task list and checklist belong to the design and tasks phases, which carry the remaining changes. None of the proof has been run.
+The review of commit `befb953` found no specification defect and no security finding, and four points at information level. This specification answers its own two and states what the other two require. The plan, quickstart, research, task list and checklist belong to the design and tasks phases, which made the changes of the last column in `251bf2d` and `dbc81ce`. The rows are kept as history. None of the proof has been run.
 
-| Finding | Answer here | Remaining change and owner |
+| Finding | Answer here | Change asked of a later phase, since made |
 | --- | --- | --- |
 | `postcondition-actor-kind-move-between-signer-checks` | Each postcondition function matches the signer key twice, against the envelope and then against the canonical words, before it reads the actor kind. A control that moves the read above both matches does not show a move between them. SC-010 now requires the input that does, and states what else it does not measure. | Design: for both acts, add the input and a control that moves the actor-kind read between the two matches. A result built with the public legacy constructor can carry the second key. Tasks: T007, T011 and the limitation in T018. |
 | `quickstart-mktemp-scratch-not-persistent` | Confirmed in the seat that wrote this section: a `/tmp` directory made by one command was gone in the next, and shell variables do not carry over. What a later command reads, the prepared revision, test inventory and pair capture among them, must persist, as the evidence for SC-005, SC-006 and SC-009 depends on it. | Design: keep such state, and any disposable copy used across commands, in the ignored `.brokkr/state/hf902`, never in `.brokkr/state/scratch`; set its path in every block that reads it; reconcile the rules that keep archive trees and databases outside the repository. Tasks: T001 and the tasks that run controls. |
