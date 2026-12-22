@@ -8,7 +8,7 @@
 handfest transition-ledger --ledger <PATH>
 ```
 
-It takes no other option. It never creates a file. The running binary supplies the revocation signature check and the compiled-in witness verifiers, so a log with OpenTimestamps proofs needs a `witness-ots` build.
+It takes no other option. It never creates a file. A v1 ledger left in write-ahead-log mode is first returned to rollback mode, even if a later check then refuses it; no row changes. The running binary supplies the revocation signature check and the compiled-in witness verifiers, so a log with OpenTimestamps proofs needs a `witness-ots` build.
 
 Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure exits 1, changes nothing and prints `{"error":"ledger_transition_failed","code":"...","message":"..."}` on stderr.
 
@@ -17,10 +17,10 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 | `missing_ledger` | No file at the path |
 | `already_transitioned` | The layout is v2, including a new ledger |
 | `pre_revocation_ledger` | No revocation history |
-| `invalid_ledger` | Unknown layout, failed audit, non-rollback journal mode or checkpoint mismatch |
+| `invalid_ledger` | Unknown layout, failed audit or checkpoint mismatch |
 | `revocation_rejected` | A stored signature fails |
 | `witness_error` | Unsupported kind, pending or invalid proof or unavailable verifier |
-| `storage_error` | Lock, permission or I/O failure |
+| `storage_error` | Lock, permission or I/O failure, including a journal mode that cannot be restored while another program holds the file open |
 
 ### Refusal on writable opening
 
@@ -30,7 +30,7 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 ledger '<path>' uses the v1 format and must be transitioned before any write; run: handfest transition-ledger --ledger '<canonical path>'
 ```
 
-The path is absolute. On Unix it is single-quoted, with embedded quotes written as `'\''`; a path with control characters or bytes that are not UTF-8 uses `$'...'` with `\xNN` escapes. On Windows it is double-quoted. `LedgerError::PreRevocation(path)` says that the ledger has no revocation history, that it cannot be transitioned and that a new ledger starts quota usage at zero.
+The refusal writes nothing to the ledger in either journal mode. The path is absolute. On Unix it is single-quoted, with embedded quotes written as `'\''`; a path with control characters or bytes that are not UTF-8 uses `$'...'` with `\xNN` escapes. On Windows it is double-quoted. `LedgerError::PreRevocation(path)` says that the ledger has no revocation history, that it cannot be transitioned and that a new ledger starts quota usage at zero.
 
 | Entry point | Report |
 | --- | --- |
@@ -93,10 +93,13 @@ Writing the ledger file and its directory is the authority to transition. The le
 | --- | --- | --- |
 | v1 ledger | New programs | Read-only audit and verify work. Every write is refused until transition. |
 | v1 ledger | Transition | Rows, hashes, links, sequence numbers, revocations and counters are preserved. |
-| v2 ledger | Earlier rollback-journal programs | Refused on read and write, file unchanged. |
-| v2 ledger | Build `04f08b8` | Refused with no row or schema change, but the journal mode is rewritten. Open defect in FR-011. |
-| Pre-revocation ledger | New programs | Refused by writers, audit and transition, bytes unchanged. |
-| Old checkpoint logs | New programs | Verify unchanged and are not rewritten. |
+| v2 ledger in rollback mode | Earlier rollback-journal programs | Refused on read and write, file unchanged. |
+| v2 ledger | Build `04f08b8` | Refused with no receipt, revocation, counter, row or schema change; the journal mode is rewritten. Read-only audit refuses until a current writer has opened the file. |
+| v2 ledger left by `04f08b8` | Earlier rollback-journal programs, before any current writer | Refused. Their `open` first restores rollback mode, so the file changes. Open defect in FR-011. |
+| v2 ledger held open by `04f08b8` | New programs | Writers get a storage error until that program closes. |
+| v1 ledger in write-ahead-log mode | New programs | Writers refuse unchanged; transition restores the mode and proceeds; read-only audit refuses as at the planning revision. |
+| Pre-revocation ledger | New programs | Refused by writers, audit and transition, bytes unchanged. A hot rollback journal is recovered first by SQLite. |
+| Old checkpoint logs, including revocation-only | New programs | Verify unchanged and are not rewritten. |
 | New checkpoint records | Earlier programs | Refused as an unknown field. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 

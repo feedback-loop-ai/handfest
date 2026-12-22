@@ -13,7 +13,18 @@ The layout is identified by exact DDL, as now. There is no version flag to disag
 | v2 | Below | Yes | Yes | `AlreadyTransitioned` |
 | Anything else | Altered, partial or extra objects | No, `Integrity` | Refused | Refused |
 
-An empty file becomes v2 with an empty boundary in one transaction. Classification happens before any pragma that can write.
+An empty file becomes v2 with an empty boundary in one transaction.
+
+### Opening order
+
+Every writable open and the transition:
+
+1. open the connection, set the busy timeout and `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`;
+2. classify in one read transaction;
+3. refuse `PreRevocation`, `Integrity` or, for writers, `TransitionRequired` without running any other statement;
+4. only for v2 or an empty file, set `journal_mode = DELETE`, `synchronous` and `foreign_keys`, then check or create the layout under `BEGIN IMMEDIATE`.
+
+Refusals therefore leave a cleanly closed file byte-identical in either journal mode, and do not checkpoint a write-ahead log into the file. A hot rollback journal is still recovered by the first read, as at the planning revision, which restores the last committed state.
 
 ### v2 objects
 
@@ -70,7 +81,7 @@ Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-
 
 ### Transition
 
-`v1 -> v2` is the only state change and has no reverse. All of it, including DDL, is one transaction:
+`v1 -> v2` is the only state change and has no reverse. First classify as above. For a v1 ledger only, set `journal_mode = DELETE`; this is the one change that may precede the checks, and it fails while another connection holds the file in write-ahead-log mode. Everything after it, including DDL, is one transaction:
 
 1. classify again inside the lock;
 2. run the full v1 audit and collect chain hashes and stored revocations;
@@ -80,7 +91,7 @@ Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-
 6. run the v2 audit;
 7. commit.
 
-A killed process leaves a rollback journal. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
+A killed process leaves a rollback journal, since the mode is restored before the transaction starts. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
 
 ### Checkpoints
 
@@ -89,9 +100,9 @@ A killed process leaves a rollback journal. The next writable open recovers the 
 | Ledger | Checkpoint without the field | Checkpoint with the field |
 | --- | --- | --- |
 | v1 | Verified as now | Refused |
-| v2 | Accepted only if `v1_count > 0` and `receipt_seq <= v1_count` | Position must be at least `v1_count` and the tip must match |
+| v2 | Accepted only if `receipt_seq <= v1_count` | Position must be at least `v1_count` and the tip must match |
 
-In a log, a record without the field may not follow one with it. Digest with the field: `SHA-256("handfest-v2-checkpoint\0", the present fields, ledger_tip_hash)`. Without it the present digest is unchanged, and so are stored record hashes.
+The first row includes `receipt_seq = 0` with `v1_count = 0`, which a revocation-only v1 ledger produces. Such a record proves nothing about the boundary. In a log, a record without the field may not follow one with it. Digest with the field: `SHA-256("handfest-v2-checkpoint\0", the present fields, ledger_tip_hash)`. Without it the present digest is unchanged, and so are stored record hashes.
 
 ### Transient types
 

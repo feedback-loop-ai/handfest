@@ -4,7 +4,9 @@
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum` and its checkpoint log with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` holds a permit, a denial, sum totals and one revocation with a real test-key signature. Commit the generator source and new digests. Commit no private key. Tests work only on copies.
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (one revocation, no receipt) and the two checkpoint logs with a disposable program built at `873183a6e`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` holds a permit, a denial, sum totals and one revocation with a real test-key signature. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+
+The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `873183a6e` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
 
 Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
 
@@ -33,7 +35,9 @@ for dir in "$disk_tmp" "$mem_tmp"; do
         transition_writer_races -- --exact --nocapture
 done
 
-python3 -I scripts/check-hf110-prior-program.py --prior 873183a6ef778cfbb07e911806e718e6e95fcade
+python3 -I scripts/check-hf110-prior-program.py \
+    --prior 873183a6ef778cfbb07e911806e718e6e95fcade \
+    --wal-prior 04f08b8815fd377af64281e6550fe104ab2a7696
 
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -43,11 +47,11 @@ cargo test --workspace --all-features --locked
 bash plugins/tests/test-hooks.sh
 ```
 
-The prior-program script makes its own temporary worktree, target directory, keys and ledgers. It runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt.
+The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit`, compares all rows and schema objects, then has a current writer record the next decision and audits the totals.
 
 ### Coverage
 
-Follow the instrumented LLVM procedure in the [HF-109 quickstart](../071-hf-109/quickstart.md#affected-production-coverage) with branch coverage, applied to every changed production file. Report line and branch counts separately. Name each uncovered line with its reason, including Windows-only quoting that a Linux run cannot reach.
+Follow the instrumented LLVM procedure in the [HF-109 quickstart](../071-hf-109/quickstart.md#affected-production-coverage) with branch coverage, applied to every changed production file. Report line and branch counts separately. Report MCP failures caused by client session shutdown timing apart from ledger outcomes. Name each uncovered line with its reason, including Windows-only quoting that a Linux run cannot reach.
 
 ### Mutation and review controls
 
@@ -61,6 +65,9 @@ Apply each mutation to a disposable copy, run the named test, expect failure and
 | Omit a tombstone view, or keep the old revocation table name | the raw old-statement cases |
 | Accept a checkpoint without the ledger tip after the boundary | `coverage_witness_tests` |
 | Skip revocation authentication or witness verification in the transition | failing-source cases |
+| Set the journal mode before classifying | write-ahead-log refusal digests |
+| Omit `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` | pre-revocation and v1 cases with frames left by a killed child |
+| Remove the mode restore from the transition | write-ahead-log source case |
 | Evaluate the reason separately from the frame using an altered snapshot | stored reason case |
 
 Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
@@ -82,7 +89,9 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
 - Old programs from `873183a6e` are refused and every file digest is unchanged.
+- The `04f08b8` program is refused with every row and schema object unchanged, and a current writer then records the next decision.
+- The write-ahead-log v1 copy transitions with the same rows and hashes.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 
-Not covered: the `04f08b8` journal-mode rewrite described in the [plan](plan.md#open-requirement-defect), real OpenTimestamps confirmation, Windows execution and correctness of carried amounts.
+Not covered: byte identity in the sequence described in the [plan](plan.md#open-requirement-defect); programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
