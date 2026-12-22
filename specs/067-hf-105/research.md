@@ -54,6 +54,15 @@ A delivery commit and the final marks do not exist at T022. A separate pre-test 
 
 T014, T015 and T020 can contribute to a draft before T022. Only the completed report and delivery require T023. A sibling commit can have identical file content and task marks while descending solely from the test commit. Keep the delivery SHA fixed in the separate four-input journal check and require explicit delivery ancestry.
 
+| Executor of the post-verification check | Tradeoff |
+| --- | --- |
+| Review gate seat, before its ruling | Selected. It acts after verification, its notes reach the journal and its verdict can withhold `clean`. Nothing in the engine forces it to run the check, and the seat needs execution tools. |
+| Verify gate script | Deterministic. The script is outside the delivery paths and the approved plan cannot change the recipe. |
+| Operator, outside the run | Full journal and shell access. Verify passes straight into review, so nothing waits for the operator and a missing result would block no ruling. |
+| Implementer | Acts before verification exists, so it can only exercise the refusals on disposable history. It keeps that part. |
+
+For the raw-blob control, `--no-hardlinks` costs one copy of the object store and works across mounts. Git's default local clone and `--local` try hard links. Placing the scratch directory beside the checkout would share a mount but put trial files near the tree under test.
+
 ## Committed specimens
 
 Design in run `hf-105-add-standard-p-256-confor-27f7d90e` read the P-256 CLI tests and rebuilt their three signed envelopes from the canonical renderers and signing payloads. A throwaway verify-only P-256 script accepted all three committed signatures, and each n − s complement over the SSH-SK preimages. It accepted the committed WebAuthn signature and its complement over the assertion prehash, and the recomputed challenge matched the committed client data. The script used public bytes only, signed nothing and was not kept. No Cargo toolchain was available to this phase, so nothing was built or run through Handfest. The same phase ran the quickstart's staged-byte and pinned-blob checks against the supplied inputs, and both passed. These are design observations and close no criterion. [Specimen contract](contracts/README.md#committed-specimens)

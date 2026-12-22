@@ -203,7 +203,7 @@ From the clean final test-code commit, run `check_source_bytes retained`, the pi
 
 In disposable copies, remove one retained file, change a byte in another, and substitute an incorrect `upstream_license_sha256` while keeping the retained license digest and bytes intact. Require the exact input or source field from the replay and the focused Rust integrity check. Confirm the replay leaves each changed or missing input as found, then restore it and prove success. Preserve source, terms, hashes, local companion provenance and unavailable evidence in the reference record.
 
-For the raw-blob control, start at the clean final test revision with the staged originals available. The local clone receives explicit copies of the verified inputs that Git omits. Keep `HF105_TEST_SHA` at the final test revision throughout. Record the disposable child SHA with the exact blob refusal, then retain the restored pass at the final SHA. Only the clone's NIST Git blob changes during the trial.
+For the raw-blob control, start at the clean final test revision with the staged originals available. The local clone receives explicit copies of the verified inputs that Git omits. Keep `HF105_TEST_SHA` at the final test revision throughout. Record the disposable child SHA with the exact blob refusal, then retain the restored pass at the final SHA. Only the clone's NIST Git blob changes during the trial. The scratch directory may be on a different mount from the checkout, so the clone copies objects with `--no-hardlinks`. `git clone --local` hard-links them and fails with `Invalid cross-device link` there. Every disposable Git control runs under `set -euo pipefail` and confirms that its top level is the scratch clone before its first Git write.
 
 ```bash
 (
@@ -216,7 +216,7 @@ inputs=.brokkr/state/tasks/handfest-roadmap/HF-105-inputs
 fixture=crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp
 trial=$(mktemp -d)
 trap 'rm -rf -- "$trial"' EXIT
-git clone --local --no-checkout -- "$PWD" "$trial/checkout"
+git clone --no-hardlinks --no-checkout -- "$PWD" "$trial/checkout"
 mkdir -p "$trial/checkout/$inputs"
 for file in sources.json 186-4ecdsatestvectors.zip LICENSE.wycheproof \
     NIST-source.txt NIST-terms.txt Readme.txt SigVer.rsp \
@@ -225,6 +225,7 @@ for file in sources.json 186-4ecdsatestvectors.zip LICENSE.wycheproof \
 done
 
 cd "$trial/checkout"
+test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"
 git switch --detach "$HF105_TEST_SHA"
 cmp "$fixture" "$inputs/SigVer.rsp"
 python3 - "$inputs/SigVer.rsp" "$trial/normalized.rsp" <<'PY'
@@ -966,7 +967,7 @@ For each of A01r, A01s, A02, A03r, A03s, A04 and A05, recompute its four archive
 
 Use the same Bash block at T022, T023 and after verification. Set `HF105_APPROVAL` and `HF105_TEST_SHA` to this run’s full revisions. In T022, run `export HF105_STAGE=pre-test` and `unset HF105_DELIVERY`. Run the block on the clean test revision before final delivery. A draft report may already contain the evidence from T014, T015 and T020. Commit any such draft within the approved paths as part of the test history. T022 works with or without a draft. It requires neither a final report nor completed marks. Retain the checked edge count and output. This stage accepts open tasks. It reads no delivery revision and cannot establish delivery.
 
-In T023 finalize and commit the report with the current approval and test SHAs and complete the task marks. Set `export HF105_STAGE=delivery` and `export HF105_DELIVERY="$(git rev-parse --verify HEAD)"`. Rerun the same block with the original approval and test SHAs. Compare the repeated pre-test results with T022. Require the exact final path set, the complete task list and both history ranges in this second invocation. Missing or unknown stages must fail. Compare every commit with every parent in the ranges for that invocation. Before and through the test SHA limit changes to the eleven approved paths and completion marks. After that SHA allow only the report and completion marks. Include every side of a merge. Use a complete local history. For a separate, disposable Git control, use an inert marker file outside the manifest. Add it and revert it between approval and test, then repeat between test and delivery. Keep all endpoints identical in tree content to their original versions. Require rejection on the first offending edge in each range and a clean replay of the actual revisions. Keep the control revisions and their results separate from the delivery and its evidence of product behavior. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
+In T023 finalize and commit the report with the current approval and test SHAs and complete the task marks. Set `export HF105_STAGE=delivery` and `export HF105_DELIVERY="$(git rev-parse --verify HEAD)"`. Rerun the same block with the original approval and test SHAs. Compare the repeated pre-test results with T022. Require the exact final path set, the complete task list and both history ranges in this second invocation. Missing or unknown stages must fail. Compare every commit with every parent in the ranges for that invocation. Before and through the test SHA limit changes to the eleven approved paths and completion marks. After that SHA allow only the report and completion marks. Include every side of a merge. Use a complete local history. For a separate, disposable Git control, made in a `git clone --no-hardlinks` copy, use an inert marker file outside the manifest. Add it and revert it between approval and test, then repeat between test and delivery. Keep all endpoints identical in tree content to their original versions. Require rejection on the first offending edge in each range and a clean replay of the actual revisions. Keep the control revisions and their results separate from the delivery and its evidence of product behavior. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
 
 ```bash
 set -euo pipefail
@@ -1006,7 +1007,7 @@ if [[ "$HF105_STAGE" == verified ]]; then
     exit 1
   }
 fi
-python3 - "${revisions[@]}" <<'PYTHON'
+python3 -I - "${revisions[@]}" <<'PYTHON'
 import json
 import re
 import subprocess
@@ -1110,6 +1111,28 @@ if review:
 PYTHON
 ```
 
-Match every mark to its proof in the report. Record command, exit status, selected targets, exact passing and failing observations, toolchain and platform limits at the final test SHA. Repeat all approved checks after any test revision change. Record the actual delivery SHA and the approval comparison in the run journal. After verification, add the verified descendant's full SHA, the approval and test SHAs from the report, and the approval-to-verified comparison the independent panel will review. For the post-verification journal check, retain all three full input revisions from the successful T023 run. Retrieve the actual `HF105_DELIVERY` from that immutable journal record. Set `export HF105_STAGE=verified` and export `HF105_VERIFIED` separately from the successful verification event. Check these four inputs against the recorded approval, test, delivery and verification events before executing the block. Never substitute the verified SHA for the delivery input. Repeat the block before review even if the two SHAs match. A match means zero additional parent edges. Otherwise the verified revision must descend from the actual delivery. Require every extra parent edge to remain in the permitted report and task paths, compare the verified revision directly with approval and retain every output. Confirm that the report still binds the same tested revision and evidence. Keep this journal step separate from earning T023.
+Match every mark to its proof in the report. Record command, exit status, selected targets, exact passing and failing observations, toolchain and platform limits at the final test SHA. Repeat all approved checks after any test revision change. In the implementation result notes, record three lines with full SHAs from the successful T023 run: `HF105_APPROVAL=`, `HF105_TEST_SHA=` and `HF105_DELIVERY=`. The engine seals those notes into the run journal.
 
-On disposable historical Git data, keep the same approved paths, completed marks and tree as the recorded delivery in a different commit parented only by the tested revision. Use it as the verified input with the real delivery input intact. Require the explicit ancestry refusal. Then check an unchanged child of delivery and delivery itself. Require success with one and zero additional edges respectively. Check an inert marker followed by its removal between delivery and verified and require rejection at the first changed edge. Restore the original inputs and require success. Keep the final attribution in the journal so recording verification leaves the verified commit intact.
+### Post-verification history check
+
+| Question | Answer |
+| --- | --- |
+| Who runs it | The review gate seat whose result the engine rules on: the review chief, or the single reviewer in a recipe without a panel. No other actor's output stands in for it. |
+| When | In the review phase that follows a passing verification, before that seat issues its ruling. It runs on every visit to review, even if delivery and verified SHAs match. |
+| Where it is recorded | In that seat's result `notes`, which the engine seals into the run journal: the four full SHAs with the source of each, the command's exit status and its complete output. |
+| What a missing result does | A check that was not run, lacks an input, failed or printed no `verified history and approval comparison` line rules out a `clean` result. The seat reports SC-006 as open at medium severity or higher and names what is missing. |
+
+| Input | Source |
+| --- | --- |
+| `HF105_APPROVAL` | `context.results.analyze.inputs.change` of this run, the revision the consistent analysis returned. |
+| `HF105_TEST_SHA` | The `HF105_TEST_SHA=` line of the latest successful implementation result. It must equal the final test SHA that the report names at the delivery revision. |
+| `HF105_DELIVERY` | The `HF105_DELIVERY=` line of the same result. Never take it from the checkout or substitute the verified SHA. |
+| `HF105_VERIFIED` | The revision covered by the latest passing verification event. Where the seat is shown no covered revision, use the `HEAD` of its clean checkout, only if `VERIFY-PASS` is the transition that entered this review. Record which source was used. |
+
+Before the block, require an empty `git status --porcelain` and `HEAD` equal to `HF105_VERIFIED`. Then set `export HF105_STAGE=verified`, export the four inputs and run the block above. It only reads Git objects, so the seat stays read-only. A match between delivery and verified means zero additional parent edges. Otherwise the verified revision must descend from the actual delivery, every extra edge must stay in the report and task paths, and the direct comparison with approval is repeated. Confirm that the report still binds the same tested revision and evidence. A repair that returns to implementation produces new result lines and a new check. This journal step does not earn T023.
+
+The engine does not enforce this check. It rests on the review seat reading this approved plan. The seat needs Bash, Python 3 and read-only Git, and must be shown the implementation result. A seat that lacks either cannot complete the check and rules as for a missing result. No build or run has shown which seats of this run's recipe meet those needs.
+
+### Refusal controls for the fourth revision
+
+The implementer exercises these after creating the T023 delivery commit, using the block above with `HF105_STAGE=verified` in a disposable clone made with `git clone --no-hardlinks`, and records the outputs in the same result notes. Committing them to the report would move the delivery. Keep the same approved paths, completed marks and tree as the recorded delivery in a different commit parented only by the tested revision. Use it as the verified input with the real delivery input intact. Require the explicit ancestry refusal. Then check an unchanged child of delivery and delivery itself. Require success with one and zero additional edges respectively. Check an inert marker followed by its removal between delivery and verified and require rejection at the first changed edge. Restore the original inputs and require success. These control revisions are not verification events and prove nothing about the real verified revision.
