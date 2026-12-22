@@ -20,7 +20,7 @@ Every claim has one class:
 | `external` | Evidence from a party independent of the project. No entry exists today |
 | `unverified U<n>` | Not established. The [register](#unverified-claims) holds the command or source. Numbers are local to this record |
 
-Copies of public material, all taken on 20 December 2026 and compared here on 22 December 2026:
+Copies of public material, all taken on 20 December 2026 and compared here on 22 December 2026. The digests of the index entries other than `p256` were added on 23 December 2026:
 
 | Copy | Public source | SHA-256 of the copy |
 | --- | --- | --- |
