@@ -53,7 +53,7 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] SC-011 requires a control that fails on a skipped observation with an unchanged verdict, a review of the two-parent diff and a rerun on the delivered revision.
 - [X] SC-012 requires failure after recomputed local hashes and removed covered records, with old checkpoints still verifying.
 - [X] SC-013 requires the exact covered position for unwitnessed, partly and fully witnessed ledgers. It says which partly witnessed audits pass and which fail.
-- [X] SC-014 covers every write entry point, unchanged files, no tool or credential use, a printed command that completes the transition and works under `sh` and a check of each of the seven pages for the warning before its first step.
+- [X] SC-014 covers every write entry point, unchanged files, no tool or credential use, a printed command that completes the transition and works under `sh` and a check of each of the eight pages for the warning before its first step.
 - [X] SC-015 fixes the write kinds, log states, policies and interruption points, the form of the refusal on each surface and the state after one repair.
 - [X] SC-016 names the restored-ledger case that must be refused three ways, forbids an unmarked result that says no new revoke is needed and names the two controls that must fail it.
 - [X] SC-017 fixes the kill-before-commit result, the unasked set-aside of a partly staged record, resumability, two runs at once, repetition, unchanged files on every refusal, a failed sync that keeps the unpublished record with a control that must fail, a retained copy of every published record and a documentation check for the exception.
