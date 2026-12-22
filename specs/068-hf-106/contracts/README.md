@@ -28,21 +28,23 @@ cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --s
 
 ### Required commands
 
-| ID | Command | Expected |
-| --- | --- | --- |
-| `fetch` (network) | `cargo fetch --locked` | exit 0 |
-| `reviewed-files` | `sha256sum --check --strict` over a here-document of the [reviewed files](../data-model.md#reviewed-files) | one `<path>: OK` per file |
-| `toolchain` | `cargo --version`, `rustc --version` | `cargo 1.98.0 ` and `rustc 1.98.0 ` |
-| `corpora` | `cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --show-output` | the NIST line above; `p256_conformance_wycheproof_p1363` with 173, 262, 241, 68, 21 and `p256_conformance_fixture_integrity` with 5, 5, 5, 0, 0 (accepted, declared, executed, refused, unsupported); `test result: ok. 28 passed; 0 failed; 0 ignored;` |
-| `primitive` | `cargo test --offline --locked -p handfest-anchors --lib -- --exact` with the five `p256::tests::` names | `test result: ok. 5 passed; 0 failed; 0 ignored;` |
-| `adapter-ssh-sk` | the same package with `--lib ssh_sk_p256::tests::p256_conformance_ssh_sk -- --exact --show-output` | summary 2, 4, 4, 2, 0 and `test result: ok. 1 passed; 0 failed; 0 ignored;` |
-| `adapter-webauthn` | the same with `webauthn_p256::tests::p256_conformance_webauthn` | summary 1, 6, 6, 5, 0 and one passed |
-| `mcp-revocation` | `cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance` | one passed |
-| `duplicate-versions` | `awk -F'"' '/^name = /{print $2}' Cargo.lock \| sort \| uniq -d \| paste -sd, -` | `getrandom,syn` |
-| `nist-upstream` (network) | Download the CAVP archive into a `mktemp -d` directory, check SHA-256, and `cmp` the `186-4ecdsatestvectors/SigVer.rsp` member read with `python3 -I` | exit 0 |
-| `wycheproof-upstream` (network) | `curl` the corpus and `LICENSE` at commit `c0cfeee0654850a5f407628a00381e6e685227cd` and `cmp` | exit 0 |
-| `upstream-statements` (network) | `curl` the `p256` `README.md` and `Cargo.toml` at commit `27e62fdf973ef5f1b0a81d4577bec0aa323cde5f` and check the copy digests in [research](../research.md#earlier-statements) | exit 0. A mismatch withdraws the statements drawn from the copy |
-| `crate-archives` (network) | `curl` the 0.14.0 and 0.13.2 archives from `https://static.crates.io/crates/p256/` and check the index checksums | exit 0 |
+| ID | Command | Expected | Rules |
+| --- | --- | --- | --- |
+| `fetch` (network) | `cargo fetch --locked` | exit 0 | optional |
+| `reviewed-files` | `sha256sum --check --strict` over a here-document of the [reviewed files](../data-model.md#reviewed-files) | one `<path>: OK` per file | 29 |
+| `toolchain` | `cargo --version`, `rustc --version` | `cargo 1.98.0 ` and `rustc 1.98.0 ` | 2 |
+| `corpora` | `cargo test --offline --locked -p handfest-anchors --test p256_conformance -- --show-output` | the NIST line above; `p256_conformance_wycheproof_p1363` with 173, 262, 241, 68, 21 and `p256_conformance_fixture_integrity` with 5, 5, 5, 0, 0 (accepted, declared, executed, refused, unsupported); `test result: ok. 28 passed; 0 failed; 0 ignored;` | 4 |
+| `primitive` | `cargo test --offline --locked -p handfest-anchors --lib -- --exact` with the five `p256::tests::` names | `test result: ok. 5 passed; 0 failed; 0 ignored;` | 1 |
+| `adapter-ssh-sk` | the same package with `--lib ssh_sk_p256::tests::p256_conformance_ssh_sk -- --exact --show-output` | summary 2, 4, 4, 2, 0 and `test result: ok. 1 passed; 0 failed; 0 ignored;` | 2 |
+| `adapter-webauthn` | the same with `webauthn_p256::tests::p256_conformance_webauthn` | summary 1, 6, 6, 5, 0 and one passed | 2 |
+| `mcp-revocation` | `cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance` | one passed | 1 |
+| `duplicate-versions` | `awk -F'"' '/^name = /{print $2}' Cargo.lock \| sort \| uniq -d \| paste -sd, -` | `getrandom,syn` | 1 |
+| `nist-upstream` (network) | Download the CAVP archive into a `mktemp -d` directory, check SHA-256, and `cmp` the `186-4ecdsatestvectors/SigVer.rsp` member read with `python3 -I` | exit 0 | optional |
+| `wycheproof-upstream` (network) | `curl` the corpus and `LICENSE` at commit `c0cfeee0654850a5f407628a00381e6e685227cd` and `cmp` | exit 0 | optional |
+| `upstream-statements` (network) | `curl` the `p256` `README.md` and `Cargo.toml` at commit `27e62fdf973ef5f1b0a81d4577bec0aa323cde5f` and check the copy digests in [research](../research.md#earlier-statements) | exit 0. A mismatch withdraws the statements drawn from the copy | optional |
+| `crate-archives` (network) | `curl` the 0.14.0 and 0.13.2 archives from `https://static.crates.io/crates/p256/` and check the index checksums | exit 0 | optional |
+
+Eight commands are offline and five are network. `Rules` is the number of lines in an offline command's `expect` block.
 
 The NIST archive URL and every fixture digest are in the [HF-105 sources](../../../docs/reference/p256-conformance.md#sources). The packet repeats the values, so it stands alone. Downloads use `curl --fail --location --proto '=https'`, are never executed and are written only to a new temporary directory.
 
@@ -68,8 +70,10 @@ FAIL <id>: exit status <n>
 FAIL <id>: expected <count> line(s) starting '<prefix>', found <m>
 NOT-VERIFIED <id>: needs network
 NOT-VERIFIED <id>: tool '<name>' not available
-SUMMARY passed=<n> failed=<n> not_verified=<n> revision=<sha> umask=<octal>
+SUMMARY passed=<n> failed=<n> not_verified=<n> revision=<sha> umask=<four octal digits>
 ```
+
+On the delivered packet with every tool present the counts are `passed=8 failed=0 not_verified=5`.
 
 The last 40 output lines of a failed command go to standard error. A digest failure names the file there.
 
@@ -88,8 +92,8 @@ Each prints `REFUSED: <reason>` and exits 1 without running a command: not a Git
 `python3 scripts/test-review-packet.py` uses `unittest`.
 
 - Temporary repositories cover each exit code, each output line form and each refusal with its exact message; a committed file altered under `sha256sum`; an uncommitted edit that must not reach the clone; a network block that would leave a marker and must not run; a missing tool; a canary variable that must not reach a command.
-- One test requires that the network ids of the real packet are exactly `fetch`, `nist-upstream`, `wycheproof-upstream`, `upstream-statements` and `crate-archives`, so no command leaves the offline set unnoticed.
-- `PacketControls` clones this repository, commits one damage at a time and runs the whole packet: a command replaced by `false`, a line added to `p256.rs`, and `"accepted":3,` changed to `"accepted":4,`. Each must exit 1 and name the item. The restored clone must exit 0. These need Cargo and the populated cache, and fail without them.
+- One inventory check reads a packet with the runner's parser and requires exactly the eight offline ids and five network ids of [Required commands](#required-commands), the number of rules of each offline id, and the 29 paths of the [reviewed files](../data-model.md#reviewed-files) in the `reviewed-files` here-document. The expected lists are written out in the test file and are read from neither the packet nor `specs/`. A difference names the id or path. A test applies the check to the real packet.
+- `PacketControls` clones this repository and commits one damage at a time. It runs the whole packet on three: a command replaced by `false`, a line added to `p256.rs`, and `"accepted":3,` changed to `"accepted":4,`. Each must exit 1 and name the item. It applies the inventory check to four: the `corpora` block and its `expect` removed, the same two turned into `text` fences, one rule removed from `corpora`, and one reviewed file removed from both the digest block and its rules. Each must fail and name the item. The restored clone must pass the inventory check and exit 0. The three full runs and the restored run need Cargo and the populated cache, and fail without them.
 
 Test commits use `user.name=packet-test` and `user.email=none`.
 

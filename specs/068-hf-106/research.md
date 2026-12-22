@@ -12,11 +12,17 @@ Everything below was read or compared at design time. Nothing was built.
 - `P256PublicKey::from_sec1_uncompressed` accepts only 65-byte uncompressed SEC1. `verify_prehash` takes a 32-byte digest and two 32-byte scalars and accepts both S forms. `P256Error` has seven variants.
 - `normalize_low_s` and `decode_minimal_positive_be_u256` are encoding rules used by the adapters. They stay in-house under either choice.
 - `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN` are public exports of [lib.rs](../../crates/handfest-anchors/src/lib.rs).
-- Callers: [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs) (`parse_p256_key_from_key_id`, mandate and revocation verification), [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs) (low-S rule) and [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs). Outside the crate, [keyid.rs](../../crates/handfest-cli/src/keyid.rs) and the approver's [signer.rs](../../crates/handfest-approver/src/signer.rs) reach it through the public types.
+- Direct callers, all in the anchors crate: [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs) (`parse_p256_key_from_key_id`, mandate and revocation verification), [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs) (low-S rule) and [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs). `SshSkP256PublicKey::public_key` and `webauthn_p256_key_id` carry `P256PublicKey` in their public signatures.
+- Outside the crate, no code names `P256PublicKey` or `P256Error`. It reaches the verifier through adapter items: [keyid.rs](../../crates/handfest-cli/src/keyid.rs) (`SshSkAnyPublicKey`, `WebauthnP256Credential`), the approver's [signer.rs](../../crates/handfest-approver/src/signer.rs) (`SshSkAnySigner`, `WebauthnP256Signer`) and [paper2_bench.rs](../../crates/handfest-cli/examples/paper2_bench.rs) (`verify_webauthn_p256`, `WebauthnP256Signer`). Clippy with `--all-targets` builds that example, so an API change would reach it. The CLI, PEP, MCP, HTTP and exec crates also verify through `AnchorRegistry::default_registry`, which registers both P-256 verifiers.
 - The SSH-SK and WebAuthn tests sign with `test_sign_prehash_with_nonce` and `test_public_key_from_secret` from `p256.rs`. Adoption has to replace these helpers.
 - The module comment claims constant-time arithmetic, while `JacobianPoint::mul_add` branches on scalar bits. Verification inputs are public. This is a reviewer question.
 - `is_multiple_of` is called in `handfest-core` and `handfest-anchors`. It may be newer than the declared Rust 1.88. That is unverified: `cargo +1.88.0 check --workspace --locked`.
 - No outside audit or review of this verifier was located in the tracked `docs/`, `specs/`, `backlog/`, `README.md` or `ARCHITECTURE.md`.
+
+### Evaluation baselines
+
+- `Cargo.lock` holds `getrandom` 0.2.17 and 0.4.3 and `syn` 2.0.119 and 3.0.10. [deny.toml](../../deny.toml) sets `multiple-versions = "deny"` and lists no skip. `cargo deny` was not run, so whether it rejects today's graph is unverified. The evaluation therefore compares with a recorded baseline.
+- The same holds for Rust 1.88: the workspace may not build on it today, so the library is judged in a throwaway crate and the workspace result is recorded separately.
 
 ### Library lines
 
@@ -57,5 +63,7 @@ The delivery repeats each comparison it can and records its own outcome. The ret
 | Digests in a separate manifest file | A second format and parser. A `sha256sum --check` block in the packet works for a reviewer by hand and in the runner. |
 | Recommend adopting 0.13.2 now | It likely adds no duplicate version, but nothing about it was built or run, the retained index shows no release on that line since April 2023 and its audit status is unverified. |
 | Recommend adopting 0.14.0 now | Needs policy exceptions or a wider Ed25519 and `sha2` upgrade, and upstream states no independent audit of its curve arithmetic. |
+| Absolute pass conditions: `cargo deny` accepts the graph, the workspace builds on 1.88 | Shorter, but either may already fail before a library is added. The condition could then never be observed. |
+| A required block list inside the runner | The runner would refuse a shortened packet by itself, but it would hold a second inventory and every temporary-repository test would need all thirteen blocks. The test of the real packet binds the list instead. |
 | Recommend keeping the verifier without conditions | Treats passing corpora as assurance they do not give. |
 | Compare `ring`, `aws-lc-rs` or `openssl` in depth | Issue 19 names RustCrypto. No source for the others is held, so the record asserts nothing about them and names `https://crates.io/crates/<name>` as the place to start. |

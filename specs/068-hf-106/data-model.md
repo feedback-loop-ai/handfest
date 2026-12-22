@@ -20,9 +20,24 @@ No table cell is empty. Use `none located` with the places searched, or `not run
 
 In this order: `Status`, `Recommendation`, `What would change it`, `Comparison` (conformance results, audit evidence, portability, licensing, long-term maintenance cost), `What adopting would change`, `Earlier statements rechecked`, `Libraries not compared in depth`, `Unresolved questions`, `Review evidence still needed`, `Unverified claims`, `Internal test results`, `Statements bound to this revision`. `Status` names the compared revision and holds the line `Owner decision: **not made**`.
 
-The unverified register covers at least: library conformance, resolution in this workspace, transitive licenses, `cargo deny` today, the Rust 1.88 build, release-build results, tests on other platforms, current upstream audit text, the 0.13.2 license and audit statement, 0.13 maintenance, library refusals and encodings, the issue 19 claim that `ed25519-dalek` and `sha2` are audited, and repeated offline resolution. Commands that add a library run in a disposable clone outside this workspace. Downloads go into their own new empty directory.
+The unverified register covers at least: library conformance, resolution in this workspace, transitive licenses, both evaluation baselines (`cargo deny` today and the Rust 1.88 build), release-build results, tests on other platforms, current upstream audit text, the 0.13.2 license and audit statement, 0.13 maintenance, library refusals and encodings, the issue 19 claim that `ed25519-dalek` and `sha2` are audited, and repeated offline resolution. Commands that add a library run in a disposable clone outside this workspace. Downloads go into their own new empty directory.
 
 Library conformance has no harness. Its entry says so and names the source: the two tracked corpora, the crate archive with its checksum, and a throwaway crate outside the workspace.
+
+### Library evaluation
+
+The record holds this under `What would change it`, once per release line. It runs in a disposable clone and a throwaway crate, never in this workspace. Baselines come first, on the unchanged workspace and lockfile.
+
+| Item | Command or comparison | Passes when |
+| --- | --- | --- |
+| Policy baseline | `cargo deny check` on the unchanged workspace, with its version. Without network, `cargo deny check bans licenses sources` and advisories stay unverified | Recorded, whatever the result |
+| Toolchain baseline | `cargo +1.88.0 check --workspace --locked` on the unchanged workspace | Recorded, whatever the result |
+| Conformance | Primitive corpora in the throwaway crate. Adapter and revocation expectations in the disposable clone | Every expected HF-105 result matches |
+| Policy | The same `cargo deny` command and version in the disposable clone, `deny.toml` unchanged | No violation or new exception beyond the baseline. Violations are compared by check, code, crate and version, so a further version of an already duplicated name counts as new |
+| Declared Rust | `cargo +1.88.0 check` of the throwaway crate, pinned to the versions the disposable clone selects | The library and every package it adds build |
+| Maintenance | Cited and dated upstream source | The line is the current release line, or upstream states that it still receives security fixes |
+
+A baseline that cannot be run is `not run` with an unverified entry, and no library passes the items that depend on it. A baseline failure is its own defect. It is not attributed to the library and this story does not fix it. These commands are not packet blocks.
 
 ### Test gaps
 
@@ -33,7 +48,7 @@ Library conformance has no harness. Its entry says so and names the source: the 
 
 ### Reviewed files
 
-The packet's digest block lists exactly these existing files. Each digest must equal the one from `git show 552f6662922a54398e3e20124a4b0cbf60648f4e:<path> | sha256sum`.
+The packet's digest block lists exactly these 29 existing files. Each digest must equal the one from `git show 552f6662922a54398e3e20124a4b0cbf60648f4e:<path> | sha256sum`.
 
 | Group | Paths |
 | --- | --- |
@@ -55,10 +70,10 @@ A reviewer report states: who reviewed and how they are independent of the proje
 
 | Story | Dependent statement | Recheck |
 | --- | --- | --- |
-| HF-107 (verified evidence model) | Reviewed digests, adapter results and proof fields, public exports and caller list | Run the runner on the integrated revision. A digest failure names the changed files. Reread the callers, rerun the packet, reissue it |
+| HF-107 (verified evidence model) | Reviewed digests, adapter results and proof fields, public exports and caller list | Run the runner and its tests on the integrated revision. A digest failure names the changed files. Reread the callers, rerun the packet, reissue it |
 | HF-910 (ledger timing, no story file here) | Workspace gate results, obtained with temporary files in memory | Rerun the workspace tests with temporary files on disk. Nothing else is asserted about it |
 | HF-904 (installed guidance) | Its brief names no verifier or dependency file, so none is expected to change | Unverified. Compare its diff with the reviewed list and run the runner |
-| HF-907 (popup confirmation) | Approver callers in the adoption cost | Reread the approver's use of the P-256 types and run the runner |
+| HF-907 (popup confirmation) | Approver callers in the adoption cost | Reread the approver's use of the P-256 adapter signer types and run the runner |
 
 ### Runner state
 

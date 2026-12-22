@@ -16,7 +16,8 @@ Packet and runner:
 ```bash
 (umask 0022; python3 scripts/check-review-packet.py)
 (umask 0002; python3 scripts/check-review-packet.py)
-python3 scripts/test-review-packet.py
+(umask 0022; python3 scripts/test-review-packet.py)
+(umask 0002; python3 scripts/test-review-packet.py)
 ```
 
 Scope, links, excluded content and record shape:
@@ -50,8 +51,8 @@ cargo test --locked -p handfest-cli --features witness-ots
 
 ## Expected results
 
-- Each runner call exits 0 and ends with `failed=0` and `not_verified=5`, naming the five network blocks. The two calls report umask `0022` and `0002`.
-- The runner tests pass, including the three damaged clones and the restored one.
+- Each runner call exits 0 and ends with `passed=8 failed=0 not_verified=5`, naming the five network blocks. The two calls report umask `0022` and `0002`.
+- The runner tests pass under both umasks, including the inventory check, every damaged clone and the restored one.
 - The scope diff is silent. The name list holds only the four delivery paths and files under `specs/068-hf-106/`.
 - The link loop is silent.
 - The excluded-content scan shows nothing except algorithm names ending in `@openssh.com`. Read each hit. Also read every added line for names, addresses and draft review text, because a pattern cannot find them all.
