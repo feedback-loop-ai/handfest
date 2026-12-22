@@ -303,17 +303,17 @@ fn assert_v1_view_matches_projection(
     assert_eq!(view.action(), expected["action"].as_str().unwrap());
     assert_eq!(
         view.resource(),
-        &ReceiptResource::LegacyRendered(expected["resource"].as_str().unwrap().to_string())
+        ReceiptResource::LegacyRendered(expected["resource"].as_str().unwrap())
     );
     assert_eq!(view.timestamp(), expected["timestamp"].as_i64().unwrap());
     let exp_verdict = match expected["verdict"].as_str().unwrap() {
-        "Permit" => VerifiedVerdict::V1(Verdict::Permit),
-        "Deny" => VerifiedVerdict::V1(Verdict::Deny {
+        "Permit" => Verdict::Permit,
+        "Deny" => Verdict::Deny {
             reason: expected["deny_reason"].as_str().unwrap().to_string(),
-        }),
+        },
         other => panic!("unexpected verdict {other}"),
     };
-    assert_eq!(view.verdict(), &exp_verdict);
+    assert_eq!(view.verdict(), VerifiedVerdict::V1(&exp_verdict));
     assert_eq!(
         view.prev_receipt_hash(),
         expected["prev_receipt_hash"]
@@ -972,7 +972,7 @@ fn t017_public_v2_pregate_denial_extends_frozen_v1_prefix() {
     let pg_v = c_pg.append(ReceiptInput::V2(&pg_linked.encode())).unwrap();
     assert_eq!(
         pg_v.verdict(),
-        &VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
+        VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
     );
     assert_eq!(pg_v.chain_ids(), &[id22, id11]);
     assert_eq!(pg_v.charges(), ChargeKnowledge::Known(&[]));

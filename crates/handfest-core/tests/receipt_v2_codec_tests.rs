@@ -929,7 +929,7 @@ fn t006_decoder_timestamp_matrix_and_request_sum_key_grammar() {
         assert_eq!(view.timestamp(), out_ts);
         assert_eq!(
             view.verdict(),
-            &VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::InvalidTime))
+            VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::InvalidTime))
         );
         assert_eq!(view.charges(), ChargeKnowledge::Known(&[]));
         assert_eq!(
@@ -1030,9 +1030,9 @@ fn t006_request_and_sum_key_grammar_and_second_actor_scheme() {
     let uv = uc.append(ReceiptInput::V2(&uf)).unwrap();
     assert_eq!(
         uv.resource(),
-        &ReceiptResource::Structured {
-            kind: "repo".into(),
-            id: "org/\"café\"\\path".into()
+        ReceiptResource::Structured {
+            kind: "repo",
+            id: "org/\"café\"\\path"
         }
     );
     uc.verify_tip(Some(uh)).unwrap();
@@ -1464,12 +1464,19 @@ fn assert_redacted_error_chain(
     good_tip: MandateId,
     expected_err: ReceiptError,
     expected_disp: &str,
-    marker: &str,
+    markers: &[&str],
 ) {
+    let assert_redacted = |err: &dyn std::error::Error| {
+        for text in [err.to_string(), format!("{err:?}"), format!("{err:#?}")] {
+            for marker in markers.iter().chain(&["AstError"]) {
+                assert!(!text.contains(marker), "input in diagnostic");
+            }
+        }
+    };
     let dec_err = ReceiptV2::decode(bad).unwrap_err();
     assert_eq!(dec_err, expected_err);
     assert_eq!(dec_err.to_string(), expected_disp);
-    assert!(!format!("{dec_err:?}").contains(marker));
+    assert_redacted(&dec_err);
     assert!(dec_err.source().is_none());
 
     let mut cursor = ReceiptCursor::new();
@@ -1477,9 +1484,7 @@ fn assert_redacted_error_chain(
     assert_eq!(app_err, expected_err);
     let mut cur: Option<&dyn std::error::Error> = Some(&app_err);
     while let Some(e) = cur {
-        assert!(!e.to_string().contains(marker));
-        assert!(!format!("{e:?}").contains(marker));
-        assert!(!format!("{e:?}").contains("AstError"));
+        assert_redacted(e);
         cur = e.source();
     }
     assert!(app_err.source().is_none());
@@ -1505,7 +1510,7 @@ fn t006_redacted_actor_charge_key_and_decimal_diagnostics_and_v2_views() {
         good_tip,
         ReceiptError::InvalidReceiptField(ReceiptField::ActorScheme),
         "invalid receipt actor scheme",
-        scheme_marker,
+        &["private", "scheme 109"],
     );
 
     let val_marker = "private value 109";
@@ -1521,44 +1526,43 @@ fn t006_redacted_actor_charge_key_and_decimal_diagnostics_and_v2_views() {
         good_tip,
         ReceiptError::InvalidReceiptField(ReceiptField::ActorValue),
         "invalid receipt actor value",
-        val_marker,
+        &["private", "value 109"],
     );
 
-    let unit_marker = "private.unit109";
+    // Each distinctive component counts as a leak on its own.
     let mut bad_u = RawFrameBuilder::permit_one_sum(None);
-    bad_u.groups[0].2[0].0 = unit_marker.into();
+    bad_u.groups[0].2[0].0 = "private.unit109".into();
     assert_redacted_error_chain(
         &bad_u.seal().0,
         &good,
         good_tip,
         ReceiptError::InvalidChargeKey(ChargeKeyField::Unit),
         "invalid charge unit",
-        unit_marker,
+        &["private", "unit109"],
     );
     let mut bad_u2 = RawFrameBuilder::permit_one_sum(None);
     bad_u2.groups[0].2[0].0 = "bad.unit".into();
-    assert_eq!(
-        ReceiptV2::decode(&bad_u2.seal().0).unwrap_err().to_string(),
-        "invalid charge unit"
-    );
+    let err = ReceiptV2::decode(&bad_u2.seal().0).unwrap_err();
+    assert_eq!(err, ReceiptError::InvalidChargeKey(ChargeKeyField::Unit));
+    assert_eq!(err.to_string(), "invalid charge unit");
+    assert_eq!(format!("{err:?}"), "InvalidChargeKey(Unit)");
 
-    let field_marker = "resource..private_field109";
     let mut bad_f = RawFrameBuilder::permit_one_sum(None);
-    bad_f.groups[0].2[0].1 = field_marker.into();
+    bad_f.groups[0].2[0].1 = "resource..private_field109".into();
     assert_redacted_error_chain(
         &bad_f.seal().0,
         &good,
         good_tip,
         ReceiptError::InvalidChargeKey(ChargeKeyField::Field),
         "invalid charge field",
-        field_marker,
+        &["resource", "private", "field109"],
     );
     let mut bad_f2 = RawFrameBuilder::permit_one_sum(None);
     bad_f2.groups[0].2[0].1 = "resource..amount".into();
-    assert_eq!(
-        ReceiptV2::decode(&bad_f2.seal().0).unwrap_err().to_string(),
-        "invalid charge field"
-    );
+    let err = ReceiptV2::decode(&bad_f2.seal().0).unwrap_err();
+    assert_eq!(err, ReceiptError::InvalidChargeKey(ChargeKeyField::Field));
+    assert_eq!(err.to_string(), "invalid charge field");
+    assert_eq!(format!("{err:?}"), "InvalidChargeKey(Field)");
 }
 
 #[test]
@@ -1581,7 +1585,7 @@ fn t006_redacted_decimal_diagnostic_and_v2_views() {
         good_tip,
         ReceiptError::InvalidChargeDecimal,
         "invalid charge decimal",
-        dec_marker,
+        &["private", "decimal 109"],
     );
 
     let v1 = build_denial_receipt(
@@ -1638,9 +1642,9 @@ fn legacy_denial_reason_is_available_only_through_typed_receipt_fields() {
     let views = verify_receipt_chain([input, ReceiptInput::V2(&frame)], Some(tip)).unwrap();
     let first = &views[0];
     assert!(matches!(first.as_v1(), Some(r) if r == &denial));
-    assert!(matches!(first.verdict(), VerifiedVerdict::V1(v) if *v == denial.verdict));
+    assert!(matches!(first.verdict(), VerifiedVerdict::V1(v) if v == &denial.verdict));
     assert!(views[1].as_v2().is_some());
-    for diagnostic in [first as &dyn std::fmt::Debug, first.verdict(), &input] {
+    for diagnostic in [first as &dyn std::fmt::Debug, &first.verdict(), &input] {
         assert!(
             !format!("{diagnostic:?}").contains(marker),
             "legacy reason in Debug"

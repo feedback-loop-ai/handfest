@@ -758,7 +758,7 @@ pub(crate) mod fixtures {
         let VerifiedVerdict::V2(verdict) = verified.verdict() else {
             panic!("prepare inventory row must carry a v2 verdict");
         };
-        print_prepare_row(case_id, frame, verdict_outcome(*verdict));
+        print_prepare_row(case_id, frame, verdict_outcome(verdict));
     }
 
     pub(crate) fn emit_prepare_row_decoded(case_id: &str, frame: &[u8], receipt: &ReceiptV2) {
@@ -1066,16 +1066,17 @@ pub(crate) mod fixtures {
             ev.push(oracle::obs_chain_presence(false));
             ev
         }
-        pub(crate) fn seal(&self) -> (Vec<u8>, EvidenceDigest) {
-            let obs: Vec<_> = self
-                .0
+        pub(crate) fn observations(&self) -> Vec<oracle::OracleObservation> {
+            self.0
                 .iter()
                 .map(|(k, v)| oracle::OracleObservation {
                     key: k.clone(),
                     value: v.clone(),
                 })
-                .collect();
-            let (_, preimage, digest) = oracle::encode_evidence_preimage(&obs);
+                .collect()
+        }
+        pub(crate) fn seal(&self) -> (Vec<u8>, EvidenceDigest) {
+            let (_, preimage, digest) = oracle::encode_evidence_preimage(&self.observations());
             (preimage, EvidenceDigest(digest))
         }
     }
@@ -1138,7 +1139,8 @@ pub(crate) mod fixtures {
 /// Shared observations and assertion helpers for the denial and revocation matrices.
 pub(crate) mod refusals {
     use super::fixtures::{
-        expected_code, k, kind_tag, make_verified_mandate, make_verified_revocation, FIXTURE_NOW,
+        expected_code, frame_v2, k, kind_tag, make_verified_mandate, make_verified_revocation,
+        GroupSpec, FIXTURE_NOW,
     };
     extern crate std;
     use self::std::{
@@ -1399,6 +1401,48 @@ pub(crate) mod refusals {
             cursor.verify_tip(Some(MandateId(exp_tr))).unwrap();
         }
         (r1_a.receipt_hash, cnt, pre_len, ev_dig, exp_frame, exp_tr)
+    }
+
+    /// Permit counterpart of [`deny`]: both legacy routes permit and both v2 routes emit the
+    /// independently framed charges and evidence, accepted by the public cursor.
+    pub(crate) fn permit(
+        chain: &[VerifiedMandate],
+        req: &ActionRequest,
+        facts: &VerifiedFacts,
+        usage: &QuotaSnapshot,
+        now: i64,
+        exp: (&[GroupSpec<'_>], &[oracle::OracleObservation]),
+    ) -> Vec<u8> {
+        let empty_revs = RevocationSnapshot::new();
+        for (verdict, legacy) in [
+            authorize(chain, req, facts, usage, now, None),
+            authorize_with_revocations(chain, req, facts, usage, &empty_revs, now, None),
+        ] {
+            assert_eq!(verdict, Verdict::Permit);
+            assert!(legacy.verify_hash());
+        }
+        let ids: Vec<_> = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
+        let mut groups = exp.0.to_vec();
+        groups.sort_by_key(|group| group.0);
+        let digest = EvidenceDigest(oracle::encode_evidence_preimage(exp.1).2);
+        let evidence = EvidenceState::Evaluated(digest);
+        let (frame, tip) = frame_v2(None, &ids, req, now, VerdictV2::Permit, &groups, evidence);
+        for receipt in [
+            authorize_v2(chain, req, facts, usage, now, None),
+            authorize_v2_with_revocations(chain, req, facts, usage, &empty_revs, now, None),
+        ] {
+            assert_eq!(receipt.verdict(), VerdictV2::Permit);
+            assert_eq!(receipt.evidence(), evidence);
+            assert_eq!(
+                (receipt.encode(), receipt.receipt_hash()),
+                (frame.clone(), tip)
+            );
+            let mut cursor = ReceiptCursor::new();
+            let view = cursor.append(ReceiptInput::V2(&frame)).unwrap();
+            assert_eq!(view.charges(), ChargeKnowledge::Known(receipt.charges()));
+            cursor.verify_tip(Some(tip)).unwrap();
+        }
+        frame
     }
 
     pub(crate) type FramePin<'a> = (usize, usize, usize, &'a str, &'a str);

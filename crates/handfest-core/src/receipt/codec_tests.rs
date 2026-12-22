@@ -128,10 +128,39 @@ fn assert_cursor_refusal_and_recovery(
     cursor.verify_tip(Some(MandateId(good_trailer))).unwrap();
 }
 
+/// Seals the fixed codec request through the production accumulator and encoder.
+fn seal_fixture_permit(
+    prev: Option<MandateId>,
+    chain: &[MandateId],
+    acc: ChargeAccumulator,
+) -> ReceiptV2 {
+    seal_receipt_v2(SealInput {
+        prev_receipt_hash: prev,
+        chain_ids: chain.to_vec(),
+        actor_key: KeyId::new("ed25519", "fixture").unwrap(),
+        action: "repo.read".to_string(),
+        resource_kind: "repo".to_string(),
+        resource_id: "sample".to_string(),
+        timestamp: 1_800_000_000,
+        outcome: SealOutcome::EvaluatedPermit {
+            charges: acc.finalize_permit(chain),
+            evidence: EvidenceDigest([0x33; 32]),
+        },
+    })
+}
+
+fn first_group_amount_parts(receipt: &ReceiptV2) -> Vec<(i128, u8)> {
+    receipt.charges()[0]
+        .sums()
+        .iter()
+        .map(|sum| (sum.amount().mantissa(), sum.amount().scale()))
+        .collect()
+}
+
 #[test]
 fn private_accumulator_and_sealing_match_oracle_across_scales_and_orders() {
-    let actor = KeyId::new("ed25519", "fixture").unwrap();
-    let chain = vec![MandateId([0x22; 32]), MandateId([0x11; 32])];
+    let prev = Some(MandateId([0x10; 32]));
+    let chain = [MandateId([0x22; 32]), MandateId([0x11; 32])];
     let (one_frame, one_hash) =
         oracle::encode_v2_frame(&oracle::one_sum_vector_input(Some([0x10; 32])));
     assert_eq!(one_frame.len(), 448);
@@ -147,19 +176,7 @@ fn private_accumulator_and_sealing_match_oracle_across_scales_and_orders() {
         "resource.amount",
         Decimal::parse("000.0000000000000000000000000001").unwrap(),
     );
-    let r1 = seal_receipt_v2(SealInput {
-        prev_receipt_hash: Some(MandateId([0x10; 32])),
-        chain_ids: chain.clone(),
-        actor_key: actor.clone(),
-        action: "repo.read".to_string(),
-        resource_kind: "repo".to_string(),
-        resource_id: "sample".to_string(),
-        timestamp: 1_800_000_000,
-        outcome: SealOutcome::EvaluatedPermit {
-            charges: acc1.finalize_permit(&chain),
-            evidence: EvidenceDigest([0x33; 32]),
-        },
-    });
+    let r1 = seal_fixture_permit(prev, &chain, acc1);
     assert_eq!(r1.encode(), one_frame);
     assert_eq!(r1.receipt_hash(), MandateId(one_hash));
 
@@ -171,44 +188,88 @@ fn private_accumulator_and_sealing_match_oracle_across_scales_and_orders() {
         "0e4c4175c89121db42aac906bca52d733d406cbf369a55a1198e8dce27d413e4"
     );
 
-    let orders = [
+    // `Decimal::parse` already normalizes its scale. Only `Decimal::new` hands the accumulator
+    // unequal representations of the same value.
+    let parsed = |text| Decimal::parse(text).unwrap();
+    let scaled = |mantissa, scale| Decimal::new(mantissa, scale).unwrap();
+    let usd = |amount| ("USD", "resource.amount", amount);
+    let eur = |amount| ("EUR", "resource.total", amount);
+    for order in [
         [
-            ("USD", "resource.amount", "0.0000000000000000000000000001"),
-            ("EUR", "resource.total", "2.000"),
+            usd(parsed("0.0000000000000000000000000001")),
+            eur(parsed("2.000")),
         ],
         [
-            ("EUR", "resource.total", "02.0"),
-            ("USD", "resource.amount", "00.0000000000000000000000000001"),
+            eur(parsed("02.0")),
+            usd(parsed("00.0000000000000000000000000001")),
         ],
-    ];
-    for order in orders {
+        [usd(scaled(1, 28)), eur(scaled(2000, 3))],
+        [eur(scaled(2, 0)), usd(scaled(1, 28))],
+    ] {
         let mut acc = ChargeAccumulator::new();
-        for (u, f, d) in order {
-            acc.stage_sum(MandateId([0x11; 32]), u, f, Decimal::parse(d).unwrap());
+        for (u, f, amount) in order {
+            acc.stage_sum(MandateId([0x11; 32]), u, f, amount);
         }
-        let r = seal_receipt_v2(SealInput {
-            prev_receipt_hash: Some(MandateId([0x10; 32])),
-            chain_ids: chain.clone(),
-            actor_key: actor.clone(),
-            action: "repo.read".to_string(),
-            resource_kind: "repo".to_string(),
-            resource_id: "sample".to_string(),
-            timestamp: 1_800_000_000,
-            outcome: SealOutcome::EvaluatedPermit {
-                charges: acc.finalize_permit(&chain),
-                evidence: EvidenceDigest([0x33; 32]),
-            },
-        });
+        let r = seal_fixture_permit(prev, &chain, acc);
         assert_eq!(r.encode(), two_frame);
         assert_eq!(r.receipt_hash(), MandateId(two_hash));
-        assert_eq!(ReceiptV2::decode(&two_frame).unwrap(), r);
+        let decoded = ReceiptV2::decode(&two_frame).unwrap();
+        assert_eq!(decoded, r);
+        assert_eq!(first_group_amount_parts(&r), [(20, 1), (1, 28)]);
+        assert_eq!(first_group_amount_parts(&decoded), [(20, 1), (1, 28)]);
+    }
+    check_private_repeated_chain_ids();
+}
+
+/// P11 and P12: repeated IDs stay in the ordered chain and are charged once per distinct mandate.
+fn check_private_repeated_chain_ids() {
+    for (ids, pinned) in [
+        (
+            [0x22, 0x11, 0x22],
+            "6af9b5e18d615227a0442470e5b615946c25dbc80177e32bec854500d3ec8d87",
+        ),
+        (
+            [0x22, 0x22, 0x11],
+            "33c7b31403c20afa27d92af0217ee21096630f4757473ba577cc15199d6f3e97",
+        ),
+    ] {
+        let mut expected = oracle::two_sum_vector_input(None);
+        expected.chain_ids = ids.map(|byte| [byte; 32]).to_vec();
+        let (frame, hash) = oracle::encode_v2_frame(&expected);
+        assert_eq!(frame.len(), 492);
+        assert_eq!(oracle::to_lower_hex(&hash), pinned);
+
+        let mut acc = ChargeAccumulator::new();
+        for (u, f, d) in [
+            ("USD", "resource.amount", "0.0000000000000000000000000001"),
+            ("EUR", "resource.total", "2.0"),
+        ] {
+            acc.stage_sum(MandateId([0x11; 32]), u, f, Decimal::parse(d).unwrap());
+        }
+        let chain = ids.map(|byte| MandateId([byte; 32]));
+        let r = seal_fixture_permit(None, &chain, acc);
+        assert_eq!(r.chain_ids(), chain);
+        let calls: Vec<_> = r
+            .charges()
+            .iter()
+            .map(|group| (group.mandate_id(), group.calls()))
+            .collect();
+        assert_eq!(
+            calls,
+            [(MandateId([0x11; 32]), 1), (MandateId([0x22; 32]), 1)]
+        );
+        assert_eq!((r.encode(), r.receipt_hash()), (frame, MandateId(hash)));
+
+        let mut cursor = ReceiptCursor::new();
+        let view = cursor.append(ReceiptInput::V2(&r.encode())).unwrap();
+        assert_eq!(view.as_v2(), Some(&r));
+        cursor.verify_tip(Some(MandateId(hash))).unwrap();
     }
 }
 
 #[test]
 fn private_accumulator_unequal_length_keys_and_group_orders() {
-    let actor = KeyId::new("ed25519", "fixture").unwrap();
-    let chain = vec![MandateId([0x22; 32]), MandateId([0x11; 32])];
+    let chain = [MandateId([0x22; 32]), MandateId([0x11; 32])];
     let mut unequal = oracle::one_sum_vector_input(None);
     unequal.charges[0].sums = vec![
         oracle::OracleSum::new("ALPHA", "resource.amount", "3.0"),
@@ -226,21 +287,7 @@ fn private_accumulator_unequal_length_keys_and_group_orders() {
         ("ALPHA", "resource.z", "04.0"),
         ("USD", "resource.a", "5.000"),
     ];
-    for grp_ids in [
-        vec![MandateId([0x22; 32]), MandateId([0x11; 32])],
-        vec![MandateId([0x11; 32]), MandateId([0x22; 32])],
-    ] {
-        let mut acc_g = ChargeAccumulator::new();
-        acc_g.stage_sum(
-            MandateId([0x11; 32]),
-            "USD",
-            "resource.amount",
-            Decimal::parse("1.0").unwrap(),
-        );
-        let finalized = acc_g.finalize_permit(&grp_ids);
-        assert_eq!(finalized[0].mandate_id(), MandateId([0x11; 32]));
-        assert_eq!(finalized[1].mandate_id(), MandateId([0x22; 32]));
-    }
+    check_private_group_orders();
     for perm in [
         [0, 1, 2],
         [0, 2, 1],
@@ -254,21 +301,47 @@ fn private_accumulator_unequal_length_keys_and_group_orders() {
             let (u, f, d) = rows[i];
             acc.stage_sum(MandateId([0x11; 32]), u, f, Decimal::parse(d).unwrap());
         }
-        let r = seal_receipt_v2(SealInput {
-            prev_receipt_hash: None,
-            chain_ids: chain.clone(),
-            actor_key: actor.clone(),
-            action: "repo.read".to_string(),
-            resource_kind: "repo".to_string(),
-            resource_id: "sample".to_string(),
-            timestamp: 1_800_000_000,
-            outcome: SealOutcome::EvaluatedPermit {
-                charges: acc.finalize_permit(&chain),
-                evidence: EvidenceDigest([0x33; 32]),
-            },
-        });
+        let r = seal_fixture_permit(None, &chain, acc);
         assert_eq!(r.encode(), uq_frame);
         assert_eq!(r.receipt_hash(), MandateId(uq_hash));
+    }
+}
+
+/// Both groups carry their own sum, so a frame that loses one, swaps them or follows the chain or
+/// staging order differs from the pinned bytes.
+fn check_private_group_orders() {
+    for (ids, pinned) in [
+        (
+            [0x22, 0x11],
+            "78cc9d9fdfae83a38abf8e469a7bb67d02d1ec740567033932396bda43acab9e",
+        ),
+        (
+            [0x11, 0x22],
+            "138af9ba416f411194edce48687baa26690796e62fffa1bda89fbd3602a6794e",
+        ),
+    ] {
+        let mut expected = oracle::one_sum_vector_input(None);
+        expected.chain_ids = ids.map(|byte| [byte; 32]).to_vec();
+        expected.charges[0].sums = vec![oracle::OracleSum::new("USD", "resource.amount", "1.0")];
+        expected.charges[1].sums = vec![oracle::OracleSum::new("EUR", "resource.total", "2.0")];
+        let (frame, hash) = oracle::encode_v2_frame(&expected);
+        assert_eq!(frame.len(), 433);
+        assert_eq!(oracle::to_lower_hex(&hash), pinned);
+
+        let first = (MandateId([0x11; 32]), "USD", "resource.amount", "1.0");
+        let second = (MandateId([0x22; 32]), "EUR", "resource.total", "2.0");
+        for staged in [[first, second], [second, first]] {
+            let mut acc = ChargeAccumulator::new();
+            for (id, u, f, d) in staged {
+                acc.stage_sum(id, u, f, Decimal::parse(d).unwrap());
+            }
+            let chain = ids.map(|byte| MandateId([byte; 32]));
+            let r = seal_fixture_permit(None, &chain, acc);
+            assert_eq!(r.charges()[0].mandate_id(), MandateId([0x11; 32]));
+            assert_eq!(r.charges()[1].mandate_id(), MandateId([0x22; 32]));
+            assert_eq!(r.encode(), frame);
+            assert_eq!(r.receipt_hash(), MandateId(hash));
+        }
     }
 }
 
@@ -624,15 +697,6 @@ fn utf8_reader_capacity_and_copy_traces() {
     let body_len = gen.len() - TRAILER_LEN;
     let mut ctrl = TraceHook::default();
     decode_v2_with_hook(&gen, &mut ctrl).unwrap();
-    let act_alloc = ctrl
-        .events
-        .iter()
-        .position(|e| *e == Event::StrAlloc(StrField::Action, 0, 9))
-        .unwrap();
-    assert_eq!(
-        ctrl.events.get(act_alloc + 1),
-        Some(&Event::StrCopy(StrField::Action, 0, 9))
-    );
     // UTF-8 string reader: truncated action payload (1 byte short) & invalid UTF-8 action
     let act_cut = ctrl
         .events
@@ -690,6 +754,17 @@ fn utf8_reader_capacity_and_copy_traces() {
         &link,
         ReceiptError::MalformedFraming(FramingError::InvalidUtf8),
         link_h,
+    );
+
+    // The intact control comes last, so an early allocation is caught on the refused inputs above.
+    let act_alloc = ctrl
+        .events
+        .iter()
+        .position(|e| *e == Event::StrAlloc(StrField::Action, 0, 9))
+        .unwrap();
+    assert_eq!(
+        ctrl.events.get(act_alloc + 1),
+        Some(&Event::StrCopy(StrField::Action, 0, 9))
     );
 }
 
@@ -868,8 +943,9 @@ fn check_actual_decode_layout_injection() {
     let ok_receipt = decode_v2_with_hook(&frame, &mut full).unwrap();
     assert_eq!(ok_receipt.receipt_hash(), MandateId(trailer));
     assert_eq!(ReceiptV2::decode(&frame), Ok(ok_receipt));
-    assert_eq!(full.events, expected_events);
 
+    // Inject before comparing the intact trace, so a bypassed or ignored check is caught by the
+    // refusal it should have produced.
     let layout_sites: Vec<_> = expected_events
         .iter()
         .enumerate()
@@ -901,4 +977,5 @@ fn check_actual_decode_layout_injection() {
         assert_eq!(recovered.receipt_hash(), MandateId(trailer));
         cursor.verify_tip(Some(MandateId(trailer))).unwrap();
     }
+    assert_eq!(full.events, expected_events);
 }

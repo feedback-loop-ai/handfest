@@ -11,6 +11,7 @@ use support::fixtures::{
     make_verified_mandate, proof_for, seat_child_ast, ts, valentin_root_ast, GroupSpec,
     IndepEvidence,
 };
+use support::refusals::{deny, permit};
 use support::wire as oracle;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -290,97 +291,75 @@ fn t013_t014_repeated_sum_bounds_three_sum_priors_and_raw_evaluated_requests() {
 
     let q5 = Quota::sum(dec("5.0"), "USD", "resource.amount").unwrap();
     let q10 = Quota::sum(dec("10.0"), "USD", "resource.amount").unwrap();
-    let mut frames_at_5 = Vec::new();
-    for limits in [vec![q5.clone(), q10.clone()], vec![q10.clone(), q5.clone()]] {
+    let chain_with = |limits: Vec<Quota>| {
         let mut b = base_b.clone();
         b.limits = limits;
         let ast = b.build().unwrap();
-        assert_eq!(ast.limits().len(), 2);
-        let chain = vec![make_verified_mandate(
-            proof_for(
-                &ast,
-                AssuranceLevel::QualifiedQes,
-                "2026-11-24T17:00:00Z",
-                "2026-11-25T02:00:00Z",
-            ),
-            ast,
-        )];
-        let facts5 = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("5.0")));
-        assert_eq!(
-            authorize(&chain, &req_root, &facts5, &QuotaSnapshot::new(), now, None).0,
-            Verdict::Permit
+        let proof = proof_for(
+            &ast,
+            AssuranceLevel::QualifiedQes,
+            "2026-11-24T17:00:00Z",
+            "2026-11-25T02:00:00Z",
         );
-        let r5 = authorize_v2(&chain, &req_root, &facts5, &QuotaSnapshot::new(), now, None);
-        assert_eq!(r5.verdict(), VerdictV2::Permit);
-        assert_eq!(
-            (
-                r5.charges().len(),
-                r5.charges()[0].sums().len(),
-                r5.charges()[0].sums()[0].amount()
-            ),
-            (1, 1, dec("5.0"))
-        );
-
-        let mut ev5 = IndepEvidence::default();
-        ev5.add_valid_preamble(&chain, &req_root, now, true);
-        for ord in [0u64, 1u64] {
-            ev5.put(
+        (ast.mandate_id(), vec![make_verified_mandate(proof, ast)])
+    };
+    let evidence = |chain: &[VerifiedMandate], amount: &str, ordinals: u64| {
+        let mut ev = IndepEvidence::default();
+        ev.add_valid_preamble(chain, &req_root, now, true);
+        for ord in 0..ordinals {
+            ev.put(
                 IndepEvidence::sum_key(19, 0, ord, "USD", "resource.amount"),
-                IndepEvidence::val_dec("5.0"),
+                IndepEvidence::val_dec(amount),
             );
-            ev5.put(
+            ev.put(
                 IndepEvidence::sum_key(20, 0, ord, "USD", "resource.amount"),
                 IndepEvidence::val_absent(),
             );
         }
-        assert_eq!(r5.evidence(), EvidenceState::Evaluated(ev5.seal().1));
-        frames_at_5.push(r5.encode());
+        ev.observations()
+    };
+    let facts = |amount| VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec(amount)));
+    let run_permit = |chain: &[VerifiedMandate], id, amount, ordinals| {
+        permit(
+            chain,
+            &req_root,
+            &facts(amount),
+            &QuotaSnapshot::new(),
+            now,
+            (
+                &[(id, 1, vec![("USD", "resource.amount", amount)])],
+                &evidence(chain, amount, ordinals),
+            ),
+        )
+    };
 
-        let facts6 = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("6.0")));
-        assert!(matches!(
-            authorize(&chain, &req_root, &facts6, &QuotaSnapshot::new(), now, None).0,
-            Verdict::Deny { .. }
-        ));
-        let r6 = authorize_v2(&chain, &req_root, &facts6, &QuotaSnapshot::new(), now, None);
-        assert_eq!(r6.verdict(), VerdictV2::Deny(RefusalCode::SumQuotaExceeded));
-        assert!(r6.charges().is_empty());
-        let mut ev6 = IndepEvidence::default();
-        ev6.add_valid_preamble(&chain, &req_root, now, true);
-        ev6.put(
-            IndepEvidence::sum_key(19, 0, 0, "USD", "resource.amount"),
-            IndepEvidence::val_dec("6.0"),
+    let mut frames = Vec::new();
+    for limits in [vec![q5.clone(), q10.clone()], vec![q10.clone(), q5.clone()]] {
+        let (id, chain) = chain_with(limits);
+        assert_eq!(chain[0].ast.limits().len(), 2);
+        let at_5 = run_permit(&chain, id, "5.0", 2);
+        // The tighter bound sorts first, so the second ordinal is never read.
+        let over = deny(
+            &chain,
+            &req_root,
+            &facts("6.0"),
+            &QuotaSnapshot::new(),
+            now,
+            (
+                RefusalCode::SumQuotaExceeded,
+                &format!(
+                    "hop 0 ({id}): sum quota exceeded for 'resource.amount' (6.0 USD > 5.0 USD)"
+                ),
+                &evidence(&chain, "6.0", 1),
+            ),
         );
-        ev6.put(
-            IndepEvidence::sum_key(20, 0, 0, "USD", "resource.amount"),
-            IndepEvidence::val_absent(),
-        );
-        assert_eq!(r6.evidence(), EvidenceState::Evaluated(ev6.seal().1));
+        assert_eq!(run_permit(&chain, id, "5.0", 2), at_5);
+        frames.push((at_5, over));
     }
-    assert_eq!(frames_at_5[0], frames_at_5[1]);
+    assert_eq!(frames[0], frames[1]);
 
-    let mut b_loose = base_b.clone();
-    b_loose.limits = vec![q10];
-    let ast_loose = b_loose.build().unwrap();
-    let chain_loose = vec![make_verified_mandate(
-        proof_for(
-            &ast_loose,
-            AssuranceLevel::QualifiedQes,
-            "2026-11-24T17:00:00Z",
-            "2026-11-25T02:00:00Z",
-        ),
-        ast_loose,
-    )];
-    let facts6 = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("6.0")));
-    let r_loose = authorize_v2(
-        &chain_loose,
-        &req_root,
-        &facts6,
-        &QuotaSnapshot::new(),
-        now,
-        None,
-    );
-    assert_eq!(r_loose.verdict(), VerdictV2::Permit);
-    assert_eq!(r_loose.charges()[0].sums()[0].amount(), dec("6.0"));
+    let (loose_id, chain_loose) = chain_with(vec![q10]);
+    run_permit(&chain_loose, loose_id, "6.0", 1);
 }
 
 fn three_sum_mandate_fixture() -> (
@@ -485,28 +464,13 @@ fn t014_three_sum_priors_isolated_limit_crossings_and_restore() {
     let (chain3, id3, req3, facts3, usage3_snap) = three_sum_mandate_fixture();
     let baseline =
         authorize_v2(&chain3, &req3, &facts3, &usage3_snap, 1_795_543_290, None).encode();
-    for (fail_ord, unit, field, expected_total) in [
-        (0u64, "EUR", "resource.amount", "11.0 EUR"),
-        (1u64, "USD", "resource.amount", "11.0 USD"),
-        (2u64, "USD", "resource.fee", "10.5 USD"),
+    for (fail_ord, unit, field, totals) in [
+        (0u64, "EUR", "resource.amount", "11.0 EUR > 10.0 EUR"),
+        (1u64, "USD", "resource.amount", "11.0 USD > 10.0 USD"),
+        (2u64, "USD", "resource.fee", "10.5 USD > 10.0 USD"),
     ] {
         let mut u = usage3_snap.clone();
         u.set_sum(id3, unit, field, dec("9.0"));
-        let (v1_d, _) = authorize(&chain3, &req3, &facts3, &u, 1_795_543_290, None);
-        let Verdict::Deny { reason } = v1_d else {
-            panic!("expected v1 deny")
-        };
-        assert!(
-            reason.contains(&format!("hop 0 ({id3})"))
-                && reason.contains(field)
-                && reason.contains(expected_total)
-        );
-        let r_d = authorize_v2(&chain3, &req3, &facts3, &u, 1_795_543_290, None);
-        assert_eq!(
-            (r_d.verdict(), r_d.charges().is_empty()),
-            (VerdictV2::Deny(RefusalCode::SumQuotaExceeded), true)
-        );
-
         let mut ev_d = IndepEvidence::default();
         ev_d.add_valid_preamble(&chain3, &req3, 1_795_543_290, true);
         for (ord, uu, ff, fv, pv) in [
@@ -543,16 +507,20 @@ fn t014_three_sum_priors_isolated_limit_crossings_and_restore() {
                 );
             }
         }
-        let (ef, eh) = frame_v2(
-            None,
-            &[id3],
+        let untouched = u.clone();
+        deny(
+            &chain3,
             &req3,
+            &facts3,
+            &u,
             1_795_543_290,
-            VerdictV2::Deny(RefusalCode::SumQuotaExceeded),
-            &[],
-            EvidenceState::Evaluated(ev_d.seal().1),
+            (
+                RefusalCode::SumQuotaExceeded,
+                &format!("hop 0 ({id3}): sum quota exceeded for '{field}' ({totals})"),
+                &ev_d.observations(),
+            ),
         );
-        assert_eq!((r_d.encode(), r_d.receipt_hash()), (ef, eh));
+        assert_eq!(u, untouched);
     }
     assert_eq!(
         authorize_v2(&chain3, &req3, &facts3, &usage3_snap, 1_795_543_290, None).encode(),
@@ -632,9 +600,9 @@ fn t013_raw_evaluated_request_fields_on_permit() {
         let v = c.append(ReceiptInput::V2(&r_lit.encode())).unwrap();
         assert_eq!(
             v.resource(),
-            &ReceiptResource::Structured {
-                kind: "repo".into(),
-                id: "feedback-loop-ai/a\"b\\c".into()
+            ReceiptResource::Structured {
+                kind: "repo",
+                id: "feedback-loop-ai/a\"b\\c"
             }
         );
     }
@@ -717,7 +685,7 @@ fn check_request_denial(req: &ActionRequest, code: RefusalCode, stop_scope: u8) 
         assert!(view.action() == req.action);
         assert!(
             matches!(view.resource(), ReceiptResource::Structured { kind, id }
-                if kind == &req.resource_kind && id == &req.resource_id)
+                if kind == req.resource_kind && id == req.resource_id)
         );
         let inner = view.as_v2().unwrap();
         for typed in [&r, &decoded, inner] {
@@ -740,7 +708,7 @@ fn check_request_denial(req: &ActionRequest, code: RefusalCode, stop_scope: u8) 
                 &decoded,
                 &view,
                 inner,
-                view.resource(),
+                &view.resource(),
                 &input,
             ] {
                 assert!(
@@ -823,10 +791,12 @@ fn t013_t014_max_decimal_and_repeated_call_bounds() {
         let mut u1 = QuotaSnapshot::new();
         u1.set_calls(expected_call_id, 1);
         let (v1_d, _) = authorize(&chain, &req, &VerifiedFacts::new(), &u1, now, None);
-        let Verdict::Deny { reason } = v1_d else {
-            panic!("expected v1 call deny")
-        };
-        assert!(reason.contains("(1/1)"), "reason={reason}");
+        assert_eq!(
+            v1_d,
+            Verdict::Deny {
+                reason: format!("hop 0 ({expected_call_id}): call quota exhausted (1/1)")
+            }
+        );
         let r1 = authorize_v2(&chain, &req, &VerifiedFacts::new(), &u1, now, None);
         assert_eq!(
             r1.verdict(),
@@ -996,16 +966,16 @@ fn assert_linked_pregate_successor(
     let view = cur.append(ReceiptInput::V2(&bytes)).unwrap();
     assert_eq!(
         view.verdict(),
-        &VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
+        VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
     );
     assert_eq!(view.prev_receipt_hash(), Some(gen_tip));
     assert_eq!(view.chain_ids(), chain_ids);
     assert_eq!(view.action(), req.action);
     assert_eq!(
         view.resource(),
-        &ReceiptResource::Structured {
-            kind: req.resource_kind.clone(),
-            id: req.resource_id.clone(),
+        ReceiptResource::Structured {
+            kind: &req.resource_kind,
+            id: &req.resource_id,
         }
     );
     assert_eq!(view.timestamp(), ts);
@@ -1166,7 +1136,7 @@ fn t014_pregate_inclusive_timestamps_and_exact_rejected_text() {
         assert_eq!(recovered.timestamp(), edge_ts);
         assert_eq!(
             recovered.verdict(),
-            &VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
+            VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::PreGate))
         );
         assert_eq!(recovered.prev_receipt_hash(), Some(gen_tip));
         assert_eq!(recovered.chain_ids(), &[id22, id11]);
@@ -1325,70 +1295,71 @@ fn t014_empty_chain_clock_cases_on_real_gate() {
 
 #[test]
 fn t014_linked_evaluated_denial_and_two_hop_root_vs_child_failures() {
-    let (chain, _root_id, _child_id, req, _, now) = make_two_hop_sum_chain(
+    let (chain, root_id, child_id, req, _, now) = make_two_hop_sum_chain(
         vec![Quota::sum(dec("10.0"), "USD", "resource.amount").unwrap()],
         vec![Quota::sum(dec("5.0"), "USD", "resource.amount").unwrap()],
     );
+    let evidence = |rows: &[(u8, u64, Option<&str>)]| {
+        let mut ev = IndepEvidence::default();
+        ev.add_valid_preamble(&chain, &req, now, true);
+        for (scope, hop, value) in rows {
+            ev.put(
+                IndepEvidence::sum_key(*scope, *hop, 0, "USD", "resource.amount"),
+                value.map_or_else(IndepEvidence::val_absent, IndepEvidence::val_dec),
+            );
+        }
+        ev.observations()
+    };
+    let facts = |amount| VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec(amount)));
+    let usage = QuotaSnapshot::new();
 
-    let r_miss = authorize_v2(
+    deny(
         &chain,
         &req,
         &VerifiedFacts::new(),
-        &QuotaSnapshot::new(),
+        &usage,
         now,
-        None,
-    );
-    assert_eq!(
-        r_miss.verdict(),
-        VerdictV2::Deny(RefusalCode::MissingSumFact)
-    );
-    assert!(r_miss.charges().is_empty());
-    let mut ev_miss = IndepEvidence::default();
-    ev_miss.add_valid_preamble(&chain, &req, now, true);
-    ev_miss.put(
-        IndepEvidence::sum_key(19, 0, 0, "USD", "resource.amount"),
-        IndepEvidence::val_absent(),
-    );
-    assert_eq!(
-        r_miss.evidence(),
-        EvidenceState::Evaluated(ev_miss.seal().1)
+        (
+            RefusalCode::MissingSumFact,
+            &format!("hop 0 ({root_id}): missing required fact 'resource.amount' for sum quota"),
+            &evidence(&[(19, 0, None)]),
+        ),
     );
 
-    let f6 = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("6.0")));
-    let r_over = authorize_v2(&chain, &req, &f6, &QuotaSnapshot::new(), now, None);
-    assert_eq!(
-        r_over.verdict(),
-        VerdictV2::Deny(RefusalCode::SumQuotaExceeded)
-    );
-    assert!(r_over.charges().is_empty());
-    let mut ev_over = IndepEvidence::default();
-    ev_over.add_valid_preamble(&chain, &req, now, true);
-    ev_over.put(
-        IndepEvidence::sum_key(19, 0, 0, "USD", "resource.amount"),
-        IndepEvidence::val_dec("6.0"),
-    );
-    ev_over.put(
-        IndepEvidence::sum_key(20, 0, 0, "USD", "resource.amount"),
-        IndepEvidence::val_absent(),
-    );
-    ev_over.put(
-        IndepEvidence::sum_key(19, 1, 0, "USD", "resource.amount"),
-        IndepEvidence::val_dec("6.0"),
-    );
-    ev_over.put(
-        IndepEvidence::sum_key(20, 1, 0, "USD", "resource.amount"),
-        IndepEvidence::val_absent(),
-    );
-    assert_eq!(
-        r_over.evidence(),
-        EvidenceState::Evaluated(ev_over.seal().1)
+    let both_hops = |amount| {
+        evidence(&[
+            (19, 0, Some(amount)),
+            (20, 0, None),
+            (19, 1, Some(amount)),
+            (20, 1, None),
+        ])
+    };
+    deny(
+        &chain,
+        &req,
+        &facts("6.0"),
+        &usage,
+        now,
+        (
+            RefusalCode::SumQuotaExceeded,
+            &format!(
+                "hop 1 ({child_id}): sum quota exceeded for 'resource.amount' (6.0 USD > 5.0 USD)"
+            ),
+            &both_hops("6.0"),
+        ),
     );
 
-    let f5 = VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("5.0")));
-    let r_ok = authorize_v2(&chain, &req, &f5, &QuotaSnapshot::new(), now, None);
-    assert_eq!(
-        (r_ok.verdict(), r_ok.charges().len()),
-        (VerdictV2::Permit, 2)
+    let sums = vec![("USD", "resource.amount", "5.0")];
+    permit(
+        &chain,
+        &req,
+        &facts("5.0"),
+        &usage,
+        now,
+        (
+            &[(root_id, 1, sums.clone()), (child_id, 1, sums)],
+            &both_hops("5.0"),
+        ),
     );
 }
 
@@ -1478,7 +1449,7 @@ fn t014_linked_evaluated_denial_after_two_sum_genesis_and_recovery() {
         assert_eq!(lv.prev_receipt_hash(), Some(gen_tip));
         assert_eq!(
             lv.verdict(),
-            &VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::SumQuotaExceeded))
+            VerifiedVerdict::V2(VerdictV2::Deny(RefusalCode::SumQuotaExceeded))
         );
         cur.verify_tip(Some(exp_tip)).unwrap();
     }

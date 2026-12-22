@@ -282,8 +282,8 @@ macro_rules! redacted_debug {
 }
 redacted_debug!(
     ReceiptV2,
-    ReceiptResource,
-    VerifiedVerdict,
+    ReceiptResource<'_>,
+    VerifiedVerdict<'_>,
     ReceiptInput<'_>,
     VerifiedReceipt
 );
@@ -495,19 +495,19 @@ pub enum ChargeKnowledge<'a> {
     Known(&'a [MandateChargeGroup]),
 }
 
-/// Resource representation preserved by a verified receipt.
-#[derive(Clone, PartialEq, Eq)]
-pub enum ReceiptResource {
+/// Version-specific resource representation borrowed from a verified receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptResource<'a> {
     /// Historical v1 escaped single-string rendering (`<kind> "<id>"`).
-    LegacyRendered(String),
+    LegacyRendered(&'a str),
     /// Structured raw UTF-8 v2 resource kind and ID.
-    Structured { kind: String, id: String },
+    Structured { kind: &'a str, id: &'a str },
 }
 
-/// Verdict representation preserved by a verified receipt.
-#[derive(Clone, PartialEq, Eq)]
-pub enum VerifiedVerdict {
-    V1(Verdict),
+/// Version-specific verdict representation borrowed from a verified receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VerifiedVerdict<'a> {
+    V1(&'a Verdict),
     V2(VerdictV2),
 }
 
@@ -530,31 +530,18 @@ enum VerifiedReceiptInner {
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedReceipt {
     inner: VerifiedReceiptInner,
-    resource: ReceiptResource,
-    verdict: VerifiedVerdict,
 }
 
 impl VerifiedReceipt {
-    fn from_v1(receipt: DecisionReceipt) -> Self {
-        let resource = ReceiptResource::LegacyRendered(receipt.resource.clone());
-        let verdict = VerifiedVerdict::V1(receipt.verdict.clone());
+    const fn from_v1(receipt: DecisionReceipt) -> Self {
         Self {
             inner: VerifiedReceiptInner::V1(receipt),
-            resource,
-            verdict,
         }
     }
 
-    fn from_v2(receipt: ReceiptV2) -> Self {
-        let resource = ReceiptResource::Structured {
-            kind: receipt.resource_kind.clone(),
-            id: receipt.resource_id.clone(),
-        };
-        let verdict = VerifiedVerdict::V2(receipt.verdict);
+    const fn from_v2(receipt: ReceiptV2) -> Self {
         Self {
             inner: VerifiedReceiptInner::V2(receipt),
-            resource,
-            verdict,
         }
     }
 
@@ -607,8 +594,14 @@ impl VerifiedReceipt {
     }
 
     #[must_use]
-    pub const fn resource(&self) -> &ReceiptResource {
-        &self.resource
+    pub const fn resource(&self) -> ReceiptResource<'_> {
+        match &self.inner {
+            VerifiedReceiptInner::V1(r) => ReceiptResource::LegacyRendered(r.resource.as_str()),
+            VerifiedReceiptInner::V2(r) => ReceiptResource::Structured {
+                kind: r.resource_kind.as_str(),
+                id: r.resource_id.as_str(),
+            },
+        }
     }
 
     #[must_use]
@@ -620,8 +613,11 @@ impl VerifiedReceipt {
     }
 
     #[must_use]
-    pub const fn verdict(&self) -> &VerifiedVerdict {
-        &self.verdict
+    pub const fn verdict(&self) -> VerifiedVerdict<'_> {
+        match &self.inner {
+            VerifiedReceiptInner::V1(r) => VerifiedVerdict::V1(&r.verdict),
+            VerifiedReceiptInner::V2(r) => VerifiedVerdict::V2(r.verdict),
+        }
     }
 
     #[must_use]

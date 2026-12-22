@@ -73,6 +73,7 @@ fn evaluate_sum_quota<S: EvalSink>(
     collector: &mut S,
 ) -> Result<(), S::Failure> {
     let (max, unit, field) = spec;
+    // Unreachable through a built mandate: `Quota::validate` rejects a negative bound.
     if max.is_negative() {
         return Err(collector.fail(EvaluatedRefusalCode::InvalidSumLimit, || {
             format!("hop {hop} ({mid}): negative sum quota limit on '{field}'")
