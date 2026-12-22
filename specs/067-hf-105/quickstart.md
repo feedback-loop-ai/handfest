@@ -956,9 +956,9 @@ Run all required fixture, manifest and conformance checks on the final test comm
 
 For each of A01r, A01s, A02, A03r, A03s, A04 and A05, recompute its four archived artifact digests from the recorded paths. Read those artifacts as data. Record the selector, the original and restored comparisons, the changed expectation and the persistent typed refusal at the archived revision. For A01r and A01s retain the recorder file in the index as well as the actual SSH-SK selector. Pin `13fe9e7` as the historical report revision and `9c07b0c` as the recorded comparison base. Record the seven withdrawals individually, followed by the ten newly observed adapter outcomes at `HF105_TEST_SHA`. Preserve the adversarial clean position and the chief’s adoption of both correctness findings. Preserve the historical failed workspace attempts, accepted and completed stop events, and the counts scoped to verification event 17. [Recorded outcomes](spec.md#review-825-corrections-and-acceptance) · [Observation artifact index](../../.brokkr/state/tasks/handfest-roadmap/HF-105-review-825/observations/records.json)
 
-Use the same Bash block twice. Set `HF105_APPROVAL` and `HF105_TEST_SHA` to this run’s full revisions. In T022, run `export HF105_STAGE=pre-test` and `unset HF105_DELIVERY`. Run the block on the test revision before the report exists. Retain the checked edge count and output. This stage accepts open tasks. It reads no delivery revision and cannot establish delivery.
+Use the same Bash block at T022, T023 and after verification. Set `HF105_APPROVAL` and `HF105_TEST_SHA` to this run’s full revisions. In T022, run `export HF105_STAGE=pre-test` and `unset HF105_DELIVERY`. Run the block on the clean test revision before final delivery. A draft report may already contain the evidence from T014, T015 and T020. Commit any such draft within the approved paths as part of the test history. T022 works with or without a draft. It requires neither a final report nor completed marks. Retain the checked edge count and output. This stage accepts open tasks. It reads no delivery revision and cannot establish delivery.
 
-In T023 commit the report with the current approval and test SHAs and complete the task marks. Set `export HF105_STAGE=delivery` and `export HF105_DELIVERY="$(git rev-parse --verify HEAD)"`. Rerun the same block with the original approval and test SHAs. Compare the repeated pre-test results with T022. Require the exact final path set, the complete task list and both history ranges in this second invocation. Missing or unknown stages must fail. Compare every commit with every parent in the ranges for that invocation. Before and through the test SHA limit changes to the eleven approved paths and completion marks. After that SHA allow only the report and completion marks. Include every side of a merge. Use a complete local history. For a separate, disposable Git control, use an inert marker file outside the manifest. Add it and revert it between approval and test, then repeat between test and delivery. Keep all endpoints identical in tree content to their original versions. Require rejection on the first offending edge in each range and a clean replay of the actual revisions. Keep the control revisions and their results separate from the delivery and its evidence of product behavior. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
+In T023 finalize and commit the report with the current approval and test SHAs and complete the task marks. Set `export HF105_STAGE=delivery` and `export HF105_DELIVERY="$(git rev-parse --verify HEAD)"`. Rerun the same block with the original approval and test SHAs. Compare the repeated pre-test results with T022. Require the exact final path set, the complete task list and both history ranges in this second invocation. Missing or unknown stages must fail. Compare every commit with every parent in the ranges for that invocation. Before and through the test SHA limit changes to the eleven approved paths and completion marks. After that SHA allow only the report and completion marks. Include every side of a merge. Use a complete local history. For a separate, disposable Git control, use an inert marker file outside the manifest. Add it and revert it between approval and test, then repeat between test and delivery. Keep all endpoints identical in tree content to their original versions. Require rejection on the first offending edge in each range and a clean replay of the actual revisions. Keep the control revisions and their results separate from the delivery and its evidence of product behavior. Compare raw task blobs and Git entry modes at approval, test and delivery and across each audited edge. Require forward-only checkbox changes across each edge and compare the actual delivery directly with the approval. A reverted test edit still fails the per-commit check. Retain the prior approval and the `fe2daff7` mark transition as historical findings.
 
 ```bash
 set -euo pipefail
@@ -966,15 +966,22 @@ export GIT_NO_LAZY_FETCH=1
 revisions=("$HF105_APPROVAL" "$HF105_TEST_SHA")
 case "${HF105_STAGE-}" in
   pre-test) ;;
-  delivery)
+  delivery|verified)
     if [[ -z "${HF105_DELIVERY-}" ]]; then
       printf '%s\n' 'T023 requires HF105_DELIVERY' >&2
       exit 1
     fi
     revisions+=("$HF105_DELIVERY")
+    if [[ "$HF105_STAGE" == verified ]]; then
+      if [[ -z "${HF105_VERIFIED-}" ]]; then
+        printf '%s\n' 'post-verification requires HF105_VERIFIED' >&2
+        exit 1
+      fi
+      revisions+=("$HF105_VERIFIED")
+    fi
     ;;
   *)
-    printf '%s\n' 'set HF105_STAGE to pre-test or delivery' >&2
+    printf '%s\n' 'set HF105_STAGE to pre-test, delivery or verified' >&2
     exit 1
     ;;
 esac
@@ -982,8 +989,14 @@ for revision in "${revisions[@]}"; do
   test "$(git rev-parse --verify --end-of-options "$revision^{commit}")" = "$revision"
 done
 git merge-base --is-ancestor "$HF105_APPROVAL" "$HF105_TEST_SHA"
-if [[ "$HF105_STAGE" == delivery ]]; then
+if [[ "$HF105_STAGE" != pre-test ]]; then
   git merge-base --is-ancestor "$HF105_TEST_SHA" "$HF105_DELIVERY"
+fi
+if [[ "$HF105_STAGE" == verified ]]; then
+  git merge-base --is-ancestor "$HF105_DELIVERY" "$HF105_VERIFIED" || {
+    printf '%s\n' 'verified revision must descend from the recorded delivery' >&2
+    exit 1
+  }
 fi
 python3 - "${revisions[@]}" <<'PYTHON'
 import json
@@ -1070,14 +1083,25 @@ if not final:
     print(f"{approval} → {tested}: T022 scope and forward marks checked")
     raise SystemExit(0)
 
-delivery, = final
+delivery, *review = final
 if changed(approval, delivery) != paths | {task_path}:
     raise SystemExit("delivery paths differ from approval")
 if checked_tasks(delivery) != expected:
     raise SystemExit("delivery must complete exactly the 23 approval-relative task marks")
 audit_edges(tested, delivery, {report_path, task_path}, "post-test")
 print(f"{approval} → {tested} → {delivery}: 11 delivery paths, checked history and 23 task marks")
+
+if review:
+    verified, = review
+    audit_edges(delivery, verified, {report_path, task_path}, "post-delivery")
+    if changed(approval, verified) != paths | {task_path}:
+        raise SystemExit("verified paths differ from approval")
+    if checked_tasks(verified) != expected:
+        raise SystemExit("verified task marks differ from completed delivery")
+    print(f"{approval} → {tested} → {delivery} → {verified}: verified history and approval comparison")
 PYTHON
 ```
 
-Match every mark to its proof in the report. Record command, exit status, selected targets, exact passing and failing observations, toolchain and platform limits at the final test SHA. Repeat all approved checks after any test revision change. Record the actual delivery SHA and the approval comparison in the run journal. After verification, add the verified descendant's full SHA, the approval and test SHAs from the report, and the approval-to-verified comparison the independent panel will review. If verification names a different descendant, check every intervening commit through that verified revision and repeat the direct comparison before review. Keep the final attribution in the journal so recording verification leaves the verified commit intact.
+Match every mark to its proof in the report. Record command, exit status, selected targets, exact passing and failing observations, toolchain and platform limits at the final test SHA. Repeat all approved checks after any test revision change. Record the actual delivery SHA and the approval comparison in the run journal. After verification, add the verified descendant's full SHA, the approval and test SHAs from the report, and the approval-to-verified comparison the independent panel will review. For the post-verification journal check, retain all three full input revisions from the successful T023 run. Retrieve the actual `HF105_DELIVERY` from that immutable journal record. Set `export HF105_STAGE=verified` and export `HF105_VERIFIED` separately from the successful verification event. Check these four inputs against the recorded approval, test, delivery and verification events before executing the block. Never substitute the verified SHA for the delivery input. Repeat the block before review even if the two SHAs match. A match means zero additional parent edges. Otherwise the verified revision must descend from the actual delivery. Require every extra parent edge to remain in the permitted report and task paths, compare the verified revision directly with approval and retain every output. Confirm that the report still binds the same tested revision and evidence. Keep this journal step separate from earning T023.
+
+On disposable historical Git data, keep the same approved paths, completed marks and tree as the recorded delivery in a different commit parented only by the tested revision. Use it as the verified input with the real delivery input intact. Require the explicit ancestry refusal. Then check an unchanged child of delivery and delivery itself. Require success with one and zero additional edges respectively. Check an inert marker followed by its removal between delivery and verified and require rejection at the first changed edge. Restore the original inputs and require success. Keep the final attribution in the journal so recording verification leaves the verified commit intact.

@@ -51,3 +51,5 @@ The design return at `017b812` matched the digests of all 28 archived recorder a
 Two copied path declarations can agree on a typo. Use the same ZIP entry for successful reading and identification. An endpoint comparison also loses the history of a reverted file. Verify parent edges in both ranges with their respective path limits and retain the direct delivery comparison.
 
 A delivery commit and the final marks do not exist at T022. A separate pre-test invocation can check every existing edge while preserving the full delivery comparison for T023.
+
+T014, T015 and T020 can contribute to a draft before T022. Only the completed report and delivery require T023. A sibling commit can have identical file content and task marks while descending solely from the test commit. Keep the delivery SHA fixed in the separate four-input journal check and require explicit delivery ancestry.

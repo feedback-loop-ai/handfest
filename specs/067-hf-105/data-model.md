@@ -41,3 +41,5 @@ A historical finding keeps its actual revision, original identifier and severity
 Each archive observation links the exact ZIP entry read to its staged name, the manifest field and the bytes compared. Each delivery history observation records the range, parent SHA, child SHA, changed paths and task comparison. A merge yields one observation per parent. Disposable control histories have their own revisions and dispositions.
 
 The T022 history record identifies the approval and test commits and every edge between them. The T023 record repeats those inputs and adds the delivery commit, exact file set, final marks and remaining edges.
+
+Draft evidence may be present at the test SHA. The later journal record keeps the actual T023 delivery as its third input and the successful verification event revision as its fourth. Preserve both fields even when their values agree.
