@@ -623,6 +623,17 @@ mod native {
             let launches: Vec<_> = (0..64).map(|_| start().unwrap()).collect();
             let refusal = start().err().unwrap().to_string();
             assert_eq!(refusal, "launch capacity exhausted");
+            // An expired command does not even ask for a slot.
+            let command = |deadline| OrdinaryCommand {
+                program: "fixture",
+                clock: clock.clone(),
+                deadline,
+                spawn: Box::new(|| panic!("no process without a slot")),
+            };
+            let expired = command(clock.now()).run();
+            assert!(matches!(expired, BoundedCommandOutcome::TimedOut));
+            let refused = command(limit).run();
+            assert!(matches!(refused, BoundedCommandOutcome::Completed(Err(_))));
             release.store(true, Ordering::SeqCst);
             for launch in &launches {
                 assert!(matches!(launch.take(&clock, limit), Taken::Failed(_)));

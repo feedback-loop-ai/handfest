@@ -1380,7 +1380,7 @@ fn contended(path: &Path) -> File {
 /// Ends the exclusion of `held` after a while.
 fn release_later(held: File) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(100));
         drop(held);
     })
 }
@@ -1919,7 +1919,7 @@ fn tmux_recovery_reports_only_the_cleanup_it_can_prove() {
                 peer.set_state(other.as_bytes());
             }
             // Contention only delays the final record.
-            drop(contended(&peer.record("server.state")));
+            drop(release_later(contended(&peer.record("server.state"))));
             0
         };
         let finished = activated_recovery(&attempt, false, b"", Box::new(play));

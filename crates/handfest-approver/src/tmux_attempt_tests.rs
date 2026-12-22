@@ -1155,6 +1155,24 @@ fn tmux_admission_needs_live_authority() {
     drop(held);
     assert!(job.is_state(ServerState::Waiting));
 
+    // A record that comes free while there is time left is admitted after all.
+    let held = Arc::new(Mutex::new(None::<File>));
+    let (is_held, releasing) = (Arc::clone(&held), Arc::clone(&held));
+    let watched = raised(
+        &Clock::controlled(1_000, false),
+        move || is_held.lock().unwrap().is_some(),
+        Box::new(move |_| unlock(releasing.lock().unwrap().take().unwrap())),
+    );
+    let waiting = trial_on(watched, Duration::from_secs(1), ServerState::Waiting);
+    let job = Job::of(&waiting.display);
+    let record = job.open(STATE_FILE);
+    flock(&record, FlockOperation::NonBlockingLockExclusive).unwrap();
+    *held.lock().unwrap() = Some(record);
+    let admitted = eventual_reply(&waiting.attempt.request_admission());
+    assert_eq!(admitted, Ok(()));
+    assert!(held.lock().unwrap().is_none(), "the owner waited");
+    assert_eq!(job.state(), ServerState::Admitted);
+
     // Revocation before the request leaves the record closed.
     let trial = trial(ServerState::Waiting);
     let job = Job::of(&trial.display);

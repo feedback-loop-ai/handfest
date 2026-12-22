@@ -409,13 +409,14 @@ mod boundary_tests {
     use super::tests::{Attempt, RefusedLaunch};
     use super::tmux::tmux_control::{connected_pair, Cutoff};
     use super::tmux::tmux_deadline::{Clock, Tick};
-    use super::tmux::tmux_input::PopupDecision;
+    use super::tmux::tmux_input::{InputFailure, InputSource, PopupDecision};
     use super::tmux::tmux_managed::{withheld, Channel, Prelude, Received, RoleFailure};
     use super::tmux::tmux_managed_cleanup::{
         distinct_challenge, open_private, FinalWait, Lease, LeaseProbe, RoleChild, Supervised,
     };
-    use super::tmux::tmux_modes::SystemDescriptors;
+    use super::tmux::tmux_modes::{StreamSnapshot, SystemDescriptors};
     use super::tmux::tmux_stream_identity::FileId;
+    use super::tmux::tmux_terminal::{DescriptorSource, HostPolicy};
     use super::*;
 
     fn sample_view() -> WysiwysPromptView {
@@ -490,6 +491,26 @@ mod boundary_tests {
                 assert_eq!((reported, state.as_str()), (1, "K"));
             },
         );
+    }
+
+    #[test]
+    fn popup_failed_readiness_wait_is_an_input_error() {
+        alone("popup_failed_readiness_wait_is_an_input_error", || {
+            let (input, _writer) = rustix::pipe::pipe().unwrap();
+            let (_reader, output) = rustix::pipe::pipe().unwrap();
+            let captured = StreamSnapshot::capture(Arc::new(SystemDescriptors), input, output);
+            let snapshot = captured.map_err(|refused| refused.cause).unwrap();
+            let mut is_cancelled = || false;
+            let policy = HostPolicy { is_dedicated: true };
+            let mut source = DescriptorSource::new(&snapshot, policy, &mut is_cancelled);
+            let clock = Clock::default();
+            let limit = clock.now().plus(Duration::from_secs(10)).unwrap();
+            // The system refuses to poll more descriptors than the process may have open.
+            let waited = limited(Resource::Nofile, 0, || source.wait_readable(&clock, limit));
+            let refusal = InputFailure::Failed(Errno::INVAL.to_string());
+            assert_eq!(waited, Err(refusal));
+            assert_eq!(source.wait_readable(&clock, limit), Ok(()));
+        });
     }
 
     #[test]
