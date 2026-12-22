@@ -103,6 +103,7 @@ Source observations on `3581cdd17`, rechecked under RD-02 and RD-03. "Signature"
 | Registry verification, both acts | Signer key syntax and scheme support before the direct order. |
 | Verifier postconditions, both acts | Signer key (it parses and matches the proof), actor kind, assurance. |
 | Evidence attachment, both acts | Signer key syntax, actor kind, assurance, signature text. |
+| Evidence binding after postconditions, both acts | Assurance, then signature text. Evidence authentication always reads the text. The two postcondition functions read it only for a result that carries an evidence attachment. |
 | Stored-row load | After the row's earlier chain, identity and words checks: assurance, actor kind, signer key, signature text, entry-hash comparison. |
 | Ledger write | Proof validation, then signature text. |
 | Exact-length decoder | Length, then digits. |
@@ -120,7 +121,7 @@ Source observations on `3581cdd17`, rechecked under RD-02 and RD-03. "Signature"
 - **SC-007** (US3) A well-spelled stored record with an inauthentic, well-shaped signature loads as stored data and is refused by verification with the typed cryptographic error. The valid public record verifies only through a verifier call. A decoded row reports no HF-107 verified or claimed property. The existing HF-107 evidence tests pass with their assertions unchanged.
 - **SC-008** (US4) The reconciliation has one complete entry each for A31 and C8 with every item in FR-009, and each named test or command reproduces on the reviewed candidate.
 - **SC-009** (US4) On the reviewed candidate, formatting, locked all-target Clippy, and locked workspace tests with default and with all features succeed. The dependency graph shows no new edge from ledger to anchors and no new external dependency. Affected guards meet the line and branch coverage rule, existing tests are all present, and changed files stay within the size ceilings. From the pre-change revision to the candidate, no line of an existing test file or in-source test module is removed or changed, and none is added inside an existing function. Each acceptance criterion of the brief has recorded evidence.
-- **SC-010** (US1) In the FR-004 orders, every adjacent pair of listed steps that involves actor kind, assurance or signature text (an opening "After …" clause is context and adds no step) has an input faulty in both that yields exactly the first fault's variant and message. Reversing such a pair in a disposable copy, at any place in shipping code that decides it, makes a named test fail. Labels ahead of the signature are shown for every scheme on both acts with a faulty label and malformed signature text, so that reading the signature first is seen. Signer key ahead of actor kind is shown at both postcondition functions, with a key that does not parse and with one that differs from the proof, and at both evidence attachment functions.
+- **SC-010** (US1) In the FR-004 orders, every adjacent pair of listed steps that involves actor kind, assurance or signature text (an opening "After …" clause is context and adds no step) has an input faulty in both that yields exactly the first fault's variant and message. Reversing such a pair in a disposable copy, at any place in shipping code that decides it, makes a named test fail. Labels ahead of the signature are shown for every scheme on both acts with a faulty label and malformed signature text, so that reading the signature first is seen. Signer key ahead of actor kind is shown at both postcondition functions, with a key that does not parse and with one that differs from the proof, and at both evidence attachment functions. The one exempt pair is empty then odd length, in the canonical syntax check and the bounded decoder: empty text has even length, so no input is faulty in both and reversing the pair changes nothing observable. SC-003 still proves each of the two guards.
 
 ## Clarifications
 
@@ -156,13 +157,21 @@ Source: brief acceptance criterion 3; [baseline](../../.brokkr/state/tasks/handf
 The delivery supplies the evidence and independent review decides. Verifier selection, which both observations also mention, belongs to HF-903 and is recorded as a limitation, not as HF-902 work.
 Source: [review evidence](../../.brokkr/state/tasks/handfest-roadmap/REVOCATION-REVIEW.md) (historical rulings stay open pending a superseding decision); brief acceptance criterion 1 and delivery record.
 
+**Q8. Must SC-010 show the order of the empty and odd-length checks?**
+No. Empty text has length zero, which is even, so no input trips both checks and reversing them changes no result. The pair is exempt. Each guard is still proven by its removal under SC-003, and every other listed pair keeps its requirement.
+Source: `validate_signature_hex` and `validate_lower_hex_bounded` in the [core envelope module](../../crates/handfest-core/src/envelope.rs).
+
+**Q9. Do the preserved orders include the signature text that evidence binding reads after the postconditions?**
+Yes. Both evidence authentication functions check the labels before the signature text, and both postcondition functions do the same for a result that carries an evidence attachment. HF-107 evidence behavior is unchanged under FR-008, so FR-004 now lists this order and SC-010 measures it. The plan, contracts, quickstart and tasks still have to carry it.
+Source: [anchor evidence](../../crates/handfest-anchors/src/evidence.rs), `verify_verifier_postconditions_header` in [anchor codecs](../../crates/handfest-anchors/src/lib.rs) and its [revocation counterpart](../../crates/handfest-anchors/src/revocation.rs), and the checked envelope views in [core evidence](../../crates/handfest-core/src/evidence.rs).
+
 ### Checked with no open question
 
 | Area | What was checked |
 | --- | --- |
 | Actor and authority | The story changes no one's authority to sign, record or revoke. |
 | Trust inputs | Envelope JSON, stored rows and command arguments stay untrusted. A spelling or a consistent row proves no signature (FR-008). |
-| Normal and refusal paths | The orders under FR-004 were compared with the envelope validators, scheme verifiers, postconditions, evidence attachment and stored-row decoder. |
+| Normal and refusal paths | The orders under FR-004 were compared with the envelope validators, every scheme verifier, the postconditions, evidence authentication and attachment, the ledger write and the stored-row decoder. |
 | Boundaries | The FIDO2 and WebAuthn limits in SC-003 match the constants in the two verifiers. |
 | Concurrency | The codecs are pure. A revocation write stays inside one exclusive [ledger transaction](../../crates/handfest-ledger/src/sqlite.rs). The story changes neither the schema nor the stored format. |
 | Compatibility | The row layout, entry-hash input and signing-byte layout are preserved (FR-005). |
