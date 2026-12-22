@@ -7,14 +7,16 @@ use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, CommandOutput, CommandRunner};
+use rustix::fs::{flock, FlockOperation};
 
 use super::caller::{run_tmux_prompt, CallerFlow};
 use super::tests::{
-    finished_process, free_slots, isolated_in, private_tempdir, sample_view, write_private, Job,
+    finished_process, free_slots, isolated_in, private_tempdir, sample_view, unlock, write_private,
+    Job,
 };
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner};
@@ -24,7 +26,7 @@ use super::tmux_lifetime::{ServerState, LIFETIME_FILE, STATE_FILE};
 use super::tmux_outcome::resolve;
 use super::tmux_reservation::{ServerPool, SERVERS};
 use super::tmux_retirement::Dispatch;
-use super::{AutoPrompt, DisplayDetector, TmuxPrompt};
+use super::{no_prompt_available, AutoPrompt, DisplayDetector, TmuxPrompt};
 use crate::prompt::{ApprovalOutcome, ApprovalPrompt, DesktopBackend, PromptError};
 
 const INVALID: &str = "tmux approval prompt produced invalid confirmation file";
@@ -405,6 +407,70 @@ fn tmux_observation_time_decides_expiry() {
             cleanup.join().unwrap();
         });
     }
+    // On both routes the first conclusive invalidity is known one tick early or at the deadline.
+    for (label, known_at, expected) in [
+        ("known_before_deadline", 1_999_999_999, denied(INVALID)),
+        ("known_at_deadline", 2_000_000_000, timed_out()),
+    ] {
+        on_both_routes("tmux_observation_time_decides_expiry", label, |route| {
+            assert_eq!(first_known_invalid(route, known_at), expected);
+        });
+    }
+}
+
+/// Prompt whose release stays pending until the state record is free. The record is `N` beside
+/// complete affirmative files, and the owner first reports that at `known_at`.
+fn first_known_invalid(route: Route, known_at: u64) -> Verdict {
+    let base = private_tempdir();
+    let source = Clock::controlled(1_000, false);
+    let limit = Tick::from_ns(2_000_000_000);
+    let held = Arc::new(Mutex::new(None::<fs::File>));
+    let (locked, replies) = (Arc::clone(&held), Arc::new(AtomicUsize::new(0)));
+    let (moved, seen) = (source.clone(), Arc::clone(&replies));
+    let clock = source.watched(move |thread| {
+        let mut held = locked.lock().unwrap();
+        let is_owner = thread == "handfest-attempt";
+        if !is_owner || (held.is_none() && seen.load(Ordering::SeqCst) == 0) {
+            return;
+        }
+        // The owner samples once for each reply: the files, two pending probes, the invalid one.
+        match seen.fetch_add(1, Ordering::SeqCst) {
+            2 => unlock(held.take().unwrap()),
+            3 => moved.set_ns(known_at),
+            // Any later reply follows the recorded event and ends the cleanup interval.
+            4.. => moved.advance_to(3_000_000_000),
+            _ => {}
+        }
+    });
+    let calls = Cell::new(0);
+    let outer = RefCell::new(PathBuf::new());
+    let runner = Injected {
+        popup: Box::new(|display| {
+            let mut job = Job::of(display);
+            job.finish(b"approved\n");
+            let record = job.open(STATE_FILE);
+            flock(&record, FlockOperation::NonBlockingLockExclusive).unwrap();
+            record.write_all_at(b"N", 0).unwrap();
+            *outer.borrow_mut() = job.root.join("result.txt");
+            held.lock().unwrap().replace(record);
+            output("")
+        }),
+        calls: &calls,
+    };
+    let (view, popup_bin) = (sample_view(), Path::new("/fixture/handfest-approver"));
+    let mut flow = CallerFlow::new(&runner, Some(popup_bin), &view, clock, limit);
+    flow.storage = base.path().to_path_buf();
+    let outcome = run_tmux_prompt(&flow, |err| match route {
+        Route::Explicit => err,
+        Route::Automatic => no_prompt_available(),
+    });
+    assert!(
+        replies.load(Ordering::SeqCst) > 3,
+        "invalidity was reported"
+    );
+    assert!(!outer.borrow().exists(), "nothing was published");
+    assert_eq!(free_slots(&SERVERS), 1, "the slot stays charged");
+    outcome
 }
 
 #[test]
