@@ -34,3 +34,5 @@ Match both design tables and the dependency paragraph against the fourteen manif
 FR-002 and FR-007 require the single operator procedure to resolve locally in all installed copies. SC-005 checks validity independently of kind and canonical text and observes separate failures of the second preview process. FR-009 and SC-007 require exact witnessed history independently of absence and consent.
 
 FR-002 and FR-007 require complete local procedure copies and independent pre- and post-consent checks. FR-007 and SC-005 retain one timestamp parser, both approved actor fields and the entire ordered verified chain. FR-009 and SC-007 retain the ordinary ledger requirement in both recording modes. T013, T016 and T017 give each relevant observation its own refusal and restored pass.
+
+T003 supplies the byte-preserving preflight. T004 lists checkout and utility requirements, T024 owns the final digest after T006 and T009, and T011 follows T010 with missing-input, raw NUL and restoration trials. T016 requires the real argument parser for each captured negative interval.
