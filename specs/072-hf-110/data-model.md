@@ -176,7 +176,7 @@ Repair deletes no record. Each row that takes a staged file out of its path move
 2. on Unix, sync its directory;
 3. only then move the staged file, and sync the directory again.
 
-A failure at step 1 or 2 ends the run with `storage_error` and leaves the staged file at its staged path, so witnessed writes stay refused. Where the platform offers no directory sync, step 2 is skipped. On Linux, a sync that succeeds after an earlier one failed does not show that the earlier bytes reached the disk. This is why the published copy is retained and not unlinked. No program reads that copy, so a line lost in this way is found as a log that is behind its ledger.
+A failure at step 1 or 2 ends the run with `storage_error` and leaves the staged file at its staged path, so witnessed writes stay refused. Where the platform offers no directory sync, step 2 is skipped. On Linux, a sync that succeeds after an earlier one failed is not taken to show that the earlier bytes reached the disk ([basis](research.md#interrupted-witnessed-writes)). This is why the published copy is retained and not unlinked. No program reads that copy, so a line lost in this way is found as a log that is behind its ledger.
 
 A storage error during a step ends the run with `storage_error` and leaves what an interruption at that point would leave. An interrupted repair leaves the starting files; or a longer prefix of S in t with the staged file intact, which the next run completes; or a published record with the staged file still there, which the next run syncs again and reports as `already_published`; or the finished state, with the record in the log and its copy retained. Two runs serialize on the ledger lock and the second finds nothing to repair.
 

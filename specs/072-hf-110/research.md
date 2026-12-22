@@ -172,7 +172,7 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 **What repair does with a record it has published.** A writer removes its own staged record after the sync that it made itself succeeded. Repair finds a line that another process wrote, whose sync may never have run or may have failed.
 
 - **Remove it once the line can be read (simplest).** A readable line can still be only in the page cache, and the record would then have no copy. Rejected; FR-022 excludes it.
-- **Sync the log and its directory, then unlink.** It covers a line never synced. After a failed sync, Linux marks the pages clean, so a later sync can succeed without writing them. Rejected as the only guard.
+- **Sync the log and its directory, then unlink.** It covers a line never synced. After a failed sync, Linux can mark the pages clean, so a later sync can succeed without writing them. This is recalled kernel behavior, not looked up or tested here. Rejected as the only guard.
 - **Rewrite the line, then sync.** It would dirty the pages again, but rewrites bytes of the log, which the commission forbids. Rejected.
 - **Sync, then move the staged file to a retained name.** Chosen. A sync error keeps the record at its staged path, and an unnoticed loss still leaves a copy. The cost is one small file for each repair. Nothing reads it, so it does not restore protection by itself: a log that lost the line is only seen as behind its ledger, and an older ledger restored as well would go unnoticed. That takes a failed sync, a loss of cached data and a restore together, and no test here produces it.
 

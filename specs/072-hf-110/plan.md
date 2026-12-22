@@ -41,7 +41,7 @@ A later specification and clarification pass tightened FR-022 and added measures
 
 | Left for design | Design |
 | --- | --- |
-| Repair removed a record it found already published without confirming that the line was on disk (FR-022, SC-017) | Both published rows sync the log and its directory before the record leaves its path. A failure is `storage_error` and keeps it. Repair now deletes no record: it retains the copy, because a sync that succeeds after a failed one proves nothing on Linux ([order](data-model.md#repair)) |
+| Repair removed a record it found already published without confirming that the line was on disk (FR-022, SC-017) | Both published rows sync the log and its directory before the record leaves its path. A failure is `storage_error` and keeps it. Repair now deletes no record: it retains the copy, because a sync that succeeds after a failed one is not trusted to prove anything on Linux ([order](data-model.md#repair)) |
 | The captured audit output in `docs/guides/folder.md` was planned nowhere | It is in the manifest. The new audit fields make it stale, and the walkthrough also gets the upgrade warning |
 | SC-019, SC-020 and the SC-014 document check had no named proof | Named in the [quickstart](quickstart.md) and in the measure table below |
 | The interface said a refused `revoke` had always written `--out` | Limited to a run with `--out` |
