@@ -36,10 +36,18 @@ The refusal writes nothing to the ledger in either journal mode. The path is abs
 | Entry point | Report |
 | --- | --- |
 | `handfest check` | Exit 1. With `--require-existing-ledger`, code `ledger_transition_required` or `pre_revocation_ledger`. |
-| `handfest revoke --ledger` | Exit 1, nothing stored. A file already written by `--out` remains and can be supplied with `--revocations` or recorded after the transition. |
-| `handfest init` on an existing ledger | Exit 1 with the message. |
+| `handfest revoke --ledger` | Exit 1 with the message before the signing key or device is touched. No `--out` file, nothing stored. |
+| `handfest init` on an existing ledger | Exit 1 with the message, ledger unchanged, no profile written. It is not a decision path and keeps its order, so directories and the agent key may already have been created or read. |
 | `handfest-exec`, `handfest-http`, `handfest-mcp` | Startup error `ledger_open` with the message. No tool, listener, upstream or credential. |
 | `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2. |
+
+A revocation that arrives before the transition can still be signed: run `revoke --out` without `--ledger`. `verify --revocation` accepts the file, and nothing is permitted from the untransitioned ledger meanwhile. No command imports a signed file into a ledger. After the transition, run `revoke --ledger` with the same target, `--effective` time and signer.
+
+`revoke --ledger` opens an existing ledger before signing ([order](../data-model.md#opening-order)). Any open error, including a busy or unreadable file, therefore now stops it before `--out` is written.
+
+### Output path of `revoke`
+
+With `--ledger`, `--out` keeps refusing the ledger, `<log>` and the SQLite sidecars, and also refuses `<log>.pending`, with the present message. Direct, symlinked and hard-linked forms are refused before anything is signed or written.
 
 ### Audit output
 
@@ -83,7 +91,9 @@ A partly witnessed ledger is therefore reported with its exact position and stil
 
 ### Witnessed writes
 
-The checkpoint of a permit or revocation is staged in `<log>.pending` before commit and appended to the log after it, under the same write lock ([states and recovery](../data-model.md#checkpoint-publication)). If the append fails, the write returns `LedgerError::CheckpointUnpublished`: the decision is recorded and charged, or the revocation stored, and nothing runs. `handfest check` and `handfest revoke` exit 1 with a message that says so. The next witnessed write publishes the record first. Retrying a `check` is a new decision with a new charge; retrying a `revoke` stores nothing twice.
+The checkpoint of a permit or revocation is staged in `<log>.pending` before commit and appended to the log after it, under the same write lock ([states and recovery](../data-model.md#checkpoint-publication)). If the append fails, the write returns `LedgerError::CheckpointUnpublished`: the decision is recorded and charged, or the revocation stored, and nothing runs. `handfest check` and `handfest revoke` exit 1 with a message that says so. Any next witnessed write publishes the staged record in its pre-check, even if that write is then refused. Retrying a `check` is a new decision with a new charge.
+
+A stored revocation needs no new `revoke`. It applies from `max(effective, valid-from)` like any other, and the message names its ID and says so. Only an identical envelope is stored once. A retry with `--effective now` in a later second is a different statement with a new ID and is stored as another entry. The same statement with different signature bytes or proof fields, as a randomized signature scheme produces, is refused as conflicting envelope metadata.
 
 ### Library
 
@@ -98,6 +108,7 @@ The checkpoint of a permit or revocation is staged in `<log>.pending` before com
 | `verify_audit_snapshot_with_witness` | Returns `(AuditSnapshot, WitnessCoverage)` or `WitnessAuditFailure`, which keeps the present `LedgerError` and adds coverage. |
 | `verify_ledger_witness_checkpoints` | Unchanged signature and rules. |
 | `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe the commit before the hook returns. |
+| `checkpoint_staged_path` (new) | Takes the log path and returns the staged path. |
 | `LedgerCheckpoint` | Adds `ledger_tip_hash: Option<[u8; 32]>`. |
 | `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `CheckpointUnpublished` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail). |
 | `GateDecision`, `PreGateDenial`, `ExecOutcome` | Carry `ReceiptV2`. |

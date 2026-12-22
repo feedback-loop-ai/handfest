@@ -19,15 +19,24 @@ cargo test --locked -p handfest-ledger --test reconciliation_tests
 cargo test --locked -p handfest-ledger --test transition_boundary_tests
 cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
-cargo test --locked -p handfest-ledger --lib -- write_tests transition_tests
+# A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
+for module in write::tests:: transition::tests::; do
+    cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
+done
+cargo test --locked -p handfest-ledger --lib -- write::tests:: transition::tests::
 cargo test --locked -p handfest-cli --test transition_cli_tests
 cargo test --locked -p handfest-cli --test witness_cli_tests
+cargo test --locked -p handfest-cli --test revocation_cli_tests
 for crate in handfest-exec handfest-http handfest-mcp; do
     cargo test --locked -p "$crate" --test transition_required_tests
 done
 
 disk_tmp=$(mktemp -d "$PWD/target/hf110-disk.XXXXXX")
 mem_tmp=$(mktemp -d /dev/shm/hf110.XXXXXX)
+cargo test --locked -p handfest-ledger --test reconciliation_tests \
+    four_writer_races -- --exact --list | grep -c ': test$'
+cargo test --locked -p handfest-ledger --test transition_boundary_tests \
+    transition_writer_races -- --exact --list | grep -c ': test$'
 for dir in "$disk_tmp" "$mem_tmp"; do
     stat -f -c %T "$dir"
     TMPDIR="$dir" cargo test --locked -p handfest-ledger --test reconciliation_tests \
@@ -52,7 +61,7 @@ The prior-program script makes its own temporary worktrees, target directories, 
 
 ### Named checkpoint cases
 
-`write_tests` kills a child process or injects a fault at each point, with a mock witness, for a new and an existing log, a permit and a revocation:
+The `write::tests` module (`write_tests.rs`) kills a child process or injects a fault at each point, with a mock witness, for a new and an existing log, a permit and a revocation:
 
 | Test | Kill or fault | Expected |
 | --- | --- | --- |
@@ -61,9 +70,14 @@ The prior-program script makes its own temporary worktrees, target directories, 
 | `abort_during_append_is_completed` | Part of the line appended | Recovery appends the remainder only |
 | `abort_before_staged_removal_publishes_once` | After the append | One record, no duplicate |
 | `failed_publication_returns_checkpoint_unpublished` | Append error | Typed error, charge kept, later write publishes |
+| `retry_after_unpublished_revocation` | Append error, then each retry on a fresh copy | An identical envelope adds no entry. A later effective time adds a second entry. The same ID with other signature bytes is refused. All three publish the staged record |
 | `reader_never_observes_commit_without_record` | Reader during publication | Blocks, then sees both |
 | `log_ahead_of_ledger_is_refused_and_not_truncated` | Older ledger, with and without a staged file | Rollback refusal, log bytes unchanged |
 | `torn_log_without_matching_staged_record_is_refused` | Partial line, absent or other staged file | Present integrity error, both files unchanged |
+
+`revocation_cli_tests` covers the staged path: `revoke_out_refuses_staged_checkpoint` aims `--out` at it directly, through a symlink and through a hard link, with and without a symlinked ledger path. Each is refused with the staged bytes unchanged, and an absent staged file is not created.
+
+`transition_cli_tests` covers the signer: `revoke_refuses_before_loading_signer` runs `revoke --ledger --out` with a `--key` path that does not exist on copied v1 and pre-revocation ledgers. The report is the ledger refusal, not a key error, no `--out` file appears and the ledger is unchanged. The control on a v2 ledger reports the key error, and a missing ledger is not created.
 
 `transition_boundary_tests` covers the transition side of the tail rule: `transition_without_log_claims_no_coverage`, `transition_accepts_trailing_denials`, `transition_refuses_uncovered_permit`, `transition_refuses_uncovered_revocation`, `transition_refuses_empty_log` and `transition_refuses_log_ahead_of_ledger`.
 
@@ -75,7 +89,7 @@ Follow the instrumented LLVM procedure in the [HF-109 quickstart](../071-hf-109/
 
 ### Mutation and review controls
 
-Apply each mutation to a disposable copy, run the named test, expect failure and restore the source.
+Apply each mutation to a disposable copy, run the named test, confirm that it ran, expect failure and restore the source.
 
 | Mutation | Must fail |
 | --- | --- |
@@ -93,6 +107,8 @@ Apply each mutation to a disposable copy, run the named test, expect failure and
 | Release the write lock before publishing | `write_tests` concurrent reader case |
 | Truncate the log during recovery, or publish a staged record that does not match the ledger | `write_tests` rollback cases |
 | Skip recovery | `write_tests` abort after commit |
+| Drop the staged path from the refused `--out` paths | `revoke_out_refuses_staged_checkpoint` |
+| Load the signer before opening the ledger | `revoke_refuses_before_loading_signer` |
 | Verify the transition's log without the strict tail | `transition_boundary_tests` uncovered cases |
 | Attach coverage to a rollback or mismatch refusal | `coverage_witness_tests` |
 

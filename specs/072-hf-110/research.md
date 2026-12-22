@@ -13,6 +13,8 @@ The evidence is in the code at `873183a6e`:
 - `record_revocation_atomic` inserts into `revocations` without touching `receipts`, so renaming only the receipt table would leave an unchecked write path open to a build that skips the layout check.
 - `SqliteLedger::init` with `allow_create_schema` runs `PRAGMA journal_mode = DELETE` before any layout check. FR-012 and FR-013 need the opposite order.
 - `append_checkpoint_to_file` in `checkpoint_store.rs` syncs the record before `commit_tx_or_rollback_guard` runs `COMMIT`. Only `PendingSidecarAppend::drop` removes it, and a killed process runs no drop. SC-003 cannot pass with that order, and the extra record then reads as rollback.
+- `cmd_revoke` in the CLI `revoke.rs` calls `resolve_signer` and signs before `SqliteLedger::open`, and `FORBIDDEN_LEDGER_OUT_SUFFIXES` names each file beside the ledger that `--out` may not replace. A new file beside the log is not in that list.
+- `record_revocation_tx` returns without inserting only for an identical envelope. The same ID with other signature or proof bytes is an integrity error.
 - `audit_snapshot_with_witness` in the CLI passes `require_strict_tail=true`, so a permit or revocation after the last record fails. `witness_cli_tests.rs` requires that failure for a truncated log, which looks the same as a log that never covered those records.
 
 The main tradeoff is cost against what an auditor can rely on. The design changes a public receipt type across four hosts, adds a checkpoint field and rebuilds the layout. In return an earlier program cannot quietly keep writing, and one retained checkpoint covers carried amounts, later charges and refusal text.
@@ -158,6 +160,18 @@ Run with SQLite 3.46.1, the content digest is the same on every line. The first 
 **Return SC-003 to specification.** Not needed; the staged order meets it as written.
 
 The chosen order costs a second file, one recovery step and a new failure after commit. It gives up one detection: a writer that dies between commit and publication leaves a decision that a later restore can remove unnoticed. No caller was told of that decision.
+
+### `revoke` before the signer
+
+**Leave the order and narrow SC-014 (simplest).** No code moves, but a signing key is read, or a hardware device used, for a revocation that is then refused. The requirement is achievable, so there is no defect to return. Rejected.
+
+**Add a classify-only ledger call.** It states the intent, but adds a public function that opening already performs. Rejected.
+
+**Open every ledger before signing.** One code path, but a failed signature would leave a newly created ledger. Rejected.
+
+The chosen order opens only what already exists, with the present `SqliteLedger::open`. It costs the `--out` file when that open fails for any reason.
+
+For the staged file, adding it to the refused paths through one helper keeps the publisher and the CLI in agreement. Having recovery spare files that are not checkpoint records was rejected: a killed writer leaves exactly such a partial file, and the overwrite would already have happened.
 
 ### Witness tail rule
 

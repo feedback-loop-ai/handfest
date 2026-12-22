@@ -26,6 +26,8 @@ Every writable open and the transition:
 
 Refusals therefore leave a cleanly closed file byte-identical in either journal mode, and do not checkpoint a write-ahead log into the file. A hot rollback journal is still recovered by the first read, as at the planning revision, which restores the last committed state.
 
+`handfest revoke --ledger` loads a signing credential, so it opens the ledger first. Unless `fs::metadata` reports the path as not found, it runs `SqliteLedger::open` before it resolves the signer, stops on any error with no credential loaded and no `--out` file, and keeps the handle for recording. An idle handle holds no lock while the signer waits. If the path is not found it opens after signing, as now, so a failed signature creates no ledger. Each write transaction still repeats the layout check. The one remaining interval is a ledger that an earlier program creates at a missing path during signing: recording then refuses it.
+
 ### v2 objects
 
 ```sql
@@ -82,6 +84,8 @@ Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-
 ### Checkpoint publication
 
 A checkpoint for a file log is in one of two places. A published record is a line of `<log>`. A staged record is the single line of `<log>.pending`, mode 0600, opened without following links like the log. In-memory checkpoint storage has no staged state.
+
+The staged path is reserved: recovery may remove whatever is there. `checkpoint_staged_path` is its one definition, used by publication, recovery and `revoke --out`. With `--ledger`, `--out` refuses the staged path beside every form of the ledger path, directly or through a symlink or hard link, as it refuses `<log>`. Without `--ledger` no ledger is named and, as for the log today, nothing is checked.
 
 A witnessed write that anchors a checkpoint does this inside its transaction:
 

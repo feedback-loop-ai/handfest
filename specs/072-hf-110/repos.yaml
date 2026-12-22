@@ -54,6 +54,7 @@
         "crates/handfest-ledger/tests/witness_tests.rs",
         "crates/handfest-cli/src/main.rs",
         "crates/handfest-cli/src/main_tests.rs",
+        "crates/handfest-cli/src/revoke.rs",
         "crates/handfest-cli/src/transition.rs",
         "crates/handfest-cli/src/witness.rs",
         "crates/handfest-cli/tests/cli_tests.rs",
