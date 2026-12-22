@@ -95,7 +95,7 @@ Writing the ledger file and its directory is the authority to transition. The le
 | v1 ledger | Transition | Rows, hashes, links, sequence numbers, revocations and counters are preserved. |
 | v2 ledger in rollback mode | Earlier rollback-journal programs | Refused on read and write, file unchanged. |
 | v2 ledger | Build `04f08b8` | Refused with no receipt, revocation, counter, row or schema change; the journal mode is rewritten. Read-only audit refuses until a current writer has opened the file. |
-| v2 ledger left by `04f08b8` | Earlier rollback-journal programs, before any current writer | Refused. Their `open` first restores rollback mode, so the file changes. Open defect in FR-011. |
+| v2 ledger left by `04f08b8` | Earlier rollback-journal programs, before any current writer | Refused with no receipt, revocation, counter, row or schema change. Their `open` first restores rollback mode, which FR-011 allows. `open_existing`, where present, reads the layout first. Later refusals leave the file unchanged. |
 | v2 ledger held open by `04f08b8` | New programs | Writers get a storage error until that program closes. |
 | v1 ledger in write-ahead-log mode | New programs | Writers refuse unchanged; transition restores the mode and proceeds; read-only audit refuses as at the planning revision. |
 | Pre-revocation ledger | New programs | Refused by writers, audit and transition, bytes unchanged. A hot rollback journal is recovered first by SQLite. |
@@ -103,4 +103,4 @@ Writing the ledger file and its directory is the authority to transition. The le
 | New checkpoint records | Earlier programs | Refused as an unknown field. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 
-There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. The upgrade documentation states this before the install step, together with: back up the file, expect the transition to refuse a ledger that fails audit, record any revocation received meanwhile before resuming work, and take a witnessed checkpoint afterwards if external coverage is wanted. The Rust API change is breaking within the unreleased workspace; all in-tree callers move in the same delivery.
+There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. The upgrade documentation states this before the install step, together with: back up the file, expect the transition to refuse a ledger that fails audit, record any revocation received meanwhile before resuming work, and note that nothing external covers the boundary until a later witnessed permit or revocation is retained. There is no checkpoint-only command, and the transition writes no checkpoint. The Rust API change is breaking within the unreleased workspace; all in-tree callers move in the same delivery.

@@ -8,9 +8,7 @@ The change is `072-hf-110`. Prepare pinned `873183a6e`, which contains HF-102, H
 
 ### Open requirement defect
 
-The earlier FR-011 defect is closed: the narrowed wording allows `04f08b8` to rewrite the journal mode, and this design meets that. One reachable sequence still cannot be met. After `04f08b8` has tried an upgraded ledger, the file is in write-ahead-log mode until a current writer opens it. `SqliteLedger::open` in the rollback-journal revisions runs `PRAGMA journal_mode = DELETE` before it reads the layout. If one of them runs first, it restores the mode and then refuses, so that refusal does not leave the file unchanged. No file content can stop an old program from leaving write-ahead-log mode. No receipt, revocation, counter, row or schema object changes. [Replay](research.md#the-remaining-fr-011-sequence)
-
-This is returned to Specify. Proposed replacement for the rollback sentence of FR-011: "For every earlier revision that uses a rollback journal, the refusal must change no receipt, revocation entry, counter value, row or schema object, and must leave a ledger in rollback-journal mode byte-identical. On a ledger that `04f08b8` has left in write-ahead-log mode, it may restore the journal mode first." The design needs no change under that wording.
+None. FR-011 now allows the two journal-mode rewrites that design returned: `04f08b8` may switch an upgraded ledger to write-ahead-log mode before it refuses, and a later refusal by a rollback-journal revision may switch it back. The design is unchanged by that wording. SC-009 now also runs the `873183a6e` program after the `04f08b8` program, and the proof below includes that step. [Replay](research.md#the-fr-011-mode-sequence)
 
 ### Current behavior
 
@@ -76,7 +74,7 @@ These files exist at the planning revision.
 | FR-008 | Rows are copied column for column with their sequence numbers. No frame is produced for old rows. | SC-006 |
 | FR-009 | Boundary and carried rows, their hash and the carried-plus-committed comparison. | SC-006, SC-012 |
 | FR-010 | `LedgerCoverage` in every audit snapshot and CLI audit result. | SC-006 |
-| FR-011 | Exclusive lock orders writers. The layout check, renamed tables and tombstone views refuse every earlier revision ([by path](research.md#earlier-programs)). `04f08b8` changes only the journal mode, and current writers restore it. One later sequence is unmet, see the open defect. | SC-007, SC-009 |
+| FR-011 | Exclusive lock orders writers. The layout check, renamed tables and tombstone views refuse every earlier revision ([by path](research.md#earlier-programs)). `04f08b8` changes only the journal mode. A later rollback-journal refusal may restore it, which FR-011 allows, and no receipt, revocation, counter, row or schema object changes. Current writers restore the mode and carry on. | SC-007, SC-009 |
 | FR-012 | The exact pre-revocation layout maps to `LedgerError::PreRevocation`, decided before any write. Its text warns about usage restarting at zero. | SC-008 |
 | FR-013 | New files start in the new layout. Writable paths refuse v1 with the command and write nothing. Read-only audit accepts v1. | SC-014 |
 | FR-014 | `detail` holds the reason from the same evaluation and is covered by the ledger chain. Frame bytes are unchanged. | SC-004, SC-012 |
@@ -97,7 +95,7 @@ These files exist at the planning revision.
 | SC-006 | No-permit, call-only, sum and revocation-only v1 fixtures, and the sum fixture switched to write-ahead-log mode. Compare every old cell before and after, then permit and deny. |
 | SC-007 | Fail and abort at each transition step, run twice, use failing sources and race writers. |
 | SC-008 | The three published digests match after each refused write, audit and transition. |
-| SC-009 | Planning-revision programs, newly started and already running, leave transitioned and new ledgers byte-identical. The `04f08b8` program is refused on both with every row and schema object unchanged, then a current writer records the next decision and audit reports the earlier totals. |
+| SC-009 | Planning-revision programs, newly started and already running, leave transitioned and new ledgers byte-identical. The `04f08b8` program is refused on both with every row and schema object unchanged. The planning-revision program is then refused on each with rows and schema objects still unchanged. A current writer records the next decision and audit reports the earlier totals. |
 | SC-010 | Both insertion orders and storage assignments, both proof shapes and both target kinds, against `receipt_v2_oracle.rs`. |
 | SC-011 | A disposable source mutation removes one observation and the digest assertion fails. The evidence document records the review of `238033ed6`. |
 | SC-012 | Recompute local hashes after altering a carried amount, the boundary or a charge. A retained post-transition checkpoint refuses each. |
@@ -111,11 +109,12 @@ These files exist at the planning revision.
 | The source layout is the current four tables, one index and `sqlite_sequence`. | The classifier, copy statements, tombstones, v1 fixtures, SC-009 base and published digests. New stored proof fields would change `revocation_log`, the v1 source and the entry hashes. |
 | `VerifiedAnchorProof`, `VerifiedRevocation` and evidence scopes are as now. HF-107 is about this evidence model and asks to keep legacy proof decoding. | `authorize_v2_with_reason`, stored revocation columns, frozen vectors, the oracle, SC-010 and SC-011. |
 | `evaluate_decision` and its two sinks are the only evaluator. | The single-evaluation claim and verdict and reason equality. |
-| `sqlite.rs` (791 lines), `audit.rs` (701), `witness_tests.rs` (1,985) and `mcp_tests.rs` (2,011) are near or over their ceilings. | The module split and the moved test double. Thirteen checkpoint literals in `witness_tests.rs` gain one line each; if other edits pass 2,000, move builders into the new ledger `tests/common/mod.rs`. |
+| `sqlite.rs` (791 lines), `main.rs` in the CLI (766), `anchored.rs` (734), `audit.rs` (701), `witness_tests.rs` (1,985), `receipt_v2_gate_tests.rs` (1,852) and `mcp_tests.rs` (2,011) are near or over their ceilings. | The module split and the moved test double. Coverage rendering for the command line goes in `transition.rs`, and `anchored.rs` only passes the new hashes through. Thirteen checkpoint literals in `witness_tests.rs` gain one line each; if other edits pass 2,000, move builders into the new ledger `tests/common/mod.rs`. |
 | Checkpoint fields and digest are as now. | The new field, both domain prefixes and monotonicity rules. |
 | `LedgerError` variants and the `ReceiptLedger` signatures are as now. | Every match site, test double and enforcement point. |
 | `rusqlite` 0.32 exposes `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`. Recalled from its API; not compiled or looked up here. | Confirm first at implementation. If it is absent, classify through a read-only connection. |
 | HF-910 has no brief in this checkout. | Read it against all requirements before implementation. Its effect is unknown. |
+| `repos.yaml` names base `main`, as the manifest format requires. The local `main` ref in this checkout is `f49a673` and lacks the prerequisites. | Deliver on `delivery/072-hf-110` from `873183a6e` or a later revision that contains it. |
 | `238033ed6` is the integration boundary. | Review later changes to the revocation evaluator and rerun SC-010 on the new base. |
 
 Delivery also needs the ignored C5 folder and builds of `873183a6e` and `04f08b8` with their own lock files. No Rust toolchain was available in this phase, so nothing was built or run.

@@ -47,7 +47,7 @@ cargo test --workspace --all-features --locked
 bash plugins/tests/test-hooks.sh
 ```
 
-The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit`, compares all rows and schema objects, then has a current writer record the next decision and audits the totals.
+The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `873183a6e` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
 ### Coverage
 
@@ -89,9 +89,9 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
 - Old programs from `873183a6e` are refused and every file digest is unchanged.
-- The `04f08b8` program is refused with every row and schema object unchanged, and a current writer then records the next decision.
+- The `04f08b8` program is refused with every row and schema object unchanged. The `873183a6e` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 
-Not covered: byte identity in the sequence described in the [plan](plan.md#open-requirement-defect); programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
+Not covered: programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.

@@ -19,7 +19,7 @@ It does not make carried amounts true. Someone who can rewrite the file can reco
 
 ### Earlier programs
 
-Read from each revision's source. None of these programs was built or run.
+Read from each revision's source. None of these programs was built or run. The table describes a ledger in rollback-journal mode. The [mode sequence](#the-fr-011-mode-sequence) covers the other case.
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
@@ -40,28 +40,50 @@ Run with Python's SQLite 3.46.1 on disposable files holding the two counter tabl
 - With frames left by a killed writer, an ordinary open, read and close changed the main file, because closing checkpoints. With `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` set it stayed byte-identical.
 - While one write-ahead-log connection was open, `PRAGMA journal_mode=DELETE` on a second one failed with `database is locked`.
 
-### The remaining FR-011 sequence
+### The FR-011 mode sequence
 
-On the file left by the `04f08b8` replay, a new connection ran `PRAGMA journal_mode=DELETE`, the first statement of `SqliteLedger::open` that can write. Header bytes returned from 2 to 1 and the file differed from its bytes before the `04f08b8` attempt.
+`SqliteLedger::open` in the rollback-journal revisions runs `PRAGMA journal_mode = DELETE` before it reads the layout. On a file that `04f08b8` has left in write-ahead-log mode it therefore restores the mode and then refuses. `open_existing`, where a revision has it, reads the layout first. No content of the ledger file can change either order. FR-011 allows the rewrite and keeps receipts, revocations, counters, rows and schema objects fixed.
+
+The replay below runs the statements of each kind of program on a stand-in with one counter row and one view. It shows SQLite behavior, not that of the old programs.
 
 ```sh
 python3 -I - <<'EOF'
 import sqlite3, hashlib, os, tempfile
 p = os.path.join(tempfile.mkdtemp(), "l.sqlite")
-def run(*sql):
+def attempt(*sql):
     c = sqlite3.connect(p, isolation_level=None)
     for q in sql:
-        c.execute(q).fetchall()
+        try:
+            c.execute(q).fetchall()
+        except sqlite3.OperationalError as e:
+            print("  refused:", e)
+            break
+    if c.in_transaction:
+        c.execute("ROLLBACK")
     c.close()
+def state(tag):
+    digest = lambda data: hashlib.sha256(data).hexdigest()[:8]
     b = open(p, "rb").read()
-    print(b[18], b[19], hashlib.sha256(b).hexdigest()[:12])
-run("CREATE VIEW receipts AS SELECT 'handfest-ledger-v2' AS ledger_format")
-run("PRAGMA journal_mode=WAL", "CREATE TABLE IF NOT EXISTS receipts (x)")
-run("PRAGMA journal_mode=DELETE")
+    c = sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)
+    content = c.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall()
+    content += c.execute("SELECT * FROM quota_calls").fetchall()
+    c.close()
+    print(tag, b[18], b[19], "file", digest(b), "content", digest(repr(content).encode()))
+attempt("CREATE TABLE quota_calls (mandate_id TEXT PRIMARY KEY, calls INTEGER)")
+attempt("INSERT INTO quota_calls VALUES ('m', 2)")
+attempt("CREATE VIEW receipts AS SELECT 'handfest-ledger-v2' AS ledger_format")
+state("upgraded")
+rollback = ["PRAGMA journal_mode=DELETE", "BEGIN IMMEDIATE",
+            "SELECT receipt_hash FROM receipts ORDER BY seq DESC LIMIT 1"]
+wal = ["PRAGMA journal_mode=WAL", "CREATE TABLE IF NOT EXISTS receipts (x)",
+       "CREATE INDEX IF NOT EXISTS idx_receipts_actor_key ON receipts(actor_key)"]
+for tag, sql in [("rollback", rollback), ("wal", wal), ("rollback", rollback), ("rollback", rollback)]:
+    attempt(*sql)
+    state(tag)
 EOF
 ```
 
-The three lines show versions 1, 2 and 1 with three different digests.
+Run with SQLite 3.46.1, the content digest is the same on every line. The first rollback refusal leaves the file digest unchanged. The write-ahead-log attempt moves the header versions from 1 to 2. The next rollback refusal returns them to 1, with a file digest different from the original. The last refusal leaves it unchanged.
 
 ## Alternatives
 
