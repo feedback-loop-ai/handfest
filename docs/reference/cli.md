@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` on `main` (`38cb248`). All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` on `main` (`38cb248`), except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` on `main` (`38cb248`)
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check, and audit mandates |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, preview-revocation, verify, check, and audit mandates |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |
@@ -150,6 +150,36 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `--witness <none|ots>` — external checkpoint witness backend (default: `none`; `ots` requires `--ledger` and `--features witness-ots`).
 * **Stdout:** With `--out`, prints a JSON recording summary (`{"recorded_in_ledger":true|false,"revocation_id":"sha256:...","status":"revoked"}`); without `--out`, prints the full `SignedRevocation` JSON envelope.
 * **Exit codes:** `0` on success; `1` on error.
+
+### `handfest preview-revocation`
+
+Shows the exact canonical text a revocation would carry, or resolves one timestamp, without signing anything. The two operations are mutually exclusive, take only the options listed here and accept each option once. The command takes no shared signer flag.
+
+**Rendering** builds the canonical `HANDFEST REVOKE v1` text from public values and prints its UTF-8 bytes, including the final LF, as a JSON array of octets.
+
+* `--by-kind <KIND>` — required; `human`, `org`, `agent`, or `service`.
+* `--by-name <NAME>` — required; revoking actor display name.
+* `--by-key <KEY_ID>` — required; reviewed public `KeyId` of the revoking actor. It selects no signer.
+* `--effective <UTC>` — required; `YYYY-MM-DDTHH:MM:SSZ` only. Unix seconds and `now` are refused.
+* Target (specify **exactly one**): `--target-key <KEY_ID>` (`<scheme>:<value>`) or `--target-mandate <DIGEST>` (`sha256:<64-lowercase-hex>`).
+* `--reason <TEXT>` — optional non-empty revocation reason.
+
+**Timestamp check** prints the Unix second of one operand, using the same parser as the validity options of `sign`, `request` and `revoke`.
+
+* `--timestamp-only <TS>` — required for this operation and excludes every rendering option; RFC 3339 UTC or Unix seconds.
+
+Write a value that starts with a minus sign as one argument with an equals sign, for example `--timestamp-only=-4` or `--reason=-text`.
+
+| Case | Exit status | Output |
+| --- | --- | --- |
+| Rendering success | 0 | One LF-terminated line on stdout holding a JSON array of integer octets. Empty stderr. |
+| `--timestamp-only` success | 0 | One LF-terminated canonical decimal integer on stdout. Empty stderr. |
+| `--help` | 0 | Plain-text usage on stdout. |
+| Usage error: unknown or duplicate flag, missing flag value, mixed operations, missing rendering option, both or neither target, non-UTF-8 value | 2 | Plain-text diagnostic on stderr. Empty stdout. |
+| Refused value: timestamp (an explicit empty value included), actor kind, name, KeyId, mandate ID, reason or rendering | 1 | `error: <message>` on stderr. Empty stdout. |
+| Output write or flush failure | 1 | `error: <message>` on stderr where it can still be written. No success status. |
+
+The command only reads its arguments. It opens no home, input file, stdin, ledger, socket, signer, key material or device. A successful preview is neither a grant nor a verified signature. Timestamps cover the core domain from year 0000 through 9999.
 
 ### `handfest verify <SIGNED>... [OPTIONS]`
 Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures, canonical bijection, monotonic lattice narrowing, and revocations. Prints `{"status":"verified","hops":N,"chain_ids":[...]}` to `stdout`.

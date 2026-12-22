@@ -6,6 +6,7 @@ mod keyid;
 mod policy_check;
 mod request;
 mod revoke;
+mod revoke_preview;
 mod sign;
 mod witness;
 
@@ -33,6 +34,7 @@ use crate::revoke::{
     current_utc_unix_seconds, load_and_verify_revocations, run_revoke_cli,
     verify_stored_revocations_signatures, RevokeCliArgs,
 };
+use crate::revoke_preview::{run_preview_revocation_cli, PreviewRevocationArgs};
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
 use crate::witness::{
     cmd_audit, evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
@@ -158,6 +160,8 @@ enum Commands {
     Request(RequestCliArgs),
     /// Signs a canonical HANDFEST REVOKE v1 statement and optionally records it in a ledger.
     Revoke(RevokeCliArgs),
+    /// Previews the canonical text of a revocation, or one resolved timestamp, without signing.
+    PreviewRevocation(PreviewRevocationArgs),
     /// Verifies 1+ signed mandates as a delegation chain (signatures + lattice narrowing + revocations).
     Verify {
         /// Ordered signed mandate JSON files (root first, leaf last).
@@ -304,6 +308,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Commands::Request(args) => run_request_cli(args),
         Commands::Revoke(args) => run_revoke_cli(args),
+        Commands::PreviewRevocation(args) => run_preview_revocation_cli(&args),
         Commands::Verify {
             signed,
             revocations,
