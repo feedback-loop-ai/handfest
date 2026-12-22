@@ -16,7 +16,7 @@ Documented evidence limit: the writer of a journal that SQLite would read throug
 
 A waiting call looks up the lock table at most once per millisecond waited, plus the first time. A blocked reader still asks for the lock every 50 µs.
 
-Documented independence: the crate holds no process-wide lock across a disk call or a connection open, so a ledger whose disk does not answer does not hold back opens and audits of another ledger. Locks inside SQLite and the kernel are not covered.
+Documented independence: the crate holds no process-wide lock across a disk call or a connection open, so a ledger whose disk does not answer does not hold back opens and audits of another ledger. Calls that need the same file wait for one another. Two exceptions are named in the [plan](../plan.md#descriptor-registry-without-disk-calls): the release of unlinked files calls `fstat` on descriptors retained for other ledgers on the same filesystem, which a network filesystem can stall, and the drop of the process's last handle closes every retained descriptor before it returns. Locks inside SQLite and the kernel are not covered.
 
 | Situation | Result | Message |
 | --- | --- | --- |
@@ -75,6 +75,6 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Longest writer wait in one open | about 10.5 s | 5 s |
 | Writable handle behind a lock | asks again after sleeps of up to 100 ms; `database is locked` after 5 s | asks again every 1 ms; same error and bound |
 
-A call on one ledger no longer waits for another ledger's descriptor work or connection open. Under concurrent opens the retained pool can be refused at the cap where serialized callers would have been refused too; a path swapped during an access can exceed it by the accesses in flight.
+A call on one ledger no longer waits for another ledger's descriptor work or connection open, apart from the two exceptions above. The cap of 64 retained descriptors refuses as before. Under concurrency the pool can exceed it by at most the accesses in flight, through a path swapped during an access or a writer that became pending while one ran; that access fails with the cap error. A descriptor whose inode is busy when the last handle drops stays until a later last drop.
 
 Containers usually run outside the initial PID namespace, and macOS has no lock table. There, an abandoned zero-magic journal is still refused at a new open, but it is no longer named as needing recovery, and each such open takes 5 s.

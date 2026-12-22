@@ -4,7 +4,7 @@
 
 Classify a journal with lock evidence, in one bounded gate that every read-only operation passes through. Readers ask again every 50 µs and writers every 1 ms, under the same 5 s. What a slow disk can still exceed is stated, not hidden.
 
-No single lookup decides against an abandoned journal: an open reader returns a snapshot beside an unlisted writer only where the environment rules out a proof of absence, or where every lookup over the whole 500 ms grace missed its own lock. Lookups are 1 ms apart. The descriptor registry's mutex guards memory only, and a claim per inode keeps the protection of SQLite's POSIX locks.
+No single lookup decides against an abandoned journal: an open reader returns a snapshot beside an unlisted writer only where the environment rules out a proof of absence, or where every lookup over the whole 500 ms grace missed its own lock. Lookups are 1 ms apart. The descriptor registry's mutex guards memory only, and a mutex per inode that owns that inode's retained descriptors keeps the protection of SQLite's POSIX locks.
 
 SQLite already separates a hot journal from a writer's journal: it needs a non-empty journal with a non-zero first byte and no RESERVED lock. Handfest's preflight is stricter, because it also refuses a journal whose magic is zeroed. The design keeps that refusal for abandoned journals where the reader can prove no writer holds them, excuses a listed writer, and otherwise follows FR-007. A missing lock table entry alone proves nothing.
 
@@ -115,6 +115,20 @@ Both failures are `killed_writer_journal_with_zeroed_magic_follows_what_the_read
 
 **Review at `26f7d9c`** (`review-780.json`): the ceiling overrun recurred under load 160 to 200. An instrumented copy showed gate calls of 5.47 to 5.99 s, mutex holds up to 916 ms and queues up to 807 ms, and one 2.45 s stall of the SHARED attempt that no crate lock explains. Lookups stalled up to 230 ms. The failing runs' exact elapsed values were not saved.
 
+### Findings of the tasks phase
+
+The tasks phase of this run returned the design of `57d8826` with three findings and changed nothing.
+
+| ID | Finding | Correction |
+| --- | --- | --- |
+| T1, high | The release took shared (`Arc`) handles of retained descriptors and `fstat`ed them unlocked. A drain and a new registration could intervene, and the release's drop was then the last one: a close of a counted inode, which drops SQLite's locks. | Descriptors are never shared. They are reached and closed only under their inode's slot, so no close can follow the protection. |
+| T2, medium | The drain claimed every retained inode at once and ended the claims after closing, so one ledger's close held back another's registration. | One slot at a time, busy slots skipped, none held across another's close. |
+| T3, low | A pending writer does not wait for claims, so an access that reserved nothing could retain at the cap. | It does so and fails closed; the bound is stated as 64 plus the accesses in flight. |
+
+The POSIX step of T1 was checked by the tasks phase with a Python probe: closing a second descriptor of the file removed the listed `WRITE` lock. The interleaving comes from reading the design.
+
+The design relies on `open_conn` taking no file lock, because a writable connection is opened before its registration. Probe in `.brokkr/state/hf910/design-open.2DTxcX` (Python SQLite 3.46.1, rollback-journal database on ext4): `/proc/locks` listed no lock of the process on the file after a read-write or read-only open, and its `READ` lock after the first read. The bundled SQLite differs in version; the held-close test takes its lock after registration and does not depend on this.
+
 ### Where the registry lock is held
 
 Read from `preflight.rs` at the starting commit. The mutex is held across the journal `stat`, the `fstat` of every retained descriptor, the open, read and close of the journal and the ledger header, the read-only `open_conn` and the writable `open_conn`.
@@ -153,7 +167,9 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 - A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls can leave two. No probability is claimed.
 - A call that had a proof of absence and then only misses refuses a healthy writer at 5 s as writer not established. This takes a table that missed the writer once while listing the reader, then missed the reader for seconds.
 - A new open with unprovable evidence samples the journal every 1 ms, not 50 µs, while SQLite grants it the lock.
-- The claim per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
+- The slot per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
+- The release still calls `fstat` for other ledgers on the same filesystem, and the process's last handle drop closes for all of them. Both are stated limits.
+- A descriptor skipped by a drain because its slot was busy stays until a later last drop.
 - A 50 µs poll wakes a blocked reader up to 100,000 times in the worst case. It does not guarantee a turn, because SQLite has no queue for readers. The campaign measures whether it is enough.
 - A principal with write access to the database can hold a lock and excuse a journal. That principal can already delete the journal or rewrite the ledger.
 
@@ -182,6 +198,9 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 | Accept after N consecutive misses | A count has no time basis: stalls and churn cluster misses, and the specification defines the grace. |
 | Skip the lookup, not the pause, when the last one was under 1 ms ago | Keeps 50 µs sampling, but adds a pass kind that observed nothing, needs its own deadline rule and takes SHARED twenty times more often beside the writer. |
 | Keep one `Unknown` answer and let the gate infer the reason | The gate cannot tell an unprovable environment from a missed own lock, and the `shared_held` wiring stays unobservable. |
+| A claim per inode with a condition variable, the descriptors shared as `Arc` handles (the `57d8826` design) | T1 to T3 above: the protection depended on every holder of a handle keeping the claim, which nothing enforced. |
+| Keep the claims, one inode at a time, and forbid a handle to outlive its claim (the correction the tasks phase proposed) | Meets the findings, but still needs the claim set, the waiters and a guard that restores descriptors on every path. A mutex that owns the descriptors gives the same waits and lets the compiler enforce the rule. |
+| Release only the descriptors opened from the probed journal's own path | Touches no other ledger's file, but needs an index from path to inode, breaks an existing retention test that releases through another journal, and leaves a descriptor behind for a ledger never probed again. |
 | Move only the journal probe out of the registry mutex | Header reads, connection opens and closes would still hold it. |
 | A read-write lock on the registry | A slow reader of the lock still blocks every registration. |
 | Try the registry lock until the call's deadline, then refuse | Unrelated reads would fail instead of complete. |

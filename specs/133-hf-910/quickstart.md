@@ -24,8 +24,8 @@ cargo test -p handfest-ledger --locked --lib read_gate:: -- --nocapture
 cargo test -p handfest-ledger --locked --lib writer_lock::
 cargo test -p handfest-ledger --locked --lib preflight::
 
-# Each of these sites may take the registry mutex for memory only.
-git grep -n 'lock_registry' -- crates/handfest-ledger/src
+# Each lock_registry site may hold the registry mutex for memory only. No slot is waited for inside one.
+git grep -n -e 'lock_registry' -e 'try_lock' -e '\.lock()' -- crates/handfest-ledger/src/preflight.rs crates/handfest-ledger/src/handle_registry.rs
 ```
 
 ### Full-binary campaign (SC-002)
@@ -189,6 +189,7 @@ The summary must name the ledger of every measured test for its revision. A miss
 | Killed writer, zeroed magic, one proof then only misses | snapshot on a reader | `Storage`, `writer not established:`, at the bound |
 | Live writer, table that sometimes omits it | snapshot on a reader | snapshot, no recovery report |
 | Journal open or writable open of one ledger held back | not applicable | another ledger is opened and verified while it is held |
+| Release `fstat` or drain close of one inode held back | not applicable | another ledger opens; a first registration of that inode waits, and its SQLite lock is seen by another process afterwards |
 | No descriptor left at the journal or header open | `Integrity` | `Storage` |
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
@@ -199,7 +200,7 @@ The gate tests also run the zeroed-magic cases with supplied, withheld and inter
 
 - On the campaign host, candidate gates and campaigns report zero failures and no `NOT RUN` line. Any failure is recorded with its full log and reported, including one that looks unrelated. Base failures there are reported and do not count against SC-002.
 - On the development host, a lock wait over the bound in a preserved test, or in the back-to-back test on disk, is reported with its log and meets no criterion ([plan](plan.md#where-each-check-runs)). A call that returns the right error a second or more after the bound is not one of these: it is a defect.
-- The `lock_registry` sites each take the mutex for memory only. Reading them is a check beside the held-call tests, not in place of them.
+- The `lock_registry` sites each hold the mutex for memory only, and no thread takes a second slot. Reading them is a check beside the held-call tests, not in place of them.
 - The lookup-count test prints its count and elapsed time; the count is at most the elapsed milliseconds plus one.
 - The recorded base stage A holds the required disk failures.
 - Memory results are listed but support no reliability claim.

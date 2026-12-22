@@ -100,36 +100,38 @@ So recovery is never reported from one observation or on an inconclusive lookup,
 
 ### Descriptor registry
 
-One process-wide mutex guards these values. It is never held across a filesystem call or a connection open.
+Two levels. The registry mutex guards memory only and is never held across a filesystem call or a connection open. A slot is the mutex of one file identity; it is held across that file's disk calls.
 
-| Value | Meaning |
-| --- | --- |
-| `counts` | open handles per `FileIdentity` |
-| `active_writers` | pending and open writable handles |
-| `deferred_fds` | retained descriptors per `(dev, ino)`, shared (`Arc`), counted by the cap of 64 |
-| `reader_journal_fds` | the same for journals probed by an open reader, not counted |
-| claimed | inodes with a raw access or a close in flight, each marked whether it reserves a slot |
-| released | condition variable signalled when a claim ends |
+| Value | Where | Meaning |
+| --- | --- | --- |
+| `counts` | registry | open handles per `FileIdentity` |
+| `active_writers` | registry | pending and open writable handles |
+| `deferred_fds` | registry | per `(dev, ino)`, the number of retained descriptors, counted by the cap of 64; an inode with none has no entry |
+| `reader_journal_fds` | registry | the same for journals probed by an open reader, not counted |
+| reserved | registry | places taken by raw opens that will retain and have not decided yet |
+| slots | registry | per `(dev, ino)`, a reference to its slot |
+| the two descriptor lists | slot | the retained descriptors themselves, never shared and removed only to be closed under this slot |
 
 Invariants:
 
-1. A descriptor is closed only while its inode is claimed by the closing thread, or when it has no link and no handle counts it.
-2. A first count is added only while its inode is unclaimed. A further count of an already counted ledger is added in the critical section that found it counted; no close of a counted inode can be pending. With invariant 1, no descriptor of a registered file is closed while the registration lasts.
-3. An entry of a claimed inode is never removed by a drain or a release.
-4. No thread waits for a claim while it holds one.
-5. The capacity check counts retained entries plus reserved slots. The pool can exceed 64 only through paths swapped during a raw access, by at most the accesses then in flight.
+1. A raw descriptor of a file is closed only by a thread that holds the slot of the descriptor's own inode, and only after finding under the registry mutex that no handle counts that inode or that there is no writer and no count at all.
+2. A first count is added only while holding the inode's slot. A further count of an already counted ledger is added in the critical section that found it counted. With invariant 1, no descriptor of a registered file is closed while the registration lasts.
+3. The registry's numbers equal the lengths of the slot's lists. Both change only while the slot is held and under the registry mutex.
+4. A thread holds at most one slot, and never waits for a slot while holding the registry mutex.
+5. Slot references are cloned only under the registry mutex. A slot is removed only when its lists are empty and no other reference exists, so one inode has at most one slot in use.
+6. The capacity check counts retained descriptors plus reserved places. The pool is at most 64 plus the raw accesses in flight, which a path swapped during an access, or a writer becoming pending between check and decision, can reach.
 
-Which descriptor is retained is unchanged: whenever `active_writers > 0`, the inode is counted or already retained. An open reader's journal descriptor goes to `reader_journal_fds` instead.
+Which descriptor is retained is unchanged: whenever `active_writers > 0`, the inode is counted or already retained. An open reader's journal descriptor goes to the second list instead.
 
 | Raw open | Order |
 | --- | --- |
-| Journal, `Reader` | reuse a descriptor of that inode from either set; else open without a capacity check |
-| Journal, `Open`, and every ledger header | reuse from `deferred_fds`; else the capacity check; else reuse from `reader_journal_fds`; else open |
+| Journal, `Reader` | reuse a descriptor of that inode from either list; else open without a capacity check |
+| Journal, `Open`, and every ledger header | reuse from the capped list; else the capacity check; else reuse from the other list; else open |
 
-Release: before a journal raw open, entries on that journal's device whose descriptors have no link and whose inode is uncounted and unclaimed are removed and closed.
+Release: before a journal raw open, for each inode on that journal's device that retains a descriptor and is not counted, one at a time and skipping a busy slot: if none of its descriptors has a link and it is still uncounted, they are closed.
 
-Drain: when a dropped handle or a failed pending writer leaves no writer and no count, every unclaimed entry of both sets is claimed, removed and closed, and the claims end.
+Drain: when a dropped handle or a failed pending writer leaves no writer and no count, each slot is taken in turn, skipping a busy one. Under the slot the drain rechecks that there is still no writer and no count, stops if either exists, and closes that slot's descriptors.
 
-On Unix, reads of a shared descriptor are positional from offset 0, so two readers have no seek position to share.
+A descriptor is used by one thread at a time, so it is rewound and read as before. Platforms without retained descriptors have no slots.
 
 A linked journal retained for an open reader stays until the last handle drops or it is unlinked. If something with write access keeps old journals linked under other names and the process runs out of descriptors, the next open fails and the call refuses with `Storage`.
