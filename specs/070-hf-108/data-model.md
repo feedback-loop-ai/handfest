@@ -2,7 +2,7 @@
 
 ## State and constraints
 
-Nothing new is persisted. The ledger schema, receipt encoding and stored rows are unchanged. A policy denial is an existing `Deny` receipt whose reason text has the grammar in [contracts](contracts/README.md#cause-grammar).
+Nothing new is persisted. The ledger schema, receipt encodings and stored rows are unchanged. A policy denial is an existing v1 `Deny` receipt, the format the ledger writes, whose reason text has the grammar in [contracts](contracts/README.md#cause-grammar).
 
 ### Policy document
 
@@ -59,7 +59,7 @@ Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForb
 ### Ruling
 
 1. Run the existing gate. A denial is returned as it is.
-2. Select the rules whose tenant equals the binding's tenant (absent equals absent), whose resource kind and pattern match and whose actions match. None gives `NoApplicableRule`. `ResourceSel::matches` compares the ID pattern alone, so the kind is compared separately, as `gate.rs` does. One private helper compares tenant, kind and action for both the ruling and discovery.
+2. Select the rules whose tenant equals the binding's tenant (absent equals absent), whose resource kind and pattern match and whose actions match. None gives `NoApplicableRule`. `ResourceSel::matches` compares the ID pattern alone, so the kind is compared separately, as the existing gate does in `gate/evaluation.rs`. One private helper compares tenant, kind and action for both the ruling and discovery.
 3. If the root signer key is missing from any selected owner set, give `UntrustedOwnerRoot`.
 4. For every hop from 0 to the leaf, whether or not a requirement selects it and also when every `require` is empty, inspect its attached evidence. The first error gives `EvidenceBinding` for that hop. A grant with no attachment gives no error.
 5. Unite the selected requirements into a sorted set of `(hop index, requirement)`. `root` is 0, `leaf` is the last index, `every` is all of them.

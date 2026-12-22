@@ -20,15 +20,16 @@ Resolution happens before any ledger open, listener, upstream start or credentia
 | --- | --- |
 | neither choice | `trust_choice_missing` |
 | both | `trust_choice_conflict` |
-| tenant with `--unpinned` or with a single-tenant policy | `trust_tenant_forbidden` |
+| tenant with `--unpinned` | `trust_tenant_forbidden` |
 | tenant outside the allowed characters | `trust_tenant_invalid` |
 | file missing, unreadable or not a regular file | `trust_policy_unreadable` |
 | over 1 MiB | `trust_policy_too_large` |
 | unknown `schema` | `trust_policy_version` |
 | any other document fault | `trust_policy_invalid` |
 | multi-tenant policy without a tenant | `trust_tenant_required` |
+| single-tenant policy with a tenant | `trust_tenant_forbidden` |
 
-A code groups related faults. `TrustConfigError` keeps the exact `TrustPolicyError` as its source and `message` is that variant's text, so each fault in the [data model](../data-model.md#policy-document) stays distinct. The single-tenant case of `trust_tenant_forbidden` is found after the document loads, so a tenant with forbidden characters beside a single-tenant policy is `trust_tenant_invalid`. With `--unpinned` any tenant is `trust_tenant_forbidden`, whatever its characters. The first two messages name both choices. The file is opened without blocking, using the existing `UNIX_O_NONBLOCK` flag, and read to at most one byte past the limit.
+A code groups related faults. `TrustConfigError` keeps the exact `TrustPolicyError` as its source and `message` is that variant's text, so each fault in the [data model](../data-model.md#policy-document) stays distinct. The last two rows are found after the document loads, so a tenant with forbidden characters beside a single-tenant policy is `trust_tenant_invalid`. With `--unpinned` any tenant is `trust_tenant_forbidden`, whatever its characters. The first two messages name both choices. The file is opened without blocking, using the existing `UNIX_O_NONBLOCK` flag, and read to at most one byte past the limit.
 
 Each surface keeps its error envelope, on `stderr` with exit 1:
 
@@ -98,11 +99,14 @@ HttpProxy::with_trust_policy(self, TrustBinding) -> Self
 
 A trusted embedding server serving several tenants holds one binding per tenant and chooses from its own authenticated context.
 
+`TrustRuling::receipt` is the v1 `DecisionReceipt` that the ledger writes. The rule has no v2 variant: `authorize_v2`, `authorize_v2_with_revocations` and `build_denial_receipt_v2` take no policy, and a v2 refusal code has no value for a policy cause.
+
 ## Compatibility
 
 | Item | Effect |
 | --- | --- |
-| Grants, revocations, KeyIds, mandate IDs, receipt and checkpoint bytes, schema, rows | Unchanged |
+| Grants, revocations, KeyIds, mandate IDs, v1 and v2 receipt bytes, checkpoint bytes, schema, rows | Unchanged |
+| v2 receipt evaluators and builder | Unchanged and policy-free. No ledger or surface uses them |
 | Existing public functions, traits, structs and enum variants | Unchanged signatures and behavior |
 | `handfest check`, the three enforcement points, the hook | **Breaking:** an invocation without a choice now refuses |
 | Exit codes and decision JSON | Unchanged |

@@ -8,11 +8,13 @@ One pure rule in `handfest-core` wraps the existing evaluator. It runs the exist
 
 The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus three specification commits. `b4efefd` and `7b5c7f9` corrected it. `b958006` and `31d2a27` then carried into it the discovery rule of specification commit `69e2cfa` and the shared case table. This revision follows the review of the nine artifacts at `ba9aab6` and the specification commits `039f131`, `7724978` and `bd5797c`; [First review findings](#first-review-findings) records where each finding is settled. No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
 
+The planning revision is `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merges main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906. The commits after it change only this change directory. The design was rechecked against that source by reading it and the Git history; [Recheck on the planning revision](#recheck-on-the-planning-revision) records what changed. Between the draft revision `3581cdd17` and main `77b81c1` no ledger, CLI, PEP or proxy product source differs, the witness and revocation forwarding code included. The one change to revocation behavior is the HF-102 cutoff rule in core.
+
 ### Current behavior and planned change
 
 | Existing source | Behavior on this revision | Planned change |
 | --- | --- | --- |
-| `crates/handfest-core/src/gate.rs` `authorize_with_revocations`, private `build_receipt` | Checks chain, revocations, syntax and each hop's terms. No owner or evidence rule | Widen `build_receipt` to `pub(crate)` and add the unpinned note to the public rustdoc. The rule itself goes in a new module |
+| `crates/handfest-core/src/gate.rs` `authorize_with_revocations`, private `build_receipt`; `gate/evaluation.rs` `evaluate_decision` | The evaluator checks chain, revocations, syntax and each hop's terms. No owner or evidence rule. `gate.rs` holds the entry points for both receipt formats; the ledger's two calls, `authorize_with_revocations` and `build_denial_receipt`, produce v1 through `build_receipt`. `authorize_v2` and `authorize_v2_with_revocations` produce `ReceiptV2` and no ledger or surface calls them | Widen `build_receipt` to `pub(crate)` and add the unpinned note to the public rustdoc, the two v2 evaluators included. The rule itself goes in a new module and leaves `gate/evaluation.rs` unedited |
 | `crates/handfest-core/src/evidence.rs` `VerifiedMandate::satisfies`; `evidence/properties.rs` `EvidenceRequirement` | Answers six inquiries. The derived order of the enum equals the order under Terms in the specification | Consumed unchanged |
 | `crates/handfest-core/src/ast/mod.rs` `ActionPat`, `ResourceSel`, `KeyId`; `exact_json.rs` `parse_exact_json`, `reject_unknown_keys` | Grant matching and strict JSON with duplicate-key refusal | Reused to decode and match the policy |
 | `crates/handfest-ledger/src/sqlite.rs` `evaluate_and_record_atomic` | Runs the gate inside `BEGIN EXCLUSIVE`, inserts the receipt and charges on permit | Move the transaction body to a child module `sqlite_eval.rs`, declared by `#[path]` as `sqlite_tests.rs` is, that takes an optional binding |
@@ -38,7 +40,7 @@ The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 ca
 | Compatibility inputs | `crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json`, `scripts/hf108-compat-capture.py` |
 | Operator material | `plugins/trust-policy.example.json`, `docs/reference/trust-policy.md` |
 
-All other paths in [repos.yaml](repos.yaml) exist on this revision. Many of them change only because every existing invocation must now add one setting.
+All other paths in [repos.yaml](repos.yaml) exist on the planning revision. Many of them change only because every existing invocation must now add one setting. The recheck added three documents to the manifest: `docs/guides/folder.md`, `docs/reference/decision-receipts.md` and `docs/reference/verified-evidence.md`.
 
 ### Trust boundaries
 
@@ -62,12 +64,12 @@ An agent that can edit the launcher configuration or the policy file controls th
 | FR-006 | Selectors resolve against the actual chain length at each decision. Each selected hop is asked on its own grant's attachment only. |
 | FR-007 | [Every hop](#binding-on-every-hop) is checked for binding before any requirement, whether or not a rule selects it, and the first error is the `evidence_binding` cause with the typed error. Only `EvidenceDecision::Satisfied` passes a requirement. Evidence reaches the decision because the CLI and all three enforcement points, including reload, keep the verifier's `VerifiedMandate` values whole. |
 | FR-008 | The wrapper returns the existing verdict and receipt untouched unless the existing verdict is a permit. Pre-decision denial paths do not consult the policy. Policy causes are ordered by stage: no applicable rule, untrusted owner root, binding at the lowest failing hop, then unmet evidence by `(hop, requirement)` in a sorted set. |
-| FR-009 | The ledger runs the wrapped rule inside the exclusive transaction. A refusal is an ordinary `Deny` receipt, so the existing code skips every counter update, never reaches execution or credential loading, and audits as before. |
+| FR-009 | The ledger runs the wrapped rule inside the exclusive transaction. A refusal is an ordinary v1 `Deny` receipt, built by the producer the ledger's gate call already uses, so the existing code skips every counter update, never reaches execution or credential loading, and audits as before. |
 | FR-010 | `TrustDenial` holds the policy identity, tenant and `TrustCause`. A binding cause names its hop and no requirement. Its `Display` is the only source of the reason text and contains no caller-supplied text. The identity is the SHA-256 of the exact policy bytes. The engine and ledger return the typed value beside the decision. |
 | FR-011 | One core rule, one format and one flag resolver. The engine only accepts a binding when its ledger implements `TrustPolicyLedger`, so an unsupporting backend fails to compile. The binding is held by the engine and survives chain replacement. MCP discovery omits a tool when refusal is certain in the sense FR-011 defines, by the pattern test under [Discovery foreclosure](data-model.md#discovery-foreclosure). The hook enforces the exactly-one rule itself, so an older binary cannot make it unpinned, and refuses an unrecognized unpinned value with `trust_unpinned_invalid`. The policy applies in [every witness setting](#witness-settings). |
 | FR-012 | All additions are new items. No existing type gains a field and no existing enum gains a variant. Receipts, schema and stored rows are untouched. An admitted request returns the gate's own receipt. |
-| FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. Those entry points are `authorize` and `authorize_with_revocations` in core `gate.rs`; the evaluation methods of `ReceiptLedger` and `TransactionalLedger` in ledger `lib.rs` and of `SqliteLedger` in `sqlite.rs`; `GateEngine::new` and `ledger_mut` in `engine.rs`; `McpProxy::new`, `from_chain_files` and `from_chain_files_with_verifier`; and `HttpProxy::new`. |
-| FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, CLI reference, security model, architecture, status and plugin guides link to it and add the setting to their commands. Adding is not enough: the security model's root-pinning statement, the two dependency graphs and the CLI reference's error and code lists become false and are rewritten, as under [Documentation corrections](#documentation-corrections). |
+| FR-013 | Unpinned mode takes the existing calls with no wrapper. The option's help text, the reference documents and the rustdoc of the policy-free entry points say that they establish no owner binding and no evidence requirement. Those entry points are `authorize`, `authorize_with_revocations`, `authorize_v2` and `authorize_v2_with_revocations` in core `gate.rs`; the evaluation methods of `ReceiptLedger` and `TransactionalLedger` in ledger `lib.rs` and of `SqliteLedger` in `sqlite.rs`; `GateEngine::new` and `ledger_mut` in `engine.rs`; `McpProxy::new`, `from_chain_files` and `from_chain_files_with_verifier`; and `HttpProxy::new`. |
+| FR-014 | `docs/reference/trust-policy.md` holds format, combination, precedence, causes, codes, both examples, the migration setting, the scheme matrix, restart and limits. README, quickstart, folder guide, CLI reference, security model, architecture, status, decision-receipt and verified-evidence references and plugin guides link to it, and those with commands add the setting to them. Adding is not enough: the security model's root-pinning statement, the architecture dependency graph and the CLI reference's error and code lists become false and are rewritten, and the descriptions of policy-free entry points gain the unpinned limit, as under [Documentation corrections](#documentation-corrections). |
 
 ### Hook suite
 
@@ -85,24 +87,36 @@ One existing list changes meaning under that edit. `missing-now-value` inserts `
 
 ### Documentation corrections
 
-Besides the new reference, links and added settings, these existing statements stop being true. Line numbers are those of this revision.
+Besides the new reference, links and added settings, these existing statements stop being true. Line numbers are those of the planning revision.
 
 | Where | Statement today | Correction |
 | --- | --- | --- |
 | `docs/security-model.md:124` | Multi-tenant root allowlists and minimum `AssuranceLevel` requirements are not yet enforced by the gate | With a trust policy, a root signer that is not a listed owner is refused and an action can require verified evidence. Keep the part that stays true: no requirement over `AssuranceLevel` labels is enforced, and unpinned operation and the policy-free library entry points check neither owner nor evidence |
-| `ARCHITECTURE.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 52 to 55) | `handfest-cli` depends on approver, anchors, ledger and core | Add `CLI --> PEP` |
-| `ARCHITECTURE.md:139` | `tools/list` filters by chain, mapped action, resource kind, optional static ID and decidable predicates | Add the trust policy, when one is configured, to the information consulted before a call |
-| `README.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 384 to 387) | The same | Add `CLI --> PEP` |
+| `ARCHITECTURE.md`, graph under "Current Workspace Dependency Graph" (`CLI -->` edges at lines 89 to 92) | `handfest-cli` depends on approver, anchors, ledger and core | Add `CLI --> PEP` |
+| `ARCHITECTURE.md:176` | `tools/list` filters by chain, mapped action, resource kind, optional static ID and decidable predicates | Add the trust policy, when one is configured, to the information consulted before a call |
 | `docs/reference/cli.md:5` | The structured JSON errors of `handfest check` are the mapping failure and the ledger failure | Add `trust_config_failed` |
 | `docs/reference/cli.md:225`, `:252`, `:276` | Closed startup code lists for MCP, exec and HTTP | Add to each list, on its existing line, the nine codes of the [resolution table](contracts/README.md#binaries) |
 
-The list of trusted operator inputs at `docs/security-model.md:17` becomes incomplete; add the trust policy, the tenant and the unpinned choice. The four command synopses and flag descriptions of `docs/reference/cli.md` gain the new flags as part of adding the setting. [Documentation checks](quickstart.md#4-documentation-checks) fail while a false statement remains; the documentation proof runs them beside the documented commands.
+`README.md` has no dependency graph and no command of a gated binary on the planning revision, so it has no graph correction and no documentation check for one. It only gains the link and the unpinned limit.
 
-These came from a keyword search of the architecture, README, security model, status, CLI reference, evidence reference and plugin guides, and a reading of the matched passages. The evidence reference has no statement that this change falsifies. The retrospective records under `specs/001` to `specs/062` describe their own snapshot and stay unchanged. All the files above are already in [repos.yaml](repos.yaml).
+These statements stay true but become incomplete.
+
+| Where | Addition |
+| --- | --- |
+| `docs/security-model.md:17`, trusted operator inputs | The trust policy, the tenant and the unpinned choice |
+| `docs/security-model.md:53`, `Ledger->>Core: authorize(...)` in the sequence diagram | The configured trust policy, on the same message line |
+| `ARCHITECTURE.md:32`, the `CORE` node of the diagram "From signed text to a decision" | The diagram shows enforcement with no policy step; name the configured trust policy in that node |
+| `ARCHITECTURE.md:129`, `:155`, `:167`, the gate, `SqliteLedger` and `GateEngine` bullets | The trust-policy path, and that the calls without a policy establish no owner binding and no evidence requirement |
+| `docs/reference/decision-receipts.md:13`, the v2 evaluators | They take no trust policy, establish no owner binding and no evidence requirement, and a v2 receipt has no policy cause |
+| `docs/reference/verified-evidence.md:37`, legacy callers | `authorize`, `authorize_with_revocations` and the `SqliteLedger` methods named there take no trust policy, with the same limit |
+
+`docs/guides/folder.md` runs `handfest check` at lines 110 and 119 and starts `handfest-mcp` from an argument list at lines 196 to 207. All three refuse without the added setting. The four command synopses and flag descriptions of `docs/reference/cli.md` gain the new flags in the same way. [Documentation checks](quickstart.md#4-documentation-checks) fail while a false statement or a missing addition remains; the documentation proof runs them beside the documented commands.
+
+These came from a keyword search of the architecture, README, security model, status, CLI, decision-receipt and verified-evidence references, guides and plugin guides, and a reading of the matched passages. The retrospective records under `specs/001` to `specs/062` describe their own snapshot and stay unchanged. All the files above are in [repos.yaml](repos.yaml).
 
 ### Binding on every hop
 
-For a permit of the existing gate, the policy asks each hop in order, `0` to the leaf, to inspect its attached evidence before it looks at any requirement. It uses the public `VerifiedMandate::inspect` with one fixed category and discards the status: RA-1 states that the inquiry returns a binding error for any grant that carries evidence, whichever category is asked, and `inspect` returns absent without an error for a grant that carries none. A private helper in `trust.rs` is its one home, so `evidence.rs`, which HF-107 still has under review, is not edited. The requirement stage then passes a pair only on `matches!(…, Ok(EvidenceDecision::Satisfied))`. An error cannot occur there after the first stage on the same borrowed values, and if it did it would refuse as unmet, so there is no unreachable arm. The cause grammar and `TrustCause::EvidenceBinding` carry a hop and an error, no requirement.
+For a permit of the existing gate, the policy asks each hop in order, `0` to the leaf, to inspect its attached evidence before it looks at any requirement. It uses the public `VerifiedMandate::inspect` with one fixed category and discards the status: RA-1 states that the inquiry returns a binding error for any grant that carries evidence, whichever category is asked, and `inspect` returns absent without an error for a grant that carries none. A private helper in `trust.rs` is its one home, so the policy stays a consumer of the shipped HF-107 interface, and the verified-evidence module, a security boundary with its own proofs, is not edited for one caller. The requirement stage then passes a pair only on `matches!(…, Ok(EvidenceDecision::Satisfied))`. An error cannot occur there after the first stage on the same borrowed values, and if it did it would refuse as unmet, so there is no unreachable arm. The cause grammar and `TrustCause::EvidenceBinding` carry a hop and an error, no requirement.
 
 ### Witness settings
 
@@ -115,6 +129,26 @@ For a permit of the existing gate, the policy asks each hop in order, `0` to the
 
 The enforcement points construct no witnessed ledger on this revision. The witnessed `check` tests are compiled under `cfg(all(feature = "witness-ots", unix))`, run only with `--features witness-ots` or `--all-features`, and put a disposable `ots` stub on `PATH`. The stub is the script that `install_fake_ots_path` in `witness_cli_tests.rs` writes today. It moves to `tests/common/fake_ots.rs`, included by both test files through `#[path]`, so it has one home. `witness.rs` is inside coverage and guard removal.
 
+### Revocation forwarding
+
+A call that passes an empty set on a policy-bound path would permit and charge a revoked grant while every other check stays green. These are the calls that carry revocations toward a permit, at their lines on the planning revision. Each has a control in the [guard table](quickstart.md#guard-removal). Pre-gate denials and the discovery status check cannot permit, and no surface uses the v2 evaluators.
+
+| Call | Forwarding call | Where | Named test |
+| --- | --- | --- | --- |
+| 1 | `check` without a witness | `crates/handfest-cli/src/main.rs:611`, `witness.rs:153` | `hf108_check_forwards_revocations` |
+| 2 | `check --witness ots` | `witness.rs:174` | `hf108_check_witnessed_forwards_revocations` |
+| 3 | Witnessed ledger, `Disabled` return | `crates/handfest-ledger/src/anchored.rs:172`, planned in `anchored_trust.rs` | `hf108_witness_forwards_revocations` |
+| 4 | Witnessed ledger, atomic evaluation | `anchored.rs:194`, planned in `anchored_trust.rs` | `hf108_witness_forwards_revocations` |
+| 5 | Recorded revocations loaded in the transaction | `crates/handfest-ledger/src/sqlite.rs:251`, planned in `sqlite_eval.rs` | `hf108_ledger_revocation_refused` |
+| 6 | Supplied revocations merged with the recorded ones | `sqlite.rs:252`, planned in `sqlite_eval.rs` | `hf108_ledger_static_revocation_refused` |
+| 7 | Merged set passed from the transaction to the rule | `sqlite.rs:254`, planned in `sqlite_eval.rs` | `hf108_ledger_revocation_refused`, `hf108_ledger_static_revocation_refused` |
+| 8 | Rule into the existing gate | planned in `crates/handfest-core/src/trust.rs` | `hf108_rule_forwards_revocations` |
+| 9 | Engine into the ledger | `crates/handfest-pep/src/engine.rs:176` | `hf108_engine_forwards_revocations` |
+| 10 | Engine builder | `engine.rs:82` | `hf108_engine_forwards_revocations` |
+| 10 | MCP proxy builder and binary | `crates/handfest-mcp/src/proxy.rs:123`, `main.rs:259` | `hf108_mcp_forwards_revocations`, `hf108_mcp_binary_forwards_revocations` |
+| 10 | Exec binary | `crates/handfest-exec/src/main.rs:223` | `hf108_exec_binary_forwards_revocations` |
+| 10 | HTTP proxy builder and binary | `crates/handfest-http/src/proxy.rs:148`, `main.rs:228` | `hf108_http_forwards_revocations`, `hf108_http_binary_forwards_revocations` |
+
 ### Check command split
 
 `run` in `main.rs` is 100 lines, so three more fields and a resolver call cannot stay there. `Commands::Check` becomes `Check(check::CheckCliArgs)`, a `clap` `Args` struct, as `Init`, `Request` and `Revoke` already are. The field names and `#[arg]` attributes move unchanged, so the requires and conflicts rules stay as they are, and the arm in `run` becomes one line. `check.rs` owns `CheckCliArgs`, `CheckArgs`, `CheckSource`, `resolve_check_source` and `cmd_check`, and takes a helper that only `cmd_check` uses together with its tests or leaves it where it is. A child module can reach the private helpers that stay in `main.rs`. `cmd_check` is 91 lines, so the printing of the permit or deny JSON moves into its own function in `check.rs` when flag resolution is added. No test constructs `Commands::Check`.
@@ -125,7 +159,7 @@ Two unit test files inside product source directories build the argument structs
 
 | File | What it builds | Edit | Lands with |
 | --- | --- | --- | --- |
-| `crates/handfest-cli/src/main_tests.rs` | `CheckArgs` literals at lines 1338 and 1480, passed to `cmd_check` | Choose unpinned and name the types at their new `check` paths. Assertions unchanged, also for a test that moves to `check_tests.rs` | Step 4 |
+| `crates/handfest-cli/src/main_tests.rs` | `CheckArgs` literals at lines 1319 and 1463, passed to `cmd_check` | Choose unpinned and name the types at their new `check` paths. Assertions unchanged, also for a test that moves to `check_tests.rs` | Step 4 |
 | `crates/handfest-http/src/main.rs`, `mod tests` | `StartupFixture::base_cli`, whose `Cli` literal is at line 403, passed to `build_proxy` and `run` | Choose unpinned. Assertions unchanged | Step 6 |
 
 The unit tests of `handfest-mcp` and `handfest-exec` `main.rs` build no `Cli` value and call neither `build_proxy` nor `run`. Both edited files are already in `repos.yaml`.
@@ -148,7 +182,7 @@ The unit tests of `handfest-mcp` and `handfest-exec` `main.rs` build no `Cli` va
 
 The policy rule stays in `#![no_std]` core with `alloc` and the existing SHA-256 dependency. File reading stays in `handfest-pep`, persistence in the ledger and rendering at each surface. No external crate is added; `handfest-cli` gains the internal `handfest-pep` dependency, which changes `Cargo.lock`. Errors are typed, closed sets are matched exhaustively, and no lint suppression is planned. See the [house rules](../../docs/house-rules.md).
 
-File ceilings on this revision drive three splits. `crates/handfest-cli/src/main.rs` is 797 lines, `crates/handfest-ledger/src/sqlite.rs` 791 and `crates/handfest-core/src/gate.rs` 769, against 800. `crates/handfest-mcp/tests/mcp_tests.rs` is already 2011 lines against 2000, so its binary tests move to `mcp_bin_tests.rs` with shared fixtures in `tests/common/mod.rs` rather than growing it. `crates/handfest-cli/src/main_tests.rs` (1994) loses its `check` tests to `check_tests.rs`. `plugins/tests/test-hooks.sh` (1858) sources the new trust script.
+File ceilings on the planning revision drive the splits. `crates/handfest-cli/src/main.rs` is 797 lines and `crates/handfest-ledger/src/sqlite.rs` 791, against 800, so `check` and the transaction body move out. `crates/handfest-ledger/src/anchored.rs` is 734, so the witnessed policy path goes in its own module. `crates/handfest-core/src/gate.rs` is 469 since its evaluator moved to `gate/`, and needs no split; the rule is a separate module for cohesion. `crates/handfest-mcp/tests/mcp_tests.rs` is already 2011 lines against 2000, so its binary tests move to `mcp_bin_tests.rs` with shared fixtures in `tests/common/mod.rs` rather than growing it. `crates/handfest-cli/src/main_tests.rs` (1991) loses its `check` tests to `check_tests.rs`. `plugins/tests/test-hooks.sh` (1858) sources the new trust script.
 
 One stated exception to package independence: CLI, MCP, exec and HTTP tests include `crates/handfest-pep/tests/common/trust_cases.rs` by relative `#[path]`, to keep a single case table.
 
@@ -211,7 +245,7 @@ The last five rows are the altered-result cases: a public proof field of the nam
 
 The `P` signer is a disposable software key. It uses only existing public items: `Ed25519Keypair` as a `MandateSigner` for the raw signature, `Fido2AssertionEnvelope::encode`, `format_fido2_ed25519_key_id` and `MandateId::sha256` for the two digests. No dependency is added. The label states that no real gesture took place.
 
-In both revoked rows the policy admits the chain, so a policy-bound call that drops the revocations turns the denial into a permit. The core rule receives either revocation in its snapshot argument. Every other surface that reaches `revoked_static` passes it through its own revocation option or `with_revocations`, and the test first asserts that the ledger holds no revocation. Each witness setting runs both rows.
+In both revoked rows the policy admits the chain, so a policy-bound call that drops the revocations turns the denial into a permit. The revocation's cutoff, the later of its `EFFECTIVE` time and the start of its proof window, is at or before the evaluation time, or HF-102's rule leaves it inactive. On a witnessed ledger `revoked_ledger` is recorded through the same witness setting that evaluates it, with `handfest revoke --witness ots` for the `ots` mode. Recorded any other way under a setting that requires a revocation checkpoint, the missing checkpoint refuses the call before any ruling and the case proves nothing about the policy. The core rule receives either revocation in its snapshot argument. Every other surface that reaches `revoked_static` passes it through its own revocation option or `with_revocations`, and the test first asserts that the ledger holds no revocation. Each witness setting runs both rows.
 
 ### Untrusted inputs
 
@@ -254,33 +288,66 @@ The hook run lives with the `check` run because it needs the same chain, policy 
 
 ## Revision assumptions
 
-The specification's RA-1 to RA-13 and its recheck list still apply. The design adds these, all read from this revision.
+The specification's RA-1 to RA-13 and its recheck list still apply. The design adds these. Each was read again on the planning revision. Nothing was compiled or run, so a part that needs a build stays open for the implementer.
 
-| ID | Assumption | Recheck after HF-107 is on main |
-| --- | --- | --- |
-| DA-1 | `VerifiedMandate::satisfies` returns `Result<EvidenceDecision, EvidenceBindingError>` and `EvidenceRequirement` derives `Ord` in Terms order | Signature, variants and declaration order |
-| DA-2 | `seal_mandate_evidence` and `attach_mandate` are public, so a test verifier can produce every category | Both still public and accept a disposable verifier's result |
-| DA-3 | `verify_chain`, `verify_mandate_chain_with` and `ChainReloader` keep the verifier's values whole | Follow each path again, including review repairs |
-| DA-4 | `AtomicEvalRequest`, `TransactionalLedger` hooks and `AnchoredLedger` staging have their present shapes | HF-109 and HF-110 both edit these transactions; redo the two splits against them |
-| DA-5 | `build_receipt` produces the only receipt format | With HF-109 present, the policy denial must use the producer and version that the gate used |
-| DA-6 | Line counts listed under House rules | Recount before and after; adjust splits |
-| DA-7 | The callers to update are those in `repos.yaml`, including the [unit fixtures](#existing-unit-fixtures) | Repeat the search for `check`, `handfest-mcp`, `handfest-exec` and `handfest-http` invocations across tests, scripts, plugins and documents, and for `CheckArgs` and `Cli` literals and `cmd_check`, `build_proxy` and `run` calls in product source directories |
-| DA-8 | The fixture grant and `UNIX_O_NONBLOCK` in `handfest-pep` exist | Digest and symbol |
-| DA-9 | FIDO2 and SSH security keys verify presence; WebAuthn verifies presence and verification; no shipped scheme verifies the other four | Reread verifiers and the evidence reference |
-| DA-10 | CI runs the hook suite; the suite starts `handfest-mcp` directly twice and holds templates to the closed flag sets of `assert_mcp_args_safe`, and it has no other direct call of a gated binary | Repeat the search, and recheck the flag sets and CI steps |
-| DA-11 | `check_retained_projection` is the only source of a binding error at decision time, `VerifiedMandate` exposes `ast` and `proof`, and no binary accepts an already verified chain | Recheck the error source, the field visibility and each binary's inputs |
-| DA-12 | The statements under [Documentation corrections](#documentation-corrections) are the ones this change falsifies, at the lines given. The brief and specification cite `docs/security-model.md#L123`; the root-pinning text is on line 124 here | Search the documents again, relocate each statement and the cited line |
-| DA-13 | The `handfest-mcp` binary refuses a wrong-actor chain at startup and the exec and HTTP binaries do not; `glob_subsumes` is exact for `*`-only patterns; the public items named for the `P` signer exist; an agent may sign with a FIDO2 key | Reread the reloader, each `build_proxy`, the pattern functions and those items |
-| DA-14 | `run` is 100 lines and `cmd_check` 91; no test constructs `Commands::Check`; `AnchoredLedger`'s disabled return is its only policy-free early return around evaluation; no enforcement point builds a witnessed ledger; the `ots` stub is private to `witness_cli_tests.rs` | Recount, reread `anchored.rs`, and search the binaries and CLI tests again |
+| ID | Assumption | Result on the planning revision | Recheck on the delivery parent |
+| --- | --- | --- | --- |
+| DA-1 | `VerifiedMandate::satisfies` returns `Result<EvidenceDecision, EvidenceBindingError>` and `EvidenceRequirement` derives `Ord` in Terms order | Holds. `evidence.rs` and `evidence/properties.rs` did not change | Signature, variants and declaration order |
+| DA-2 | `seal_mandate_evidence` and `attach_mandate` are public, so a test verifier can produce every category | Both public. **Open:** that a disposable verifier's result is accepted is shown only by running | Both still public and accept a disposable verifier's result |
+| DA-3 | `verify_chain`, `verify_mandate_chain_with` and `ChainReloader` keep the verifier's values whole | Holds by reading | Follow each path again |
+| DA-4 | `AtomicEvalRequest`, `TransactionalLedger` hooks and `AnchoredLedger` staging have their present shapes | Holds. No ledger source changed: HF-109 edited no ledger transaction and HF-110 is absent | HF-110 edits this transaction; redo the two splits against it |
+| DA-5 | The ledger writes v1 receipts through the private `build_receipt` at `gate.rs:407`, which serves `authorize_with_revocations` and `build_denial_receipt`. `ReceiptV2` is a second format that no ledger or surface writes | **Changed** by HF-109, which the draft read as absent, with one receipt format. The policy denial uses the v1 builder | The policy denial uses the producer and version that the ledger's gate call uses |
+| DA-6 | Line counts listed under House rules | **Changed:** `gate.rs` 769 to 469, `main_tests.rs` 1994 to 1991. The others hold | Recount before and after; adjust splits |
+| DA-7 | The callers to update are those in `repos.yaml`, including the [unit fixtures](#existing-unit-fixtures) | **Changed:** `docs/guides/folder.md` is a new caller, now listed. The search found no other. `CheckArgs` literals at 1319 and 1463, the `Cli` literal at 403 | Repeat the search for `check`, `handfest-mcp`, `handfest-exec` and `handfest-http` invocations across tests, scripts, plugins and documents, and for `CheckArgs` and `Cli` literals and `cmd_check`, `build_proxy` and `run` calls in product source directories |
+| DA-8 | The fixture grant and `UNIX_O_NONBLOCK` in `handfest-pep` exist | Holds. The digest matches | Digest and symbol |
+| DA-9 | FIDO2 and SSH security keys verify presence; WebAuthn verifies presence and verification; no shipped scheme verifies the other four | Holds. No verifier changed | Reread verifiers and the evidence reference |
+| DA-10 | CI runs the hook suite; the suite starts `handfest-mcp` directly twice and holds templates to the closed flag sets of `assert_mcp_args_safe`, and it has no other direct call of a gated binary | Holds. The suite, the plugins and `ci.yml` did not change | Repeat the search, and recheck the flag sets and CI steps |
+| DA-11 | `check_retained_projection` is the only source of a binding error at decision time, `VerifiedMandate` exposes `ast` and `proof`, and no binary accepts an already verified chain | Holds by reading | Recheck the error source, the field visibility and each binary's inputs |
+| DA-12 | The statements under [Documentation corrections](#documentation-corrections) are the ones this change falsifies or leaves incomplete, at the lines given. The brief and specification cite `docs/security-model.md#L123`; the root-pinning text is on line 124 | **Changed:** the `README.md` graph is gone, the `ARCHITECTURE.md` lines moved, and the folder guide and the decision-receipt and verified-evidence references are affected | Search the documents again, relocate each statement and the cited line |
+| DA-13 | The `handfest-mcp` binary refuses a wrong-actor chain at startup and the exec and HTTP binaries do not; `glob_subsumes` is exact for `*`-only patterns; the public items named for the `P` signer exist; an agent may sign with a FIDO2 key | Holds by reading. **Open:** that the pattern test is exact and the signer is accepted is shown only by running | Reread the reloader, each `build_proxy`, the pattern functions and those items |
+| DA-14 | `run` is 100 lines and `cmd_check` 91; no test constructs `Commands::Check`; `AnchoredLedger`'s disabled return is its only policy-free early return around evaluation; no enforcement point builds a witnessed ledger; the `ots` stub is private to `witness_cli_tests.rs` | Holds | Recount, reread `anchored.rs`, and search the binaries and CLI tests again |
 
 A difference that changes a requirement returns to specification. A difference in paths or interfaces returns to design. Analysis is rerun either way.
 
 ### What must be rechecked before implementation
 
+These run again on the delivery parent. The planning-time results above do not replace them.
+
 1. The seven steps under [Recheck after HF-107 merges](spec.md#recheck-after-hf-107-merges).
 2. DA-1 to DA-14 above, recording each result.
 3. Capture the twelve-step baseline on that parent before any edit.
-4. Check `repos.yaml` against the parent tree: each path listed as existing must exist, and each proposed path must still be free.
+4. Check `repos.yaml` against the parent tree: each path listed as existing must exist, and each proposed path must still be free. On the planning revision the 53 existing paths exist and the 24 proposed ones are free.
+
+## Recheck on the planning revision
+
+The specification's [design rows](spec.md#design-rows) are settled as follows.
+
+| Row | Settled by |
+| --- | --- |
+| D-1 | DA-5, the `gate.rs` row of [current behavior](#current-behavior-and-planned-change), FR-013, and both references added to the manifest and the [documentation corrections](#documentation-corrections) |
+| D-2 | DA-6 and [House rules](#house-rules) |
+| D-3 | `docs/guides/folder.md` in the manifest, the documentation corrections and a documentation check |
+| D-4 | The `README.md` graph correction and its check are dropped, the `ARCHITECTURE.md` lines are corrected and both diagrams that show enforcement name the policy |
+| D-5 | [Binding on every hop](#binding-on-every-hop) and [research](research.md#choices-added-after-the-first-review) give the present reason for leaving `evidence.rs` unedited |
+| D-6 | [Revocation forwarding](#revocation-forwarding): a control for every call, with those for calls 6, 7, 8 and 10 added |
+| D-7 | [Shared case table](#shared-case-table) |
+| D-8 | The [resolution table](contracts/README.md#binaries) has one row for each place `trust_tenant_forbidden` is found |
+| D-9 | The planning revision is named under [Approach](#approach), in research and in the quickstart |
+
+The [task rows](spec.md#task-rows) are for the tasks phase. It also carries the three added manifest paths, the revocation controls and their test names, and the documentation additions and checks.
+
+Still open for the implementer, because each needs a build, a test run or a baseline: the test name inventories and capture of T001, the twelve-step baseline, the run halves of DA-2 and DA-13, the compile half of TA-1 and every proof task.
+
+## Unmerged work
+
+HF-110, HF-910, HF-907 and HF-904 are not merged. The plan assumes their absence.
+
+| Story | Plan statements that depend on it | If it lands first |
+| --- | --- | --- |
+| HF-110, persisted charge commitments | The unchanged schema, rows and v1 receipts under [Approach](#approach), FR-009, FR-010 and FR-012; the `sqlite_eval.rs` and `anchored_trust.rs` splits; DA-4, DA-5 and DA-6; calls 3 to 7 of [revocation forwarding](#revocation-forwarding); the baseline hashes of SC-005 | The policy path must persist charge commitments in the same transaction, none for a denial. Redo both splits and recheck every forwarding call. Return to specification if the ledger then writes v2 receipts, which cannot carry the policy cause |
+| HF-910, ledger lock and journal errors on slow storage | The [concurrency trial](#concurrency-trial), where a ledger error fails the trial, the workspace tests of SC-006 and the test run at each step of the [order of work](#order-of-work) | Recheck the trial and its timeout. Until then these can fail on a slow disk for reasons outside this story |
+| HF-907, popup confirmation | No planned product path | `Cargo.lock` or a shared document may need merging, and documentation line numbers may move |
+| HF-904, installed guidance for a custom home | Step 7 of the order of work: `plugins/install.sh`, the templates, the plugin guides, the hook suite's template rule and the installed-template statement of [contract compatibility](contracts/README.md#migration) | Recheck those files and the installed `SKILL.md` files. The policy path that templates name must follow the selected home |
 
 The task list carries the [shared case table](#shared-case-table) and its reach per surface, DA-13, DA-14 and the full guard table. It also carries the [documentation corrections](#documentation-corrections), the [unit fixtures](#existing-unit-fixtures) and DA-12: the CLI and HTTP product tasks name their fixtures, the text task names each correction, its proof runs the documentation checks, and the caller inventory assumption includes both unit test files.
 

@@ -77,7 +77,10 @@
         "scripts/hf108-compat-capture.py",
         "docs/reference/trust-policy.md",
         "docs/reference/cli.md",
+        "docs/reference/decision-receipts.md",
+        "docs/reference/verified-evidence.md",
         "docs/guides/quickstart.md",
+        "docs/guides/folder.md",
         "docs/security-model.md",
         "docs/status.md"
       ]

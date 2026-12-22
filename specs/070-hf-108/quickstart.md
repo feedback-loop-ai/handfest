@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run the Rust matrix on the implementation revision, which must start from a main revision containing the shipped HF-107. Use the repository toolchain, the local dependency cache, the `thumbv7em-none-eabihf` target and disposable keys, grants, ledgers and policies. Keep captures, databases and coverage output outside the delivery tree.
+This verification plan is written against planning revision `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which contains main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with the shipped HF-107. Run the Rust matrix on the implementation revision, which must start from a main revision containing the shipped HF-107. Use the repository toolchain, the local dependency cache, the `thumbv7em-none-eabihf` target and disposable keys, grants, ledgers and policies. Keep captures, databases and coverage output outside the delivery tree.
 
 This planning seat had no Rust toolchain. None of the Rust, hook or capture commands below has been run for this design. Test names beginning `hf108_` and the capture script do not exist yet.
 
@@ -71,13 +71,12 @@ Run `handfest check` with `--trust-policy`, then with another owner key, then wi
 
 ### 4. Documentation checks
 
-Run from the repository root on the candidate. Each command fails on this design revision and must exit 0 after the [documentation corrections](plan.md#documentation-corrections). They detect stale statements only; read the rewritten text for accuracy.
+Run from the repository root on the candidate. Each command fails on the planning revision and must exit 0 after the [documentation corrections](plan.md#documentation-corrections). They detect stale statements only; read the rewritten text for accuracy.
 
 ```bash
 ! grep -qF 'multi-tenant root allowlists and minimum' docs/security-model.md
 grep -qF -e '--unpinned' docs/security-model.md
 grep -qE '^ *CLI --> PEP$' ARCHITECTURE.md
-grep -qE '^ *CLI --> PEP$' README.md
 grep -F 'Filters `tools/list` candidates' ARCHITECTURE.md | grep -qi 'trust policy'
 grep -F 'command-specific structured JSON errors' docs/reference/cli.md | grep -qF trust_config_failed
 (for code in trust_choice_missing trust_choice_conflict trust_tenant_forbidden \
@@ -86,6 +85,14 @@ grep -F 'command-specific structured JSON errors' docs/reference/cli.md | grep -
   test "$(grep -E '"error":"(startup_failed|exec_error)","code":"' docs/reference/cli.md \
     | grep -cF "$code")" -eq 3 || { echo "missing $code"; exit 1; }
 done)
+grep -F 'CORE["handfest-core' ARCHITECTURE.md | grep -qi 'trust policy'
+grep -F 'Ledger->>Core:' docs/security-model.md | grep -qi 'trust policy'
+grep -F 'Pure gate & cascading revocations' ARCHITECTURE.md | grep -qi 'trust policy'
+grep -F '**`SqliteLedger` (`BEGIN IMMEDIATE`):**' ARCHITECTURE.md | grep -qi 'trust policy'
+grep -F '**`GateEngine<C, L>`:**' ARCHITECTURE.md | grep -qi 'trust policy'
+grep -qi 'trust policy' docs/reference/decision-receipts.md
+grep -qi 'trust policy' docs/reference/verified-evidence.md
+test "$(grep -cE -- '--unpinned|--trust-policy' docs/guides/folder.md)" -ge 3
 ```
 
 ## Expected results
@@ -101,7 +108,7 @@ done)
 
 ### Guard removal
 
-Apply each change in a temporary copy, require the named test to fail by assertion, restore, require it to pass. A compile error proves nothing. A row with several guards is one control per guard. If a type makes a guard impossible to remove, record that with the source line instead of a failure.
+Apply each change in a temporary copy, require the named test to fail by assertion, restore, require it to pass. Every binary revocation control runs with a policy that admits the chain and first asserts that the ledger holds no revocation, so the only effect of the change is a permit. If one helper in `witness.rs` serves both witness modes, the two `check` revocation controls are one change that must fail both tests; the set that `check.rs` passes to that helper is a further control. A compile error proves nothing. A row with several guards is one control per guard. If a type makes a guard impossible to remove, record that with the source line instead of a failure.
 
 | Removed or weakened guard | Failing test |
 | --- | --- |
@@ -146,11 +153,20 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Admitting rule with no resource in common with the grant | `hf108_discovery_disjoint_grant` |
 | Foreclosure consulted by `tools/list` | `hf108_discovery_omits_tool` |
 | Fixed resource ID passed to foreclosure by `tools/list`, replaced by none | `hf108_discovery_omits_fixed_tool`, on one omitted and one listed tool with a fixed ID |
+| Revocations passed by the rule into the existing gate (call 8), replaced by an empty snapshot | `hf108_rule_forwards_revocations`, on `revoked_static`, in `trust_gate_tests.rs` |
 | Revocations passed by the engine's policy call, replaced by an empty snapshot | `hf108_engine_forwards_revocations`, on `revoked_static` |
+| Set kept by `GateEngine::with_revocations` (call 10), discarded | `hf108_engine_forwards_revocations`, on `revoked_static` |
+| Set passed on by `McpProxy::with_revocations`, replaced by an empty snapshot | `hf108_mcp_forwards_revocations`, on `revoked_static` through the library proxy |
+| Set passed by the MCP entry file to the proxy, replaced by an empty snapshot | `hf108_mcp_binary_forwards_revocations`, on `revoked_static` with `--revocation` |
+| Set passed by the exec entry file to the engine, replaced by an empty snapshot | `hf108_exec_binary_forwards_revocations`, on `revoked_static` with `--revocation` |
+| Set passed on by `HttpProxy::with_revocations`, replaced by an empty snapshot | `hf108_http_forwards_revocations`, on `revoked_static` through the library proxy |
+| Set passed by the HTTP entry file to the proxy, replaced by an empty snapshot | `hf108_http_binary_forwards_revocations`, on `revoked_static` with `--revocation` |
 | Revocations passed by the pinned `check` call, replaced by an empty snapshot | `hf108_check_forwards_revocations`, on `revoked_static` |
 | Revocations passed by the pinned `check --witness ots` call, replaced by an empty snapshot | `hf108_check_witnessed_forwards_revocations`, on `revoked_static`, run with `--features witness-ots` |
 | Revocations passed by the witnessed ledger, one control each for the `Disabled` return and the atomic return | `hf108_witness_forwards_revocations`, on `revoked_static` in every witness setting |
 | Recorded revocations loaded in the policy transaction, replaced by the supplied ones alone | `hf108_ledger_revocation_refused`, on `revoked_ledger` in every witness setting |
+| Supplied revocations merged with the recorded ones in the policy transaction (call 6), merge removed | `hf108_ledger_static_revocation_refused`, on `revoked_static` in every witness setting |
+| Merged set passed from the policy transaction to the rule (call 7), replaced by an empty snapshot | `hf108_ledger_revocation_refused` and `hf108_ledger_static_revocation_refused` |
 | Strict UTF-8, replaced by lossy decoding | `hf108_non_utf8_refused` |
 | Tenancy declaration mandatory | `hf108_tenancy_declaration_mandatory` |
 | Rule tenant required in `multi` and forbidden in `single` | `hf108_rule_tenant_declaration_refused` |
