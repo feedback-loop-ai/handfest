@@ -523,6 +523,9 @@ fn tmux_disposal_removes_only_listed_entries() {
         ..
     } = trial;
     drop(attempt);
+    // The owner has no pass limit: it is still at work after far more than a few of them.
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(free_slots(pool), 0, "the charge stays while entries remain");
     fs::remove_file(replaced).unwrap();
     fs::remove_file(retired.join("foreign.txt")).unwrap();
     eventually("retried disposal", || {

@@ -614,10 +614,18 @@ fn popup_refuses_a_stopped_terminal_without_resuming_it() {
     assert!(!talk.at_question());
     let (decision, settled) = talk.finish();
     let suspended = "popup terminal output is suspended or unavailable";
-    assert_eq!(decision, PopupDecision::Io(suspended.to_string()));
-    assert_eq!(settled, Settled::Verified);
+    let refused = PopupDecision::Io(suspended.to_string());
+    assert_eq!((decision, settled), (refused.clone(), Settled::Verified));
     assert_eq!(terminal.settings(), before);
     assert_eq!(terminal.shown(), b"");
+    // A stopped input terminal is refused as well when a pipe captures the output.
+    let (capture, output) = rustix::pipe::pipe().unwrap();
+    let dynamic = Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>;
+    let talk = Talk::start(new_slot(), dynamic, terminal.duplicate(), output, LIMIT);
+    assert!(!talk.at_question());
+    assert_eq!(talk.finish(), (refused, Settled::Verified));
+    assert_eq!(terminal.settings(), before);
+    assert_eq!(rustix::io::read(&capture, &mut [0; 16]), Ok(0), "no output");
     // Only the fixture owner resumes it. Then the same terminal works.
     rustix::termios::tcflow(&terminal.slave, rustix::termios::Action::OOn).unwrap();
     assert_eq!(ask(&terminal, b"yes\r"), PopupDecision::Approved);

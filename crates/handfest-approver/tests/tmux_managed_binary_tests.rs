@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, flock, FlockOperation, Mode, OFlags};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
-use rustix::termios::{tcgetattr, tcsetattr, LocalModes, OptionalActions};
+use rustix::termios::{tcflow, tcgetattr, tcsetattr, Action, LocalModes, OptionalActions};
 use rustix::time::{clock_gettime, ClockId};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -416,6 +416,23 @@ fn tmux_managed_binary_accepts_a_null_input_as_denial() {
 }
 
 #[test]
+fn tmux_managed_worker_error_never_denies() {
+    // The worker refuses the stopped terminal before the question. That is no decision.
+    let attempt = Attempt::new(b"N", AMPLE_MS);
+    let terminal = Terminal::open();
+    tcflow(&terminal.slave, Action::OOff).unwrap();
+    let mut command = attempt.command("proposal", AMPLE_MS);
+    terminal.attach(&mut command);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stderr, b"error: popup role failed\n");
+    assert_eq!(terminal.shown(), "");
+    assert_eq!((attempt.state().as_str(), attempt.entries()), {
+        ("Z", NOTHING.iter().map(ToString::to_string).collect())
+    });
+}
+
+#[test]
 fn tmux_managed_binary_refuses_foreign_roles_and_paths() {
     let run = |mut command: Command| {
         let output = command.stdin(Stdio::null()).output().unwrap();
@@ -510,6 +527,22 @@ mod processes {
         assert_eq!(job.finish(), (Some(1), CANCELLED.to_string()));
         assert!(is_gone(worker) && is_gone(recovery));
         job.require_restored("Z", NOTHING);
+
+        // Recovery outlives a killed foreground. It ends the worker and records the cleanup, and
+        // nothing finishes the job.
+        let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
+        let recovery = child_of(job.child.id()).unwrap();
+        let worker = child_of(recovery).unwrap();
+        job.child.kill().unwrap();
+        let lost = Instant::now();
+        assert_eq!(job.finish().0, None);
+        eventually("end after the parent loss", || {
+            is_gone(recovery) && is_gone(worker)
+        });
+        assert!(lost.elapsed() < Duration::from_millis(AMPLE_MS / 3));
+        // The private entries of the foreground stay behind for the caller. No decision is there.
+        let left = ["display.txt", "recovery", "worker", "worker.lock"];
+        job.require_restored("K", &left);
 
         // Without recovery nothing proves the cleanup. The streams still come back.
         let mut job = Job::at_question(AMPLE_MS, AMPLE_MS);
