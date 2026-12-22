@@ -86,14 +86,16 @@ fn journal_that_clears_within_the_grace_is_accepted_and_a_stuck_one_is_refused()
         let rows = fx.rows(caller, |shared_held| {
             assert!(!shared_held, "SQLite refused SHARED for this journal");
             lookups += 1;
-            if lookups == 3 {
+            // The first pass has seen the journal abandoned. It clears before the second can decide,
+            // so a slow machine cannot use up the grace.
+            if lookups == 2 {
                 fs::remove_file(fx.journal()).unwrap();
             }
             Ok(WriterLock::Unknown)
         });
         assert_eq!(rows.unwrap(), 1);
         assert_eq!(
-            lookups, 3,
+            lookups, 2,
             "the journal must have been seen before it cleared"
         );
 
@@ -507,9 +509,23 @@ mod linux {
         }
     }
 
-    fn proven(dir: &TempDir) -> LockSource {
-        let table = Path::new("/proc/locks");
-        source(dir, "proven", "pid:[4026531836]", table)
+    /// The system's table as it was while this process held SQLite's SHARED lock on `db` and no
+    /// writer existed. A copy is used because the kernel can omit any entry from one read of a table
+    /// that is longer than a page and changes meanwhile, which other tests' locks cause.
+    fn proven(dir: &TempDir, db: &Path) -> LockSource {
+        let reader = SqliteLedger::open_read_only(db).unwrap();
+        let own_lock = format!(":{} 1073741826 1073742335", fs::metadata(db).unwrap().ino());
+        let table = reader
+            .with_read_snapshot(|_| {
+                Ok((0..100)
+                    .map(|_| fs::read_to_string("/proc/locks").unwrap())
+                    .find(|table| table.contains(&own_lock)))
+            })
+            .unwrap()
+            .expect("the table must list a lock that is held throughout");
+        let copy = dir.path().join("locks");
+        fs::write(&copy, table).unwrap();
+        source(dir, "proven", "pid:[4026531836]", &copy)
     }
 
     fn no_table(dir: &TempDir) -> LockSource {
@@ -547,7 +563,7 @@ mod linux {
             let dir = TempDir::new().unwrap();
             let db = ledger(&dir);
             let journal = append_suffix(&db, "-journal");
-            let mut sources = vec![proven(&dir)];
+            let mut sources = vec![proven(&dir, &db)];
             if magic != 0 {
                 sources.push(no_table(&dir));
             }
