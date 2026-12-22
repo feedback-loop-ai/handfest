@@ -10,7 +10,7 @@ handfest transition-ledger --ledger <PATH>
 
 It takes no other option. It judges the checkpoint log by the SyncStrict tail rule. It never creates a ledger or a checkpoint log. A v1 ledger left in write-ahead-log mode is first returned to rollback mode, even if a later check then refuses it; no row changes. The running binary supplies the revocation signature check and the compiled-in witness verifiers, so a log with OpenTimestamps proofs needs a `witness-ots` build.
 
-Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure exits 1, changes nothing and prints `{"error":"ledger_transition_failed","code":"...","message":"..."}` on stderr.
+Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure exits 1, changes nothing (the one [exception](#commit-errors-without-a-checkpoint) is `commit_unconfirmed`) and prints `{"error":"ledger_transition_failed","code":"...","message":"..."}` on stderr.
 
 | Code | Cause |
 | --- | --- |
@@ -23,6 +23,7 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 | `revocation_rejected` | A stored signature fails |
 | `witness_error` | Unsupported kind, pending or invalid proof or unavailable verifier |
 | `storage_error` | Lock, permission or I/O failure, including a journal mode that cannot be restored while another program holds the file open |
+| `commit_unconfirmed` | Only if T002 requires it: the commit reported an error and the ledger is in the new format, or could not be read |
 
 ### Refusal on writable opening
 
@@ -129,6 +130,32 @@ The write that fails after its commit exits 1 with one of these lines, followed 
 
 The `<time>` is the later of the effective and valid-from times. The command line selects these lines, and the refusal line, from the typed error variant before any message formatting, never from message text. Only the `Committed` line says that no new revoke is needed. Retrying a `check` after repair is a new decision with a new charge. Only an identical revocation envelope is stored once. A retry with `--effective now` in a later second is a different statement with a new ID and is stored as another entry. The same statement with other signature or proof bytes, as a randomized signature scheme produces, is refused as conflicting envelope metadata.
 
+### Commit errors without a checkpoint
+
+These outcomes exist only if T002 shows that the bundled SQLite can report a commit error for a persisted write in the normal locking mode ([rule](../data-model.md#a-commit-error-where-no-checkpoint-is-anchored)). They apply to writes that anchor no checkpoint and to the transition. The library returns `LedgerError::CommitUnconfirmed` with these messages:
+
+```
+the commit reported an error but the write is in the ledger; durability is not confirmed; check with handfest audit
+the commit reported an error and the ledger could not be read; the write may or may not be recorded; check with handfest audit
+```
+
+Several hosts put a failure prefix before a ledger error, which would claim that nothing was recorded. Each selects the typed variant first. No message names a checkpoint or the repair command.
+
+| Host | Report |
+| --- | --- |
+| `handfest check` | Exit 1, nothing on stdout, `error: <message>; nothing ran`. Not prefixed with `ledger evaluation failed` |
+| `handfest revoke` | Exit 1, one of the two lines below. Not prefixed with `failed to record revocation in ledger` |
+| `handfest-mcp` | The JSON-RPC internal error whose message is the library message alone, then the present session end. Not prefixed with `evaluation failed` or `denial recording failed` |
+| `handfest-http` | The present 500 `ledger_error` with the message |
+| `handfest-exec` | The present `runtime_error` with `ledger error: <message>`. No command runs |
+| `handfest transition-ledger` | Exit 1, code `commit_unconfirmed`: `the commit reported an error but the ledger is in the v2 format; durability is not confirmed; check with handfest audit`, or `the commit reported an error and the ledger could not be read; it may or may not be transitioned; check with handfest audit` |
+| Startup or `init` creating a ledger | The present open or initialize failure carrying the library message. The next open finds the layout |
+
+```
+error: the commit reported an error but revocation <id> is in the ledger; durability is not confirmed; check with handfest audit
+error: the commit reported an error and the ledger could not be read; revocation <id> may or may not be stored; check with handfest audit, and revoke it again if it is absent
+```
+
 ### Repair command
 
 ```
@@ -192,10 +219,20 @@ After `committed_record_not_in_ledger`, the way out is a ledger copy that holds 
 | `TransactionalLedger` atomic permit and revocation methods | Take one more hook, run after `COMMIT` and before the write lock is released. An implementation must not let a reader or writer observe a successful commit before the hook returns. A failed `COMMIT` is reported to the hook as persisted, absent or unknown, from a new reading under a new exclusive lock. |
 | `checkpoint_staged_paths` (new) | Takes the log path and returns the two staged paths and the set-aside prefix. |
 | `LedgerCheckpoint` | Adds `ledger_tip_hash: Option<[u8; 32]>`. |
-| `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `RepairRequired`, `CheckpointUnpublished` (with its state), `RepairRefused` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail, unpublished checkpoint). |
+| `LedgerError` | Adds `TransitionRequired`, `PreRevocation`, `RepairRequired`, `CheckpointUnpublished` (with its state), `RepairRefused` and `TransitionRefused` (already transitioned, revocation rejected, uncovered checkpoint tail, unpublished checkpoint). Adds `CommitUnconfirmed` only if T002 requires it. |
 | `GateDecision`, `PreGateDenial`, `ExecOutcome` | Carry `ReceiptV2`. |
 
 Each caller still receives the same verdict and reason text. `receipt_hash` fields in CLI, HTTP, MCP and command output keep their names and form; their values are v2 hashes.
+
+### The failed-sync exception
+
+A sync that succeeds after a failed one does not prove that the earlier bytes reached the disk. Repair keeps a copy of every record it moves, and no program reads that copy. `docs/security-model.md` and the repair section of `docs/reference/cli.md` each carry this sentence, which a test requires:
+
+```
+After a failed sync of the checkpoint log, `handfest repair-checkpoint` may report a record as published that the log later loses; if an older ledger is also restored, a revocation reported as stored can go unenforced while witnessed audit passes.
+```
+
+The documentation adds that it takes a failed sync, a loss of cached data and, for the last consequence, a restore together, and that storage which reports a flush it did not make has the same effect.
 
 ### Trust boundaries
 
@@ -222,7 +259,17 @@ Writing the ledger file and its directory is the authority to transition and to 
 | New checkpoint records | Earlier programs | Refused as an unknown field. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 
-There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. The upgrade documentation states this before the install step, in the install section of `README.md`, in the quickstart guide's install section and in the folder walkthrough, which sends the reader to build first. Each carries this sentence, which a test requires above the first build or install instruction: `cargo build` in `README.md`, the first `cargo install` in the quickstart guide and the `README.md#install` link in the folder walkthrough.
+There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Seven pages give a build or install step, and each carries the sentence below above the first one. A test reads all seven and requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`.
+
+| Page | First such line at the planning revision |
+| --- | --- |
+| `README.md` | 43, `cargo build` in the install section |
+| `docs/guides/quickstart.md` | 13, `cargo install` |
+| `docs/guides/folder.md` | 7, the `README.md#install` link |
+| `plugins/README.md` | 7, `cargo build` in the prerequisites block |
+| `plugins/codex/README.md` | 17, `cargo build` |
+| `plugins/dsh/README.md` | 13, `cargo build` |
+| `packaging/README.md` | 20, the release build's `cargo build`, ahead of the user install commands |
 
 ```
 Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`.

@@ -180,6 +180,20 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 **What this does not solve.** Staging cannot rebuild a lost write, since a checkpoint holds hashes. Someone who can delete the staged file removes the evidence, as with the log. Hosts that do not witness keep writing and are not protected by any of it.
 
+### Commit errors where no checkpoint is anchored
+
+FR-026 reaches these writes only if the bundled SQLite can report a commit error for a persisted one. The review's replay on 3.46.1 found none in the normal locking mode; the bundled build was not run.
+
+- **Treat every commit error as nothing persisted (simplest).** It is the present behavior and needs no code. It is kept only if T002 confirms the replay on the bundled build.
+- **Build the typed outcome regardless.** One path for every write, but a public variant and messages that no real run may ever produce, which the house rules call speculative. Rejected.
+- **Condition it on T002.** Chosen. The design is complete for both results, so the probe selects one without returning the plan.
+
+The outcome is separate from `CheckpointUnpublished`, whose states tell an operator to repair. Reporting a persisted transition as success was rejected: it claims durability that was not confirmed.
+
+### The failed-sync exception
+
+The specification states the case that repair cannot detect. A state that refuses writes while a retained published record is missing from the log would narrow it, but adds a refusal that no operator ruling requires and rules for an operator who moves a log aside. The design documents one sentence, tests that both documents carry it and keeps every copy.
+
 ### Checkpoint publication
 
 **Keep the append before commit and trim the log at the next start (simplest).** A log ahead of its ledger is also what a rollback looks like, so trimming it would hide one. Rejected.

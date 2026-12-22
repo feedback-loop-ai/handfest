@@ -92,7 +92,11 @@
         "docs/status.md",
         "docs/research/hf-110-evidence.md",
         "ARCHITECTURE.md",
-        "README.md"
+        "README.md",
+        "plugins/README.md",
+        "plugins/codex/README.md",
+        "plugins/dsh/README.md",
+        "packaging/README.md"
       ]
     }
   ]

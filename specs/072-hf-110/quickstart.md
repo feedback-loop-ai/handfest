@@ -27,6 +27,8 @@ cargo test --locked -p handfest-ledger --test checkpoint_repair_tests \
     audit_reports_every_unpublished_state -- --exact --list | grep -c ': test$'
 cargo test --locked -p handfest-cli --test transition_cli_tests \
     upgrade_warning_precedes_install_step -- --exact --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --test repair_cli_tests \
+    documentation_states_failed_sync_exception -- --exact --list | grep -c ': test$'
 # A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
 for module in write::tests:: transition::tests:: repair::tests::; do
     cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
@@ -63,7 +65,11 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 bash plugins/tests/test-hooks.sh
+# packaging/README.md is read by heading and substring here.
+bash scripts/test-packaging.sh
 ```
+
+If `scripts/test-packaging.sh` lacks a tool it needs, report it as not run.
 
 The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `873183a6e` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `873183a6e` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
@@ -105,7 +111,21 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 
 The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append, between the syncs and around moving the staged file, and requires the files of one uninterrupted run after a second run. `sync_failure_keeps_the_staged_record` fails the log sync and then the directory sync, once after repair appends the line and once on a line it finds published, and requires `storage_error` with the staged file at its path and the log unchanged beyond that line. Every successful status that moves a record leaves a byte-identical copy. It also runs two repairs at once, and a third after them, which changes nothing. A set-aside name that already holds other bytes refuses `invalid_staged_record`.
 
-`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads `README.md`, `docs/guides/quickstart.md` and `docs/guides/folder.md` and requires the [warning sentence](contracts/README.md#compatibility) above the first build or install instruction of each.
+`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads the [seven pages](contracts/README.md#compatibility) and requires the warning sentence before the first line of each that contains `cargo build`, `cargo install` or `README.md#install`. A page with no such line fails, so a renamed step cannot pass unnoticed. `documentation_states_failed_sync_exception` in `repair_cli_tests` requires the [exception sentence](contracts/README.md#the-failed-sync-exception) in `docs/security-model.md` and `docs/reference/cli.md`.
+
+### Commit errors without a checkpoint
+
+Run these only if T002 shows that a failed commit can persist in the normal locking mode. Otherwise record the probe result as the evidence that FR-026 does not reach these writes.
+
+| Test | Proves |
+| --- | --- |
+| `write::tests::normal_commit_error_after_persist_is_unconfirmed` | A denial, a permit below a batch threshold, an unwitnessed permit and revocation return `CommitUnconfirmed` `Present`, once in the ledger, with no staged file, and the next write goes on |
+| `write::tests::normal_commit_error_without_persist_leaves_prior_state` | The present storage error and the prior state |
+| `write::tests::normal_commit_error_unreadable_is_unconfirmed` | `Unreadable` |
+| `transition::tests::commit_error_after_persist_is_unconfirmed` | `CommitUnconfirmed`, never success, and already transitioned on a rerun |
+| Host cases in `main_tests.rs`, `mcp_tests.rs`, `proxy_e2e_tests.rs` and `exec_proxy_and_cli_tests.rs` | With a ledger double or a rendering call, each report of the [host table](contracts/README.md#commit-errors-without-a-checkpoint): no failure prefix, no checkpoint or repair text, no tool or command run |
+
+A control that keeps a host's failure prefix, and one that reports a persisted write as the storage error, must each fail.
 
 `repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness. The command needs no witness feature to repair, but the witnessed `check` and `revoke` lines exist only in a `witness-ots` build; their refusal comes before any `ots` call. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. The refusal is one line for a path ending in a newline, and its command runs under `sh`. A test in `main_tests.rs` renders the `check` and `revoke` lines for every `UnpublishedState` and requires that only `Committed` says no new revoke is needed and that `CommittedUnmarked` and `Unknown` say to revoke again after a restore. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. A hard link to a set-aside file is included. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
@@ -147,7 +167,8 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Move the staged file without syncing the log or its directory | `sync_failure_keeps_the_staged_record` |
 | Unlink a published record instead of retaining it | the retained-copy assertions of `repair_tests` |
 | Publish, mark, move or remove the record from read-only audit | `audit_reports_every_unpublished_state` |
-| Remove the warning from any of the three documents | `upgrade_warning_precedes_install_step` |
+| Remove the warning from any of the seven pages, or move it below the step | `upgrade_warning_precedes_install_step` |
+| Remove the failed-sync sentence from either document | `documentation_states_failed_sync_exception` |
 | Truncate the log, or publish a record that does not match the ledger | `checkpoint_repair_tests` restore and partial-line cases |
 | Let audit succeed with a staged file | `repair_refuses_older_ledger_after_unpublished_revocation` |
 | Delete instead of retaining a set-aside record | `abort_after_staging_needs_explicit_set_aside` |
@@ -187,6 +208,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - The `04f08b8` program is refused with every row and schema object unchanged. The `873183a6e` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
+- Every record that repair published or found published has an unchanged copy, and both documents state the failed-sync exception.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
 - All gates pass. A failure is reported with its output.
 

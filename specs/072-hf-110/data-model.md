@@ -125,9 +125,28 @@ In the exclusive locking mode a failed journal sync can make `COMMIT` return an 
 | It is not | Remove `<log>.pending` | The original storage error, as now. If removal fails, the file stays for repair |
 | The lock or the reading fails | Keep `<log>.pending` | `CheckpointUnpublished`, `Unknown` |
 
-Later writers cannot change the reading: witnessed writers are refused while the staged file exists, and other writers only append after that position. With in-memory checkpoint storage a persisted write keeps its record in memory and returns `CommittedWithError`; there is nothing to repair. Writes without a checkpoint, and the transition, keep the present commit path in the normal locking mode. T002 confirms that a failed commit there persists nothing; if it does not, they re-read in the same way, and a transition that persisted is reported as transitioned.
+Later writers cannot change the reading: witnessed writers are refused while the staged file exists, and other writers only append after that position. With in-memory checkpoint storage a persisted write keeps its record in memory and returns `CommittedWithError`; there is nothing to repair.
 
 A mark after a commit error records that the entry was read back, not that it is durable. If power is then lost and the ledger reverts, repair refuses with no override. A revocation can be recorded again. A permit cannot, so witnessed writes on that log stay refused until a ledger copy holds it.
+
+### A commit error where no checkpoint is anchored
+
+This covers denials, batched permits below the threshold, unwitnessed permits and revocations, the transition and the creation of an empty layout. They commit in the normal locking mode. T002 decides which of two designs is built, by failing in turn each sync that such a `COMMIT` makes on the bundled SQLite, for a row insert and for the layout change, and reading the file from a new connection.
+
+| T002 result | Design |
+| --- | --- |
+| No failed commit persists | The present commit path. No type, code or message is added |
+| Any failed commit persists | The rule below, for all of these writes |
+
+Under the rule, the writer rolls back if a transaction is still open, reads on a new connection and looks for what it meant to write: its entry at its position, or the v2 layout for the transition and layout creation. The handle then keeps the new connection. An in-memory ledger reads on its own.
+
+| Reading | Result |
+| --- | --- |
+| Not there | The original storage error |
+| There | `CommitUnconfirmed`, `Present` |
+| The reading fails | `CommitUnconfirmed`, `Unreadable` |
+
+No staged file exists for these writes, so neither result names a checkpoint or the repair command, and neither blocks a later write. An identical revocation that was already stored inserts nothing and keeps the present storage error. A permit reported this way has been charged and nothing runs.
 
 ### Unpublished states
 
@@ -216,7 +235,7 @@ Writers keep their present policy checks. A SyncStrict writer accepts no further
    then verify the checkpoint log there, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` is not accepted;
 5. create the new tables, copy `receipts` and `revocations` rows with their `seq`, insert the carried rows from `quota_calls` and `quota_sums` and the boundary, drop the old tables and create the views;
 6. run the v2 audit;
-7. commit.
+7. commit. A commit error follows [the rule above](#a-commit-error-where-no-checkpoint-is-anchored) where T002 requires it. A transition that persisted is not reported as success, and a rerun answers `already_transitioned`.
 
 A killed process leaves a rollback journal, since the mode is restored before the transaction starts. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
 
@@ -239,6 +258,7 @@ The first row includes `receipt_seq = 0` with `v1_count = 0`, which a revocation
 | `LedgerCoverage` | Layout, history state, boundary position and per-key carried, committed and stored values. See the [interface](contracts/README.md). |
 | `LedgerChainHashes` | Adds, for v2, `v1_count`, `boundary_hash` and the entry hashes. |
 | `UnpublishedState` | The four states above. Exhaustive. |
+| `CommitReading` | `Present` or `Unreadable`, carried by `CommitUnconfirmed`. Exists only if T002 requires it. Exhaustive. |
 | `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read or is a complete line that is not a well-formed record. The last three always report unknown. |
 | `RepairOutcome` and `RepairRefusal` | The results and refusals of the repair table. Exhaustive. |
 | `WitnessCoverage` | Verified checkpoint count, covered receipt and revocation positions and boundary inclusion. |

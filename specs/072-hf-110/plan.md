@@ -37,18 +37,25 @@ Clarify then narrowed four points, and this design carries them:
 | Repair takes effect one at a time with writes and other repairs (FR-024, SC-017) | One exclusive ledger transaction per run, with a two-run test |
 | The transition command can refuse, and batched hosts use the library (FR-013) | Stated with the refusal and the failure code |
 
-A later specification and clarification pass tightened FR-022 and added measures, and left four things for design. This revision carries them.
+Later specification and clarification passes added the following, and this revision carries it.
 
-| Left for design | Design |
+| Requirement change | Design |
 | --- | --- |
-| Repair removed a record it found already published without confirming that the line was on disk (FR-022, SC-017) | Both published rows sync the log and its directory before the record leaves its path. A failure is `storage_error` and keeps it. Repair now deletes no record: it retains the copy, because a sync that succeeds after a failed one is not trusted to prove anything on Linux ([order](data-model.md#repair)) |
-| The captured audit output in `docs/guides/folder.md` was planned nowhere | It is in the manifest. The new audit fields make it stale, and the walkthrough also gets the upgrade warning |
-| SC-019, SC-020 and the SC-014 document check had no named proof | Named in the [quickstart](quickstart.md) and in the measure table below |
-| The interface said a refused `revoke` had always written `--out` | Limited to a run with `--out` |
-
-The task list predates this revision and the clarified FR-022. The tasks phase has to add the sync-before-move order and the retained copy to the repair task with its sync-failure case and control, `docs/guides/folder.md` to a documentation task, the proof lines for SC-019, SC-020 and the SC-014 document check, and the `--out` condition to the command-line refusal proof. It must also keep the earlier points: a path ending in newlines, repair below later unwitnessed records, the batched compatibility rows, the `UnpublishedState` line test, the unasked set-aside of a partly staged record, the refusal of a set-aside name holding other bytes, the hard link to a set-aside file under `revoke --out`, `audit_snapshot_with_checkpoint_path` and the repair command named by the transition's refusal.
+| Repair confirms durability before a record leaves its path (FR-022, SC-017) | Both published rows sync the log and its directory first. A failure is `storage_error`. Repair deletes no record ([order](data-model.md#repair)) |
+| A sync after a failed one proves nothing, so published records keep a copy and the documentation states the exposure (FR-022, SC-017, R16) | The retained copy, one exact sentence in two documents and a test that requires it ([interface](contracts/README.md#the-failed-sync-exception)) |
+| Seven pages warn before their first build or install step (FR-013, SC-014) | All seven are in the manifest, with one anchor rule that one test applies ([pages](contracts/README.md#compatibility)) |
+| A persisted commit error on a write without a checkpoint names no staged record and no repair, and each host reports it (FR-026, SC-018) | Conditional on T002, with a separate typed outcome and a report for each host (design item 13) |
+| The captured audit output in `docs/guides/folder.md` is stale (R14) | The walkthrough is in the manifest |
 
 An earlier analysis also asked for two proofs. Audit requires a stored reason exactly on denials, tested with recomputed hashes, and the coverage report at boundary position 0 has its own assertions. Both are in the measures for SC-004 and SC-006.
+
+The task list predates this revision. The tasks phase has to add:
+
+- T002 fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
+- If it selects the typed outcome: the variant and reading in T051, the transition code in T020 and T024, the command-line lines in T053, the MCP prefix change in T021 and the library and host proofs of the [quickstart](quickstart.md#commit-errors-without-a-checkpoint) in T028, T030 and T040. T040 then counts ten transition codes, otherwise nine.
+- The three plugin pages and the packaging page in T047, and the seven pages with the anchor rule in T061.
+- The failed-sync sentence in T059 and `documentation_states_failed_sync_exception` in T057.
+- `scripts/test-packaging.sh` in T049.
 
 ### Current behavior
 
@@ -65,6 +72,8 @@ These files exist at the planning revision.
 | `crates/handfest-core/src/gate.rs`, `gate/evaluation.rs` | `authorize_v2_with_revocations` returns a frame and no reason text. `LegacySink` and `V2Sink` drive the same `evaluate_decision`. |
 | `crates/handfest-pep/src/engine.rs` | `GateEngine` returns `DecisionReceipt` to the command, HTTP and MCP enforcement points. |
 | `crates/handfest-cli/src/main.rs`, `witness.rs` | `check`, `audit` and `verify`. |
+| `proxy.rs` in the MCP crate, `witness.rs` in the CLI | They prefix ledger errors with `evaluation failed`, `denial recording failed` or `failed to record revocation in ledger`. The HTTP and command proxies pass the error text on without such a claim. |
+| `README.md`, `docs/guides/quickstart.md`, `docs/guides/folder.md`, `plugins/README.md`, `plugins/codex/README.md`, `plugins/dsh/README.md`, `packaging/README.md` | They hold the build and install steps that need the upgrade warning. `scripts/test-packaging.sh` reads the last by heading and substring. |
 | `crates/handfest-cli/src/revoke.rs` | `cmd_revoke` loads the signer, signs and writes `--out` before it opens the ledger. `FORBIDDEN_LEDGER_OUT_SUFFIXES` keeps `--out` off the ledger, its checkpoint log and the SQLite sidecars. Also the stored revocation signature check. |
 
 ### Design
@@ -81,10 +90,11 @@ These files exist at the planning revision.
 10. **Publish after commit, never recover.** A witnessed writer anchors, syncs the record to `<log>.pending`, commits while keeping the write lock, renames the file to `<log>.committed`, appends the record to the log, removes the file and only then releases the lock and returns. A writer killed before commit has not touched the log. Every later witnessed write is refused in its pre-check while a staged file exists, and no later write, opening or audit touches it. A failed `COMMIT` is followed by a reading of the ledger on a new connection, and the file is removed only when the write is absent. `PendingSidecarAppend` and its truncation are removed. Writes without a checkpoint keep the present commit path. The ledger crate gives the staged paths one public helper, `checkpoint_staged_paths`, and `revoke --out` refuses them and set-aside files as it refuses the log.
 11. **One tail rule.** Witnessed audit keeps its refusal of an uncovered permit or revocation and adds the covered position to it. The transition command applies the same strict rule to a log that is present, and accepts a missing log. A library host passes its own policy, so a healthy `BatchEvery` ledger transitions and keeps its log. Trailing denials pass.
 12. **One repair command.** `handfest repair-checkpoint` checks ledger, log and staged record under one ledger lock, appends the record when the ledger holds its write and otherwise refuses. A record known to have committed has no override. An unconfirmed one can be set aside by an explicit option. It never changes the ledger, only appends to the log and deletes no record: a published record leaves its staged path only after the log and its directory are synced, and its copy is kept ([table](data-model.md#repair)).
+13. **A commit error without a checkpoint.** T002 probes the normal locking mode on the bundled SQLite. If no failed commit persists, nothing changes. If one does, the writer reads the ledger again and returns `CommitUnconfirmed`, and each host selects it ahead of its failure prefix ([rule](data-model.md#a-commit-error-where-no-checkpoint-is-anchored), [hosts](contracts/README.md#commit-errors-without-a-checkpoint)).
 
 ### Planned paths
 
-[`repos.yaml`](repos.yaml) is the exact list. The new files are below. All other listed files exist, including `README.md`, `docs/guides/quickstart.md` and `docs/guides/folder.md`, which carry the upgrade warning.
+[`repos.yaml`](repos.yaml) is the exact list. The new files are below. All other listed files exist, including the seven pages that carry the upgrade warning.
 
 | Proposed path | Responsibility |
 | --- | --- |
@@ -116,7 +126,7 @@ These files exist at the planning revision.
 | --- | --- | --- |
 | FR-001 | Every write path appends a v2 frame inside the transaction that reads revocations and usage and changes counters. | SC-001, SC-003 |
 | FR-002 | Counter updates are a function of the frame's charge groups, including zero amounts. Denial frames have none. | SC-001 |
-| FR-003 | The shared evaluator gives the same verdict and reason. Error variants and messages are kept, including the invalid-timestamp pre-gate error through one core helper. | SC-005 |
+| FR-003 | The shared evaluator gives the same verdict and reason. Error variants and messages are kept, including the invalid-timestamp pre-gate error through one core helper. The new refusals and commit outcomes are the only additions. | SC-005 |
 | FR-004 | Cursor, ledger chain, boundary, exact two-way counter comparison folded from the carried amounts, and a reason exactly on denials. | SC-004 |
 | FR-005 | The cursor and the boundary count refuse v1 after v2. The frame decoder refuses other versions and charged denials. One read transaction, no writes. | SC-004 |
 | FR-006 | Track records use verdict, actor, leaf mandate and time, which both versions expose. | SC-004 |
@@ -126,7 +136,7 @@ These files exist at the planning revision.
 | FR-010 | `LedgerCoverage` in every audit snapshot and CLI audit result, with a committed amount marked not representable where no decimal holds it. | SC-006 |
 | FR-011 | Exclusive lock orders writers. The layout check, renamed tables and tombstone views refuse every earlier revision ([by path](research.md#earlier-programs)). `04f08b8` changes only the journal mode. A later rollback-journal refusal may restore it, which FR-011 allows, and no receipt, revocation, counter, row or schema object changes. Current writers restore the mode and carry on. | SC-007, SC-009 |
 | FR-012 | The exact pre-revocation layout maps to `LedgerError::PreRevocation`, decided before any write. Its text warns about usage restarting at zero. | SC-008 |
-| FR-013 | New files start in the new layout. Writable paths refuse v1 with the command and write nothing. `revoke` refuses before it loads a signer or writes `--out`. The command can still refuse, and names the library transition where only the strict rule rejects a log. One sentence warns before the install step in three documents. Read-only audit accepts v1. | SC-007, SC-014 |
+| FR-013 | New files start in the new layout. Writable paths refuse v1 with the command and write nothing. `revoke` refuses before it loads a signer or writes `--out`. The command can still refuse, and names the library transition where only the strict rule rejects a log. One sentence warns before the first build or install step of seven pages. Read-only audit accepts v1. | SC-007, SC-014 |
 | FR-014 | `detail` holds the reason from the same evaluation and is covered by the ledger chain. Frame bytes are unchanged. | SC-004, SC-012 |
 | FR-015 | Core selection and the persisted-then-supplied merge order are unchanged. An early denial has no evidence digest under HF-109; its stored reason names the revocation. | SC-010 |
 | FR-016 | The stored frame is the evaluator's own result. | SC-010, SC-011 |
@@ -135,11 +145,11 @@ These files exist at the planning revision.
 | FR-019 | Old checkpoint encoding and digest are unchanged. Publication and repair only append, and `revoke --out` refuses the log and the staged files. A record without the new field is accepted up to the boundary, including position 0. | SC-006, SC-012 |
 | FR-020 | Witnessed audit reports the covered positions and whether a verified checkpoint carries the ledger tip, on success and on an uncovered-tail refusal. Nothing beyond the last verified record is claimed. | SC-013 |
 | FR-021 | A pre-check in every witnessed write refuses while anything is at a staged path of its log. No other write, opening or audit changes it. The command-line refusal is one line. | SC-015 |
-| FR-022 | The ordered checks and the action table of repair, with typed results. A record leaves its staged path as published only after this run has synced the log and its directory. Repair unlinks no record; a writer removes only its own, after its own successful sync or when it knows the write did not persist. | SC-015, SC-017, SC-019 |
+| FR-022 | The ordered checks and the action table of repair, with typed results. A record leaves its staged path as published only after this run has synced the log and its directory. The failed-sync exception is documented. Repair unlinks no record; a writer removes only its own, after its own successful sync or when it knows the write did not persist. | SC-015, SC-017, SC-019 |
 | FR-023 | The mark and any partial append prove a commit and have no override. A partly staged record is set aside unasked and a complete unmarked record needs the option. Both are retained. No unmarked result says that no new revoke is needed. | SC-016, SC-017 |
 | FR-024 | Each run holds one exclusive ledger transaction, and each step leaves a state the table resolves to the same end. | SC-017 |
 | FR-025 | `audit_snapshot_with_checkpoint_path` reports the staged kind and whether the ledger holds the write. Witnessed verifiers and the transition refuse. | SC-016, SC-020 |
-| FR-026 | The failed-commit rule reads the ledger on a new connection and returns a typed state. | SC-018 |
+| FR-026 | The failed-commit rule reads the ledger on a new connection and returns a typed state. Where T002 finds that other writes can persist a failed commit, they return `CommitUnconfirmed`, which names no checkpoint or repair, and every host reports it. | SC-018 |
 
 | ID | Measurable check |
 | --- | --- |
@@ -156,11 +166,11 @@ These files exist at the planning revision.
 | SC-011 | A disposable source mutation removes one observation and the digest assertion fails. The evidence document records the review of `238033ed6`. |
 | SC-012 | Recompute local hashes after altering a carried amount, the boundary or a charge, or remove covered records. A retained post-transition checkpoint refuses each. |
 | SC-013 | Unwitnessed, partly witnessed and fully witnessed ledgers report exact positions. Partly witnessed means trailing denials, which pass, or a later permit or revocation, which fails and still reports the position. |
-| SC-014 | Each entry point refuses with unchanged bytes. `revoke` with a signer that cannot load still reports the ledger refusal and writes no `--out` file. The printed command runs under `sh`, including for a path ending in a newline, and the same request and revocation then record. `upgrade_warning_precedes_install_step` finds the warning above the build or install instruction of each of the three documents. |
+| SC-014 | Each entry point refuses with unchanged bytes. `revoke` with a signer that cannot load still reports the ledger refusal and writes no `--out` file. The printed command runs under `sh`, including for a path ending in a newline, and the same request and revocation then record. `upgrade_warning_precedes_install_step` finds the warning above the first build or install instruction of each of the seven pages. |
 | SC-015 | Fault and kill at each point after staging, for a permit and a revocation, a new and an existing log, SyncStrict and `BatchEvery`. Then the refusal line, one repair and the next write. |
 | SC-016 | Copy the ledger, fail the append of a revocation, restore the copy. Writes, witnessed audit and repair with and without the option refuse, and both files keep their bytes. Every `UnpublishedState` line is checked: only `Committed` says no new revoke is needed. Controls that drop what the ledger lacks or recover on the next write fail. |
-| SC-017 | Kill before commit, then repair without and with the option. A partly staged record needs no option and is kept. Kill repair at each of its steps and rerun. Run two repairs at once, then a third. Each refusal code leaves all files unchanged. Failing the log sync and the directory sync, after an append and on an already published record, gives `storage_error` with the staged file in place. A control that moves it without the sync fails. |
-| SC-018 | Commit then report an error, report an error without committing, and make the reading fail. The control that removes the staged file on any commit error fails. |
+| SC-017 | Kill before commit, then repair without and with the option. A partly staged record needs no option and is kept. Kill repair at each of its steps and rerun. Run two repairs at once, then a third. Each refusal code leaves all files unchanged. Failing the log sync and the directory sync, after an append and on an already published record, gives `storage_error` with the staged file in place. A control that moves it without the sync fails. Every record published or found published leaves an unchanged copy, and `documentation_states_failed_sync_exception` finds the FR-022 exception and its consequence. |
+| SC-018 | Commit then report an error, report an error without committing, and make the reading fail. The control that removes the staged file on any commit error fails. Where T002 requires it, the same persisted case on a denial, a below-threshold permit, unwitnessed writes and the transition, reported by each host with no checkpoint or repair text. |
 | SC-019 | One command run for each success status and each refusal code, and a usage error, asserting exit 0, 1 and 2, the typed JSON and, on refusal, unchanged digests. `repair_cli_tests` runs once without features and once with `witness-ots`. |
 | SC-020 | `audit_reports_every_unpublished_state` crosses each staged kind with a ledger that holds and one that lacks the write, compares the report, requires unchanged digests and a failing witnessed verification. A control in which audit publishes, marks, moves or removes the record fails. |
 
@@ -176,9 +186,11 @@ These files exist at the planning revision.
 | A checkpoint commits to positions and tips, and a revocation entry hash depends only on its predecessor and envelope. | The match that repair makes, the lost-revocation step in the interface and SC-016. |
 | The policies are `Disabled`, `SyncStrict` and `BatchEvery`, with the present tail arms. | The transition's argument, the SyncStrict limits in the documents, SC-007 and SC-015. |
 | Only the `handfest` command witnesses, at the canonical log path. | The refusal line, the hosts that refuse and the repair command's log path. |
-| SQLite can report a commit error for a persisted row only in the exclusive locking mode. Reproduced by review on 3.46.1, not on the bundled build. | The failed-commit rule, T002 and SC-018. |
+| SQLite can report a commit error for a persisted row only in the exclusive locking mode. Reproduced by review on 3.46.1, not on the bundled build. | The failed-commit rule, T002, SC-018 and whether `CommitUnconfirmed` is built. |
+| The command-line and MCP prefixes are the only host wording that would claim a persisted write was lost, and every host takes ledger errors from the ledger's typed variants. | The host table, any new host or write path and each error match. |
+| A successful sync proves durability except after a failed one. The Linux behavior after a failed sync is recalled, not looked up or reproduced. | The durability order, the retained copy, R16 and any new publication path or reader of the log. |
 | `Decimal::checked_add` is exact with 28 places and a 128-bit coefficient. Core has no subtraction, so the committed difference is `checked_add` of the negated carried amount. | The audit fold, the committed difference and its not-representable case. |
-| `README.md` and the quickstart guide hold the build and install instructions, and the folder walkthrough sends the reader to them and shows captured `handfest audit` output. | Where the upgrade warning goes, and the captured output. |
+| Seven Markdown pages give the build and install steps, at the lines listed in the interface, and the folder walkthrough shows captured `handfest audit` output. | New steps or pages, the anchor rule, the captured output and `scripts/test-packaging.sh`. |
 | The command, HTTP and MCP proxies open the ledger while they are built, before any tool, listener, upstream or credential. `cargo clippy --all-targets` also compiles `crates/handfest-cli/examples/paper2_bench.rs`, which should build unchanged because it names no receipt type. | The startup order behind SC-014, and the manifest if either stops holding. |
 | The log is written only by `AnchoredLedger` through `TransactionalLedger`'s atomic methods, with the present tail policy. | The publication order, the added hook, every implementer of the trait and the coverage rules. |
 | `PRAGMA locking_mode = EXCLUSIVE`, set inside the transaction, keeps the write lock past `COMMIT` until `NORMAL` and one read. Replayed on SQLite 3.46.1; the bundled build of `libsqlite3-sys` 0.30.1 was not run. | Confirm first at implementation with the reader test. |
@@ -204,4 +216,4 @@ Delivery also needs the ignored C5 folder and builds of `873183a6e` and `04f08b8
 
 ## Verification
 
-Run the commands in the [quickstart](quickstart.md). They cover FR-001 to FR-026 and SC-001 to SC-020 as the two tables above map them. Implementation may report success only with the locked format, Clippy and test gates green for default and all features, the new suites, the publication abort tests, the plugin hook tests, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only, and the sync-failure cases inject an error instead of losing data. The failed-commit tests inject the observed result at the commit step; only the T002 probe produces it from a real sync failure.
+Run the commands in the [quickstart](quickstart.md). They cover FR-001 to FR-026 and SC-001 to SC-020 as the two tables above map them. Implementation may report success only with the locked format, Clippy and test gates green for default and all features, the new suites, the publication abort tests, the plugin hook tests, the packaging test, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only, and the sync-failure cases inject an error instead of losing data. The failed-commit tests inject the observed result at the commit step; only the T002 probe produces it from a real sync failure.
