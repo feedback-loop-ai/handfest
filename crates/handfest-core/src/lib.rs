@@ -8,6 +8,8 @@ extern crate alloc;
 pub mod ast;
 pub mod base64;
 pub mod cnl;
+pub mod envelope;
+pub mod evidence;
 pub mod exact_json;
 pub mod gate;
 mod gate_errors;
