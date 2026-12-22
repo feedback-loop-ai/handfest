@@ -20,7 +20,13 @@ cargo test --locked -p handfest-ledger --test transition_boundary_tests
 cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
 cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
+# SC-019 holds without the witness feature; the witnessed refusal lines need it.
+cargo test --locked -p handfest-cli --test repair_cli_tests
 cargo test --locked -p handfest-cli --features witness-ots --test repair_cli_tests
+cargo test --locked -p handfest-ledger --test checkpoint_repair_tests \
+    audit_reports_every_unpublished_state -- --exact --list | grep -c ': test$'
+cargo test --locked -p handfest-cli --test transition_cli_tests \
+    upgrade_warning_precedes_install_step -- --exact --list | grep -c ': test$'
 # A filter that matches nothing exits 0, so require a nonzero count (grep -c fails on 0).
 for module in write::tests:: transition::tests:: repair::tests::; do
     cargo test --locked -p handfest-ledger --lib "$module" -- --list | grep -c ': test$'
@@ -94,9 +100,12 @@ The `write::tests` module (`write_tests.rs`) kills a child process or injects a 
 | `repair_refuses_partly_appended_record_missing_from_ledger` | Partial line, restored ledger, unmarked staged file | `committed_record_not_in_ledger` |
 | `repair_refusals_change_no_file` | One case for each other code | Exact code, all digests equal |
 | `repair_twice_changes_nothing` | A repaired ledger | `nothing_to_repair` |
+| `audit_reports_every_unpublished_state` | Unmarked, marked, partly staged, both and unreadable, each beside a ledger that holds the write and one that lacks it | `audit_snapshot_with_checkpoint_path` gives the kind and `true` or `false` for a well-formed single record and unknown otherwise; every digest is unchanged; witnessed verification fails, also with no log |
 | `batch_every_interrupted_write_refuses_all_writes_then_resumes` | `BatchEvery(2)`, interrupted anchoring permit | Below-threshold permits and denials refused; after repair they succeed and the next checkpoint is gained |
 
-The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append and around setting aside, and requires the files of one uninterrupted run after a second run. It also runs two repairs at once, and a third after them, which changes nothing. A set-aside name that already holds other bytes refuses `invalid_staged_record`.
+The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step, during the append, between the syncs and around moving the staged file, and requires the files of one uninterrupted run after a second run. `sync_failure_keeps_the_staged_record` fails the log sync and then the directory sync, once after repair appends the line and once on a line it finds published, and requires `storage_error` with the staged file at its path and the log unchanged beyond that line. Every successful status that moves a record leaves a byte-identical copy. It also runs two repairs at once, and a third after them, which changes nothing. A set-aside name that already holds other bytes refuses `invalid_staged_record`.
+
+`transition_cli_tests` also holds `upgrade_warning_precedes_install_step`. It reads `README.md`, `docs/guides/quickstart.md` and `docs/guides/folder.md` and requires the [warning sentence](contracts/README.md#compatibility) above the first build or install instruction of each.
 
 `repair_cli_tests` seeds the staged state on disposable files. The library cases build it with a mock witness. The command needs no witness feature to repair, but the witnessed `check` and `revoke` lines exist only in a `witness-ots` build; their refusal comes before any `ots` call. It asserts the exact refusal line of `check` and `revoke`, the success JSON of each status, each refusal code with exit 1, exit 2 for a usage error and the `unpublished_checkpoint` object of both audits. The refusal is one line for a path ending in a newline, and its command runs under `sh`. A test in `main_tests.rs` renders the `check` and `revoke` lines for every `UnpublishedState` and requires that only `Committed` says no new revoke is needed and that `CommittedUnmarked` and `Unknown` say to revoke again after a restore. `revocation_cli_tests` covers the output path: `revoke_out_refuses_staged_checkpoint` aims `--out` at `.pending`, `.committed` and a set-aside file directly, through a symlink and through a hard link, with and without a symlinked ledger path. A hard link to a set-aside file is included. Each is refused with those bytes unchanged, and an absent file is not created. `write_tests` also covers `log_ahead_of_ledger_is_refused_and_not_truncated` and `torn_log_without_matching_staged_record_is_refused`.
 
@@ -135,6 +144,10 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Require the staged record to be at the current ledger tip | `repair_publishes_below_later_unwitnessed_records` |
 | Say that no new revoke is needed for an unmarked state | the `UnpublishedState` line test in `main_tests.rs` |
 | Remove the staged file on any commit error | `commit_error_after_persist_keeps_record` |
+| Move the staged file without syncing the log or its directory | `sync_failure_keeps_the_staged_record` |
+| Unlink a published record instead of retaining it | the retained-copy assertions of `repair_tests` |
+| Publish, mark, move or remove the record from read-only audit | `audit_reports_every_unpublished_state` |
+| Remove the warning from any of the three documents | `upgrade_warning_precedes_install_step` |
 | Truncate the log, or publish a record that does not match the ledger | `checkpoint_repair_tests` restore and partial-line cases |
 | Let audit succeed with a staged file | `repair_refuses_older_ledger_after_unpublished_revocation` |
 | Delete instead of retaining a set-aside record | `abort_after_staging_needs_explicit_set_aside` |
@@ -164,6 +177,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Each alteration returns `LedgerError::Integrity` and leaves the file digest unchanged. The unaltered control passes.
 - A writer killed before commit leaves the checkpoint log byte-identical, and no case truncates a log.
 - Every leftover staged file stops witnessed writes until one repair, and no other operation changes it.
+- Repair deletes no record. Where a sync fails it reports `storage_error` and the staged file keeps its path.
 - An older ledger restored after an unpublished revocation stays refused.
 - The printed command for a path with control characters, non-UTF-8 bytes and trailing newlines is one line and runs under `sh`.
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.

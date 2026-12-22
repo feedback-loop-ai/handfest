@@ -169,6 +169,13 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 **Marking a write read back after a commit error.** Leaving it unmarked would let an operator set it aside although the ledger had held it. Marking it keeps the refusal closed. The cost is that a failed sync followed by power loss can leave a permit that nothing can restore.
 
+**What repair does with a record it has published.** A writer removes its own staged record after the sync that it made itself succeeded. Repair finds a line that another process wrote, whose sync may never have run or may have failed.
+
+- **Remove it once the line can be read (simplest).** A readable line can still be only in the page cache, and the record would then have no copy. Rejected; FR-022 excludes it.
+- **Sync the log and its directory, then unlink.** It covers a line never synced. After a failed sync, Linux marks the pages clean, so a later sync can succeed without writing them. Rejected as the only guard.
+- **Rewrite the line, then sync.** It would dirty the pages again, but rewrites bytes of the log, which the commission forbids. Rejected.
+- **Sync, then move the staged file to a retained name.** Chosen. A sync error keeps the record at its staged path, and an unnoticed loss still leaves a copy. The cost is one small file for each repair. Nothing reads it, so it does not restore protection by itself: a log that lost the line is only seen as behind its ledger, and an older ledger restored as well would go unnoticed. That takes a failed sync, a loss of cached data and a restore together, and no test here produces it.
+
 **Matching a staged record.** Repair compares the record with the ledger at the record's own positions. Requiring it to be the current tip would be simpler, but a host that does not witness moves the tip and would leave repair refusing for good.
 
 **What this does not solve.** Staging cannot rebuild a lost write, since a checkpoint holds hashes. Someone who can delete the staged file removes the evidence, as with the log. Hosts that do not witness keep writing and are not protected by any of it.
@@ -187,7 +194,7 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 **Publish after releasing the lock, taking it again.** No locking-mode change, but a reader or writer can see a commit without its record, so a concurrent audit would report truncation. Present tests guard against that. Rejected.
 
-The chosen order costs a second file, a rename and a directory sync in each anchoring write, a repair command and new outcomes after commit. It changes one present behavior: a returned publication error used to trim the log and let later writes continue.
+The chosen order costs a second file, a rename and directory syncs in each anchoring write, a repair command and new outcomes after commit. It changes one present behavior: a returned publication error used to trim the log and let later writes continue.
 
 ### Batched witnessing
 

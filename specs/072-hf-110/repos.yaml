@@ -88,6 +88,7 @@
         "docs/reference/decision-receipts.md",
         "docs/security-model.md",
         "docs/guides/quickstart.md",
+        "docs/guides/folder.md",
         "docs/status.md",
         "docs/research/hf-110-evidence.md",
         "ARCHITECTURE.md",
