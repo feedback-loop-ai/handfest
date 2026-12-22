@@ -700,16 +700,21 @@ fn tmux_capacity_requires_owned_disposal() {
     let trial = trial(ServerState::Admitted);
     trial.attempt.record_dispatch(Dispatch::Possible);
     let mut job = Job::of(&trial.display);
-    let available = |name: &str| {
-        let record = job.open(name);
-        flock(&record, FlockOperation::NonBlockingLockExclusive).is_ok()
+    let records = [STATE_FILE, "foreground.lock"].map(|name| job.open(name));
+    // Unlocks explicitly, because a program that another test starts shares the description.
+    let are_available = || {
+        records.iter().all(|record| {
+            let is_free = flock(record, FlockOperation::NonBlockingLockExclusive).is_ok();
+            flock(record, FlockOperation::Unlock).unwrap();
+            is_free
+        })
     };
     // Every probe gives its locks back, so the original foreground can still claim.
     assert_eq!(
         trial.attempt.probe_release(),
         Some(Release::Contradicted(ServerState::Admitted))
     );
-    assert!(available(STATE_FILE) && available("foreground.lock"));
+    assert!(are_available());
     let mut process = std::process::Command::new("sleep")
         .arg("30")
         .spawn()
@@ -724,12 +729,7 @@ fn tmux_capacity_requires_owned_disposal() {
     job.exit();
     assert_eq!(trial.attempt.probe_release(), Some(Release::Pending));
     assert_eq!(trial.attempt.dispose(), Some(Disposal::Pending));
-    let job = Job::of(&trial.display);
-    let available = |name: &str| {
-        let record = job.open(name);
-        flock(&record, FlockOperation::NonBlockingLockExclusive).is_ok()
-    };
-    assert!(available(STATE_FILE) && available("foreground.lock"));
+    assert!(are_available());
     let second = trial.pool.reserve().unwrap();
     assert!(trial.pool.reserve().is_err(), "the first slot is charged");
 
@@ -1185,8 +1185,11 @@ fn eventual_reply<T>(pending: &Pending<T>) -> T {
 }
 
 /// Finished approval whose publication meets `raise` once, when the file owner samples the clock
-/// while `entry` exists in the tree.
-fn publish_against(entry: &'static str, raise: fn(&Clock, &Path)) -> (Option<Outer>, Trial) {
+/// while `entry` exists in the tree. The flag tells whether the owner ever reported a result in place.
+fn publish_against(
+    entry: &'static str,
+    raise: fn(&Clock, &Path),
+) -> (Option<Outer>, Trial, Arc<AtomicBool>) {
     let clock = Clock::controlled(1_000, false);
     let root = Arc::new(OnceLock::<PathBuf>::new());
     let (exists, raised_in) = (Arc::clone(&root), Arc::clone(&root));
@@ -1199,21 +1202,30 @@ fn publish_against(entry: &'static str, raise: fn(&Clock, &Path)) -> (Option<Out
     trial.attempt.record_dispatch(Dispatch::Possible);
     Job::of(&trial.display).finish(b"approved\n");
     root.set(trial.root()).unwrap();
-    (trial.attempt.publish(Proposal::Approved), trial)
+    let was_published = Arc::new(AtomicBool::new(false));
+    let published = Arc::clone(&was_published);
+    trial.attempt.observe(Box::new(move |event| {
+        published.fetch_or(event == "published", Ordering::SeqCst);
+    }));
+    let outer = trial.attempt.publish(Proposal::Approved);
+    (outer, trial, was_published)
 }
 
 #[test]
 fn tmux_publication_rechecks_authority_around_its_installation() {
     for entry in [".stage-result.txt", "result.txt"] {
-        let (outer, trial) = publish_against(entry, |clock, _| clock.advance_to(2_000_000_000));
+        let (outer, trial, was_published) =
+            publish_against(entry, |clock, _| clock.advance_to(2_000_000_000));
         assert_eq!(outer, None, "{entry}");
-        assert!(!trial.outer().exists(), "{entry}");
+        // The caller may be back before its owner took the entry away.
+        eventually("withdrawal", || !trial.outer().exists());
         assert_eq!(trial.attempt.conclude(), timed_out());
         let Trial { base, attempt, .. } = trial;
         drop(attempt);
         eventually("late disposal", || {
             fs::read_dir(base.path()).unwrap().next().is_none()
         });
+        assert!(!was_published.load(Ordering::SeqCst), "{entry}");
     }
 
     // A revoked attempt installs nothing, even while an occupied name keeps its tree in place.
@@ -1232,7 +1244,7 @@ fn tmux_publication_rechecks_authority_around_its_installation() {
 #[test]
 fn tmux_publication_requires_its_live_tree_and_exact_bytes() {
     // An overwritten result is removed again and never counts.
-    let (outer, trial) = publish_against("result.txt", |_, root| {
+    let (outer, trial, _) = publish_against("result.txt", |_, root| {
         fs::write(root.join("result.txt"), "approved!").unwrap();
     });
     let detail = "popup result differs after its installation".to_string();
@@ -1242,7 +1254,7 @@ fn tmux_publication_requires_its_live_tree_and_exact_bytes() {
     assert_eq!(trial.attempt.dispose(), Some(Disposal::Complete));
 
     // A moved tree receives no result, even while its original handle stays valid.
-    let (outer, trial) = publish_against(".stage-result.txt", |_, root| {
+    let (outer, trial, _) = publish_against(".stage-result.txt", |_, root| {
         fs::rename(root, root.with_file_name("moved")).unwrap();
     });
     let expired = Outer::Failed(Refusal::Expired, Rollback::Complete);
