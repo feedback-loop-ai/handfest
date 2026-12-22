@@ -33,7 +33,8 @@ const FIXTURE_VARIABLE: &str = "HF907_FIXTURE";
 const RELEASE_VARIABLE: &str = "HF907_TMUX_RELEASE";
 const TMUX_VARIABLE: &str = "HF907_TMUX";
 
-/// Logs each launch and lets a case hold the connected list or the program of a submission.
+/// Logs each launch and lets a case hold the connected list or the program of a submission. The
+/// forwarded bytes have a name of their own, so no writer ever opens a gate.
 const SHIM: &str = r#"#!/bin/sh
 D=$HF907_FIXTURE
 gate() { [ ! -p "$D/$1" ] || { : > "$D/$1.reached"; read -r _ < "$D/$1"; }; }
@@ -43,7 +44,7 @@ if [ "$1" = list-clients ]; then
 fi
 echo submission >> "$D/launches"
 gate connected
-{ head -c 1 > "$D/first"; [ ! -s "$D/first" ] || gate program; cat "$D/first" - | tee "$D/program"; } |
+{ head -c 1 > "$D/first"; [ ! -s "$D/first" ] || gate program; cat "$D/first" - | tee "$D/sent"; } |
     "$HF907_TMUX" "$@"
 "#;
 
@@ -215,7 +216,7 @@ impl Server {
 
     /// Program bytes of the last submission.
     pub(crate) fn program(&self) -> String {
-        fs::read_to_string(self.directory.join("program")).unwrap_or_default()
+        fs::read_to_string(self.directory.join("sent")).unwrap_or_default()
     }
 
     /// Makes the next submissions stop at the named point until [`Self::open`].

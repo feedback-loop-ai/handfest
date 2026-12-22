@@ -496,7 +496,7 @@ fn require_expiry(launch: Launch<()>, clock: Clock, limit: Tick) -> Launch<()> {
 #[test]
 fn tmux_launch_creates_or_keeps_nothing_after_its_limit() {
     let clock = Clock::controlled(ORIGIN, false);
-    clock.set_ns(tick(BUDGET).ns());
+    clock.set_ns((ORIGIN + BUDGET) * MS);
     let launch = Launch::<()>::start(&clock, tick(BUDGET), || panic!("a late process")).unwrap();
     drop(require_expiry(launch, clock, tick(BUDGET)));
 
@@ -623,7 +623,7 @@ mod native {
             let launches: Vec<_> = (0..64).map(|_| start().unwrap()).collect();
             let refusal = start().err().unwrap().to_string();
             assert_eq!(refusal, "launch capacity exhausted");
-            // An expired command does not even ask for a slot.
+            // An expired command is a timeout, not a missing slot.
             let command = |deadline| OrdinaryCommand {
                 program: "fixture",
                 clock: clock.clone(),

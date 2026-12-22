@@ -646,7 +646,7 @@ mod tests {
         // An exceeded reply stays exceeded, however its rest arrives.
         let mut long = vec![b'y'; 3_000];
         long.push(b'\n');
-        let reader = BufReader::with_capacity(700, Cursor::new(long));
+        let reader = io::BufReader::with_capacity(700, Cursor::new(long));
         let mut prompt = TtyPrompt::new(reader, Vec::new());
         let exceeded = "operator input exceeded maximum reply length";
         assert_eq!(prompt.prompt(&view), denied(exceeded));

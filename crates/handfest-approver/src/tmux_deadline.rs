@@ -147,6 +147,7 @@ impl Clock {
     }
 
     /// Moves the clock forward to `ns`. It never goes back.
+    #[cfg(unix)]
     pub(crate) fn advance_to(&self, ns: u64) {
         let controlled = self.controlled.as_ref().expect("controlled clock");
         controlled
