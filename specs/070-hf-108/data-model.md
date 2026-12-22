@@ -66,6 +66,8 @@ Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForb
 6. Ask each pair in order. The first answer that is not `Ok(Satisfied)` gives `UnmetEvidence`.
 7. Otherwise return the gate's permit and receipt.
 
+The order of the sorted set is the reported order: hop index first, then the declaration order of the requirement, which is the order under Terms. Neither the order of the rules nor the order of a `require` list shows in a cause or a receipt hash.
+
 Stage 4 finishes before stage 6 starts, so a binding failure on any hop is reported ahead of unmet evidence on a lower one. The check in stage 4 is one private helper over the public `VerifiedMandate::inspect` with a fixed category; the status is discarded.
 
 A refusal builds a new receipt from the gate's chain IDs, the raw request, the same time and previous hash, through the same private builder the gate uses.

@@ -6,7 +6,7 @@
 
 One pure rule in `handfest-core` wraps the existing evaluator. It runs the existing gate first and, only when that gate permits, applies the trust policy and may replace the permit with a denial receipt. The ledger calls the wrapped rule inside the same exclusive transaction that loads revocations and quotas. Every surface installs the same validated binding of policy and tenant. Existing signatures, receipt bytes and schema do not change.
 
-The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus three specification commits. `b4efefd` and `7b5c7f9` corrected it. `b958006` and `31d2a27` then carried into it the discovery rule of specification commit `69e2cfa` and the shared case table. This revision follows the review of the nine artifacts at `ba9aab6` and the specification commits `039f131`, `7724978` and `bd5797c`; [First review findings](#first-review-findings) records where each finding is settled. `12d3409` answered the review at `bbb4b0e`, `f13a1c1` rechecked the design against merged HF-107, and this revision answers the [analysis at `47e9542`](#analysis-findings-at-47e9542). No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
+The design was first committed at `fa60fcb` on `fd9c0e0`, which is the HF-107 candidate `3581cdd17` plus three specification commits. `b4efefd` and `7b5c7f9` corrected it. `b958006` and `31d2a27` then carried into it the discovery rule of specification commit `69e2cfa` and the shared case table. This revision follows the review of the nine artifacts at `ba9aab6` and the specification commits `039f131`, `7724978` and `bd5797c`; [First review findings](#first-review-findings) records where each finding is settled. `12d3409` answered the review at `bbb4b0e`, `f13a1c1` rechecked the design against merged HF-107, `c23c5f0` answered the [analysis at `47e9542`](#analysis-findings-at-47e9542), and this revision answers the [analysis at `45f7696`](#analysis-findings-at-45f7696). No Rust or hook test was run: no Rust toolchain is available in this planning seat. Statements about existing behavior come from reading the source.
 
 The planning revision is `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which merges main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with HF-102, HF-104, HF-105, HF-107, HF-109, HF-901, HF-905 and HF-906. The commits after it change only this change directory. The design was rechecked against that source by reading it and the Git history; [Recheck on the planning revision](#recheck-on-the-planning-revision) records what changed. Between the draft revision `3581cdd17` and main `77b81c1` no ledger, CLI, PEP or proxy product source differs, the witness and revocation forwarding code included. The one change to revocation behavior is the HF-102 cutoff rule in core.
 
@@ -118,6 +118,21 @@ These came from a keyword search of the architecture, README, security model, st
 
 For a permit of the existing gate, the policy asks each hop in order, `0` to the leaf, to inspect its attached evidence before it looks at any requirement. It uses the public `VerifiedMandate::inspect` with one fixed category and discards the status: RA-1 states that the inquiry returns a binding error for any grant that carries evidence, whichever category is asked, and `inspect` returns absent without an error for a grant that carries none. A private helper in `trust.rs` is its one home, so the policy stays a consumer of the shipped HF-107 interface, and the verified-evidence module, a security boundary with its own proofs, is not edited for one caller. The requirement stage then passes a pair only on `matches!(…, Ok(EvidenceDecision::Satisfied))`. An error cannot occur there after the first stage on the same borrowed values, and if it did it would refuse as unmet, so there is no unreachable arm. The cause grammar and `TrustCause::EvidenceBinding` carry a hop and an error, no requirement.
 
+### Order of the reported requirement
+
+FR-003 and FR-008 require one cause whatever the order of rules and lists, so the order is bound by its own test, `hf108_lowest_unmet_reported` in `trust_gate_tests.rs`. Every requirement in these cases is unmet, the signers are `E`, and each case requires one exact hop and requirement.
+
+| Policy | Grants | Required cause |
+| --- | --- | --- |
+| One rule lists `user_verification` before `user_presence`, both at `root` | E | `hop=0 requirement=user_presence` |
+| One rule lists `user_presence` at `leaf` before `user_presence` at `root` | E E | `hop=0 requirement=user_presence` |
+| One rule lists `user_verification` at `root` before `user_presence` at `leaf` | E E | `hop=0 requirement=user_verification` |
+| Two overlapping rules, one requiring `user_presence` and one `user_verification` at `root`, in both rule orders | E | `hop=0 requirement=user_presence` |
+
+Document order fails the first, second and fourth rows. A key that puts the requirement before the hop fails the third.
+
+The binding pass has the same obligation across hops. `hf108_lowest_binding_hop_reported` alters hops 1 and 2 of a three-grant chain and requires `evidence_binding hop=1`.
+
 ### Witness settings
 
 | Path | Setting | How the policy reaches it |
@@ -206,7 +221,7 @@ Commands and the guard-removal table are in [quickstart.md](quickstart.md). Test
 
 | Criterion | Measurable check |
 | --- | --- |
-| SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders; uncovered resource, resource kind and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
+| SC-001 | Table in `trust_gate_tests.rs` of matched pairs differing in one input, on one, two and three grants: correct and wrong owner, actor, tenant and action; self-issued root; owner key only at a later hop; root and intermediate as requester; one resource in two tenants; overlapping rules in both orders, differing in owners and, separately, in requirements; uncovered resource, resource kind and action; omitted fact. Each denial asserts the exact `TrustCause` or the exact existing reason. |
 | SC-002 | Six requirements times verified, claimed and absent times `root`, `leaf`, `every`, with root, middle and leaf differing, plus moved and mis-bound evidence. A result altered after verification is applied to each hop of a three-grant chain, under each selector and under a rule that requires nothing, with an unmet requirement on a lower hop and with two altered hops, and always gives `evidence_binding` at the lowest altered hop. Identity, signature and seal use a disposable verifier built on the public seal and attach functions, labeled as such. Signature cases need a human `FROM` and seal cases an organization `FROM` on the selected hop. |
 | SC-003 | The [shared case table](#shared-case-table) runs through the core rule, `GateEngine`, `check` in direct and policy-map modes and, in a `witness-ots` build, with `--witness ots`, `handfest-mcp`, `handfest-exec` and `handfest-http`, to the reach set out under [Case reach](#case-reach). The table also runs through the shipped hook script: a Rust test in `trust_cli_tests.rs` starts it for every case it reaches and compares verdict, reason and receipt hash with `check` in policy-map mode on a copy of the same ledger. Each denial asserts one new receipt, unchanged counters on every hop, no upstream or credential access and a clean audit. Each witness setting, `Disabled`, `SyncStrict` and `BatchEvery` in the ledger and `none` and `ots` at `check`, has a permitted case and an uncharged refusal. The [concurrency trial](#concurrency-trial) records exactly one permit and one charge. |
 | SC-004 | One test per invalid input and pairing, including an owner entry containing `*` and an unrecognized hook unpinned value with and without a policy, asserts its own typed variant, and at the binaries the code and message, that no ledger file appears or changes and that the upstream sentinel is absent. Identity equality is compared across surfaces; one edit each to owner, requirement, selector, tenant, resource and action changes it; an unknown `schema` is refused. |
@@ -215,7 +230,7 @@ Commands and the guard-removal table are in [quickstart.md](quickstart.md). Test
 
 ### Concurrency trial
 
-One ledger and one root grant limited to one call, with two leaves delegated from it: one that meets the rule's `leaf` requirement and one that does not. Several threads per leaf, each with its own connection, start together. Every attempt must return a decision; a ledger error fails the trial, and the existing five-second `BUSY_TIMEOUT_MS` lets writers wait. Require exactly one permit, from the meeting leaf, and one charged call at each limited hop. Every other attempt is a denial: the existing limit reason for the meeting leaf, and for the other leaf either its policy cause, if it ran before the permit, or the existing limit reason, if it ran after. Require one receipt per attempt and a passing audit.
+One ledger and one root grant limited to one call, with two leaves delegated from it: one that meets the rule's `leaf` requirement and one that does not. Delegation requires both leaves to be issued by the root's `TO` key, the shipped FIDO2 verifier refuses an assertion without presence, and `handfest-ledger` has no dependency on the anchors crate. So the ledger test builds the two `VerifiedMandate` leaves itself and attaches disposable `user_presence` evidence to one of them through the public seal and attach functions of core, labeled as such. Several threads per leaf, each with its own connection, start together. Every attempt must return a decision; a ledger error fails the trial, and the existing five-second `BUSY_TIMEOUT_MS` lets writers wait. Require exactly one permit, from the meeting leaf, and one charged call at each limited hop. Every other attempt is a denial: the existing limit reason for the meeting leaf, and for the other leaf either its policy cause, if it ran before the permit, or the existing limit reason, if it ran after. Require one receipt per attempt and a passing audit.
 
 ### Shared case table
 
@@ -375,6 +390,23 @@ The specification records [these findings](spec.md#analysis-findings-at-47e9542)
 | `forwarding-status-stale-in-spec` | Nothing: the statement is in the specification | Nothing |
 | `hook-empty-variable-precedence` | The order of the hook's refusals in the [hook contract](contracts/README.md#hook) | State the order in T017; `hf108 empty variables` in T029 asserts `missing_config` for an empty policy variable with and without unpinned, and for an empty tenant variable |
 | `quickstart-witnessed-revocation-name` | The [quickstart](quickstart.md#2-candidate) lists the third witnessed test | Nothing: T025 already requires all three names |
+
+## Analysis findings at 45f7696
+
+The specification records [these findings](spec.md#analysis-findings-at-45f7696). This run also judged the rest of the design again against the source and against SC-006, which asks that removing each new guard fail a named test. The last three rows come from that reading, not from an earlier finding. None changes a requirement, an interface or a path in [repos.yaml](repos.yaml).
+
+| Item | Design | For the tasks to carry |
+| --- | --- | --- |
+| `unmet-evidence-order-unproved` | [Order of the reported requirement](#order-of-the-reported-requirement) and two [guard rows](quickstart.md#guard-removal) | Add `hf108_lowest_unmet_reported` to T007 and both controls to T041 |
+| `forwarding-status-stale-in-spec` | Nothing: the statement is in the specification | Nothing |
+| `checklist-analysis-status-stale` | Nothing: the statement is in the checklist | Replace the stale sentence |
+| The binding cause at the lowest hop was asserted by the matrix but bound to no named test or control | `hf108_lowest_binding_hop_reported` and its guard row | Add the test to T007 and the control to T041 |
+| The non-blocking policy open had no control, and a check of the path before the open would have hidden it | The [contracts](contracts/README.md#binaries) put the regular-file check on the opened file; `hf108_policy_fifo_refused` and its guard row, in the manner of the existing FIFO test in `crates/handfest-pep/src/secret.rs` | Add the test to the unit tests of `trust.rs` in T013 and the control to T041 |
+| Two guard rows covered more than one guard without saying so | The tenant-pairing and overlapping-rule rows now name each control. The overlap test needs a pair of rules that differ only in requirements | Name both kinds of pair in T006 |
+
+The answers to the five points of the `bbb4b0e` review were read again and hold. The revocation calls 1 to 7, 9 and 10 of [revocation forwarding](#revocation-forwarding) are at their stated lines in the merged source, 8 and 11 are planned, and a search of the product source found no other call toward a permit. A fixed resource ID that is dropped lists the omitted example, an unbounded read changes the counted bytes, a forbidden tenant beside a single-tenant policy is `trust_tenant_invalid`, and the reload test requires a permit that meets a requirement.
+
+DA-1 to DA-14 were read again at `b2aa0b66da903df6249478539735665eb66ddcb8`, whose tree differs from main `77b81c1` only in this change directory, with the results in [Revision assumptions](#revision-assumptions). The 53 existing and 24 proposed manifest paths, the fixture digest and the line counts match, the documentation checks of the quickstart all fail on this tree, and no local ref names a commit for HF-110, HF-910, HF-907 or HF-904. Nothing was compiled and no Rust or hook test was run.
 
 ## First review findings
 

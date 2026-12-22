@@ -114,10 +114,11 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | --- | --- |
 | Require a choice | `hf108_neither_choice_refused` |
 | Refuse both choices | `hf108_both_choices_refused` |
-| Tenant pairing | `hf108_tenant_pairing_refused` |
+| Tenant pairing, one control each for a multi-tenant policy without a tenant, a single-tenant policy with one and a tenant beside the unpinned option | `hf108_tenant_pairing_refused` |
 | Unknown or duplicate field | `hf108_unknown_and_duplicate_fields_refused` |
 | Schema version | `hf108_unknown_schema_refused` |
 | Size limit and regular-file check | `hf108_policy_load_bounds` |
+| Policy file opened without blocking, opened blocking instead (Unix) | `hf108_policy_fifo_refused`, which loads a FIFO with no writer on its own thread and requires `trust_policy_unreadable` within a bounded wait |
 | Bounded read in the loader, replaced by reading to the end | `hf108_policy_read_bound`, which counts the bytes taken from an endless reader that fails past one byte over the limit |
 | Empty rules, actions or owners | `hf108_empty_sets_refused` |
 | No applicable rule refuses | `hf108_uncovered_refused` |
@@ -133,12 +134,15 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Binding checked in discovery | `hf108_discovery_binding_failure`, on both binding examples |
 | Grant patterns of another kind ignored in discovery | `hf108_discovery_grant_kind`, on both grant-kind examples |
 | Owner compared at the root | `hf108_later_hop_owner_refused` |
-| Every overlapping rule consulted | `hf108_overlap_order_independent` |
+| Every overlapping rule consulted, one control each for the owner sets and the requirement sets | `hf108_overlap_order_independent`, on two overlapping rules that differ only in owners and, separately, only in requirements, in both orders |
 | Each selector `root`, `leaf`, `every` | `hf108_selector_matrix` |
 | Only satisfied passes | `hf108_claimed_and_absent_refused` |
 | Binding stage, removed so that a failure on a selected hop reads as unmet | `hf108_misbound_evidence_refused` |
 | Binding checked on every hop, narrowed to selected hops | `hf108_unselected_hop_binding_refused` |
 | Binding reported before unmet evidence, moved into the requirement loop | `hf108_binding_precedes_unmet` |
+| Binding pass asks hops from root to leaf, reversed | `hf108_lowest_binding_hop_reported`, on a three-grant chain with hops 1 and 2 altered, which must report hop 1 |
+| Requirements asked in sorted order, replaced by document order: rules as they appear, requirements as written | `hf108_lowest_unmet_reported`, on the [ordering cases](plan.md#order-of-the-reported-requirement) |
+| Sorted key of hop index then requirement, replaced by requirement then hop index | `hf108_lowest_unmet_reported`, on its case with `user_verification` at `root` and `user_presence` at `leaf` |
 | Owner entry containing `*` refused | `hf108_owner_wildcard_refused` |
 | Existing denial returned first | `hf108_existing_denial_unchanged` |
 | Ruling inside the transaction, no charge | `hf108_refusal_uncharged_atomic` |

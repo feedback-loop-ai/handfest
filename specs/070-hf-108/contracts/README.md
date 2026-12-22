@@ -29,7 +29,7 @@ Resolution happens before any ledger open, listener, upstream start or credentia
 | multi-tenant policy without a tenant | `trust_tenant_required` |
 | single-tenant policy with a tenant | `trust_tenant_forbidden` |
 
-A code groups related faults. `TrustConfigError` keeps the exact `TrustPolicyError` as its source and `message` is that variant's text, so each fault in the [data model](../data-model.md#policy-document) stays distinct. The last two rows are found after the document loads, so a tenant with forbidden characters beside a single-tenant policy is `trust_tenant_invalid`. With `--unpinned` any tenant is `trust_tenant_forbidden`, whatever its characters. The first two messages name both choices. The file is opened without blocking, using the existing `UNIX_O_NONBLOCK` flag, and read to at most one byte past the limit.
+A code groups related faults. `TrustConfigError` keeps the exact `TrustPolicyError` as its source and `message` is that variant's text, so each fault in the [data model](../data-model.md#policy-document) stays distinct. The last two rows are found after the document loads, so a tenant with forbidden characters beside a single-tenant policy is `trust_tenant_invalid`. With `--unpinned` any tenant is `trust_tenant_forbidden`, whatever its characters. The first two messages name both choices. The file is opened without blocking, using the existing `UNIX_O_NONBLOCK` flag, and read to at most one byte past the limit. The regular-file check is made on the opened file, with no check of the path before the open, so a FIFO reaches the open and the flag is what keeps it from stalling the start.
 
 Each surface keeps its error envelope, on `stderr` with exit 1:
 
