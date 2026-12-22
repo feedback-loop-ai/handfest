@@ -46,5 +46,5 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] SC-010 fixes the envelope pair shapes, orders, assignments, target kinds and decision times, and uses an independently written oracle.
 - [X] SC-011 requires a control that fails on a skipped observation with an unchanged verdict, a review of the two-parent diff and a rerun on the delivered revision.
 - [X] SC-012 requires failure after recomputed local hashes and removed covered records, with old checkpoints still verifying.
-- [X] SC-013 requires the exact covered position for unwitnessed, partly and fully witnessed ledgers.
+- [X] SC-013 requires the exact covered position for unwitnessed, partly and fully witnessed ledgers. The wording does not say whether a partly witnessed audit passes or fails; the design's coverage rules fix that.
 - [X] SC-014 covers every write entry point, unchanged files, no tool or credential use and a printed command that completes the transition.
