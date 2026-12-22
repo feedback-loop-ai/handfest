@@ -1455,6 +1455,8 @@ mod hf107_cli_unit {
                 "{refusal}"
             );
         }
+        // With no revocation to judge, the clock is not needed.
+        crate::verify_with_clock(std::slice::from_ref(&chain), &[], None, None, before).unwrap();
     }
 
     #[test]

@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use handfest_core::ast::{
-    parse_rfc3339_utc, ActionPat, ActorDecl, HandfestAstBuilder, KeyId, MandateId, Quota,
-    ResourceSel,
+    encode_lower_hex, parse_rfc3339_utc, ActionPat, ActorDecl, HandfestAstBuilder, KeyId,
+    MandateId, Quota, ResourceSel,
 };
 use handfest_core::gate::{
     ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
     VerifiedRevocation,
 };
-use handfest_core::revocation::{RevocationAst, RevocationTarget};
+use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
@@ -228,71 +228,104 @@ fn deleting_or_tampering_revocations_fails_audit_and_subsequent_authorization() 
     ));
 }
 
+/// Opens `path` read-only and returns the exact integrity refusal of the audit.
+fn audit_refusal(path: &std::path::Path) -> String {
+    let ro = SqliteLedger::open_read_only(path).unwrap();
+    match ro.verify_integrity() {
+        Err(LedgerError::Integrity(message)) => message,
+        other => panic!("{}: {other:?}", path.display()),
+    }
+}
+
 #[test]
 fn updating_or_deleting_revocation_rows_fails_audit() {
     let dir = tempfile::TempDir::new().unwrap();
     let (alice, _agent, chain, _req) = build_chain_with_quota();
     let m0_id = chain[0].ast.mandate_id();
     let eff = ts("2026-11-26T13:00:00Z");
-    for (name, sql) in [
-        ("sig", "UPDATE revocations SET signature_hex = 'deadbeef' WHERE seq = 1"),
-        ("window", "UPDATE revocations SET valid_until = valid_until + 1 WHERE seq = 1"),
-        ("anchor", "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1"),
-        ("words", "UPDATE revocations SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1"),
-        ("prev", "UPDATE revocations SET prev_entry_hash = 'sha256:0000000000000000000000000000000000000000000000000000000000000000' WHERE seq = 1"),
-    ] {
-        let db_upd = dir.path().join(format!("tamper_{name}.sqlite"));
-        {
-            let mut ledger = SqliteLedger::open(&db_upd).unwrap();
-            let rev = build_verified_revocation(
-                alice.clone(),
-                RevocationTarget::Mandate(m0_id),
-                eff,
-                Some("original"),
-            );
-            ledger.record_revocation(&rev, &"aa".repeat(64)).unwrap();
+    let r1 = build_verified_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("first"),
+    );
+    let r2 = build_verified_revocation(
+        alice,
+        RevocationTarget::Mandate(MandateId::sha256(b"second")),
+        eff,
+        Some("second"),
+    );
+    let entry_hashes = |revocations: &[&VerifiedRevocation]| -> Vec<MandateId> {
+        let mut twin = SqliteLedger::open_in_memory().unwrap();
+        for rev in revocations {
+            twin.record_revocation(rev, &"aa".repeat(64)).unwrap();
         }
-        {
-            let raw = Connection::open(&db_upd).unwrap();
-            raw.execute(sql, []).unwrap();
-        }
-        let ro = SqliteLedger::open_read_only(&db_upd).unwrap();
-        assert!(
-            matches!(ro.verify_integrity(), Err(LedgerError::Integrity(_))),
-            "expected Integrity error for tamper case '{name}'"
-        );
-    }
+        let hashes = twin.verified_chain_hashes().unwrap().revocation_hashes;
+        hashes
+            .iter()
+            .map(|h| MandateId::parse(&format!("sha256:{}", encode_lower_hex(h))).unwrap())
+            .collect()
+    };
+    let chained = entry_hashes(&[&r1, &r2]);
+    let r2_alone = entry_hashes(&[&r2])[0];
+    let zero = MandateId::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
+    let (r1_id, r2_id) = (r1.ast.revocation_id(), r2.ast.revocation_id());
+    let rehashed = format!(
+        "revocation seq 1: entry_hash mismatch (stored {}, computed ",
+        chained[0]
+    );
 
-    // Case 3: Deleting row 1 of 2 breaks seq contiguity & hash chain.
-    let db_mid = dir.path().join("delete_mid.sqlite");
-    {
-        let mut ledger = SqliteLedger::open(&db_mid).unwrap();
-        let r1 = build_verified_revocation(
-            alice.clone(),
-            RevocationTarget::Mandate(m0_id),
-            eff,
-            Some("first"),
-        );
-        let r2 = build_verified_revocation(
-            alice,
-            RevocationTarget::Mandate(MandateId::sha256(b"second")),
-            eff,
-            Some("second"),
-        );
-        ledger.record_revocation(&r1, &"aa".repeat(64)).unwrap();
-        ledger.record_revocation(&r2, &"bb".repeat(64)).unwrap();
-        assert_eq!(ledger.verify_integrity().unwrap(), 0);
+    // Each guard overlaps the entry hash, so only the exact refusal shows which one ran.
+    for (name, sql, refusal) in [
+        ("sig", "UPDATE revocations SET signature_hex = 'deadbeef' WHERE seq = 1".to_string(), rehashed.clone()),
+        ("window", "UPDATE revocations SET valid_until = valid_until + 1 WHERE seq = 1".to_string(), rehashed.clone()),
+        ("anchor", "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1".to_string(), rehashed),
+        (
+            "words",
+            "UPDATE revocations SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1".to_string(),
+            "revocation seq 1: non-canonical or invalid revocation text: line 2: expected 'BY' clause, found end of input".to_string(),
+        ),
+        (
+            "id",
+            format!("UPDATE revocations SET revocation_id = '{}' WHERE seq = 1", RevocationId::sha256(b"other")),
+            format!("revocation seq 1: revocation_id mismatch (stored {}, computed {r1_id})", RevocationId::sha256(b"other")),
+        ),
+        (
+            "other_words",
+            "UPDATE revocations SET canonical_words = (SELECT canonical_words FROM revocations WHERE seq = 2) WHERE seq = 1".to_string(),
+            format!("revocation seq 1: revocation_id mismatch (stored {r1_id}, computed {r2_id})"),
+        ),
+        (
+            "prev",
+            format!("UPDATE revocations SET prev_entry_hash = '{zero}' WHERE seq = 1"),
+            format!("revocation seq 1: broken prev_entry_hash link (expected None, got {:?})", Some(zero)),
+        ),
+        (
+            // Row 2 is self-consistent as the first row of another chain: only the link refuses it.
+            "spliced",
+            format!("UPDATE revocations SET prev_entry_hash = NULL, entry_hash = '{r2_alone}' WHERE seq = 2"),
+            format!("revocation seq 2: broken prev_entry_hash link (expected {:?}, got None)", Some(chained[0])),
+        ),
+        (
+            "delete_first",
+            "DELETE FROM revocations WHERE seq = 1".to_string(),
+            "non-contiguous revocation seq: expected 1, got 2".to_string(),
+        ),
+    ] {
+        let db = dir.path().join(format!("tamper_{name}.sqlite"));
+        {
+            let mut ledger = SqliteLedger::open(&db).unwrap();
+            ledger.record_revocation(&r1, &"aa".repeat(64)).unwrap();
+            ledger.record_revocation(&r2, &"aa".repeat(64)).unwrap();
+            assert_eq!(ledger.verify_integrity().unwrap(), 0);
+        }
+        let raw = Connection::open(&db).unwrap();
+        assert_eq!(raw.execute(&sql, []).unwrap(), 1);
+        drop(raw);
+        let actual = audit_refusal(&db);
+        // Compared whole, except that the recomputed entry hash is left open.
+        assert!(actual.starts_with(&refusal), "{name}: {actual}");
     }
-    {
-        let raw = Connection::open(&db_mid).unwrap();
-        raw.execute("DELETE FROM revocations WHERE seq = 1", [])
-            .unwrap();
-    }
-    let ro = SqliteLedger::open_read_only(&db_mid).unwrap();
-    assert!(matches!(
-        ro.verify_integrity(),
-        Err(LedgerError::Integrity(_))
-    ));
 }
 
 #[test]
