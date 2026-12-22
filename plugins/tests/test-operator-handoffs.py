@@ -1606,7 +1606,7 @@ def test_hook_environment(base: Path, real: str) -> None:
         for path, (data, mode) in kept.items():
             path.write_bytes(data)
             path.chmod(mode)
-    for fault, code in ((rule("audit", None, status=1), "reader.audit.failed"), (rule("verify", None, status=1), "operator.chain.refused")):
+    for fault, code in ((rule("audit", None, status=1), "reader.audit.failed"), (rule("audit", 2, status=1), "reader.audit.failed"), (rule("verify", None, status=1), "operator.chain.refused")):
         bench.stops(code, published, operands, rules=(fault, one) if fault["key"] == "audit" else (fault,))
         assert not started()
     bench.stops("adoption.placement.exposed", published, (settings, IDS[0], bench.home.base), rules=(one,))
@@ -1844,7 +1844,7 @@ def test_transfer_roles(base: Path, real: str) -> None:
         record = invoke(skill, 'handfest_encode_path "$1"', base, str(path)).stdout
         assert record == typed_path(path)
         after = 'handfest_capture_identity "$handfest_path" && printf %s "$handfest_captured_id"' if role == "binary" else 'printf %s "$handfest_path"'
-        command = f"handfest_receive_path {role} && {after}"
+        command = f"unset handfest_home handfest_root_id\nhandfest_receive_path {role} && {after}"
         for typed_ahead in (b"CONFIRM\n", b"CON"):
             status, data, _ = guidance.terminal_invocation(skill, command, record + typed_ahead, b"\x04")
             assert status and not data, (role, typed_ahead)

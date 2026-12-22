@@ -914,7 +914,7 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
 
     for sk_name, sk_path in skill_paths(str(fhome_p)).items():
         res_pre = run_extracted_skill_lookup(sk_path.read_text(encoding="utf-8"), str(later_cwd))
-        assert res_pre.returncode != 0 and res_pre.stdout == b"", f"{sk_name} should fail before provisioning"
+        assert (res_pre.returncode, res_pre.stdout, res_pre.stderr) == (1, b"", b"reader.confirmation.missing\n"), sk_name
 
     bin_dir = base / "custom release bin"
     bin_dir.mkdir()
@@ -929,12 +929,12 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
     chosen_with_dot = f"{bin_dir}/./handfest"
     bin_id_dot = capture_bin_id(chosen_with_dot)
     bad_prov = run_provision_block(copy("agy"), str(custom_bin), bin_id_dot, str(later_cwd))
-    assert bad_prov.returncode != 0 and not (real_a / "profile-reader.v1.confirmed").exists()
+    assert (bad_prov.returncode, bad_prov.stderr) == (1, b"reader.executable.identity\n") and not (real_a / "profile-reader.v1.confirmed").exists()
     good_prov = run_provision_block(copy("agy"), chosen_with_dot, bin_id_dot, str(later_cwd))
     assert good_prov.returncode == 0, good_prov.stderr.decode()
     rec_file = real_a / "profile-reader.v1.confirmed"
     assert stat.S_IMODE(os.lstat(rec_file).st_mode) == 0o600 and os.lstat(rec_file).st_nlink == 1
-    assert run_provision_block(copy("agy"), chosen_with_dot, bin_id_dot, str(later_cwd)).returncode != 0
+    assert run_provision_block(copy("agy"), chosen_with_dot, bin_id_dot, str(later_cwd)).stderr == b"provision.record.occupied\n"
 
     for sk_name, sk_path in skill_paths(str(fhome_p)).items():
         res = run_extracted_skill_lookup(sk_path.read_text(encoding="utf-8"), str(later_cwd), extra_env={"PATH": f"{decoy_path_dir}:{os.environ['PATH']}"})
@@ -947,12 +947,12 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
         assert lines[9] == f"BIN:{chosen_with_dot}"
 
     os.chmod(rec_file, 0o644)
-    assert run_extracted_skill_lookup(copy("agy"), str(later_cwd)).returncode != 0
+    assert run_extracted_skill_lookup(copy("agy"), str(later_cwd)).stderr == b"reader.confirmation.invalid\n"
     os.chmod(rec_file, 0o600)
     tmp_bin = bin_dir / "handfest.new"
     shutil.copy2(custom_bin, tmp_bin)
     os.replace(tmp_bin, custom_bin)
-    assert run_extracted_skill_lookup(copy("claude"), str(later_cwd)).returncode != 0
+    assert run_extracted_skill_lookup(copy("claude"), str(later_cwd)).stderr == b"reader.executable.identity\n"
     rec_file.unlink()
     assert run_provision_block(copy("agy"), str(custom_bin), capture_bin_id(str(custom_bin)), str(later_cwd)).returncode == 0
     for sub in ("mandates", "state", "hooks", "templates"):
@@ -963,7 +963,7 @@ def test_confirmation_record_binding(base, handfest_bin, later_cwd) -> None:
     alias_a.symlink_to(real_b)
     for sk_name, sk_path in skill_paths(str(fhome_p)).items():
         r_repoint = run_extracted_skill_lookup(sk_path.read_text(encoding="utf-8"), str(later_cwd))
-        assert r_repoint.returncode != 0 and r_repoint.stdout == b"", f"{sk_name} allowed repointed alias!"
+        assert (r_repoint.returncode, r_repoint.stdout, r_repoint.stderr) == (1, b"", b"reader.root.identity\n"), sk_name
     alias_a.unlink()
     alias_a.symlink_to(real_a)
     assert run_extracted_skill_lookup(copy("codex"), str(later_cwd)).returncode == 0
@@ -976,28 +976,30 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
     def check():
         return run_bootstrap_check_block(sk_txt, handfest_bin, bin_id, str(later_cwd))
 
+    def refused(code: str) -> None:
+        done = check()
+        assert (done.returncode, done.stdout, done.stderr) == (1, b"", f"{code}\n".encode()), code
+
     for sub in ("mandates", "state", "hooks", "templates"):
         git_marker = real_target / sub / ".git"
         for make in (git_marker.mkdir, lambda: git_marker.write_text("gitdir: /nonexistent\n"), lambda: git_marker.symlink_to("/nonexistent-git-target")):
             make()
-            rb = check()
-            assert rb.returncode != 0 and rb.stdout == b"", f"worktree {sub}/.git not rejected"
+            refused("setup.worktree.refused")
             git_marker.rmdir() if git_marker.is_dir() else git_marker.unlink()
     assert check().returncode == 0
-    root_git = real_target / ".git"
-    root_git.mkdir()
-    assert check().returncode != 0
-    root_git.rmdir()
+    (real_target / ".git").mkdir()
+    refused("setup.worktree.refused")
+    (real_target / ".git").rmdir()
     ok("SC-002 all 12 nested managed-child .git worktree combinations + root .git refused and restored")
 
-    peer_agent = base / "peer-agent.key.json"
+    peer_agent, sel_agent = base / "peer-agent.key.json", real_target / "agent.key.json"
     peer_agent.write_text("{}\n", encoding="utf-8")
-    sel_agent = real_target / "agent.key.json"
+    reuse = 'handfest_prepare_init --reuse-agent && printf %s "$handfest_init_dir"'
     for make in (lambda: os.link(peer_agent, sel_agent), lambda: sel_agent.symlink_to(peer_agent), lambda: sel_agent.write_text("{}\n")):
         sel_agent.unlink(missing_ok=True)
         make()
-        assert check().returncode != 0
-    reuse = 'handfest_prepare_init --reuse-agent && printf %s "$handfest_init_dir"'
+        refused("setup.agent.refused")
+        assert bool(terminal_invocation(sk_txt, reuse)[0]) == (sel_agent.is_symlink() or sel_agent.stat().st_nlink > 1), "a linked agent file is never reused, even when confirmed"
     status, value, _ = terminal_invocation(sk_txt, reuse, answer=b"NO\n")
     assert status and not value
     status, value, prompt = terminal_invocation(sk_txt, reuse)
@@ -1010,23 +1012,17 @@ def test_bootstrap_reuse(base, bin_id, fhome, handfest_bin, later_cwd, real_targ
     for make in (lambda: os.link(peer_ledger, sel_ledger), lambda: sel_ledger.symlink_to(peer_ledger), lambda: sel_ledger.symlink_to("/nonexistent"),
                  sel_ledger.mkdir, lambda: sel_ledger.write_bytes(b"")):
         make()
-        assert check().returncode != 0
+        refused("reader.audit.failed")
         sel_ledger.rmdir() if sel_ledger.is_dir() else sel_ledger.unlink()
     create_initialized_ledger(sel_ledger)
     assert check().returncode == 0
 
-    if os.geteuid() != 0:
-        os.chmod(sel_ledger, 0o444)
+    for path, mode, usual, code in ((sel_ledger, 0o444, 0o600, "reader.access.denied"), (real_target / "state", 0o500, 0o700, "reader.access.denied"),
+                                    (real_target, 0o500, 0o700, "setup.directory.refused")) if os.geteuid() else ():
+        os.chmod(path, mode)
         assert subprocess.run([handfest_bin, "audit", "--ledger", str(sel_ledger)], capture_output=True).returncode == 0
-        assert check().returncode != 0
-        os.chmod(sel_ledger, 0o600)
-        assert check().returncode == 0
-        os.chmod(real_target / "state", 0o500)
-        try:
-            assert subprocess.run([handfest_bin, "audit", "--ledger", str(sel_ledger)], capture_output=True).returncode == 0
-            assert check().returncode != 0
-        finally:
-            os.chmod(real_target / "state", 0o700)
+        refused(code)
+        os.chmod(path, usual)
         assert check().returncode == 0
     ok("SC-002 default agent preflight, ledger-before-bootstrap, and unprivileged effective setup access")
 
@@ -1064,15 +1060,18 @@ def test_preflight_refusals(base) -> None:
     snap_peer = snapshot_tree(peer)
     for sub, bad_h in ((sub, place) for sub in ("mandates", "state", "hooks", "templates") for place in (base / f"bad-child-{sub}", fhome_r / ".handfest")):
         bad_h.mkdir(exist_ok=True)
-        for make in (lambda: (bad_h / sub).symlink_to(peer), lambda: (bad_h / sub).symlink_to("/nonexistent-dangling"), lambda: (bad_h / sub).write_text("regular-file")):
+        for make, line in ((lambda: (bad_h / sub).symlink_to(peer), f"managed child '{sub}' must not be a symbolic link"),
+                           (lambda: (bad_h / sub).symlink_to("/nonexistent-dangling"), "unsafe managed directory"), (lambda: (bad_h / sub).write_text("regular-file"), "unsafe managed directory")):
             make()
-            assert run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)] if bad_h.parent == base else []).returncode != 0
+            before, done = snapshot_tree(bad_h), run_installer(str(fhome_r), args=["--handfest-home", str(bad_h)] if bad_h.parent == base else [])
+            assert (done.returncode, done.stdout, done.stderr) == (1, b"", f"error: {line}\n".encode()) and snapshot_tree(bad_h) == before, (sub, line)
             (bad_h / sub).unlink()
     # Hard-linked policy-map.json refused
     hl_h = base / "bad-hardlink-policy"
     hl_h.mkdir()
     os.link(peer_file, hl_h / "policy-map.json")
-    assert run_installer(str(fhome_r), args=["--handfest-home", str(hl_h)]).returncode != 0
+    done = run_installer(str(fhome_r), args=["--handfest-home", str(hl_h)])
+    assert (done.returncode, done.stderr) == (1, b"error: destination must have link count 1\n") and os.listdir(hl_h) == ["policy-map.json"]
     assert snapshot_tree(peer) == snap_peer
 
     # Aliased skill parent trials (Claude+Codex, Agy+Codex, ancestor above absent dir)
@@ -1086,8 +1085,8 @@ def test_preflight_refusals(base) -> None:
         setup_fn(ah)
         target_h = base / f"alias-skills-target-{case_name}"
         snap_ah = snapshot_tree(ah)
-        assert run_installer(str(ah), args=["--handfest-home", str(target_h)]).returncode != 0, f"{case_name} collision not rejected!"
-        assert not target_h.exists()
+        done = run_installer(str(ah), args=["--handfest-home", str(target_h)])
+        assert (done.returncode, done.stderr) == (1, b"error: skill destinations must be physically distinct\n") and not target_h.exists(), case_name
         assert snapshot_tree(ah) == snap_ah
     ok("SC-004 managed-child/leaf refusals and distinct physical skill destination preflight")
 
@@ -1154,21 +1153,20 @@ def test_distribution_and_parent_guards() -> None:
         base = Path(td)
         home = base / "test home"
         home.mkdir()
-        sources = base / "plugins"
-        shutil.copytree(INSTALLER.parent, sources)
-        script = sources / INSTALLER.name
+        script = copy_sources(base)  # complete, so only the guard under test can refuse
+        sources = script.parent
         indirect = base / "alias"
         indirect.symlink_to(sources, target_is_directory=True)
         for root in (sources, sources / "new", indirect, indirect / "agy", indirect / "new"):
             snapshot = snapshot_tree(base)
             result = run_installer(str(home), ["--handfest-home", str(root)], installer_path=script)
-            assert result.returncode == 1 and not result.stdout
+            assert (result.returncode, result.stdout, result.stderr) == (1, b"", b"error: unsafe installation directory\n"), root
             assert snapshot_tree(base) == snapshot
         for bad in (b"bad\nhome", b"bad\rhome", b"bad\thome", b"bad\xffhome"):
             bad_home = base / os.fsdecode(bad)
             snapshot = snapshot_tree(base)
             result = run_installer(str(bad_home), ["--handfest-home", str(base / "new")], installer_path=script)
-            assert result.returncode == 1 and not result.stdout and bad not in result.stderr
+            assert (result.returncode, result.stdout, result.stderr) == (1, b"", b"error: HOME must be valid UTF-8\n" if b"\xff" in bad else b"error: invalid HOME\n"), bad
             assert snapshot_tree(base) == snapshot
         selected = base / "selected"
         selected.mkdir()
@@ -1182,7 +1180,9 @@ def test_distribution_and_parent_guards() -> None:
         (parents / "handfest").symlink_to(indirect / "claude-code")
         snapshot = snapshot_tree(base)
         result = run_installer(str(home), ["--handfest-home", str(alternate)], installer_path=script)
-        assert result.returncode == 1 and snapshot_tree(base) == snapshot
+        assert (result.returncode, result.stderr) == (1, b"error: unsafe skill destination\n") and snapshot_tree(base) == snapshot
+        (parents / "handfest").unlink()
+        assert run_installer(str(home), ["--handfest-home", str(alternate)], installer_path=script).returncode == 0
         ok("SC-004 source directories, existing and future aliases, managed children and invalid HOME")
 
 
