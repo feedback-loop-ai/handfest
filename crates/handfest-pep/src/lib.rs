@@ -7,6 +7,8 @@
 //!   [`verify_revocations_with`]
 //! - [`GateEngine`] for atomic chain/revocation evaluation, quota accounting, and pre-gate denial
 //!   receipts
+//! - [`FactProvider`] and [`decide_profiled`] for servers that decide on grants pinned to a domain
+//!   profile, with [`verify_profiled_mandate_chain`]; no adapter uses them
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
 //!   agent-writable workspaces
 
@@ -14,17 +16,22 @@ mod chain;
 mod clock;
 mod engine;
 mod error;
+mod facts;
 mod secret;
 mod trust;
 
 pub use chain::{
     load_signed_mandates_files, load_signed_revocations_files, parse_signed_mandate_json,
-    validate_verified_chain, verify_mandate_chain, verify_mandate_chain_with, verify_revocations,
+    validate_verified_chain, verify_mandate_chain, verify_mandate_chain_with,
+    verify_profiled_mandate_chain, verify_profiled_mandate_chain_with, verify_revocations,
     verify_revocations_with,
 };
 pub use clock::{Clock, FixedClock, RuntimeClock, SystemClock};
 pub use engine::{GateDecision, GateEngine, PreGateDenial};
 pub use error::PepError;
+pub use facts::{
+    decide_profiled, FactProvider, FactQuery, FactsUnavailable, HostState, ProfiledEvaluation,
+};
 pub use handfest_core::Verdict;
 pub use handfest_ledger::ReceiptLedger;
 #[cfg(unix)]

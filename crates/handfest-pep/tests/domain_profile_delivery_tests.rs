@@ -14,7 +14,7 @@ use handfest_core::gate::{
 use handfest_core::lattice::NarrowError;
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileChainError, ProfileDigest, ProfileFacts, ProfileObservation,
-    ProfileRef, ProfileRefusalCode, ProfileRegistry,
+    ProfileRef, ProfileRefusalCode, ProfileRegistry, Supplied,
 };
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, Verdict};
@@ -104,6 +104,7 @@ fn request(seed: u8, parts: [&str; 3]) -> ActionRequest {
     }
 }
 
+/// Observed values. [`Trial::decide`] binds them to its own request, definition and time.
 fn facts(entries: &[([&str; 3], Scalar)]) -> ProfileFacts {
     let mut facts = ProfileFacts::new();
     for ([field, unit, producer], value) in entries {
@@ -111,6 +112,11 @@ fn facts(entries: &[([&str; 3], Scalar)]) -> ProfileFacts {
             value: value.clone(),
             unit: Some((*unit).into()),
             producer: (*producer).into(),
+            resource_kind: String::new(),
+            resource_id: String::new(),
+            observed_at: 0,
+            max_age_seconds: 1,
+            profile: ProfileDigest::sha256(b""),
         };
         facts.insert_verified(*field, observation).unwrap();
     }
@@ -187,13 +193,37 @@ impl<'a> Trial<'a> {
         }
     }
 
+    /// The supplied items, observed for the requested resource at `now`.
+    fn stamped(&self, profile: ProfileDigest, now: i64) -> ProfileFacts {
+        let mut facts = ProfileFacts::new();
+        for (field, item) in self.facts.iter() {
+            match item {
+                Supplied::Observed(seen) => facts.insert_verified(
+                    field,
+                    ProfileObservation {
+                        resource_kind: self.request.resource_kind.clone(),
+                        resource_id: self.request.resource_id.clone(),
+                        observed_at: now,
+                        profile,
+                        ..seen.clone()
+                    },
+                ),
+                Supplied::Unverified => facts.insert_unverified(field),
+                Supplied::Unknown => facts.insert_unknown(field),
+            }
+            .unwrap();
+        }
+        facts
+    }
+
     #[track_caller]
     fn decide(&self, now: i64) -> Outcome {
         let resolved = resolve_profiled_chain(self.chain, self.registry).unwrap();
+        let facts = self.stamped(resolved.reference().digest(), now);
         let decision = authorize_profiled(
             &resolved,
             &self.request,
-            &self.facts,
+            &facts,
             &self.usage,
             &self.revocations,
             now,

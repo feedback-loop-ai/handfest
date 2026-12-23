@@ -1261,7 +1261,15 @@ fn offline_verdict(bench: &Bench, chain: &[String], pin: ProfileRef, body: &str)
         .map(|name| serde_json::from_str(&fs::read_to_string(bench.path(name)).unwrap()).unwrap())
         .collect();
     let verified = verify_chain(&signed).unwrap();
+    let profile = pin.digest();
     let registry = ProfileRegistry::build(&[(pin, body.as_bytes())]).unwrap();
+    let request = ActionRequest {
+        actor_key: actor(2).key_id(),
+        action: "mail.send".into(),
+        resource_kind: "mailbox".into(),
+        resource_id: "mailbox/dispatch".into(),
+    };
+    let now = ts(NOON);
     let mut facts = ProfileFacts::new();
     for (field, value, unit, producer) in [
         ("message.size", Scalar::Int(32), "bytes", "mail.gateway"),
@@ -1276,22 +1284,21 @@ fn offline_verdict(bench: &Bench, chain: &[String], pin: ProfileRef, body: &str)
             value,
             unit: Some(unit.into()),
             producer: producer.into(),
+            resource_kind: request.resource_kind.clone(),
+            resource_id: request.resource_id.clone(),
+            observed_at: now,
+            max_age_seconds: 1,
+            profile,
         };
         facts.insert_verified(field, observation).unwrap();
     }
-    let request = ActionRequest {
-        actor_key: actor(2).key_id(),
-        action: "mail.send".into(),
-        resource_kind: "mailbox".into(),
-        resource_id: "mailbox/dispatch".into(),
-    };
     let decision = authorize_profiled(
         &resolve_profiled_chain(&verified, &registry).unwrap(),
         &request,
         &facts,
         &QuotaSnapshot::new(),
         &RevocationSnapshot::new(),
-        ts(NOON),
+        now,
         None,
     );
     decision.receipt.verdict

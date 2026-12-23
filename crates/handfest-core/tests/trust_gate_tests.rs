@@ -985,12 +985,12 @@ fn hf201_a_policy_never_replaces_profile_context() {
         (
             vec![pinned.clone()],
             "profile_context_required",
-            RefusalCode::InvalidMandate,
+            RefusalCode::ProfileContextRequired,
         ),
         (
             vec![present(&pinned)],
             "profile_context_required",
-            RefusalCode::InvalidMandate,
+            RefusalCode::ProfileContextRequired,
         ),
         (
             vec![links[0].clone(), pin(&links[1])],

@@ -5,7 +5,7 @@ use core::fmt;
 
 use crate::ast::{AstError, KeyId};
 use crate::lattice::NarrowError;
-use crate::profile::PROFILE_CONTEXT_REQUIRED;
+use crate::profile::{ProfileRefusalCode, PROFILE_CONTEXT_REQUIRED};
 use crate::ActorKind;
 
 /// Structured error returned when a mandate chain violates static structural invariants.
@@ -271,11 +271,8 @@ impl ChainStructureError {
         match self {
             Self::EmptyChain => EvaluatedRefusalCode::EmptyChain,
             Self::RootHasParent => EvaluatedRefusalCode::InvalidRoot,
-            // The closed v2 table has no profile code. A grant whose signed vocabulary this gate
-            // cannot interpret is not a mandate it can evaluate.
-            Self::InvalidMandateAst { .. } | Self::ProfileContextRequired { .. } => {
-                EvaluatedRefusalCode::InvalidMandate
-            }
+            Self::InvalidMandateAst { .. } => EvaluatedRefusalCode::InvalidMandate,
+            Self::ProfileContextRequired { .. } => EvaluatedRefusalCode::ProfileContextRequired,
             Self::MaxHopsExceeded { .. } | Self::AttenuationFailed { .. } => {
                 EvaluatedRefusalCode::Attenuation
             }
@@ -296,6 +293,42 @@ impl RuntimeChainError {
             | Self::InvalidProofValidityWindow { .. }
             | Self::OutsideProofValidityWindow { .. } => EvaluatedRefusalCode::InvalidProof,
             Self::ActorKeyMismatch { .. } => EvaluatedRefusalCode::ActorMismatch,
+        }
+    }
+}
+
+impl ProfileRefusalCode {
+    /// The version 2 code of the same failure. This is the only mapping between the two.
+    pub(crate) const fn to_v2_refusal_code(self) -> crate::receipt::EvaluatedRefusalCode {
+        use crate::receipt::EvaluatedRefusalCode as Code;
+        match self {
+            Self::UndeclaredAction => Code::ProfileUndeclaredAction,
+            Self::UndeclaredResourceKind => Code::ProfileUndeclaredResourceKind,
+            Self::IncompatibleActionResource => Code::ProfileIncompatibleActionResource,
+            Self::ResourceOutOfScope => Code::ProfileResourceOutOfScope,
+            Self::FactMissing => Code::ProfileFactMissing,
+            Self::DuplicateObservation => Code::ProfileDuplicateObservation,
+            Self::FactUnverified => Code::ProfileFactUnverified,
+            Self::FactUnknown => Code::ProfileFactUnknown,
+            Self::FactProducer => Code::ProfileFactProducer,
+            Self::FactProfile => Code::ProfileFactProfile,
+            Self::FactResource => Code::ProfileFactResource,
+            Self::FactValue => Code::ProfileFactValue,
+            Self::FactType => Code::ProfileFactType,
+            Self::FactUnit => Code::ProfileFactUnit,
+            Self::FactFuture => Code::ProfileFactFuture,
+            Self::FactStale => Code::ProfileFactStale,
+            Self::FactConflict => Code::ProfileFactConflict,
+            Self::ActionNotAllowed => Code::ActionOutsideMandate,
+            Self::ResourceNotMatched => Code::ResourceOutsideMandate,
+            Self::PredicateFailed => Code::PredicateFailed,
+            Self::CallsOverflow => Code::CallCounterOverflow,
+            Self::CallsExhausted => Code::CallQuotaExhausted,
+            Self::SumNegativeLimit => Code::InvalidSumLimit,
+            Self::SumNegativeDelta => Code::NegativeSumFact,
+            Self::SumNegativeUsage => Code::NegativePriorSum,
+            Self::SumOverflow => Code::SumOverflow,
+            Self::SumExceeded => Code::SumQuotaExceeded,
         }
     }
 }

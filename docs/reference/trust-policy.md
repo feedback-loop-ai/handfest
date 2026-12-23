@@ -243,7 +243,7 @@ A policy does not replace the [authentication of stored revocations](revocation-
 
 Calls without a policy behave as before and need no option, and they **establish no owner binding and no evidence requirement**. These are `authorize` and `authorize_with_revocations`, the ledger methods `evaluate_and_record`, `evaluate_and_record_with_revocations` and `evaluate_and_record_atomic`, and an engine or proxy on which `with_trust_policy` was not called. Using one of those ledger methods through `GateEngine::ledger_mut` also passes by an installed policy.
 
-The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations` and `authorize_v2_with_reason`, take no policy either, with the same limit. `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
+The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations`, `authorize_v2_with_reason`, `authorize_profiled_v2` and `refuse_before_observations`, take no policy at all, with the same limit. `authorize_profiled` and `decide_profiled`, which decide on grants with a [domain profile](../guides/embedding-facts.md), take no policy either. None of these calls establishes an owner binding or an evidence requirement. `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
 
 ## Limits
 
