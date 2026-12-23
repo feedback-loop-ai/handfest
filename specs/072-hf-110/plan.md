@@ -4,11 +4,87 @@
 
 SQLite writers record the delivered HF-109 v2 frame as the record of each decision and apply counter changes read from that frame. A new ledger layout holds the frozen v1 history, the v2 records, an explicit coverage boundary and a ledger hash chain that carries the refusal text. Checkpoints gain one optional field that commits to that chain, and are published to the log only after the decision commits. A write left unpublished stops later witnessed writes until an explicit repair command runs. Every published record that is the first to cover a revocation, and every record that repair publishes, is kept as a copy beside the log, and witnessed work is refused while the log lacks one. A write is refused before commit where a name beside the log cannot be created, and each new file takes the log's access. One explicit command moves a v1 ledger across. [Spec](spec.md) · [Decision and alternatives](research.md) · [Data](data-model.md) · [Interface](contracts/README.md) · [Proof](quickstart.md)
 
-The change is `072-hf-110`. The planning revision is main `d02429f` (`d02429fb4332cb7f8bcad3e5cf9f83cc09c9b99a`), merged into this branch at `4c2d22e`. It contains HF-101, HF-102, HF-105, HF-905, HF-107, HF-908, HF-909 and HF-109, including the two-parent integration `238033ed6`. Its product source, manifests, lock and toolchain file are those of main `a5c4eb9`, merged at `4637513`, so what was checked at `a5c4eb9` holds for it. The planning set was approved at `bb710c2`; the delivery run that stopped and the merge of `d02429f` are [answered below](#the-stopped-delivery-run-and-the-merge-of-d02429f). The operator rulings of 2026-12-22 stand: writers refuse an untransitioned ledger; an interrupted witnessed write stops witnessed writes until it is repaired, with no automatic recovery; and a checkpoint log that has lost a saved record refuses witnessed writes and audit until someone has investigated.
+The change is `072-hf-110`. The planning revision is `6264fec` (`6264feccfb6b4ed03dce19e90afb80116ada3665`), the HF-108 commit that HF-110 was combined with. It is not on main; it contains main `096e087`, and so HF-106 and the two-parent integration `238033ed6`. The local `main` ref is `f49a673`, which holds neither. The design items below were first written for `d02429f` and were delivered up to `284d10f`; the [combination](#this-run-the-combination-with-hf-108) says what has changed since and what is left. The operator rulings of 2026-12-22 stand: writers refuse an untransitioned ledger; an interrupted witnessed write stops witnessed writes until it is repaired, with no automatic recovery; and a checkpoint log that has lost a saved record refuses witnessed writes and audit until someone has investigated. HF-108's ruling stands too: every enforcement surface needs an explicit policy or an explicit unpinned choice.
+
+### This run: the combination with HF-108
+
+The product change is committed at the start of this run, so delivery checks and proves it and does not write the story again. `7edd6c8` merges main `096e087`. `01288f3` merges HF-108 at `6264fec`: that commit, not main, is its source. `3aa7900`, `c0db8d4` and `7ddce78` answer the review at `284d10f`. Every task is open again because a run may not begin with finished ones; each is marked only when its proof has been rerun and holds, and code changes only where it is wrong or missing. No Rust toolchain was available to this phase. What follows about behavior is read from source, and the operator's report that local CI passed on `7ddce78` is a starting point, not proof.
+
+#### What the combination decided
+
+| Decision | Where it is in the tree | Existing proof |
+| --- | --- | --- |
+| (a) A policy refusal is a v2 denial with refusal code 29, `TrustPolicy`, no charge and the evidence digest of the gate's own evaluation. The policy identity, tenant and cause are in the recorded reason, which the entry hash covers and the receipt hash does not | `authorize_v2_admitting` in core `gate.rs`; `RefusalCode::TrustPolicy` in `receipt/mod.rs`; `append_decision` in ledger `write.rs` | `trust_gate_tests`; `policy_refusal_round_trips_as_a_v2_record` in `trust_ledger_tests`; `assert_recorded` in `trust_cases.rs`, which the surface suites run |
+| (b) The gate runs once. The policy rules only on its permit and can only turn it into a denial | `authorize_v2_admitting` seals the evidence before it calls the policy, and calls it on a permit alone | `trust_gate_tests`; `hf108_admitted_request_is_recorded_as_without_a_policy` |
+| (c) One evaluation transaction serves both ways. The policy runs inside it, the layout, repair and lost-record refusals are those of that transaction, and the witnessed paths share one anchoring step | `SqliteLedger::evaluate_in_transaction` with an optional `TrustBinding`; `sqlite_trust.rs`; `anchored_trust.rs`, which passes `check_before_write`, `anchor_decision` and `settle` as the unpinned path does | The `PolicyPermit` cases of `write_tests`; the witnessed `hf108_` cases of `trust_ledger_tests` |
+| (d) HF-108's explicit choice comes before the ledger opens. `--unpinned` was added to this story's command and proxy tests for that reason | `resolve_trust_mode` in `handfest-pep`, called ahead of `SqliteLedger::open` in `check.rs` and the three proxy `main.rs` | `refuse_bad_choices` on a v2 ledger and on a missing one |
+| (e) HF-108's captured v1 hashes stay frozen and are compared with v1 receipts rebuilt from the recorded decisions | `v1_receipt` and `v1_tip` in `trust_compat_tests.rs` | `hf108_both_modes_reproduce_the_parent_capture` |
+
+One transaction instead of two is the important tradeoff. HF-108's own delivery had a second evaluation path that wrote v1 receipts. Keeping it beside the v2 path is the smaller merge, but a policy host would then record no charges, skip the layout, repair and lost-record refusals and put a v1 record after a v2 one, which the cursor refuses. The cost of one path is that the programs no longer print HF-108's v1 receipt hashes ([alternatives](research.md#the-combination-with-hf-108)).
+
+#### What the receipt alone shows of a policy refusal
+
+An auditor who holds only the receipt sees the previous receipt hash, the chain's mandate IDs, the actor key, the action and resource, the time, a denial with code 29, no charge, the evidence digest and the receipt's own hash. That auditor cannot see the policy identity, the tenant, the cause, the hop or the requirement. Two policies, or two tenants, that refuse one request on one history give the same bytes and hash. The digest covers what the gate consulted, not the policy, the tenant or the evidence attached to the grants.
+
+**Does this meet HF-108's requirement that a denial is attributable?** Judgment of design, for analysis and review to check: **yes for the denial that Handfest records and returns, no for the receipt by itself.** The HF-108 brief asks for attributable, uncharged denials. Its requirements put attribution in two places: the hash-chained record names actor, chain, action, resource and time, and the cause names the policy identity, tenant and category, which the returned reason, the typed `TrustDenial` and the stored reason do. Its assumption says that an auditor attributes policy denials from the ledger. The one statement that the receipt identifies the policy, in its US3, is corrected under FR-036. So no finding is raised, with three limits that FR-032 has documented. Under HF-108 alone the v1 receipt hash covered the reason; now someone who can write the file can change the named policy and recompute the local hashes, and a retained receipt hash does not show it. Only a retained checkpoint taken after the record shows it, and a refusal writes none. No `handfest` command prints a stored reason. A receipt that names its policy would change v2 bytes, which is a non-goal and an operator decision.
+
+#### What was left open, decided here
+
+| Item | Decision |
+| --- | --- |
+| `handfest audit` (`witness.rs`) and `verify --ledger` (`load_verify_revocations` in `main.rs`) put the raw path ahead of a pre-revocation refusal | Both use `LedgerError::open_message("failed to open ledger", path)`, as `check`, `revoke`, `init` and the proxies do. Exit status, `error` and `code` values are unchanged, and every other error keeps its text (FR-035, SC-028) |
+| Every other failure to open a ledger prints the raw path | **Recorded as a limitation**, not fixed. Quoting the prefix in `open_message` alone would not give one line, because storage errors of `preflight.rs` and `preflight_open.rs` carry the raw path inside their own text, which tests and callers hold (FR-003). The command reference says that `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger`, `repair-checkpoint` and the three proxies can print such a path as given, so that a line break splits the message; a JSON string escapes it |
+| `scripts/hf108-compat-capture.py` would record v2 hashes on this code | **It refuses.** After its first step it reads its disposable ledger, and where a `receipts_v2` table exists it exits 1, before it prints any line, with a message that the capture holds the parent's v1 hashes and must not be replaced. Documentation alone depends on a reader, and the capture is frozen evidence. A program built from `6264fec` still reproduces the capture (FR-034, SC-027) |
+| The cap of 64 descriptors in `preflight.rs` | **Recorded as a limitation** in the security model's ledger passage, with the storage error `deferred raw-open fd cap (64) reached while ledger handles are active`. It reaches a host that holds many ledgers open in one process. No code changes (FR-035, SC-028) |
+
+#### What is left to do
+
+No new product path, type or mechanism is planned. All listed paths exist at the starting commit.
+
+| Work | Paths | For |
+| --- | --- | --- |
+| The two open messages | CLI `witness.rs`, `main.rs` | FR-035 |
+| The capture script refuses a v2 program; its own text and that of the compatibility test say so | `scripts/hf108-compat-capture.py`, `trust_compat_tests.rs` | FR-034 |
+| The prior-program check also builds `6264fec` | `scripts/check-hf110-prior-program.py` | FR-011, SC-009 |
+| Proofs that the committed tests lack: two policies and two tenants with one receipt; a changed policy reason; a policy-bound call with each layout, unpublished-record and lost-record refusal | `trust_ledger_tests.rs` | SC-026 |
+| Proofs that the committed tests lack: the surfaces on an untransitioned and a pre-revocation ledger at a path with a line break, with a policy, with `--unpinned` and with neither or both; the stated limits in the documents | `transition_cli_tests.rs` and the three `transition_required_tests.rs` | SC-028 |
+| What the receipt shows, its limits and that a v2 reader without code 29 rejects it | `docs/reference/decision-receipts.md`, `docs/reference/trust-policy.md` | FR-032 |
+| The two limitations | `docs/reference/cli.md`, `docs/security-model.md` | FR-035 |
+| The HF-108 corrections below | Six files of `specs/070-hf-108` | FR-036 |
+| Brief, revision headers, moved links and the evidence record | The [pages](#the-product-brief) | FR-036 |
+| Rerun every proof, gate, race, coverage report and mutation, and record them | `docs/research/hf-110-evidence.md` | SC-005 |
+
+The SC-009 check gains three things. Programs built from `6264fec` get `--unpinned` for `check` and `handfest-mcp`, which the script decides by whether the built source holds `crates/handfest-pep/src/trust.rs`. Such a program also records one policy refusal on its v1 ledger before the transition, and the check requires that row unchanged afterwards and the audit to pass (FR-008). `6264fec` joins `a5c4eb9` and `77b81c18d` as a rollback-journal program; `04f08b8` is run as before.
+
+#### The HF-108 records
+
+These statements become false and are corrected. Every other requirement, ruling, finding and task line of HF-108 stays as it is.
+
+| File under `specs/070-hf-108` | Correction |
+| --- | --- |
+| `spec.md` | US3: the ledger record identifies the policy and the cause, and the receipt shows code 29. SC-005: the programs reproduce verdicts, reasons and quota state, and the hashes through rebuilt v1 receipts; the two modes still give equal hashes. Assumptions: a policy ruling is recorded in a v2 receipt, and neither a permit nor the receipt of a refusal names the policy. HF-110 row of the unmerged work: this delivery is the return to specification that it asked for; the cause is recorded beside the receipt, and the unchanged encodings, schema and rows of HF-108's FR-012 describe HF-108 alone |
+| `plan.md` | The rows for FR-009, SC-005 and HF-110: a refusal is a v2 receipt and the capture's hashes are compared through rebuilt v1 receipts |
+| `data-model.md` | Opening statement: with HF-110 a policy denial is a v2 `Deny` receipt with code 29 |
+| `contracts/README.md` | `TrustRuling::receipt` is a `ReceiptV2`; the v2 refusal table has code 29; schema and rows are those of HF-110 |
+| `quickstart.md` | The capture section and expected results: run the script only with the parent's program; on this code it refuses, and `trust_compat_tests` makes the comparison |
+| `research.md` | The chosen receipt stays on record, with its replacement by HF-110 noted |
+
+#### Recheck of the merged stories
+
+| Story | Result |
+| --- | --- |
+| HF-108 | Applied: code 29 is a denial class (FR-032, SC-001, SC-026); the gate's consultations are unchanged, so FR-015 to FR-017 and SC-010 stand with and without a policy; the code table gains 29 and frozen vectors keep their bytes; every decision write is one transaction, and the transition, repair, revocation recording and audit take no policy (FR-031, FR-033); the transition keeps a policy refusal of `6264fec` like any v1 denial (FR-008) |
+| HF-106 | From `d02429f` to `096e087` the manifests, lock and `deny.toml` are unchanged, so the `rustix` edge and the verifiers stand. Its row for HF-110 asks that `record_revocation_tx` be reread, which was done: it still refuses an unbound attachment before it writes. Delivery runs the workspace tests and `scripts/check-review-packet.py` and records both. The runner's reviewed-files block is expected to fail for `lib.rs`, `gate.rs`, `gate/evaluation.rs`, `Cargo.toml` and `Cargo.lock` of this tree; the packet is bound to `0be4a67` and this delivery does not reissue it |
+| HF-105, HF-104, HF-901, HF-905 and HF-906 | Already inside the earlier planning revisions and rechecked there. `096e087` adds nothing that FR-015 to FR-018 or the fixtures rest on |
+| The two test corrections in `096e087` | One removes a write race from the approver's missing-display popup test, one of the two approver failures recorded before; the other a race in an MCP transport test. No design point depends on either |
+
+One obligation is not this story's and stays visible: the HF-106 record asks that when HF-108 merges, the use of `satisfies` by the gate be reread and the review packet reissued. Merging this delivery brings HF-108 to main, so the operator should know that the packet has not been reissued. Merging and pushing stay with the operator.
 
 ### Open requirement defect
 
-None. FR-011 now allows the two journal-mode rewrites that design returned: `04f08b8` may switch an upgraded ledger to write-ahead-log mode before it refuses, and a later refusal by a rollback-journal revision may switch it back. The design is unchanged by that wording. SC-009 now also runs the planning-revision program after the `04f08b8` program, and the proof below includes that step. [Replay](research.md#the-fr-011-mode-sequence)
+None. This pass found none in FR-031 to FR-036 or SC-026 to SC-028. The rest of this section records what earlier passes settled.
+
+FR-011 now allows the two journal-mode rewrites that design returned: `04f08b8` may switch an upgraded ledger to write-ahead-log mode before it refuses, and a later refusal by a rollback-journal revision may switch it back. The design is unchanged by that wording. SC-009 now also runs the planning-revision program after the `04f08b8` program, and the proof below includes that step. [Replay](research.md#the-fr-011-mode-sequence)
 
 Analyze then returned two design gaps, both closed here without changing a requirement. A killed witnessed writer could leave a log record for a decision that never committed, so SC-003 could not pass: see [publication](data-model.md#checkpoint-publication). The tail rule for partly witnessed ledgers was unstated: see [coverage rules](data-model.md#witness-coverage-rules).
 
@@ -209,9 +285,9 @@ The same sweep for refusals without a named form or proof found these, closed he
 | No case failed the removal of a staged file before `COMMIT` or after a commit that persisted nothing | The file stays for repair, as designed | T031 adds `failed_cleanup_leaves_the_staged_file_for_repair` |
 | Repair and the path-taking audit did not say what an empty log path does | Refused as the transition and `AnchoredLedger` refuse it | T050 and T052 refuse; T054 adds `empty_log_path_is_refused` |
 
-### Current behavior
+### Behavior before this change
 
-These files exist at the planning revision.
+These files existed at `d02429f`, before any product edit of this story, and are the ground of the design items. The delivery built those items, the merge of HF-108 added `handfest_core::trust`, `handfest_pep::resolve_trust_mode` and the trust flags of the decision surfaces, and [what is left](#what-is-left-to-do) lists the only work that remains.
 
 | Path | What it does now |
 | --- | --- |
@@ -224,7 +300,7 @@ These files exist at the planning revision.
 | `verify_policy_tail_coverage` in `anchored.rs`, `audit_snapshot_with_witness` in the CLI `witness.rs` | Witnessed audit requires strict tail coverage: a permit or revocation after the last record is an error. Witnessed writers apply the same check under their policy, and its `BatchEvery` arm accepts uncovered records below the threshold. |
 | `crates/handfest-core/src/gate.rs`, `gate/evaluation.rs` | `authorize_v2_with_revocations` returns a frame and no reason text. `LegacySink` and `V2Sink` drive the same `evaluate_decision`. |
 | `crates/handfest-pep/src/engine.rs` | `GateEngine` returns `DecisionReceipt` to the command, HTTP and MCP enforcement points. |
-| `crates/handfest-cli/src/main.rs`, `witness.rs` | `check`, `audit` and `verify`. `main.rs` is 797 lines. `verify` uses freshly re-verified stored revocations. |
+| `crates/handfest-cli/src/main.rs`, `witness.rs` | `check`, `audit` and `verify`. `main.rs` was 797 lines. `verify` uses freshly re-verified stored revocations. |
 | `docs/reference/verified-evidence.md`, `main_tests.rs` in the CLI | The page prints an exhaustive `LedgerError` match that a unit test compiles. |
 | `proxy.rs` in the MCP crate, `witness.rs` in the CLI | They prefix ledger errors with `evaluation failed`, `denial recording failed` or `failed to record revocation in ledger`. The HTTP and command proxies pass the error text on without such a claim. |
 | `README.md`, `docs/guides/quickstart.md`, `docs/guides/folder.md`, `plugins/README.md`, `plugins/codex/README.md`, `plugins/dsh/README.md`, `packaging/README.md`, `packaging/pages/index.html` | They hold the build and install steps that need the upgrade warning. `scripts/test-packaging.sh` reads the last two by heading and substring. |
@@ -251,11 +327,11 @@ These files exist at the planning revision.
 
 ### Planned paths
 
-[`repos.yaml`](repos.yaml) is the exact list. The proposed new files are below. All other listed files exist at `4c2d22e` or later, including `docs/reference/verified-evidence.md`, the eight pages that carry the upgrade warning, `docs/product-brief.md`, `specs/architecture.md`, the evidence record `docs/research/hf-110-evidence.md` and the fixture folder `crates/handfest-ledger/tests/fixtures/hf110/`, which the stopped run froze at `94a8248`.
+[`repos.yaml`](repos.yaml) is the exact list. Every listed path exists at the starting commit of this run, so none is proposed; the files that this story created are in the second table below. The list also holds the product and test files that the combination changed, so that a fault found in one can be repaired within the approved scope, and it gains `scripts/hf108-compat-capture.py`, six files of `specs/070-hf-108`, `docs/reference/trust-policy.md`, `docs/reference/p256-conformance.md` and `docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md`. The list includes `docs/reference/verified-evidence.md`, the eight pages that carry the upgrade warning, `docs/product-brief.md`, `specs/architecture.md`, the evidence record `docs/research/hf-110-evidence.md` and the fixture folder `crates/handfest-ledger/tests/fixtures/hf110/`, which the stopped run froze at `94a8248`.
 
-Besides the new behavior, these passages of listed files become false and are corrected:
+The delivery up to `284d10f` corrected the passages in this table, named with their line numbers at `d02429f`. They are kept as the record of what must stay true.
 
-| Passage at the planning revision | Why it is stale |
+| Passage at `d02429f` | Why it was stale |
 | --- | --- |
 | `ARCHITECTURE.md`, section 3, lines 155 to 159 | It names the v1 `DecisionReceipt` writer, five checkpoint fields and append without staging |
 | `docs/product-brief.md` | Its statements of version 1 writers, unrecorded charges, what audit and a checkpoint cover, HF-110 as proposed and its line links into edited files ([what changes](#the-product-brief)) |
@@ -273,7 +349,7 @@ Besides the new behavior, these passages of listed files become false and are co
 | `docs/reference/cli.md`, line 5 | It names three commands whose runtime errors are structured JSON and lists the commands that print JSON on stdout. `transition-ledger`, which T047 adds to both, and `repair-checkpoint`, which T059 adds to both, do the same |
 | `docs/reference/decision-receipts.md`, lines 7 and 13 | They call the v2 evaluators opt-in and list them without `authorize_v2_with_reason`. The shipped SQLite writers record v2 through it |
 
-| Proposed path | Responsibility |
+| Path created by this delivery | Responsibility |
 | --- | --- |
 | `crates/handfest-ledger/src/write.rs` | The three decision write paths and the one v2 append helper, moved out of `sqlite.rs`. |
 | `crates/handfest-ledger/src/history.rs` | Ordered v1 and v2 reading, boundary and entry hashing, `RecordedDecision`. |
@@ -306,15 +382,18 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 
 ### The product brief
 
-`docs/product-brief.md` is in this delivery's paths. HF-101 published it with limits that delivery makes false, and its [integration rechecks](../063-hf-101/spec.md#integration-rechecks) ask that the statements be rechecked and the evidence revision moved ([alternatives](research.md#the-product-brief)).
+`docs/product-brief.md` is in this delivery's paths. HF-101 published it with limits that delivery makes false, and its [integration rechecks](../063-hf-101/spec.md#integration-rechecks) ask that the statements be rechecked and the evidence revision moved ([alternatives](research.md#the-product-brief)). The delivery up to `284d10f` wrote edition 2 at the evidence revision `e71ccd8`, which holds neither HF-108 nor HF-106.
 
-- **Evidence revision.** The brief and the pages that name a revision name the last commit of this delivery that changes `crates/`, `Cargo.toml`, `Cargo.lock` or `scripts/`. A commit cannot name itself, so the documentation follows in a later commit. A code repair after that moves the revision again, and the claims are reread. The edition becomes 2, a planning choice.
-- **Recheck list.** Persisted receipt version and charges, sum totals and rollback limits, audit reconciliation, checkpoint coverage, ledger transactions, schema, the status matrix rows and the walkthrough's receipts.
-- **Passages.** Trust boundaries (one ledger, what an audit proves, what a checkpoint adds), revocation and witnessing (the transition, repair, a lost record), the open limit on persisted charges, the HF-101, HF-109 and HF-110 rows, the sentence on what v0.2 needs, the release rehearsal statuses, the evidence decision's storage, the core, ledger and CLI capability rows and every line-anchored link. Also the sentence under WebAuthn that says six approver and CLI helper cases ran and passed on Linux for this edition, and the acceptance row that names HF-101's correction record.
-- **Observed results are observed again.** Edition 2 says of itself only what was run at its evidence revision. The WebAuthn sentence is kept only after a [named pass](quickstart.md#published-pages-and-the-product-brief) of each of the six cases there, recorded in the evidence record. A case that does not pass is recorded with its output and owner, and the brief then names it as unverified, without a retry or any change to the test. HF-101's correction record describes edition 1, so the acceptance row says so and links the HF-110 evidence record for edition 2. The sentence that the issue pages were not opened stays true, since delivery opens nothing external.
-- **Open limits it states instead.** Amounts before a transition are not reconstructed; a v1 ledger takes no write until it is transitioned; an interrupted witnessed write stops witnessed writes until repair; a log that lacks a saved record refuses until investigated; and the retained copies protect only while they and the directory are kept.
-- **Kept as they are.** The milestone membership, the matrix format, every HF-907 and HF-911 note with no further word on either defect, the other open limits and the six-channel statements. HF-101 is marked delivered, since the new revision holds it.
-- **Proof.** HF-101's [document and section checks](quickstart.md#published-pages-and-the-product-brief) on disposable copies, and a reading of each line-anchored link. The names of the two lock and revocation fixtures that HF-101 requires stay.
+- **Evidence revision.** The brief and the pages that name a revision name the last commit of this delivery that changes `crates/`, `Cargo.toml`, `Cargo.lock` or `scripts/`. A commit cannot name itself, so the documentation follows in a later commit. A code repair after that moves the revision again, and the claims are reread. The edition stays 2: main holds edition 1, and edition 2 has not reached it.
+- **HF-108.** The open limit on required evidence, the walkthrough's decision command, the trust boundaries, the `handfest-pep` capability row, the HF-108 row and the sentences that wait for HF-108 state what a trust policy does and what running unpinned does not establish.
+- **HF-106.** Its row, the `handfest-anchors` capability row and the decision table state the recorded owner decision to keep the current verifier for v0.1, and that the independent review and the library evaluation are open. Nothing calls the verifier independently reviewed.
+- **Release rehearsal.** HF-106 and HF-108 are delivered; HF-103 is not.
+- **Links.** Every line-anchored link is read against the evidence revision; 24 pointed elsewhere after `096e087` and the combination.
+- **Observed results are observed again.** The six helper cases are kept only after a [named pass](quickstart.md#published-pages-and-the-product-brief) of each at the new evidence revision. A case that does not pass is recorded with its output and owner and named as unverified, without a retry or any change to the test.
+- **Open limits it keeps.** Amounts before a transition are not reconstructed; a v1 ledger takes no write until it is transitioned; an interrupted witnessed write stops witnessed writes until repair; a log that lacks a saved record refuses until investigated; the retained copies protect only while they and the directory are kept; and every HF-907 and HF-911 note, with no further word on either defect.
+- **Proof.** HF-101's [document and section checks](quickstart.md#published-pages-and-the-product-brief) on disposable copies, and a reading of each line-anchored link.
+
+The revision in `docs/status.md`, `docs/security-model.md`, `docs/reference/cli.md` and `ARCHITECTURE.md` moves with the brief's, and the phrases that say HF-108 was added since an older revision go. The line links of `docs/reference/p256-conformance.md` (2) and of the HF-901 evidence (14) that now point elsewhere are repointed, as HF-108's merge did for the same records. Both records describe runs at dated revisions and keep every cited number and result; each gains one sentence that its links open the tree at this delivery's evidence revision.
 
 ### Requirement coverage
 
@@ -350,6 +429,12 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 | FR-028 | The documented way out, move-aside step and step for an unreadable unpublished file, each correcting permissions first and the way out naming the transition of a v1 ledger, the statement of what stays unprotected and tests that perform each on disposable files. | SC-023 |
 | FR-029 | A probe of the longest derived name before a publishing write anchors, before repair changes a staged state and before the transition's DDL where it needs a copy. Typed error, documented limits and rename. | SC-024 |
 | FR-030 | Files beside the log are created with the log's mode, owner and group, narrowed where the group cannot be set and owner-only where an access list is not ruled out; repair reapplies the rule; refusals never widen. Compatibility states the account requirement, where files are owner-only, the one exception for lists apart from mode bits and what was not exercised. | SC-025 |
+| FR-031 | One `evaluate_in_transaction` takes an optional binding. The gate rules once, the policy rules on a permit only, and the witnessed policy path passes the same three anchoring hooks. | SC-026 |
+| FR-032 | `authorize_v2_admitting` seals code 29 with no charge and the gate's evidence; the denial text is the stored reason. `decision-receipts.md` and `trust-policy.md` state what the receipt alone shows and its limits. | SC-026 and a reading of the two pages |
+| FR-033 | `resolve_trust_mode` runs before any ledger is opened in `check` and the three proxies; the hook refuses before it runs `handfest`. Transition, repair, revocation recording and audit take no flag. | SC-028 |
+| FR-034 | The capture stays in `trust_compat_tests.rs`, compared through rebuilt v1 receipts, and the script refuses a program that records v2. | SC-027 |
+| FR-035 | The commands that open a ledger report a layout refusal through `LedgerError::open_message`, `audit` and `verify` included. The command reference and the security model record the two limitations. | SC-028 |
+| FR-036 | The listed HF-108 statements are corrected, and each edited or revision-naming page is read against the delivered tree. | SC-027 |
 
 | ID | Measurable check |
 | --- | --- |
@@ -357,11 +442,11 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 | SC-002 | 48 four-writer races with `TMPDIR` on disk and again on tmpfs, with every storage error printed and counted. |
 | SC-003 | A named hook after each step fails or aborts, including after the staged record is synced and before `COMMIT`. Record count, tip, counters and log bytes equal their prior values. A kill that leaves a staged file needs repair with the explicit option before the next decision links to the prior tip. `revoke --out` aimed at a staged or set-aside file or an alias of it leaves its bytes unchanged. |
 | SC-004 | One mutation per FR-004 and FR-005 class. Exact `Integrity` variant, unchanged file digest and an unaltered control. A reason added to a permit and one removed from a denial, with every later hash recomputed. |
-| SC-005 | Locked format, lint and test gates for default and all features, plus LLVM line and branch reports. No existing test, assertion or timeout is weakened; each restated expectation is listed with its reason, and a failure outside the story with its owner. |
+| SC-005 | Locked format, lint and test gates for default and all features, core alone and the bare-metal check, plus LLVM line and branch reports. No existing test, assertion or timeout is weakened; each restated expectation, the HF-108 comparison among them, is listed with its reason, and a failure outside the story with its owner. |
 | SC-006 | No-permit, call-only, sum and revocation-only v1 fixtures, and the sum fixture switched to write-ahead-log mode. Compare every old cell before and after, verify the old checkpoints, then permit and deny. A new ledger reports complete history. Assert the report at boundary position 0, unavailable evidence and charges on each v1 record and a committed sum that no decimal holds. |
 | SC-007 | Fail and abort at each transition step, the making of each copy included, run twice, use failing sources, including each tail case, and race writers. Transition a batched ledger under its policy, and refuse one beyond it and one with a staged file. A refused run leaves no copy. |
 | SC-008 | The three published digests match after each refused write, audit and transition. |
-| SC-009 | Programs built from `a5c4eb9` and `77b81c18d`, newly started and already running, leave transitioned and new ledgers byte-identical. The `04f08b8` program is refused on both with every row and schema object unchanged. Each of the two is then refused on each with rows and schema objects still unchanged. A current writer records the next decision and audit reports the earlier totals. |
+| SC-009 | Programs built from `6264fec`, `a5c4eb9` and `77b81c18d`, newly started and already running, leave transitioned and new ledgers byte-identical. The `04f08b8` program is refused on both with every row and schema object unchanged. Each rollback-journal program is then refused on each with rows and schema objects still unchanged. A current writer records the next decision and audit reports the earlier totals. |
 | SC-010 | Both insertion orders and storage assignments, both proof shapes and both target kinds, against `receipt_v2_oracle.rs`. |
 | SC-011 | A disposable source mutation removes one observation and the digest assertion fails. The evidence document records the review of `238033ed6`. |
 | SC-012 | Recompute local hashes after altering a carried amount, the boundary or a charge, or remove covered records. A retained post-transition checkpoint refuses each. `every_staged_record_carries_the_ledger_tip` covers a permit, a revocation alone and repair. |
@@ -378,15 +463,21 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 | SC-023 | The way-out and move-aside cases on disposable files, the v1 way out with its transition, 64 copies with one line removed, the unreadable-file case and `documentation_describes_lost_checkpoint`. |
 | SC-024 | `log_file_tests`: a ledger name of 162 bytes completes every witnessed step and a host's log name of 180 a witnessed write; 163 and 181 refuse before commit with rows, log and directory listing unchanged, while writes without a witness work. The documented rename moves every file. Controls that find the name after the commit or check only the earlier names fail. |
 | SC-025 | `log_file_tests`: modes at 0600 and 0644 after write, repair and transition; a list on the log and one from a directory's default list; a first revocation with no log; unreadable files refusing until the mode is restored. The group that cannot be set and the answers that do not rule a list out are tested as rules in `log_files::tests::`. The documentation check finds the permission step before the move step, the account requirement and the access-list exception. A change of owner between accounts, macOS and NFSv4 are reported as not exercised. |
+| SC-026 | The committed `trust_ledger_tests`, `trust_engine_tests` and the trust suites of the command and the three proxies give the record, code, charge, counters, reason, audit and checkpoint results. Three new ledger cases give the shared receipt of two policies and two tenants, the changed reason before and after rehashing, and the unpinned refusal for each layout, unpublished-record and lost-record state ([cases](quickstart.md#policy-refusal-and-open-limit-cases)). |
+| SC-027 | `trust_compat_tests` passes with the capture byte-unchanged; a changed captured hash and a changed recorded reason each fail it. The script refuses this tree's program and matches the capture with the `6264fec` program. `git diff` of `specs/070-hf-108` shows only the listed statements, and each revision-naming page is read. |
+| SC-028 | On untransitioned and pre-revocation copies at a path with a line break, each command and proxy gives a one-line refusal with files unchanged, and the choice refusal with neither or both. A raw path put back ahead in `audit` or `verify` fails. A documentation test finds the descriptor limit, its error and the path statement. |
 
 ### Dependencies on this revision
 
 | Assumption | Recheck if HF-910 merges first |
 | --- | --- |
+| `evaluate_in_transaction` is the one decision transaction, and `evaluate_and_record_with_trust` the one policy entry point of a ledger. | FR-031, the three new ledger cases and HF-108's forwarding controls. |
+| The policy sees only the gate's permit and adds no consulted evidence; refusal code 29 is the last of a closed table. | SC-010, SC-026, the frozen vectors and the statement of what the receipt shows. |
+| Every surface resolves the trust choice before it opens a ledger. | FR-033, SC-028 and any new surface. |
 | The source layout is the current four tables, one index and `sqlite_sequence`. | The classifier, copy statements, tombstones, v1 fixtures, SC-009 bases and published digests. New stored proof fields would change `revocation_log`, the v1 source and the entry hashes. |
 | `VerifiedAnchorProof`, `VerifiedRevocation` and its HF-107 evidence attachment are as at `a5c4eb9`, and no v2 receipt byte commits to the attachment. | `authorize_v2_with_reason`, stored revocation columns, frozen vectors, the oracle, SC-010 and SC-011. |
 | `evaluate_decision` and its two sinks are the only evaluator. | The single-evaluation claim and verdict and reason equality. |
-| `sqlite.rs` (789 lines), `main.rs` in the CLI (797), `anchored.rs` (734), `audit.rs` (701), `witness_tests.rs` (1,999), `main_tests.rs` (1,991), `round11_tests.rs` (1,928), `receipt_v2_gate_tests.rs` (1,852) and `mcp_tests.rs` (2,011) are near or over their ceilings, as counted again on `a5c4eb9`. | The module splits and the moved test double. `check` moves to `check.rs`, and coverage rendering for the command line goes in `transition.rs`. Offline verification moves from `anchored.rs` to `witness_audit.rs`, staging and publication go in `staged.rs` and the copy check in `retained.rs`. Thirteen checkpoint literals in `witness_tests.rs` gain one line each, so builders move into the new ledger `tests/common/mod.rs` first. |
+| At the start of this run no production file exceeds 800 lines and no test file 2,000. The closest are `cnl.rs` (794), `policy.rs` (787), `schema.rs` (783), `receipt_v2_gate_tests.rs` (1,999), `witness_tests.rs` (1,984) and `main_tests.rs` (1,974). The files that gain code or tests here have room, `trust_ledger_tests.rs` at 719 and CLI `main.rs` at 548 among them. | Count again before adding, and add no case to a file within 30 lines of its ceiling. |
 | Checkpoint fields and digest are as now. | The new field, both domain prefixes and monotonicity rules. |
 | A permit adds exactly one receipt and no revocation, a revocation write adds at most one revocation and no receipt, and both chains are hash-linked. | The own-entry rule of repair, the bound on what the set-aside choice can drop and SC-016 and SC-017. Any write that adds more than one entry breaks the rule. |
 | A checkpoint commits to positions and tips, and a revocation entry hash depends only on its predecessor and envelope. | The match that repair makes, the lost-revocation step in the interface and SC-016. |
@@ -412,23 +503,22 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 | `rustix` 1.1.6, already in `Cargo.lock`, reads an extended attribute and tells `ENODATA` from `ENOTSUP`. T002 compiled the call and observed the answers. | The access rule, `Cargo.toml` and `deny.toml` if `rustix` moves. |
 | On Linux, a filesystem that answers as the [rule](data-model.md#ruling-out-an-access-list) requires enforces no list apart from the mode bits. Observed here on ext4 only; NFSv4 behavior is recalled, not run. | The rule in `log_files.rs`, the documented limit and each new supported filesystem (R18). |
 | HF-910 has no brief in this checkout. | Read it against all requirements before implementation. Its effect is unknown. |
-| `repos.yaml` names base `main`, as the manifest format requires. The local `main` ref in this checkout is `f49a673` and lacks the prerequisites. | This run commits on `planning/072-hf-110` from `4c2d22e`; pushing and merging stay with the operator. A merge that rewrites commits moves the brief's evidence revision. |
+| `repos.yaml` names base `main`, as the manifest format requires. The local `main` ref in this checkout is `f49a673` and lacks the prerequisites. | This run commits on `planning/072-hf-110`; pushing and merging stay with the operator. A merge that rewrites commits moves the brief's evidence revision, and HF-108 reaches main with this delivery. |
 | `238033ed6` is the integration boundary. | Review later changes to the revocation evaluator and rerun SC-010 on the new base. |
 
-Delivery also needs the ignored C5 folder and builds of `a5c4eb9`, which stands for the planning revision, `77b81c18d` and `04f08b8` with their own lock files. This phase built and ran no Rust. The observations the table cites are those the stopped run [recorded](../../docs/research/hf-110-evidence.md).
+Delivery also needs the ignored C5 folder and builds of `6264fec`, `a5c4eb9`, `77b81c18d` and `04f08b8` with their own lock files, the last two with the crate sources of `libsqlite3-sys` 0.30.1. The observations the table cites are those [recorded](../../docs/research/hf-110-evidence.md) by the earlier runs; no row changes, so no new SQLite measurement is needed while the bundled version stays 3.54.1.
 
 ### Other unmerged stories
 
-None of these is merged at `d02429f`. HF-101 and HF-909 have merged, and their points are [applied](#the-stopped-delivery-run-and-the-merge-of-d02429f). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
+HF-201, HF-902, HF-903, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
 
 | Story | Design points |
 | --- | --- |
-| HF-106 | The verifiers behind the transition and witnessed audit, `Cargo.lock`, `deny.toml` and the `rustix` edge |
-| HF-108 | New denial classes and evidence in `authorize_v2_with_reason`, the policy of every write path and the transition |
-| HF-201 | Grant bytes and units behind the carried and committed sum keys, the shared receipt modules |
+| HF-201 | Grant bytes and units behind the carried and committed sum keys, the shared receipt modules, the patterns of a trust policy |
 | HF-902, and HF-903 which requires it | Revocation columns and entry hashes that the transition copies, the v1 fixtures and the HF-107 guard aimed at `revocation_log` |
-| HF-904 | The warning pages and quoting of printed paths |
+| HF-904 | The warning pages, the hook's trust settings and quoting of printed paths |
 | HF-907 and HF-911 | Proxy test doubles, the baseline test inventory and the prompt notes on the edited pages |
+| HF-910 | Every row of the dependency table; it has no brief in this checkout |
 
 #### The stopped delivery run and the merge of `d02429f`
 
@@ -469,9 +559,11 @@ The analysis returned one low and two informational findings, none a security ga
 - **Typed, closed sets.** Layout, transition refusal and coverage state are exhaustive enums. No untyped JSON value enters storage. An unpublished checkpoint and a repair refusal have their own error variants and exhaustive states.
 - **Fail closed.** The tail refusal is not relaxed. These costs follow. A partly and strictly witnessed v1 ledger is refused by the transition until the operator moves its log aside. A failed or killed witnessed write after commit leaves a charge for an action that never runs, and it stops witnessed writes until repair. A busy or unreadable existing ledger now stops `revoke --ledger` before it writes `--out`; running it without `--ledger` still produces the signed file. A record marked after a commit error whose write is later lost to power failure has no override, so for a permit witnessed writes stay refused until a ledger copy holds it. An operator who restores an older ledger or log on purpose is now refused while a saved record is missing from the log, until the documented procedure is followed. A ledger that lacks more than an unmarked write's own entry, a pre-transition copy beside a record staged on v2 included, has no override. A ledger named with 163 to 237 bytes, or a host's own log named with 181 to 255, which witnesses today, is refused until renamed. A log shared by accounts that cannot give files its owner or group, through an access list, or on macOS or a filesystem that cannot rule a list out, needs the access of new files granted by hand. There a list that applies apart from the mode bits can also give a new file access that the log does not give, the one exception of FR-030. Each witnessed operation also lists the log's directory and reads every retained copy. Existing witness tests that remove or truncate a record that first covered a revocation now meet the lost-record refusal first ([expectations](quickstart.md#changed-expectations-in-existing-suites)).
 - **Ceilings.** `main.rs` in the CLI gives up `check` to `check.rs` and takes only the two new subcommand arms, whose arguments live in their own modules. The new modules keep production files under 800 lines, functions under 100 lines and parameters at seven or fewer. `mcp_tests.rs` already exceeds the test ceiling; moving its test double out brings it under.
+- **The combination.** The policy rule stays in core and the choice in `handfest-pep`; the ledger takes a `TrustBinding` and holds no policy logic. The reason text of a refusal has one source, and no new dependency enters.
+- **Recorded limitations.** A stored reason is protected by local hashes and later checkpoints only; a failure to open a ledger other than a layout refusal may print a path on two lines; a process that holds many ledgers can meet the descriptor cap.
 - **Dependencies.** One development dependency, the workspace `sha2`, lets ledger tests use the existing independent oracle. One runtime edge on Linux, `rustix` from the workspace with its `fs` feature, on the storage boundary: std cannot read a file's access list without `unsafe`, and without that answer no copy could safely take the log's group or other bits ([alternatives](research.md#access-of-the-files-beside-the-log)). It carries its justification comment in `Cargo.toml`, is already in `Cargo.lock` through `tempfile` and has a licence that `deny.toml` allows.
 - **Deterministic.** Nothing is estimated or inferred. Unknown history is reported as unknown.
 
 ## Verification
 
-Before any product edit, confirm the base (T001) and record the [T002](quickstart.md#confirm-first-t002) result against its rows, then run the commands in the [quickstart](quickstart.md), with HF-101's checks for the published pages. They cover FR-001 to FR-030 and SC-001 to SC-025 as the two tables above map them. Commit each finished group of tasks as it is proven, since a coding attempt ends after 7,200 seconds. Implementation may report success only with the locked format, Clippy and test gates green for default and all features, the new suites, the publication abort tests, the plugin hook tests, the packaging test, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, a failure outside the story with its owner, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only, and the sync-failure cases inject an error instead of losing data. The failed-commit tests inject the observed result at the commit step; only the T002 probe produces it from a real sync failure.
+Before marking anything, rerun on the starting commit: confirm the base (T001), record the [T002](quickstart.md#confirm-first-t002) result against its rows from the recorded observations, then run the commands in the [quickstart](quickstart.md), with HF-101's checks for the published pages. They cover FR-001 to FR-036 and SC-001 to SC-028 as the tables above map them. A task is marked only when its proof passed in this run. Commit each finished group of tasks as it is proven, since a coding attempt ends after 7,200 seconds. Implementation may report success only with the locked format, Clippy and test gates green for default and all features, core alone and the bare-metal check, the publication abort tests, the plugin hook tests, the packaging test, the prior-program script, both storage media, coverage reports and the mutation controls. Report disk lock and hot-journal failures as observed, a failure outside the story with its owner, and MCP failures from client session shutdown timing apart from ledger outcomes. A real OpenTimestamps confirmation and behavior across power loss stay unverified; the abort tests cover process death only, and the sync-failure cases inject an error instead of losing data. The failed-commit tests inject the observed result at the commit step; only the T002 probe produces it from a real sync failure.

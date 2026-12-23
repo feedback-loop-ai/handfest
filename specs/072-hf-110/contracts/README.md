@@ -60,11 +60,43 @@ Every form stays on one line and gives the same bytes under `dash` and `bash`. O
 | `handfest revoke --ledger` | Exit 1 with the message before the signing key or device is touched. No `--out` file, nothing stored. |
 | `handfest init` on an existing ledger | Exit 1 with the message, ledger unchanged, no profile written. It is not a decision path and keeps its order, so directories and the agent key may already have been created or read. |
 | `handfest-exec`, `handfest-http`, `handfest-mcp` | Startup error `ledger_open` with the message. No tool, listener, upstream or credential. |
-| `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2. |
+| `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2. A pre-revocation ledger is [refused on one line](#ledgers-that-do-not-open). |
 
 A revocation that arrives before the transition can still be signed: run `revoke --out` without `--ledger`. `verify --revocation` accepts the file, and nothing is permitted from the untransitioned ledger meanwhile. No command imports a signed file into a ledger. After the transition, run `revoke --ledger` with the same target, `--effective` time and signer.
 
 `revoke --ledger` opens an existing ledger before signing ([order](../data-model.md#opening-order)). Any open error, including a busy or unreadable file, therefore now stops it before `--out` is written.
+
+### Decisions under a trust policy
+
+The surfaces take HF-108's `--trust-policy <PATH> [--tenant <ID>]` or `--unpinned`, and the hook its variables. This change adds no option.
+
+| Case | Outcome |
+| --- | --- |
+| Neither choice, both or an unusable policy | HF-108's `trust_config_failed` or startup code, before any ledger is opened. No ledger file and no file beside the log is created or changed, whatever the ledger's layout or pending records |
+| Valid choice, untransitioned or pre-revocation ledger | The refusal of [writable opening](#refusal-on-writable-opening), the same with either choice |
+| Valid choice, an unpublished record or a lost saved record on a witnessed ledger | `RepairRequired` or `PublishedRecordLost`, the same with either choice and whatever the policy would rule. Every file is unchanged |
+| The gate denies | The gate's verdict, reason and receipt, the same with either choice |
+| The policy refuses the gate's permit | Exit status, HTTP status and error code of a denial; the reason is the `TrustDenial` text; `receipt_hash` is that of a v2 denial with code 29. No charge, tool call, credential or checkpoint |
+| The policy admits | As unpinned: the same receipt, charges and checkpoint behavior, `CheckpointNameUnavailable` and the commit outcomes included |
+
+`repair-checkpoint`, `transition-ledger`, `revoke` and `audit` make no authorization decision and take no choice.
+
+**What the receipt shows.** A code-29 receipt names the previous hash, mandate IDs, actor, action, resource and time, and says that a trust policy refused. It does not name the policy, tenant, cause, hop or requirement, so two policies or tenants refusing the same request on the same history give the same bytes. The reason is read through `SqliteLedger::list_receipts`; no command prints it. It is protected by the ledger's local hashes and by a checkpoint retained after the record, and a refusal writes none. A v2 reader without code 29 rejects the receipt. `docs/reference/decision-receipts.md` states all of this and `docs/reference/trust-policy.md` points to it.
+
+### Ledgers that do not open
+
+A layout refusal, `TransitionRequired` or `PreRevocation`, is the library message alone, one line, in every command and proxy that opens a ledger. `handfest audit` and `handfest verify --ledger` change to use `LedgerError::open_message` for this; a read-only opening raises only `PreRevocation`. `audit` keeps its `error` and `code` fields and exit status, and `verify` its `error:` line and status.
+
+Two limitations are documented and not changed:
+
+| Limitation | Stated in | Behavior |
+| --- | --- | --- |
+| Any other failure to open a ledger | `docs/reference/cli.md`, with the sentence `Other failures to open a ledger print the path as given, so a path with a line break splits that message.` | `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger`, `repair-checkpoint` and the three proxies can print the path unquoted; a JSON string escapes the line break |
+| A process that holds many ledgers open | `docs/security-model.md`, at the ledger boundaries | The preflight keeps at most 64 descriptors back while handles are open and returns the storage error `deferred raw-open fd cap (64) reached while ledger handles are active` |
+
+### The HF-108 capture script
+
+`scripts/hf108-compat-capture.py <handfest binary> [check arguments...]` keeps its arguments and output for a program that records v1. For one that records v2 it prints no step line, exits 1 and says on stderr that the capture holds the parent's v1 hashes and must not be replaced. It decides from the `receipts_v2` table of the disposable ledger that the first step wrote.
 
 ### Output path of `revoke`
 
@@ -305,6 +337,9 @@ After `committed_record_not_in_ledger` or `ledger_restored_or_altered`, the way 
 | Surface | Change |
 | --- | --- |
 | `gate::authorize_v2_with_reason` (new) | Same inputs as `authorize_v2_with_revocations`, returns `(Verdict, ReceiptV2)`. |
+| `TrustBinding::authorize`, `TrustRuling` | HF-108's, with `receipt` now a `ReceiptV2`. |
+| `TrustPolicyLedger`, `TransactionalTrustPolicyLedger` | HF-108's policy entry point of a ledger, and its form with the three hooks. `SqliteLedger` and `AnchoredLedger` rule through the one decision transaction. |
+| `receipt::RefusalCode` | Gains `TrustPolicy`, wire value 29, the last of the closed table. |
 | `repair_checkpoint` (new) | Takes the ledger path, the log path and the set-aside choice, and returns `RepairOutcome`. A host with its own log path uses it. It refuses an empty log path with a storage error, and applies the retained-copy check before anything changes. |
 | `audit_snapshot_with_checkpoint_path` (new) | Takes the ledger, the optional actor and the log path and returns the `AuditSnapshot` with `Option<UnpublishedCheckpoint>` and the optional list of faulty retained copies, absent where it cannot check, both read inside the audit's own read transaction. It refuses an empty log path, and a staged path that cannot be examined, with a storage error. Plain `handfest audit` uses it with the canonical log. |
 | Core receipt timestamp check (new) | The one source of the pre-gate invalid-timestamp error, used by core and ledger. |
@@ -360,14 +395,17 @@ Writing the ledger file and its directory is the authority to transition and to 
 | Library build on Linux | New library | The ledger crate gains the `rustix` crate, already in the lock file, to ask whether a file has an access list. |
 | The log's directory cannot be listed | New programs | Witnessed operations and `revoke --out` refuse with a storage error. Writes without a witness policy, and plain audit, go on as today. |
 | Rust code that matches `LedgerError` exhaustively | New library | Does not compile until it adds the [new arms](#exhaustive-matches). |
+| Rust code that matches `RefusalCode` exhaustively, or a v2 reader without code 29 | New library and ledgers | The match needs an arm; the reader rejects a policy refusal's receipt. |
+| HF-108's captured v1 hashes | New programs, which print v2 hashes | Verdicts, reasons and quota state are unchanged; the hashes are compared through rebuilt v1 receipts. The capture stays as recorded. |
+| v1 ledger written under a trust policy by `6264fec` | Transition | Its policy denials are v1 rows and are kept like any other. |
 | Restoring an older ledger or log on purpose | Hosts that witness | Refused while a retained copy is not in the log; the [way out](#way-out) is deliberate. |
 | v1 receipts and v2 frames | Core | Unchanged bytes, hashes and refusal codes. |
 
 There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Eight pages give a build or install step, and each carries the sentence below above the first one. A test reads all eight. In the seven Markdown pages it requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`. In the HTML page it requires the same sentence, with the command in a `code` element in place of the backticks, before the heading `<h2>Debian / Ubuntu (APT)</h2>`, which opens the first install recipe. The packaging test reads both recipes of that page by heading, so their headings and blocks stay unchanged.
 
-| Page | First such line at the planning revision `d02429f` |
+| Page | First such line at the planning revision `6264fec` |
 | --- | --- |
-| `README.md` | 45, `cargo build` in the install section |
+| `README.md` | 47, `cargo build` in the install section |
 | `docs/guides/quickstart.md` | 13, `cargo install` |
 | `docs/guides/folder.md` | 7, the `README.md#install` link |
 | `plugins/README.md` | 7, `cargo build` in the prerequisites block |

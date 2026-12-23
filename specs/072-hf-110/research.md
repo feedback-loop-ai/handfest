@@ -4,7 +4,7 @@
 
 Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep every published record that is the first to cover a revocation, and every record that repair publishes, as a copy beside the log, also for the records a v1 log holds at the transition, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. Try the longest name beside the log before a write commits, and give each new file the log's access and never more. [Plan](plan.md) · [Data](data-model.md)
 
-The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below, and again at `a5c4eb9`, where the one change in the ledger's shipping source is the spelling of the read-only check in `sqlite.rs`. The planning revision `d02429f` adds only a test file under `crates/`:
+The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below, and again at `a5c4eb9`, where the one change in the ledger's shipping source is the spelling of the read-only check in `sqlite.rs`. `d02429f` adds only a test file under `crates/`. The list describes the tree before this story's product edits; the planning revision is now `6264fec`, which holds the same ledger layout and v1 receipt bytes and adds the trust policy of HF-108:
 
 - `quotas.rs` computes new totals from request facts while `sqlite.rs` records a v1 receipt that holds no amount. `audit.rs` can therefore check sum rows for shape only.
 - `LedgerCheckpoint` in `witness.rs` holds receipt and revocation tips. Sum rows are outside both.
@@ -32,7 +32,7 @@ Read from each revision's source. When this was written none of these programs h
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
-| `4400ae3` to `d02429f` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
+| `4400ae3` to `6264fec` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
 | `ea58445` (rollback journal, writes unchecked) | Reads check the layout. `evaluate_and_record*` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. `record_revocation` first selects by ID from `revocations`: `no such column`. It never reaches the `COUNT(*)` that a view would answer. |
 | `60f105e`, `631936b` (rollback journal, no revocations, writes unchecked) | Reads and opening check the layout. An already open writer's `evaluate_and_record` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. |
 | `04f08b8` (write-ahead log, no layout check) | Opening switches the journal mode, skips `CREATE TABLE IF NOT EXISTS receipts`, then fails at `CREATE INDEX`: `views may not be indexed`. Its read-only audit fails at `SELECT seq`. |
@@ -152,6 +152,28 @@ EOF
 Run with SQLite 3.46.1, the content digest is the same on every line. The first rollback refusal leaves the file digest unchanged. The write-ahead-log attempt moves the header versions from 1 to 2 and raises the change counter and the version-valid-for number. The next rollback refusal returns them to 1, with a file digest different from the original. The last refusal leaves it unchanged.
 
 ## Alternatives
+
+### The combination with HF-108
+
+HF-108 added a ruling under a trust policy in its own evaluation path, which wrote v1 receipts with the cause in the hashed reason. HF-110 writes v2 frames. The merge `01288f3` had to join them.
+
+| Alternative | Tradeoff | Choice |
+| --- | --- | --- |
+| Keep HF-108's v1 path beside the v2 path for policy hosts | The smallest merge, and the receipt hash still covers the reason. But a policy host records no charges, needs its own copy of the layout, unpublished-record and lost-record checks, and puts v1 records after v2 ones, which the cursor refuses | Rejected (FR-001, FR-005, FR-031) |
+| Two v2 transactions, one with a policy and one without | No optional argument, but every refusal and the anchoring step have two homes that can drift | Rejected |
+| One transaction with an optional binding, a new refusal code and the reason stored beside the frame | One home for each check. The receipt names a trust policy as the source and not which one; the policy identity is protected as far as every stored reason is | **Chosen** |
+| Put the policy identity, tenant and cause into the frame or the evidence digest | The receipt alone would attribute fully. It changes v2 bytes or what the digest means, which is a non-goal and needs an operator decision | Rejected |
+
+### The points the combination left open
+
+- **Open messages of `audit` and `verify`.** Calling `LedgerError::open_message` is the one-home answer that `check`, `revoke`, `init` and the three proxies already use. A second quoting at each call site was rejected.
+- **Other open errors.** The simplest change quotes the path that `open_message` puts first. It does not give one line, because the storage errors of the preflight modules name the path inside their own text, and rewording about twenty messages changes error text that existing callers and tests hold. The limitation is recorded instead.
+- **The capture script.** The simplest answer is a sentence wherever the script is documented. A refusal is chosen: it is a few lines, it cannot be skipped and the parent's program still runs it. It reads the layout of the ledger that the program just wrote, so it needs no version flag or option that a caller could set wrongly.
+- **The descriptor cap.** Raising or removing it changes the preflight's lock protection, which is outside this story. It is stated.
+
+### The planning revision of the prior-program check
+
+`a5c4eb9` stood for the planning revision while their product sources were equal. `6264fec` differs from it by HF-106's records and HF-108's product code, so it is built as a program of its own and the other two stay. Dropping `a5c4eb9` would save one build and lose the only program with the current SQLite that needs no trust choice; it is kept.
 
 ### The product brief
 

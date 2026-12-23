@@ -60,7 +60,7 @@ CREATE VIEW revocations AS SELECT 'handfest-ledger-v2' AS ledger_format;
 | Field | Constraint |
 | --- | --- |
 | `frame` | A canonical HF-109 frame. Its predecessor is the previous receipt hash, or `v1_tip_hash` for the first. |
-| `detail` | The caller's reason text. Present exactly when the frame's verdict is a denial. Never part of the frame. |
+| `detail` | The caller's reason text, a policy refusal's included. Present exactly when the frame's verdict is a denial. Never part of the frame. |
 | `entry_hash` | `SHA-256("HANDFEST-LEDGER-ENTRY-v1\0", previous, receipt_hash, detail)`. `previous` is the prior `entry_hash`, or `boundary_hash` for the first. `detail` is a presence byte followed, if present, by a `u64` big-endian length and the UTF-8 bytes. |
 | `boundary_hash` | `SHA-256("HANDFEST-LEDGER-BOUNDARY-v1\0", v1_count, optional v1 tip, calls list, sums list)`. Counts and lengths are `u64` big-endian. Lists are ordered by mandate bytes, unit bytes and field bytes. Decimals are canonical text. |
 
@@ -82,7 +82,17 @@ On a v1 layout, checks 1, 3, 6 and 8 and the present structural sum checks apply
 
 ### One decision
 
-Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-check (which refuses while a staged file exists), read the tip, read usage, load and merge revocations, evaluate once, compute new totals from the frame's charges, insert the record, apply counters, run the witness pre-commit and commit. Any error or process death before commit leaves every row and every byte of the checkpoint log as before; a death after staging also leaves a staged file. A witnessed write then publishes its checkpoint, as below, before it returns.
+Within one `BEGIN EXCLUSIVE` transaction: check the layout, run the witness pre-check (which refuses while a staged file exists), read the tip, read usage, load and merge revocations, evaluate once, where a trust policy is given let it rule on a permit, compute new totals from the frame's charges, insert the record, apply counters, run the witness pre-commit and commit. Any error or process death before commit leaves every row and every byte of the checkpoint log as before; a death after staging also leaves a staged file. A witnessed write then publishes its checkpoint, as below, before it returns.
+
+`SqliteLedger::evaluate_in_transaction` is this transaction, with or without a `TrustBinding`. HF-108's choice is made by the caller before the ledger is opened; nothing about it is stored.
+
+| Ruling | Record | Counters | Checkpoint |
+| --- | --- | --- | --- |
+| The gate denies | A v2 denial with the gate's code and reason, the same bytes with or without a policy | Unchanged | None |
+| The gate permits and no policy is given, or the policy admits it | A v2 permit with the gate's charges, the same bytes either way | The frame's charges | As the witness policy requires |
+| The gate permits and the policy refuses | A v2 denial with code 29 (`TrustPolicy`), no charge group and the evidence digest of the gate's evaluation. `detail` is the `TrustDenial` text | Unchanged | None |
+
+The `TrustDenial` text is `trust-policy sha256:<hex>[ tenant="<name>"] cause=...`. It reaches the file only as `detail`, so `entry_hash` covers it and `receipt_hash` does not. The policy identity, tenant and cause have no column and no frame field.
 
 ### Checkpoint publication
 
@@ -402,6 +412,8 @@ The command passes `SyncStrict` and the canonical path and can raise none of the
 **Copies for records published before this change.** For every line of the log verified in step 5 whose record is the first to cover a revocation, the transition ensures `<log>.published-<SHA-256 of the line's bytes>`, using the raw bytes and never a new serialization. A name that already exists passed step 4 and holds them, so it is skipped. Otherwise the transition removes anything left at `<log>.copying` by an interrupted run, creates that file exclusively with the [access of the log](#access-of-the-files-beside-the-log), writes the line, syncs it and renames it to the retained name, so a partly written copy is never at a retained name. After the last copy it syncs the directory, on Unix. All of this precedes the commit. A copy that cannot be made or made durable refuses the transition with `storage_error`.
 
 A refused transition leaves no new copy: every refusal that a check can raise comes before step 8, and a failure in step 8 or a commit error that left nothing persisted removes the copying file and the copies that this run created, and no other copy. Where a removal fails too, or the process is killed, what stays is a copy of a line that the log holds, which the check accepts and a rerun reuses, or the copying file, which nothing reads and a later run that makes a copy replaces. A persisted or unreadable commit keeps the copies.
+
+A v1 denial that HF-108's programs recorded for a policy refusal is an ordinary v1 row: the transition copies its `deny_reason` and hash like any other, and no v2 record or code is made for it.
 
 A killed process leaves a rollback journal, since the mode is restored before the transaction starts. The next writable open recovers the v1 ledger and then refuses it again with `TransitionRequired`. Read-only audit refuses a hot journal until then, as now.
 

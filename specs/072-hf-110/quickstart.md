@@ -4,7 +4,7 @@
 
 Before any product edit, observe every row of this table, whatever its ids run to, on the bundled SQLite 3.54.1, with a disposable probe under `.brokkr/state/hf110` built on the workspace's `rusqlite` 0.41.1, on disposable files. Record the probe, the library version it prints and its output in `docs/research/hf-110-evidence.md`. The replays in [research](research.md) ran on SQLite 3.46.1 and are not observations of the bundled build. That ledgers written by the old and new SQLite open in both directions, which the operator has seen, replaces no row. A SQLite assumption that fails returns to design.
 
-The stopped delivery run made these observations on 23 December 2026 and [recorded them](../../docs/research/hf-110-evidence.md#t002-assumptions-on-sqlite-3541). Every row held or was observed, and S7 is now worded as observed. T002 records its result against that wording and measures again only a row whose wording, SQLite version or filesystem has changed.
+An earlier delivery run made these observations on 23 December 2026 and [recorded them](../../docs/research/hf-110-evidence.md#t002-assumptions-on-sqlite-3541). Every row held or was observed, and S7 is worded as observed. The combination with HF-108 moved neither the SQLite version nor any row, so T002 records its result against these rows from that record and measures again only a row whose wording, SQLite version or filesystem has changed.
 
 | Id | Assumption the design relies on | Used by |
 | --- | --- | --- |
@@ -26,11 +26,11 @@ Two calls outside SQLite are confirmed in the same step, and a failure changes o
 
 ## Setup
 
-This is the proof procedure for the implementation. None of the new tests or scripts exists yet, and no command below has been run on a tree that holds this change. The stopped run ran the workspace tests of the base and the T002 probes. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
+This is the proof procedure for the delivery. The product change, its tests and its scripts are committed at the start, apart from the cases that [this section](#policy-refusal-and-open-limit-cases) marks as to be added. An earlier delivery ran these commands on a tree without HF-108; that record is history, and every command is run again. No command was run for this design. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
 The stopped run froze the old fixtures at `94a8248`, before any product edit. Check them with their [digest list](../../crates/handfest-ledger/tests/fixtures/hf110/SHA256SUMS) and do not write them again. They were made as follows. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `a5c4eb9`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. The generator source and digests are committed, and no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
-The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `a5c4eb9`, whose product source is that of the planning revision, `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. The last two lock `libsqlite3-sys` 0.30.1. Fetch their locked dependencies beforehand. If one cannot be built, report SC-009 as unverified for it.
+The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds the planning revision `6264fec`, `a5c4eb9`, `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. The last two lock `libsqlite3-sys` 0.30.1. Fetch their locked dependencies beforehand. If one cannot be built, report SC-009 as unverified for it.
 
 Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
 
@@ -92,11 +92,16 @@ for dir in "$disk_tmp" "$mem_tmp"; do
 done
 
 python3 -I scripts/check-hf110-prior-program.py \
+    --prior 6264feccfb6b4ed03dce19e90afb80116ada3665 \
     --prior a5c4eb9fea6bb54c58dc34999d622922454ceba4 \
     --prior 77b81c18d7a02b0979e6d5b4a2559ae901d36a36 \
     --wal-prior 04f08b8815fd377af64281e6550fe104ab2a7696
 
 cargo fmt --all -- --check
+cargo check -p handfest-core --no-default-features --locked
+cargo check -p handfest-core --no-default-features --locked --target thumbv7em-none-eabihf
+cargo clippy -p handfest-core --all-targets --no-default-features --locked -- -D warnings
+cargo test -p handfest-core --no-default-features --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
@@ -108,7 +113,7 @@ bash scripts/test-packaging.sh
 
 If `scripts/test-packaging.sh` lacks a tool it needs, report it as not run.
 
-The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For each of `a5c4eb9` and `77b81c18d` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `check --require-existing-ledger`, `check` and `audit` of each of the two rollback-journal programs, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
+The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. A built source that holds `crates/handfest-pep/src/trust.rs` is given `--unpinned`; on its transitioned ledger it first records one policy refusal, whose v1 row the script requires unchanged after the transition, with a passing audit. For each of `6264fec`, `a5c4eb9` and `77b81c18d` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `check --require-existing-ledger`, `check` and `audit` of each of the three rollback-journal programs, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
 ### Named checkpoint cases
 
@@ -184,6 +189,73 @@ The `repair::tests` module (`repair_tests.rs`) kills a child at each repair step
 
 The command-line suite repeats the refusal lines, exit statuses, the `lost_checkpoints` array and the repair and transition codes.
 
+### Policy refusal and open-limit cases
+
+The combination's committed suites run first. They give the record, code, charge, counters, reason, audit and checkpoint results of a policy refusal through the library, the gate engine, `check`, the hook and the three proxies.
+
+```bash
+set -euo pipefail
+cargo test --locked -p handfest-core --test trust_gate_tests
+cargo test --locked -p handfest-ledger --test trust_ledger_tests
+cargo test --locked -p handfest-pep --test trust_engine_tests
+cargo test --locked -p handfest-cli --test trust_cli_tests
+cargo test --locked -p handfest-cli --features witness-ots --test trust_cli_tests
+cargo test --locked -p handfest-cli --test trust_compat_tests
+for crate in handfest-exec handfest-http handfest-mcp; do
+    cargo test --locked -p "$crate" --test "trust_${crate#handfest-}_tests"
+done
+for name in two_policies_give_one_receipt_and_two_reasons changed_policy_reason_fails_audit \
+    policy_bound_call_gets_the_unpinned_refusal; do
+    cargo test --locked -p handfest-ledger --test trust_ledger_tests "$name" -- --exact --list | grep -c ': test$'
+done
+for name in layout_refusals_are_one_line_in_every_command trust_choice_comes_before_the_layout_refusal \
+    documentation_states_open_limits; do
+    cargo test --locked -p handfest-cli --test transition_cli_tests "$name" -- --exact --list | grep -c ': test$'
+done
+```
+
+The six new names are to be added.
+
+| Test | Setup | Expected |
+| --- | --- | --- |
+| `two_policies_give_one_receipt_and_two_reasons` | Byte copies of one ledger. Two policies with different bytes, and two tenants of one multi-tenant policy, refuse one request; a further copy permits it unpinned | In each pair the encoded receipts are equal and the stored reasons differ, each naming its policy identity and tenant. The evidence digest equals the unpinned permit's |
+| `changed_policy_reason_fails_audit` | Change the stored reason of a refusal; then recompute every local hash with the shared independent helper; then the same on a witnessed ledger whose later permit's checkpoint covers the record | `Integrity` and an unchanged file; after rehashing the local audit passes and only the witnessed verification refuses |
+| `policy_bound_call_gets_the_unpinned_refusal` | An admitting and a refusing binding, each against the unpinned call: a handle whose file is turned into the v1 layout by raw SQL after it was opened; an untransitioned and a pre-revocation copy at opening; a witnessed ledger beside an unpublished record; and beside a faulty retained copy | The same error variant and message as the unpinned call, with every file unchanged |
+| `layout_refusals_are_one_line_in_every_command` | Untransitioned and pre-revocation copies at a path that holds a line break: `check` with and without `--require-existing-ledger`, with a policy and with `--unpinned`, `revoke`, `init`, `audit` with and without `--verify-witness`, `verify --ledger` | Every layout refusal that applies is one line, the same with either choice; files unchanged. `audit` and `verify` still read the untransitioned copy |
+| `trust_choice_comes_before_the_layout_refusal` | The same copies, `check` with neither choice and with both | HF-108's refusal; files and directory listing unchanged |
+| `documentation_states_open_limits` | The command reference and the security model | The path sentence of the [contract](contracts/README.md#ledgers-that-do-not-open), and the descriptor limit with its error text |
+
+The three `transition_required_tests` gain, on an untransitioned and a pre-revocation copy at a path with a line break: a start with a policy, which gives the same one-line `ledger_open` report as `--unpinned`, and a start with neither choice and with both, which gives HF-108's code with every file unchanged. The hook checks the choice before it runs `handfest`, which `test-hooks-trust.sh` proves with a stand-in binary.
+
+The capture script refuses this tree's program and still reproduces the capture with the planning revision's.
+
+```bash
+set -euo pipefail
+mkdir -p .brokkr/state/hf110
+out=$(mktemp -d "$PWD/.brokkr/state/hf110/capture.XXXXXX")
+cargo build --locked -p handfest-cli --bin handfest
+status=0
+python3 -I scripts/hf108-compat-capture.py target/debug/handfest --unpinned >"$out/new" 2>"$out/err" || status=$?
+test "$status" = 1
+test ! -s "$out/new"
+grep -F 'must not be replaced' "$out/err"
+mkdir "$out/parent"
+git archive 6264feccfb6b4ed03dce19e90afb80116ada3665 | tar -x -C "$out/parent"
+(cd "$out/parent" && CARGO_TARGET_DIR="$out/target" cargo build --locked --offline -p handfest-cli --bin handfest)
+python3 -I scripts/hf108-compat-capture.py "$out/target/debug/handfest" --unpinned >"$out/steps"
+python3 -I - "$out/steps" crates/handfest-cli/tests/trust_compat_tests.rs <<'PY'
+import json, sys
+steps = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+text = open(sys.argv[2], encoding="utf-8").read().split('const CAPTURE: &str = r#"', 1)[1].split('"#;', 1)[0]
+assert len(steps) == 12 and steps == [json.loads(line) for line in text.strip().splitlines()]
+PY
+git diff 6264fec HEAD -- specs/070-hf-108
+```
+
+The last command must show the listed corrections and nothing else. Then read each page that names an evidence revision against the delivered tree, the statements on HF-106 and HF-108 among them, and record the reading.
+
+The review packet of HF-106 is run and recorded as it is, without a change to it: `python3 -I scripts/check-review-packet.py` and `python3 -I scripts/test-review-packet.py`. Its reviewed-files block is expected to fail for the five files that HF-108 and HF-110 changed. Any other failure is recorded with its output and owner.
+
 ### Changed expectations in existing suites
 
 No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried (SC-005). Where this change makes an expectation false, it is restated to the required behavior, checks at least as much and is listed by name with its reason in `docs/research/hf-110-evidence.md`. The classes below come from reading the tests; the baseline inventory and the first run settle the list. A further case that fails for one of these reasons is restated the same way, and any other changed expectation is a defect.
@@ -192,6 +264,7 @@ No existing test, assertion or timeout is removed, relaxed, ignored, serialized 
 
 | Class | Why the expectation changes | Restatement |
 | --- | --- | --- |
+| HF-108's comparison of the captured hashes with the programs' output (`trust_compat_tests.rs`) | The programs print v2 hashes | Each captured hash is compared with the v1 receipt rebuilt from the recorded decision, chained over the earlier ones, and the two modes must record the same v2 receipts |
 | A test alters rows of a current writer's ledger (`ledger_tests.rs`, `hardening_and_denial_tests.rs`, `sqlite_tests.rs`, `revocation_tests.rs`, `receipt_version_compatibility_tests.rs`, both witness suites) | The names are views | The same alteration on the new table, or on the frame, `detail` or `entry_hash` where there is no column, with the same exact error variant and the message of the check that now refuses it. A test about v1 behavior keeps its statements on a v1 ledger built from frozen data |
 | The HF-107 guard `rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped` | It edits `revocations` rows | Aimed at `revocation_log`, with the same exact refusals |
 | `verify_hash` on a receipt that a write or a gate returned | It is a `ReceiptV2` | `ReceiptV2::decode(&receipt.encode()) == Ok(receipt)`, which recomputes the hash over every field and requires the canonical form |
@@ -286,6 +359,15 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 
 | Mutation | Must fail |
 | --- | --- |
+| Put the raw path back ahead of the refusal in `audit`, then in `verify` | `layout_refusals_are_one_line_in_every_command` |
+| Let the policy rule before the gate, or on its denials | `trust_gate_tests` |
+| Record a policy refusal with a charge, or with another code | `policy_refusal_round_trips_as_a_v2_record` |
+| Put the policy text into the frame's evidence or request fields | `two_policies_give_one_receipt_and_two_reasons` |
+| Leave the reason out of the entry hash | `changed_policy_reason_fails_audit` |
+| Skip the retained-copy or staged-file check where a binding is given | `policy_bound_call_gets_the_unpinned_refusal` |
+| Change one captured hash, then one recorded reason | `hf108_both_modes_reproduce_the_parent_capture` |
+| Remove the v2 refusal from the capture script | the capture block above |
+| Remove the descriptor limit or the path sentence from the documents | `documentation_states_open_limits` |
 | Remove one reached revocation observation while keeping the verdict | `revocation_evidence_tests` digest assertion |
 | Take counter deltas from request facts and drop one charge | `reconciliation_tests` totals |
 | Skip the boundary hash comparison, then the entry hash comparison | tamper cases |
@@ -432,6 +514,8 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 
 ## Expected results
 
+- A policy refusal is one v2 record with code 29, no charge and no checkpoint; two policies give one receipt and two reasons; a policy-bound call gets the refusals of the unpinned call.
+- The capture script exits 1 on this tree with no step line, and the planning revision's program reproduces the twelve captured steps.
 - Fixture digests match before and after every refused write, read-only audit and transition attempt on the pre-revocation files.
 - In the US1 scenario exactly one of four retries permits. The root shows 2 calls and 5 USD. The child shows 2 calls, 5 USD and 3 EUR. A separate process sees the same totals and the further request is denied without charge.
 - All 48 races on each filesystem stay within budget and equal the committed charges. Any lock or hot-journal refusal is printed and counted with no retry, and leaves no partial state.
@@ -447,8 +531,8 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
-- Old programs from `a5c4eb9` and `77b81c18d` are refused and every file digest is unchanged.
-- The `04f08b8` program is refused with every row and schema object unchanged. Each of those two programs is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
+- Old programs from `6264fec`, `a5c4eb9` and `77b81c18d` are refused and every file digest is unchanged.
+- The `04f08b8` program is refused with every row and schema object unchanged. Each of those three programs is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
 - Every record that repair published or found published, and every record that first covered a revocation, those of a v1 log at its transition included, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
@@ -461,4 +545,4 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - The brief, the status matrix, the security model, both architecture pages and the command reference state the delivered behavior at one evidence revision; HF-101's document and section checks pass, and every HF-907 and HF-911 note is still in place.
 - All gates pass. A failure is reported with its output and its owner. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
-Not covered: a change of a file's owner between accounts; a real failure to set a file's mode; access lists on macOS, NFSv4 and other network or stacked filesystems, and mandatory access control labels; programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
+Not covered: a change of a file's owner between accounts; a real failure to set a file's mode; access lists on macOS, NFSv4 and other network or stacked filesystems, and mandatory access control labels; programs built from `ea58445`, `60f105e`, `631936b` and the other revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
