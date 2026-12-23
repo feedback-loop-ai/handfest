@@ -60,7 +60,7 @@ These are outside the v0.1 verifiers' conclusions. External checks include ident
 
 > **Versioning note:** Rust crate SemVer and release-numbering choices for these additive/source-migrating API changes are left to the release owner.
 
-Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, or `handfest verify` continue to work without wire changes. `SqliteLedger::open` refuses an existing v1 ledger until `handfest transition-ledger` has run, and then records v2 receipts. A caller that decides, denies early or loads revocations on a ledger with stored revocations must also attach an authenticator with `with_revocation_authenticator` (HF-903). Recording and structural reads need none. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
+Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, or `handfest verify` continue to work without wire changes. `SqliteLedger::open` refuses an existing v1 ledger until `handfest transition-ledger` has run, and then records v2 receipts. A caller that decides, denies early, loads revocations, replays an [identified call](operations.md) or checks for fresh authority on a ledger with stored revocations must also attach an authenticator with `with_revocation_authenticator` (HF-903). `SqliteLedger::upgrade` takes the authenticator as its argument. Recording and structural reads need none. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
 
 ### Legacy Constructor Migration
 
