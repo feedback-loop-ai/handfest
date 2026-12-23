@@ -230,6 +230,6 @@ Both are refreshed once before the release rehearsal.
 
 ## Not shown here
 
-* No independent review has judged this delivery yet.
+* Independent correctness and adversarial reviews judged this delivery at `ee4b75f`. They found no fault in how it decides. Their low finding, that the review text gave an age limit as inclusive, is corrected, as are their notes on two documents. A separate review of the combination with HF-110 found no fault in code or tests, and its document findings are corrected.
 * `handfest-pep` was not built into a real server. HF-203 owns the complete embedding example, the owners of a resource, and a stable view of it through its use.
 * Handfest stores no recorded inputs. HF-212 owns that.
