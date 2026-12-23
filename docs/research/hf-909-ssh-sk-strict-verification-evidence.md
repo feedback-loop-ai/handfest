@@ -1,6 +1,6 @@
 # HF-909 strict SSH-SK verification evidence
 
-The existing guard on the grant path is sufficient, and it is unchanged. The revocation path of the same verifier had no equivalent guard: three defects passed the whole workspace suite. One test, `ssh_sk_revocation_propagates_strict_verification_errors`, closes that gap. Production code is correct and unchanged.
+The existing guard on the grant path is sufficient, and it is unchanged. The revocation path of the same verifier had no equivalent guard: three defects passed the whole workspace suite. One test, `ssh_sk_revocation_propagates_strict_verification_errors`, closes that gap. Review then found that the registry dispatch in front of both entries was also untested. A second test, `ssh_sk_registry_propagates_strict_verification_errors`, closes it. Production code is correct and unchanged.
 
 [Specification](../../specs/132-hf-909/spec.md) · [Trial commands](../../specs/132-hf-909/quickstart.md) · [HF-901 record](hf-901-ssh-sk-ed25519-fixture-evidence.md)
 
@@ -62,7 +62,7 @@ Pinned grant entry, `552f666` to the baseline: 7 lines removed, 5 added, 0 unexp
 
 The unchanged entry lines meet O1, O2, O3 and O7. The pinned verifier text is identical to `552f666` and meets O5. The function's production text is identical too.
 
-The new revocation pin was taken from the approved, contract-derived text and only then compared with production. All 25 lines agreed.
+The new revocation pin names private helpers and matches production exactly, so the match itself proves nothing. What justifies each of its 25 lines is the obligation in this table.
 
 | Pinned revocation lines | Plain meaning | Obligation |
 | --- | --- | --- |
@@ -111,30 +111,67 @@ Each defect was placed in `verify_revocation_ssh_sk_ed25519` and the whole works
 
 This is a gap in the tests. The production function meets every obligation, so it is not a security hold.
 
-The new test closes the three uncaught cells. It first checks that a valid revocation verifies and that changing only its signed counter returns the exact `InvalidSignature` diagnostic. It then pins the entry and refuses the same three defects in memory.
+The revocation test closes the three uncaught cells. It first checks that a valid revocation verifies and that changing only its signed counter returns the exact `InvalidSignature` diagnostic. It then pins the entry and refuses the same three defects in memory.
+
+## The dispatch gap found in review
+
+Callers reach both entries through `AnchorRegistry`, which calls the `SshSkEd25519Verifier` methods. Review showed that a defect there passed every test. The trial changes one method to turn `InvalidSignature("signature error")` into success through the attachment helper. The whole workspace suite ran with all features on each copy.
+
+| Altered method | At `2648f90`, before the registry test | At the delivered revision |
+| --- | --- | --- |
+| None | 1116 passed | 1117 passed |
+| `verify`, grants | **1116 passed: uncaught** | Only `ssh_sk_registry_propagates_strict_verification_errors` fails, line 1807: got `Ok(..)` |
+| `verify_revocation`, revocations | **1116 passed: uncaught** | Only `ssh_sk_registry_propagates_strict_verification_errors` fails, line 1815: got `Ok(..)` |
+
+The altered grant method, applied to a copy. The revocation method is the same with the revocation names.
+
+```rust
+match verify_ssh_sk_ed25519(signed) {
+    Err(AnchorError::InvalidSignature(message)) if message == "signature error" => {
+        let header =
+            validate_envelope_header(signed, SSH_SK_ED25519_SCHEME, AssuranceLevel::Passkey)?;
+        let proof = VerifiedAnchorProof {
+            anchor_id: signed.anchor_id.clone(),
+            assurance: header.assurance,
+            signer_key: header.signer_key,
+            actor_kind: header.actor_kind,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+        };
+        crate::evidence::attach_authenticator_flags_mandate(
+            signed, header.ast, proof, false, false,
+        )
+    }
+    other => other,
+}
+```
+
+The test sends one valid assertion per act through the default registry, changes only the signed counter, and requires the exact strict-verification error. The [specification](../../specs/132-hf-909/spec.md#clarifications) left the dispatch out of scope and the [interface contract](../../specs/132-hf-909/contracts/README.md#compatibility) planned one new test. This second test answers the review finding and goes beyond both.
+
+The counter fixture is now shared by both new tests. Before changing the counter, it checks that the assertion has the expected bytes and that the original signature verifies strictly.
 
 ## Results on the delivered revision
 
-Tested revision: `991d4b20edbf4029ef982bbff1f5bd4908091bcc`. The commit that adds this section changes only this record and the task marks. Toolchain: cargo 1.98.0, offline.
+Tested revision: `7b6ded0079e2689b13562b7191882fe35a7cb895`. Everything in this section ran on it, except the parent inventories and parent packaging runs, which are from the first delivery. The commit that updates this record changes nothing else. Toolchain: cargo 1.98.0, offline.
 
 ### Every defect on both acts
 
-Each defect was built into its own copy and both exact tests ran, one test each. "Mandate" is `ssh_sk_mandate_propagates_strict_verification_errors`. "Revocation" is `ssh_sk_revocation_propagates_strict_verification_errors`. Both pass on the unaltered copy.
+Each defect was built into its own copy and the three exact tests ran, one test each. "Mandate" is `ssh_sk_mandate_propagates_strict_verification_errors`. "Revocation" is `ssh_sk_revocation_propagates_strict_verification_errors`. "Registry" is `ssh_sk_registry_propagates_strict_verification_errors`. All three pass on the unaltered copy.
 
-| Act | Defect | Trial | Failing test and check | Other test |
-| --- | --- | --- | --- | --- |
-| Grant | Ordinary verification, in the entry | `g-ordinary` | Mandate, source comparison, line 1481 | Passes |
-| Grant | Early success | `entry_early_bypass` | Mandate, source comparison, line 1481 | Passes |
-| Grant | Discarded error, in the entry | `g-swallow` | Mandate, source comparison, line 1481 | Passes |
-| Revocation | Ordinary verification, in the entry | `r-ordinary` | Revocation, source comparison, line 1735 | Passes |
-| Revocation | Early success | `r-early` | Revocation, source comparison, line 1735 | Passes |
-| Revocation | Discarded error, in the entry | `r-swallow` | Revocation, changed counter, line 1681: got `Ok(..)`, expected `Err(InvalidSignature("signature error"))` | Passes |
-| Both | Ordinary verification in the shared verifier | `normal` | Mandate, source comparison, line 1481 | Passes |
-| Both | Discarded error in the shared verifier | `suppressed` | Mandate, source comparison, line 1481 | Revocation also fails, line 1681 |
+| Act | Defect | Trial | Failing test and check | Mandate or revocation, the other one | Registry |
+| --- | --- | --- | --- | --- | --- |
+| Grant | Ordinary verification, in the entry | `g-ordinary` | Mandate, source comparison, line 1481 | Passes | Passes |
+| Grant | Early success | `entry_early_bypass` | Mandate, source comparison, line 1481 | Passes | Fails, line 1807 |
+| Grant | Discarded error, in the entry | `g-swallow` | Mandate, source comparison, line 1481 | Passes | Fails, line 1807 |
+| Revocation | Ordinary verification, in the entry | `r-ordinary` | Revocation, source comparison, line 1750 | Passes | Passes |
+| Revocation | Early success | `r-early` | Revocation, source comparison, line 1750 | Passes | Passes |
+| Revocation | Discarded error, in the entry | `r-swallow` | Revocation, changed counter, line 1696: got `Ok(..)`, expected `Err(InvalidSignature("signature error"))` | Passes | Fails, line 1815 |
+| Both | Ordinary verification in the shared verifier | `normal` | Mandate, source comparison, line 1481 | Passes | Passes |
+| Both | Discarded error in the shared verifier | `suppressed` | Mandate, source comparison, line 1481 | Revocation also fails, line 1696 | Fails, line 1807 |
 
 The three revocation-entry rows are the cells no check covered at the baseline.
 
-An early return for an anchor ID that no fixture uses (`hf909-unused-anchor`) was tried on each act. In the whole SSH test file, 14 tests passed and only that act's guard failed. No valid fixture would have noticed.
+An early return for an anchor ID that no fixture uses (`hf909-unused-anchor`) was tried on each act. In the whole SSH test file, 15 tests passed and only that act's guard failed. No valid fixture would have noticed.
 
 ### Can attachment succeed after failed strict verification?
 
@@ -148,7 +185,7 @@ A disposable probe gave each act a well-formed envelope with an invalid signatur
 | `g-swallow` | `Ok`, presence `Verified` | `Err(InvalidSignature("signature error"))` |
 | `r-swallow` | `Err(InvalidSignature("signature error"))` | `Ok`, presence `Verified` |
 
-So the caller's `?` is the only protection, and the two tests above now guard it on both acts.
+So the caller's `?` is the only protection. The mandate and revocation tests guard it in each entry, and the registry test guards the refusal through the dispatch.
 
 ### Test inventory
 
@@ -158,10 +195,10 @@ Counts are the runner's own listing, all packages.
 | --- | --- | --- | --- |
 | `552f666` | 961 | 973 | 13 |
 | `d019384` | 930 | 942 | 12 |
-| Delivered | 1102 | 1114 | 15 |
+| Delivered | 1103 | 1115 | 16 |
 
-- Against `552f666`: 0 removed, 141 added. 140 come from HF-107 and one from this story.
-- Against `d019384`: 2 removed, 174 added. 173 come from the `552f666` line and one from this story.
+- Against `552f666`: 0 removed, 142 added. 140 come from HF-107 and two from this story.
+- Against `d019384`: 2 removed, 175 added. 173 come from the `552f666` line and two from this story.
 - The differences are the same under default and all features. Every name is in the [appendix](#appendix-every-added-test).
 
 | Entry missing at its old place | What happened |
@@ -170,14 +207,14 @@ Counts are the runner's own listing, all packages.
 | `resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key`, CLI | Replaced by HF-901 in `33d1e71` with `resolve_signer_loads_ssh_sk_pub_and_companion_pub` and the read observer below |
 | `ssh_sk_companion_lookup_observes_reads_at_both_entry_points`, CLI | Moved in `2345706` from `main_tests.rs` to `ssh_sk_read_observer_tests.rs`. Its runner name did not change, so the listings show no difference. |
 
-SSH test file: `552f666` plus `hf107_ssh_sk_ed25519_human_org_attributed_flags_binding_and_namespaces` (`9d73db2`) plus the new revocation test gives 15.
+SSH test file: `552f666` plus `hf107_ssh_sk_ed25519_human_org_attributed_flags_binding_and_namespaces` (`9d73db2`) plus the revocation and registry tests gives 16.
 
 ### Named checks and gates
 
 | Command | Result |
 | --- | --- |
-| The strict test, the new revocation test, `ssh_sk_review_remediation_up_uv_flags_and_inner_sig_blob_truncation`, `ssh_sk_signer_signs_and_verifies_revocation_via_registry`, each by exact name | 1 passed each |
-| `cargo test -p handfest-anchors --locked --test ssh_sk_tests` | 15 passed |
+| The strict test, the revocation test, the registry test, `ssh_sk_review_remediation_up_uv_flags_and_inner_sig_blob_truncation`, `ssh_sk_signer_signs_and_verifies_revocation_via_registry`, each by exact name | 1 passed each |
+| `cargo test -p handfest-anchors --locked --test ssh_sk_tests` | 16 passed |
 | `cargo test -p handfest-cli --locked`, with the HF-901 CLI fixtures and read observer | 107 passed |
 | `cargo test -p handfest-core --locked --no-default-features base64::tests` | 2 passed |
 | `cargo test --workspace --locked hf107_`, grants and revocations | 136 passed |
@@ -187,10 +224,10 @@ SSH test file: `552f666` plus `hf107_ssh_sk_ed25519_human_org_attributed_flags_b
 | HF-105 isolated package block, unchanged | Exit 0, 49 passed |
 | `cargo fmt --all -- --check` | Exit 0 |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings`, and again with `--all-features` | Exit 0 |
-| `cargo test --workspace --locked` | 1104 passed, 0 failed, 0 ignored |
-| `cargo test --workspace --all-features --locked` | 1116 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --locked` | 1105 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --all-features --locked` | 1117 passed, 0 failed, 0 ignored |
 | `./scripts/test-packaging.sh` | **Exit 2 under umask 0077. Exit 0 with 14 checks under umask 022.** See below. |
-| Test file diff | 156 lines added, 0 deleted, 1780 lines in total. No new ignore, serialization, retry, timeout or lint suppression. |
+| Test file diff | 192 lines added against the baseline, 0 deleted, 1816 lines in total. No new ignore, serialization, retry, timeout or lint suppression. |
 
 The suites report two more passes than the inventory because two ledger tests start the test binary again as a child process, and each child prints its own summary.
 
@@ -216,12 +253,13 @@ This story does not cause it and does not change the script.
 
 ## Limits
 
-- The source comparisons bind the two entries and the shared verifier. They do not bind `parse_sshsig_blob`, `build_sk_signed_data`, the attachment helpers or the `AnchorVerifier` dispatch that calls the entries.
+- The source comparisons bind the two entries and the shared verifier. They do not bind `parse_sshsig_blob`, `build_sk_signed_data` or the attachment helpers.
+- The dispatch is checked at runtime only. The registry test catches a discarded signature error there. It cannot see ordinary verification in the dispatch or a branch that its fixtures never take.
 - They fail on any edit to those functions, including a harmless one. Redo the line mapping before changing a pinned text.
 - The attachment helpers have other callers in `ssh_sk_p256.rs`, `webauthn_p256.rs` and `fido2.rs`. Those schemes are outside this story and were not examined.
 - No runtime test here tells strict from ordinary verification. Only the source comparison does.
 - Fixtures use synthetic software keys. No device was used, and the packaging checks ran on Linux only.
-- Raw logs and copy diffs are not committed. The [quickstart](../../specs/132-hf-909/quickstart.md) reproduces them.
+- Raw logs and copy diffs are not committed. The [quickstart](../../specs/132-hf-909/quickstart.md) reproduces them, except the [dispatch trial](#the-dispatch-gap-found-in-review), whose defect is printed above.
 
 ## If another story merges first
 
@@ -238,7 +276,7 @@ For any of them, compare the three blobs under [Revisions](#revisions). The test
 
 Grouped by the commit that introduced each name. All-features listing.
 
-<details><summary>Added since 552f666 (141)</summary>
+<details><summary>Added since 552f666 (142)</summary>
 
 **`9d73db2`** feat(hf-107): separate verified identity, signature, seal and authenticator evidence (T001-T032) (100)
 
@@ -313,13 +351,17 @@ Grouped by the commit that introduced each name. All-features listing.
 
 - anchors tests/ssh_sk_tests.rs: `ssh_sk_revocation_propagates_strict_verification_errors`
 
+**`7b6ded0`** Bind strict SSH-SK refusals through the registry on both acts (1)
+
+- anchors tests/ssh_sk_tests.rs: `ssh_sk_registry_propagates_strict_verification_errors`
+
 **`3bb3164`** Replay authoritative cutoff pairs and prove atomic write refusals on both claim paths (1)
 
 - cli src/main.rs: `tests::hf107_cli_unit::hf107_cli_cutoffs_self_renunciation_all_sources`
 
 </details>
 
-<details><summary>Added since d019384 (174)</summary>
+<details><summary>Added since d019384 (175)</summary>
 
 **`e75dd8e`** Implement HF-109 versioned decision receipts and evidence commitment (96)
 
@@ -374,6 +416,10 @@ Grouped by the commit that introduced each name. All-features listing.
 **`991d4b2`** Guard strict SSH-SK verification errors on the revocation entry (1)
 
 - anchors tests/ssh_sk_tests.rs: `ssh_sk_revocation_propagates_strict_verification_errors`
+
+**`7b6ded0`** Bind strict SSH-SK refusals through the registry on both acts (1)
+
+- anchors tests/ssh_sk_tests.rs: `ssh_sk_registry_propagates_strict_verification_errors`
 
 **`ba8f4c6`** Bind HF-109 receipt checks to full frames and v1 parity (1)
 
