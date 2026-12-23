@@ -71,6 +71,11 @@ On a Linux desktop, `--prompt auto` uses Zenity. Without a display it looks for 
 tmux client. On macOS it opens a desktop prompt even over SSH. Use `--prompt tty` to
 review requests directly in this terminal.
 
+The tmux popup confirmation has an open defect: ambiguous input can approve a request
+([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`)
+has an open input-handling defect (HF-911); give exactly one answer to each request and do not
+paste or type ahead.
+
 ```bash
 # Start in the repository root.
 export PATH="$(pwd)/target/release:$PATH"
@@ -89,6 +94,11 @@ handfest-approver \
 Return to your first terminal. Review the rules in the second terminal or its approval window
 before approving. The check for `notes.txt` should pass. The check for `/etc/hosts` should
 fail because it falls outside the test folder. Neither check reads the files.
+
+The tmux popup confirmation has an open defect: ambiguous input can approve a request
+([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`)
+has an open input-handling defect (HF-911); give exactly one answer to each request and do not
+paste or type ahead.
 
 ```bash
 # Request an out-of-band signature over the Unix socket using the live validity window
