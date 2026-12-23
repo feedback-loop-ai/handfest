@@ -166,6 +166,8 @@ The policy is part of the same transaction as revocations and quotas. A policy d
 
 **Tool discovery.** With a policy, `handfest-mcp` also leaves a tool out of `tools/list` when it is certain at that point that the policy would refuse every call. A listed tool can still be refused when it is called.
 
+**Grants with a domain profile.** `handfest check` and the proxies have no profile definitions, so they refuse every grant that pins a [domain profile](../guides/domain-profiles.md), under a policy and with `--unpinned` alike. The refusal belongs to the first step, so it names no policy, and no owner or evidence can replace the missing definition. Tool discovery offers no tool on such a chain.
+
 ## Evidence and the shipping schemes
 
 Only evidence that the verifier checked itself counts. A claim inside the signed data does not. This is what each scheme can meet:

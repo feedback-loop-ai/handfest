@@ -1227,6 +1227,7 @@ mod hf107_ssh_sk_ed25519 {
         let subj = ActorDecl::new(kind, "Signer", key.clone(), attrs).unwrap();
         let agent = Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
         let g_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: subj.clone(),
             to: ActorDecl::new(ActorKind::Agent, "Bot", agent, BTreeMap::new()).unwrap(),

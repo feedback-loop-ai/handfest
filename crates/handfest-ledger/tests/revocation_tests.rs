@@ -15,7 +15,7 @@ use handfest_core::revocation::{
 };
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 #[path = "support/unverified_stand_in.rs"]
 mod unverified_stand_in;
@@ -51,6 +51,7 @@ fn build_chain_with_quota() -> (ActorDecl, ActorDecl, Vec<VerifiedMandate>, Acti
     let vu = ts("2026-11-26T20:00:00Z");
 
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: alice.clone(),
         to: agent.clone(),
@@ -872,6 +873,7 @@ mod duplicate_cutoffs {
         let grant = |parent: Option<MandateId>, from: ActorDecl, to: ActorDecl| {
             let proof = proof_for(&from, at(0), at(36_000));
             let ast = HandfestAstBuilder {
+                profile: None,
                 parent,
                 from,
                 to,
@@ -1014,6 +1016,33 @@ mod duplicate_cutoffs {
             }
         }
 
+        /// Every quota row of the ledger, ordered, with its stored decimal spelling.
+        fn quota_rows(path: &Path) -> (Vec<(String, i64)>, Vec<[String; 4]>) {
+            let raw = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let mut calls = raw
+                .prepare("SELECT mandate_id, calls FROM quota_calls ORDER BY mandate_id")
+                .unwrap();
+            let calls = calls
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let mut sums = raw
+                .prepare(
+                    "SELECT mandate_id, unit, field, total FROM quota_sums
+                     ORDER BY mandate_id, unit, field",
+                )
+                .unwrap();
+            let sums = sums
+                .query_map([], |row| {
+                    Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            (calls, sums)
+        }
+
         fn assert_denial_only_receipts<A>(&self, ledger: &SqliteLedger<A>) {
             let expected = Verdict::Deny {
                 reason: self.reason.clone(),
@@ -1108,6 +1137,10 @@ mod duplicate_cutoffs {
                 let history = reopened.list_stored_revocations().unwrap();
                 assert_eq!(history.len(), 1);
                 assert_eq!(history[0].verified, *stored);
+                assert_eq!(
+                    history[0].verified.has_evidence_attachment(),
+                    stored.has_evidence_attachment()
+                );
                 assert_eq!(history[0].signature_hex, "aa".repeat(64));
                 assert_eq!(reopened.verify_integrity().unwrap(), 6);
             }
@@ -1167,6 +1200,14 @@ mod duplicate_cutoffs {
         );
         case.assert_usage(&path, 1);
         let ids: Vec<_> = case.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
+        let mut ordered: Vec<_> = ids.iter().map(ToString::to_string).collect();
+        ordered.sort();
+        let sum = |id: &String| [id.as_str(), "USD", "resource.amount", "7.5"].map(String::from);
+        let primed = (
+            ordered.iter().map(|id| (id.clone(), 1)).collect(),
+            ordered.iter().map(sum).collect(),
+        );
+        assert_eq!(Case::quota_rows(&path), primed);
         let expired = format!(
             "hop 0: timestamp {} outside anchor proof validity window [{}..{})",
             at(36_000),
@@ -1180,8 +1221,10 @@ mod duplicate_cutoffs {
             (36_000, false, &expired),
             (36_000, true, &expired),
         ] {
+            assert_eq!(Case::quota_rows(&path), primed);
             let count = ledger.list_receipts().unwrap().len();
             let (verdict, receipt) = case.decide(&mut ledger, &files, at(time), early).unwrap();
+            assert_eq!(Case::quota_rows(&path), primed);
             assert_eq!(
                 verdict,
                 Verdict::Deny {

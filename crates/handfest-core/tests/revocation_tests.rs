@@ -52,6 +52,7 @@ fn make_mandate(
 ) -> VerifiedMandate {
     let proof = proof_for(&from, valid_from, valid_until);
     let ast = HandfestAstBuilder {
+        profile: None,
         parent,
         from,
         to,

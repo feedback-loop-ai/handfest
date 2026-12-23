@@ -1,0 +1,10 @@
+HANDFEST v1
+PROFILE object.storage.v1 sha256:4464f6d1228ce980dc9dee65ab24f03dbe4a920364364b30419f35fcaab7453a
+FROM human "Mira" (key: ed25519:d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737)
+TO agent "Storage agent" (key: ed25519:17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce)
+DELEGATION max 1 hop
+ALLOW object.read
+ON object "objects/pilot/*"
+WHERE object.size >= 0
+  AND object.size <= 64
+LIMIT 5 calls

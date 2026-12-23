@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `0be4a67`, with the operator trust policy added since (HF-108). The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `0be4a67`, with the operator trust policy (HF-108) and domain profiles (HF-201) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -12,7 +12,7 @@ This inventory covers the nine-crate workspace at `0be4a67`, with the operator t
 | `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
 | `handfest-ledger` | **Working today** | `SqliteLedger` (atomic quotas in an exclusive transaction + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
 | `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
-| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit`. `check` and the three proxies need `--trust-policy` or `--unpinned`, which establishes no owner binding and no evidence requirement |
+| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`. [Domain profiles](guides/domain-profiles.md) work in `fmt`, `sign`, `verify` and `profile-preflight`; `check`, the approver and all PEPs refuse profiled grants. `check` and the three proxies need `--trust-policy` or `--unpinned`, which establishes no owner binding and no evidence requirement |
 | `handfest-approver` | **Working today** | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`, `desktop`, `tmux`, `tty`) |
 | `handfest-mcp` | **Working today** | MCP stdio JSON-RPC 2.0 proxy, `tools/list` filtering, wire hardening, fail-closed fd-bound `ChainReloader` hot-reload |
 | `handfest-exec` | **Working today** | Shell-free CLI PEP (spawns executable directly with `.env_clear()`, buffers and relays output verbatim) with `CliPolicyMap` and `Permit`-only credential injection |

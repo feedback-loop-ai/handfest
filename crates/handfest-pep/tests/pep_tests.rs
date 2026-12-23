@@ -1169,6 +1169,7 @@ mod hf107_pep_tests {
 
         let fido_key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
         let fido_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: ActorDecl::new(ActorKind::Human, "Alice", fido_key.clone(), BTreeMap::new())
                 .unwrap(),

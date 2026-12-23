@@ -14,10 +14,11 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{is_valid_timestamp, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP};
 use handfest_core::gate::{RevocationProofError, RevocationSnapshot, VerifiedRevocation};
-use handfest_core::revocation::RevocationId;
-use handfest_core::revocation::{try_render_canonical_revocation, RevocationAst, RevocationTarget};
+use handfest_core::revocation::{
+    try_render_canonical_revocation, RevocationAst, RevocationId, RevocationTarget,
+};
 use handfest_core::ActorKind;
-use handfest_ledger::{open_no_follow_write_no_trunc, SqliteLedger, StoredRevocation};
+use handfest_ledger::{open_no_follow_write_no_trunc, LedgerError, SqliteLedger, StoredRevocation};
 use serde_json::json;
 
 use crate::parse_timestamp_arg;
@@ -156,11 +157,8 @@ fn resolve_target_and_actor(
 ) -> Result<(RevocationTarget, Option<(ActorKind, String)>), String> {
     match target {
         RevokeTargetArg::MandateFile(path) => {
-            let raw = fs::read_to_string(path)
-                .map_err(|err| format!("failed to read '{}': {err}", path.display()))?;
-            let signed: SignedMandate = serde_json::from_str(&raw).map_err(|err| {
-                format!("invalid SignedMandate JSON in '{}': {err}", path.display())
-            })?;
+            let signed: SignedMandate =
+                load_envelope(path, "SignedMandate").map_err(|err| err.to_string())?;
             let verified_list = verify_chain(&[signed]).map_err(|err| {
                 format!(
                     "mandate signature verification failed for '{}': {err}",
@@ -215,106 +213,157 @@ pub(crate) fn utc_unix_seconds(clock: SystemTime) -> Result<i64, String> {
     Ok(ts)
 }
 
+/// Failure to read or decode one signed JSON envelope file.
 #[derive(Debug)]
-pub(crate) enum RevocationFileError {
-    Io {
+pub(crate) enum EnvelopeError {
+    Read {
         path: PathBuf,
         source: io::Error,
     },
     Json {
         path: PathBuf,
+        kind: &'static str,
         source: serde_json::Error,
-    },
-    Anchor {
-        path: PathBuf,
-        source: AnchorError,
-    },
-    Proof {
-        path: PathBuf,
-        source: RevocationProofError,
     },
 }
 
-impl fmt::Display for RevocationFileError {
+impl EnvelopeError {
+    pub(crate) fn read(path: &Path, source: io::Error) -> Self {
+        Self::Read {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
+
+impl fmt::Display for EnvelopeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, source } => write!(f, "failed to read '{}': {source}", path.display()),
-            Self::Json { path, source } => {
-                write!(
-                    f,
-                    "invalid SignedRevocation JSON in '{}': {source}",
-                    path.display()
-                )
+            Self::Read { path, source } => {
+                write!(f, "failed to read '{}': {source}", path.display())
             }
-            Self::Anchor { path, source } => write!(
-                f,
-                "revocation signature verification failed for '{}': {source}",
-                path.display()
-            ),
-            Self::Proof { path, source } => {
-                write!(
-                    f,
-                    "invalid revocation proof in '{}': {source}",
-                    path.display()
-                )
+            Self::Json { path, kind, source } => {
+                write!(f, "invalid {kind} JSON in '{}': {source}", path.display())
             }
         }
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct StoredRevocationVerifyError {
-    pub(crate) revocation_id: RevocationId,
-    pub(crate) source: AnchorError,
+/// Reads one signed envelope file. `kind` names the envelope type in diagnostics.
+pub(crate) fn load_envelope<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    kind: &'static str,
+) -> Result<T, EnvelopeError> {
+    let raw = fs::read_to_string(path).map_err(|source| EnvelopeError::read(path, source))?;
+    serde_json::from_str(&raw).map_err(|source| EnvelopeError::Json {
+        path: path.to_path_buf(),
+        kind,
+        source,
+    })
 }
 
-impl fmt::Display for StoredRevocationVerifyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "stored revocation {} failed cryptographic verification: {}",
-            self.revocation_id, self.source
-        )
+/// Failure to load, authenticate or admit revocation evidence.
+#[derive(Debug)]
+pub(crate) enum RevocationError {
+    Envelope(EnvelopeError),
+    Signature {
+        path: PathBuf,
+        source: Box<AnchorError>,
+    },
+    Proof {
+        path: PathBuf,
+        source: Box<RevocationProofError>,
+    },
+    StoredSignature {
+        id: RevocationId,
+        source: Box<AnchorError>,
+    },
+    StoredProof {
+        id: RevocationId,
+        source: Box<RevocationProofError>,
+    },
+    LedgerOpen {
+        path: PathBuf,
+        source: LedgerError,
+    },
+    LedgerRead(LedgerError),
+}
+
+impl RevocationError {
+    /// Diagnostic category of this failure.
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::Envelope(_) => "input_read_failed",
+            Self::Signature { .. }
+            | Self::Proof { .. }
+            | Self::StoredSignature { .. }
+            | Self::StoredProof { .. } => "revocation_verification_failed",
+            Self::LedgerOpen { .. } | Self::LedgerRead(_) => "ledger_read_failed",
+        }
     }
 }
 
-pub(crate) fn load_and_verify_revocations(
+impl fmt::Display for RevocationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Envelope(source) => write!(f, "{source}"),
+            Self::Signature { path, source } => write!(
+                f,
+                "revocation signature verification failed for '{}': {source}",
+                path.display()
+            ),
+            Self::Proof { path, source } => write!(
+                f,
+                "invalid revocation proof in '{}': {source}",
+                path.display()
+            ),
+            Self::StoredSignature { id, source } => write!(
+                f,
+                "stored revocation {id} failed cryptographic verification: {source}"
+            ),
+            Self::StoredProof { id, source } => {
+                write!(f, "invalid stored revocation {id}: {source}")
+            }
+            Self::LedgerOpen { path, source } => {
+                write!(f, "failed to open ledger '{}': {source}", path.display())
+            }
+            Self::LedgerRead(source) => write!(f, "failed to load ledger revocations: {source}"),
+        }
+    }
+}
+
+/// Authenticates every revocation file and admits each in argument order.
+pub(crate) fn admit_revocation_files(
     paths: &[PathBuf],
-) -> Result<RevocationSnapshot, RevocationFileError> {
+) -> Result<RevocationSnapshot, RevocationError> {
     let mut snapshot = RevocationSnapshot::new();
     for path in paths {
-        let signed = load_signed_revocation(path)?;
-        let verified =
-            verify_revocation(&signed).map_err(|source| RevocationFileError::Anchor {
-                path: path.clone(),
-                source,
-            })?;
+        let signed: SignedRevocation =
+            load_envelope(path, "SignedRevocation").map_err(RevocationError::Envelope)?;
+        let verified = verify_revocation(&signed).map_err(|source| RevocationError::Signature {
+            path: path.clone(),
+            source: Box::new(source),
+        })?;
         snapshot
             .insert(verified)
-            .map_err(|source| RevocationFileError::Proof {
+            .map_err(|source| RevocationError::Proof {
                 path: path.clone(),
-                source,
+                source: Box::new(source),
             })?;
     }
     Ok(snapshot)
 }
 
-fn load_signed_revocation(path: &Path) -> Result<SignedRevocation, RevocationFileError> {
-    let raw = fs::read_to_string(path).map_err(|source| RevocationFileError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    serde_json::from_str(&raw).map_err(|source| RevocationFileError::Json {
-        path: path.to_path_buf(),
-        source,
-    })
+/// String adapter of [`admit_revocation_files`] for commands without typed diagnostics.
+pub(crate) fn load_and_verify_revocations(paths: &[PathBuf]) -> Result<RevocationSnapshot, String> {
+    admit_revocation_files(paths).map_err(|err| err.to_string())
 }
 
 /// Verifies the signature of every record of a structural read with the same adapter and default
 /// registry that enforcing operations use, naming the first record that fails.
 pub(crate) fn verify_stored_revocations_signatures(
     stored: &[StoredRevocation],
-) -> Result<Vec<(RevocationId, VerifiedRevocation)>, StoredRevocationVerifyError> {
+) -> Result<Vec<(RevocationId, VerifiedRevocation)>, RevocationError> {
     let authenticator = AnchorRevocationAuthenticator::default_registry();
     stored
         .iter()
@@ -324,37 +373,12 @@ pub(crate) fn verify_stored_revocations_signatures(
                     authenticator.verify_fields(fields, signature_hex)
                 })
                 .map(|verified| (record.revocation_id, verified))
-                .map_err(|source| StoredRevocationVerifyError {
-                    revocation_id: record.revocation_id,
-                    source,
+                .map_err(|source| RevocationError::StoredSignature {
+                    id: record.revocation_id,
+                    source: Box::new(source),
                 })
         })
         .collect()
-}
-
-/// Loads and verifies revocation files, then merges the verified revocations stored in the ledger
-/// at `ledger_path`, if one is given.
-pub(crate) fn load_verify_revocations(
-    revocation_paths: &[PathBuf],
-    ledger_path: Option<&Path>,
-) -> Result<RevocationSnapshot, String> {
-    let mut revocations =
-        load_and_verify_revocations(revocation_paths).map_err(|err| err.to_string())?;
-    if let Some(lp) = ledger_path {
-        let ledger = SqliteLedger::open_read_only(lp)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
-        let stored = ledger
-            .list_stored_revocations()
-            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
-        let freshly_verified =
-            verify_stored_revocations_signatures(&stored).map_err(|err| err.to_string())?;
-        for (revocation_id, verified) in freshly_verified {
-            revocations
-                .insert(verified)
-                .map_err(|err| format!("invalid stored revocation {revocation_id}: {err}"))?;
-        }
-    }
-    Ok(revocations)
 }
 
 #[derive(Debug, clap::Args)]

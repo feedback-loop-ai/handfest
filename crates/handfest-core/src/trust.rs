@@ -17,8 +17,8 @@ use crate::ast::{fmt_sha256_digest, sha256_bytes, ActionPat, KeyId, MandateId, R
 use crate::evidence::{EvidenceBindingError, EvidenceDecision, EvidenceRequirement};
 use crate::exact_json::{JsonError, UnknownKeyError};
 use crate::gate::{
-    authorize_with_revocations, build_receipt, ActionRequest, DecisionReceipt, QuotaSnapshot,
-    RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    authorize_with_revocations, build_receipt, first_profiled_hop, ActionRequest, DecisionReceipt,
+    QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
 };
 use crate::Verdict;
 
@@ -291,8 +291,9 @@ impl TrustBinding {
     /// Returns `true` when this policy is certain to refuse `action` on every resource of
     /// `resource_kind` that `chain` could permit, or on `resource_id` when it is fixed.
     ///
-    /// Tool discovery uses this to omit a tool. `false` promises nothing: the call itself is
-    /// still ruled on by [`Self::authorize`].
+    /// A chain that pins a profile is always refused, because the gate behind [`Self::authorize`]
+    /// has no profile context. Tool discovery uses this to omit a tool. `false` promises nothing:
+    /// the call itself is still ruled on by [`Self::authorize`].
     #[must_use]
     pub fn forecloses(
         &self,
@@ -304,6 +305,9 @@ impl TrustBinding {
         let Some(leaf) = chain.last() else {
             return true;
         };
+        if first_profiled_hop(chain).is_some() {
+            return true;
+        }
         if let Some(id) = resource_id {
             return self
                 .admit_resource(chain, action, resource_kind, id)

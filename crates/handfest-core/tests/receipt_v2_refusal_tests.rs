@@ -941,6 +941,7 @@ fn single_mandate_with(
     limits: Vec<Quota>,
 ) -> (Vec<VerifiedMandate>, MandateId, ActionRequest) {
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(
             ActorKind::Human,

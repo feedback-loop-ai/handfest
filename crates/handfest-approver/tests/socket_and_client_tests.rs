@@ -741,6 +741,7 @@ mod hf107_approver {
         let subj =
             ActorDecl::new(ActorKind::Human, "Alice", key.clone(), reviewed_attrs()).unwrap();
         let ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: subj.clone(),
             to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())

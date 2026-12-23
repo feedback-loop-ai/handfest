@@ -915,6 +915,7 @@ mod hf107_webauthn_p256 {
         let subj = ActorDecl::new(kind, "Signer", key.clone(), attrs).unwrap();
         let agent = KeyId::parse(AGENT_KEY).unwrap();
         let g_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: subj.clone(),
             to: ActorDecl::new(ActorKind::Agent, "Bot", agent, BTreeMap::new()).unwrap(),

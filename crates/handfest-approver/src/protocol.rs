@@ -7,6 +7,7 @@ use handfest_anchors::SignedMandate;
 use handfest_core::ast::is_valid_timestamp;
 use handfest_core::exact_json::parse_exact_json;
 use handfest_core::gate::{validate_proof_shape, ProofShapeError};
+pub(crate) use handfest_core::profile::is_forbidden_wysiwys_char;
 use serde::{Deserialize, Serialize};
 
 /// Maximum wire frame size for a client [`SignRequest`] (56 KiB, excluding trailing `\n`).
@@ -356,21 +357,6 @@ pub fn decode_sign_response(line: &str) -> Result<SignResponse, ProtocolError> {
         serde_json::from_str(line).map_err(|err| ProtocolError::InvalidJson(err.to_string()))?;
     resp.validate()?;
     Ok(resp)
-}
-
-/// Returns `true` for Unicode line/paragraph separators and Bidi formatting controls that can
-/// spoof WYSIWYS mandate or identifier rendering in terminals and desktop dialogs.
-pub(crate) const fn is_forbidden_wysiwys_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    )
 }
 
 fn finalize_wire_line(buf: Vec<u8>) -> Result<Option<String>, ProtocolError> {

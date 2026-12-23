@@ -6,13 +6,25 @@ use std::process::ExitCode;
 
 #[cfg(test)]
 use handfest_anchors::CommandRunner;
-use handfest_anchors::{sign_mandate_with, MandateSigner, PivSignerConfig, SignedMandate};
+use handfest_anchors::{
+    map_proof_shape_error, sign_mandate_with, AnchorError, MandateSigner, PivSignerConfig,
+    SignedMandate,
+};
 pub(crate) use handfest_approver::signer::SignerConfig;
 #[cfg(test)]
 use handfest_approver::signer::{DEFAULT_FIDO2_ANCHOR_ID, DEFAULT_LOCAL_ED25519_ANCHOR_ID};
+#[cfg(test)]
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
+use handfest_core::gate::validate_proof_shape;
+use handfest_core::profile::{
+    is_reviewable_line, validate_profiled_grant, ProfileGrantError, ProfileRef,
+};
 
-use crate::parse_timestamp_arg;
+use crate::domain_profiles::{
+    load_draft, load_registry, require_reviewable_profiled, CommandError, Draft, Environment,
+    ProfileOperand,
+};
+use crate::parse_timestamp;
 
 pub(crate) fn build_piv_signer_config(
     piv_module: Option<String>,
@@ -29,6 +41,7 @@ pub(crate) struct SignArgs {
     pub(crate) valid_until: String,
     pub(crate) anchor_id: String,
     pub(crate) out: Option<PathBuf>,
+    pub(crate) profiles: Vec<ProfileOperand>,
 }
 
 pub(crate) fn resolve_signer(config: &SignerConfig) -> Result<Box<dyn MandateSigner>, String> {
@@ -53,28 +66,64 @@ pub(crate) fn sign_canonical_with_signer(
     valid_from_raw: &str,
     valid_until_raw: &str,
     anchor_id: &str,
-) -> Result<SignedMandate, String> {
-    let valid_from = parse_timestamp_arg("valid-from", valid_from_raw)?;
-    let valid_until = parse_timestamp_arg("valid-until", valid_until_raw)?;
-    sign_mandate_with(signer, canonical, anchor_id, valid_from, valid_until)
-        .map_err(|err| format!("failed to sign mandate: {err}"))
+) -> Result<SignedMandate, CommandError> {
+    let valid_from =
+        parse_timestamp("valid-from", valid_from_raw).map_err(CommandError::Timestamp)?;
+    let valid_until =
+        parse_timestamp("valid-until", valid_until_raw).map_err(CommandError::Timestamp)?;
+    Ok(
+        sign_mandate_with(signer, canonical, anchor_id, valid_from, valid_until)
+            .map_err(|err| signing_error(&err))?,
+    )
 }
 
-pub(crate) fn cmd_sign(args: &SignArgs) -> Result<ExitCode, String> {
-    let mandate_raw = fs::read_to_string(&args.mandate_path)
-        .map_err(|err| format!("failed to read '{}': {err}", args.mandate_path.display()))?;
-    let ast = parse_mandate(&mandate_raw).map_err(|err| format!("invalid mandate: {err}"))?;
-    let canonical = try_render_canonical(&ast).map_err(|err| format!("render error: {err}"))?;
+/// Checks a profiled draft completely before any signer is looked up.
+fn preflight_profiled_sign(
+    args: &SignArgs,
+    draft: &Draft,
+    reference: &ProfileRef,
+    env: &Environment,
+) -> Result<(), CommandError> {
+    require_reviewable_profiled(draft)?;
+    let registry = load_registry(&args.profiles, env)?;
+    let definition = registry
+        .resolve(reference)
+        .map_err(CommandError::ProfileChain)?;
+    validate_profiled_grant(definition, &draft.ast).map_err(CommandError::ProfileGrant)?;
+    let valid_from =
+        parse_timestamp("valid-from", &args.valid_from).map_err(CommandError::Timestamp)?;
+    let valid_until =
+        parse_timestamp("valid-until", &args.valid_until).map_err(CommandError::Timestamp)?;
+    validate_proof_shape(&args.anchor_id, valid_from, valid_until)
+        .map_err(|err| signing_error(&map_proof_shape_error(err)))?;
+    if !is_reviewable_line(&args.anchor_id) {
+        return Err(CommandError::ProfileGrant(
+            ProfileGrantError::UnsafeReviewText,
+        ));
+    }
+    Ok(())
+}
 
-    let signer = resolve_signer(&args.signer)?;
+fn signing_error(err: &AnchorError) -> String {
+    format!("failed to sign mandate: {err}")
+}
+
+pub(crate) fn cmd_sign(args: &SignArgs, env: &Environment) -> Result<ExitCode, CommandError> {
+    let draft = load_draft(&args.mandate_path, "invalid mandate", None)?;
+    if let Some(reference) = draft.ast.profile() {
+        preflight_profiled_sign(args, &draft, reference, env)?;
+    }
+
+    let signer = (env.resolve_signer)(&args.signer)?;
     let signed = sign_canonical_with_signer(
-        &canonical,
+        &draft.canonical,
         signer.as_ref(),
         &args.valid_from,
         &args.valid_until,
         &args.anchor_id,
     )?;
-    let mandate_id = ast
+    let mandate_id = draft
+        .ast
         .try_mandate_id()
         .map_err(|err| format!("failed to hash mandate: {err}"))?;
     let json_text =
@@ -291,6 +340,6 @@ mod tests {
             "yubikey-5",
         )
         .unwrap_err();
-        assert!(bad_ts.contains("invalid --valid-from"));
+        assert!(bad_ts.to_string().contains("invalid --valid-from"));
     }
 }

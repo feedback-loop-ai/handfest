@@ -1,4 +1,5 @@
-//! Shared deterministic chain/proof/mandate evaluation for both legacy v1 and versioned v2 gates.
+//! Shared deterministic chain/proof/mandate evaluation for the legacy v1, versioned v2 and
+//! profile-aware gates.
 
 mod predicate;
 mod quota;
@@ -9,7 +10,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::ast::{
-    is_valid_field_path, is_valid_ident, is_valid_quoted_str, is_valid_timestamp, KeyId, MandateId,
+    is_valid_field_path, is_valid_ident, is_valid_quoted_str, is_valid_timestamp, HandfestAst,
+    KeyId, MandateId,
 };
 use crate::gate::{ActionRequest, QuotaSnapshot, VerifiedFacts, VerifiedMandate};
 use crate::gate_errors::{ChainStructureError, ProofMetaError, ProofShapeError, RuntimeChainError};
@@ -17,6 +19,10 @@ use crate::gate_format::{
     format_action, format_resource, write_escaped_receipt_quoted, write_escaped_receipt_token,
 };
 use crate::lattice::{subsumes_with_parent_id, NarrowError};
+use crate::profile::{
+    check_request, ProfileFacts, ProfileRefusal, ProfileRefusalCode, ResolvedProfiledChain,
+    PROFILE_CONTEXT_REQUIRED,
+};
 use crate::receipt::codec::ChargeAccumulator;
 use crate::receipt::evidence::EvidenceRecorder;
 use crate::receipt::EvaluatedRefusalCode;
@@ -40,6 +46,24 @@ pub(crate) trait EvalSink {
     fn evidence(&mut self) -> Option<&mut EvidenceRecorder>;
     fn charges(&mut self) -> Option<&mut ChargeAccumulator>;
     fn fail(&self, code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure;
+
+    /// Reports a failed signed grant term. Only profile-aware decisions publish `term`.
+    fn fail_term(
+        &self,
+        _term: Term<'_>,
+        code: EvaluatedRefusalCode,
+        reason: impl FnOnce() -> String,
+    ) -> Self::Failure {
+        self.fail(code, reason)
+    }
+}
+
+/// Position and profile-level code of one failed signed grant term.
+#[derive(Clone, Copy)]
+pub(crate) struct Term<'a> {
+    hop: usize,
+    field: Option<&'a str>,
+    code: ProfileRefusalCode,
 }
 
 pub(crate) struct LegacySink;
@@ -81,6 +105,58 @@ impl EvalSink for V2Sink<'_> {
     }
 }
 
+/// Denial of a profile-aware decision.
+pub(crate) struct ProfiledDenial {
+    /// Complete receipt reason: the ordinary text of a precondition, or exactly the refusal code.
+    pub(crate) reason: String,
+    pub(crate) refusal: Option<ProfileRefusal>,
+}
+
+impl From<ProfileRefusal> for ProfiledDenial {
+    fn from(refusal: ProfileRefusal) -> Self {
+        Self {
+            reason: refusal.to_string(),
+            refusal: Some(refusal),
+        }
+    }
+}
+
+struct ProfiledSink;
+
+impl EvalSink for ProfiledSink {
+    type Failure = ProfiledDenial;
+
+    fn evidence(&mut self) -> Option<&mut EvidenceRecorder> {
+        None
+    }
+
+    fn charges(&mut self) -> Option<&mut ChargeAccumulator> {
+        None
+    }
+
+    fn fail(&self, _code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure {
+        ProfiledDenial {
+            reason: reason(),
+            refusal: None,
+        }
+    }
+
+    /// Drops the legacy text, which may quote observed values.
+    fn fail_term(
+        &self,
+        term: Term<'_>,
+        _code: EvaluatedRefusalCode,
+        _reason: impl FnOnce() -> String,
+    ) -> Self::Failure {
+        ProfileRefusal {
+            code: term.code,
+            hop: Some(term.hop),
+            field: term.field.map(ToString::to_string),
+        }
+        .into()
+    }
+}
+
 pub(crate) fn evaluate_decision<S: EvalSink>(
     chain: &[VerifiedMandate],
     ctx: &EvalContext<'_>,
@@ -108,7 +184,50 @@ pub(crate) fn evaluate_decision<S: EvalSink>(
     (chain_ids, outcome)
 }
 
+/// Evaluates `resolved` against its pinned vocabulary. `ctx.facts` is ignored: the policy checks
+/// see only the values projected from accepted `facts`.
+pub(crate) fn evaluate_profiled(
+    resolved: &ResolvedProfiledChain<'_>,
+    ctx: &EvalContext<'_>,
+    facts: &ProfileFacts,
+) -> Result<(), ProfiledDenial> {
+    let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
+    check_runtime_and_revocations(chain, chain_ids, ctx, &mut ProfiledSink)?;
+    validate_request_fields(ctx.request, &mut ProfiledSink)?;
+    let projected = check_request(resolved, ctx.request, facts)?;
+    let ctx = EvalContext {
+        facts: &projected,
+        ..*ctx
+    };
+    evaluate_policy(chain, chain_ids, &ctx, &mut ProfiledSink)
+}
+
+/// Evaluates a chain without trusted profile context, so any profiled hop is refused before the
+/// requested action and resource, the facts or the quotas are read.
 fn evaluate_chain<S: EvalSink>(
+    chain: &[VerifiedMandate],
+    chain_ids: &[MandateId],
+    ctx: &EvalContext<'_>,
+    collector: &mut S,
+) -> Result<(), S::Failure> {
+    check_runtime_and_revocations(chain, chain_ids, ctx, collector)?;
+    if let Some(hop) = first_profiled_hop(chain) {
+        let refusal = ChainStructureError::ProfileContextRequired { hop };
+        return Err(collector.fail(refusal.to_v2_refusal_code(), || {
+            PROFILE_CONTEXT_REQUIRED.to_string()
+        }));
+    }
+    validate_request_fields(ctx.request, collector)?;
+    evaluate_policy(chain, chain_ids, ctx, collector)
+}
+
+pub(crate) fn first_profiled_hop(chain: &[VerifiedMandate]) -> Option<usize> {
+    chain.iter().position(|vm| vm.ast.profile().is_some())
+}
+
+/// Checks every condition that precedes the request itself: proofs, attenuation, acting key and
+/// active revocations.
+fn check_runtime_and_revocations<S: EvalSink>(
     chain: &[VerifiedMandate],
     chain_ids: &[MandateId],
     ctx: &EvalContext<'_>,
@@ -137,9 +256,16 @@ fn evaluate_chain<S: EvalSink>(
         };
         return Err(collector.fail(code, || deny.into_deny_reason().to_string()));
     }
+    Ok(())
+}
 
-    validate_request_fields(ctx.request, collector)?;
-
+/// Enforces every signed grant in root-first order and returns the first failing check.
+fn evaluate_policy<S: EvalSink>(
+    chain: &[VerifiedMandate],
+    chain_ids: &[MandateId],
+    ctx: &EvalContext<'_>,
+    collector: &mut S,
+) -> Result<(), S::Failure> {
     for (hop, (vm, mid)) in chain.iter().zip(chain_ids.iter()).enumerate() {
         evaluate_mandate(hop, vm, *mid, ctx, collector)?;
     }
@@ -199,11 +325,15 @@ fn evaluate_mandate<S: EvalSink>(
         .iter()
         .any(|pat| pat.matches(&ctx.request.action))
     {
-        return Err(
-            collector.fail(EvaluatedRefusalCode::ActionOutsideMandate, || {
-                format!("hop {hop}: action '{}' not allowed", ctx.request.action)
-            }),
-        );
+        return Err(collector.fail_term(
+            Term {
+                hop,
+                field: None,
+                code: ProfileRefusalCode::ActionNotAllowed,
+            },
+            EvaluatedRefusalCode::ActionOutsideMandate,
+            || format!("hop {hop}: action '{}' not allowed", ctx.request.action),
+        ));
     }
     if !vm
         .ast
@@ -211,14 +341,20 @@ fn evaluate_mandate<S: EvalSink>(
         .iter()
         .any(|sel| sel.kind() == ctx.request.resource_kind && sel.matches(&ctx.request.resource_id))
     {
-        return Err(
-            collector.fail(EvaluatedRefusalCode::ResourceOutsideMandate, || {
+        return Err(collector.fail_term(
+            Term {
+                hop,
+                field: None,
+                code: ProfileRefusalCode::ResourceNotMatched,
+            },
+            EvaluatedRefusalCode::ResourceOutsideMandate,
+            || {
                 format!(
                     "hop {hop}: resource '{}' not matched",
                     format_resource(&ctx.request.resource_kind, &ctx.request.resource_id)
                 )
-            }),
-        );
+            },
+        ));
     }
     for (ordinal, pred) in vm.ast.where_clauses().iter().enumerate() {
         predicate::evaluate_predicate(hop, ordinal, pred, ctx.facts, ctx.now, collector)?;
@@ -229,19 +365,28 @@ fn evaluate_mandate<S: EvalSink>(
     Ok(())
 }
 
+fn asts(chain: &[VerifiedMandate]) -> Vec<&HandfestAst> {
+    chain.iter().map(|vm| &vm.ast).collect()
+}
+
 pub(crate) fn verify_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
-    if chain.is_empty() {
+    verify_structure(&asts(chain))
+}
+
+pub(crate) fn verify_structure(
+    chain: &[&HandfestAst],
+) -> Result<Vec<MandateId>, ChainStructureError> {
+    let Some(root) = chain.first() else {
         return Err(ChainStructureError::EmptyChain);
-    }
-    if chain[0].ast.parent().is_some() {
+    };
+    if root.parent().is_some() {
         return Err(ChainStructureError::RootHasParent);
     }
     let mut chain_ids = Vec::with_capacity(chain.len());
-    for (hop, vm) in chain.iter().enumerate() {
-        let mid = vm
-            .ast
+    for (hop, ast) in chain.iter().enumerate() {
+        let mid = ast
             .try_mandate_id()
             .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
         chain_ids.push(mid);
@@ -288,7 +433,7 @@ fn verify_chain_runtime_prevalidated(
     }
 
     verify_proofs(chain, now, observer.as_deref_mut())?;
-    verify_attenuation_with_ids(chain, chain_ids)?;
+    verify_attenuation_with_ids(&asts(chain), chain_ids)?;
 
     if let Some(ev) = observer {
         ev.observe_request_actor(actor_key);
@@ -406,18 +551,17 @@ fn verify_proofs(
 }
 
 fn verify_attenuation_with_ids(
-    chain: &[VerifiedMandate],
+    chain: &[&HandfestAst],
     chain_ids: Option<&[MandateId]>,
 ) -> Result<(), ChainStructureError> {
     for i in 0..chain.len().saturating_sub(1) {
         let parent_id = match chain_ids {
             Some(ids) => ids[i],
             None => chain[i]
-                .ast
                 .try_mandate_id()
                 .map_err(|source| ChainStructureError::InvalidMandateAst { hop: i, source })?,
         };
-        if let Err(err) = subsumes_with_parent_id(&chain[i].ast, parent_id, &chain[i + 1].ast) {
+        if let Err(err) = subsumes_with_parent_id(chain[i], parent_id, chain[i + 1]) {
             return Err(match err {
                 NarrowError::HopOverflow {
                     parent_max_hops,

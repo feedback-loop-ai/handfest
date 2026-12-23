@@ -57,6 +57,7 @@ fn sign_grant(
     allow: &str,
 ) -> SignedMandate {
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(kind, name, signer.key_id(), attrs),
         to: actor(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new()),
@@ -114,6 +115,7 @@ fn sign_prop_stmt(
     let p_hex = encode_lower_hex(MandateId::sha256(payload).as_bytes());
     let s_hex = encode_lower_hex(MandateId::sha256(sig.as_bytes()).as_bytes());
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(
             ActorKind::Human,
@@ -229,6 +231,7 @@ fn seal_r(
 fn make_fido2_grant(fido: &Ed25519Keypair, flags: u8, counter: u32) -> SignedMandate {
     let fk = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(ActorKind::Human, "Alice", fk.clone(), BTreeMap::new()),
         to: actor(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new()),

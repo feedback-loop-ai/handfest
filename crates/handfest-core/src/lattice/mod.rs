@@ -11,6 +11,7 @@ use core::fmt;
 use crate::ast::{
     ActionPat, AstError, HandfestAst, KeyId, MandateId, Predicate, PredicateOp, Quota, ResourceSel,
 };
+use crate::profile::ProfileRef;
 use crate::ActorKind;
 
 pub(crate) use domain::scalar_satisfies;
@@ -36,6 +37,11 @@ pub enum NarrowError {
     HopOverflow {
         parent_max_hops: u32,
         child_max_hops: u32,
+    },
+    /// The two mandates pin different profiles, or only one of them pins a profile.
+    ProfileMismatch {
+        parent: Option<ProfileRef>,
+        child: Option<ProfileRef>,
     },
     EmptyActions,
     ActionWidening {
@@ -84,6 +90,12 @@ impl fmt::Display for NarrowError {
                 f,
                 "delegation hop overflow: parent allows max {parent_max_hops}, child claims {child_max_hops}"
             ),
+            Self::ProfileMismatch { parent, child } => write!(
+                f,
+                "profile mismatch: parent pins {}, child pins {}",
+                ProfileLabel(parent.as_ref()),
+                ProfileLabel(child.as_ref())
+            ),
             Self::EmptyActions => f.write_str("child mandate must declare at least one action"),
             Self::ActionWidening { action } => {
                 write!(f, "action '{action}' is not subsumed by parent ALLOW list")
@@ -114,7 +126,18 @@ impl fmt::Display for NarrowError {
 
 impl core::error::Error for NarrowError {}
 
-/// Proves that `child` is a valid monotonic attenuation of `parent` across all five invariants.
+struct ProfileLabel<'a>(Option<&'a ProfileRef>);
+
+impl fmt::Display for ProfileLabel<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(profile) => write!(f, "'{profile}'"),
+            None => f.write_str("no profile"),
+        }
+    }
+}
+
+/// Proves that `child` is a valid monotonic attenuation of `parent` across every lattice invariant.
 pub fn subsumes(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowError> {
     parent.validate().map_err(NarrowError::InvalidAst)?;
     child.validate().map_err(NarrowError::InvalidAst)?;
@@ -131,6 +154,7 @@ pub(crate) fn subsumes_with_parent_id(
 ) -> Result<(), NarrowError> {
     check_handoff(parent, parent_id, child)?;
     check_hops(parent, child)?;
+    check_profile(parent, child)?;
     check_actions(parent, child)?;
     check_resources(parent, child)?;
     check_predicates(parent, child)?;
@@ -172,6 +196,16 @@ fn check_hops(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowErr
         return Err(NarrowError::HopOverflow {
             parent_max_hops: parent.max_hops(),
             child_max_hops: child.max_hops(),
+        });
+    }
+    Ok(())
+}
+
+fn check_profile(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowError> {
+    if parent.profile() != child.profile() {
+        return Err(NarrowError::ProfileMismatch {
+            parent: parent.profile().cloned(),
+            child: child.profile().cloned(),
         });
     }
     Ok(())

@@ -12,6 +12,7 @@ use handfest_anchors::{
 };
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use handfest_core::gate::validate_proof_shape;
+use handfest_core::profile::PROFILE_CONTEXT_REQUIRED;
 use handfest_core::ActorKind;
 
 use crate::prompt::{ApprovalOutcome, ApprovalPrompt, WysiwysPromptView};
@@ -241,6 +242,10 @@ impl<S: MandateSigner, P: ApprovalPrompt> ApproverDaemon<S, P> {
 
         let ast = parse_mandate(&req.mandate_text)
             .map_err(|err| (ERR_INVALID_MANDATE, err.to_string()))?;
+        // The daemon has no trusted profile definitions, so it cannot say what the terms mean.
+        if ast.profile().is_some() {
+            return Err((ERR_INVALID_MANDATE, PROFILE_CONTEXT_REQUIRED.to_string()));
+        }
         let canonical =
             try_render_canonical(&ast).map_err(|err| (ERR_INVALID_MANDATE, err.to_string()))?;
         let mandate_id = ast
