@@ -9,6 +9,9 @@
 //!   receipts
 //! - [`authorize_candidates`] for one decision over several chains of one actor, of which it charges
 //!   one; no proxy uses it
+//! - [`authorize_operation`] for one intended action over one or more chains, which a retry under the
+//!   same identity finds again instead of charging it twice, and [`check_fresh_authority`] before a
+//!   recorded permit is acted on; no proxy uses them
 //! - [`FactProvider`] and [`decide_profiled`] for servers that decide on grants pinned to a domain
 //!   profile, with [`verify_profiled_mandate_chain`]; no adapter uses them
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
@@ -19,6 +22,7 @@ mod clock;
 mod engine;
 mod error;
 mod facts;
+mod operation;
 mod secret;
 mod select;
 mod trust;
@@ -36,7 +40,11 @@ pub use facts::{
     decide_profiled, FactProvider, FactQuery, FactsUnavailable, HostState, ProfiledEvaluation,
 };
 pub use handfest_core::Verdict;
-pub use handfest_ledger::{ReceiptLedger, SelectError, SelectionLedger};
+pub use handfest_ledger::{
+    Authorization, DispatchAuthority, FreshAuthorityError, OperationCall, OperationError,
+    OperationLedger, OperationRecord, ReceiptLedger, SelectError, SelectionLedger,
+};
+pub use operation::{authorize_operation, check_fresh_authority};
 #[cfg(unix)]
 pub use secret::UNIX_O_NONBLOCK;
 pub use secret::{
