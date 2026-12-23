@@ -35,6 +35,7 @@ mod staged;
 #[path = "../tests/common/mod.rs"]
 mod test_common;
 mod transition;
+mod window;
 mod witness;
 mod witness_audit;
 mod write;

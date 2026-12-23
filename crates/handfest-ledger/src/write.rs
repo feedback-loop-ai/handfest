@@ -22,6 +22,7 @@ use crate::log_files::faults::{self, Step};
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
 use crate::revocations::{load_authenticated_revocations, record_revocation_tx};
 use crate::schema::{verify_schema_integrity, LedgerLayout};
+use crate::window::load_window_usage;
 use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome,
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
@@ -100,7 +101,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let pre_state = before_insert(load_hashes)?;
                 let tip = load_tip(tx)?;
                 let chain_ids: Vec<MandateId> = eval.chain.iter().map(mandate_id).collect();
-                let usage = load_quota_snapshot(tx, &chain_ids)?;
+                let mut usage = load_quota_snapshot(tx, &chain_ids)?;
+                load_window_usage(tx, [eval.chain], eval.now, &mut usage)?;
                 let mut revocations =
                     load_authenticated_revocations(tx, LedgerLayout::V2, authenticator)?;
                 revocations.extend_from(eval.extra_revocations);
