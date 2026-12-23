@@ -60,6 +60,6 @@ pub use secret::{
     CredentialSource, SecretError, SecretString,
 };
 pub use trust::{
-    resolve_trust_inputs, resolve_trust_mode, PolicyDocument, TrustConfigError, TrustFlags,
-    TrustInputs, TrustMode,
+    load_accepted_trust, resolve_trust_inputs, resolve_trust_mode, AcceptedTrustError,
+    PolicyDocument, TrustConfigError, TrustFlags, TrustInputs, TrustMode,
 };

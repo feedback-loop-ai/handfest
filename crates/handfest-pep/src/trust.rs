@@ -9,6 +9,8 @@ use handfest_core::trust::{
     TenantId, TrustBinding, TrustPolicy, TrustPolicyError, MAX_TRUST_POLICY_BYTES,
 };
 
+use crate::replay::AcceptedTrust;
+
 /// The three operator flags as given, before any check.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrustFlags {
@@ -179,6 +181,103 @@ pub fn resolve_trust_inputs(flags: &TrustFlags) -> Result<TrustInputs, TrustConf
             tenant: flags.tenant.clone(),
         }),
     })
+}
+
+/// Refusal of the trust choices that an auditor accepts.
+#[derive(Debug)]
+pub struct AcceptedTrustError {
+    source: TrustConfigError,
+    path: Option<PathBuf>,
+}
+
+impl AcceptedTrustError {
+    /// Stable machine-readable code, which is that of the [`TrustConfigError`].
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.source.code()
+    }
+
+    /// The policy file as it was named. Absent where no one file is at fault.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+}
+
+impl fmt::Display for AcceptedTrustError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.source)
+    }
+}
+
+impl std::error::Error for AcceptedTrustError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Loads the trust choices that a replay accepts, from the flags of `handfest replay`.
+///
+/// Every tenant is checked first. Each policy is then read once, in the order given, and bound: a
+/// multi-tenant one under every named tenant and a single-tenant one without a tenant. At last a
+/// tenant that no policy could use is refused. The first refusal ends it.
+pub fn load_accepted_trust(
+    policies: &[PathBuf],
+    tenants: &[String],
+    unpinned: bool,
+) -> Result<AcceptedTrust, AcceptedTrustError> {
+    let refused = |source, path: Option<&PathBuf>| AcceptedTrustError {
+        source,
+        path: path.cloned(),
+    };
+    let tenants = tenants
+        .iter()
+        .map(|tenant| TenantId::parse(tenant))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| refused(TrustConfigError::TenantFlag(err), None))?;
+    let mut bindings = Vec::new();
+    let mut tenants_used = tenants.is_empty();
+    for path in policies {
+        let bytes = load_policy_bytes(path).map_err(|source| {
+            let path_of_error = path.clone();
+            let source = TrustConfigError::Unreadable {
+                path: path_of_error,
+                source,
+            };
+            refused(source, Some(path))
+        })?;
+        let (bound, is_multi_tenant) = bind_for_each(&bytes, &tenants)
+            .map_err(|err| refused(TrustConfigError::Policy(err), Some(path)))?;
+        tenants_used |= is_multi_tenant;
+        for binding in bound {
+            if !bindings.contains(&binding) {
+                bindings.push(binding);
+            }
+        }
+    }
+    if !tenants_used {
+        let forbidden = TrustConfigError::Policy(TrustPolicyError::TenantForbidden);
+        return Err(refused(forbidden, None));
+    }
+    Ok(AcceptedTrust::new(unpinned, bindings))
+}
+
+/// The bindings of one policy, and whether it is a multi-tenant one.
+fn bind_for_each(
+    bytes: &[u8],
+    tenants: &[TenantId],
+) -> Result<(Vec<TrustBinding>, bool), TrustPolicyError> {
+    let policy = TrustPolicy::from_json_bytes(bytes)?;
+    match policy.clone().bind(None) {
+        Ok(binding) => Ok((vec![binding], false)),
+        Err(TrustPolicyError::TenantRequired) if !tenants.is_empty() => {
+            let bound = tenants
+                .iter()
+                .map(|tenant| policy.clone().bind(Some(tenant.clone())));
+            Ok((bound.collect::<Result<_, _>>()?, true))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn load_policy_bytes(path: &Path) -> io::Result<Vec<u8>> {
