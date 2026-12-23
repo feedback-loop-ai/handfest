@@ -14,6 +14,7 @@ use handfest_core::Verdict;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::schema::{printed_command, quote_path, LedgerLayout};
+use crate::sqlite::IN_MEMORY_PATH;
 use crate::{CommitOutcome, LedgerError, LoadChainHashes, ReceiptLedger, TransactionalLedger};
 
 /// Inputs of one attempt of an operation. The host supplies all of them, none of them a model.
@@ -231,7 +232,8 @@ impl fmt::Debug for Authorization {
 /// Why an identified call gave no result.
 #[derive(Debug)]
 pub enum OperationError {
-    /// The ledger at this path has no table for operation identities.
+    /// The ledger at this path has no table for operation identities. A ledger in memory has no
+    /// file to upgrade, so it never takes an identified call.
     NotUpgraded(PathBuf),
     /// The identity is recorded for this actor with another commitment. Nothing of the recorded
     /// request is told.
@@ -246,6 +248,9 @@ pub enum OperationError {
 impl fmt::Display for OperationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotUpgraded(path) if path.as_os_str() == IN_MEMORY_PATH => f.write_str(
+                "a ledger in memory cannot record operation identities; use an upgraded ledger file",
+            ),
             Self::NotUpgraded(path) => write!(
                 f,
                 "ledger {} does not record operation identities until it is upgraded; run: {}",

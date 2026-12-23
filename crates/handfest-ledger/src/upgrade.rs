@@ -60,7 +60,8 @@ impl SqliteLedger {
     /// No existing row changes, so every hash, counter and checkpoint stays valid. The whole ledger
     /// is audited before and after the change, and `authenticator` verifies every stored revocation
     /// inside that transaction: the first one that fails refuses with
-    /// [`LedgerError::RevocationAuthentication`]. There is no way back, and a program from before
+    /// [`LedgerError::RevocationAuthentication`]. A refusal changes no row, but a ledger that was in
+    /// write-ahead-log mode can stay in rollback mode after it. There is no way back, and a program from before
     /// this layout refuses the ledger afterwards.
     pub fn upgrade<A: RevocationAuthenticator>(
         path: &Path,

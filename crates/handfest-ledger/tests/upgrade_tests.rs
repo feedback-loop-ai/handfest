@@ -186,6 +186,49 @@ fn hf207_refused_upgrade_changes_nothing() {
     assert!(!missing.ledger.exists());
 }
 
+fn journal_mode(path: &Path, statement: &str) -> String {
+    raw(path)
+        .query_row(statement, [], |row| row.get(0))
+        .unwrap()
+}
+
+/// A ledger in write-ahead-log mode keeps every row and its log when an upgrade is refused. Only a
+/// refusal after the first look at the layout has left that mode.
+#[test]
+fn hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row() {
+    const TO_WAL: &str = "PRAGMA journal_mode = WAL";
+    const MODE: &str = "PRAGMA journal_mode";
+    let site = Site::with_permit();
+    let id = revoke(&mut site.strict(), "earlier").unwrap();
+    let kept = || (rows(&site.ledger), site.log_lines());
+    let before = kept();
+    assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
+    let refused = SqliteLedger::upgrade(&site.ledger, &NoRevocationAuthenticator);
+    assert!(
+        matches!(
+            &refused,
+            Err(UpgradeError::Ledger(LedgerError::RevocationAuthentication {
+                revocation_id,
+                ..
+            })) if *revocation_id == id
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(kept(), before);
+    assert_eq!(journal_mode(&site.ledger, MODE), "delete");
+
+    assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
+    upgrade(&site.ledger).unwrap();
+    assert_eq!(journal_mode(&site.ledger, MODE), "delete");
+
+    let upgraded = kept();
+    assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
+    let again = upgrade(&site.ledger).unwrap_err();
+    assert!(matches!(again, UpgradeError::AlreadyUpgraded), "{again:?}");
+    assert_eq!(kept(), upgraded);
+    assert_eq!(journal_mode(&site.ledger, MODE), "wal");
+}
+
 #[test]
 fn hf207_upgrade_refuses_a_ledger_without_revocation_history() {
     let site = Site::new();

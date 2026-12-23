@@ -3,7 +3,7 @@
 use crate::log_files::faults::{self, Step};
 use crate::schema::{classify_layout, LedgerLayout};
 use crate::test_common::{
-    fault_child_environment, passed_in_own_process, raw, revoke, run_fault_child, Site,
+    fault_child_environment, passed_in_own_process, raw, revoke, rows, run_fault_child, Site,
     UnverifiedStandIn,
 };
 use crate::{LedgerError, SqliteLedger, UpgradeError};
@@ -56,6 +56,27 @@ fn hf207_failed_upgrade_leaves_the_old_layout() {
             assert_completes(&site);
         }
     }
+}
+
+/// Another upgrade ends after this one has classified the ledger and before it holds the lock. The
+/// later one names that cause and changes nothing.
+#[test]
+fn hf207_upgrade_that_lost_a_race_is_already_upgraded() {
+    let site = v2_site(false);
+    let first = site.ledger.clone();
+    let (sender, after_first) = std::sync::mpsc::channel();
+    faults::visit_at(Step::JournalModeSet, move || {
+        SqliteLedger::upgrade(&first, &UnverifiedStandIn).unwrap();
+        sender.send(rows(&first)).unwrap();
+    });
+    let result = SqliteLedger::upgrade(&site.ledger, &UnverifiedStandIn);
+    assert!(
+        matches!(result, Err(UpgradeError::AlreadyUpgraded)),
+        "{result:?}"
+    );
+    assert_eq!(rows(&site.ledger), after_first.try_recv().unwrap());
+    assert_eq!(layout(&site), LedgerLayout::V2Operations);
+    site.assert_goes_on();
 }
 
 /// Runs in a child process, which dies at the step that its environment names.

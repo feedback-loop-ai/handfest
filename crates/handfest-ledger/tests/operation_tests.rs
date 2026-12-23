@@ -28,9 +28,9 @@ use handfest_core::select::{CandidateSet, SelectionError};
 use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{
-    AtomicEvalRequest, AtomicSelectRequest, Authorization, DispatchAuthority, OperationCall,
-    OperationError, OperationLedger, OperationRecord, SelectionLedger, SqliteLedger,
-    TrustPolicyLedger,
+    AnchoredLedger, AtomicEvalRequest, AtomicSelectRequest, Authorization, DispatchAuthority,
+    OperationCall, OperationError, OperationLedger, OperationRecord, SelectionLedger, SqliteLedger,
+    TrustPolicyLedger, WitnessPolicy,
 };
 
 type Chain = Vec<VerifiedMandate>;
@@ -817,6 +817,19 @@ fn hf207_ledger_without_the_table_is_refused_with_the_command() {
     );
     assert!(refused.source().is_none());
     assert_eq!(site.state(), before);
+
+    // A ledger in memory has no file that the command could upgrade.
+    let mut memory = SqliteLedger::open_in_memory().unwrap();
+    let refused = Ask::new("order-1").again(&mut memory).unwrap_err();
+    assert!(
+        matches!(&refused, OperationError::NotUpgraded(at) if at.as_os_str() == ":memory:"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "a ledger in memory cannot record operation identities; use an upgraded ledger file"
+    );
+    assert!(memory.list_receipts().unwrap().is_empty());
 }
 
 /// Under a witness the call records and publishes what the existing calls do: a checkpoint for a
@@ -852,4 +865,26 @@ fn hf207_witnessed_call_checkpoints_a_permit_only() {
         site.audit().unwrap();
         site.assert_goes_on();
     }
+}
+
+/// A checkpoint log kept in memory gets the checkpoint of each identified permit. Without it the
+/// next call would find the permit uncovered.
+#[test]
+fn hf207_witnessed_call_keeps_its_checkpoint_in_memory() {
+    let site = Site::new();
+    drop(site.plain());
+    upgrade(&site);
+    let strict = WitnessPolicy::SyncStrict;
+    let mut ledger = AnchoredLedger::new(site.plain(), site.witness.clone(), strict).unwrap();
+    for (identity, checkpoints) in [("order-1", 1), ("order-2", 2)] {
+        let ask = Ask::new(identity);
+        let authority = permitted(ask.at(&mut ledger, NOW));
+        assert_eq!(ledger.verify_witness_checkpoints().unwrap(), checkpoints);
+        assert_eq!(replayed(ask.again(&mut ledger)), *authority.record());
+        assert_eq!(ledger.verify_witness_checkpoints().unwrap(), checkpoints);
+    }
+    let outside = Ask::new("order-3").with(|ask| ask.request = outside_request());
+    let _ = denied(outside.at(&mut ledger, NOW));
+    assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
+    assert_eq!((site.witness.calls(), site.log.exists()), (2, false));
 }
