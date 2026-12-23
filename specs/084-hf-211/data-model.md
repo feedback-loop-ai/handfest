@@ -27,10 +27,10 @@ A receipt names the caller's key, the action, the resource ID, which begins with
 
 | Value | Constraint |
 | --- | --- |
-| Gates | One for each realm, each with the policy bound to that realm, the one definition, its own handle and the authenticator of stored revocations. |
+| Gates | One for each realm, used only with the table of the same definition. Each with the policy bound to that realm, the one definition, its own handle and the authenticator of stored revocations. |
 | Denial handle | One further handle on the same file, used only for unmapped operations. |
 | Caller | Actor key and realm from the broker's authentication. Never from the request. |
-| Broker log | Typed causes of views that did not open: an unmet precondition, a held lock or a store fault. Not evidence. |
+| Broker log | Typed causes of views that did not open: an unmet precondition, a held lock or a store fault, a failed read of the label among them. Not evidence. |
 
 ### Held by the store
 
@@ -55,7 +55,7 @@ A receipt names the caller's key, the action, the resource ID, which begins with
 | Request | operation name, realm, name, optional stated head, content, other claims. All untrusted. |
 | Grants | One chain, judged as presented. |
 | View | One hold, taken without waiting, kept from before observation until after the change; dropped on every way out. |
-| Observation | `work.platform` of the held run or front entry, bound to the request's resource, at most 30 seconds old; unknown where the store has none. |
+| Observation | `work.platform` of the held run or front entry, read under the hold while the view opens, bound to the request's resource, stamped with the time of that read and at most 30 seconds old; unknown where the store holds none. A failed read gives no view, so no decision follows it. |
 | Blinding | 32 fresh bytes, from the caller of `handle`. |
 
 The demo and tests keep no `GateRecord`, so their decisions are not reproducible after the run. Keeping inputs belongs to HF-212.
