@@ -10,9 +10,9 @@ HF-902 shows that signed envelopes and stored revocations use one definition for
 | L | Label repair test commit after the second review, the last change to any test file | `8dc3fa3e752282d26c08daa9a3487519978e0ce0` |
 | H | Historical control, before HF-107 | `f49a673035cf1cc217d08e74ba1a41781357225f` |
 
-Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), then the [review repair](#review-repair) and the [label repair](#label-repair). After L only this file and the mark of T019 change. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. The second review read R. No independent review had run on L when this was written.
+Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), then the [review repair](#review-repair) and the [label repair](#label-repair). After L the story takes one more merge of main, and beyond that only this file and the mark of T019 change. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. The second review read R. No independent review had run on L when this was written.
 
-**Open:** a third existing test, outside this story, fails under load, so SC-009 is not reliably met and T019 is open again. See [gate failures](#gate-failures-outside-this-story).
+Three existing tests outside this story failed under load during the work. Main has corrected all three. See [gate failures](#gate-failures-outside-this-story).
 
 The work was done on `planning/125-hf-902`. The brief names `delivery/125-hf-902`, which this checkout does not have.
 
@@ -166,18 +166,18 @@ The new test files have 125 to 623 lines at L.
 
 ### Gate failures outside this story
 
-Three tests that P already has could fail when the host was loaded. Main corrected the first two, as the [integration record](#integration-with-main) shows. The third is open.
+Three tests that P already has could fail when the host was loaded. Main corrected all three, as the [integration record](#integration-with-main) shows. The accounts below describe the tests before that.
 
-#### Open: popup with a missing display file
+#### Popup with a missing display file
 
 `tmux_internal_popup_binary_rejects_nul_and_missing_display`, in the approver [prompt tests](../../crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs), failed in the second review's gates on `cdd78bb196aab9b7042451bd48ec74c3efe53bcb`. Its default-feature gate gave 1,130 passed and 1 failed. Two of its three all-feature runs under load gave 1,142 passed and 1 failed, and the third passed 1,143.
 
 * **Observed.** Each failure is `write stdin: Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }` at line 461, then the failed assertion at line 526. Repeated alone at L, 0 of 200 runs failed with no load added and 178 of 200 with 64 busy loops on 8 cores. All 178 gave these two messages.
 * **Cause, by reading.** In its last case the test removes the display file, starts the popup and then writes `yes` to it. The popup exits as soon as it finds no file. If it exits before the write, the write fails and the test stops before it checks the refusal. A failed run therefore shows nothing about that refusal.
 * **Not caused by HF-902.** `crates/handfest-approver` is identical at main `a5c4eb9` and at L. The test is outside the approved paths, so it is unedited here.
-* **Disposition.** Open and not waived. The gates at L passed, but that does not close it. It needs a correction on main or a ruling by the operator.
+* **Disposition.** Corrected on main in `945ea94`. The failed gates stay on record and are not waived.
 
-#### Corrected on main
+#### Deadline and end-of-input tests
 
 The account below is that of the implementation, before main corrected both tests.
 
@@ -276,14 +276,15 @@ The uncovered parts of the listed functions are the arms the plan names as unrea
 
 The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` into this story on 23 December 2026, at `09af3ef`, and wrote this section. The first independent review ran on the next commit, `faaddf9`. The implementer then corrected the statements marked in the [review repair](#review-repair).
 
-Main corrected the first two tests that failed, described under [gate failures](#corrected-on-main), each without changing an assertion:
+Main corrected the three tests that failed, described under [gate failures](#gate-failures-outside-this-story), each without changing an assertion:
 
 | Test | Correction on main | Observed there |
 | --- | --- | --- |
 | Popup deadline | `874c7a7`. The reply and the end of input wait in the pipe before the popup starts. | Under load 0 of 400 runs failed, the old test 21 of 100. |
 | End of input behind 64 notifications | `a5c4eb9`. The MCP transport drops its finished reader after it records the end of input, and the test waits for that. | With the gap held open for 20 ms 0 of 40 runs failed, the old test 40 of 40. Under load 0 of 600, the old test 4 of 600. |
+| Popup with a missing display file | `945ea94`. The reply and the end of input wait in the pipe before the popup starts. | With 60 ms before the next step 0 of 40 runs failed, the old test 40 of 40. With 64 copies at once on 8 CPUs 0 of 600, the old test 344 of 600. With the refusal of a missing display file removed, the new test fails. |
 
-The first merged gate, at `73513e9` with main `874c7a7`, still failed the second test once with all features: the ledger held one receipt where the test expects none. The other gates passed. That result stands, and the gate was not repeated until main had the correction. This checkout keeps no log of that failed gate or of the runs counted in the table above. Those figures are the operator's report and were not checked again.
+The first merged gate, at `73513e9` with main `874c7a7`, still failed the second test once with all features: the ledger held one receipt where the test expects none. The other gates passed. That result stands, and the gate was not repeated until main had the correction. This checkout keeps no log of that failed gate or of the runs counted in the first two rows above, and only 40 of the failed runs of the third (`.brokkr/state/hf902/popup3-main`). Those figures are the operator's report and were not checked again.
 
 | Gate at `09af3ef` | Result |
 | --- | --- |
@@ -300,6 +301,20 @@ Temporary test files were in memory, so these runs say nothing about slow disks.
 * **Other changes from main.** HF-908 brought tests only. rusqlite 0.41.1 with SQLite 3.54.1, serde_json 1.0.157 and minimum Rust 1.89 also came with main. In shipping source main changed the read-only check in `sqlite.rs` and the end-of-input handling in the MCP `transport.rs`. DA-03 therefore no longer holds to the letter for three of its files: the workspace `Cargo.toml`, `Cargo.lock` and `sqlite.rs` now differ from H. The crate manifests, `deny.toml`, `schema.rs`, `preflight.rs` and `preflight_open.rs` still do not. No function in the consumer map changed.
 * **Cross-revision runs.** All 12 invocations passed at `73513e9`, whose crates differ from `09af3ef` only in `handfest-mcp`. P and H used SQLite from rusqlite 0.32 and the merged revision SQLite 3.54.1, so both directions also hold between those versions.
 * **Not repeated at the merge.** Coverage and the 79 mutation controls stood at T then. Both were repeated at R.
+
+### Second merge
+
+The operator then merged main `945ea944f8bc243c4a507c9cf61552d534f2c7cb` after the [label repair](#label-repair). Since `a5c4eb9` main gained HF-909 (two tests in the anchors SSH test file), HF-101 (documentation) and the third test correction. Shipping sources, manifests, the lockfile and `deny.toml` did not change. Main `945ea94` is now the comparison base in place of P and of `a5c4eb9`: against it `crates/` differs in the seven HF-902 test files alone.
+
+| Gate on the merged tree | Result |
+| --- | --- |
+| Format, Clippy with default and all features | Exit 0 |
+| Default-feature tests | 1,133 passed, 0 failed |
+| All-feature tests | 1,145 passed, 0 failed |
+| Core without default features: tests, Clippy, `thumbv7em-none-eabihf` check | 229 passed, exit 0, exit 0 |
+| Hook suite | Exit 0 |
+
+HF-909's two tests are the only difference in the counts. Coverage and the mutation controls stand at L, because no listed function and no HF-902 test changed. The cross-revision block runs again on the commit that holds this text, and its log is in the run notes.
 
 HF-908 is now merged and its row is done: the line counts of RD-08 are unchanged. HF-110, HF-910, HF-907 and HF-904 are not, and their rows stay open.
 
@@ -332,7 +347,7 @@ The review of `cdd78bb196aab9b7042451bd48ec74c3efe53bcb` found no fault in shipp
 | Finding | Severity | Disposition |
 | --- | --- | --- |
 | `hf902-label-refusal-unbound-at-postconditions-and-attachment` | Medium | Closed by tests. The postcondition and attachment functions read both labels again after a verifier has, and the tests gave them only `robot` and `LOCAL_KEY`. With all six reads trimming their input, the review saw every all-feature test pass. For both acts the tests now give the two postcondition, two authentication and two attachment functions each label empty, in upper case, with a leading and a trailing space, with a NUL, truncated, with a Cyrillic lookalike, and with the label of the other field. Each refusal is asserted with its exact variant and text. |
-| `hf902-third-load-dependent-gate-failure` | Medium | Open. Recorded under [gate failures](#gate-failures-outside-this-story). |
+| `hf902-third-load-dependent-gate-failure` | Medium | Corrected on main in `945ea94`. Recorded under [gate failures](#gate-failures-outside-this-story). |
 | `hf902-anchors-test-harness-duplicated` | Low | Open, as in the [review repair](#review-repair). The new inputs are derived from the valid label, so the refusal tables of the other file are not copied. |
 
 | Check at L | Result |
