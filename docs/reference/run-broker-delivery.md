@@ -1,0 +1,195 @@
+# Run broker delivery record
+
+HF-211 adds a synthetic run broker that decides each operation of a worker host on a signed grant, through the [resource gate](resource-gate-delivery.md). The [guide](../guides/run-broker.md) describes the use, and the [contract](run-broker-contract.md) what a server would owe.
+
+**Brokkr supports nothing described here.** The server does not exist. The story changes Handfest only, and every result below is of an example whose store is in memory.
+
+| Revision | Full SHA |
+| --- | --- |
+| Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
+| Last change to code and tests, gates, coverage and guard removals measured here | `78bea20b16242fb4eb93030d2b22749661df5815` |
+
+Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change documents, task marks and the document check only.
+
+## What ran here, against the synthetic fixture
+
+The tests are in `run_broker_mapping_tests` and `run_broker_tests` of `handfest-pep` and in `run_broker_ledger_tests` of `handfest-cli`.
+
+| Criterion | Outcome | Shown by |
+| --- | --- | --- |
+| SC-001 | Met | `each_operation_takes_effect_only_after_its_permit_is_recorded_and_charged` |
+| SC-002 | Met | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words`, `an_unknown_operation_or_a_malformed_name_maps_to_nothing` |
+| SC-003 | Met | `the_definition_declares_exactly_what_the_table_maps`, `the_table_belongs_to_one_frozen_revision`, `each_operation_maps_to_its_own_row`, `a_grant_of_one_revision_permits_nothing_under_another` |
+| SC-004 | Met | `the_shipped_command_revokes_and_audits_what_the_broker_records`, which runs the built `handfest` |
+| SC-005 | Met | `a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them` |
+| SC-006 | Met | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation`, `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain`, `a_revoked_child_or_parent_refuses_the_next_call`, `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` |
+| SC-007 | Met | `a_pattern_without_a_star_before_its_realm_ends_covers_no_other_realm_name_or_kind`, `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another`, `a_caller_without_a_realm_that_is_served_is_turned_away_unrecorded` |
+| SC-008 | Met | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it`, `what_a_client_states_changes_neither_the_reply_nor_the_receipt`, `a_condition_on_the_platform_is_judged_on_the_stored_label`, `a_label_that_is_30_seconds_old_at_the_commit_is_refused` |
+| SC-009 | Met | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge`, `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing`, `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged`, `two_claims_at_once_take_the_one_entry_once`, `a_run_is_held_from_before_its_observation_until_after_its_change` |
+| SC-010 | Met | `scripts/check-hf211-documents.py`, also with `--self-test` |
+| SC-011 | Met | `the_example_names_no_socket`, and the sections on gates and coverage below |
+| SC-012 | Met for the copies and for failures outside the story. The review comes after this record | The guard removals below. Every disposable copy is deleted |
+
+The broker tells a caller only that it was refused, so the tests compare the code and the reason in the ledger and the cause in the broker's own log. They do not read the gate's typed cause, which HF-203's tests cover.
+
+## What a real integration still has to show
+
+A run of the example shows what Handfest decides, records and charges when the broker keeps its duties. Nothing here shows any of these:
+
+* that a real server authenticates its callers and gives each one key and one realm,
+* that clients and hosts have no other path to a real run store,
+* that a real store holds a queue or a run still from the first read until the change has ended, across processes and hosts,
+* what a real server's transaction leaves after a crash between the ledger commit and its own change,
+* that platform labels, assignments and heads in a real store are true and current,
+* that names are never used again,
+* that clocks, blinding values and one shared ledger work on a real host, under its real load,
+* that these four operations, their names and their preconditions fit Brokkr's own.
+
+Issues 61 of this repository and 1463 of brokkr were not read, because no phase of this story had network access. The four operations follow the account of the proposal in the commission of this story.
+
+## Outstanding operator decisions
+
+None blocks this story. These remain with the operator:
+
+* Whether to put the [contract](run-broker-contract.md) before the Brokkr side, and in which form.
+* Whether a later table should add enqueue, reindex, migrate or a list of runs. Each is a new definition revision.
+
+Where more than one answer was defensible, the safer one was taken. The [specification](../../specs/084-hf-211/spec.md#clarifications) and the [research](../../specs/084-hf-211/research.md) hold every alternative. Those that an embedder would notice:
+
+| Choice taken | Alternative |
+| --- | --- |
+| The table is code, bound to one definition digest | A file that an operator edits, which could change what a signed grant permits |
+| A second revision has its own endpoint | One entry that picks the table by the definition that the grants pin |
+| A failed read of the label refuses every grant | Permit a grant that needs no label, as the gate alone does |
+| Assignment, head and cancellation are preconditions | Facts, which a grant could leave out |
+| A held queue or run refuses at once | Wait, for a bounded time |
+| Claims and appends take two grants | One grant with a sum over a claim count that the broker reports |
+| The charge comes before the change, with no refund | Reserve, act and confirm, which needs operation identities (HF-207) |
+
+## Gates
+
+Run on a copy of the measured revision with its own target directory, on eight cores with a load average between 60 and 130.
+
+| Command | Exit | Tests passed |
+| --- | ---: | ---: |
+| `cargo fmt --all -- --check` | 0 | |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
+| The same with `--all-features` | 0 | |
+| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2195 |
+| The same with `--all-features` | 0 | 2219 |
+| `cargo run --locked --offline -p handfest-pep --example run_broker` | 0 | |
+
+No test failed or was ignored, `hf903_http_tests` included, so there is no failure outside the story to record. The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`.
+
+These ran in the checkout with the documents of the story in place, each with exit 0:
+
+* `python3 -I scripts/check-hf211-documents.py`, also with `--self-test`, and the checks of HF-202, HF-203 and HF-205.
+* `git diff --exit-code` from the planning base for all library sources, the Cargo files, the example definitions and the core and ledger fixtures. No existing test file is changed or removed.
+
+The added lines outside `specs` that name Brokkr were read. Each says that Brokkr does not support this, that the page is no statement about it, or names a check of such a sentence.
+
+Every file is below the limits of the house rules. The largest example file is `broker.rs` with 279 lines and the largest test file `run_broker_tests.rs` with 590.
+
+## Coverage of the added code
+
+Measured with `cargo +nightly-2026-10-22 llvm-cov --branch` over the three test targets of the story and a run of the example, once with default and once with all features, in a disposable copy. No other target compiles these files.
+
+| | Added | Reached, default | Reached, all features |
+| --- | ---: | ---: | ---: |
+| Lines of the example | 391 | 391 | 391 |
+| Branch arms of the example | 12 | 12 | 12 |
+
+In the test files 6 lines and 7 branch arms are unreached. Each is the failure message of an assertion that holds, for example the count of rows when it is not one.
+
+## Guard removals
+
+Each row changed one thing in its own copy of the measured revision, with its own target directory, and ran `cargo test --locked --offline` for the named target. Each copy compiled and the named test failed. All 41 copies are deleted. The rows that begin with "Case" remove the one difference between a refused case and its permitted control, and two rows change the core library. The last column is the failing assertion of the named test.
+
+| Criterion | Change | Target | Failed | At |
+| --- | --- | --- | --- | --- |
+| SC-001 | Perform the effect while the view is opened | `run_broker_tests` | `each_operation_takes_effect_only_after_its_permit_is_recorded_and_charged` and 4 more | `run_broker_tests.rs:91:25` |
+| SC-002 | Map an unknown operation to the first row | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:225:27` |
+| SC-002 | Drop the check of the name | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:225:27` |
+| SC-002 | Record the operation that the client named | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` | `run_broker_mapping_tests.rs:229:9` |
+| SC-003 | Change the summary of a row and not the definition | `run_broker_mapping_tests` | `the_definition_declares_exactly_what_the_table_maps` | `run_broker_mapping_tests.rs:104:5` |
+| SC-003 | Drop a precondition from a row and not from the definition | `run_broker_mapping_tests` | `each_operation_maps_to_its_own_row` and 1 more | `run_broker_mapping_tests.rs:173:9` |
+| SC-003 | Change a meaning and keep the digest | `run_broker_mapping_tests` | `the_table_belongs_to_one_frozen_revision` and 7 more | `run_broker_mapping_tests.rs:131:5` |
+| SC-003 | Declare an action that the table lacks, with both digests renewed | `run_broker_mapping_tests` | `the_definition_declares_exactly_what_the_table_maps` and 1 more | `run_broker_mapping_tests.rs:104:5` |
+| SC-003 | Resolve a pin to any revision of the same ID (core) | `run_broker_mapping_tests` | `a_grant_of_one_revision_permits_nothing_under_another` | `run_broker_mapping_tests.rs:261:23` |
+| SC-004 | Open the ledger without the authenticator | `run_broker_ledger_tests` | `the_shipped_command_revokes_and_audits_what_the_broker_records` | `run_broker_ledger_tests.rs:93:28` |
+| SC-005 | One grant for claims and appends with one limit | `run_broker_tests` | `a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them` and 3 more | `run_broker_tests.rs:162:22` |
+| SC-006 | Perform the effect without reading the outcome | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` and 9 more | `run_broker_tests.rs:223:9` |
+| SC-006 | Case: name alpha instead of beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:186:5` |
+| SC-006 | Case: the caller of beta has the grant for beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:189:5` |
+| SC-006 | Case: the grant allows the cancel | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:197:9` |
+| SC-006 | Case: the child keeps to the realms of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
+| SC-006 | Case: the child keeps to the actions of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
+| SC-006 | Case: the child keeps to the limit of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
+| SC-006 | Case: the child is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:251:49` |
+| SC-006 | Case: the parent is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:251:49` |
+| SC-006 | Case: the signature is the genuine one | `run_broker_tests` | `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` | `run_broker_tests.rs:262:5` |
+| SC-007 | A realm's rules name every realm | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:386:35` |
+| SC-007 | Drop the comparison of the realms in the lookup | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:390:35` |
+| SC-007 | Choose the gate by the realm that the request names | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` and 2 more | `run_broker_mapping_tests.rs:386:35` |
+| SC-007 | Ignore the signed ALLOW and ON terms before the view (core) | `run_broker_mapping_tests` | `a_pattern_without_a_star_before_its_realm_ends_covers_no_other_realm_name_or_kind` | `run_broker_mapping_tests.rs:307:9` |
+| SC-008 | Drop WaitingEntry | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:307:31` |
+| SC-008 | Drop NotCancelled | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
+| SC-008 | Drop Assigned | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
+| SC-008 | Drop HeadStored | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:307:31` |
+| SC-008 | Drop Exists: take any queue or run where the name is unknown | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
+| SC-008 | Take the label from the claims | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:348:11` |
+| SC-008 | Take the head from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
+| SC-008 | Take the assignment from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
+| SC-008 | Give a missing label a value | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:353:11` |
+| SC-008 | Accept a label for 60 seconds | `run_broker_tests` | `a_label_that_is_30_seconds_old_at_the_commit_is_refused` | `run_broker_tests.rs:383:14` |
+| SC-009 | Perform the effect after an error of the ledger | `run_broker_tests` | `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged` | `run_broker_tests.rs:495:9` |
+| SC-009 | Change the store before the fault is read | `run_broker_tests` | `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing` | `run_broker_tests.rs:449:9` |
+| SC-009 | Turn a failed read into an unknown field | `run_broker_tests` | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge` | `run_broker_tests.rs:426:31` |
+| SC-009 | Release the queue after its front entry was read | `run_broker_tests` | `two_claims_at_once_take_the_one_entry_once` | `run_broker_tests.rs:537:31` |
+| SC-009 | Release the run before its change | `run_broker_tests` | `a_run_is_held_from_before_its_observation_until_after_its_change` | `run_broker_tests.rs:562:35` |
+| SC-011 | Name a socket type | `run_broker_tests` | `the_example_names_no_socket` | `run_broker_tests.rs:587:13` |
+
+For SC-010 the guard removals are the `--self-test` of the document check. For SC-012 they are the deletion of the copies.
+
+The rule that a table goes only with the gates of its own definition is a duty of the contract. The example has one table, so no code here can break it, and SC-010 holds the statement.
+
+## Sentences made false
+
+Found by a search of all guides, references, architecture pages and source comments. No source comment became false.
+
+| File | Text of the planning base | Treatment |
+| --- | --- | --- |
+| [Status page](../status.md), introduction | "and the choice of one grant among several chains (HF-205) added since." | Restated. It names the run broker example (HF-211), which has its own row |
+| [Product brief](../product-brief.md) | Three rows | [Left unchanged](#stale-documents-left-unchanged) |
+
+The [plan](../../specs/084-hf-211/plan.md#sentences-and-comments-made-false) also lists the sentences that were checked and stay true.
+
+## Rechecks with other stories
+
+Each row is repeated on the tree that holds both changes, whichever merges first. HF-206, HF-207 and HF-212 were read at `refs/operator/`. HF-204 and HF-208 have no ref. No code of another story is copied. `run_broker` names the example directory.
+
+Three places meet in several rows. This story restates the introduction of `docs/status.md`, adds a row there and adds a row to `docs/guides/README.md`. A merge keeps the additions of both sides: one introduction that names each, and every row.
+
+| Story | Places | Recheck |
+| --- | --- | --- |
+| HF-103 | `crates/handfest-http/tests/hf903_http_tests.rs`, `run_broker_tests`, `docs/status.md`, `docs/guides/README.md` | It owns the load-sensitive target, which this story does not change. Repeat the two tests of concurrent calls under its changes |
+| HF-204 | `run_broker/mapping.rs`, `broker-runs-v1.json`, `store.rs`, the guide, `docs/status.md`, `docs/guides/README.md` | A list operation is a new row and a new definition revision. A claim takes the broker's pick without reading the grant, unless a later story searches the queue |
+| HF-205 | `run_broker/broker.rs` (`handle`), pep `resource.rs`, the guide, `docs/status.md` | It is on the base. If its selection later admits profiled grants, a host's claim and append grants could be chosen for it, and the one-chain statement changes |
+| HF-206 | `run_broker/fixture.rs`, `run_broker_tests`, the guide, `check-hf211-documents.py`, ledger `write_resource.rs`, `docs/status.md`, `docs/guides/README.md` | A claim grant with a limit over a period must be charged on the gate's write path, or refused there. The statement that a limit is for the lifetime of the grant changes with its required sentence |
+| HF-207 | `run_broker/broker.rs`, `run_broker_tests`, `run_broker_ledger_tests`, the contract page, `docs/status.md`, `docs/guides/README.md` | A repeated claim has no identity and is charged again. Run the example, its tests and `handfest audit` on a ledger before and after its opt-in upgrade |
+| HF-208 | `run_broker/broker.rs`, `mapping.rs`, the guide, the contract page, `docs/status.md`, `docs/guides/README.md` | Following a run is a stream. `run.view` is one read decided at its time. A follow operation is a new row with its own rechecks |
+| HF-212 | `run_broker/broker.rs` and `store.rs`, core `gate/resource.rs`, ledger `write_resource.rs` and `sqlite.rs` (`record_denial`), pep `lib.rs`, `specs/architecture.md`, `docs/status.md`, `docs/guides/README.md` | A replay of a broker refusal needs to know that the view did not open. The precondition is only in the broker's log. An unmapped denial has no recorded inputs. Check both against what it says is captured |
+
+After each merge run `check-hf211-documents.py` with `--self-test`, the checks of HF-202, HF-203 and HF-205, and the document check of the other story.
+
+## Stale documents, left unchanged
+
+These are refreshed once before the release rehearsal.
+
+| File | Row | Why it is stale |
+| --- | --- | --- |
+| [Product brief](../product-brief.md) | HF-211, "Brokkr capability broker integration", "Proposed" | The Handfest side exists as an example. The integration does not |
+| The same | Gap "Brokkr as a capability broker", "None yet. HF-211 proposes the Handfest side." | The same |
+| The same | `handfest-mcp`, "The Brokkr broker adapter is proposed (HF-211)." | The example is in `handfest-pep`, and no adapter of `handfest-mcp` is planned |
+
+The [P-256 review packet](p256-review-packet.md) lists no file that this story adds or changes, so it gains no stale row.
