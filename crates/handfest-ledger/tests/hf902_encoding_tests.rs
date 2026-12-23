@@ -16,6 +16,10 @@ use handfest_ledger::{
 };
 use rusqlite::Connection;
 
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
+
 const ACTOR_KINDS: [(ActorKind, &str); 4] = [
     (ActorKind::Human, "human"),
     (ActorKind::Org, "org"),
@@ -117,7 +121,7 @@ impl CheckpointWitness for UnreachedWitness {
 
 /// An on-disk ledger and a second connection that reads and edits its stored text.
 struct Rows {
-    ledger: SqliteLedger,
+    ledger: SqliteLedger<UnverifiedStandIn>,
     sql: Connection,
     path: PathBuf,
     _dir: tempfile::TempDir,
@@ -128,7 +132,9 @@ impl Rows {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rows.sqlite");
         Self {
-            ledger: SqliteLedger::open(&path).unwrap(),
+            ledger: SqliteLedger::open(&path)
+                .unwrap()
+                .with_revocation_authenticator(UnverifiedStandIn),
             sql: Connection::open(&path).unwrap(),
             path,
             _dir: dir,

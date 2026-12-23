@@ -21,6 +21,7 @@ mod openpgp;
 mod p256;
 mod piv;
 mod revocation;
+mod revocation_authenticator;
 mod signer;
 mod ssh_sk;
 mod ssh_sk_p256;
@@ -57,6 +58,7 @@ pub use revocation::{
     verify_revocation_with, verify_revocations, verify_revocations_with, SignedRevocation,
     REVOCATION_SIGNING_DOMAIN_PREFIX,
 };
+pub use revocation_authenticator::AnchorRevocationAuthenticator;
 pub use signer::{
     sign_mandate_with, CommandOutput, CommandRunner, MandateSigner, SignerRefusal,
     SystemCommandRunner,

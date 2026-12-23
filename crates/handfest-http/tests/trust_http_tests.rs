@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_http::{
     load_http_policy_map_file, read_http_request, read_http_response, write_http_response_wire,
     FixedClock, HttpMethod, HttpProxy, HttpRequest, HttpResponse, TransportError, UpstreamRequest,
@@ -91,8 +92,13 @@ fn reason(response: &HttpResponse) -> Option<String> {
     Some(body["reason"].as_str().unwrap().to_string())
 }
 
-fn open(files: &Files) -> SqliteLedger {
-    SqliteLedger::open_existing(&files.ledger).unwrap()
+/// A ledger that authenticates stored revocations as the shipped programs do.
+type Ledger = SqliteLedger<AnchorRevocationAuthenticator>;
+
+fn open(files: &Files) -> Ledger {
+    SqliteLedger::open_existing(&files.ledger)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
 }
 
 fn assert_no_stored_revocation(files: &Files) {

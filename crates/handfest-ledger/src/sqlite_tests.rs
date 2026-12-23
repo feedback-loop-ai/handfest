@@ -1,9 +1,14 @@
 use handfest_core::gate::authorize;
+use std::cell::RefCell;
 use std::sync::mpsc;
+use std::time::Instant;
 
 use handfest_core::ast::{parse_rfc3339_utc, Scalar};
 use handfest_core::cnl::parse_mandate;
+use handfest_core::envelope::RawEnvelopeFields;
 use handfest_core::gate::VerifiedAnchorProof;
+use handfest_core::revocation::{RevocationAst, RevocationTarget};
+use handfest_core::revocation_auth::RevocationAuthError;
 use handfest_core::AssuranceLevel;
 use tempfile::TempDir;
 
@@ -12,6 +17,10 @@ use crate::preflight::active_handle_count;
 use crate::preflight::{active_writer_count, defer_fd_for_test, deferred_fd_count};
 
 use super::*;
+
+#[path = "../tests/support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
 
 fn sample_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, VerifiedFacts, i64) {
     sample_chain_and_req_with_limit(10)
@@ -1066,23 +1075,106 @@ fn list_receipts_returns_ordered_verified_receipts_and_fails_closed_on_tamper() 
     ));
 }
 
-#[test]
-fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit() {
-    use handfest_core::gate::VerifiedRevocation;
-    use handfest_core::revocation::{RevocationAst, RevocationTarget};
+/// Bounds every wait below, so that a fault fails the test instead of hanging it.
+const CONTENTION_LIMIT: Duration = Duration::from_secs(5);
 
+/// How a busy worker tells the writer that it is blocked and learns that the writer committed.
+struct Contention {
+    channels: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    deadline: Instant,
+}
+
+thread_local! {
+    /// SQLite's busy handler is a plain function, so the worker's channels live beside it.
+    static CONTENTION: RefCell<Option<Contention>> = const { RefCell::new(None) };
+}
+
+/// Busy handler of the worker's connection alone. Its first call is the proof that the worker is
+/// waiting for the writer's lock.
+fn wait_for_the_writer(_calls: i32) -> bool {
+    CONTENTION.with_borrow_mut(|slot| {
+        let contention = slot.as_mut().expect("set before the worker's transaction");
+        if let Some((blocked, committed)) = contention.channels.take() {
+            contention.deadline = Instant::now() + CONTENTION_LIMIT;
+            return blocked.send(()).is_ok() && committed.recv_timeout(CONTENTION_LIMIT).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        Instant::now() < contention.deadline
+    })
+}
+
+/// Everything the authenticator is given for one row: six fields, the statement and the signature.
+type GivenRow = (String, String, String, String, i64, i64, String, String);
+
+fn given_row(fields: RawEnvelopeFields<'_>, signature_hex: &str) -> GivenRow {
+    (
+        fields.anchor_id.to_string(),
+        fields.assurance.to_string(),
+        fields.actor_kind.to_string(),
+        fields.signer_key.to_string(),
+        fields.valid_from,
+        fields.valid_until,
+        fields.canonical_words.to_string(),
+        signature_hex.to_string(),
+    )
+}
+
+/// The stand-in, recording what it is given.
+struct RecordingStandIn(mpsc::Sender<GivenRow>);
+
+impl RevocationAuthenticator for RecordingStandIn {
+    fn authenticate_revocation(
+        &self,
+        fields: RawEnvelopeFields<'_>,
+        signature_hex: &str,
+    ) -> Result<VerifiedRevocation, RevocationAuthError> {
+        self.0.send(given_row(fields, signature_hex)).unwrap();
+        UnverifiedStandIn.authenticate_revocation(fields, signature_hex)
+    }
+}
+
+struct Race<T> {
+    result: T,
+    committed: VerifiedRevocation,
+    stored: Vec<StoredRevocation>,
+    given: Vec<GivenRow>,
+}
+
+impl<T> Race<T> {
+    fn assert_worker_was_given_exactly_the_committed_row(&self) {
+        let [stored] = &self.stored[..] else {
+            panic!("expected one stored revocation, got {:?}", self.stored);
+        };
+        assert_eq!(stored.verified, self.committed);
+        assert_eq!(stored.signature_hex, "aa".repeat(64));
+        assert_eq!(self.given, [stored.with_envelope_fields(given_row)]);
+    }
+}
+
+/// Runs `operation` on its own thread while this one holds a write transaction of the given kind
+/// that revokes the sample mandate, and commits only once the worker is observed to be blocked.
+fn race_a_revocation_commit<T: Send + 'static>(
+    writer: TransactionBehavior,
+    operation: impl FnOnce(&mut SqliteLedger<RecordingStandIn>) -> Result<T, LedgerError>
+        + Send
+        + 'static,
+) -> Race<T> {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("atomic_denial_rev.sqlite");
-    let (chain, req, _facts, now) = sample_chain_and_req();
-    let chain_ids: Vec<MandateId> = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
+    let (chain, _req, _facts, now) = sample_chain_and_req();
+    let (given_tx, given_rx) = mpsc::channel();
 
     // Initialize the database and open the worker's ledger before acquiring the write lock.
-    let mut worker_ledger = SqliteLedger::open(&db_path).unwrap();
+    let mut worker_ledger = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(RecordingStandIn(given_tx));
+    let conn = &mut worker_ledger.conn;
+    conn.busy_handler(Some(wait_for_the_writer)).unwrap();
 
     let rev = VerifiedRevocation::legacy(
         RevocationAst::new(
             chain[0].ast.from().clone(),
-            RevocationTarget::Mandate(chain_ids[0]),
+            RevocationTarget::Mandate(chain[0].ast.mandate_id()),
             now,
             Some("concurrent kill".to_string()),
         )
@@ -1096,44 +1188,98 @@ fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit
             valid_until: now + 3600,
         },
     );
-    let rev_id = rev.ast.revocation_id();
 
     let mut raw = Connection::open(&db_path).unwrap();
-    let tx = raw
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .unwrap();
+    let tx = raw.transaction_with_behavior(writer).unwrap();
 
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let chain_for_worker = chain.clone();
-    let req_for_worker = req.clone();
+    let (blocked_tx, blocked_rx) = mpsc::channel();
+    let (committed_tx, committed_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        ready_tx.send(()).unwrap();
-        let actor_key = req_for_worker.actor_key.clone();
-        worker_ledger
-            .record_denial_with_revocations(
-                &chain_for_worker,
-                &actor_key,
-                &req_for_worker,
-                &RevocationSnapshot::new(),
-                now,
-                "fallback mapping error".to_string(),
-            )
-            .unwrap()
+        CONTENTION.set(Some(Contention {
+            channels: Some((blocked_tx, committed_rx)),
+            deadline: Instant::now(),
+        }));
+        let result = operation(&mut worker_ledger);
+        // The writer reports a missing result, so a closed channel needs no second report here.
+        let _ = result_tx.send(result);
     });
 
-    ready_rx.recv().unwrap();
-    // Give the worker enough time to enter BEGIN IMMEDIATE (or, if it were non-atomic,
-    // to read an empty revocations snapshot before blocking on the write lock).
-    std::thread::sleep(Duration::from_millis(80));
+    let blocked = blocked_rx.recv_timeout(CONTENTION_LIMIT);
+    assert!(
+        blocked.is_ok(),
+        "the worker must wait for the writer's lock: {blocked:?}; its own error: {:?}",
+        result_rx.recv_timeout(CONTENTION_LIMIT).map(Result::err)
+    );
     record_revocation_tx(&tx, &rev, &"aa".repeat(64)).unwrap();
     tx.commit().unwrap();
+    committed_tx.send(()).unwrap();
 
-    let (reason, receipt) = worker.join().unwrap();
+    let result = result_rx.recv_timeout(CONTENTION_LIMIT);
+    let result = result.expect("the worker must finish once the lock is free");
+    worker.join().unwrap();
+    let stored = SqliteLedger::open_read_only(&db_path).unwrap();
+    Race {
+        result: result.unwrap(),
+        committed: rev,
+        stored: stored.list_stored_revocations().unwrap(),
+        given: given_rx.try_iter().collect(),
+    }
+}
+
+#[test]
+fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit() {
+    let race = race_a_revocation_commit(TransactionBehavior::Immediate, |ledger| {
+        let (chain, req, _facts, now) = sample_chain_and_req();
+        ledger.record_denial_with_revocations(
+            &chain,
+            &req.actor_key,
+            &req,
+            &RevocationSnapshot::new(),
+            now,
+            "fallback mapping error".to_string(),
+        )
+    });
+    let (reason, receipt) = &race.result;
+    let rev_id = race.committed.ast.revocation_id();
     assert!(
         reason.contains(&rev_id.to_string()),
         "atomic BEGIN IMMEDIATE denial must observe concurrent revocation commit, got '{reason}'"
     );
     assert!(receipt.verify_hash());
+    race.assert_worker_was_given_exactly_the_committed_row();
+}
+
+#[test]
+fn decision_uses_exactly_the_revocation_committed_while_it_waited() {
+    let race = race_a_revocation_commit(TransactionBehavior::Immediate, |ledger| {
+        let (chain, req, facts, now) = sample_chain_and_req();
+        ledger.evaluate_and_record(&chain, &req, &facts, now)
+    });
+    let (verdict, receipt) = &race.result;
+    let (chain, ..) = sample_chain_and_req();
+    let expected = Verdict::Deny {
+        reason: format!(
+            "hop 0: mandate {} revoked by {}",
+            chain[0].ast.mandate_id(),
+            race.committed.ast.revocation_id()
+        ),
+    };
+    assert_eq!(*verdict, expected);
+    assert_eq!(receipt.verdict, expected);
+    race.assert_worker_was_given_exactly_the_committed_row();
+}
+
+#[test]
+fn load_revocations_returns_exactly_the_revocation_committed_while_it_waited() {
+    // A reader waits only for a writer that excludes readers too.
+    let race = race_a_revocation_commit(TransactionBehavior::Exclusive, |ledger| {
+        ledger.load_revocations()
+    });
+    let loaded: Vec<_> = race.result.iter().collect();
+    let id = race.committed.ast.revocation_id();
+    assert_eq!(loaded, [(&id, &race.committed)]);
+    race.assert_worker_was_given_exactly_the_committed_row();
 }
 
 #[test]

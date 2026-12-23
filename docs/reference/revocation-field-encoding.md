@@ -21,7 +21,7 @@ The work was done on `planning/125-hf-902`. The brief names `delivery/125-hf-902
 
 | Acceptance criterion | Evidence | Outcome |
 | --- | --- | --- |
-| 1. Reconcile A31 and C8: where the definitions live, and how ledger and anchors use them | [Definition and consumer map](#definition-and-consumer-map), [A31 and C8](#a31-and-c8), 24 mutation controls on the shared module | Met. Verifier selection stays open for HF-903. |
+| 1. Reconcile A31 and C8: where the definitions live, and how ledger and anchors use them | [Definition and consumer map](#definition-and-consumer-map), [A31 and C8](#a31-and-c8), 24 mutation controls on the shared module | Met. Verifier selection stays open for HF-903. HF-903 has since settled it: see [authentication of stored revocations](revocation-authentication.md). |
 | 2. Pin every label independently, with invalid spellings, signature boundaries and typed errors | The core, anchor and ledger `hf902_encoding_tests`, `hf902_check_order_tests` and the two `hf902_by_kind_` tests | Met |
 | 3. Round-trip a signed record across a pre-change ledger and the new code, in both directions, against fixed values | `hf902_public_record_round_trip` and `hf902_pairs_round_trip` in the [cross-revision runs](#cross-revision-runs) | Met, within the [limits](#limits) stated for H |
 | 4. Keep encoding separate from verification, and keep HF-107 behavior and stored records | `hf902_stored_records_verify_through_binary`, `hf902_inauthentic_row_loads_but_never_verifies`, the unedited HF-107 tests, the [scope check](#scope-and-layering) | Met |
@@ -41,7 +41,7 @@ Every reader and writer below was read on P.
 
 | Consumer | Reads | Writes |
 | --- | --- | --- |
-| Ledger [`revocations.rs`](../../crates/handfest-ledger/src/revocations.rs), through five private wrappers | `reconstruct_and_verify_revocation_row`: both labels and signature text | `record_revocation_tx`: both labels. It checks the signature text before storing it. |
+| Ledger [`revocations.rs`](../../crates/handfest-ledger/src/revocations.rs), through five private wrappers | `reconstruct_and_verify_revocation_row`: both labels and signature text | `record_revocation_tx`: both labels. It checks the signature text before storing it. `StoredRevocation::with_envelope_fields`: both labels, for every verifier. |
 | Anchor codecs in [`lib.rs`](../../crates/handfest-anchors/src/lib.rs) | `parse_actor_kind` and `parse_assurance`, called by `validate_envelope_metadata` and `enforce_proof_identity_postconditions` | `format_actor_kind`, `format_assurance` |
 | Anchor [`revocation.rs`](../../crates/handfest-anchors/src/revocation.rs) | `validate_revocation_metadata`, `enforce_revocation_identity_postconditions` | `sign_revocation_with`: labels and signature text |
 | Anchor [`signer.rs`](../../crates/handfest-anchors/src/signer.rs) | | `sign_mandate_with`: labels and signature text |
@@ -50,8 +50,10 @@ Every reader and writer below was read on P.
 | Core [`evidence.rs`](../../crates/handfest-core/src/evidence.rs) | Both checked envelope views apply `validate_signature_hex`. | `compute_binding_digest` of both views writes both labels. |
 | Core [`evidence/properties.rs`](../../crates/handfest-core/src/evidence/properties.rs) | | The wrong-actor-kind refusal formats the actor kind. |
 | Core [`cnl.rs`](../../crates/handfest-core/src/cnl.rs) | Actor kind in canonical words | Actor kind in canonical words |
-| CLI [`revoke.rs`](../../crates/handfest-cli/src/revoke.rs) | `--by-kind` | `verify_stored_revocations_signatures` writes both labels when it rebuilds an envelope. |
+| CLI [`revoke.rs`](../../crates/handfest-cli/src/revoke.rs) | `--by-kind` | - |
 | Approver [`daemon.rs`](../../crates/handfest-approver/src/daemon.rs) | | Both labels, in its response size probe |
+
+The ledger `revocations.rs` and CLI `revoke.rs` rows describe the code after HF-903. Every other row was read on the revision this record names.
 
 Three neighbours are not second definitions:
 
@@ -78,7 +80,7 @@ The two entries come from review `04a41978` at decision 164: A31 is adversarial 
 | Tests | `hf902_labels_match_literal_tables`, `hf902_envelope_labels_written_and_read`, `hf902_row_labels_written_and_read`. Changing any one of the nine spellings in core failed all three. |
 | Revision | T |
 | Disposition | The separate implementations are gone, and tests pin the common behavior. |
-| Limitation | Which verifier handles a stored record is not settled here. It stays open for HF-903. |
+| Limitation | Which verifier handles a stored record is not settled here. It stays open for HF-903. HF-903 has since settled it: see [authentication of stored revocations](revocation-authentication.md). |
 
 ### C8
 
@@ -93,7 +95,7 @@ The two entries come from review `04a41978` at decision 164: A31 is adversarial 
 | Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. The refusal of misspelled labels and malformed signature text after verification is in `hf902_postcondition_check_order`, `hf902_binding_check_order` and `hf902_attachment_check_order`. |
 | Revision | T, and S for the tests that the repairs changed |
 | Disposition | As for A31 |
-| Limitation | As for A31. A row that loads is well formed, not authenticated. |
+| Limitation | As for A31. A row that loads is well formed, not authenticated. Since HF-903, structural reads still do not authenticate, while `load_revocations` and enforcing operations do. |
 
 Both entries reproduce with the first three commands under [Reproduce](#reproduce). This record makes no claim about any other finding of that review.
 
@@ -615,8 +617,8 @@ With the registry trimming signature text, the padded valid Ed25519 signature ve
 
 ## Limits
 
-* Loading a stored row does not authenticate it. Only a verifier call does. The inauthentic record in `hf902_inauthentic_row_loads_but_never_verifies` loads, reports all six evidence requirements as absent and fails verification.
-* Verifier selection for stored records is open work for HF-903.
+* Loading a stored row does not authenticate it. Only a verifier call does. The inauthentic record in `hf902_inauthentic_row_loads_but_never_verifies` loads, reports all six evidence requirements as absent and fails verification. Since HF-903, structural reads still do not authenticate, while `load_revocations` and every enforcing operation do.
+* Verifier selection for stored records is open work for HF-903. HF-903 has since settled it: see [authentication of stored revocations](revocation-authentication.md).
 * This delivery compared H by run for `human` and `local_key` alone. The other seven were compared by reading alone: at H the ledger and the anchors each spell all nine labels as core does now, in both directions. The [baseline](../../.brokkr/state/tasks/handfest-roadmap/HF-902-BASELINE.md) records earlier probes of all nine on H, and those are not results of this delivery.
 * P and T share the same shipping code, so their round trip shows stability, not agreement between two implementations.
 * The 20 pairs show encoding alone.
