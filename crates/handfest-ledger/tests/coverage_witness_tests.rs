@@ -378,22 +378,28 @@ fn a_required_log_that_is_missing_is_not_found() {
     drop(site.plain());
     let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
     let registry = site.registry();
-    let count = |required, head: Option<&MandateId>| {
-        verify_ledger_witness_checkpoints(&ledger, &site.log, &registry, required, false, head)
+    let verify = |non_empty, strict_tail, head| {
+        verify_ledger_witness_checkpoints(
+            &ledger,
+            &site.log,
+            &registry,
+            non_empty,
+            strict_tail,
+            head,
+        )
+    };
+    let assert_missing = |result: Result<usize, LedgerError>| {
+        assert!(
+            matches!(result, Err(LedgerError::NotFound(_))),
+            "{result:?}"
+        );
     };
     // A ledger without a permit needs no log, unless its head is known.
-    assert_eq!(count(true, None).unwrap(), 0);
+    assert_eq!(verify(true, true, None).unwrap(), 0);
     let head = MandateId::sha256(b"head");
-    let missing = count(false, Some(&head));
-    assert!(
-        matches!(missing, Err(LedgerError::NotFound(_))),
-        "{missing:?}"
-    );
+    assert_missing(verify(false, false, Some(&head)));
     permit(&mut site.plain(), 0).unwrap();
-    assert_eq!(count(false, None).unwrap(), 0);
-    let missing = count(true, None);
-    assert!(
-        matches!(missing, Err(LedgerError::NotFound(_))),
-        "{missing:?}"
-    );
+    assert_eq!(verify(false, false, None).unwrap(), 0);
+    assert_missing(verify(true, false, None));
+    assert_missing(verify(false, true, None));
 }
