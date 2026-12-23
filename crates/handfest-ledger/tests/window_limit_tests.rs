@@ -652,14 +652,18 @@ fn hf206_order_ignores_usage() {
     let chains = three_in_order();
     for order in ORDERS {
         let site = Site::new();
-        let ask = |now| {
+        // The first grant has been used most, in periods that are over.
+        for earlier in [TEN - 2 * (HOUR + 1), TEN - HOUR - 1] {
+            assert_eq!(ask(&site, &chains[0], earlier, "0.0"), Verdict::Permit);
+        }
+        let pick = |now| {
             let selection = select(&mut site.plain(), &offered(&chains, order), now, "0.0");
             chosen(&selection.unwrap())
         };
         // A free slot of the first grant is taken again, however much it was used before.
         for round in 0..2 {
             for chain in &chains {
-                assert_eq!(ask(TEN + round * (HOUR + 1)), id(chain, 0));
+                assert_eq!(pick(TEN + round * (HOUR + 1)), id(chain, 0));
             }
         }
     }
