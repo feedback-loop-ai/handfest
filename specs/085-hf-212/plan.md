@@ -124,7 +124,7 @@ Listed, not edited. In `docs/product-brief.md`: the limit in the HF-109 roadmap 
 | Requirement | Design |
 | --- | --- |
 | FR-001 | Typed record, members and bounds in the [data model](data-model.md#record-version-1) |
-| FR-002 | Bounded read, `exact_json`, re-encode and compare |
+| FR-002 | Regular files only, opened without blocking; bounded read, `exact_json`, re-encode and compare |
 | FR-003 | Flag on four programs and `with_capture`; without it no path changes; the hook reads after the ruling |
 | FR-004 | Engine and `check` capture every evaluated ledger result, witnessed or not, from the reads returned with that result and the current envelopes; pre-gate paths are untouched |
 | FR-005 | Publication by temporary file, sync, link, directory sync; identical bytes count; then the decision takes effect |
@@ -178,7 +178,7 @@ Each guard is removed on a disposable copy, its test must fail, and the copy and
 | SC-001 | Same sequence with capture off and on, fixed clock: output, receipt frames, ledger rows and counters equal; no file when off; existing tests unedited | Writing a record only when capture is installed |
 | SC-002 | Each program: one permit, one denial, both replay; `check` with the fake `ots` of the witness tests; `handfest-mcp` reload between calls; stored and supplied revocations | Publishing envelopes on reload; recording stored revocations |
 | SC-003 | Frozen fixtures; each non-canonical edit; each bound and one above; absent against zero | The re-encode comparison; each bound; sum presence |
-| SC-004 | A different file pre-created at the known receipt name (fixed clock) and a directory removed between proxy requests; each refused directory, the probe included; a leftover at the next temporary name; an injected fault at each publication step; two writers released by a barrier; a library host with other envelopes, or other policy bytes or tenant than installed | Withholding the permit; proxy exit; each directory rule; the probe; skipping a taken name; link instead of replace; each capture guard |
+| SC-004 | A different file pre-created at the known receipt name (fixed clock) and a directory removed between proxy requests; each refused directory, the probe included; a leftover at the next temporary name; an injected fault at each publication step; two writers released by a barrier; a link to a record and a FIFO at a record name; the flags of an opened record descriptor, read from `/proc/self/fdinfo` on Linux; a library host with other envelopes, or other policy bytes or tenant than installed | Withholding the permit; proxy exit; each directory rule; the probe; skipping a taken name; link instead of replace; the link rule; the check of the opened file; opening without blocking; each capture guard |
 | SC-005 | Command run over the two-hop history with exact decimals, a revocation and codes 29 and 30; a single receipt beside unreplayable entries | The named-receipt selection |
 | SC-006 | One change at a time to inputs, trust and name; altered counter; rewritten reason or frame with recomputed hashes; removed last entry; unauthentic stored revocation; a `RecordStore` that waits at a barrier after listing while a decision is captured | Each comparison in turn; listing before the snapshot |
 | SC-007 | Embedding call, `profiled_record`, `replay_receipt`; changed item, definition and blinding | The receipt comparison; the self-check |

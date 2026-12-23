@@ -50,7 +50,7 @@ handfest replay --ledger <PATH> --records <DIR>
                 [--receipt <HASH>]
 ```
 
-At least one `--accept-trust-policy` or `--accept-unpinned` is required, else a usage error. `--tenant` requires `--accept-trust-policy`. A multi-tenant policy is accepted under each named tenant and needs one; a single-tenant policy takes none; a `--tenant` with no multi-tenant policy is refused. A profiled record counts as unpinned.
+`--receipt` takes a [hash](../data-model.md#value-forms) as reports print it, `sha256:` included; the `receipt_hash` of every report, failure line and error has that form. At least one `--accept-trust-policy` or `--accept-unpinned` is required, else a usage error. `--tenant` requires `--accept-trust-policy`. A multi-tenant policy is accepted under each named tenant and needs one; a single-tenant policy takes none; a `--tenant` with no multi-tenant policy is refused. A profiled record counts as unpinned.
 
 | Input | Use |
 | --- | --- |
@@ -110,7 +110,7 @@ Comparisons run in this order and the first failure names the cause.
 
 Other entry causes: `reproduced`, `version_1_receipt`, `record_names_v1_receipt`, `pre_gate_denial`, `record_names_pre_gate_denial`, `no_record`, `no_profiled_record`, `record_without_entry`, `not_a_regular_file`, `too_large`, `not_canonical`, `record_unreadable`, `unsupported_version`, `redacted_input`, `carried_sum_unproven`.
 
-`not_canonical` is a record that parses into version 1 but is not byte for byte its encoding (unknown member, order, spacing, spelling, trailing bytes). `record_unreadable` is a failed read, a syntax error, a repeated or missing member, a wrong type or an invalid value.
+`not_canonical` is a record that parses into version 1 but is not byte for byte its encoding (unknown member, order, spacing, spelling, trailing white space). `record_unreadable` is a failed read, a syntax error (other trailing bytes included), a repeated or missing member, a wrong type or an invalid value. `not_a_regular_file` follows the [opening rule](../data-model.md#files), links included.
 
 Run causes: `nothing_replayed` (incomplete), `ledger_audit_failed` (mismatch: an integrity or revocation failure, a stored revocation that does not authenticate included), `ledger_unreadable` and `records_unreadable` (unreadable). A ledger from before revocation history (`LedgerError::PreRevocation`) is a layout that audit does not read: it is `ledger_unreadable`, because old data must not be called a mismatch. `handfest audit` classifies it with invalid ledgers; replay deliberately does not. No report or line carries the text of a ledger or parser error; `handfest audit` on the same copy gives the detail.
 
@@ -118,7 +118,7 @@ With `--receipt`, a hash that neither the ledger nor the directory holds is `inc
 
 ### Record file
 
-Compact UTF-8 JSON as `ExactJson::to_json_string` writes it: members in byte order of their names, its string escapes, no white space and no trailing newline. Integers have no sign but a needed minus, no exponent and no leading zero. Decimals are in the canonical form of `Decimal`. Members and bounds are in [the data model](../data-model.md#record-version-1). `handfest.decision-record/v1` is read; `handfest.decision-record/v<n>` with another canonical positive `n` is `unsupported_version`; any other `schema` is `unreadable`. Of another version only the size, the JSON syntax and `schema` are checked.
+Compact UTF-8 JSON as `ExactJson::to_json_string` writes it: members in byte order of their names, its string escapes, no white space and no trailing newline. Integers have no sign but a needed minus, no exponent and no leading zero. The JSON form of each hash, number, amount and typed value is in the [value forms](../data-model.md#value-forms). Members and bounds are in [the data model](../data-model.md#record-version-1). `handfest.decision-record/v1` is read; `handfest.decision-record/v<n>` with another canonical positive `n` is `unsupported_version`; any other `schema` is `unreadable`. Of another version only the size, the JSON syntax and `schema` are checked.
 
 ### Library
 

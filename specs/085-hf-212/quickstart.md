@@ -29,4 +29,5 @@ handfest replay --ledger ledger.sqlite --records records --accept-unpinned
 * The tests and both document checks pass; no test is ignored.
 * `check` prints the same JSON as without `--capture`, and `records` holds one `0600` file named by the receipt hash.
 * `replay` exits 0 with `"result":"reproduced"`, `order`, `charges` and `totals` `verified` and `checkpoint` `not_checked`.
-* After one fact or request value in the record is changed, `replay` exits 10. After a value is replaced by `{"redacted":true}`, it exits 12. After the record is removed, it exits 11.
+* After a request value in the record, such as `resource_id`, or a fact that the decision read is changed, `replay` exits 10. A change to a fact that the decision did not read changes nothing. This example supplies no facts.
+* After a whole chain envelope is replaced by `{"redacted":true}`, `replay` exits 12. After the record is removed, it exits 11.
