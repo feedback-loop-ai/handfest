@@ -140,6 +140,7 @@ pub(crate) fn sign_issuer_statement(
         encode_lower_hex(MandateId::sha256(primary_signature_hex.as_bytes()).as_bytes());
     let resource_id = format!("{}:{payload_hex}:{assertion_hex}", purpose.as_str());
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: issuer_actor,
         to: subject.clone(),

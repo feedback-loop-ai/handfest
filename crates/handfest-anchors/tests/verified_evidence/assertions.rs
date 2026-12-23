@@ -19,9 +19,7 @@ use handfest_anchors::{
 use handfest_core::ast::{
     encode_lower_hex, ActionPat, ActorDecl, HandfestAstBuilder, KeyId, MandateId, ResourceSel,
 };
-use handfest_core::cnl::render_canonical;
-use handfest_core::envelope::SignatureHexError;
-use handfest_core::gate::ProofShapeError;
+use handfest_core::{cnl::render_canonical, envelope::SignatureHexError, gate::ProofShapeError};
 
 const MIN_TIMESTAMP_EPOCH_SECS: i64 = -62_167_219_200;
 const MAX_TIMESTAMP_EPOCH_SECS: i64 = 253_402_300_799;
@@ -68,6 +66,7 @@ fn make_fido2_grant_full(
 ) -> SignedMandate {
     let key = format_fido2_ed25519_key_id(&fido.public_key_bytes()).unwrap();
     let ast = HandfestAstBuilder {
+        profile: None,
         parent,
         from: actor(ActorKind::Human, from_name, key.clone()),
         to: actor(to.0, to.1, to.2),
@@ -169,6 +168,7 @@ fn make_custom_pair(
 ) {
     let key = KeyId::new("hf107custom", encode_lower_hex(&signer.public_key_bytes())).unwrap();
     let g_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(ActorKind::Human, "Alice", key.clone()),
         to: actor(ActorKind::Agent, "Bot", kp(0x99).key_id()),
@@ -708,6 +708,7 @@ fn hf107_assertion_binding_outer_chain_and_revocation_paths() {
 
 pub(super) fn sign_ed_grant(signer: &Ed25519Keypair, allow: &str) -> SignedMandate {
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(ActorKind::Human, "Alice", signer.key_id()),
         to: actor(ActorKind::Agent, "Bot", kp(0x99).key_id()),

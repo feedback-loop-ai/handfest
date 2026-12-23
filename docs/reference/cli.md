@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`), with the trust policy options (`--trust-policy`, `--tenant`, `--unpinned`) added since by HF-108, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`), with the trust policy options (`--trust-policy`, `--tenant`, `--unpinned`) added since by HF-108 and the domain profile options by HF-201, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -92,6 +92,7 @@ handfest <SUBCOMMAND>
 
 ### `handfest fmt <FILE>`
 Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`.
+* A mandate with a `PROFILE` clause is refused with structured JSON if its text is unsafe to review.
 * **Exit codes:** `0` on valid mandate; `1` on read/parse/render error (`error: ...` on `stderr`).
 
 ### `handfest keygen [--out <PATH>]`
@@ -120,6 +121,7 @@ Canonicalizes and signs a `HANDFEST v1` mandate into a `SignedMandate` JSON enve
 * `<SIGNER_FLAG>` — one of `--key`, `--ssh-key`, `--fido2-cred` (+ optional `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ optional `--piv-module`, `--piv-id`), or `--webauthn-p256` (alias `--biometric-key`).
 * `--valid-from <TS>` / `--valid-until <TS>` — RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`) or Unix seconds.
 * `--anchor-id <ID>` — override default trust anchor identifier.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local [domain profile](../guides/domain-profiles.md) definition (repeatable). Required for a mandate with a `PROFILE` clause, which is checked before the signer is opened. Definitions are not read for other mandates, but a malformed operand is always an error.
 * `--out <PATH>` — write `SignedMandate` JSON to `<PATH>` and print `MandateId` (`sha256:...`) to `stdout`; prints full JSON to `stdout` if omitted.
 * **Exit codes:** `0` on success; `1` on parse/signing/I/O error.
 
@@ -220,7 +222,15 @@ Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures
 * `--revocation <PATH>` — optional signed revocation JSON file (repeatable).
 * `--ledger <PATH>` — optional SQLite ledger whose persisted revocations are also checked (opened read-only).
 * `--now <TS>` — optional UTC timestamp used strictly to evaluate revocation timing (`effective_at <= now` and revocation proof `valid_from <= now`; defaults to current UTC time when revocations are present). Because `verify` does not check whether `now` falls inside each mandate's `[valid_from, valid_until)` proof window or `WHERE context.time` predicates, it can report `verified` for an expired envelope; use `handfest check` (or a PEP) to evaluate current authorization.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local domain profile definition (repeatable). Required for a profiled chain, whose result gains `"profile":{"id":...,"digest":...}`. Profile failures print `{"code":...,"message":...}` with a `hop` where one mandate is at fault. A profiled chain without its definition is refused before any revocation file or ledger is read.
+* **Unsafe error text:** an error message that holds a line feed, another control character or a character that can disguise text is not shown, with or without a profile. `stderr` then has one line, `{"code":"...","message":"Unsafe diagnostic suppressed"}`, with a `hop` where one mandate is at fault. For example, a signed mandate whose `actor_kind` holds a line feed gives the code `signature_verification_failed`, and a `--revocation` file gives `revocation_verification_failed`. If this hides the ID of a stored revocation, `check` and `audit` still name it. The exit code stays `1`.
 * **Exit codes:** `0` if structurally valid, narrowed, and unrevoked at `--now`; `1` on any signature, narrowing, or revocation failure.
+
+### `handfest profile-preflight --profile <ID>@sha256:<DIGEST>=<PATH> -- <DRAFT>...`
+Checks unsigned mandates (root first, leaf last) as one chain against their [domain profile](../guides/domain-profiles.md) and prints `{"draft_ids":[...]}` to `stdout`. It opens no signer, ledger or clock, and its result is not a verification.
+* `<DRAFT>...` — ordered draft files in exact canonical text (at least one), each with the same `PROFILE` clause.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local definition (repeatable).
+* **Exit codes:** `0` if every draft is valid; `1` with `{"code":...,"message":...}` on `stderr` on any failure.
 
 ### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
@@ -237,6 +247,7 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
+* A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
@@ -246,6 +257,13 @@ Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chai
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).
 * `--expected-checkpoint <sha256:...>` — optional independently retained operator checkpoint pin matching the latest `record_hash` or `checkpoint_digest` (requires `--verify-witness`; **required** to defend against joint rollback or whole-file replacement of *both* the SQLite database and its `.checkpoints.jsonl` sidecar).
 * **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, or verification error.
+* **Beside a writer:** a read waits about 5 seconds for a busy ledger and then reports it as busy. A slow disk can make a single file operation, and so the command, take longer. A ledger whose writer crashed before it finished is refused as needing recovery.
+* **Known limit:** if a writer crashes after the audit has opened the ledger, the audit looks for that writer in the system's lock table for half a second. The table can omit entries, and on a stalled disk or a very busy ledger the audit may look only twice. If both looks miss the audit's own lock, it reads the last committed and verified data and does not report that recovery is needed. It never reads uncommitted data. Decisions do not use this path.
+* **Where the lock table proves nothing:** this holds in most containers (any process ID namespace but the system's first one), on systems other than Linux, and on Linux filesystems for which the table names another device than the file does, such as btrfs subvolumes and some overlay mounts. The table then cannot show that a writer is gone. A leftover journal that holds data but no valid header, because the header never reached the disk, then gets a different answer. An empty or all-zero journal is no obstacle anywhere.
+  * a new audit waits 5 seconds for the journal to clear and then fails with a storage error that starts `writer not established:` and says that the journal may need recovery;
+  * an audit that has already opened the ledger returns the last committed and verified data at once, without the half second of looks, and does not report the journal.
+
+  A leftover journal whose header did reach the disk is refused as needing recovery everywhere.
 
 ---
 

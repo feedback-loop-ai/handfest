@@ -442,6 +442,7 @@ fn hf107_v1_envelopes_canonical_assurances_and_actor_kinds() {
         ActorKind::Service,
     ] {
         let g_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: ActorDecl::new(kind, "Actor", signer.key_id(), BTreeMap::new()).unwrap(),
             to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())
@@ -1057,6 +1058,7 @@ fn hf107_v1_envelopes_fido2_max_size_excess_and_rp_hash() {
     assert_ne!(rp_255, DEFAULT_FIDO2_RP_ID);
     let ext_16347 = vec![0xab; 16_384 - 37]; // 37 + 16,347 = 16,384 authData bytes -> total 16,710 decoded bytes
     let g_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(ActorKind::Human, "Alice", key.clone(), BTreeMap::new()).unwrap(),
         to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new()).unwrap(),
@@ -1252,6 +1254,7 @@ fn assert_ed25519_grant_matrix(ed: &Ed25519Keypair, reg: &AnchorRegistry) {
     for kind in [ActorKind::Human, ActorKind::Org] {
         let subj = ActorDecl::new(kind, "Entity", ed.key_id(), BTreeMap::new()).unwrap();
         let g_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: subj,
             to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())
@@ -1522,6 +1525,7 @@ fn hf107_v1_envelopes_org_and_attributed_fido2_matrix() {
         for attrs in &attr_sets {
             let subj = ActorDecl::new(kind, "Entity", fido_key.clone(), attrs.clone()).unwrap();
             let g_ast = HandfestAstBuilder {
+                profile: None,
                 parent: None,
                 from: subj.clone(),
                 to: ActorDecl::new(ActorKind::Agent, "Bot", kp(0x99).key_id(), BTreeMap::new())

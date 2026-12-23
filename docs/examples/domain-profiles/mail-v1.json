@@ -1,0 +1,24 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "mail.delivery.v1",
+  "actions": {
+    "mail.send": {
+      "meaning": "Send one composed message from the named mailbox to its recipients",
+      "resource_kinds": ["mailbox"]
+    }
+  },
+  "resources": {
+    "mailbox": {
+      "meaning": "One sending mailbox, named by its stable mailbox ID",
+      "id_scope": "mailbox/*"
+    }
+  },
+  "facts": {
+    "message.size": {
+      "meaning": "Size of the complete encoded message, attachments included",
+      "type": "int",
+      "unit": "bytes",
+      "producers": ["mail.gateway"]
+    }
+  }
+}

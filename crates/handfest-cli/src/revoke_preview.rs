@@ -203,7 +203,7 @@ mod tests {
         }
     }
 
-    fn seconds(flag: &str, raw: Option<&String>) -> Option<i64> {
+    fn seconds(flag: &'static str, raw: Option<&String>) -> Option<i64> {
         raw.map(|raw| parse_timestamp_arg(flag, raw).expect("supported endpoint"))
     }
 

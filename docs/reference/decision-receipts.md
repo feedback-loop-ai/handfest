@@ -156,7 +156,7 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 | 13 | `InvalidResourceId` | 27 | `SumOverflow` |
 | 14 | `ActionOutsideMandate` | 28 | `SumQuotaExceeded` |
 
-Codes `0` and `29..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation.
+Codes `0` and `29..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. The gate also returns `InvalidMandate` for an otherwise valid, unrevoked chain that pins a [domain profile](../guides/domain-profiles.md), because it has no definition to interpret it with. That denial charges nothing.
 
 ---
 

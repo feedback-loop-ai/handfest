@@ -1,0 +1,10 @@
+{
+  "canonical_words": "HANDFEST v1\nPARENT sha256:09e81831dea7ae6c51bd05ac61997ce1cc8d44fce2713a8f0bde4ef2d2ca094e\nFROM org \"Dispatch desk\" (key: ed25519:a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0)\nTO agent \"Mail agent\" (key: ed25519:17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce)\nDELEGATION max 0 hops\nALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size >= 0\n  AND message.size <= 64\nLIMIT 3 calls\n",
+  "anchor_id": "local-ed25519",
+  "assurance": "local_key",
+  "actor_kind": "org",
+  "signer_key": "ed25519:a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+  "valid_from": 1795687200,
+  "valid_until": 1795723200,
+  "signature_hex": "807ba0d2a3cc65d7c74441b2578f155b1a4838fd6b7564f27cd34025fc4bac6f095225dc157a31221f1a327267f03d75945c4ac53ae9a054d5d3b786c3667101"
+}

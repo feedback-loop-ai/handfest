@@ -173,6 +173,17 @@ fn hf902_stored_records_verify_through_binary() {
     assert_verified(&verify_with_ledger(&grant, &together));
 }
 
+/// Whole diagnostic of `verify` for a refusal that quotes a line feed. The text is not shown
+/// (HF-201). The code still names the failed verification, and for a grant its hop.
+fn suppressed(grant: bool) -> String {
+    let (code, hop) = if grant {
+        ("signature_verification_failed", ",\"hop\":0")
+    } else {
+        ("revocation_verification_failed", "")
+    };
+    format!("{{\"code\":\"{code}\",\"message\":\"Unsafe diagnostic suppressed\"{hop}}}\n")
+}
+
 /// `handfest verify` hands the text of both files to the verifiers as it stands.
 #[test]
 fn hf902_verify_refuses_noncanonical_text_in_files() {
@@ -223,6 +234,10 @@ fn hf902_verify_refuses_noncanonical_text_in_files() {
                     _ => "expected lowercase hexadecimal digits only".to_string(),
                 };
                 let stderr = String::from_utf8(out.stderr).unwrap();
+                if refusal.contains('\n') {
+                    assert_eq!(stderr, suppressed(source == &grant), "{value:?}");
+                    continue;
+                }
                 assert!(stderr.ends_with(&format!("{refusal}\n")), "{stderr:?}");
             }
         }

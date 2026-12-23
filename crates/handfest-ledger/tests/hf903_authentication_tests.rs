@@ -208,6 +208,7 @@ impl Fixture {
         let agent = actor(ActorKind::Agent, "Bot", 'b');
         let grant_proof = proof(&root, NOW - 1_000, NOW + 10_000);
         let ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: root,
             to: agent.clone(),
