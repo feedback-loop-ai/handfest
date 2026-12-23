@@ -407,4 +407,4 @@ Each row is checked on the tree that holds both changes, whichever merges first.
 | HF-208 | The fresh check is one look at one moment. It is no recheck during a wait or a stream |
 | HF-210 | The pilots use the identified call, the payload digest and the claim, and upgrade their ledgers first |
 | Document checks | `check-hf202-documents.py`, `check-hf205-documents.py` and those of HF-203 and HF-212 pass on the merged tree |
-| `log_files.rs` | `Step` gains two variants; merge with any added by the others |
+| `log_files.rs` | `Step` gains three variants, `OperationVerified`, `OperationLookedUp` and `OperationInserted`; keep all three beside any that the others add. The clock cases of SC-018 move their clock at the first two |
