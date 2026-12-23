@@ -947,6 +947,13 @@ fn hf205_witnesses_a_permit_and_not_a_no_match() {
     );
     assert_eq!((off.witness.calls(), off.log.exists()), (0, false));
     assert_eq!(off.plain().verify_integrity().unwrap(), 1);
+
+    // An unpublished record stops a witnessed selection. Without a witness it is left as it is.
+    let unpublished = Site::with_permit();
+    unpublished.unpublish_last(false);
+    let mut writer = unpublished.writer(WitnessPolicy::Disabled);
+    permitted(inputs.select(&mut writer, &chains).unwrap());
+    assert_eq!(unpublished.witness.calls(), 1);
 }
 
 /// A lost record or an unpublished one refuses a selection that would permit and one that would

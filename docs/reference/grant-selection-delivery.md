@@ -7,8 +7,19 @@ HF-205 lets an actor who holds several independent chains offer them together. H
 | Planning base | `30965c255a88e464cb2a617bd68793737eaaa050` |
 | Last change to code and tests | `37009f27a5ec4eb9e5e035360fe99a0b0fc07281` |
 | Measured here, documents and their check added | `e8441f1ceb0b071ac7b916da0f4891a0ba8dc4b3` |
+| Merged with main, which then held HF-907 and HF-904 | `b155ed334c88d0b9a97fb28a07f3dde47943346a` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. No independent review has judged this delivery yet.
+"Last change" above is that of the implementer. Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network, unless the next section says otherwise.
+
+## After the delivery
+
+Independent correctness and security reviews of the delivery found nothing above low. These changes answer them:
+
+* `2cf862d` spells the refusal codes of a no match with `RefusalCode::name()` in `select.rs` and `check_candidates.rs`. The text is the same as before. The test of request faults now reaches a request that the grants allow and no policy rule covers. With that denial removed on a disposable copy, the test failed.
+* A later commit binds the unwitnessed path of `anchored_select.rs` in `hf205_witnesses_a_permit_and_not_a_no_match`. With that branch removed on a disposable copy, the test failed.
+* The other changes correct documents.
+
+On `2cf862d`, merged with main, formatting, Clippy and the workspace tests passed with both feature sets (2095 and 2119 tests), as did the core checks and the hook and packaging suites. Coverage and the 68 guard removals were not repeated after `e8441f1`.
 
 ## Result
 
@@ -48,7 +59,7 @@ The two workspace test runs used `--no-fail-fast`. They include the focused comm
 
 `git diff --exit-code` from the planning base is empty for every Cargo file, the fixture directories of core, ledger and `handfest-pep`, the crates `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-approver` and `handfest-anchors`, the command files `main.rs`, `request.rs` and `verify.rs`, `plugins/`, the product brief and the review packet.
 
-The largest production file that this story changed is `crates/handfest-ledger/src/lib.rs` with 767 lines, and the largest test file is `crates/handfest-ledger/tests/selection_tests.rs` with 977.
+The largest production file that this story changed is `crates/handfest-ledger/src/lib.rs` with 767 lines, and the largest test file is `crates/handfest-ledger/tests/selection_tests.rs` with 988.
 
 **Failures that the planning base has too.** Each was run on both trees with the same result.
 
@@ -96,7 +107,7 @@ Two conditions of the refusal table cannot be produced from outside. A malformed
 
 ## Guard removals
 
-Each of the 68 rows removed one guard in a disposable copy of the named revision with its own target directory, ran `cargo test --locked --offline` with the package and target of the row, required the named test to fail without a compile error, and deleted the copy. A row names one failing test. The trial `core-reason-leak` first did not compile; its edit was rewritten and the row shows the second run. The code under each guard has not changed since the revision of its row, except for the two SC-009 rows at `5094964`, which were repeated at `e8441f1`.
+Each of the 68 rows removed one guard in a disposable copy of the named revision with its own target directory, ran `cargo test --locked --offline` with the package and target of the row, required the named test to fail without a compile error, and deleted the copy. A row names one failing test. The trial `core-reason-leak` first did not compile; its edit was rewritten and the row shows the second run. At `e8441f1` the code under each guard was that of the revision of its row, except for the two SC-009 rows at `5094964`, which were repeated at `e8441f1`. The spelling of the refusal codes changed later, in `2cf862d`.
 
 | Criterion | Revision | Guard removed | Package and target | Failing test | Assertion |
 | --- | --- | --- | --- | --- | --- |
@@ -173,7 +184,7 @@ SC-011 has no row: `check-hf205-documents.py --self-test` removes each of its 47
 
 ## Rechecks with other stories
 
-The specification read HF-907 and HF-904 at `09dfeb0` and `cc90a34`. Neither is merged, and none of their code is copied. Repeat each row on the tree that holds both changes.
+The specification read HF-907 and HF-904 at `09dfeb0` and `cc90a34`. None of their code is copied. Both were merged into main before this story. Their two rows were checked on the merged tree by the correctness review: the merged statements do not contradict this story, and the installer, hook and guidance checks pass. The other rows are open.
 
 | Story | What to do |
 | --- | --- |
