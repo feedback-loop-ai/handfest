@@ -666,9 +666,9 @@ fn load_verify_revocations(
 fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
-        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
-            "invalid_ledger"
-        }
+        LedgerError::Integrity(_)
+        | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. } => "invalid_ledger",
         LedgerError::Witness(_) => "witness_error",
         LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
             "storage_error"

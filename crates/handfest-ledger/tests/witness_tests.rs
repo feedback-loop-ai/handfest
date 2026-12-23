@@ -21,6 +21,9 @@ use handfest_ledger::{
     CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
 
 const NOW: i64 = 1_764_000_000;
 
@@ -273,7 +276,9 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (chain, req, root_key, actor_key) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
-    let sql = SqliteLedger::open(&db_path).unwrap();
+    let sql = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         sql,
         witness.clone(),
@@ -294,7 +299,6 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
         .evaluate_and_record(&chain, &deny_req, &VerifiedFacts::new(), NOW + 1)
         .unwrap();
     assert!(matches!(v2, Verdict::Deny { .. }));
-
     ledger
         .record_denial(Vec::new(), &deny_req, NOW + 2, "pre-gate deny".to_string())
         .unwrap();
@@ -328,9 +332,10 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
 fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_errors() {
     let (chain, req, root_key, _actor_key) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
-    let sql = SqliteLedger::open_in_memory().unwrap();
+    let sql = SqliteLedger::open_in_memory()
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
     let mut ledger = AnchoredLedger::new(sql, witness.clone(), WitnessPolicy::SyncStrict).unwrap();
-
     // Pre-receipt revocation anchors with receipt_seq == 0 and EMPTY_RECEIPT_TIP_HASH.
     let rev0 = make_revocation(&root_key, b"rev0", NOW - 10, "before any receipt");
     ledger.record_revocation(&rev0, "deadbeef").unwrap();
@@ -340,7 +345,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(cp0.receipt_hash, EMPTY_RECEIPT_TIP_HASH);
     assert_eq!(cp0.revocation_seq, 1);
     assert!(cp0.revocation_tip_hash.is_some());
-
     // Deny does NOT anchor.
     let deny_req = ActionRequest {
         action: "forbidden.action".to_string(),
@@ -351,7 +355,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         .unwrap();
     assert!(matches!(v_deny, Verdict::Deny { .. }));
     assert_eq!(witness.anchor_count(), 1);
-
     // Permit anchors.
     let (v_permit, r_permit) = ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 1)
@@ -364,7 +367,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(cp1.revocation_seq, 1);
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
     assert_eq!(witness.verified_count(), 2);
-
     // Witness failure on Permit fails closed.
     witness.set_fail_anchor(Some(WitnessError::Backend("calendar down".to_string())));
     let err = ledger
@@ -374,7 +376,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         err,
         LedgerError::Witness(WitnessError::Backend(_))
     ));
-
     // Witness failure on record_revocation fails closed.
     let rev1 = make_revocation(&root_key, b"rev1", NOW + 3, "failed witness");
     let rev_err = ledger.record_revocation(&rev1, "00112233").unwrap_err();
@@ -383,7 +384,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         LedgerError::Witness(WitnessError::Backend(_))
     ));
     witness.set_fail_anchor(None);
-
     // Witness returning mismatched kind fails closed without persisting.
     let bad_kind = WitnessProof {
         witness_kind: "wrong-kind".to_string(),
@@ -400,7 +400,6 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         LedgerError::Witness(WitnessError::KindMismatch { .. })
     ));
     assert_eq!(ledger.checkpoint_count().unwrap(), 2);
-
     // Verify failure propagates cleanly.
     witness.set_override_proof(None);
     witness.set_fail_verify(Some(WitnessError::VerificationFailed("tampered".into())));
@@ -451,7 +450,9 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     ));
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
+        SqliteLedger::open(&db_path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn),
         witness.clone(),
         WitnessPolicy::BatchEvery {
             every_n_receipts: 2,
@@ -460,7 +461,6 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         &sidecar,
     )
     .unwrap();
-
     ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
@@ -468,12 +468,10 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     let rev1 = make_revocation(&root_key, b"b1", NOW + 1, "batch deferred");
     ledger.record_revocation(&rev1, "aabb").unwrap();
     assert_eq!(witness.anchor_count(), 0);
-
     ledger
         .evaluate_and_record(&chain, &deny_req, &VerifiedFacts::new(), NOW + 2)
         .unwrap();
     assert_eq!(witness.anchor_count(), 0);
-
     ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 3)
         .unwrap();
@@ -483,7 +481,9 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     drop(ledger);
     let witness2 = RecordingWitness::new("mock");
     let mut reopened = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
+        SqliteLedger::open(&db_path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn),
         witness2.clone(),
         WitnessPolicy::BatchEvery {
             every_n_receipts: 2,

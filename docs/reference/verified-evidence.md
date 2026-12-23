@@ -232,6 +232,9 @@ fn classify_ledger_error(err: &handfest_ledger::LedgerError) -> &'static str {
         handfest_ledger::LedgerError::RevocationEvidenceBindingMismatch => {
             "revocation_evidence_binding_mismatch"
         }
+        handfest_ledger::LedgerError::RevocationAuthentication { .. } => {
+            "revocation_authentication"
+        }
         handfest_ledger::LedgerError::QuotaAccounting(_) => "quota_accounting",
         handfest_ledger::LedgerError::Witness(_) => "witness",
     }

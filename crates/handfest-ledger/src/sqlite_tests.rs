@@ -13,6 +13,10 @@ use crate::preflight::{active_writer_count, defer_fd_for_test, deferred_fd_count
 
 use super::*;
 
+#[path = "../tests/support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
+
 fn sample_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, VerifiedFacts, i64) {
     sample_chain_and_req_with_limit(10)
 }
@@ -1077,7 +1081,9 @@ fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit
     let chain_ids: Vec<MandateId> = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
 
     // Initialize the database and open the worker's ledger before acquiring the write lock.
-    let mut worker_ledger = SqliteLedger::open(&db_path).unwrap();
+    let mut worker_ledger = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
 
     let rev = VerifiedRevocation::legacy(
         RevocationAst::new(

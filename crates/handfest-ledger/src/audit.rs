@@ -1,4 +1,6 @@
-//! SQLite integrity verification and [`TrackRecord`] projection helpers.
+//! Structural SQLite integrity verification and [`TrackRecord`] projection helpers.
+//!
+//! Everything here is structural: stored revocation signatures are not checked.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -287,8 +289,7 @@ fn verify_and_project_in_conn<F: FnOnce()>(
     verify_sqlite_sequence_hwm(conn, "receipts", expected_seq - 1)?;
     verify_quota_calls_consistency(conn, &expected_calls)?;
     verify_quota_sums_consistency(conn, &expected_calls)?;
-    let (stored, _) =
-        verify_and_load_revocations_inner(conn, proj.revocation_hashes.as_deref_mut())?;
+    let stored = verify_and_load_revocations_inner(conn, proj.revocation_hashes.as_deref_mut())?;
     if let Some(out) = proj.stored_revocations.as_deref_mut() {
         *out = stored;
     }
