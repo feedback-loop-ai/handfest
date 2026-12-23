@@ -5,12 +5,21 @@ HF-203 lets a server enforce a [profiled grant](../guides/domain-profiles.md) on
 | Revision | Full SHA |
 | --- | --- |
 | Planning base | `30965c255a88e464cb2a617bd68793737eaaa050` |
-| Last change to code and tests, gates and coverage measured here | `f55d43e9094ea0d0cc47ff20403db61247aaa097` |
+| Last change to code and tests, gates and coverage measured here | `5fca98d8bfb5bc39ab5e0f428f392d96af1a9e53` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record and task marks only. The first review found two defects of medium severity. `f55d43e` closes both, and no review has judged that commit yet:
+Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record only.
+
+The first review found two defects of medium severity. `f55d43e` closes both, and the second review confirmed that:
 
 * The example opened its ledger without the authenticator of stored revocations, so the first recorded revocation made every call an error. Nothing was permitted by it. The example server now opens the ledger itself, and its tests go through that same constructor.
 * No test showed that a permit's checkpoint is kept where a witnessed ledger holds its checkpoints in memory. `a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory` shows it.
+
+The second review, at `e91646a`, found one more of medium severity. `5fca98d` was made after that review and answers it:
+
+* The guide said that a view which returns `FactsUnavailable` always gives a denial. That is false for grants that need no field: they are decided as if the source had answered, and a permit is charged and used. The guide, the document check and the Rust documentation now say so, and `a_failed_source_neither_refuses_nor_exempts_grants_that_need_no_fact` shows it.
+* The behaviour is unchanged. [HF-202](../../specs/075-hf-202/plan.md) approved it for `decide_profiled`: with no needed field a failure "marks nothing and changes nothing". The alternative is a gate that refuses every failed source. It is stricter, but it would give the gate and `decide_profiled` different decisions on the same inputs, and a refusal that the recorded inputs do not explain. A server that wants it returns an error from its use, or `ViewUnavailable` when it opens the view.
+
+The same commit answers two notes: the guide's example looks the resource up within the caller's tenant, and `with_revocations` says that a second call replaces the first set. One finding of low severity stays open: the signed chain, terms and policy of `write_resource_tests` and `resource_ledger_tests` are written twice. A shared home needs a new test support file or a change to the existing `tests/common/mod.rs`, and the approved [list of files](../../specs/076-hf-203/repos.yaml) holds neither.
 
 ## Result
 
@@ -21,7 +30,7 @@ Every result was observed on 23 December 2026 by the implementer, with synthetic
 | SC-003 | Met | `resource_ledger_tests`, `a_version_1_ledger_is_refused_by_every_method_and_keeps_its_bytes`, `resource_gate_ledger_tests` |
 | SC-004 | Met | `resource_gate_order_tests`, and `resource_judgment_tests` in core |
 | SC-005 | Met | `a_child_that_may_read_a_code_reads_nothing_else`, `a_child_widened_from_code_to_body_is_refused_and_recorded` |
-| SC-006 | Met | `a_resource_that_cannot_be_opened_is_a_recorded_refusal_judged_again`, `every_observation_refusal_is_recorded_without_a_charge_or_a_use`, `a_fact_that_becomes_stale_before_the_commit_is_refused`, `an_exhausted_limit_is_refused_after_its_last_charge` |
+| SC-006 | Met | `a_resource_that_cannot_be_opened_is_a_recorded_refusal_judged_again`, `every_observation_refusal_is_recorded_without_a_charge_or_a_use`, `a_fact_that_becomes_stale_before_the_commit_is_refused`, `an_exhausted_limit_is_refused_after_its_last_charge`, `a_failed_source_neither_refuses_nor_exempts_grants_that_need_no_fact` |
 | SC-007 | Met | `the_view_holds_the_resource_from_before_the_observation_until_the_call_ends`, `a_change_beside_a_snapshot_view_alters_neither_the_decision_nor_the_data` |
 | SC-008 | Met | `a_call_that_completes_during_the_observation_takes_the_last_charge`, `a_revocation_recorded_during_the_observation_refuses_the_call`, `a_write_from_the_clock_of_the_commit_finds_the_ledger_busy` |
 | SC-009 | Met | The documentation tests of `Operation` and `Permit` |
@@ -39,8 +48,9 @@ Every result was observed on 23 December 2026 by the implementer, with synthetic
 | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
 | The same with `--all-features` | 0 | |
 | `cargo clippy -p handfest-core --all-targets --no-default-features --locked --offline -- -D warnings` | 0 | |
-| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 1919 |
-| The same with `--all-features` | 0 | 1942 |
+| `cargo test --workspace --locked --offline --no-fail-fast`, second run | 0 | 1920 |
+| The first run of the same command, under load | 101 | 1919, and [1 failed](#three-tests-outside-this-story-that-failed-under-load) |
+| The same with `--all-features` | 0 | 1943 |
 | `cargo check -p handfest-core --no-default-features --locked --offline` | 0 | |
 | The same with `--target thumbv7em-none-eabihf` | 0 | |
 | `cargo test -p handfest-core --no-default-features --locked --offline` | 0 | |
@@ -48,7 +58,7 @@ Every result was observed on 23 December 2026 by the implementer, with synthetic
 | `python3 -I scripts/check-hf203-documents.py` and `check-hf202-documents.py`, also with `--self-test` | 0 | |
 | `git diff --exit-code` from the planning base for the example definitions, the core and ledger fixtures and all Cargo files | 0 | |
 
-No test failed or was ignored in these runs. No existing test file is changed or removed. The largest production file that this story changed is ledger `lib.rs` with 769 lines, and the largest test file is `resource_gate_tests.rs` with 1,085.
+No test was ignored in these runs, and one outside this story failed in the first. No existing test file is changed or removed. The largest production file that this story changed is ledger `lib.rs` with 769 lines, and the largest test file is `resource_gate_tests.rs` with 1,108.
 
 The example answers the first read of a code and shows its length alone. It refuses the second as `profile_calls_exhausted` and the read of the text as `profile_action_not_allowed`. The refused text was not opened.
 
@@ -60,9 +70,11 @@ The added lines that name HF-907 or HF-911 are those of this record and one list
 
 A checkpoint file that cannot be published after the commit cannot be arranged from outside the ledger: an obstructed mark file still lets the append succeed. So the integration test covers a witness that refuses and an obstructed staged file. The failure after the commit is injected in `a_commit_that_reports_an_error_after_it_persisted_gives_no_permit_and_keeps_both`, and given to the gate by a wrapper that returns `CheckpointUnpublished`.
 
-### Two tests outside this story that failed under load
+### Three tests outside this story that failed under load
 
-An earlier instrumented default run, at `a8a8e34`, shared eight cores with the guard trials below. Two ledger tests failed there, each with `ledger busy: ... could not be read within the 5 s wait for writers`: `readers_beside_an_upgrade_wait_and_see_one_whole_format` and `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`. Both passed then with all features, in both workspace runs above and in both instrumented runs at `f55d43e`. This story changes neither. They belong to the ledger's read path (HF-110 and earlier). Whether they need a longer wait is for HF-103 to judge.
+`hf108_concurrent_mixed_chains_charge_one_permit` in `trust_ledger_tests` failed in the first default run at `5fca98d`: six of its eight writers got `Storage("database is locked")`. The machine has eight cores and had a load average above 30. The test passed in the second default run, in the run with all features and in both instrumented runs. Alone under the same load it passed 12 of 12 times at the planning base and 12 of 12 times at `5fca98d`, in 0.6 to 0.7 seconds on both. The test file is unchanged from the base. It belongs to HF-108, and its wait under load is for HF-103 to judge.
+
+An earlier instrumented default run, at `a8a8e34`, shared eight cores with the guard trials below. Two ledger tests failed there, each with `ledger busy: ... could not be read within the 5 s wait for writers`: `readers_beside_an_upgrade_wait_and_see_one_whole_format` and `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`. Both passed then with all features, and in every run at `5fca98d`. This story changes neither. They belong to the ledger's read path (HF-110 and earlier). Whether they need a longer wait is for HF-103 to judge.
 
 ## Coverage of changed code
 
@@ -79,6 +91,19 @@ Measured with `cargo +nightly-2026-10-22 llvm-cov --branch --workspace --all-tar
 | `write_resource.rs:111`, the last hook of a plain ledger | It settles a guard, and the hook before it never makes one. The type requires it |
 
 `crates/handfest-pep/src/lib.rs` and `crates/handfest-ledger/src/resource.rs` have no coverage record. They hold declarations only.
+
+## Diagnostics of the rejected programs
+
+Stable rustdoc does not check the error code of a `compile_fail` program. These are the diagnostics of the pinned compiler, rustc 1.98.0, at `5fca98d`. They were read on a copy in which the six programs are ordinary documentation tests. Each gave exactly one error. If a program is later rejected for another reason, compare it with this table.
+
+| Program | Diagnostic |
+| --- | --- |
+| `Operation` (line 40) | `E0560`: struct `Operation` has no field named `actor_key` |
+| `Operation` (line 51) | `E0560`: struct `Operation` has no field named `tenant` |
+| `Operation` (line 62) | `E0560`: struct `Operation` has no field named `facts` |
+| `Permit` (line 126) | `E0451`: fields `receipt`, `operation` and `call` of struct `handfest_pep::Permit` are private |
+| `Permit` (line 143) | `E0277`: the trait bound `handfest_pep::Permit<'_>: Clone` is not satisfied |
+| `Permit` (line 169) | `E0521`: borrowed data escapes outside of closure |
 
 ## Guard removals
 
@@ -173,6 +198,8 @@ The trials found two gaps in the tests and the review a third, all closed. A ref
 | Accept a version 1 layout for writing | `de4fa53` | `resource_gate_ledger_tests` | `a_version_1_ledger_does_not_open_for_the_gate_and_keeps_its_bytes` | `tests/resource_gate_ledger_tests.rs:168` |
 | Do not keep a checkpoint held in memory | `f55d43e` | `resource_ledger_tests` | `a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory` | `tests/resource_ledger_tests.rs:251` |
 | Example: open the ledger without the authenticator | `f55d43e` | `resource_example_tests` | `both_adapters_decide_record_charge_and_answer_alike` | `tests/resource_example_tests.rs:273` |
+| Refuse every failed source as a resource that cannot be opened | `5fca98d` | `resource_gate_tests` | `a_failed_source_neither_refuses_nor_exempts_grants_that_need_no_fact`, `every_observation_refusal_is_recorded_without_a_charge_or_a_use` and 1 more | `tests/resource_gate_tests.rs:737` |
+| Decide and charge twice where the grants need no field | `5fca98d` | `resource_gate_tests` | `a_failed_source_neither_refuses_nor_exempts_grants_that_need_no_fact` | `tests/resource_gate_tests.rs:737` |
 
 The document checks show the same for each statement, false sentence and macro with `--self-test`.
 
@@ -202,5 +229,5 @@ HF-907 and HF-904 were read at `09dfeb0` and `cc90a34`. None of their code is co
 
 Both are refreshed once before the release rehearsal.
 
-* [Product brief](../product-brief.md), lines 130 (HF-203 row), 136, 252 (contract of an embedded server), 272 (`handfest-core`), 274 (`handfest-ledger`), 275 (`handfest-pep`), 278 (`handfest-http`) and 288 (embedded resource authorization). Its line links into core `gate.rs` on 272 and 287 and into ledger `write.rs` on 44 and 327 shift.
+* [Product brief](../product-brief.md), lines 130 (the stories it builds on), 136 (HF-203 row), 252 (contract of an embedded server), 272 (`handfest-core`), 274 (`handfest-ledger`), 275 (`handfest-pep`), 278 (`handfest-http`) and 288 (embedded resource authorization). Its line links into core `gate.rs` on 272 and 287 and into ledger `write.rs` on 44 and 327 shift.
 * [P-256 review packet](p256-review-packet.md): the digest rows and expected results of core `gate.rs` and `gate/evaluation.rs`, on lines 172, 173, 218 and 219. Its file list does not name `gate/evaluation/scope.rs`, which takes checks out of a listed file. `scripts/check-review-packet.py` already fails at the planning base.
