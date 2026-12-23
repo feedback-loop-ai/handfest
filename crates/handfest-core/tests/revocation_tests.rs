@@ -63,7 +63,7 @@ fn make_mandate(
     }
     .build()
     .expect("valid mandate");
-    VerifiedMandate { ast, proof }
+    VerifiedMandate::legacy(ast, proof)
 }
 
 fn make_revocation(
@@ -77,7 +77,7 @@ fn make_revocation(
     let proof = proof_for(&by, valid_from, valid_until);
     let ast = RevocationAst::new(by, target, effective_at, reason.map(str::to_string))
         .expect("valid revocation");
-    VerifiedRevocation { ast, proof }
+    VerifiedRevocation::legacy(ast, proof)
 }
 
 fn sample_three_hop_chain() -> (
@@ -721,4 +721,632 @@ fn key_kill_switch_defends_against_cyclic_delegation() {
             handfest_core::ast::MIN_RFC3339_TIMESTAMP - 1
         ))
     );
+}
+
+fn us1_times() -> [i64; 6] {
+    [
+        ts("2026-11-26T10:04:59Z"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:08:00Z"),
+        ts("2026-11-26T10:10:00Z"),
+        ts("2026-11-26T10:15:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    ]
+}
+
+fn singleton_snapshot(rev: VerifiedRevocation) -> RevocationSnapshot {
+    let mut snap = RevocationSnapshot::new();
+    snap.insert(rev).expect("valid revocation");
+    snap
+}
+
+fn build_order_and_grouping_variants(
+    early: &VerifiedRevocation,
+    late: &VerifiedRevocation,
+    third: &VerifiedRevocation,
+) -> Vec<RevocationSnapshot> {
+    let mut direct_early_late = RevocationSnapshot::new();
+    direct_early_late.insert(early.clone()).unwrap();
+    direct_early_late.insert(late.clone()).unwrap();
+
+    let mut direct_late_early = RevocationSnapshot::new();
+    direct_late_early.insert(late.clone()).unwrap();
+    direct_late_early.insert(early.clone()).unwrap();
+
+    let mut ext_early_late = singleton_snapshot(early.clone());
+    ext_early_late.extend_from(&singleton_snapshot(late.clone()));
+
+    let mut ext_late_early = singleton_snapshot(late.clone());
+    ext_late_early.extend_from(&singleton_snapshot(early.clone()));
+
+    let mut group_left = singleton_snapshot(late.clone());
+    group_left.extend_from(&singleton_snapshot(third.clone()));
+    group_left.extend_from(&singleton_snapshot(early.clone()));
+
+    let mut inner = singleton_snapshot(third.clone());
+    inner.extend_from(&singleton_snapshot(early.clone()));
+    let mut group_right = singleton_snapshot(late.clone());
+    group_right.extend_from(&inner);
+
+    let mut group_early_first = singleton_snapshot(early.clone());
+    group_early_first.extend_from(&singleton_snapshot(late.clone()));
+    group_early_first.extend_from(&singleton_snapshot(third.clone()));
+
+    vec![
+        direct_early_late,
+        direct_late_early,
+        ext_early_late,
+        ext_late_early,
+        group_left,
+        group_right,
+        group_early_first,
+    ]
+}
+
+fn assert_us1_matrix_for_target(
+    chain: &[VerifiedMandate],
+    req: &ActionRequest,
+    early: &VerifiedRevocation,
+    late: &VerifiedRevocation,
+    third: &VerifiedRevocation,
+    expected_deny: &DenyReason,
+) {
+    let times = us1_times();
+    let expected_reason = expected_deny.to_string();
+    let variants = build_order_and_grouping_variants(early, late, third);
+
+    for snap in &variants {
+        assert_eq!(
+            snap.len(),
+            1,
+            "expected one representative per RevocationId"
+        );
+        let (_, retained) = snap.iter().next().expect("non-empty snapshot");
+        assert_eq!(retained.proof.valid_from, early.proof.valid_from);
+
+        assert_eq!(check_chain_revocations(chain, snap, times[0]), Ok(()));
+        let (v0, _) = authorize_with_revocations(
+            chain,
+            req,
+            &VerifiedFacts::new(),
+            &QuotaSnapshot::default(),
+            snap,
+            times[0],
+            None,
+        );
+        assert_eq!(v0, Verdict::Permit);
+
+        for &t in &times[1..] {
+            assert_eq!(
+                check_chain_revocations(chain, snap, t),
+                Err(expected_deny.clone())
+            );
+            let (v, _) = authorize_with_revocations(
+                chain,
+                req,
+                &VerifiedFacts::new(),
+                &QuotaSnapshot::default(),
+                snap,
+                t,
+                None,
+            );
+            assert_eq!(
+                v,
+                Verdict::Deny {
+                    reason: expected_reason.clone()
+                }
+            );
+        }
+
+        // Rewind to 10:04:59Z after 10:25:00Z with the same evidence and initial quotas -> Permit.
+        assert_eq!(check_chain_revocations(chain, snap, times[0]), Ok(()));
+        let (v_rewind, _) = authorize_with_revocations(
+            chain,
+            req,
+            &VerifiedFacts::new(),
+            &QuotaSnapshot::default(),
+            snap,
+            times[0],
+            None,
+        );
+        assert_eq!(v_rewind, Verdict::Permit);
+    }
+}
+
+#[test]
+fn earliest_cutoff_mandate_and_key_targets_all_us1_times_orders_and_rewind() {
+    let (alice, _bob, _carol, agent, chain) = sample_three_hop_chain();
+    let m0_id = chain[0].ast.mandate_id();
+    let req = ActionRequest {
+        actor_key: agent.key().clone(),
+        action: "git.pr.merge".to_string(),
+        resource_kind: "repo".to_string(),
+        resource_id: "feedback-loop-ai/handfest".to_string(),
+    };
+    let eff = ts("2026-11-26T10:00:00Z");
+
+    let m_early = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("stop mandate"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:08:00Z"),
+    );
+    let m_late = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("stop mandate"),
+        ts("2026-11-26T10:15:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    let m_third = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("stop mandate"),
+        ts("2026-11-26T10:20:00Z"),
+        ts("2026-11-26T10:30:00Z"),
+    );
+    let m_rev_id = m_early.ast.revocation_id();
+    assert_eq!(m_rev_id, m_late.ast.revocation_id());
+    assert_eq!(m_rev_id, m_third.ast.revocation_id());
+    assert_us1_matrix_for_target(
+        &chain,
+        &req,
+        &m_early,
+        &m_late,
+        &m_third,
+        &DenyReason::MandateRevoked {
+            hop: 0,
+            mandate_id: m0_id,
+            revocation_id: m_rev_id,
+        },
+    );
+
+    let k_early = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(agent.key().clone()),
+        eff,
+        Some("stop key"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:08:00Z"),
+    );
+    let k_late = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(agent.key().clone()),
+        eff,
+        Some("stop key"),
+        ts("2026-11-26T10:15:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    let k_third = make_revocation(
+        alice,
+        RevocationTarget::Key(agent.key().clone()),
+        eff,
+        Some("stop key"),
+        ts("2026-11-26T10:20:00Z"),
+        ts("2026-11-26T10:30:00Z"),
+    );
+    let k_rev_id = k_early.ast.revocation_id();
+    assert_eq!(k_rev_id, k_late.ast.revocation_id());
+    assert_us1_matrix_for_target(
+        &chain,
+        &req,
+        &k_early,
+        &k_late,
+        &k_third,
+        &DenyReason::KeyRevoked {
+            hop: 2,
+            key_id: agent.key().clone(),
+            revocation_id: k_rev_id,
+        },
+    );
+}
+
+fn assert_tie_control_pair(
+    chain: &[VerifiedMandate],
+    first: &VerifiedRevocation,
+    second: &VerifiedRevocation,
+    cutoff: i64,
+    expected_deny: &DenyReason,
+) {
+    let single = singleton_snapshot(first.clone());
+    assert_eq!(check_chain_revocations(chain, &single, cutoff - 1), Ok(()));
+    assert_eq!(
+        check_chain_revocations(chain, &single, cutoff),
+        Err(expected_deny.clone())
+    );
+
+    let mut direct = RevocationSnapshot::new();
+    direct.insert(first.clone()).unwrap();
+    direct.insert(second.clone()).unwrap();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct.iter().next().unwrap().1.proof, first.proof);
+
+    let mut merged = singleton_snapshot(first.clone());
+    merged.extend_from(&singleton_snapshot(second.clone()));
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged.iter().next().unwrap().1.proof, first.proof);
+
+    for snap in [&direct, &merged] {
+        assert_eq!(check_chain_revocations(chain, snap, cutoff - 1), Ok(()));
+        assert_eq!(
+            check_chain_revocations(chain, snap, cutoff),
+            Err(expected_deny.clone())
+        );
+    }
+}
+
+#[test]
+fn tied_cutoffs_retain_incumbent_and_match_single_statement_controls() {
+    let (alice, _bob, _carol, agent, chain) = sample_three_hop_chain();
+    let m0_id = chain[0].ast.mandate_id();
+
+    let eff = ts("2026-11-26T10:00:00Z");
+    let vf = ts("2026-11-26T10:05:00Z");
+    let vu = ts("2026-11-26T10:08:00Z");
+    let exact = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("tie-exact"),
+        vf,
+        vu,
+    );
+    let exact_deny = DenyReason::MandateRevoked {
+        hop: 0,
+        mandate_id: m0_id,
+        revocation_id: exact.ast.revocation_id(),
+    };
+    assert_tie_control_pair(&chain, &exact, &exact, vf, &exact_deny);
+
+    let mut eq_a = exact.clone();
+    eq_a.proof.anchor_id = "anchor-incumbent".to_string();
+    let mut eq_b = exact;
+    eq_b.proof.anchor_id = "anchor-incoming".to_string();
+    assert_tie_control_pair(&chain, &eq_a, &eq_b, vf, &exact_deny);
+    assert_tie_control_pair(&chain, &eq_b, &eq_a, vf, &exact_deny);
+
+    let common_eff = ts("2026-11-26T10:12:00Z");
+    let mut early_start = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        common_eff,
+        Some("common-eff"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:20:00Z"),
+    );
+    early_start.proof.anchor_id = "anchor-early-start".to_string();
+    let mut later_start = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        common_eff,
+        Some("common-eff"),
+        ts("2026-11-26T10:09:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    later_start.proof.anchor_id = "anchor-later-start".to_string();
+    let eff_deny = DenyReason::MandateRevoked {
+        hop: 0,
+        mandate_id: m0_id,
+        revocation_id: early_start.ast.revocation_id(),
+    };
+    assert_tie_control_pair(&chain, &early_start, &later_start, common_eff, &eff_deny);
+    assert_tie_control_pair(&chain, &later_start, &early_start, common_eff, &eff_deny);
+
+    let mut key_early_start = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(agent.key().clone()),
+        common_eff,
+        Some("common-eff-key"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:20:00Z"),
+    );
+    key_early_start.proof.anchor_id = "anchor-key-early-start".to_string();
+    let mut key_later_start = make_revocation(
+        alice,
+        RevocationTarget::Key(agent.key().clone()),
+        common_eff,
+        Some("common-eff-key"),
+        ts("2026-11-26T10:09:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    key_later_start.proof.anchor_id = "anchor-key-later-start".to_string();
+    let key_eff_deny = DenyReason::KeyRevoked {
+        hop: 2,
+        key_id: agent.key().clone(),
+        revocation_id: key_early_start.ast.revocation_id(),
+    };
+    assert_tie_control_pair(
+        &chain,
+        &key_early_start,
+        &key_later_start,
+        common_eff,
+        &key_eff_deny,
+    );
+    assert_tie_control_pair(
+        &chain,
+        &key_later_start,
+        &key_early_start,
+        common_eff,
+        &key_eff_deny,
+    );
+}
+
+#[test]
+fn unrelated_unauthorized_and_separate_applicable_ids() {
+    let (alice, bob, _carol, _agent, chain) = sample_three_hop_chain();
+    let eve = actor(ActorKind::Human, "Eve", key('e'));
+    let m0_id = chain[0].ast.mandate_id();
+    let m1_id = chain[1].ast.mandate_id();
+    let t_before = ts("2026-11-26T10:04:59Z");
+    let t_at = ts("2026-11-26T10:05:00Z");
+
+    let dup_early = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        ts("2026-11-26T10:00:00Z"),
+        Some("dup"),
+        t_at,
+        ts("2026-11-26T10:08:00Z"),
+    );
+    let dup_late = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        ts("2026-11-26T10:00:00Z"),
+        Some("dup"),
+        ts("2026-11-26T10:15:00Z"),
+        ts("2026-11-26T10:25:00Z"),
+    );
+    let unrelated = make_revocation(
+        alice,
+        RevocationTarget::Mandate(MandateId::sha256(b"unrelated-mandate")),
+        ts("2026-11-26T10:00:00Z"),
+        None,
+        ts("2026-11-26T10:00:00Z"),
+        ts("2026-11-26T10:03:00Z"),
+    );
+    let unauthorized = make_revocation(
+        eve,
+        RevocationTarget::Mandate(m0_id),
+        ts("2026-11-26T10:00:00Z"),
+        None,
+        ts("2026-11-26T10:00:00Z"),
+        ts("2026-11-26T10:03:00Z"),
+    );
+
+    let mut snap = RevocationSnapshot::new();
+    let dup_id = snap.insert(dup_late).unwrap();
+    snap.insert(dup_early).unwrap();
+    snap.insert(unrelated).unwrap();
+    snap.insert(unauthorized).unwrap();
+    assert_eq!(snap.len(), 3);
+    assert_eq!(check_chain_revocations(&chain, &snap, t_before), Ok(()));
+    assert_eq!(
+        check_chain_revocations(&chain, &snap, t_at),
+        Err(DenyReason::MandateRevoked {
+            hop: 0,
+            mandate_id: m0_id,
+            revocation_id: dup_id,
+        })
+    );
+
+    // Separate applicable ID revokes chain while duplicated ID is ineligible at 10:04:59Z.
+    let separate_m1 = make_revocation(
+        bob,
+        RevocationTarget::Mandate(m1_id),
+        ts("2026-11-26T10:00:00Z"),
+        Some("early-hop1"),
+        ts("2026-11-26T10:00:00Z"),
+        ts("2026-11-26T10:03:00Z"),
+    );
+    let separate_m1_id = snap.insert(separate_m1).unwrap();
+    assert_eq!(
+        check_chain_revocations(&chain, &snap, t_before),
+        Err(DenyReason::MandateRevoked {
+            hop: 1,
+            mandate_id: m1_id,
+            revocation_id: separate_m1_id,
+        })
+    );
+    // At 10:05:00Z root-first hop order puts hop 0 ahead of hop 1.
+    assert_eq!(
+        check_chain_revocations(&chain, &snap, t_at),
+        Err(DenyReason::MandateRevoked {
+            hop: 0,
+            mandate_id: m0_id,
+            revocation_id: dup_id,
+        })
+    );
+}
+
+fn assert_competing_id_orders(
+    chain: &[VerifiedMandate],
+    base: &RevocationSnapshot,
+    a: &VerifiedRevocation,
+    b: &VerifiedRevocation,
+    now: i64,
+    expected: &DenyReason,
+) -> RevocationSnapshot {
+    assert_ne!(a.ast.revocation_id(), b.ast.revocation_id());
+    let mut last = base.clone();
+    for (first, second) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+        let mut s = base.clone();
+        s.insert(first).unwrap();
+        s.insert(second).unwrap();
+        assert_eq!(
+            check_chain_revocations(chain, &s, now),
+            Err(expected.clone())
+        );
+        last = s;
+    }
+    last
+}
+
+#[test]
+fn competing_applicable_distinct_ids_pin_hop_target_and_id_precedence() {
+    let (alice, bob, _carol, _agent, chain) = sample_three_hop_chain();
+    let m0_id = chain[0].ast.mandate_id();
+    let t_at = ts("2026-11-26T10:05:00Z");
+    let t_end = ts("2026-11-26T10:10:00Z");
+    let eff = ts("2026-11-26T10:00:00Z");
+
+    let to_key_rev = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(bob.key().clone()),
+        eff,
+        None,
+        t_at,
+        t_end,
+    );
+    let mut to_base = RevocationSnapshot::new();
+    let to_key_id = to_base.insert(to_key_rev).unwrap();
+    assert_eq!(
+        check_chain_revocations(&chain, &to_base, t_at),
+        Err(DenyReason::KeyRevoked {
+            hop: 0,
+            key_id: bob.key().clone(),
+            revocation_id: to_key_id,
+        })
+    );
+
+    let from_key_a = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(alice.key().clone()),
+        eff,
+        Some("from-key-alpha"),
+        t_at,
+        t_end,
+    );
+    let from_key_b = make_revocation(
+        alice.clone(),
+        RevocationTarget::Key(alice.key().clone()),
+        eff,
+        Some("from-key-beta"),
+        t_at,
+        t_end,
+    );
+    let min_from_key_id = from_key_a
+        .ast
+        .revocation_id()
+        .min(from_key_b.ast.revocation_id());
+    let base = assert_competing_id_orders(
+        &chain,
+        &to_base,
+        &from_key_a,
+        &from_key_b,
+        t_at,
+        &DenyReason::KeyRevoked {
+            hop: 0,
+            key_id: alice.key().clone(),
+            revocation_id: min_from_key_id,
+        },
+    );
+
+    let mandate_a = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("reason-alpha"),
+        t_at,
+        t_end,
+    );
+    let mandate_b = make_revocation(
+        alice,
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("reason-beta"),
+        t_at,
+        t_end,
+    );
+    let min_id = mandate_a
+        .ast
+        .revocation_id()
+        .min(mandate_b.ast.revocation_id());
+    assert_competing_id_orders(
+        &chain,
+        &base,
+        &mandate_a,
+        &mandate_b,
+        t_at,
+        &DenyReason::MandateRevoked {
+            hop: 0,
+            mandate_id: m0_id,
+            revocation_id: min_id,
+        },
+    );
+}
+
+#[test]
+fn same_id_admission_validates_before_lookup_and_preserves_snapshot() {
+    let (alice, _bob, _carol, _agent, chain) = sample_three_hop_chain();
+    let m0_id = chain[0].ast.mandate_id();
+    let eff = ts("2026-11-26T10:00:00Z");
+    let t_earlier = ts("2026-11-26T10:02:00Z");
+
+    let valid = make_revocation(
+        alice.clone(),
+        RevocationTarget::Mandate(m0_id),
+        eff,
+        Some("admission-check"),
+        ts("2026-11-26T10:05:00Z"),
+        ts("2026-11-26T10:08:00Z"),
+    );
+
+    let mut empty_window = valid.clone();
+    empty_window.proof.valid_from = t_earlier;
+    empty_window.proof.valid_until = t_earlier;
+
+    let wrong_key = key('e');
+    let mut bad_signer = valid.clone();
+    bad_signer.proof.valid_from = t_earlier;
+    bad_signer.proof.signer_key = wrong_key.clone();
+
+    let mut bad_kind = valid.clone();
+    bad_kind.proof.valid_from = t_earlier;
+    bad_kind.proof.actor_kind = ActorKind::Agent;
+
+    let cases = [
+        (
+            empty_window,
+            RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow {
+                valid_from: t_earlier,
+                valid_until: t_earlier,
+            }),
+        ),
+        (
+            bad_signer,
+            RevocationProofError::SignerMismatch {
+                proof_key: wrong_key,
+                by_key: alice.key().clone(),
+            },
+        ),
+        (
+            bad_kind,
+            RevocationProofError::ActorKindMismatch {
+                proof_kind: ActorKind::Agent,
+                by_kind: ActorKind::Human,
+            },
+        ),
+    ];
+
+    for (invalid, expected_err) in cases {
+        assert_eq!(invalid.ast.revocation_id(), valid.ast.revocation_id());
+
+        let mut with_valid = singleton_snapshot(valid.clone());
+        let before = with_valid.clone();
+        assert_eq!(
+            with_valid.insert(invalid.clone()),
+            Err(expected_err.clone())
+        );
+        assert_eq!(with_valid, before);
+
+        let mut empty = RevocationSnapshot::new();
+        assert_eq!(empty.insert(invalid), Err(expected_err));
+        assert!(empty.is_empty());
+        assert_eq!(empty.insert(valid.clone()), Ok(valid.ast.revocation_id()));
+        assert_eq!(empty.len(), 1);
+    }
 }

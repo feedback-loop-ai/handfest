@@ -1372,30 +1372,6 @@ fn push_ssh_field(buf: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 #[cfg(unix)]
-fn encode_b64_fixture(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-#[cfg(unix)]
 fn build_ssh_sk_fixtures(
     dir: &std::path::Path,
     sk: &ed25519_dalek::SigningKey,
@@ -1415,15 +1391,16 @@ fn build_ssh_sk_fixtures(
     push_ssh_field(&mut pk_blob, sk.verifying_key().as_bytes());
     push_ssh_field(&mut pk_blob, application.as_bytes());
 
-    let pub_path = dir.join("id_ed25519_sk.pub");
-    fs::write(
-        &pub_path,
-        format!(
-            "{SSH_SK_ED25519_SSH_TYPE} {} yubikey@test\n",
-            encode_b64_fixture(&pk_blob)
-        ),
+    let literal = dir.join("$cache");
+    fs::create_dir(&literal).unwrap();
+    let pub_path = literal.join("id_ed25519_sk.pub");
+    let mut line = format!(
+        "{SSH_SK_ED25519_SSH_TYPE} {} ",
+        handfest_core::base64::encode_standard(&pk_blob)
     )
-    .unwrap();
+    .into_bytes();
+    line.extend_from_slice(b"yubikey\xff@test\n");
+    fs::write(&pub_path, line).unwrap();
 
     let canonical = render_canonical(&parse_mandate(mandate_raw).unwrap());
     let expected_envelope = SignedMandate {
@@ -1470,7 +1447,7 @@ fn build_ssh_sk_fixtures(
 
     let pem = format!(
         "-----BEGIN SSH SIGNATURE-----\n{}\n-----END SSH SIGNATURE-----\n",
-        encode_b64_fixture(&raw_sshsig)
+        handfest_core::base64::encode_standard(&raw_sshsig)
     );
     (pub_path, expected_payload, pem)
 }
@@ -1499,6 +1476,7 @@ fn install_fake_ssh_keygen(
     let script = format!(
         "#!/bin/sh\n\
          set -eu\n\
+         [ \"$#\" -eq 6 ] || exit 42\n\
          if [ \"$1\" != '-Y' ] || [ \"$2\" != 'sign' ] || [ \"$3\" != '-f' ] || [ \"$4\" != {key} ] || [ \"$5\" != '-n' ] || [ \"$6\" != '{ns}' ]; then\n\
            echo \"unexpected args: $*\" >&2\n\
            exit 42\n\
@@ -1521,11 +1499,26 @@ fn install_fake_ssh_keygen(
 }
 
 #[cfg(unix)]
+fn assert_fake_refuses_extra_argument(dir: &Path, public: &Path) {
+    // Reuse the same input bytes, executable and six leading arguments.
+    let output = Command::new(dir.join("bin/ssh-keygen"))
+        .args(["-Y", "sign", "-f"])
+        .arg(public)
+        .args(["-n", handfest_anchors::SSHSIG_NAMESPACE, "extra"])
+        .stdin(fs::File::open(dir.join("expected.payload")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(42));
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
 fn run_handfest_ok(args: &[&str], path_env: Option<&str>) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_handfest"));
     cmd.args(args);
     if let Some(p) = path_env {
-        cmd.env("PATH", p);
+        assert_eq!(args[0], "sign");
+        cmd.env("PATH", p).env_remove("cache");
     }
     let out = cmd.output().unwrap();
     assert!(
@@ -1581,6 +1574,7 @@ fn ssh_sk_end_to_end_keyid_sign_verify_check_and_audit() {
 
     // 2. `handfest sign --ssh-key` (defaults anchor_id to yubikey-ssh-sk)
     let path_env = install_fake_ssh_keygen(dir.path(), &pub_path, &expected_payload, &pem);
+    assert_fake_refuses_extra_argument(dir.path(), &pub_path);
     let signed_path = dir.path().join("yubikey_root.signed.json");
     let _ = run_handfest_ok(
         &[
@@ -1604,6 +1598,11 @@ fn ssh_sk_end_to_end_keyid_sign_verify_check_and_audit() {
     assert_eq!(signed_json["assurance"], "passkey");
     assert_eq!(signed_json["signer_key"], expected_yk_id);
 
+    check_ssh_sk_signed_fixture(dir.path(), &signed_path, &agent_key_id);
+}
+
+#[cfg(unix)]
+fn check_ssh_sk_signed_fixture(dir: &Path, signed_path: &Path, agent_key_id: &str) {
     // 3. `handfest verify`
     let verify_stdout = run_handfest_ok(&["verify", signed_path.to_str().unwrap()], None);
     let verify_json: serde_json::Value = serde_json::from_str(&verify_stdout).unwrap();
@@ -1611,7 +1610,7 @@ fn ssh_sk_end_to_end_keyid_sign_verify_check_and_audit() {
     assert_eq!(verify_json["hops"], 1);
 
     // 4. `handfest check` -> Permit, then `handfest audit`
-    let ledger_path = dir.path().join("yubikey_ledger.sqlite");
+    let ledger_path = dir.join("yubikey_ledger.sqlite");
     let check_stdout = run_handfest_ok(
         &[
             "check",
@@ -1620,7 +1619,7 @@ fn ssh_sk_end_to_end_keyid_sign_verify_check_and_audit() {
             "--chain",
             signed_path.to_str().unwrap(),
             "--actor-key",
-            &agent_key_id,
+            agent_key_id,
             "--action",
             "git.pr.merge",
             "--resource-kind",
@@ -1643,7 +1642,7 @@ fn ssh_sk_end_to_end_keyid_sign_verify_check_and_audit() {
             "--ledger",
             ledger_path.to_str().unwrap(),
             "--actor-key",
-            &agent_key_id,
+            agent_key_id,
         ],
         None,
     );

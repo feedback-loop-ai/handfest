@@ -6,7 +6,7 @@ This guide walks from a fresh checkout on `main` to a selected-home Handfest ins
 
 ## 1. Install Binaries
 
-Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.88+, `python3` (**Python 3.10+**, standard library only, invoked via `python3 -I` isolated mode for the profile reader, the checked procedures, and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
+Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.89+, `python3` (**Python 3.10+**, standard library only, invoked via `python3 -I` isolated mode for the profile reader, the checked procedures, and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
 
 ```bash
 # Install all 5 binaries into ~/.cargo/bin (omit --features witness-ots if you do not need OpenTimestamps)
@@ -20,7 +20,7 @@ cargo install --path crates/handfest-http --locked
 Choose one trusted absolute `handfest` path per host, for example `~/.cargo/bin/handfest` written out in full, a custom release directory, or `<checkout>/target/release/handfest`. It must have the `preview-revocation` subcommand. You confirm this exact file once in Section 2, and every later step uses only that file.
 
 > [!NOTE]
-> Prebuilt release tarballs, Homebrew, APT, DNF, Nix, and AUR channels are *wired at the bench — ready for first tagged release* (see [`packaging/README.md`](../../packaging/README.md) and [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh)).
+> Build from source. The repository also holds definitions for release tarballs, Homebrew, APT, DNF, Nix, and AUR, but neither publication nor an installation from a published channel has been verified for any of them. See the [evidence needed for each channel](../../packaging/README.md#channel-status). [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh) runs a disposable local setup from this checkout.
 
 ---
 
@@ -204,6 +204,9 @@ Finish with `handfest_load_audited`. It reads the new profile and audits the new
 * **`tmux`:** Always uses `tmux display-popup` on the most recently active eligible attached `tmux` client.
 * **`tty`:** Prompts directly on `/dev/tty`.
 
+> [!WARNING]
+> The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+
 ### Effective Physical Socket & Signer Selection (Shared Procedure)
 In a terminal on the daemon host load your two assignments, the reader and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
 
@@ -218,6 +221,8 @@ handfest_choose_signer
 For SSH confirm separately that this exact identity can sign for the daemon on this host, as the daemon's user. That needs the matching private handle, or an agent identity loaded in the daemon's own environment. A `.pub` file, a socket or your terminal's agent does not show it. Ask again when the user, host, service or operand changes.
 
 ### Run in the Foreground
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 ```bash
 approver_command=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto) &&
@@ -234,6 +239,8 @@ unit_source="$handfest_home/templates/handfest-approver.service" &&
 unit_destination="$HOME/.config/systemd/user/handfest-approver.service" &&
 handfest_check_sources service
 ```
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 1. **Prepare.** Copy `"$unit_source"` to a private file and edit only that copy, `"$unit_edited"`. Keep one `ExecStart` with the absolute approver, the physical socket, the signer pair and the prompt mode. In a unit file `\\` and `\"` are escapes inside quotes, `%%` is a percent sign and `$$` is a dollar sign. Keep the decoded command separately:
 
@@ -304,7 +311,7 @@ HANDFEST_DRAFT
 ```
 
 ### 4.2 Request Out-of-Band Approval (`handfest request`) or Sign Directly (`handfest sign`)
-Use one of these. Both show the canonical text and the exact command, wait for your confirmation and publish only a result that matches it. The [checked operator procedure](#checked-operator-procedure) lists the options.
+Use one of these. Both show the canonical text and the exact command, wait for your confirmation and publish only a result that matches it. The [checked operator procedure](#checked-operator-procedure) lists the options. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 
 ```bash
 handfest_request demo-draft.hf demo-root.signed.json --by-kind human --socket "$handfest_socket" \
@@ -626,13 +633,20 @@ Supported hardware anchors on macOS:
 
 Follow the [shared socket and signer procedure](#effective-physical-socket--signer-selection-shared-procedure) and [run in the foreground](#run-in-the-foreground) with `--prompt auto`, or with `--prompt tmux` or `--prompt tty` over SSH.
 
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+
 ### 6.2 Physical YubiKey on Linux Desktop
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 Follow the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) on the desktop host, with the display import. Installing or refreshing Handfest never starts or changes the service.
 
 ### 6.3 Remote Linux Dev Box over SSH
 
 #### Mode 3a — SSH + `tmux` Popup (Approver on Remote Host)
+
+> [!WARNING]
+> This mode confirms in a `tmux` popup, and that confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 
 On the remote host complete Section 1 and Section 2, then the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) there. Do not import `DISPLAY` or `WAYLAND_DISPLAY` on a headless host. Keep a `tmux` client attached for the prompt.
 
@@ -680,7 +694,16 @@ Each host has its own selected installation, trusted executable, reader record, 
 
 ### 6.4 Windows via WSL2
 
-Run Handfest's Linux binaries inside WSL2:
+Run Handfest's Linux binaries inside WSL2. Build them from source and install them into `~/.local/bin` as shown below. The Linux package channels are unverified. Use one only when both of its conditions are recorded:
+
+| Channel | Published | Installed on a compatible WSL2 target |
+| --- | --- | --- |
+| Tarball | The Linux asset for your platform and its `SHA256SUMS` entry | Checksum verified and all five binaries installed |
+| APT | Deployed packages and signed Release metadata | Repository authenticated and package installed |
+| DNF | Deployed packages and a signed `repomd.xml` | Repository authenticated and package installed |
+| Nix | A flake revision with the real digests of the published assets | Installed from that revision |
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 1. **Build inside WSL2** (from the Handfest repository root):
    ```bash

@@ -34,14 +34,27 @@ Native `.deb` and `.rpm` packages declare explicit minimum dependencies in [`pac
 
 ## Channel Status
 
+The definitions below are checked in, and the offline packaging suite checks them with synthetic artifacts. A channel is available only when both kinds of evidence are recorded for it. Neither has been recorded for any channel, so all six are **unverified**.
+
 | Channel | Target Platforms | Manifest / Builder | Status |
 |---|---|---|---|
-| GitHub Releases tarballs + `SHA256SUMS` | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`), macOS (`arm64`, `x86_64`) | `.github/workflows/release.yml` | Wired at the bench — ready for first tagged release |
-| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Wired at the bench — ready for first tagged release |
-| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Wired at the bench — ready for first tagged release |
-| Homebrew tap (`feedback-loop-ai/tap/handfest`) | macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/homebrew/handfest.rb`, `packaging/open-channel-pr.sh` | Wired at the bench — ready for first tagged release |
-| Arch Linux AUR (`handfest-bin`) | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/aur/PKGBUILD` | Wired at the bench — ready for first tagged release |
-| Nix Flake (`github:feedback-loop-ai/handfest`) | Linux & macOS (`x86_64`, `aarch64`) | `flake.nix` | Wired at the bench — ready for first tagged release |
+| GitHub Releases tarballs + `SHA256SUMS` | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`), macOS (`arm64`, `x86_64`) | `.github/workflows/release.yml` | Checked in; availability unverified |
+| Debian / Ubuntu signed APT repo (GitHub Pages) | Linux (`amd64`, `arm64`, `libc6 >= 2.39`) | `packaging/nfpm.yaml`, `packaging/apt/build-repo.sh` | Checked in; availability unverified |
+| Fedora / RHEL / openSUSE signed DNF repo (GitHub Pages) | Linux (`x86_64`, `aarch64`, `glibc >= 2.39`) | `packaging/nfpm.yaml`, `packaging/rpm/build-repo.sh` | Checked in; availability unverified |
+| Homebrew tap (`feedback-loop-ai/tap/handfest`) | macOS (`arm64`, `x86_64`), Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/homebrew/handfest.rb`, `packaging/open-channel-pr.sh` | Checked in; availability unverified |
+| Arch Linux AUR (`handfest-bin`) | Linux (`x86_64`, `aarch64`, glibc `>= 2.39`) | `packaging/aur/PKGBUILD` | Checked in; availability unverified |
+| Nix Flake (`github:feedback-loop-ai/handfest`) | Linux & macOS (`x86_64`, `aarch64`) | `flake.nix` | Checked in; availability unverified |
+
+| Channel | Publication evidence needed | Installation evidence needed |
+|---|---|---|
+| Tarballs | Published asset for the target platform and its `SHA256SUMS` entry | Published checksum verified and five binaries installed on a compatible target |
+| APT | Deployed packages and signed Release metadata | Repository authenticated and package installed on a compatible Debian or Ubuntu target |
+| DNF | Deployed packages and signed `repomd.xml` | Repository authenticated and package installed on a compatible RPM target |
+| Homebrew | Published tap formula with real asset digests | Installed from that tap on a supported target |
+| AUR | Published `handfest-bin` package definition with real asset digests | Package built and installed on a compatible Arch target |
+| Nix | Published flake revision with the real digests of the published assets | Installed from that revision on a supported target |
+
+A tag, a rendered manifest or a passing local installer test alone leaves a channel unverified. [HF-111](../backlog/stories/HF-111.md) proposes the release rehearsal and the operator checklist.
 
 > **Accuracy note:** All channel manifests currently carry zeroed placeholder digests (`0000...0000`) until the first `v*` release tag is pushed and `packaging/bump-from-sums.sh` populates real `SHA256SUMS` digests.
 
@@ -70,7 +83,9 @@ Configure the following repository settings and secrets in `feedback-loop-ai/han
 
 ---
 
-## User Install Commands (Once First `v*` Release Is Tagged)
+## User Install Commands (Unverified Until a Channel Is Published)
+
+These commands show how each channel is meant to be used. A pushed tag does not make them work. Use one only after its channel has both kinds of evidence listed under [Channel Status](#channel-status).
 
 ### Linux — Debian / Ubuntu (APT, glibc `>= 2.39`)
 ```bash

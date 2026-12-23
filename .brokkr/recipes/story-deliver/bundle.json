@@ -1,0 +1,25 @@
+{
+  "name": "story-deliver",
+  "description": "Sonnet leads implementation with Opus, Helium and Flash as fallbacks.",
+  "extends": "story-deliver-core",
+  "override": {
+    "bundle": [
+      "description"
+    ],
+    "seats": [
+      "implement"
+    ]
+  },
+  "seats": {
+    "implement": {
+      "results": [
+        "complete",
+        "broken",
+        "blocked",
+        "oversized"
+      ],
+      "class": "work",
+      "agent": "story-implementer-sonnet-opus-helium"
+    }
+  }
+}

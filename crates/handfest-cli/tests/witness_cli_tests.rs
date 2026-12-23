@@ -1339,9 +1339,9 @@ fn audit_verify_witness_rejects_forged_revocation_signature_as_json() {
         Some("forged sig".to_string()),
     )
     .unwrap();
-    let verified_rev = VerifiedRevocation {
-        ast: rev_ast,
-        proof: VerifiedAnchorProof {
+    let verified_rev = VerifiedRevocation::legacy(
+        rev_ast,
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: issuer_key,
@@ -1349,7 +1349,7 @@ fn audit_verify_witness_rejects_forged_revocation_signature_as_json() {
             valid_from: 1_763_999_000,
             valid_until: 1_764_010_000,
         },
-    };
+    );
     {
         let mut anchored = AnchoredLedger::with_checkpoint_file(
             SqliteLedger::open(&forged_db).unwrap(),

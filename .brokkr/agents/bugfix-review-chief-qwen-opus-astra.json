@@ -1,0 +1,32 @@
+{
+  "description": "Check both reviews against the change and rule on the evidence at high effort.",
+  "charter": "charters/review-chief.md",
+  "models": [
+    "qwen4-max",
+    "opus",
+    "astra"
+  ],
+  "efforts": {
+    "qwen4-max": "high",
+    "opus": "high",
+    "astra": "high"
+  },
+  "hands": {
+    "kind": "workspace",
+    "network": false,
+    "binds": [
+      {
+        "path": "~/.cargo",
+        "mode": "overlay",
+        "mask": [
+          "credentials.toml",
+          "credentials"
+        ]
+      },
+      {
+        "path": "~/.rustup",
+        "mode": "ro"
+      }
+    ]
+  }
+}
