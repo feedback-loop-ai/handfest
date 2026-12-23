@@ -753,3 +753,35 @@ fn retry_after_unpublished_revocation() {
         assert_resumes(&site);
     }
 }
+
+/// A call counter that would overflow fails the whole write.
+#[test]
+fn counter_overflow_leaves_the_prior_state() {
+    if passed_in_own_process(module_path!(), "counter_overflow_leaves_the_prior_state") {
+        return;
+    }
+    let site = Site::new();
+    let chain = crate::test_common::chain([""; 2]);
+    let facts = handfest_core::gate::VerifiedFacts::new();
+    let mut ledger = site.plain();
+    let decide = |ledger: &mut SqliteLedger, offset| {
+        ledger.evaluate_and_record(&chain, &request(), &facts, NOW + offset)
+    };
+    decide(&mut ledger, 0).expect("a permit");
+    let set_calls = |calls: i64| {
+        rusqlite::Connection::open(&site.ledger)
+            .and_then(|raw| raw.execute("UPDATE quota_calls SET calls = ?1", [calls]))
+            .expect("set the counter");
+    };
+    set_calls(i64::MAX);
+    let before = site.state();
+    let refused = decide(&mut ledger, 1);
+    assert!(
+        matches!(&refused, Err(LedgerError::QuotaAccounting(message)) if message.contains("call quota overflow")),
+        "{refused:?}"
+    );
+    assert_eq!(site.state(), before);
+    set_calls(1);
+    decide(&mut ledger, 2).expect("the next permit");
+    assert_eq!(ledger.verify_integrity().expect("an audit"), 2);
+}

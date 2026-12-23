@@ -743,3 +743,147 @@ fn documentation_describes_lost_checkpoint() {
     let security = page("docs/security-model.md");
     assert!(security.contains("Deleting or renaming the copies removes the protection"));
 }
+
+#[track_caller]
+fn assert_message(site: &Site, set_aside: bool, expected: &str) {
+    let before = site.state();
+    let output = repair(&site.ledger, set_aside);
+    failure(&output, "checkpoint_repair_failed");
+    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["message"], expected);
+    assert_eq!(site.state(), before);
+}
+
+/// The word that messages use for a path that ends in one newline.
+fn shell_word(path: &Path) -> String {
+    let text = path.to_str().expect("UTF-8 path");
+    match text.strip_suffix('\n') {
+        Some(body) => format!("\"$(printf '{body}')${{nl%_}}\""),
+        None if text.contains('\n') => {
+            format!("\"$(printf '{}')\"", text.replace('\n', "\\012"))
+        }
+        None => format!("'{text}'"),
+    }
+}
+
+/// Every message is exact and one line, also for a ledger whose path ends in a newline.
+#[test]
+fn refusal_messages_are_exact() {
+    for name in ["ledger.sqlite", "ledger.sqlite\n"] {
+        let site = || {
+            let site = Site::named(OsStr::new(name));
+            permit(&mut site.strict());
+            site
+        };
+        let canonical = |path: &Path| shell_word(&fs::canonicalize(path).unwrap());
+        let keep = "nothing was changed; keep every file and follow \"Unreadable unpublished checkpoint\" in docs/reference/cli.md";
+
+        let damaged = site();
+        let staged = damaged.staged();
+        fs::write(&staged.pending, b"no record\n").unwrap();
+        let pending = canonical(&staged.pending);
+        let text = format!("unpublished checkpoint {pending} cannot be read as one record; {keep}");
+        assert_message(&damaged, false, &text);
+        fs::write(&staged.committed, b"no record\n").unwrap();
+        let committed = canonical(&staged.committed);
+        assert_message(
+            &damaged,
+            false,
+            &format!("{pending} and {committed} both exist; {keep}"),
+        );
+
+        let taken = site();
+        fs::write(taken.staged().pending, b"").unwrap();
+        let mut target = taken.staged().set_aside_prefix.into_os_string();
+        target.push("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        fs::write(&target, b"other").unwrap();
+        let target = canonical(Path::new(&target));
+        assert_message(&taken, false, &format!("{target} already holds other bytes than the record to be set aside; nothing was changed; move that file aside, keeping it, and run the repair again"));
+
+        let restored = site();
+        let ledger = canonical(&restored.ledger);
+        let older = fs::read(&restored.ledger).unwrap();
+        permit(&mut restored.strict());
+        restored.unpublish_last(true);
+        fs::write(&restored.ledger, &older).unwrap();
+        assert_message(&restored, true, &format!("ledger {ledger} does not hold a write that its unpublished checkpoint records as committed; it may have been restored from an older copy; nothing was changed"));
+        let staged = restored.staged();
+        fs::rename(staged.committed, staged.pending).unwrap();
+        let line = if name.ends_with('\n') {
+            "nl=$(printf '\\012_'); "
+        } else {
+            ""
+        };
+        assert_message(&restored, false, &format!("ledger {ledger} does not hold the write of its unpublished checkpoint; either the write never committed or the ledger was restored from an older copy; nothing was changed; only after establishing that it was not restored, run: {line}handfest repair-checkpoint --ledger {ledger} --set-aside-unconfirmed"));
+
+        let altered = site();
+        let ledger = canonical(&altered.ledger);
+        let older = fs::read(&altered.ledger).unwrap();
+        permit(&mut altered.plain());
+        permit(&mut altered.witnessed(WitnessPolicy::BatchEvery {
+            every_n_receipts: 2,
+            sync_revocations: true,
+        }));
+        altered.unpublish_last(false);
+        fs::write(&altered.ledger, &older).unwrap();
+        assert_message(&altered, true, &format!("ledger {ledger} lacks more than the write of its unpublished checkpoint; it was restored from an older copy or altered; nothing was changed"));
+    }
+}
+
+#[test]
+fn audit_names_every_staged_state() {
+    let site = Site::with_permit();
+    let staged = site.staged();
+    let line = site.log_lines().remove(0);
+    let states: [(&[u8], &str, Value); 3] = [
+        (&line, "pending", json!(true)),
+        (&line[..9], "partial", Value::Null),
+        (b"no record\n", "unreadable", Value::Null),
+    ];
+    let require = |state: &str, in_ledger: &Value| {
+        let expected = json!({"staged": state, "in_ledger": in_ledger});
+        let report = success(&audit(&site, false));
+        assert_eq!(report["unpublished_checkpoint"], expected);
+        let witnessed = audit(&site, true);
+        assert_eq!(witnessed.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&witnessed.stderr).unwrap();
+        assert_eq!(report["unpublished_checkpoint"], expected);
+    };
+    for (bytes, state, in_ledger) in &states {
+        fs::write(&staged.pending, bytes).unwrap();
+        require(state, in_ledger);
+    }
+    fs::write(&staged.committed, &line).unwrap();
+    require("both", &Value::Null);
+}
+
+#[cfg(feature = "witness-ots")]
+#[test]
+fn witnessed_check_and_revoke_name_a_lost_record() {
+    for folder in ["folder", "a\nfolder"] {
+        let mut site = Site::with_permit();
+        let inner = site.dir.path().join(folder);
+        fs::create_dir(&inner).unwrap();
+        site.ledger = inner.join("ledger.sqlite");
+        site.log = default_checkpoint_sidecar_path(&site.ledger);
+        permit(&mut site.strict());
+        revoke(&mut site.strict(), "first");
+        let line = site.drop_last_line();
+        let names = fs::read_dir(&inner).unwrap();
+        let copy = names
+            .map(|entry| entry.unwrap().path())
+            .find(|path| fs::read(path).unwrap() == line)
+            .expect("a retained copy");
+        let word = shell_word(&fs::canonicalize(&copy).unwrap());
+        let expected = format!("error: checkpoint copy {word} fails its check (not_in_log): a saved checkpoint record must be in its log; witnessed writes and witnessed audit are refused; keep every file and follow \"Lost saved checkpoint record\" in docs/reference/cli.md\n");
+        let before = fs::read(&site.ledger).unwrap();
+        for command in &witnessed_commands(&site) {
+            let args: Vec<_> = command.iter().map(OsString::as_os_str).collect();
+            let output = handfest(&args);
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            assert_eq!(text(&output.stderr), expected);
+        }
+        assert_eq!(fs::read(&site.ledger).unwrap(), before);
+    }
+}
