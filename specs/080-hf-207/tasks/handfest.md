@@ -55,11 +55,11 @@ Work and proof are both open. Order and prerequisites are under [Dependencies](#
 
 ## Group 7 · Command and the checks against the base
 
-- [ ] T034 [US4] After T007 implement the command of FR-014: upgrade-ledger with the default verifier registry, the success output and every error code of the contract, in `crates/handfest-cli/src/upgrade.rs` `crates/handfest-cli/src/main.rs`
-- [ ] T035 [US4] After T006 implement the command output of FR-013: audit prints the count of identified operations only when it is above zero, in `crates/handfest-cli/src/witness.rs`
-- [ ] T036 [US4] After T013, T034 and T035 prove the command half of SC-010: the success output, each error code with the ledger unchanged, transition-ledger on an upgraded ledger, and the audit output with and without identified entries, in `crates/handfest-cli/tests/upgrade_cli_tests.rs`
-- [ ] T037 [US4] After T036 finish SC-010: the compare mode upgrades a ledger with this checkout's program and requires the base's program to refuse to audit, check and write it and to leave its bytes unchanged, in `scripts/check-hf207-prior-program.py`
-- [ ] T038 [US5] After T037 finish SC-011: add a second case that upgrades only through the command and requires the frozen values on the upgraded layout; it uses only the public interface of the base and runs commands, so that the whole file still compiles at the base, where the script runs only the first case and never captures again; the file holds no identified call, which stays in the ledger test of T017, in `crates/handfest-cli/tests/hf207_compat_tests.rs` `scripts/check-hf207-prior-program.py`
+- [X] T034 [US4] After T007 implement the command of FR-014: upgrade-ledger with the default verifier registry, the success output and every error code of the contract, in `crates/handfest-cli/src/upgrade.rs` `crates/handfest-cli/src/main.rs`
+- [X] T035 [US4] After T006 implement the command output of FR-013: audit prints the count of identified operations only when it is above zero, in `crates/handfest-cli/src/witness.rs`
+- [X] T036 [US4] After T013, T034 and T035 prove the command half of SC-010: the success output, each error code with the ledger unchanged, transition-ledger on an upgraded ledger, and the audit output with and without identified entries, in `crates/handfest-cli/tests/upgrade_cli_tests.rs`
+- [X] T037 [US4] After T036 finish SC-010: the compare mode upgrades a ledger with this checkout's program and requires the base's program to refuse to audit, check and write it and to leave its bytes unchanged, in `scripts/check-hf207-prior-program.py`
+- [X] T038 [US5] After T037 finish SC-011: add a second case that upgrades only through the command and requires the frozen values on the upgraded layout; it uses only the public interface of the base and runs commands, so that the whole file still compiles at the base, where the script runs only the first case and never captures again; the file holds no identified call, which stays in the ledger test of T017, in `crates/handfest-cli/tests/hf207_compat_tests.rs` `scripts/check-hf207-prior-program.py`
 
 ## Group 8 · Documents, measurement and closing evidence
 
