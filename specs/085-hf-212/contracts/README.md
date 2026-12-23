@@ -1,0 +1,146 @@
+# Contracts: HF-212
+
+## Interface
+
+### Capture flag
+
+`--capture <DIR>` on `handfest check`, `handfest-exec`, `handfest-mcp` and `handfest-http`. Without it nothing changes. No option relaxes the failure rule.
+
+Order at start: trust flags, then the directory, then everything the program did before, the ledger open included. A refused directory ends the start with exit 1, no ledger file, and on `stderr`:
+
+```json
+{"error":"capture_config_failed","code":"capture_dir_missing","message":"..."}
+```
+
+| Code | Refusal |
+| --- | --- |
+| `capture_dir_missing` | The path does not exist |
+| `capture_dir_not_directory` | Not a directory, a link included |
+| `capture_dir_open` | Group or others have access |
+| `capture_dir_unreadable` | Its metadata cannot be read |
+| `capture_dir_unwritable` | The [publication probe](../data-model.md#files) fails: read-only, or no hard links |
+| `capture_unsupported_platform` | No owner and mode permissions |
+
+`handfest-exec`, `handfest-mcp` and `handfest-http` print the same code and message in their own startup error form.
+
+### Capture failure
+
+| Code | Cause | Proxy exits after a withheld permit |
+| --- | --- | --- |
+| `capture_write_failed` | The record could not be made durable, or the directory no longer passes its check | Yes |
+| `capture_inputs_unavailable` | A [capture guard](../data-model.md#guards-at-capture) failed. It would recur on every permit | Yes |
+| `capture_record_too_large` | A [bound](../data-model.md#bounds) | No |
+
+A permit is withheld: nothing runs, is forwarded or is printed as permitted. The ledger keeps the permit and its charges. The message M is `the decision is recorded and charged but not captured; nothing ran`.
+
+| Program | Withheld permit | Failed record of a denial |
+| --- | --- | --- |
+| `check` | `stderr` `{"error":"capture_failed","code":C,"receipt_hash":H,"message":M}`, empty `stdout`, exit 1 | `stdout` and exit as without capture; `stderr` line `{"error":"capture_failed","code":C,"receipt_hash":H,"message":"the denial is recorded but not captured"}` |
+| `handfest-exec` | `{"error":"exec_error","code":C,"message":M,"receipt_hash":H}`, exit 1 | The `capture_failed` line, then the usual denial line |
+| `handfest-mcp` | JSON-RPC error `-32603` with message M and data `{"code":C,"receipt_hash":H}` | Usual denial response; `capture_failed` line on `stderr` |
+| `handfest-http` | Status 500, body with `error` = C, `message` M and `receipt_hash` | Usual 403; `capture_failed` line on `stderr` |
+
+A failed record of a denial stops no proxy.
+
+### `handfest replay`
+
+```
+handfest replay --ledger <PATH> --records <DIR>
+                [--accept-trust-policy <PATH>]... [--tenant <ID>]... [--accept-unpinned]
+                [--receipt <HASH>]
+```
+
+At least one `--accept-trust-policy` or `--accept-unpinned` is required, else a usage error. `--tenant` requires `--accept-trust-policy`. A multi-tenant policy is accepted under each named tenant and needs one; a single-tenant policy takes none; a `--tenant` with no multi-tenant policy is refused. A profiled record counts as unpinned.
+
+| Input | Use |
+| --- | --- |
+| Ledger | Opened read-only, audited, never written |
+| Records directory | Listed, then read by name, never written; no permission requirement |
+| Trust files | Loaded once, before the ledger, under the size and file-kind limits of `--trust-policy` |
+
+The names are listed before the ledger snapshot is taken and each record is opened after it, so a decision captured during the run has either no name in the list or an entry in the snapshot.
+
+Output is one JSON document on `stdout`:
+
+```json
+{
+  "result": "mismatch",
+  "scope": "ledger",
+  "checks": {"order": "verified", "charges": "not_verified", "totals": "not_verified", "checkpoint": "not_checked"},
+  "entries": [
+    {"position": 1, "receipt_hash": "sha256:...", "result": "reproduced", "cause": "reproduced", "trust": "unpinned"},
+    {"position": 2, "receipt_hash": "sha256:...", "result": "mismatch", "cause": "receipt_differs"}
+  ],
+  "carried_unreconstructed_sums": 0,
+  "other_files": 0
+}
+```
+
+`scope` is `ledger` or `entry`. `position` is absent for a record without an entry. `trust` appears only on `reproduced` and is `unpinned` or the policy identity. `order` is `verified` when the audit passed. `charges` and `totals` are `verified` only when every replayed entry is reproduced; `totals` is then `carried_unreconstructed` where some carried sums cannot be rebuilt. In `entry` scope all three speak for that entry only. A run with a run cause has empty `entries`, those three `not_verified` and a `cause` member beside `result`.
+
+| Result | Exit |
+| --- | --- |
+| `reproduced` | 0 |
+| `mismatch` | 10 |
+| `incomplete` | 11 |
+| `insufficient_commitments` | 12 |
+| `unsupported_version` | 13 |
+| `unreadable` | 14 |
+| Unusable arguments or trust files | 1 |
+| Usage error | 2 |
+
+The run takes the first of `mismatch`, `unreadable`, `unsupported_version`, `insufficient_commitments`, `incomplete`, `reproduced` that any entry or the run has. Exit 0 and `"result":"reproduced"` need at least one entry and every entry reproduced.
+
+A trust refusal prints `{"error":"replay_config_failed","code":C,"path":P}` on `stderr`, with a `TrustConfigError` code and no file content.
+
+### Causes
+
+Comparisons run in this order and the first failure names the cause.
+
+| Cause | Meaning |
+| --- | --- |
+| `name_differs` | The record names another receipt than its file |
+| `signature_invalid` | A grant or revocation envelope does not verify |
+| `trust_not_accepted` | The record's trust choice does not bind, or is not among the accepted ones |
+| `profile_unresolved` | The definition does not have the pinned digest or the chain does not resolve |
+| `predecessor_differs` | The previous hash is not the ledger's |
+| `prior_usage_differs` | The usage is not what the history gives |
+| `receipt_differs` | The rebuilt frame differs from the ledger's |
+| `reason_differs` | The rebuilt reason differs from the stored one |
+
+Other entry causes: `reproduced`, `version_1_receipt`, `record_names_v1_receipt`, `pre_gate_denial`, `record_names_pre_gate_denial`, `no_record`, `no_profiled_record`, `record_without_entry`, `not_a_regular_file`, `too_large`, `not_canonical`, `record_unreadable`, `unsupported_version`, `redacted_input`, `carried_sum_unproven`.
+
+`not_canonical` is a record that parses into version 1 but is not byte for byte its encoding (unknown member, order, spacing, spelling, trailing bytes). `record_unreadable` is a failed read, a syntax error, a repeated or missing member, a wrong type or an invalid value.
+
+Run causes: `nothing_replayed` (incomplete), `ledger_audit_failed` (mismatch: an integrity or revocation failure, a stored revocation that does not authenticate included), `ledger_unreadable` and `records_unreadable` (unreadable). A ledger from before revocation history (`LedgerError::PreRevocation`) is a layout that audit does not read: it is `ledger_unreadable`, because old data must not be called a mismatch. `handfest audit` classifies it with invalid ledgers; replay deliberately does not. No report or line carries the text of a ledger or parser error; `handfest audit` on the same copy gives the detail.
+
+With `--receipt`, a hash that neither the ledger nor the directory holds is `incomplete` / `nothing_replayed`; a record without an entry is `mismatch` / `record_without_entry`; other entries do not count. The audit still covers the whole ledger.
+
+### Record file
+
+Compact UTF-8 JSON as `ExactJson::to_json_string` writes it: members in byte order of their names, its string escapes, no white space and no trailing newline. Integers have no sign but a needed minus, no exponent and no leading zero. Decimals are in the canonical form of `Decimal`. Members and bounds are in [the data model](../data-model.md#record-version-1). `handfest.decision-record/v1` is read; `handfest.decision-record/v<n>` with another canonical positive `n` is `unsupported_version`; any other `schema` is `unreadable`. Of another version only the size, the JSON syntax and `schema` are checked.
+
+### Library
+
+All items of `handfest_pep` below are proposed.
+
+| Item | Contract |
+| --- | --- |
+| `Capture`, `ChainEnvelopes`, `CaptureFailure`, `PepError::Capture` | Installed with `GateEngine::with_capture`; the reporter of failed denial records is required at construction |
+| `profiled_record(...)` | Record bytes of one profiled decision from the signed envelopes, definition bytes, blinding bytes, `ProfiledInputs`, receipt and verifier; writes nothing |
+| `RecordStore`, `DirectoryRecords` | Listing, reading and the owner-only publication |
+| `replay_receipt(record_bytes, receipt, verifier, accepted)` | `Result<ReproducedReceipt, ReplayFailure>` for one record against a held receipt. Its type says nothing of order, reason, totals or a ledger |
+| `replay_ledger(...)` | The command's report; default registry only |
+| `resolve_trust_inputs(flags)` | As `resolve_trust_mode`, also returning the bytes and tenant it bound |
+
+`handfest_ledger` gains `DecisionReads`, the `DecisionReadsSource` trait for `SqliteLedger` and `AnchoredLedger`, and a read-only replay snapshot on a ledger with a revocation authenticator. `McpProxy` and `HttpProxy` gain `with_capture`; `ExecProxy` takes an engine that has it.
+
+## Compatibility
+
+* With capture off, every verdict, reason, receipt, ledger row, output byte and exit status is as before, and no file is created.
+* No ledger schema, receipt version, receipt field or refusal code changes. Old ledgers open as before; there is no migration. Entries from before capture are `incomplete`.
+* Existing function signatures and public struct fields stay. The program argument structs that existing tests construct (`CheckArgs`, the `handfest-http` `Cli`) gain no field; the new value travels beside them.
+* `PepError`, `ProxyError` and `HttpProxyError` carry the capture failure. A library host that matches `PepError` or `ProxyError` exhaustively must add an arm. This is the only source break; the delivery record states it.
+* `handfest replay` is a new subcommand. Exit statuses 10 to 14 belong to it alone.
+* A later record version is added beside version 1.
+* Capture needs owner and mode permissions; on other platforms it is refused and everything else works.

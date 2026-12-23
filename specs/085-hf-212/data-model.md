@@ -1,0 +1,119 @@
+# Data model: HF-212
+
+No ledger table, column or receipt field changes. The new state is one file for each captured decision, and values held while a program runs.
+
+## State and constraints
+
+### Record, version 1
+
+`DecisionRecord` (`crates/handfest-pep/src/record/mod.rs`, proposed). Every member is required; a nullable one is written as `null`.
+
+| Member | Type | Holds | Constraint |
+| --- | --- | --- | --- |
+| `schema` | string | `handfest.decision-record/v1` | See [contracts](contracts/README.md#record-file) |
+| `receipt_hash` | hash | The ledger entry the record belongs to | Equals the file name and the rebuilt receipt |
+| `decided_at` | integer | Decision time, whole UTC seconds | |
+| `previous_receipt_hash` | hash or null | Predecessor the evaluation was given | Null only for the first entry |
+| `chain` | envelopes | Signed mandates, root first | 1 to 64 |
+| `request` | object | `actor_key`, `action`, `resource_kind`, `resource_id` | As decided |
+| `revocations` | envelopes | Signed revocations that can apply to the chain | 0 to 1024; stored ones in ledger order, then supplied ones in file order |
+| `usage` | rows | Prior calls and sums of chain mandates | At most 64 rows, ordered by mandate |
+| `inputs` | object | `grant` or `profiled` inputs | See below |
+
+An envelope is the eight members of `SignedMandate` or `SignedRevocation`: `canonical_words`, `anchor_id`, `assurance`, `actor_kind`, `signer_key`, `valid_from`, `valid_until`, `signature_hex`. A revocation can apply when its target is a mandate ID of the chain or the `from` or `to` key of one.
+
+A usage row is `{mandate, calls, sums}`. It exists where the quota snapshot held a row for the mandate. `sums` holds `{unit, field, amount}` ordered by unit and field; an entry exists where a total existed, an explicit `"0"` included.
+
+A typed value is `{type, value}` with `type` one of `str`, `timestamp`, `decimal`, `int`, `bool`.
+
+`grant` inputs:
+
+| Member | Holds |
+| --- | --- |
+| `kind` | `grant` |
+| `facts` | `{field, value}` with a typed value, ordered by field, at most 4096 |
+| `trust` | `{"kind":"unpinned"}` or `{"kind":"policy","policy":<the exact policy bytes as a string>,"tenant":<string or null>}` |
+
+`profiled` inputs:
+
+| Member | Holds |
+| --- | --- |
+| `kind` | `profiled` |
+| `items` | Everything supplied, ordered by field and, within a field, as supplied; at most 4096 |
+| `definition` | The definition bytes as a string |
+| `blinding` | 64 lowercase hex digits |
+
+An item is `{field, state}` with `state` one of `observed`, `unverified`, `unknown`. An `observed` item adds every member of `ProfileObservation`: `value` (typed), `unit` (string or null), `producer`, `resource_kind`, `resource_id`, `observed_at`, `max_age_seconds`, `profile` (digest). Rebuilding pushes every item through `ProfileFacts`' insert calls and ignores `DuplicateObservation`, because a duplicated item was supplied and is judged. The profile identifier and digest come from the chain mandates' `profile` reference. `profiled` inputs have no trust member, so a profiled record cannot state a policy.
+
+A change to the evaluators that makes the same record rebuild another receipt or reason must raise the version.
+
+### Redaction
+
+`Redactable<T>` is a value or the marker `{"redacted":true}`. The marker is accepted only for a fact `value`, an observed item's `value`, `blinding`, a whole chain or revocation envelope, `policy` and `definition`. Capture never writes it.
+
+### Bounds
+
+| Bound | Value |
+| --- | --- |
+| Record bytes | 8 MiB |
+| Chain mandates | 64 |
+| Revocations | 1024 |
+| Facts or items | 4096 |
+| Usage rows | 64 |
+| Sums in one row | 256 |
+| JSON depth | 6 |
+
+A valid trust policy holds no raw control character but tab, line feed and carriage return, so its 1,048,576 bytes escape to at most 2 MiB; the chain, facts and definition fit beside it. The bounds apply to writing and reading alike; a decision over one is not captured (`capture_record_too_large`). The reader takes at most one byte past the size limit. A test captures a policy of exactly `MAX_TRUST_POLICY_BYTES`.
+
+### Capture state
+
+| State | Holds | Rule |
+| --- | --- | --- |
+| `Capture` | Record directory, chain envelope handle, supplied revocation envelopes, optional policy bytes and tenant, denial failure reporter | Its `Debug` shows no content |
+| `ChainEnvelopes` | Shared, replaceable list of signed mandates | Replaced together with the verified chain on reload |
+| `DecisionReads` (ledger) | Usage snapshot, stored revocations, previous receipt hash | Off until the first request for it; cleared at the start of each evaluation; set only after its transaction committed successfully; taken once |
+
+### Guards at capture
+
+A record is written only if all hold; otherwise `capture_inputs_unavailable`:
+
+1. The ledger reported the reads of this decision.
+2. The envelopes are as many as the verified chain and each equals its mandate in canonical words, anchor, assurance, actor kind, signer key and window.
+3. For each supplied revocation that can apply, the envelope that the selection rule (earliest cutoff, first on a tie) picks from the held envelopes equals it in the same members. A held envelope for an identifier that the evaluation did not have is not recorded.
+4. A decision ruled on under trust has its policy bytes; one without trust records `unpinned`.
+
+`profiled_record` cannot read the blinding value out of `ProfiledInputs`, which has no accessor for it. The host passes the bytes, and the function returns the record only if it rebuilds the receipt that the host received.
+
+### Files
+
+| Item | Rule |
+| --- | --- |
+| Name of a record | 64 lowercase hex digits and `.json` |
+| Temporary name | `.<process id>-<counter>.partial`, created only if new; a taken name is skipped to the next counter, at most 1024 times |
+| Directory | Exists, is a directory and not a link (looked at without a trailing separator), mode `& 0o077 == 0`; checked at start and before each write |
+| Probe at start | A temporary file is created, synced, linked to a second temporary name and both are removed, so that a read-only directory or a filesystem without hard links refuses the start before any charge |
+| File mode | `0600` from creation, also under a permissive mask |
+| Existing final name | A regular file with identical bytes is synced, with the directory, and counts as written; anything else is a write failure |
+| Deletion | Never by Handfest, except its own temporary file |
+
+A process that dies between creation and link leaves a `.partial` file. It is counted, never read as a record, and the operator may delete it. A later process that gets the same process id, as in a container, skips the name and is not blocked.
+
+### Replay entry
+
+For each ledger entry the snapshot returns its position, the verified receipt, the stored reason, and the prior usage of the receipt's mandates built from the carried totals and earlier receipts. A call row is present where calls were carried or a permit preceded; a sum is present where it was carried or charged. Beside the entries it returns the mandates with a version 1 permit and the number of stored sums that receipts cannot reconstruct.
+
+### Precedence
+
+One entry has one result; the first that holds decides.
+
+| Order | Condition | Result / cause |
+| --- | --- | --- |
+| 1 | Entry is a version 1 receipt or a pre-gate denial (refusal code 1) | no record: `incomplete` / `version_1_receipt`, `pre_gate_denial`; a record names it: `mismatch` / `record_names_v1_receipt`, `record_names_pre_gate_denial` |
+| 2 | No record | `incomplete` / `no_record`, or `no_profiled_record` for codes 31 to 47 |
+| 3 | Record cannot be read | `unreadable` |
+| 4 | Unknown version | `unsupported_version` |
+| 5 | Any redaction marker | `insufficient_commitments` |
+| 6 | A comparison fails, in the order of [the contract](contracts/README.md#causes) | `mismatch` |
+| 7 | A total it read is not proven | `incomplete` / `carried_sum_unproven` |
+
+To find whether a carried total was read, replay rebuilds once more for each sum that a chain mandate with a version 1 permit declares, with the presence of that total toggled (absent becomes `"0"`, present is removed). A changed receipt hash means the total was read.
