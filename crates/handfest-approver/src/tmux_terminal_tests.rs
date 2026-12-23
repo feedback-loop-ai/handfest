@@ -838,6 +838,20 @@ fn popup_loss_of_a_separate_output_terminal_is_a_failure() {
     }
 }
 
+/// Waits until the last copy of the other end is gone. A child that another test starts at the same
+/// time inherits a copy and keeps it until it executes its program.
+fn await_hangup(slave: &OwnedFd) {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    let limit = Timespec {
+        tv_sec: 20,
+        tv_nsec: 0,
+    };
+    // A hangup is reported without being asked for.
+    let mut watched = [PollFd::new(slave, PollFlags::empty())];
+    assert_eq!(poll(&mut watched, Some(&limit)), Ok(1), "no hangup");
+    assert!(watched[0].revents().contains(PollFlags::HUP));
+}
+
 #[test]
 fn popup_hung_up_terminal_is_not_flowing() {
     let terminal = Terminal::open(|_| {});
@@ -845,7 +859,9 @@ fn popup_hung_up_terminal_is_not_flowing() {
     let clock = Clock::default();
     assert_eq!(require_flowing(&snapshot, &clock), Ok(()));
     // Without its other end the terminal still reports that a write would not block.
+    let slave = terminal.slave.try_clone().unwrap();
     drop(terminal.master);
+    await_hangup(&slave);
     let detail = "popup terminal output is suspended or unavailable".to_string();
     assert_eq!(
         require_flowing(&snapshot, &clock),

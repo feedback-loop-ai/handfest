@@ -544,11 +544,8 @@ mod tests {
                     clock.set_ns(limit.ns());
                     std::thread::sleep(POLL_INTERVAL * 10);
                     let opened = streams();
-                    if opens {
-                        opened
-                    } else {
-                        Err(io::Error::from(Errno::MFILE))
-                    }
+                    let refused = || io::Error::from(Errno::MFILE);
+                    opened.and_then(|opened| opens.then_some(opened).ok_or_else(refused))
                 });
             };
             let dismissal = Dismissal::default();
