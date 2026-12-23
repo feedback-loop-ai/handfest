@@ -86,3 +86,11 @@ The specification now requires binding on every hop, a policy in every witness s
 | Stub for the witnessed `check` tests | Move the existing script to `tests/common/fake_ots.rs` | A second copy in the new test file duplicates about sixty lines of proof format |
 
 The binding pass costs one retained-projection comparison per hop on each permit. It buys refusal of an altered grant that no rule happens to select, as [house rules §7](../../docs/house-rules.md) asks. It reads evidence through the HF-107 interface. RA-1 holds on the planning revision and is checked again on the delivery parent.
+
+### Choices added after review at bbf8807
+
+| Choice | Chosen | Alternative and why not |
+| --- | --- | --- |
+| Proving the hook's own refusal | Point the hook at a stand-in that records each call and permits | Assert the code against the candidate binary: simpler, but the binary answers with the same code, so the assertion cannot fail. Run against a previous release: needs a second build kept in step |
+| Line links shifted by the change | Move the `#L` numbers and compare the target text | Pin the links to the tested revision: they would never shift again, but it rewrites links in records of other changes and depends on a hosted URL. Leave them: they would point at unrelated code |
+| Rules that differ only in list order | Identical, refused as `Duplicate` | Compare as written: one derived equality, and no ruling would change, but a reordered copy, which says nothing new, would load while an exact copy is refused |

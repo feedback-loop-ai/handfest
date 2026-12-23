@@ -95,6 +95,52 @@ grep -qi 'trust policy' docs/reference/verified-evidence.md
 test "$(grep -cE -- '--unpinned|--trust-policy' docs/guides/folder.md)" -ge 3
 ```
 
+### 5. Line links into edited files
+
+Two evidence records link to line numbers that this change moves. Run this on the final candidate after [moving the links](plan.md#line-links-into-edited-files), with `HF108_PARENT` set to the parent commit of the delivery. It is not one of the checks of section 4: it passes on the unchanged parent.
+
+```bash
+python3 -I - <<'PY'
+import os, re, subprocess
+
+link = re.compile(r"\]\(\.\./\.\./(crates/handfest-cli/[^)#]+)#L(\d+)\)")
+docs = ("docs/reference/p256-conformance.md",
+        "docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md")
+
+
+def parent(path):
+    spec = os.environ["HF108_PARENT"] + ":" + path
+    return subprocess.check_output(["git", "show", spec], text=True, encoding="utf-8")
+
+
+def here(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def target(read, path, number):
+    lines = read(path).split("\n")
+    return lines[int(number) - 1] if int(number) <= len(lines) else None
+
+
+bad = 0
+for doc in docs:
+    before, after = link.findall(parent(doc)), link.findall(here(doc))
+    print(doc, len(before), "links")
+    if not before or len(before) != len(after):
+        print("  link count changed", len(before), len(after))
+        bad += 1
+        continue
+    for (old, n), (new, m) in zip(before, after):
+        if target(parent, old, n) != target(here, new, m):
+            print(f"  {old}#L{n} -> {new}#L{m}")
+            bad += 1
+raise SystemExit(1 if bad else 0)
+PY
+```
+
+It prints each link whose target text differs. A link is listed legitimately only when this change edits that very line; name each such link in the run record.
+
 ## Expected results
 
 | Run | Expected |
@@ -104,6 +150,7 @@ test "$(grep -cE -- '--unpinned|--trust-policy' docs/guides/folder.md)" -ge 3
 | Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
 | Candidate commands | All exit 0 |
 | Documentation checks | Every command exits 0; the code loop names the first missing code |
+| Line link check | Five and twenty links, as on the planning revision; exit 0, or only links whose own target line this change edits |
 | Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, `witness.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
 
 ### Guard removal
@@ -149,6 +196,11 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Witnessed path applies the policy, one control each for `SyncStrict` and `BatchEvery` | `hf108_witnessed_refusal` |
 | Disabled witness delegates to the policy method, replaced by the policy-free method | `hf108_disabled_witness_refusal` |
 | `check --witness ots` applies the binding, replaced by the policy-free call | `hf108_check_witnessed_refusal`, run with `--features witness-ots` |
+| Policy dispatch in `GateEngine::authorize_at_ruled`, replaced by the policy-free ledger call | `hf108_engine_shared_cases`, on `other_owner` |
+| Binding installed by `McpProxy::with_trust_policy`, discarded | `hf108_mcp_shared_cases`, on `other_owner` through the library proxy |
+| Binding installed by `HttpProxy::with_trust_policy`, discarded | `hf108_http_shared_cases`, on `other_owner` through the library proxy |
+| Binding installed by `check.rs` for `check` without a witness, removed | `hf108_check_shared_cases`, on `other_owner` |
+| Binding installed by each of the MCP, exec and HTTP entry files, removed, one control each | `hf108_mcp_binary_shared_cases`, `hf108_exec_binary_shared_cases` and `hf108_http_binary_shared_cases`, on `other_owner` |
 | Binding kept across reload | `hf108_reload_keeps_policy`, which requires both an untrusted denial and a permit that meets an evidence requirement after a file reload |
 | Actor mismatch before the policy | `hf108_wrong_actor_pre_gate` |
 | Discovery omits only certain refusals: treat a refusing rule that covers neither pattern as covering | `hf108_discovery_foreclosure` |
@@ -182,12 +234,14 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | `require` mandatory, replaced by an empty default | `hf108_require_field_mandatory` |
 | `evidence` and `hop` mandatory, one control each with a default | `hf108_requirement_fields_mandatory` |
 | Duplicate rule, action, owner and requirement, one control each | `hf108_duplicate_entries_refused` |
+| [Rule lists compared as sets](data-model.md#identical-rules), compared in written order instead, one control each for `actions`, `owners` and `require` | `hf108_duplicate_entries_refused`, on a copy that reorders only that list |
 | Invalid pattern, action, owner, evidence and hop values | `hf108_invalid_values_refused` |
 | Flags resolved before the ledger opens, one control per binary with resolution moved below the open | `hf108_refusal_precedes_ledger` in the CLI, MCP, exec and HTTP trust tests |
-| Hook refuses a set but empty policy or tenant variable | hook case `hf108 empty variables` |
-| Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty, with `trust_unpinned_invalid`, with and without a policy | hook case `hf108 unpinned value` |
+| Hook refuses a set but empty policy or tenant variable | hook case `hf108 empty variables`, which requires no record from the [stand-in](plan.md#hook-trust-cases) |
+| Hook refuses a `HANDFEST_UNPINNED` value other than `1`, `0` or empty, with `trust_unpinned_invalid`, with and without a policy | hook case `hf108 unpinned value`: with a policy the stand-in records a call, without one the code is not `trust_unpinned_invalid` |
 | Hook recognizes `trust_config_failed` and its codes | hook case `hf108 startup codes` |
-| Hook exactly-one check | hook case `hf108 hook choice` |
+| Hook refuses neither choice itself | hook case `hf108 hook choice`: the permitting [stand-in](plan.md#hook-trust-cases) records a call and the hook exits 0 |
+| Hook refuses both choices itself | hook case `hf108 hook choice`: the permitting stand-in records a call and the hook exits 0 |
 | Hook forwards the tenant, dropped and then sent under another flag name | `hf108_hook_shared_cases`, on `permit_two_tenants` and `other_tenant_owner` |
 | Hook forwards the policy, replaced by `--unpinned` | `hf108_hook_shared_cases`, on `other_owner` |
 | Template rule requires a policy flag | hook suite self-test `missing-trust-policy` |

@@ -30,7 +30,7 @@ Nothing new is persisted. The ledger schema, receipt encodings and stored rows a
 | `tenancy` | required, `single` or `multi` | `MissingField`, `InvalidValue` |
 | any object | no field outside those shown | `UnknownField` |
 | any field shown | present with the stated JSON type; `tenant` as below | `MissingField`, `InvalidValue` |
-| `rules` | at least one; no two identical | `NoRules`, `Duplicate` |
+| `rules` | at least one; no two [identical](#identical-rules) | `NoRules`, `Duplicate` |
 | `tenant` | required in `multi`, forbidden in `single`; `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` | `RuleTenantMissing`, `RuleTenantForbidden`, `InvalidTenant` |
 | `resource_kind`, `resource_pattern` | a valid `ResourceSel` | `InvalidValue` |
 | `actions` | at least one `ActionPat`, no repeats | `NoActions`, `InvalidValue`, `Duplicate` |
@@ -40,6 +40,10 @@ Nothing new is persisted. The ledger schema, receipt encodings and stored rows a
 | `hop` | `root`, `leaf`, `every` | `InvalidValue` |
 
 Binding a policy to a tenant choice refuses with `TenantRequired` or `TenantForbidden`, and `TenantId::parse` with `InvalidTenant`. An owner key with a scheme no verifier knows is accepted and never matches. The `*` check comes before `KeyId::parse`, which accepts `ed25519:*`, so that entry, `ed25519:ab*` and a bare `*` are all `OwnerWildcard`. A test ties the six names to `EvidenceRequirement`'s `Display`.
+
+#### Identical rules
+
+Two rules are identical when tenant, resource kind and resource pattern are equal and each of `actions`, `owners` and `require` holds the same entries, in any order. A copy that only reorders a list is therefore `Duplicate`, as an exact copy is. Values compare as parsed, never by what a pattern matches, so `*` and `**` are different patterns. No list holds a repeat by the time rules are compared, so equal length and containment decide, and no ordering is needed on `ActionPat`. No ruling depends on this: by FR-003 an accepted copy would add no owner and no requirement.
 
 ### Transient types
 

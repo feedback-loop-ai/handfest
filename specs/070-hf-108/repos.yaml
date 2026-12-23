@@ -79,6 +79,8 @@
         "docs/reference/cli.md",
         "docs/reference/decision-receipts.md",
         "docs/reference/verified-evidence.md",
+        "docs/reference/p256-conformance.md",
+        "docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md",
         "docs/guides/quickstart.md",
         "docs/guides/folder.md",
         "docs/security-model.md",
