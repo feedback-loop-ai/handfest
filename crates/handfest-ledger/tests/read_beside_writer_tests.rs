@@ -1,4 +1,6 @@
-//! Public-API controls for read-only audits of a v2 ledger beside a writer.
+//! Public-API controls for read-only audits of a v2 ledger beside a writer. Only the public API is
+//! used. The file needs the revocation authenticators of HF-903 and the v2 tables of HF-110, so it
+//! does not compile on earlier revisions.
 #![cfg(target_os = "linux")]
 
 use std::cell::Cell;

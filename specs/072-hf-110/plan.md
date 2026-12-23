@@ -105,11 +105,12 @@ A v1 ledger with a stored revocation that does not authenticate cannot be upgrad
 
 #### Recheck of HF-910
 
-HF-910 was merged here at its revision `d3ac410`, before it reached main. Its code was then under a last review, so a change there is merged again. Its contract is the [HF-910 interface](../133-hf-910/contracts/README.md). No requirement or ruling of this story changes. An audit beside a writer now waits up to 5 s and says `ledger busy:`, `writer not established:` or that recovery is required.
+HF-910 was merged here at its revision `d3ac410` and again at `704a2f0`, which added a test and wording and no production code, before it reached main. A later change there is merged again. Its contract is the [HF-910 interface](../133-hf-910/contracts/README.md). No requirement or ruling of this story changes. An audit beside a writer now waits up to 5 s and says `ledger busy:`, `writer not established:` or that recovery is required.
 
 | Point | Result |
 | --- | --- |
 | Openings | `open`, `open_existing`, the transition, the repair and the reopen after a failed commit all use the guarded writable opening and are counted in the handle registry. A read-only open uses HF-910's guarded opening and its gate, on v1 and v2 |
+| Registration of a handle | Every writable handle is counted from its opening until its connection is gone: through attaching a verifier, a commit, a close after a failed commit and the reopen, and for the whole of a transition or a repair. Otherwise a read-only opening in the same process would drop the writer's lock. `every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock` checks the count and the lock from another process in each case |
 | Lock waits | `prepare_connection` installs `wait_for_lock` for every writable handle, so each wait of an opening, a transition, a repair or a reopen ends after 5 s. An operation with two waits, such as the first read and `BEGIN EXCLUSIVE`, can take both. In-memory ledgers have the same handler |
 | Reads | `begin_read` starts every read transaction of a read-only handle: the three audits, the receipt list, the chain hashes, both revocation reads, the layout check and, through the full audit, the checkpoint-path report and both witness audits. The audit functions take the transaction instead of starting one |
 | Keeping the gate | Attaching a verifier moves the gate to the new handle. A closed handle keeps gate and registration and refuses every call |
@@ -573,7 +574,7 @@ The revision in `docs/status.md`, `docs/security-model.md`, `docs/reference/cli.
 | A name or path that is too long is reported as `io::ErrorKind::InvalidFilename` on Rust 1.89, and a file name has at most 255 bytes on the filesystems used. Both observed, the first on Rust 1.89. | The one function in `log_files.rs`, the documented limits and SC-024 on the target filesystem. |
 | `rustix` 1.1.6, already in `Cargo.lock`, reads an extended attribute and tells `ENODATA` from `ENOTSUP`. T002 compiled the call and observed the answers. | The access rule, `Cargo.toml` and `deny.toml` if `rustix` moves. |
 | On Linux, a filesystem that answers as the [rule](data-model.md#ruling-out-an-access-list) requires enforces no list apart from the mode bits. Observed here on ext4 only; NFSv4 behavior is recalled, not run. | The rule in `log_files.rs`, the documented limit and each new supported filesystem (R18). |
-| HF-910 is merged here at `d3ac410` and [rechecked](#recheck-of-hf-910). | Recheck again if its last review changes `crates/handfest-ledger`. |
+| HF-910 is merged here at `704a2f0` and [rechecked](#recheck-of-hf-910). | Recheck again if it changes `crates/handfest-ledger` once more. |
 | `repos.yaml` names base `main`, as the manifest format requires. The local `main` ref in this checkout is `f49a673` and lacks the prerequisites. | This run commits on `planning/072-hf-110`; pushing and merging stay with the operator. A merge that rewrites commits moves the brief's evidence revision, and HF-108 reaches main with this delivery. |
 | `238033ed6` is the integration boundary. | Review later changes to the revocation evaluator and rerun SC-010 on the new base. |
 
@@ -589,7 +590,7 @@ HF-201, HF-904, HF-907 and HF-911 are not merged. HF-902 and HF-903 are, and are
 | HF-902, and HF-903 which requires it | Applied. Revocation columns and entry hashes that the transition copies, the v1 fixtures and the HF-107 guard aimed at `revocation_log` |
 | HF-904 | The warning pages, the hook's trust settings and quoting of printed paths |
 | HF-907 and HF-911 | Proxy test doubles, the baseline test inventory and the prompt notes on the edited pages |
-| HF-910 | Applied at `d3ac410`. [Recheck](#recheck-of-hf-910) |
+| HF-910 | Applied at `704a2f0`. [Recheck](#recheck-of-hf-910) |
 
 #### The stopped delivery run and the merge of `d02429f`
 

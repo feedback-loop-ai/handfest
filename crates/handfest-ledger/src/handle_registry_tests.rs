@@ -5,6 +5,9 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use handfest_core::ast::KeyId;
+use handfest_core::gate::ActionRequest;
+use handfest_core::revocation_auth::NoRevocationAuthenticator;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -390,6 +393,34 @@ fn descriptor_whose_inode_is_unknown_stays_open_and_keeps_the_locks_of_a_counted
     let state = reg.lock().unwrap();
     assert_eq!((state.reserved, state.total_deferred_fds()), (0, 0));
     assert!(state.slots.is_empty());
+}
+
+#[test]
+fn attaching_an_authenticator_keeps_the_handle_counted_and_the_writers_lock() {
+    let dir = TempDir::new().unwrap();
+    let ledger = SqliteLedger::open(dir.path().join("attached.sqlite")).unwrap();
+    let db = fs::canonicalize(dir.path().join("attached.sqlite")).unwrap();
+    let mut ledger = ledger.with_revocation_authenticator(NoRevocationAuthenticator);
+    let request = ActionRequest {
+        actor_key: KeyId::parse(&format!("ed25519:{}", "bb".repeat(32))).unwrap(),
+        action: "pay.transfer".to_string(),
+        resource_kind: "account".to_string(),
+        resource_id: "ops-main".to_string(),
+    };
+
+    // A read-only open in this process inspects the header of a ledger that no handle counts, and
+    // closing that descriptor would drop the lock of the transaction in progress.
+    let denied = ledger.record_denial_atomic(Vec::new(), &request, 0, "x".to_string(), |_| {
+        drop(open_read_only_guarded(&db, |_| Ok(()))?);
+        assert_cross_process_lock(&db, LockProbeMode::Exclusive, true);
+        Ok(())
+    });
+    denied.unwrap();
+
+    // A writer of any other test also keeps descriptors open, so the count is what always decides.
+    assert_eq!(active_handle_count(&db), 1);
+    drop(ledger);
+    assert_eq!(active_handle_count(&db), 0);
 }
 
 #[test]

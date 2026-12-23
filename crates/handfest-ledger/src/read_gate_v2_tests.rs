@@ -13,8 +13,9 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::tests::linux::proven;
 use super::WRITER_WAIT;
+use crate::lock_probe_test_util::{assert_cross_process_lock, LockProbeMode};
 use crate::log_files::faults::{self, Step};
-use crate::preflight::active_writer_count;
+use crate::preflight::{active_handle_count, active_writer_count, open_read_only_guarded};
 use crate::repair::RepairStatus;
 use crate::test_common::{
     copy_fixture, fault_child_environment, passed_in_own_process, permit, raw, revoke,
@@ -320,6 +321,70 @@ fn a_failed_commit_is_read_back_under_the_registry_and_the_lock() {
     drop(writer);
     assert_eq!(active_writer_count(), 0);
     assert_eq!(site.audit().unwrap().0.verified_receipts, 3);
+}
+
+/// At `step`, opens the ledger read-only as a host thread may, and requires `counted` writers and a
+/// lock that other processes still find held.
+fn open_beside_the_writer_at(step: Step, ledger: &Path, counted: usize) -> Rc<Cell<bool>> {
+    let done = Rc::new(Cell::new(false));
+    let (ledger, reached) = (fs::canonicalize(ledger).unwrap(), Rc::clone(&done));
+    faults::visit_at(step, move || {
+        // Without a counted handle this open reads the header through a descriptor of its own, and
+        // closing that descriptor drops every lock of the process on the file.
+        open_read_only_guarded(&ledger, |_| Ok(()))
+            .map(drop)
+            .unwrap();
+        assert_cross_process_lock(&ledger, LockProbeMode::Exclusive, true);
+        assert_eq!(active_handle_count(&ledger), counted, "{step:?}");
+        reached.set(true);
+    });
+    done
+}
+
+#[test]
+fn every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock() {
+    if passed_in_own_process(
+        module_path!(),
+        "every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock",
+    ) {
+        return;
+    }
+    // A handle with an authenticator attached, before its commit and after it.
+    let site = Site::with_permit();
+    let db = fs::canonicalize(&site.ledger).unwrap();
+    let mut writer = site.strict();
+    for (at, step) in (1..).zip([Step::Commit, Step::Append]) {
+        let reached = open_beside_the_writer_at(step, &db, 1);
+        permit(&mut writer, at).unwrap();
+        assert!(reached.get());
+    }
+    // The closed handle and the one that reads the failed commit back.
+    faults::fail_at(&[Step::CommitReport]);
+    let reached = open_beside_the_writer_at(Step::ReadBack, &db, 2);
+    permit(&mut writer, 3).unwrap_err();
+    faults::clear();
+    assert!(reached.get());
+    assert_eq!(active_handle_count(&db), 1);
+    drop(writer);
+    assert_eq!(active_handle_count(&db), 0);
+
+    let reached = open_beside_the_writer_at(Step::Append, &db, 1);
+    assert_eq!(site.repair(false).unwrap().status, RepairStatus::Published);
+    assert!(reached.get());
+    assert_eq!(active_handle_count(&db), 0);
+
+    let site = v1_site(false);
+    let db = fs::canonicalize(&site.ledger).unwrap();
+    for step in [Step::LayoutRebuilt, Step::Commit] {
+        let reached = open_beside_the_writer_at(step, &db, 1);
+        if step == Step::LayoutRebuilt {
+            faults::fail_at(&[Step::Commit]);
+        }
+        assert_eq!(upgrade(&site).is_err(), step == Step::LayoutRebuilt);
+        faults::clear();
+        assert!(reached.get());
+        assert_eq!(active_handle_count(&db), 0);
+    }
 }
 
 /// Holds SQLite's shared lock on `ledger` for `hold`, which blocks every exclusive transaction.
