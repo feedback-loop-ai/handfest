@@ -557,6 +557,21 @@ mod tests {
     }
 
     #[test]
+    fn a_sum_of_charges_that_no_decimal_holds_is_refused() {
+        let mid = MandateId::sha256(b"overflow");
+        let key = (mid, "USD".to_string(), "resource.amount".to_string());
+        let largest = Decimal::parse(&format!("{}.0", i128::MAX)).unwrap();
+        let mut sums = SumTotals::new();
+        add_expected_sum(&mut sums, key.clone(), &largest).unwrap();
+        let refused = add_expected_sum(&mut sums, key.clone(), &largest);
+        assert!(
+            matches!(refused, Err(LedgerError::Integrity(ref text)) if text.contains("overflows")),
+            "{refused:?}"
+        );
+        assert_eq!(sums, SumTotals::from([(key, largest)]));
+    }
+
+    #[test]
     fn sqlite_sequence_hwm_covers_missing_table_missing_row_and_null_seq() {
         let no_seq = Connection::open_in_memory().unwrap();
         verify_sqlite_sequence_hwm(&no_seq, "receipts", 0).unwrap();

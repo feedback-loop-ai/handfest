@@ -9,7 +9,10 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 
+use handfest_core::ast::MandateId;
 use handfest_core::Verdict;
 use handfest_ledger::{
     audit_snapshot_with_checkpoint_path, repair_checkpoint, CheckpointWitness, LedgerError,
@@ -19,7 +22,7 @@ use handfest_ledger::{
 
 use common::{
     append, copy_fixture, each_write, every_second, file_digest, outside_request, permit,
-    published_copies, revoke, upgrade, MockWitness, Site, NOW,
+    published_copies, raw, revoke, upgrade, MockWitness, Site, NOW,
 };
 
 fn with_revocation(seed: &str) -> Site {
@@ -533,4 +536,91 @@ fn empty_log_path_is_refused() {
         assert!(matches!(error, LedgerError::Storage(_)), "{error:?}");
     }
     assert_eq!(site.state(), before);
+}
+
+fn is_unreadable(refusal: &RepairRefusal, staged: &Path) -> bool {
+    matches!(
+        refusal,
+        RepairRefusal::InvalidStagedRecord(StagedRecordFault::Unreadable(path)) if path == staged
+    )
+}
+
+/// Audit names the staged path unreadable and repair refuses it, with every file as it was.
+#[track_caller]
+fn assert_unreadable(site: &Site, staged: &Path) {
+    let expected = UnpublishedCheckpoint {
+        staged: StagedKind::Unreadable,
+        in_ledger: None,
+    };
+    assert_eq!(site.report().unpublished, Some(expected));
+    assert_refused(site, |refusal| is_unreadable(refusal, staged));
+}
+
+#[test]
+fn a_staged_path_that_holds_no_one_line_file_is_unreadable() {
+    let site = Site::with_permit();
+    permit(&mut site.strict(), 1).unwrap();
+    let record = site.unpublish_last(false);
+    let staged = site.staged().pending;
+
+    // JSON accepts the leading newline. A log with it would not verify.
+    fs::write(&staged, [b"\n", record.as_slice()].concat()).unwrap();
+    assert_unreadable(&site, &staged);
+
+    // Something else than a regular file: a link to a record, and a pipe that reads as empty.
+    let elsewhere = site.dir.path().join("elsewhere");
+    fs::write(&elsewhere, &record).unwrap();
+    fs::remove_file(&staged).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &staged).unwrap();
+    assert_unreadable(&site, &staged);
+    fs::remove_file(&staged).unwrap();
+    let made = Command::new("mkfifo").arg(&staged).status().unwrap();
+    assert!(made.success());
+    assert_unreadable(&site, &staged);
+    fs::remove_file(&staged).unwrap();
+
+    // Part of a record beside a log that ends in part of a line.
+    fs::write(&staged, &record[..record.len() / 2]).unwrap();
+    append(&site.log, &record[..9]);
+    assert_refused(&site, |refusal| is_unreadable(refusal, &staged));
+}
+
+#[test]
+fn a_link_at_the_set_aside_name_is_not_taken_for_the_kept_file() {
+    let site = Site::with_permit();
+    let staged = site.staged().pending;
+    fs::write(&staged, b"").unwrap();
+    let kept = site.repair(false).unwrap().retained_file.unwrap();
+    // The link leads to the same bytes.
+    let elsewhere = site.dir.path().join("elsewhere");
+    fs::rename(&kept, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &kept).unwrap();
+    fs::write(&staged, b"").unwrap();
+    assert_refused(&site, |refusal| {
+        matches!(
+            refusal,
+            RepairRefusal::InvalidStagedRecord(StagedRecordFault::SetAsideNameTaken(path))
+                if *path == kept
+        )
+    });
+}
+
+#[test]
+fn a_staged_record_that_breaks_the_checkpoint_rules_is_unreadable() {
+    let site = Site::new();
+    permit(&mut site.strict(), 0).unwrap();
+    site.unpublish_last(false);
+    let boundary: String = raw(&site.ledger)
+        .query_row("SELECT boundary_hash FROM coverage_boundary", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let boundary = MandateId::parse(&boundary).unwrap();
+    // Position 0 has no receipt to compare, and the ledger tip fits it.
+    edit_staged(&site, |record| {
+        record.checkpoint.receipt_seq = 0;
+        record.checkpoint.receipt_hash = [7; 32];
+        record.checkpoint.ledger_tip_hash = Some(*boundary.as_bytes());
+    });
+    assert_unreadable(&site, &site.staged().pending);
 }

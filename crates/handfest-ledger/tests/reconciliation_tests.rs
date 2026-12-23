@@ -702,3 +702,55 @@ fn large_sum_after_a_carried_fraction() {
         assert_eq!(sum.committed, CommittedSum::NotRepresentable);
     }
 }
+
+/// Takes the mandates out of the stored v1 record `seq`, under a hash that fits the change.
+fn drop_v1_chain(conn: &Connection, seq: usize) {
+    let path = conn.path().map(PathBuf::from).unwrap();
+    let ledger = SqliteLedger::open_read_only(&path).unwrap();
+    let decisions = ledger.list_receipts().unwrap();
+    let mut receipt = decisions[seq - 1].receipt().as_v1().unwrap().clone();
+    receipt.chain_ids.clear();
+    let update = "UPDATE receipts_v1 SET chain_ids_json = '[]', receipt_hash = ?1 WHERE seq = ?2";
+    let hash = receipt.compute_hash().to_string();
+    let seq = i64::try_from(seq).unwrap();
+    assert_eq!(conn.execute(update, (hash, seq)).unwrap(), 1);
+}
+
+#[test]
+fn damaged_boundary_links_and_frames_are_refused() {
+    let (_dir, path) = transitioned_ledger();
+    let refused = |text, alter: fn(&Connection)| assert_alteration_refused(&path, text, alter);
+    refused("missing coverage_boundary row", |conn| {
+        sql("DELETE FROM coverage_boundary")(conn);
+    });
+    // The count still fits, so only the comparison of the last hash can refuse this.
+    refused("coverage boundary mismatch", |conn| {
+        sql("UPDATE coverage_boundary SET v1_tip_hash = (SELECT receipt_hash FROM receipts_v1 WHERE seq = 1)")(conn);
+        rehash_boundary(conn);
+    });
+    refused("seq 3: broken prev_receipt_hash link", |conn| {
+        sql("UPDATE receipts_v1 SET prev_receipt_hash = (SELECT receipt_hash FROM receipts_v1 WHERE seq = 1) WHERE seq = 3")(conn);
+    });
+    refused(
+        "seq 1: permit receipt must have non-empty chain_ids",
+        |conn| drop_v1_chain(conn, 1),
+    );
+    refused("invalid BLOB value in receipts_v2.frame", |conn| {
+        sql("UPDATE receipts_v2 SET frame = 'text' WHERE seq = 1")(conn);
+    });
+}
+
+#[test]
+fn debug_text_of_a_decision_withholds_its_reason() {
+    let (_dir, path) = transitioned_ledger();
+    let ledger = SqliteLedger::open_read_only(&path).unwrap();
+    let decisions = ledger.list_receipts().unwrap();
+    // One denial of each format.
+    for at in [2, 5] {
+        let reason = decisions[at].reason().unwrap();
+        let text = format!("{:?}", decisions[at]);
+        assert!(text.contains("has_reason: true"), "{text}");
+        assert!(!text.contains(reason), "{text}");
+    }
+    assert!(format!("{:?}", decisions[0]).contains("has_reason: false"));
+}

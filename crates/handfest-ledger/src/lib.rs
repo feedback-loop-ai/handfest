@@ -575,6 +575,49 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_refusals_have_exact_texts_codes_and_sources() {
+        let log = PathBuf::from("/nowhere/log");
+        let required = LedgerError::RepairRequired { log: log.clone() };
+        assert_eq!(
+            required.to_string(),
+            "checkpoint log '/nowhere/log' has an unpublished checkpoint; witnessed writes are refused until it is repaired"
+        );
+        for (state, text) in [
+            (UnpublishedState::Committed, "the write is recorded but its checkpoint was not published"),
+            (UnpublishedState::CommittedWithError, "the commit reported an error but the write is in the ledger; durability is not confirmed"),
+            (UnpublishedState::CommittedUnmarked, "the write is in the ledger but its checkpoint could not be marked or retained"),
+            (UnpublishedState::Unknown, "the commit reported an error and the ledger could not be read; the write may or may not be recorded"),
+        ] {
+            let log = log.clone();
+            let error = LedgerError::CheckpointUnpublished { state, log };
+            let expected = format!("{text}; repair checkpoint log '/nowhere/log'");
+            assert_eq!(error.to_string(), expected);
+        }
+        for (fault, code) in [
+            (RetainedCopyFault::NotRegularFile, "not_regular_file"),
+            (RetainedCopyFault::Unreadable, "unreadable"),
+            (RetainedCopyFault::Malformed, "malformed"),
+            (RetainedCopyFault::NotInLog, "not_in_log"),
+        ] {
+            let records = vec![LostRecord {
+                path: PathBuf::from("/nowhere/copy"),
+                suffix: "0".into(),
+                fault,
+            }];
+            let text = LedgerError::PublishedRecordLost { records }.to_string();
+            let start = format!("checkpoint copy '/nowhere/copy' fails its check ({code}): ");
+            assert!(text.starts_with(&start), "{text}");
+        }
+        let unavailable = LedgerError::CheckpointNameUnavailable {
+            path: log,
+            source: io::ErrorKind::InvalidFilename.into(),
+        };
+        let source = std::error::Error::source(&unavailable).unwrap();
+        let source = source.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(source.kind(), io::ErrorKind::InvalidFilename);
+    }
+
+    #[test]
     fn track_record_deserialization_rejects_unknown_fields() {
         let rec = TrackRecord {
             actor_key: KeyId::parse(

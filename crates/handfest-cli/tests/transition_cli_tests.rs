@@ -429,6 +429,11 @@ fn revoke_refuses_before_loading_signer() {
     let rest = site.revoke_args(&absent, None);
     let line = refusal(&with_ledger(&["revoke"], &site.ledger, &rest));
     assert!(line.contains("absent.key"), "{line}");
+    // Only a ledger that is not there may wait. One whose path cannot be read is refused first.
+    let under_a_file = site.ledger.join("ledger.sqlite");
+    let line = refusal(&with_ledger(&["revoke"], &under_a_file, &rest));
+    assert!(line.contains("failed to open ledger"), "{line}");
+    assert!(!line.contains("absent.key"), "{line}");
     // A missing ledger is not created for a signer that cannot be loaded.
     fs::remove_file(&site.ledger).unwrap();
     refusal(&with_ledger(&["revoke"], &site.ledger, &rest));

@@ -372,3 +372,31 @@ fn a_covered_position_is_never_the_writes_own() {
     assert!(choice(&checkpoint(1, 1)));
     assert!(!choice(&checkpoint(2, 3)));
 }
+
+/// A record from before the transition names no ledger hash, so it speaks for v1 records alone.
+#[test]
+fn a_record_without_a_ledger_tip_is_held_only_up_to_the_boundary() {
+    let hashes = LedgerChainHashes {
+        receipt_hashes: vec![[1; 32], [2; 32]],
+        revocation_hashes: Vec::new(),
+        last_permit_seq: Some(2),
+        v2: Some(crate::V2ChainHashes {
+            v1_count: 1,
+            boundary_hash: [8; 32],
+            entry_hashes: vec![[9; 32]],
+        }),
+    };
+    let side = |receipt_seq, receipt_byte| {
+        let staged = LedgerCheckpoint {
+            receipt_seq,
+            receipt_hash: [receipt_byte; 32],
+            revocation_seq: 0,
+            revocation_tip_hash: None,
+            timestamp: 1,
+            ledger_tip_hash: None,
+        };
+        super::receipt_side(&staged, 0, &hashes)
+    };
+    assert_eq!(side(1, 1), super::Side::Held);
+    assert_eq!(side(2, 2), super::Side::Other);
+}

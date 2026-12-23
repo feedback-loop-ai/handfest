@@ -10,8 +10,8 @@ use std::fs;
 
 use handfest_core::ast::MandateId;
 use handfest_ledger::{
-    verify_audit_snapshot_with_witness, CheckpointWitness, LedgerError, RepairStatus, SqliteLedger,
-    StoredCheckpoint, WitnessCoverage, WitnessPolicy,
+    verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints, CheckpointWitness,
+    LedgerError, RepairStatus, SqliteLedger, StoredCheckpoint, WitnessCoverage, WitnessPolicy,
 };
 use rusqlite::Connection;
 
@@ -352,4 +352,35 @@ fn restored_older_copy_is_refused() {
     site.restore_ledger(&older);
     assert_fails(&site, "rollback or truncation", None);
     permit(&mut site.strict(), 1).unwrap_err();
+}
+
+#[test]
+fn ledger_tip_before_the_last_v1_record_is_refused() {
+    let site = Site::new();
+    copy_fixture("v1_sum.sqlite", site.ledger.clone());
+    copy_fixture("v1_sum.sqlite.checkpoints.jsonl", site.log.clone());
+    upgrade_with_log(&site);
+    // The log covers the first two of three v1 records. No ledger hash exists for either.
+    rewrite_log(&site, 0, |_| {});
+    site.audit().unwrap();
+    rewrite_log(&site, 0, |record| {
+        if record.checkpoint.receipt_seq == 2 {
+            record.checkpoint.ledger_tip_hash = Some([3; 32]);
+        }
+    });
+    let text = "ledger_tip_hash at receipt_seq 2 before the last v1 record 3";
+    assert_fails(&site, text, None);
+}
+
+#[test]
+fn a_required_log_that_is_missing_is_not_found() {
+    let site = Site::new();
+    permit(&mut site.plain(), 0).unwrap();
+    let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
+    let registry = site.registry();
+    let count = |required| {
+        verify_ledger_witness_checkpoints(&ledger, &site.log, &registry, required, false, None)
+    };
+    assert_eq!(count(false).unwrap(), 0);
+    assert!(matches!(count(true), Err(LedgerError::NotFound(_))));
 }

@@ -785,3 +785,57 @@ fn counter_overflow_leaves_the_prior_state() {
     decide(&mut ledger, 2).expect("the next permit");
     assert_eq!(ledger.verify_integrity().expect("an audit"), 2);
 }
+
+#[test]
+fn a_commit_error_without_files_follows_what_the_ledger_shows() {
+    if passed_in_own_process(
+        module_path!(),
+        "a_commit_error_without_files_follows_what_the_ledger_shows",
+    ) {
+        return;
+    }
+    let after_first_permit = |steps: &[Step]| {
+        let ledger = SqliteLedger::open_in_memory().unwrap();
+        let witness = crate::test_common::MockWitness::default();
+        let mut writer =
+            crate::AnchoredLedger::new(ledger, witness, WitnessPolicy::SyncStrict).unwrap();
+        permit(&mut writer, 0).unwrap();
+        faults::fail_at(steps);
+        let result = permit(&mut writer, 1).map(|_| ());
+        faults::clear();
+        (writer, result)
+    };
+    // Nothing was recorded, so the next write follows the first one.
+    let (mut writer, absent) = after_first_permit(&[Step::Commit]);
+    assert_storage(absent, &injected(Step::Commit));
+    permit(&mut writer, 2).unwrap();
+    assert_eq!(writer.verify_witness_checkpoints().unwrap(), 2);
+
+    let (_, unknown) = after_first_permit(&[Step::CommitReport, Step::ReadBack]);
+    assert!(
+        matches!(
+            unknown,
+            Err(LedgerError::CheckpointUnpublished {
+                state: UnpublishedState::Unknown,
+                ..
+            })
+        ),
+        "{unknown:?}"
+    );
+}
+
+#[test]
+fn a_kept_copy_makes_up_for_a_failed_mark() {
+    if passed_in_own_process(module_path!(), "a_kept_copy_makes_up_for_a_failed_mark") {
+        return;
+    }
+    let site = Site::with_permit();
+    Kind::Revocation
+        .with_faults(&site, &[Step::MarkRename])
+        .unwrap();
+    let published = site.log_lines().pop().unwrap();
+    let copies = published_copies(site.dir.path());
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].1, published);
+    assert_resumes(&site);
+}

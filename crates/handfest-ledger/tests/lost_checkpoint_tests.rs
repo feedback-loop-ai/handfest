@@ -12,6 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use handfest_core::ast::MandateId;
 use handfest_ledger::{
     AnchoredLedger, LedgerError, ReceiptLedger, RepairRefusal, RepairStatus, RetainedCopyFault,
     SqliteLedger, StagedRecordFault, TransitionRequest, WitnessPolicy,
@@ -529,4 +530,45 @@ fn moving_an_unreadable_unpublished_file_resumes_writes() {
         );
     }
     assert_enforced(&site, "only there");
+}
+
+#[test]
+fn a_copy_under_its_own_hash_that_is_no_record_is_malformed() {
+    let site = with_first_revocation();
+    let bytes = b"no record\n";
+    let hash = MandateId::sha256(bytes).to_string();
+    let hash = hash.strip_prefix("sha256:").unwrap();
+    let name = PathBuf::from(format!("{}.published-{hash}", site.log.display()));
+    fs::write(&name, bytes).unwrap();
+    let expected = [(name, RetainedCopyFault::Malformed)];
+    assert_all_refuse(&site, WitnessPolicy::SyncStrict, &expected);
+}
+
+/// Copies that cannot be listed might hold a lost record, so nothing goes on without the list.
+#[test]
+fn a_log_directory_that_cannot_be_listed_refuses() {
+    let logs = tempfile::tempdir().unwrap();
+    let mut site = Site::new();
+    site.log = logs.path().join("host.jsonl");
+    permit(&mut site.strict(), 0).unwrap();
+    let set_mode = |mode| {
+        fs::set_permissions(logs.path(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o300);
+    assert!(
+        fs::read_dir(logs.path()).is_err(),
+        "run as a user the mode binds"
+    );
+    let mut results = each_write(&mut site.strict(), "first");
+    let verified = site.verifiers(WitnessPolicy::SyncStrict).into_iter();
+    results.extend(verified.map(|result| result.map(|_| ())));
+    results.push(site.repair(false).map(|_| ()));
+    set_mode(0o700);
+    for result in results {
+        assert!(
+            matches!(result, Err(LedgerError::Storage(ref text)) if text.contains("failed to list")),
+            "{result:?}"
+        );
+    }
+    site.audit().unwrap();
 }

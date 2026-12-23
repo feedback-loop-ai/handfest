@@ -899,3 +899,17 @@ fn revocations_go_on_after_the_transition() {
         (3, true)
     );
 }
+
+#[test]
+fn a_taken_copying_name_refuses_the_transition() {
+    let site = v1_site("v1_sum.sqlite");
+    let copying = site.staged().copying;
+    fs::create_dir(&copying).unwrap();
+    assert_refused(
+        &site,
+        WitnessPolicy::SyncStrict,
+        |refusal| matches!(refusal, LedgerError::Storage(text) if text.contains("failed to remove")),
+    );
+    fs::remove_dir(copying).unwrap();
+    transition(&site, WitnessPolicy::SyncStrict).unwrap();
+}

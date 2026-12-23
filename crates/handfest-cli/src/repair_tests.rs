@@ -3,15 +3,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use handfest_core::ast::{Decimal, MandateId};
 use handfest_core::revocation::RevocationId;
 use handfest_ledger::{
-    default_checkpoint_sidecar_path, CheckpointWitness, LedgerCheckpoint, LedgerError, LostRecord,
-    RetainedCopyFault, UnpublishedState, WitnessError, WitnessProof, WitnessRegistry,
+    default_checkpoint_sidecar_path, CheckpointWitness, CommittedSum, HistoryState,
+    LedgerCheckpoint, LedgerCoverage, LedgerError, LedgerFormat, LostRecord, RetainedCopyFault,
+    SumCoverage, UnpublishedState, WitnessError, WitnessProof, WitnessRegistry,
 };
 
 use super::{revoke_failure_message, with_repair_command};
-use crate::check::check_failure_message;
-use crate::transition::execute_transition;
+use crate::check::{check_failure_message, classify_existing_ledger_open_error};
+use crate::transition::{coverage_json, execute_transition};
+use crate::witness::classify_witness_audit_error;
 
 const STATES: [UnpublishedState; 4] = [
     UnpublishedState::Committed,
@@ -147,4 +150,41 @@ fn transition_needs_room_for_the_name_of_a_copy() {
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
         }
     }
+}
+
+#[test]
+fn ledger_refusals_have_their_report_codes() {
+    let path = PathBuf::from("/nowhere/ledger.sqlite");
+    let pre_revocation = LedgerError::PreRevocation(path.clone());
+    let code = classify_existing_ledger_open_error(&pre_revocation);
+    assert_eq!(code, "pre_revocation_ledger");
+    let staged = LedgerError::RepairRequired { log: path };
+    let code = classify_witness_audit_error(&staged);
+    assert_eq!(code, "unpublished_checkpoint");
+}
+
+#[test]
+fn an_amount_that_no_decimal_holds_is_reported_as_such() {
+    let largest = format!("{}.0", i128::MAX);
+    let amount = |raw| Decimal::parse(raw).unwrap();
+    let coverage = LedgerCoverage {
+        format: LedgerFormat::V2,
+        history: HistoryState::Partial,
+        boundary: None,
+        calls: Vec::new(),
+        sums: vec![SumCoverage {
+            mandate_id: MandateId::sha256(b"mandate"),
+            unit: "USD".to_string(),
+            field: "resource.amount".to_string(),
+            history: HistoryState::Partial,
+            carried: Some(amount("0.1")),
+            committed: CommittedSum::NotRepresentable,
+            stored: amount(&largest),
+        }],
+    };
+    let report = coverage_json(&coverage);
+    let sum = &report["sums"][0];
+    assert!(sum["committed"].is_null());
+    assert_eq!(sum["committed_status"], "not_representable");
+    assert_eq!(sum["stored"], largest);
 }
