@@ -1,4 +1,6 @@
-//! The one judgment of a server that enforces a profiled grant on its own resource (HF-203).
+//! The judgment of one action on one resource, for a server that enforces a profiled grant on its
+//! own data (HF-203). A list of rows has a judgment of its own,
+//! [`authorize_list`](super::authorize_list).
 //!
 //! Every function is pure and stores nothing. An enforcing ledger calls them inside its exclusive
 //! transaction, and a replay calls them again with the recorded inputs. The first failing row
@@ -34,7 +36,8 @@ use super::{build_denial_receipt_v2, ActionRequest, QuotaSnapshot, VerifiedManda
 
 const TENANT_MISMATCH: &str = "tenant_mismatch";
 
-/// Why a resource gate refused, from the judgment that sealed the receipt.
+/// Why a resource gate refused, from the judgment that sealed the receipt. A list call carries the
+/// same causes inside its [`ListCause`](super::ListCause).
 ///
 /// No member holds an observed value, a blinding value or a quota total.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +58,8 @@ pub enum RefusalCause {
     Profile(ProfileRefusal),
     /// The operator's trust policy does not admit the chain.
     Trust(TrustDenial),
-    /// The server could not open its resource.
+    /// The server could not open its resource. For a list call this also means that the rows of the
+    /// collection could not be produced.
     ResourceUnavailable,
 }
 
@@ -104,7 +108,8 @@ pub struct ResourceQuestion<'a> {
     pub caller_tenant: Option<&'a TenantId>,
     /// The request. Its actor is the caller's authenticated key.
     pub request: &'a ActionRequest,
-    /// Fresh for each call, unpredictable, and kept with the recorded inputs.
+    /// A server draws its own for each call, unpredictable, and keeps it with the recorded inputs.
+    /// The list judgment derives this one from the call secret and the query.
     pub blinding: EvidenceBlinding,
 }
 

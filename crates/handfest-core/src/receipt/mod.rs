@@ -207,8 +207,8 @@ impl fmt::Display for RefusalCode {
 }
 
 /// Closed subset of refusal codes that seal an evaluated ruling (statically excludes `PreGate`).
-/// Only a trust policy gives `TrustPolicy`: to a permit of the unprofiled gate, or before any
-/// observation in the resource gate.
+/// Only a trust policy gives `TrustPolicy`: to a permit of the unprofiled gate, before any
+/// observation in the resource gate, or for the collection and before it is opened in the list gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum EvaluatedRefusalCode {

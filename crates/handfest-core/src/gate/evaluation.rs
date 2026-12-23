@@ -32,7 +32,8 @@ use crate::revocation::{
 };
 use crate::trust::TrustDenial;
 
-pub(crate) use predicate::evaluate_predicate_if_known;
+pub(crate) use predicate::{evaluate_predicate, evaluate_predicate_if_known};
+pub(crate) use quota::evaluate_quota;
 pub(crate) use scope::check_profiled_scope;
 
 pub(crate) struct EvalContext<'a> {
