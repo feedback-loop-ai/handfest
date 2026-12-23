@@ -1160,6 +1160,56 @@ fn one_invalid_revocation_discards_the_whole_collection() {
     verify(&["--ledger", "absent.db"]).refused(&format!("error: failed to open ledger 'absent.db': ledger not found: read-only ledger 'absent.db' not found: {missing}\n"));
 }
 
+#[test]
+fn verify_judges_every_stored_revocation_and_not_only_the_first() {
+    let bench = Bench::new();
+    let good = operand(&mail_pin(), "mail.json");
+    let chain = bench.put_chain("c", &[mail(0, TERMS)]);
+    let id = MandateId::sha256(words(&[mail(0, TERMS)])[0].as_bytes());
+    let verify = |ledger: &str| bench.verify(&chain, &["--profile", &good, "--ledger", ledger]);
+    let pending = Statement {
+        signer: 0,
+        effective: "2026-11-26T18:00:00Z",
+        window: (START, END),
+        reason: "pending",
+    };
+    let in_force = Statement {
+        effective: "2026-11-26T11:00:00Z",
+        reason: "in force",
+        ..pending
+    }
+    .write(&bench, "in-force.json", RevocationTarget::Mandate(id));
+    let pending = pending.write(&bench, "pending.json", RevocationTarget::Mandate(id));
+    store(&bench.path("pending.db"), &[&pending]);
+    verify("pending.db").succeeded();
+
+    for (name, rows) in [
+        ("last.db", [&pending, &in_force]),
+        ("first.db", [&in_force, &pending]),
+    ] {
+        store(&bench.path(name), &rows);
+        let run = verify(name);
+        assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""), "{name}");
+        assert!(
+            run.stderr.starts_with("error: mandate chain revoked: ")
+                && run.stderr.contains(&in_force.id),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+
+    // The second row carries the signature of the first, so only authentication can refuse it.
+    store(&bench.path("bad.db"), &[&pending]);
+    SqliteLedger::open(bench.path("bad.db"))
+        .unwrap()
+        .record_revocation(
+            &verify_revocation(&in_force.signed).unwrap(),
+            &pending.signed.signature_hex,
+        )
+        .unwrap();
+    verify("bad.db").refused(&format!("error: stored revocation {} failed cryptographic verification: invalid anchor signature: signature error\n", in_force.id));
+}
+
 struct Checked {
     verdict: Value,
     receipts: Vec<DecisionReceipt>,

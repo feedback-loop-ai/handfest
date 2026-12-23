@@ -217,7 +217,7 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
-* A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first.
+* A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
