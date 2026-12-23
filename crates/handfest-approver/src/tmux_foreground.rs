@@ -266,7 +266,7 @@ impl RoleFiles {
     fn create(paths: &AttemptPaths) -> Result<(Self, FileId), RoleFailure> {
         let proposal = Arc::new(open_private(&paths.role(Role::Foreground))?);
         let display = read_display(&proposal.path().join(DISPLAY_FILE))?;
-        Self::create_below(paths, proposal, &display)
+        Self::create_below(paths, proposal, &display, Ledger::default())
     }
 
     /// Creates every entry or removes again what it created. The caller may retire the tree in
@@ -275,8 +275,8 @@ impl RoleFiles {
         paths: &AttemptPaths,
         proposal: Arc<Directory>,
         display: &str,
+        mut ledger: Ledger,
     ) -> Result<(Self, FileId), RoleFailure> {
-        let mut ledger = Ledger::default();
         let mut create = || {
             let worker = ledger
                 .create_directory(&proposal, "recovery")
@@ -626,10 +626,8 @@ mod tests {
     };
     use crate::tmux::tmux_modes::SystemDescriptors;
 
-    const PROPOSAL_STAGED: Due = |paths| {
-        let proposal = paths.role(Role::Foreground);
-        proposal.join(".stage-result.txt").exists()
-    };
+    const PROPOSAL_STAGED: Due =
+        |paths| fs::exists(paths.role(Role::Foreground).join(".stage-result.txt")).unwrap();
 
     /// Keeps the setup from creating one of its entries.
     type Block = fn(&AttemptPaths);
@@ -746,11 +744,17 @@ mod tests {
     fn tmux_foreground_leaves_nothing_in_a_tree_that_is_retired_during_its_setup() {
         let attempt = claimed();
         let proposal = open_private(&attempt.paths.role(Role::Foreground)).unwrap();
+        // An occupied directory cannot be removed. Its fault is reported beside the first cause.
+        let root = Arc::new(open_private(&attempt.paths.root()).unwrap());
+        let mut ledger = Ledger::default();
+        let kept = ledger.create_directory(&root, "kept").unwrap();
+        fs::write(kept.path().join("foreign"), b"").unwrap();
         let retired = attempt.paths.root().with_extension("retired");
         fs::rename(attempt.paths.root(), &retired).unwrap();
-        let created = RoleFiles::create_below(&attempt.paths, Arc::new(proposal), "view");
-        let missing = RoleFailure::failed(rustix::io::Errno::NOENT);
-        assert_eq!(created.map(drop), Err(missing));
+        let created = RoleFiles::create_below(&attempt.paths, Arc::new(proposal), "view", ledger);
+        let missing = Box::new(RoleFailure::failed(rustix::io::Errno::NOENT));
+        let residue = RoleFailure::Residue(missing, Fault::Foreign);
+        assert_eq!(created.map(drop), Err(residue));
         // The caller removes its display and then only an empty proposal.
         fs::remove_file(retired.join("proposal/display.txt")).unwrap();
         fs::remove_dir(retired.join("proposal")).unwrap();
@@ -791,10 +795,6 @@ mod tests {
         assert_eq!(family.run(faultless()), failed(CANCELLED));
         typing.join().unwrap();
         family.attempt.require_no_proposal();
-        assert_eq!(
-            family.attempt.state(),
-            "Z",
-            "no end is recorded as finished"
-        );
+        assert_eq!(family.attempt.state(), "Z", "no end is recorded");
     }
 }

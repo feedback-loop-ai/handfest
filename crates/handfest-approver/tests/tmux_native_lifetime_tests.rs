@@ -5,7 +5,6 @@
 #[macro_use]
 mod native;
 
-use std::cell::Cell;
 use std::fs;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
@@ -63,17 +62,20 @@ impl RefusingJob {
         self.directory.join("popup")
     }
 
-    /// Process and the ownership directory of the attempt that it serves.
     fn started(&self) -> (String, PathBuf) {
-        let path = self.directory.join("started");
-        eventually("job start", || path.exists());
-        let text = fs::read_to_string(path).unwrap();
+        eventually("job start", || self.attempt().is_some());
+        self.attempt().unwrap()
+    }
+
+    /// Process and the ownership directory of the attempt that it serves, once it started.
+    fn attempt(&self) -> Option<(String, PathBuf)> {
+        let text = fs::read_to_string(self.directory.join("started")).ok()?;
         let (process, display) = text.trim().split_once(' ').unwrap();
         let root = PathBuf::from(display);
         let root = root.parent().unwrap().parent().unwrap();
         let mut ownership = root.as_os_str().to_owned();
         ownership.push(".ownership");
-        (process.to_string(), ownership.into())
+        Some((process.to_string(), ownership.into()))
     }
 
     fn refuse(&self) {
@@ -117,14 +119,14 @@ fn await_admission<'scope>(
     prompt: ScopedJoinHandle<'scope, Verdict>,
     job: &RefusingJob,
 ) -> ScopedJoinHandle<'scope, Verdict> {
-    let ended = Cell::new(false);
-    let (_, ownership) = job.started();
+    let recorded = || job.attempt().map(|(_, ownership)| state(&ownership));
+    let mut ended = false;
     eventually("admission or an early end", || {
-        ended.set(prompt.is_finished());
-        ended.get() || state(&ownership) == "N"
+        ended = prompt.is_finished();
+        ended || recorded().is_some_and(|state| state == "N")
     });
-    if ended.get() {
-        let state = state(&ownership);
+    if ended {
+        let state = recorded();
         panic!("no admission in state {state:?}: {:?}", prompt.join());
     }
     prompt

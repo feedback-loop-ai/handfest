@@ -1486,10 +1486,12 @@ fn tmux_foreground_registers_once_with_a_usable_identity() {
         ("N".into(), b"x".into())
     );
 
+    // The text of the standard library differs between toolchains.
+    let beyond = i32::try_from(u32::MAX).unwrap_err().to_string();
     for (process, detail) in [
         (0, "has no usable process identity"),
         (1, "has no usable process identity"),
-        (u32::MAX, "out of range integral type conversion attempted"),
+        (u32::MAX, beyond.as_str()),
     ] {
         let attempt = Attempt::ample();
         let detail = format!("popup job registration {detail}");
