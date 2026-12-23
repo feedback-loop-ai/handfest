@@ -20,11 +20,11 @@ CREATE TABLE operations (
 
 The schema check takes this table with its automatic index, and no other object, as `V2Operations`. There is no `AUTOINCREMENT` and no trigger.
 
-| Layout | Plain writes | Identified call | Audit | A 0.1 program |
-| --- | --- | --- | --- | --- |
-| `V1` | `TransitionRequired` | `TransitionRequired` | Yes | As today |
-| `V2` | Yes | `NotUpgraded` | Yes | Yes |
-| `V2Operations` | Yes, as on `V2` | Yes | Yes | Refuses: unexpected table |
+| Layout | Plain writes | Identified call and fresh check | `find_operation` | Audit | A 0.1 program |
+| --- | --- | --- | --- | --- | --- |
+| `V1` | `TransitionRequired` | `TransitionRequired` | `TransitionRequired` | Yes | As today |
+| `V2` | Yes | `NotUpgraded` | `NotUpgraded` | Yes | Yes |
+| `V2Operations` | Yes, as on `V2` | Yes | Yes | Yes | Refuses: unexpected table |
 
 ### Rows
 
@@ -35,7 +35,7 @@ The schema check takes this table with its automatic index, and no other object,
 | `identity_digest` | 32 bytes | With `actor_key`, unique |
 | `commitment` | 32 bytes | |
 
-A row is inserted with its entry and is never updated or deleted.
+A row is inserted with its entry and is never updated, replaced or deleted. A value of another type or length is an integrity error.
 
 ### Encodings
 
@@ -44,7 +44,10 @@ A row is inserted with its entry and is never updated or deleted.
 ```text
 identity_digest = SHA-256("HANDFEST-OPERATION-ID-v1\0" || text(identity))
 
-commitment = HMAC-SHA-256(key,
+identity_key = HMAC-SHA-256(key,
+    "HANDFEST-OPERATION-KEY-v1\0" || identity_digest)
+
+commitment = HMAC-SHA-256(identity_key,
     "HANDFEST-OPERATION-COMMITMENT-v1\0"
     || text(actor.scheme) || text(actor.value)
     || 00, or 01 || text(tenant)
@@ -55,6 +58,8 @@ commitment = HMAC-SHA-256(key,
     || u64(number of candidates) || for each, in selection order:
            u64(number of mandates) || 32 bytes for each, root first)
 ```
+
+The encoding holds exactly the bound items of the spec. The identity enters only the key, so two requests under one identity are compared by those items alone, and equal requests under two identities have unrelated commitments.
 
 | Fact | Type byte | Value |
 | --- | --- | --- |
@@ -82,7 +87,7 @@ An entry without an identity keeps `HANDFEST-LEDGER-ENTRY-v1\0` and its bytes. T
 | `OperationId` | The text | 1 to 128 bytes of `A-Z a-z 0-9 . _ : -`. Built only by `parse`. `Debug` shows the length |
 | `CommitmentKey` | 32 bytes | `Debug` redacted; no `Display`, `Serialize` or comparison. Not wiped from memory |
 | `Payload` | `Absent` or a 32-byte digest | No default |
-| `OperationRecord` | Position, receipt, reason | Built only from a verified ledger. Gives no authority. `Debug` shows no reason text |
+| `OperationRecord` | Position, receipt, reason | Built by the ledger from a verified history only. Gives no authority. `Debug` shows no reason text |
 | `DispatchAuthority` | The record and the payload | Private fields, no `Clone`, built by a committing permit or a fresh check |
 
 ### States
@@ -100,8 +105,8 @@ No transition leaves `Denied` or `Permitted`. Whether anything was sent is the h
 
 ### Outbox fixture
 
-A directory with one durable file for each host step of one operation: prepared inputs, the noted result, the claim, the provider's answer. The claim is made with `create_new`, so one claimant wins. The fake provider appends each call to a file of its own, with the payload digest. A claim without an answer is reported as unknown and is never sent again. The key is read from a separate fixture file and only its reference is stored. All values are synthetic.
+A directory with one durable file for each host step of one operation: prepared inputs, the noted result, the claim, the provider's answer. The claim is made with `create_new`, so one claimant wins, and the claim function takes a `DispatchAuthority`. The fake provider appends each call to a file of its own, with the payload digest. A claim without an answer is reported as unknown and is never sent again. The key is read from a separate fixture file and only its reference is stored. All values are synthetic.
 
 ### Invariants checked by audit
 
-In one read snapshot: every `operations` row names exactly one entry; its actor is that entry's actor; no actor has one identity twice and no entry two identities; each identified entry hash recomputes with its row, and each other entry hash without one; the chain of hashes and the counter reconciliation hold as today.
+In one read snapshot: every `operations` row names exactly one entry; its actor is that entry's actor; no actor has one identity twice and no entry two identities (the two constraints, which `PRAGMA integrity_check` also verifies); each identified entry hash recomputes with its row, and each other entry hash without one; the chain of hashes and the counter reconciliation hold as today.

@@ -1,6 +1,6 @@
 # HF-207 proof
 
-[Plan](plan.md). The commands apply once the storage ruling is recorded and tasks exist. None ran while planning: this phase has no Rust toolchain.
+[Plan](plan.md). The commands apply once the tasks exist. None ran while planning: this phase has no Rust toolchain.
 
 ## Setup
 
@@ -37,6 +37,8 @@ cargo test -p handfest-cli --test upgrade_cli_tests --test hf207_compat_tests --
 python3 scripts/check-hf207-prior-program.py
 python3 scripts/check-hf207-documents.py
 python3 scripts/check-hf207-documents.py --self-test
+python3 scripts/check-hf205-documents.py
+python3 scripts/check-hf202-documents.py
 ```
 
 Guard trials, one for each row of the plan's criteria table, on a copy outside this checkout:
@@ -49,11 +51,11 @@ git archive HEAD | tar -x -C "$copy"
 rm -rf "$copy" "$target"
 ```
 
-Coverage and measurement:
+Coverage, on a disposable copy, once with default and once with all features, and the measurement:
 
 ```bash
 cargo +nightly-2026-10-22 llvm-cov --branch --workspace --all-targets --locked --offline
-cargo run --release -p handfest-cli --example hf207_scan_cost --locked --offline
+cargo run --release -p handfest-ledger --example hf207_scan_cost --locked --offline
 ```
 
 ## Expected results
@@ -63,5 +65,5 @@ cargo run --release -p handfest-cli --example hf207_scan_cost --locked --offline
 * Each guard trial fails in the named case, and passes again with the guard restored.
 * The compile-failure examples fail to compile and their paired examples compile. Error codes of such examples are checked only on nightly, so the pair is what proves the reason.
 * The prior-program script reproduces `hf207-base.json` and shows that the base program refuses an upgraded ledger and leaves its bytes unchanged.
-* Lines and branches that this story adds or changes are covered; anything unreached has a written reason.
-* The measurement prints the times of an identified call, a replay and a fresh check at 1, 1,000 and 10,000 entries. No time is a pass condition.
+* Lines and branches that this story adds or changes are covered; anything unreached has a written reason. If the pinned nightly or the tool is missing, the record says so and claims no number.
+* The measurement prints the times of a plain decision, an identified call, a replay and a fresh check at each ledger size, and the wait of a second writer. It goes into the delivery record. No time is a pass condition.

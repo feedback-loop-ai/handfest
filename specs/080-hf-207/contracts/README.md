@@ -1,6 +1,6 @@
 # HF-207 contracts
 
-[Plan](../plan.md) · [Data](../data-model.md). All of this is provisional until the storage ruling.
+[Plan](../plan.md) · [Data](../data-model.md)
 
 ## Interface
 
@@ -13,7 +13,7 @@ pub enum OperationIdError { Empty, TooLong { len: usize }, ForbiddenByte { index
 pub struct CommitmentKey; // new([u8; 32])
 pub enum Payload { Absent, Digest([u8; 32]) }
 pub struct CommitmentInputs<'a> { /* candidates, request, facts, tenant, payload */ }
-pub struct Commitment; // compute(&CommitmentKey, &CommitmentInputs<'_>); as_bytes()
+pub struct Commitment; // compute(&CommitmentKey, &OperationId, &CommitmentInputs<'_>); as_bytes()
 ```
 
 ### Ledger
@@ -23,7 +23,11 @@ pub struct OperationCall<'a> {
     pub operation: &'a OperationId,
     pub key: &'a CommitmentKey,
     pub payload: Payload,
-    pub select: AtomicSelectRequest<'a>, // candidates, request, facts, revocations, trust, now
+    pub candidates: &'a CandidateSet,
+    pub request: &'a ActionRequest,
+    pub facts: &'a VerifiedFacts,
+    pub extra_revocations: &'a RevocationSnapshot,
+    pub trust: Option<&'a TrustBinding>,
 }
 
 pub enum Authorization {
@@ -34,12 +38,14 @@ pub enum Authorization {
 }
 
 pub trait OperationLedger: ReceiptLedger {
-    fn authorize_operation(&mut self, call: OperationCall<'_>)
+    fn authorize_operation(&mut self, call: OperationCall<'_>, now: i64)
         -> Result<Authorization, OperationError>;
-    fn fresh_authority(&mut self, call: OperationCall<'_>, recorded: &OperationRecord)
-        -> Result<DispatchAuthority, FreshAuthorityError>;
+    fn fresh_authority(&mut self, call: OperationCall<'_>, recorded: &OperationRecord,
+        now: &dyn Fn() -> i64) -> Result<DispatchAuthority, FreshAuthorityError>;
 }
-pub trait TransactionalOperationLedger: OperationLedger { /* the witness hooks */ }
+pub trait TransactionalOperationLedger: TransactionalLedger + OperationLedger {
+    /* the witness hooks, as those of TransactionalSelectionLedger */
+}
 
 impl<A> SqliteLedger<A> {
     pub fn find_operation(&self, actor: &KeyId, operation: &OperationId)
@@ -54,15 +60,20 @@ impl SqliteLedger {
 
 `SqliteLedger` and `AnchoredLedger` implement both traits, with the bounds of the selection traits. `OperationRecord` has `position()`, `receipt()`, `reason()` and `is_permit()`. `DispatchAuthority` has `record()` and `payload()`. `AuditSnapshot` gains `identified_operations`.
 
+`OperationLedger` owes the contract of `ReceiptLedger` and this: one exclusive transaction for lookup, decision, identity and charges; the whole ledger verified in it before anything is recorded or returned; a record returned only as it was committed; authority only as `Authorization::Permitted` or a successful fresh check.
+
 ### Library entry points, `handfest_pep`
 
 ```rust
-pub struct OperationInputs<'a> { /* operation, key, payload, candidates, request, facts,
-                                     extra_revocations, trust */ }
-pub fn authorize_operation(ledger, inputs, clock) -> Result<Authorization, OperationError>;
-pub fn check_fresh_authority(ledger, inputs, recorded, clock)
+pub fn authorize_operation<L: OperationLedger, C: Clock + ?Sized>(
+    ledger: &mut L, call: OperationCall<'_>, clock: &C)
+    -> Result<Authorization, OperationError>;
+pub fn check_fresh_authority<L: OperationLedger, C: Clock + ?Sized>(
+    ledger: &mut L, call: OperationCall<'_>, recorded: &OperationRecord, clock: &C)
     -> Result<DispatchAuthority, FreshAuthorityError>;
 ```
+
+The identified call reads the clock before the ledger call, as `authorize_candidates` does, and its receipt carries that time. The fresh check reads it inside the transaction, after the verification.
 
 ### Command
 
@@ -86,7 +97,7 @@ These are command error codes, not receipt refusal codes. `handfest audit` print
 
 ### Refusals and errors
 
-Every error leaves the ledger unchanged and gives no authority.
+Every error leaves the ledger unchanged, except a failure of the commit or of publishing its checkpoint, which the error says, and gives no authority.
 
 | Error | When | Carries |
 | --- | --- | --- |
@@ -97,15 +108,13 @@ Every error leaves the ledger unchanged and gives no authority.
 | `OperationError::Ledger(LedgerError)` | Integrity, busy, unauthenticated revocation, witness repair, failed write or commit | As today |
 | `FreshAuthorityError::Operation(..)` | Whatever refuses a replay, and a conflict | |
 | `FreshAuthorityError::NoRecord` | No record | |
-| `FreshAuthorityError::OtherRecord` | The passed permit is not the recorded one | Nothing |
 | `FreshAuthorityError::RecordedDenial` | The record is a denial | |
-| `FreshAuthorityError::ActorMismatch` | The request names another actor; no identity is read and no denial recorded | |
+| `FreshAuthorityError::OtherRecord` | The passed permit is not the recorded one | Nothing |
+| `FreshAuthorityError::ActorMismatch` | The request names another actor; no identity is looked up and no denial recorded | |
 | `FreshAuthorityError::Refused` | The gate or the trust policy refuses the recorded chain now | `code`, `reason`, and `denial` for the policy |
 | `UpgradeError` | `AlreadyUpgraded` or a `LedgerError` | |
 
-The typed causes of FR-010 are the existing refusal codes: a revocation gives `RevokedMandate` or `RevokedKey`, an expired proof `InvalidProof`, and a policy `TrustPolicy` with its denial. No code is added.
-
-`NotUpgraded` and `Conflict` are not `LedgerError` variants, so no existing match changes.
+The typed causes of FR-010 are the existing refusal codes: a revocation gives `RevokedMandate` or `RevokedKey`, an expired proof `InvalidProof`, and a policy `TrustPolicy` with its denial. No code is added. `NotUpgraded` and `Conflict` are not `LedgerError` variants, so no existing match changes.
 
 ### Host duties
 
@@ -136,4 +145,4 @@ Handfest calls no provider and claims no exactly-once delivery.
 
 **Migration.** Stop writers, copy the ledger with every file beside it, install all programs from one release, run `handfest upgrade-ledger`, then start. A program that was still running refuses at its next write. There is no way back; restoring the copy forgets every charge and identity made since.
 
-**Audit limits.** It shows that each identity belongs to one decision. It cannot show that a host used one identity, or any, for one real action, or how often a provider was called. A writer of the file who recomputes later hashes is caught only against a retained checkpoint from a later permit or revocation; denials write none. A replay under HF-212 does not cover identities.
+**Audit limits.** It shows that each identity belongs to one decision. It cannot show that a host used one identity, or any, for one real action, or how often a provider was called. A writer of the file who recomputes later hashes is caught only against a retained checkpoint from a later permit or revocation; denials write none. A replay under HF-212 does not cover identities. A reader of two ledgers that hold the same identity and request under one key sees equal commitments.
