@@ -2,6 +2,8 @@
 
 Checked again in the tasks phase at `c076397`, after the specification and design took in the findings of the analysis, by reading the specification, the design artifacts and the named sources. `cargo` and `rustc` were not found, so nothing here is a build or test result. `scripts/check-hf202-documents.py` passes on the planning tree, also with `--self-test`, and `scripts/check-review-packet.py` fails there. A checked item says that the requirement is clear, testable and reachable from the present source. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
+The operator changed the artifacts after that check, to answer the last two analyses: four source comments and more document sentences were added to the plan's table of false statements, with their tasks. Each added sentence was found in its file at the planning base. The rest of this checklist was not repeated; the analysis judges the changes.
+
 ## Use a resource only after a recorded, charged permit
 
 - [X] FR-001 names the crate, the order of screen, view, observation, commit and use, what construction requires and what a caller cannot supply. SC-001 separates the behavior from today's decision call, which records and charges nothing, by an order log and a second handle read during the use. [Work](../tasks/handfest.md#group-4--the-gate-in-the-enforcement-crate)
@@ -33,7 +35,7 @@ Checked again in the tasks phase at `c076397`, after the specification and desig
 ## Answer the same over REST and MCP, and state the limits
 
 - [X] FR-015 and SC-012 compare verdict, receipt bytes, charges and data on equal history, clock and blinding value. The present dependencies of the enforcement crate cover signing and JSON, so none is added. [Work](../tasks/handfest.md#group-5--the-example-and-its-two-fixtures)
-- [X] FR-016 and SC-013 name each document and source statement. The sentences that the design lists as false were each found at this revision, in the eight source comments, the receipt reference, the profile guide, the trust policy reference, the status page and the embedding guide. The source comments are restated in T008 and T028. [Work](../tasks/handfest.md#group-6--shared-ledger-documents-and-closing-evidence)
+- [X] FR-016 and SC-013 name each document and source statement. The sentences that the design lists as false were each found in the code and documents of the planning base, in the eight source comments, the receipt reference, the profile guide, the trust policy reference, the status page and the embedding guide. The source comments are restated in T008 and T028. [Work](../tasks/handfest.md#group-6--shared-ledger-documents-and-closing-evidence)
 - [X] FR-017 and SC-014 name what keeps its behavior, the feature sets, the counted code, the isolated copies and the rule for outside failures. Manifests, lock file, example definitions and ledger fixtures are outside the declared paths, so a change to one fails verification. [Manifest](../repos.yaml)
 
 ## Scope and order

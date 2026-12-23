@@ -51,7 +51,7 @@ python3 -I scripts/check-hf202-documents.py --self-test
 git diff "$base" HEAD -- . ':(exclude)specs' | grep -nE '^\+.*HF-9(07|11)' || true
 ```
 
-`check-hf203-documents.py` holds each statement that FR-016 requires with its document, `ARCHITECTURE.md` included, and each duty of FR-011, the wait duty of clock, authenticator and witness among them. It also holds the base sentences that the [plan](plan.md#design) lists as false, two source comments of core among them. It fails when a required statement is missing, a false one is present or a library file this story added or changed holds a print or log macro. `--self-test` removes, restores or adds one thing at a time in a temporary copy and requires a failure each time. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
+`check-hf203-documents.py` holds each statement that FR-016 requires with its document, `ARCHITECTURE.md` included, and each duty of FR-011, the wait duty of clock, authenticator and witness among them. It also holds the base sentences that the [plan](plan.md#design) lists as false, its eight source comments among them. It fails when a required statement is missing, a false one is present or a library file this story added or changed holds a print or log macro. `--self-test` removes, restores or adds one thing at a time in a temporary copy and requires a failure each time. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
 
 ## Expected results
 
