@@ -520,6 +520,8 @@ The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec06
 | HF-110, totals from receipts and checkpoints. [Brief](../../backlog/stories/HF-110.md) | The ledger as a consumer of an attached revocation binding, and the workspace results | Reread `record_revocation_tx` in [revocations.rs](../../crates/handfest-ledger/src/revocations.rs), then run the workspace tests and the runner |
 | HF-201, versioned domain vocabulary. [Brief](../../backlog/stories/HF-201.md) | The signed bytes, the canonical text the adapters bind, and the grammar that the packet names as out of scope | Run the runner. Reread open question 8 and both exclusion lists in the packet, then reissue it |
 
+**Merge into main.** On 23 December 2026 the change was merged with main `945ea944f8bc243c4a507c9cf61552d534f2c7cb`. Since the compared revision main gained HF-101 (documentation) and one corrected approver test. None of the 42 reviewed files, no manifest and no lockfile changed (`checked` with `git diff`), so the comparison and the packet stand. The [product brief](../product-brief.md) describes `0be4a67` and still calls this decision open. It is due for its next edition.
+
 **No default gate runs the packet.** CI, the release workflow and `cargo test` stay green when a reviewed file changes (`checked` in the workflows). The runner alone does not notice a block that was removed from the packet. Its tests do. A story that commits a symbolic link anywhere makes the runner refuse the repository. Run both whenever the packet or a reviewed file changes:
 
 ```bash
