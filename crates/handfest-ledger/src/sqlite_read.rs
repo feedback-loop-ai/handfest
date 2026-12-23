@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use handfest_core::ast::KeyId;
 use handfest_core::gate::{DecisionReceipt, RevocationSnapshot};
+use handfest_core::revocation_auth::{NoRevocationAuthenticator, RevocationAuthenticator};
 use rusqlite::{Connection, OpenFlags, Transaction};
 
 use super::SqliteLedger;
@@ -17,12 +18,12 @@ use crate::audit::{
 use crate::preflight::{open_read_only_guarded, ReadCaller};
 use crate::preflight_open::map_read_only_canonicalize_error;
 use crate::read_gate::ReadGate;
-use crate::revocations::verify_and_load_revocations;
+use crate::revocations::{load_authenticated_revocations, verify_and_load_revocations};
 use crate::schema::verify_schema_integrity;
 use crate::writer_lock::LockSource;
 use crate::{AuditSnapshot, LedgerChainHashes, LedgerError, StoredRevocation, TrackRecord};
 
-impl SqliteLedger {
+impl SqliteLedger<NoRevocationAuthenticator> {
     /// Opens an existing SQLite ledger in strict read-only mode.
     ///
     /// Never creates missing database files, never runs write PRAGMAs, never executes DDL, never
@@ -70,6 +71,7 @@ impl SqliteLedger {
             conn,
             read_gate: Some(gate),
             _handle_guard: Some(handle_guard),
+            authenticator: NoRevocationAuthenticator,
         };
         // The gate owns the only wait for writers.
         ledger.conn.busy_timeout(Duration::ZERO)?;
@@ -77,7 +79,11 @@ impl SqliteLedger {
         ledger.begin_read(ReadCaller::Open)?.commit()?;
         Ok(ledger)
     }
+}
 
+/// Reads that do not depend on a verifier. They are structural: stored revocation signatures are not
+/// checked.
+impl<A> SqliteLedger<A> {
     /// Starts the read transaction of one operation. On a read-only handle it already holds
     /// SQLite's SHARED lock when it is returned.
     fn begin_read(&self, caller: ReadCaller) -> Result<Transaction<'_>, LedgerError> {
@@ -87,28 +93,15 @@ impl SqliteLedger {
         }
     }
 
-    /// Loads and integrity-verifies all persisted revocations as a [`RevocationSnapshot`] inside
-    /// a single read transaction.
-    ///
-    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
-    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
-    pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
-        let tx = self.begin_read(ReadCaller::Reader)?;
-        verify_schema_integrity(&tx)?;
-        let (_, snapshot) = verify_and_load_revocations(&tx)?;
-        tx.commit()?;
-        Ok(snapshot)
-    }
-
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records inside a single
-    /// read transaction.
+    /// read transaction. Structural: signatures are not checked.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError> {
         let tx = self.begin_read(ReadCaller::Reader)?;
         verify_schema_integrity(&tx)?;
-        let (stored, _) = verify_and_load_revocations(&tx)?;
+        let stored = verify_and_load_revocations(&tx)?;
         tx.commit()?;
         Ok(stored)
     }
@@ -116,7 +109,7 @@ impl SqliteLedger {
     /// Verifies receipt `seq` contiguity (`1..=count`), hash-chain continuity from genesis
     /// (`None`) to tip, every `DecisionReceipt` hash, `sqlite_sequence` high-water mark,
     /// `quota_calls` consistency, and `quota_sums` structural validity inside a single read
-    /// transaction.
+    /// transaction. Structural: stored revocation signatures are not checked.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
@@ -139,7 +132,7 @@ impl SqliteLedger {
 
     /// Runs [`Self::verify_integrity`] and an optional [`Self::track_record`] projection inside a
     /// single read transaction so concurrent writers cannot split the verified receipt count and
-    /// the actor projection across two snapshots.
+    /// the actor projection across two snapshots. Structural: signatures are not checked.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
@@ -182,9 +175,9 @@ impl SqliteLedger {
         run_verified_chain_hashes_with(self.begin_read(ReadCaller::Reader)?, with_hashes)
     }
 
-    /// Integrity-verifies the entire ledger and returns verified receipt count, optional actor
+    /// Structurally verifies the entire ledger and returns verified receipt count, optional actor
     /// [`TrackRecord`], stored revocations, and optional [`LedgerChainHashes`] inside a single
-    /// consistent read transaction.
+    /// consistent read transaction. Stored revocation signatures are not checked.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
@@ -208,5 +201,20 @@ impl SqliteLedger {
     {
         let tx = self.begin_read(ReadCaller::Reader)?;
         run_full_audit_with(tx, actor_key, include_chain_hashes, inside_tx)
+    }
+}
+
+impl<A: RevocationAuthenticator> SqliteLedger<A> {
+    /// Loads, integrity-verifies and authenticates all persisted revocations as a
+    /// [`RevocationSnapshot`] inside a single read transaction.
+    ///
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
+    pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
+        let tx = self.begin_read(ReadCaller::Reader)?;
+        verify_schema_integrity(&tx)?;
+        let snapshot = load_authenticated_revocations(&tx, &self.authenticator)?;
+        tx.commit()?;
+        Ok(snapshot)
     }
 }

@@ -373,7 +373,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReadSnapshotLedger for Anchor
 /// `sidecar_path` against `ledger`'s verified receipt/revocation hash chains and `registry`.
 ///
 /// Acquires the ledger's synchronized read lock FIRST ([`ReadSnapshotLedger::with_read_snapshot`])
-/// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock.
+/// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock. Structural:
+/// stored revocation signatures are not checked.
 ///
 /// When `ledger` is a handle from [`SqliteLedger::open_read_only`], the call waits for writers for at
 /// most 5 s in total. Reading and verifying `sidecar_path` is not counted.
@@ -406,10 +407,13 @@ pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
 /// `SHARED` read lock, reads `sidecar_path` INSIDE that open read transaction, and verifies all
 /// persisted witness checkpoints against that exact snapshot.
 ///
+/// Structural: checkpoints attest history, not signatures, and stored revocation signatures are not
+/// checked here.
+///
 /// When `ledger` is a handle from [`SqliteLedger::open_read_only`], the call waits for writers for at
 /// most 5 s in total. Reading and verifying `sidecar_path` is not counted.
-pub fn verify_audit_snapshot_with_witness(
-    ledger: &SqliteLedger,
+pub fn verify_audit_snapshot_with_witness<A>(
+    ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
     sidecar_path: &Path,
     registry: &WitnessRegistry,

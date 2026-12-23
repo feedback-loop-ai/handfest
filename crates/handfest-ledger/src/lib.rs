@@ -16,6 +16,7 @@ mod read_gate;
 mod revocations;
 mod schema;
 mod sqlite;
+mod sqlite_rows;
 mod witness;
 mod writer_lock;
 
@@ -32,6 +33,9 @@ use serde::{Deserialize, Serialize};
 
 pub use anchored::{
     verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints, AnchoredLedger,
+};
+pub use handfest_core::revocation_auth::{
+    NoRevocationAuthenticator, RevocationAuthError, RevocationAuthenticator,
 };
 pub use handfest_core::Verdict;
 #[cfg(feature = "witness-ots")]
@@ -59,6 +63,13 @@ pub enum LedgerError {
     Json(serde_json::Error),
     Integrity(String),
     RevocationEvidenceBindingMismatch,
+    /// A stored revocation that an enforcing operation read could not be authenticated. Nothing
+    /// was decided, recorded or charged. `seq` is the record's 1-based position.
+    RevocationAuthentication {
+        revocation_id: RevocationId,
+        seq: u64,
+        source: RevocationAuthError,
+    },
     QuotaAccounting(String),
     Witness(WitnessError),
 }
@@ -73,6 +84,14 @@ impl fmt::Display for LedgerError {
             Self::RevocationEvidenceBindingMismatch => {
                 f.write_str("ledger integrity error: revocation evidence binding mismatch")
             }
+            Self::RevocationAuthentication {
+                revocation_id,
+                seq,
+                source,
+            } => write!(
+                f,
+                "ledger integrity error: stored revocation {revocation_id} at seq {seq} failed authentication: {source}"
+            ),
             Self::QuotaAccounting(msg) => write!(f, "quota accounting error: {msg}"),
             Self::Witness(err) => write!(f, "witness error: {err}"),
         }
@@ -84,6 +103,7 @@ impl std::error::Error for LedgerError {
         match self {
             Self::Json(err) => Some(err),
             Self::Witness(err) => Some(err),
+            Self::RevocationAuthentication { source, .. } => Some(source),
             Self::NotFound(_)
             | Self::Storage(_)
             | Self::Integrity(_)
@@ -134,6 +154,8 @@ pub struct LedgerChainHashes {
 }
 
 /// Complete integrity-verified audit snapshot captured inside a single consistent read transaction.
+///
+/// Structural: `stored_revocations` were read without checking their signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditSnapshot {
     pub verified_receipts: usize,
@@ -170,6 +192,18 @@ pub struct TrackRecord {
 /// - `verify_integrity`, `track_record`, and `audit_snapshot` verify full cryptographic hash-chain
 ///   continuity, exact `quota_calls` reconciliation, and structural `quota_sums` validity inside a
 ///   single atomic read snapshot, failing closed on any tamper or corruption.
+/// - `evaluate_and_record`, `evaluate_and_record_with_revocations`,
+///   `record_denial_with_revocations` and `load_revocations` use a stored revocation only after its
+///   signature has been verified, by the verifier the ledger's owner selected, on the record read
+///   in the same atomic operation that produces the result. A record that fails, or that cannot be
+///   verified because no verifier is configured, refuses the whole operation with
+///   [`LedgerError::RevocationAuthentication`]: no record is skipped and structure alone is never
+///   enough. An implementation that holds no stored revocations has nothing to verify.
+/// - `list_stored_revocations`, `verify_integrity`, `track_record`, `audit_snapshot` and
+///   `verified_chain_hashes` are structural: they do not verify signatures. `record_denial`
+///   consults no stored revocations.
+///
+/// The compiler cannot enforce the authentication duty on another backend; its author owes it.
 pub trait ReceiptLedger {
     /// Atomically evaluates `chain` against `request` and `facts` at timestamp `now`, records the
     /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
@@ -192,10 +226,11 @@ pub trait ReceiptLedger {
         )
     }
 
-    /// Atomically loads persisted revocations and prior quotas, merges `extra_revocations`,
-    /// evaluates `chain` via `handfest_core::gate::authorize_with_revocations`, records the
-    /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
-    /// across every `MandateId` in `chain`.
+    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges
+    /// `extra_revocations`, evaluates `chain` via
+    /// `handfest_core::gate::authorize_with_revocations`, records the resulting hash-chained
+    /// [`DecisionReceipt`], and on `Verdict::Permit` increments quotas across every `MandateId` in
+    /// `chain`.
     ///
     /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record_with_revocations(
@@ -215,10 +250,13 @@ pub trait ReceiptLedger {
         signature_hex: &str,
     ) -> Result<RevocationId, LedgerError>;
 
-    /// Loads and integrity-verifies all persisted revocations as a [`RevocationSnapshot`].
+    /// Loads, integrity-verifies and authenticates all persisted revocations as a
+    /// [`RevocationSnapshot`].
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError>;
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records in canonical order.
+    ///
+    /// Structural: signatures are not checked, so the records must not be used to enforce.
     fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError>;
 
     /// Atomically builds a pre-gate denial receipt via
@@ -232,7 +270,7 @@ pub trait ReceiptLedger {
         reason: String,
     ) -> Result<DecisionReceipt, LedgerError>;
 
-    /// Atomically verifies persisted revocations, merges `extra_revocations`, resolves the
+    /// Atomically authenticates persisted revocations, merges `extra_revocations`, resolves the
     /// effective pre-gate denial reason (`verify_chain_runtime(chain, actor_key, now)` error >
     /// active revocation > `fallback_reason`), derives `chain_ids` directly from `chain`, and
     /// persists a hash-chained denial receipt inside a single atomic transaction without modifying
@@ -328,6 +366,8 @@ pub trait ReadSnapshotLedger {
 ///   BEFORE releasing the transaction lock if `COMMIT` fails.
 /// - On idempotent [`ReceiptLedger::record_revocation`] replay (no new row inserted), pass
 ///   `inserted_entry_hash = None` to `before_commit`.
+/// - `evaluate_and_record_atomic` and `record_denial_with_revocations_atomic` owe the same
+///   authentication of stored revocations as [`ReceiptLedger`], inside their exclusive transaction.
 pub trait TransactionalLedger: ReceiptLedger + ReadSnapshotLedger {
     /// Executes [`ReceiptLedger::evaluate_and_record_with_revocations`] inside an exclusive write
     /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
