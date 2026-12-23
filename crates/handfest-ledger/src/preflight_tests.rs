@@ -774,7 +774,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     use std::os::unix::fs::symlink;
 
     let dir = TempDir::new().unwrap();
-    let reg = Mutex::new(ActiveHandleRegistry::default());
+    let reg: &'static Mutex<ActiveHandleRegistry> = Box::leak(Box::default());
 
     // Target is a 32-byte all-zero regular file (which read_rollback_journal_from_file would treat
     // as JournalProbe::Clean if followed!). Calling probe_rollback_journal_once directly on a
@@ -784,7 +784,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     let sym_journal = dir.path().join("sym.sqlite-journal");
     symlink(&zero_target, &sym_journal).unwrap();
 
-    let sym_err = probe_rollback_journal_once(&reg, &sym_journal, ReadCaller::Open).unwrap_err();
+    let sym_err = probe_rollback_journal_once(reg, &sym_journal, ReadCaller::Open).unwrap_err();
     assert!(
         matches!(&sym_err, LedgerError::Integrity(m) if m.contains("symlink")),
         "expected symlink Integrity error from probe_rollback_journal_once, got: {sym_err:?}"
@@ -793,7 +793,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     // Dangling symlink must also fail with Integrity (never Clean/NotFound).
     let dangling = dir.path().join("dangling.sqlite-journal");
     symlink(dir.path().join("missing_target.journal"), &dangling).unwrap();
-    let dangling_err = probe_rollback_journal_once(&reg, &dangling, ReadCaller::Open).unwrap_err();
+    let dangling_err = probe_rollback_journal_once(reg, &dangling, ReadCaller::Open).unwrap_err();
     assert!(
         matches!(&dangling_err, LedgerError::Integrity(m) if m.contains("symlink")),
         "expected symlink Integrity error on dangling journal symlink, got: {dangling_err:?}"
@@ -812,7 +812,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     );
 
     if assert_supported_unix_open_flag(UNIX_O_NOFOLLOW, "UNIX_O_NOFOLLOW") {
-        let hdr_err = inspect_sqlite_header(&reg, &sym_db).unwrap_err();
+        let hdr_err = inspect_sqlite_header(reg, &sym_db).unwrap_err();
         assert!(
             matches!(hdr_err, LedgerError::Integrity(_)),
             "expected Integrity error from inspect_sqlite_header on symlink, got: {hdr_err:?}"
@@ -1657,14 +1657,14 @@ fn descriptor_shortage_is_storage_at_every_raw_open_and_another_error_stays_inte
     const EIO: i32 = 5;
 
     let dir = TempDir::new().unwrap();
-    let reg = Mutex::new(ActiveHandleRegistry::default());
+    let reg: &'static Mutex<ActiveHandleRegistry> = Box::leak(Box::default());
     let db = write_valid_header_file(&dir.path().join("shortage.sqlite"));
     let journal = append_suffix(&db, "-journal");
     fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
     for (raw, storage) in [(ENFILE, true), (EMFILE, true), (EIO, false)] {
         let refused = |_: &Path| Err(io::Error::from_raw_os_error(raw));
         let probe = |is_symlink, caller| {
-            probe_rollback_journal_open_with_opener(&reg, &journal, is_symlink, caller, refused)
+            probe_rollback_journal_open_with_opener(reg, &journal, is_symlink, caller, refused)
                 .unwrap_err()
         };
         let unread = "cannot read non-empty rollback journal";
@@ -1673,7 +1673,7 @@ fn descriptor_shortage_is_storage_at_every_raw_open_and_another_error_stays_inte
         } else {
             "symlink rollback journal"
         };
-        let header = inspect_sqlite_header_with_opener(&reg, &db, refused).unwrap_err();
+        let header = inspect_sqlite_header_with_opener(reg, &db, refused).unwrap_err();
         for (err, start) in [
             (probe(false, ReadCaller::Open), unread),
             (probe(false, ReadCaller::Reader), unread),

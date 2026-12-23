@@ -542,9 +542,9 @@ fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_
                 fs::remove_file(fx.journal()).unwrap();
                 Ok(WriterLock::Unprovable)
             });
-            let after_lookup = began.unwrap().elapsed();
+            let returned = Instant::now();
             assert_eq!(rows.unwrap(), 1);
-            after_lookup
+            returned - began.expect("the lookup was made")
         })
         .min()
         .unwrap();

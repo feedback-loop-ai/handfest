@@ -411,7 +411,7 @@ fn reject_symlink_without_o_nofollow(
 }
 
 fn probe_rollback_journal_once(
-    registry: &Mutex<ActiveHandleRegistry>,
+    registry: &'static Mutex<ActiveHandleRegistry>,
     journal_path: &Path,
     caller: ReadCaller,
 ) -> Result<JournalProbe, LedgerError> {
@@ -450,7 +450,7 @@ fn probe_rollback_journal_once(
 }
 
 fn probe_rollback_journal_open_with_opener(
-    registry: &Mutex<ActiveHandleRegistry>,
+    registry: &'static Mutex<ActiveHandleRegistry>,
     journal_path: &Path,
     is_symlink: bool,
     caller: ReadCaller,
@@ -461,7 +461,7 @@ fn probe_rollback_journal_open_with_opener(
 }
 
 fn probe_rollback_journal_open_with(
-    registry: &Mutex<ActiveHandleRegistry>,
+    registry: &'static Mutex<ActiveHandleRegistry>,
     journal_path: &Path,
     is_symlink: bool,
     caller: ReadCaller,
@@ -478,7 +478,9 @@ fn probe_rollback_journal_open_with(
             named => named.ok(),
         };
         if let Some(meta) = &named {
-            release_unlinked_fds(registry, meta.dev(), link_count, close_deleted);
+            release_unlinked_fds(registry, meta.dev(), link_count, |key, files| {
+                close_deleted(registry, key, files);
+            });
         }
         named
             .filter(|_| !is_symlink)
