@@ -425,8 +425,8 @@ fn listed(names: &BTreeSet<String>) -> String {
         .join(", ")
 }
 
-/// Writes the complete review of a chain whose every check has passed. A draft term that the
-/// definition does not declare gives an error and no text.
+/// Writes the complete review of a chain whose every check has passed. An action, resource kind or
+/// field that the definition does not declare gives an error and no text.
 pub(crate) fn render_review(
     reference: &ProfileRef,
     definition: &ProfileDefinition,
@@ -490,9 +490,15 @@ fn write_definition(
 ) -> Result<(), ProfileGrantError> {
     out.push_str("selected definition says:\n");
     for (index, pattern) in ast.allow().iter().enumerate() {
+        let declared = definition.actions().iter();
+        let mut matching = declared
+            .filter(|(name, _)| pattern.matches(name))
+            .peekable();
+        if matching.peek().is_none() {
+            return Err(ProfileGrantError::UndeclaredAction(pattern.clone()));
+        }
         let _ = writeln!(out, "  [1.{index}] ALLOW {pattern} covers:");
-        let matching = definition.actions().iter();
-        for (name, action) in matching.filter(|(name, _)| pattern.matches(name)) {
+        for (name, action) in matching {
             let kinds = listed(&action.resource_kinds);
             let _ = writeln!(out, "    {name}: {} (on {kinds})", action.meaning);
         }

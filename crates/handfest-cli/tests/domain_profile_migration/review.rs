@@ -1093,6 +1093,7 @@ fn a_draft_outside_the_definition_is_never_rendered() {
     };
     assert!(render(bench.drafts[0].clone()).is_ok());
     for (from, to) in [
+        ("ALLOW review.write", "ALLOW review.erase"),
         ("ON repository", "ON printer"),
         ("billing.total", "billing.other"),
     ] {
@@ -1101,6 +1102,9 @@ fn a_draft_outside_the_definition_is_never_rendered() {
             panic!("{error:?}");
         };
         match source {
+            ProfileGrantError::UndeclaredAction(action) => {
+                assert_eq!(action.to_string(), "review.erase");
+            }
             ProfileGrantError::UndeclaredResourceKind(kind) => assert_eq!(kind.kind(), "printer"),
             ProfileGrantError::UndeclaredField(field) => assert_eq!(field, "billing.other"),
             other => panic!("{other:?}"),

@@ -105,13 +105,14 @@ HF-107 and HF-109 are merged and present in this tree. The plan was made against
 | The two merge commits resolve their conflicts correctly. | `9a5a308`, `c8a635d` | Review the resolutions as new code, starting from `git show 9a5a308`. |
 | This story's files do not touch another story's reviewed set. | HF-106 | The [review packet](../../docs/reference/p256-review-packet.md) lists 42 files with digests and this story changes seven of them, three in `handfest-anchors` and four in `handfest-core`. Work through the HF-201 row of the [decision record](../../docs/reference/p256-dependency-decision.md), reissue the packet and keep both documents in this story's paths. Run both packet scripts (SC-009). |
 
-Main brought in HF-108 and HF-902 after delivery. Their rechecks are done, except that the review packet waits for its one reissue before the rehearsal. The [delivery record](../../docs/reference/domain-profile-delivery.md#rechecks-after-hf-108-and-hf-902) has the results. The other stories are not merged. Recheck each item when the story merges. [Roadmap briefs](../../.brokkr/state/tasks/handfest-roadmap/README.md)
+Main brought in HF-108, HF-902 and HF-903 after delivery. Their rechecks are done, except that the review packet waits for its one reissue before the rehearsal. The [delivery record](../../docs/reference/domain-profile-delivery.md#rechecks-after-hf-108-hf-902-and-hf-903) has the results. The other stories are not merged. Recheck each item when the story merges. [Roadmap briefs](../../.brokkr/state/tasks/handfest-roadmap/README.md)
 
 | Story | Recheck when it merges |
 | --- | --- |
 | **Done.** HF-108, pinned roots and required evidence | Every entry point still refuses a profiled chain without context, and required evidence does not replace profile context. Reissue the review packet. |
 | HF-110, totals from receipts and checkpoints | A profiled refusal still contributes no charge, and the audit that proves it still refuses unexpected quota rows. |
 | **Done.** HF-902, one encoding for signed and stored revocation fields | Earliest-cutoff and incumbent selection and the legacy comparisons of SC-005. |
+| **Done.** HF-903, authenticated stored revocations | Every decision on a profiled chain authenticates the stored rows first, and the refusals keep their order. |
 | HF-904, installed guidance and the selected home | The profile guide and CLI reference still name the right locations and commands. |
 | HF-907, popup confirmation | The approval daemon still refuses a profiled draft before any prompt. |
 | HF-910, ledger timing. No brief is in this checkout | Workspace and replay results with temporary files on disk. |

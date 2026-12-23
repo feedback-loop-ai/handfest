@@ -227,7 +227,7 @@ HF-110 and HF-910 were read with `git show` and `git grep` at their operator ref
 
 Recheck after a merge:
 
-* **HF-201:** whether it adds a decision or discovery path.
+* **HF-201:** done. It adds no decision or discovery path. The [delivery record](domain-profile-delivery.md#rechecks-after-hf-108-hf-902-and-hf-903) has the order of refusals on each path.
 * **HF-904:** overlap with installed guidance and plugin text.
 * **HF-907 and HF-911:** `docs/security-model.md`, `docs/status.md` and the approver crate. This story changed no approver file. Their fixes must stay intact.
 

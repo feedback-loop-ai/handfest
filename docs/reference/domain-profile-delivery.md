@@ -7,9 +7,22 @@ HF-201 lets a mandate pin a versioned domain vocabulary. The [guide](../guides/d
 | Compatibility baseline, HF-905 | `fb754e0f003d5d3eb3245dfddefac0175f2a6125` |
 | Delivery base, main | `dbc2824a124df42f990b80e2edd42c78339e1576` |
 | Review packet content | `a5fadd82627fe6b41a3dfe00aec59f7898008591` |
-| Production code and measured revision | `0316ea5ef5f6e274129bce3d65ba3ac6dd06f372` |
+| Measured revision | `0316ea5ef5f6e274129bce3d65ba3ac6dd06f372` |
 
-Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Source reads were made at `8f6458452b28ba2489f82da699db14a112f415a0`, and the files they name have not changed since. None of the 42 files in the packet changed after its content revision. Later commits may change only this file and the task marks. The results are the implementer's. A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. A second one judged `5fa17447`, and its findings are [answered too](#findings-of-the-second-review). No review of the present version had run when this was written.
+Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Source reads were made at `8f6458452b28ba2489f82da699db14a112f415a0`. The results are the implementer's.
+
+The code has changed since the measured revision:
+
+| Revision | Change |
+| --- | --- |
+| `774186729d87a7f733b6bb227bf7ea21dc95a8b6` | Merge of main `0501436` with HF-108 and HF-902, product code included |
+| `2bd175e78185e1fd7f78dcb15706d8e42b22416c` | Answers to the second review: the walkthrough and the text of one refusal in core `profile/validation.rs`, with tests and documents |
+| `7a0c8abd58b8bd98c8d482f6812c8fb54a9d469a` | Merge of main `89f3662` with HF-903, product code included |
+| The commit after it | Answers to the review of `2bd175e`: the walkthrough's rendering, a test and documents |
+
+After each merge the workspace gates and [both replays](#replays) were repeated, and the [rechecks](#rechecks-after-hf-108-hf-902-and-hf-903) name the tests of each combination. The source reads, the write and winner observations, the coverage and the mutation runs below were not repeated as a whole. They describe the measured revision, and HF-108 and HF-903 have since changed files that they name. Files of the review packet have changed too, so its check fails until it is reissued.
+
+ A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. A second one judged `5fa17447`, and its findings are [answered too](#findings-of-the-second-review). A third one judged `2bd175e`, and its [findings](#findings-of-the-third-review) are the last ones answered. No review of the merge with HF-903 had run when this was written.
 
 ## Result
 
@@ -167,8 +180,9 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 | `dbc2824` | 0.41.1 | 0.39.1 | 1.0.157 |
 | `0316ea5` | 0.41.1 | 0.39.1 | 1.0.157 |
 | `7741867` | 0.41.1 | 0.39.1 | 1.0.157 |
+| `7a0c8ab` | 0.41.1 | 0.39.1 | 1.0.157 |
 
-The merge of main with HF-108 and HF-902, `774186729d87a7f733b6bb227bf7ea21dc95a8b6`, was replayed against both bases again, with the same compiler. Both runs compared 255 results and reported `equal`. The candidate ran `check` with `--unpinned`, which the older binaries do not know.
+The merge of main with HF-108 and HF-902, `774186729d87a7f733b6bb227bf7ea21dc95a8b6`, was replayed against both bases again, with the same compiler. Both runs compared 255 results and reported `equal`. The candidate ran `check` with `--unpinned`, which the older binaries do not know. The merge of main with HF-903, `7a0c8abd58b8bd98c8d482f6812c8fb54a9d469a`, was replayed in the same way, with the same counts and result.
 
 Before running any binary, the driver refused each altered build record, a stale candidate and a base other than the two named ones.
 
@@ -273,7 +287,7 @@ The review of `5fa17447` found no security gap either. None of its findings is w
 
 | Finding | Severity | Answer |
 | --- | --- | --- |
-| The walkthrough's review trusted the answer of the program given as `--handfest`. A false one could end it in a panic that left the private directory, or show a draft outside the definition as reviewed | low | Review and issue now also check the drafts in process, and the rendering returns an error for an undeclared term. `a_preflight_that_approves_everything_decides_nothing` gives four such drafts a false approval and requires one line, no review, no signature and no private file. `a_draft_outside_the_definition_is_never_rendered` covers the rendering alone |
+| The walkthrough's review trusted the answer of the program given as `--handfest`. A false one could end it in a panic that left the private directory, or show a draft outside the definition as reviewed | low | Review and issue now also check the drafts in process, and the rendering returns an error for an undeclared resource kind or field. `a_preflight_that_approves_everything_decides_nothing` gives four such drafts a false approval and requires one line, no review, no signature and no private file. `a_draft_outside_the_definition_is_never_rendered` covers the rendering alone |
 | `SelectorOutOfScope` spelled the selector itself, without escaping | low | It uses the `Display` of `ResourceSel`. `every_grant_term_must_fit_the_pinned_vocabulary` has a pattern with a quote and a backslash |
 | A line link in the specification was four lines off | info | Corrected, with the links that the merge of main moved |
 | The SC-005 observations had no counts | info | Added [above](#write-and-winner-observations) from the logs |
@@ -282,9 +296,22 @@ The review of `5fa17447` found no security gap either. None of its findings is w
 | The HTTP refusal test releases its port before the proxy binds it | info | Open follow-up. Another listener could take the port and fail the test. `proxy_e2e_tests.rs` does the same, so both should change together |
 | The HF-109 contract calls `InvalidMandate` a code that an honest gate never emits | info | Open follow-up for HF-109 or HF-202, as [above](#review-findings) |
 
-## Rechecks after HF-108 and HF-902
+### Findings of the third review
 
-Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, with the trust policy of HF-108 and the encoding tests of HF-902. The entry points, gates, observations, coverage and mutations above describe the tree before that merge. The write observer, coverage and mutation runs were not repeated after it.
+It judged `2bd175e` and found one low and six informational points.
+
+| Finding | Severity | Answer |
+| --- | --- | --- |
+| The introduction of this record still said that only this file and the task marks change after the measured revision | low | It now lists what changed and what was not repeated |
+| The guide and the CLI reference gave `profile_context_required` and `InvalidMandate` for chains that the structure check refuses first | info | Both name the mismatch of a chain with missing or different pins |
+| The walkthrough's rendering showed an undeclared `ALLOW` term with an empty list. The checks before it already refuse such a draft | info | It returns the typed error. `a_draft_outside_the_definition_is_never_rendered` has the case |
+| The CLI reference did not describe a suppressed message | info | Added under `verify`, unprofiled grants included |
+| For values with a line feed, HF-902's test no longer tells the refused label apart | info | Accepted. The refusal, its code and the hop stay fixed, and the other values still name the label |
+| A ledger test outside this story can fail with temporary files on a loaded disk | info | It belongs to HF-910 |
+
+## Rechecks after HF-108, HF-902 and HF-903
+
+Main `05014363f89208a31531108101d0687e7321a652` was merged after the second review, with the trust policy of HF-108 and the encoding tests of HF-902. The entry points, gates, observations, coverage and mutations above describe the tree before that merge. The write observer, coverage and mutation runs were not repeated after it.
 
 | Story | Recheck | Result |
 | --- | --- | --- |
@@ -298,6 +325,19 @@ Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, wit
 | HF-902 | Refusal text of `verify` | HF-902's test expected the refused value in every message. `verify` does not show a text with a line feed and prints its code instead, as [contracted](../../specs/074-hf-201/contracts/README.md). The test now requires that exact line for these values |
 | HF-902 | SC-005 comparisons | [Both replays](#replays) were repeated on the merge and are equal |
 | HF-902 | Earliest cutoff and incumbent | HF-902 changed no product source. HF-108 moved the merge of ordinary decisions to the ledger's `sqlite_eval.rs`, still after the stored snapshot is loaded and in the same transaction. The `duplicate_cutoffs` tests and `profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge` pass |
+
+Main `89f36625ed24ba2af21a22095a77c3919b4ee652` brought in HF-903, which authenticates every stored revocation where it is used. HF-903's own recheck asks whether this story adds a decision or discovery path. It does not: a profiled chain meets the same two ledger transactions as any other, and `authorize_profiled` reads no ledger.
+
+| Path | Order of refusals | Shown by |
+| --- | --- | --- |
+| Ledger decision and early denial, plain, witnessed and under a policy | Stored rows are authenticated, and a bad one ends the call with its ID and sequence number, no receipt, charge or anchor. Then a broken link, then a genuine revocation in force, then missing profile context or the caller's reason | ledger `stored_rows_are_authenticated_before_a_profiled_chain_is_judged` |
+| `check` | Grant signatures and revocation files, then the ledger's order. The reason or the named row is the same under every trust choice | cli `check_authenticates_stored_rows_before_it_judges_a_profiled_chain` |
+| `handfest-mcp`, `handfest-exec`, `handfest-http` at start | The chain is refused before the ledger is opened, so no row is read and nothing starts | mcp `the_binary_refuses_a_profiled_chain_before_it_opens_a_ledger_with_a_bad_row`; for exec and HTTP the trials that find no ledger file |
+| `handfest-mcp` reload | The reload is refused with no chain available. As HF-903 documents, that denial reads no row and still leaves its receipt. When an unprofiled chain returns, the bad row ends the run | mcp `a_stored_row_neither_admits_a_profiled_reload_nor_is_forgotten_after_it` |
+| `verify` | Signatures, structure and definition, then files, then stored rows. A bad row is named by its ID | cli `verify_without_a_definition_refuses_a_profiled_chain_before_it_reads_the_ledger`, `one_invalid_revocation_discards_the_whole_collection` |
+| `revoke` | An altered grant and an unusable output are refused before recording. A profiled grant needs no definition to be revoked | cli `revoke_checks_a_profiled_grant_and_its_output_before_it_records` |
+
+The two stories' documents agree on these orders. In disposable copies, skipping a row that fails made the ledger, `check` and MCP reload tests fail. Removing the gate's profile guard made five ledger and `check` tests fail. Reading the ledger first in `verify` made its test fail. The CLI keeps one typed collection of revocations for `verify`. It checks stored rows with HF-903's adapter and keeps the ID in the message, unless the message is unsafe to show.
 
 ## Rechecks when other stories merge
 
