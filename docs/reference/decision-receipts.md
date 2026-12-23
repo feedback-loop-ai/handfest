@@ -158,7 +158,7 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 | 14 | `ActionOutsideMandate` | 28 | `SumQuotaExceeded` |
 | | | 29 | `TrustPolicy` |
 
-Codes `0` and `30..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. `TrustPolicy` (29) comes only from an operator's [trust policy](trust-policy.md), after the gate itself has permitted the request.
+Codes `0` and `30..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. The gate also returns `InvalidMandate` for an otherwise valid, unrevoked chain that pins a [domain profile](../guides/domain-profiles.md), because it has no definition to interpret it with. That denial charges nothing. `TrustPolicy` (29) comes only from an operator's [trust policy](trust-policy.md), after the gate itself has permitted the request.
 
 ---
 

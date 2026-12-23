@@ -1,6 +1,6 @@
 # Handfest Engineering Architecture
 
-Engineering overview of the 9-crate Rust workspace at `ef40b08`. The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
+Engineering overview of the 9-crate Rust workspace at `ef40b08`, with the `profile-preflight` command that HF-201 added. The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
 
 ---
 
@@ -53,7 +53,7 @@ flowchart LR
 | [`crates/handfest-exec`](crates/handfest-exec) | lib + bin | `handfest-exec` | Shell-free CLI wrapper (spawns executable directly with `.env_clear()`, buffers output until exit) with allowlisted `--flag` parsing (`CliPolicyMap`) and `Permit`-only credential injection |
 | [`crates/handfest-http`](crates/handfest-http) | lib + bin | `handfest-http` | Loopback-only HTTP/1.1 REST proxy (`HttpPolicyMap`), lossless fact extraction, `UpstreamAuth` injection, and TCP/`curl` TLS transport |
 | [`crates/handfest-approver`](crates/handfest-approver) | lib + bin | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`), `WysiwysPromptView`, and verifying client |
-| [`crates/handfest-cli`](crates/handfest-cli) | bin | `handfest` | Reference CLI (`fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`) |
+| [`crates/handfest-cli`](crates/handfest-cli) | bin | `handfest` | Reference CLI (`fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`) |
 
 Workspace invariants enforced by [`Cargo.toml`](Cargo.toml), [`clippy.toml`](clippy.toml), and [`deny.toml`](deny.toml): `#![forbid(unsafe_code)]`, function length `<= 100` lines, nesting `<= 5`, parameters `<= 7`, permissive-only dependencies, and `[bans]` wrappers in `deny.toml` on the 3 core internal crates (`handfest-core`, `handfest-anchors`, `handfest-ledger`).
 

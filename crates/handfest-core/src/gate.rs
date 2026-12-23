@@ -16,6 +16,7 @@ use crate::ast::{
 };
 pub use crate::gate_errors::{ChainStructureError, ProofShapeError, RuntimeChainError};
 use crate::gate_format::{format_action, format_resource, hash_str};
+use crate::profile::{ProfileFacts, ProfileRefusal, ResolvedProfiledChain};
 use crate::receipt::codec::{seal_receipt_v2, ChargeAccumulator, SealInput, SealOutcome};
 use crate::receipt::evidence::EvidenceRecorder;
 use crate::receipt::{EvaluatedRefusalCode, ReceiptError, ReceiptField, ReceiptV2};
@@ -26,7 +27,11 @@ pub use crate::revocation::{
 use crate::trust::GateInputs;
 use crate::{ActorKind, AssuranceLevel, Verdict};
 
-use evaluation::{evaluate_decision, EvalContext, LegacySink, V2Sink};
+pub(crate) use evaluation::first_profiled_hop;
+use evaluation::{evaluate_decision, evaluate_profiled, EvalContext, LegacySink, V2Sink};
+
+/// Intrinsic field whose only value is the explicit trusted evaluation time.
+pub(crate) const CONTEXT_TIME: &str = "context.time";
 
 /// Normalized cryptographic / regulatory verification proof supplied by an external trust anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +438,60 @@ pub fn check_receipt_timestamp(timestamp: i64) -> Result<(), AstError> {
     Ok(())
 }
 
+/// Profile-aware decision: the ordinary receipt plus typed detail for profile-level refusals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfiledDecision {
+    /// Receipt in the existing format. A profile-level denial's reason is exactly its code.
+    pub receipt: DecisionReceipt,
+    /// Present only when the vocabulary, an observation or a signed grant term refused the
+    /// request. Runtime, revocation and request syntax denials keep their ordinary reason.
+    pub refusal: Option<ProfileRefusal>,
+}
+
+/// Deterministically evaluates a profile-bound chain against its pinned vocabulary.
+///
+/// Runtime proof, actor and revocation checks run first, then request syntax, the concrete
+/// request's vocabulary, every required observation, and finally each signed grant in root-first
+/// order. Without a resolved chain, [`authorize_with_revocations`] and
+/// [`authorize_v2_with_revocations`] deny profiled mandates.
+#[must_use]
+pub fn authorize_profiled(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ProfiledDecision {
+    let ctx = EvalContext {
+        request,
+        facts: &VerifiedFacts::new(),
+        usage,
+        revocations,
+        now,
+    };
+    let (verdict, refusal) = match evaluate_profiled(resolved, &ctx, facts) {
+        Ok(()) => (Verdict::Permit, None),
+        Err(denial) => (
+            Verdict::Deny {
+                reason: denial.reason,
+            },
+            denial.refusal,
+        ),
+    };
+    let receipt = build_receipt(
+        resolved.chain_ids().to_vec(),
+        request.actor_key.clone(),
+        &request.action,
+        (&request.resource_kind, &request.resource_id),
+        now,
+        verdict,
+        prev_receipt_hash,
+    );
+    ProfiledDecision { receipt, refusal }
+}
+
 /// Builds a hash-chained denial [`DecisionReceipt`] for pre-gate refusals using the exact same
 /// canonical formatting and SHA-256 hash function as [`authorize`].
 #[expect(
@@ -517,6 +576,27 @@ pub fn verify_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
     evaluation::verify_chain_structure(chain)
+}
+
+/// Verifies the same invariants as [`verify_chain_structure`] on unsigned drafts. Proves nothing
+/// about signatures.
+pub fn verify_draft_chain_structure(
+    drafts: &[HandfestAst],
+) -> Result<Vec<MandateId>, ChainStructureError> {
+    evaluation::verify_structure(&drafts.iter().collect::<Vec<_>>())
+}
+
+/// Verifies chain structure for a consumer without trusted profile context.
+///
+/// After every structural check, refuses the first hop that pins a profile.
+pub fn verify_legacy_chain_structure(
+    chain: &[VerifiedMandate],
+) -> Result<Vec<MandateId>, ChainStructureError> {
+    let chain_ids = verify_chain_structure(chain)?;
+    match first_profiled_hop(chain) {
+        Some(hop) => Err(ChainStructureError::ProfileContextRequired { hop }),
+        None => Ok(chain_ids),
+    }
 }
 
 /// Verifies runtime chain validity at `now` for `actor_key` in canonical evaluation order:

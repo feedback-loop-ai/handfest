@@ -507,9 +507,33 @@ HF-107, separate evidence for identity, signature, seal and authenticator, is pa
 
 No security gap was seen in this reading. The reviewer gets the evidence question as number 9 in the packet.
 
+## HF-201 recheck
+
+HF-201 adds an optional signed `PROFILE` line to a mandate. The line names a vocabulary by ID and SHA-256 digest. The changes since the compared revision were read on 23 December 2026 in `git diff 0be4a67 a5fadd8` and in the sources, at the full revision `a5fadd82627fe6b41a3dfe00aec59f7898008591`. Every finding in the table is `checked` there unless it says otherwise. The reading is not a review, and the library comparison was not repeated.
+
+| Subject | Finding |
+| --- | --- |
+| Main since the compared revision | Up to `dbc2824a124df42f990b80e2edd42c78339e1576` main changed none of the 42 reviewed files, no manifest and no lockfile. All seven changed files below come from HF-201 |
+| Verifier and adapters | `p256.rs`, both adapters, the signer and anchors `evidence.rs` are unchanged |
+| Signed bytes, all schemes | The `PROFILE` line is part of `canonical_words`. `signing_payload` passes that field with its length to `build_v1_signing_payload` in core [envelope.rs](../../crates/handfest-core/src/envelope.rs), which is unchanged. Adding, removing or changing the line changes the signed bytes |
+| Ed25519 | `verify_ed25519_for_scheme` in anchors [lib.rs](../../crates/handfest-anchors/src/lib.rs) verifies the signature over `signing_payload` itself |
+| SSH-SK | `verify_ssh_sk_p256` and its Ed25519 counterpart put `signing_payload` into the SSH signature blob with the application, flags and counter |
+| WebAuthn | `verify_webauthn_p256` derives the challenge from `signing_payload` |
+| Returned mandate | The postcondition check in anchors `lib.rs` renders the returned mandate and compares it with the signed text, so a verifier that drops or changes the reference is refused |
+| Anchors `lib.rs` | `map_proof_shape_error` is public now. Its body is unchanged |
+| Anchors `ssh_sk_p256_tests.rs` and `webauthn_p256_tests.rs` | One mandate fixture in each names the new optional field as absent |
+| Core `lib.rs` | Declares the new module `profile` |
+| Core `gate.rs`, `gate/evaluation.rs` and `gate_errors.rs` | Add the profile-aware decision, the refusal of a profiled mandate without its vocabulary, and their errors. The proof types and the proof-shape check are unchanged |
+| Exclusion lists | `try_render_canonical` and `render_canonical` moved to `cnl/render.rs`. `parse_canonical` now builds the types of `profile/mod.rs`. The packet names both as called and out of scope, and the profile vocabulary and its evaluation as policy gate |
+| Open question 8 | Still open. It now mentions the line |
+| Release tests | `cargo test --release --offline --locked -p handfest-anchors` passed at that revision, 212 tests (`internal`) |
+| Effect on this comparison | None on the choice. The new code uses no P-256 type |
+
+No security gap was seen in this reading. The packet was reissued for that revision. It still asks for the first independent review.
+
 ## Statements bound to this revision
 
-The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec063`. None of the six stories below is merged into it (`checked` in its history), so nothing is said about conflicts or compatibility with them.
+The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec063`. None of the six stories below is merged into it (`checked` in its history), so nothing is said about conflicts or compatibility with them. HF-201 was worked through afterwards, in its own [recheck](#hf-201-recheck).
 
 | Story | Statement bound to this revision | Recheck when it merges |
 | --- | --- | --- |
@@ -518,7 +542,7 @@ The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec06
 | HF-907, popup confirmation. [Brief](../../backlog/stories/HF-907.md) | The approver's use of `SshSkAnySigner` and `WebauthnP256Signer` among the adoption effects | Reread [signer.rs](../../crates/handfest-approver/src/signer.rs) and other uses of those two types, then run the runner and its tests |
 | HF-108, pinned roots and required evidence. [Brief](../../backlog/stories/HF-108.md) | The evidence each adapter records, the statement that no production code calls `satisfies`, and the packet's statement that what a verified signer may do is decided elsewhere | Run the runner. Reread how the gate uses `satisfies` and what each adapter records, then reissue the packet |
 | HF-110, totals from receipts and checkpoints. [Brief](../../backlog/stories/HF-110.md) | The ledger as a consumer of an attached revocation binding, and the workspace results | Reread `record_revocation_tx` in [revocations.rs](../../crates/handfest-ledger/src/revocations.rs), then run the workspace tests and the runner |
-| HF-201, versioned domain vocabulary. [Brief](../../backlog/stories/HF-201.md) | The signed bytes, the canonical text the adapters bind, and the grammar that the packet names as out of scope | Run the runner. Reread open question 8 and both exclusion lists in the packet, then reissue it |
+| HF-201, versioned domain vocabulary. [Brief](../../backlog/stories/HF-201.md) | The signed bytes, the canonical text the adapters bind, and the grammar that the packet names as out of scope | Run the runner. Reread open question 8 and both exclusion lists in the packet, then reissue it. Done in the [HF-201 recheck](#hf-201-recheck) |
 
 **Merge into main.** On 23 December 2026 the change was merged with main `945ea944f8bc243c4a507c9cf61552d534f2c7cb`. Since the compared revision main gained HF-101 (documentation) and one corrected approver test. None of the 42 reviewed files, no manifest and no lockfile changed (`checked` with `git diff`), so the comparison and the packet stand. The [product brief](../product-brief.md) describes `0be4a67` and still calls this decision open. It is due for its next edition.
 

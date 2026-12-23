@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -94,6 +94,7 @@ handfest <SUBCOMMAND>
 
 ### `handfest fmt <FILE>`
 Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`.
+* A mandate with a `PROFILE` clause is refused with structured JSON if its text is unsafe to review.
 * **Exit codes:** `0` on valid mandate; `1` on read/parse/render error (`error: ...` on `stderr`).
 
 ### `handfest keygen [--out <PATH>]`
@@ -123,6 +124,7 @@ Canonicalizes and signs a `HANDFEST v1` mandate into a `SignedMandate` JSON enve
 * `<SIGNER_FLAG>` — one of `--key`, `--ssh-key`, `--fido2-cred` (+ optional `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ optional `--piv-module`, `--piv-id`), or `--webauthn-p256` (alias `--biometric-key`).
 * `--valid-from <TS>` / `--valid-until <TS>` — RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`) or Unix seconds.
 * `--anchor-id <ID>` — override default trust anchor identifier.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local [domain profile](../guides/domain-profiles.md) definition (repeatable). Required for a mandate with a `PROFILE` clause, which is checked before the signer is opened. Definitions are not read for other mandates, but a malformed operand is always an error.
 * `--out <PATH>` — write `SignedMandate` JSON to `<PATH>` and print `MandateId` (`sha256:...`) to `stdout`; prints full JSON to `stdout` if omitted.
 * **Exit codes:** `0` on success; `1` on parse/signing/I/O error.
 
@@ -195,7 +197,15 @@ Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures
 * `--revocation <PATH>` — optional signed revocation JSON file (repeatable).
 * `--ledger <PATH>` — optional SQLite ledger whose persisted revocations are also checked (opened read-only).
 * `--now <TS>` — optional UTC timestamp used strictly to evaluate revocation timing (`effective_at <= now` and revocation proof `valid_from <= now`; defaults to current UTC time when revocations are present). Because `verify` does not check whether `now` falls inside each mandate's `[valid_from, valid_until)` proof window or `WHERE context.time` predicates, it can report `verified` for an expired envelope; use `handfest check` (or a PEP) to evaluate current authorization.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local domain profile definition (repeatable). Required for a profiled chain, whose result gains `"profile":{"id":...,"digest":...}`. Profile failures print `{"code":...,"message":...}` with a `hop` where one mandate is at fault. A profiled chain without its definition is refused before any revocation file or ledger is read.
+* **Unsafe error text:** an error message that holds a line feed, another control character or a character that can disguise text is not shown, with or without a profile. `stderr` then has one line, `{"code":"...","message":"Unsafe diagnostic suppressed"}`, with a `hop` where one mandate is at fault. For example, a signed mandate whose `actor_kind` holds a line feed gives the code `signature_verification_failed`, and a `--revocation` file gives `revocation_verification_failed`. If this hides the ID of a stored revocation, `check` and `audit` still name it. The exit code stays `1`.
 * **Exit codes:** `0` if structurally valid, narrowed, and unrevoked at `--now`; `1` on any signature, narrowing, or revocation failure.
+
+### `handfest profile-preflight --profile <ID>@sha256:<DIGEST>=<PATH> -- <DRAFT>...`
+Checks unsigned mandates (root first, leaf last) as one chain against their [domain profile](../guides/domain-profiles.md) and prints `{"draft_ids":[...]}` to `stdout`. It opens no signer, ledger or clock, and its result is not a verification.
+* `<DRAFT>...` — ordered draft files in exact canonical text (at least one), each with the same `PROFILE` clause.
+* `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local definition (repeatable).
+* **Exit codes:** `0` if every draft is valid; `1` with `{"code":...,"message":...}` on `stderr` on any failure.
 
 ### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
@@ -212,6 +222,7 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
+* A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`

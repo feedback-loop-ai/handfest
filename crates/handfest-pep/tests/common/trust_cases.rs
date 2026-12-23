@@ -170,6 +170,7 @@ impl<'a> Grants<'a> {
             );
             let green = PredicateOp::Eq(Scalar::Str("green".into()));
             let ast = HandfestAstBuilder {
+                profile: None,
                 parent,
                 from: actor(ActorKind::Human, "Issuer", signer.key_id()),
                 to,

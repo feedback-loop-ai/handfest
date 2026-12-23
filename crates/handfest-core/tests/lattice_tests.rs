@@ -69,6 +69,7 @@ fn lattice_valid_narrowing_all_five_laws() {
     assert!(subsumes(&parent, &child).is_ok());
 
     let mut p = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: actor(ActorKind::Org, "acme", "ed25519:org1"),
         to: actor(ActorKind::Agent, "disp", "ed25519:disp1"),
@@ -97,6 +98,7 @@ fn lattice_valid_narrowing_all_five_laws() {
     p.canonicalize();
 
     let c = HandfestAstBuilder {
+        profile: None,
         parent: Some(p.mandate_id()),
         from: actor(ActorKind::Agent, "disp", "ed25519:disp1"),
         to: actor(ActorKind::Agent, "worker", "ed25519:work1"),

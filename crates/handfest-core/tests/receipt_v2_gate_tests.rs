@@ -1427,6 +1427,7 @@ fn mixed_asymmetric_fixture() -> (
 ) {
     let now = ts("2026-11-24T18:01:30Z");
     let root = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(
             ActorKind::Human,
@@ -1452,6 +1453,7 @@ fn mixed_asymmetric_fixture() -> (
     .unwrap();
     let root_id = root.mandate_id();
     let child = HandfestAstBuilder {
+        profile: None,
         parent: Some(root_id),
         from: ActorDecl::new(
             ActorKind::Org,

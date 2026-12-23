@@ -1311,6 +1311,7 @@ mod hf107_mcp {
         let subj =
             ActorDecl::new(ActorKind::Human, "Alice", key.clone(), reviewed_attrs()).unwrap();
         let g_ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: subj.clone(),
             to: ActorDecl::new(ActorKind::Agent, "Bot", agent.clone(), BTreeMap::new()).unwrap(),

@@ -691,7 +691,11 @@ pub const fn format_assurance(level: AssuranceLevel) -> &'static str {
     handfest_core::envelope::format_assurance(level)
 }
 
-pub(crate) fn map_proof_shape_error(err: ProofShapeError) -> AnchorError {
+/// Converts a shared proof-shape failure into the [`AnchorError`] every signer and verifier reports.
+///
+/// Hosts that check proof shape before they reach a signer use this to keep the same diagnostic.
+#[must_use]
+pub fn map_proof_shape_error(err: ProofShapeError) -> AnchorError {
     match err {
         ProofShapeError::EmptyAnchorId => {
             AnchorError::InvalidAnchorId("anchor_id must not be empty".to_string())

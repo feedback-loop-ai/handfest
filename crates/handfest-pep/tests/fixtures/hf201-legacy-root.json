@@ -1,0 +1,10 @@
+{
+  "canonical_words": "HANDFEST v1\nFROM human \"Mira\" (key: ed25519:d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737)\nTO org \"Dispatch desk\" (key: ed25519:a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0)\nDELEGATION max 1 hop\nALLOW mail.send\nON mailbox \"mailbox/dispatch\", mailbox \"mailbox/support\"\nWHERE message.size >= 0\n  AND message.size <= 64\nLIMIT 5 calls\n",
+  "anchor_id": "local-ed25519",
+  "assurance": "local_key",
+  "actor_kind": "human",
+  "signer_key": "ed25519:d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+  "valid_from": 1795687200,
+  "valid_until": 1795723200,
+  "signature_hex": "6fcfa1fbc359939ec19630880f3ddf2dcbd8980c15d48abb0858dc56f41086513bc510649ec92d722776042382c6ace0779f1134c5ba291d2c91d3e3f4d1a604"
+}

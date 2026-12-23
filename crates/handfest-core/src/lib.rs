@@ -17,6 +17,7 @@ mod gate_format;
 pub mod json_num;
 pub mod lattice;
 pub mod policy;
+pub mod profile;
 pub mod receipt;
 pub mod revocation;
 pub mod revocation_auth;

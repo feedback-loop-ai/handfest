@@ -1933,6 +1933,7 @@ pub(crate) mod refusals {
             valid_until: win.1,
         };
         let ast = HandfestAstBuilder {
+            profile: None,
             parent,
             from,
             to,
