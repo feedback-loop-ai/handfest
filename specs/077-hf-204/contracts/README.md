@@ -8,20 +8,24 @@ All names below are proposed. Everything is additive; HF-203's interfaces stay a
 
 ```rust
 pub fn screen_list<'a>(question: &ListQuestion<'a>, state: &ResourceState<'_>)
-    -> Result<ListScreen<'a>, ReceiptError>;
+    -> Result<ListScreen<'a>, ReceiptError>;            // Clear(ListClear) | Refused(RefusedList)
 pub fn refuse_list_source(question: &ListQuestion<'_>, fault: ListSourceFault,
     state: &ResourceState<'_>) -> Result<RefusedList, ReceiptError>;
 pub fn authorize_list(question: &ListQuestion<'_>, candidates: &[Candidate],
     state: &ResourceState<'_>) -> Result<ListRuling, ReceiptError>;
-pub fn admit_row(question: &ListQuestion<'_>, row_id: &str) -> Result<(), RowCause>;
-pub fn judge_row(question: &ListQuestion<'_>, row_id: &str, facts: &ProfileFacts, now: i64)
+pub fn admit_row(clear: &ListClear<'_>, question: &ListQuestion<'_>, row_id: &str)
     -> Result<(), RowCause>;
+pub fn judge_row(clear: &ListClear<'_>, question: &ListQuestion<'_>, row_id: &str,
+    facts: &ProfileFacts, now: i64) -> Result<(), RowCause>;
 ```
 
 `ListRuling` is `Permit { receipt, page, left_out }` or `Refused { refused, left_out }`.
-`authorize_list` is pure and is the replay function. `screen_list` runs rows 1 to 8 through
-`screen_resource` and adds the list checks. Exact signatures may group arguments in small named
-structs; the inputs and outcomes are the contract.
+The three judgment functions are pure and are the replay functions: `screen_list` for rows 1 to
+10, `refuse_list_source` for rows 11 and 12, `authorize_list` for permits, row 13 and refusals that
+arise at the commit. `ListQuestion` takes the call secret as an
+`EvidenceBlinding`; core derives the two evidence values from it, and a caller of core cannot
+supply one. Exact signatures may group arguments in
+small named structs; the inputs and outcomes are the contract.
 
 ### handfest-ledger
 
@@ -42,11 +46,13 @@ let outcome = gate.list(
 )?;
 ```
 
-`ListView` has an associated `Row` and: `candidates() -> Result<Vec<(String, Row)>,
-ViewUnavailable>`, `facts(&Row, &FactQuery) -> Result<ProfileFacts, FactsUnavailable>`,
-`field(&Row, name) -> Option<String>`, `order_value(value) -> String` and
-`matches(term, &[(name, value)]) -> bool`. `ListGate::refuse_unverified(caller, collection_id)`
-records envelopes that did not verify. `ListOutcome` is `Permitted { page, record }` or
+The ledger type is both a `ListLedger` and a `ResourceLedger`. `ListView` has an associated `Row`
+and: `candidates() -> Result<Vec<(String, Row)>, ViewUnavailable>`, `facts(&Row, &FactQuery) ->
+Result<ProfileFacts, FactsUnavailable>`, `field(&Row, name) -> Option<String>`,
+`order_value(value) -> String` and `matches(term, &[(name, value)]) -> bool`. The `FactQuery` of a
+row carries the caller, the list action, the row kind and the row ID. `matches` is given the asked
+searchable fields only. `ListGate::refuse_unverified(caller, collection_id)` records envelopes
+that did not verify. `ListOutcome` is `Permitted { page, record }` or
 `Refused { refusal, record }`. There is no parameter for time, usage, previous hash, a row
 judgment or a charge.
 
@@ -67,40 +73,47 @@ call record. The ledger gets one receipt and its charges.
 
 ### Refusal behavior
 
-| Row | Reason | Code | Charge | Collection opened |
+| Row | Reason | Code | Evidence digest | Collection opened |
 |---|---|---|---|---|
 | 1 | `tenant_mismatch` | 1 | none | no |
 | 2 | grants unusable or envelope unverified | 1 | none | no |
-| 3 | clock, proof or actor key | 3 to 8 | none | no |
-| 4 | revoked | 9, 10 | none | no |
-| 5 | operation malformed, or `invalid_list_request` | 11 to 13, or 1 | none | no |
-| 6 | vocabulary | 31 to 34 | none | no |
-| 7 | list or field action or collection outside the grant | 14, 15 | none | no |
-| 8 | trust policy | 29 | none | no |
-| 9 | `context.time` condition | 19 | none | no |
+| 3 | clock, proof or actor key | 3 to 8 | as HF-203 | no |
+| 4 | revoked | 9, 10 | as HF-203 | no |
+| 5 | operation malformed, or `invalid_list_request` (an overlong cursor included) | 11 to 13, or 1 | as HF-203, or none | no |
+| 6 | vocabulary | 31 to 34 | binds the query | no |
+| 7 | list or field action or collection outside the grant | 14, 15 | binds the query | no |
+| 8 | trust policy | 29 | binds the query | no |
+| 9 | `context.time` condition | 19 | binds the query | no |
 | 10 | `cursor_mismatch` | 1 | none | no |
 | 11 | `resource_unavailable` | 1 | none | yes |
 | 12 | `too_many_candidates` | 1 | none | yes |
-| 13 | signed limit | 20 to 22, 25 to 28 | none | yes |
+| 13 | signed limit | 20 to 22, 25 to 28 | binds scope and projection | yes |
 
-The first failing row wins. A field action outside `ALLOW` gives the existing reason
-`profile_action_not_allowed` with code 14. A ledger error returns `LedgerError`
+Every refusal charges nothing. The first failing row wins. A field action outside `ALLOW` gives the
+existing reason `profile_action_not_allowed` with code 14. A ledger error returns `LedgerError`
 and no row. A version 1 ledger is refused with `TransitionRequired` before the view is opened. A
 panic in server code records, charges and returns nothing.
 
 ### Server duties
 
 Hand over only rows of the named collection, chosen without regard to term or cursor, as the whole
-collection or a fixed partition that is its own collection, at most 1,000. Read all candidates,
-fields and facts from one consistent state, immutable or held still until the call returns. Make no
-row's facts, fields or order value depend on another row. Report an unreadable row as unknown. Use
-row IDs that reveal no sequence. Decide lists only through `ListGate`. Keep and protect the call
-record, call secret and cursor key. Send the caller the page and cursor only.
+collection or a fixed partition that is its own collection, at most 1,000 and few enough that a
+call is short against the age limits of its facts. Keep each row's facts small. Open the
+collection within the caller's tenant and read all candidates, fields and facts from one
+consistent state, immutable or held still until the call returns. Make no row's facts, fields or
+order value depend on another row. Report an unreadable row as unknown. Use row IDs that reveal no
+sequence. Decide lists only through `ListGate` and control every other path to the data.
+Authenticate the caller and verify the envelopes. Give the gate a clock, revocation authenticator
+and witness that finish in bounded time and wait for neither the view nor the ledger. Supply the
+definition you implement, and policy rules for the list action and each field action. Keep and
+protect the call record, call secret and cursor key. Send the caller the page and cursor only.
 
 ## Compatibility
 
 - No existing signature, verdict, reason, receipt byte, charge, command, schema or file format
   changes. `RefusalCause` gains no variant.
+- A list receipt proves neither that a row met a signed condition nor, from its evidence entries
+  alone, what was returned; that is checked with the call record and the list functions.
 - List receipts are ordinary version 2 frames with existing codes. A reader that handles HF-203
   receipts reads them; audit and reconcile need no change and are proven on them.
 - A grant that sums a row count needs the value one per message on a single read through

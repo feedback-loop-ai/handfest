@@ -12,6 +12,7 @@
         "crates/handfest-core/src/gate/resource.rs",
         "crates/handfest-core/src/receipt/evidence.rs",
         "crates/handfest-core/src/receipt/mod.rs",
+        "crates/handfest-core/src/receipt/codec.rs",
         "crates/handfest-core/src/gate/list.rs",
         "crates/handfest-core/src/gate/list/description.rs",
         "crates/handfest-core/src/gate/list/row.rs",

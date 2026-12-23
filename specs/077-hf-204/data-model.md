@@ -9,36 +9,50 @@ below are in memory or returned to the server.
 |---|---|---|---|
 | `ListDescription` | core | List action, collection kind, row kind, fields (name, action, searchable), order field, optional row-count field | Configuration names |
 | `ListScope` | core | Term, asked fields, page limit, cursor | Redacted |
-| `ListQuestion` | core | A `ResourceQuestion` for the list action on the collection, description, scope, cursor key | Redacted |
-| `Candidate` | core | Row ID, supplied facts, prepared values with order value and match, or a preparation fault | Redacted |
+| `ListQuestion` | core | Grants, registry, policy, caller, collection ID, description, scope, call secret, cursor key | Redacted |
+| `ListClear` | core | The resolved chain and the starting position of one clear screen. **Not** a permit | Redacted |
+| `Candidate` | core | Row ID, supplied facts, prepared values (one per field read, order value, match) or a preparation fault | Redacted |
 | `ListPage` | core | Returned rows (ID, asked fields in asked order), next cursor | Redacted |
 | `LeftOut` | core | Row ID and `RowCause` | Cause only |
 | `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `Fact`, `Condition`, `NegativeSum`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId` | Field names and hops only |
+| `ListSourceFault` | core | The collection could not be opened or its candidates produced | No detail |
 | `ListCause` | core | `Gate(RefusalCause)`, `InvalidRequest`, `CursorMismatch`, `TooManyCandidates` | No caller values |
 | `CursorKey` | core | 32 secret bytes | Never printed |
-| `ListRecord` | pep | Receipt, candidates, left-out rows, revocations, usage | Receipt only |
+| `ListRecord` | pep | Receipt, candidates, source fault if any, left-out rows, revocations, usage | Receipt only |
 
 `OutsideGrant` and `Policy` are denials. `Fact`, `Unreadable`, `ValueTooLong`, `OrderTooLong`,
 `NegativeSum`, `InvalidId` and `DuplicateId` are defects. `Condition` is a signed term that is
 false. `VisibleOnlyLater` marks a row that became visible after match and order had run.
+`ValueTooLong` is the bound on the read values of one row together.
+
+The call record with the server's own inputs (grants, definition, description, policy, caller,
+query, call secret, cursor key) is what replay needs. The cursor key is needed to check the
+position; it grants nothing by itself.
 
 ## Canonical statement
 
-Every member is tagged and length-prefixed, in this order. Lists carry their length.
+Every member is tagged and length-prefixed with the writers of `receipt/codec.rs`, in this order.
+Lists carry their length.
 
-1. Domain `HANDFEST-LIST-STATEMENT-v1` and stage (call or full).
-2. Collection kind and ID, list action, term (absent or bytes), asked fields, order field, page
-   limit, cursor as given.
-3. Full stage only: decoded starting position; every candidate in the order given, with ID,
-   supplied facts in the existing observation encoding, outcome tag, and for visible rows the order
-   value and match; returned rows in order with their fields; next position.
+1. Domain `HANDFEST-LIST-STATEMENT-v1` and stage (query or full).
+2. Collection kind and ID, list action, term (absent or bytes), asked fields in asked order, order
+   field, page limit, cursor as given.
+3. Full stage only: row kind, the action of each field read and the row-count field; decoded
+   starting position; every candidate in the order given, with ID, supplied facts, outcome tag
+   and, for visible rows, the order value and match; returned rows in order with their fields;
+   next position.
 
-Evidence blinding = HMAC-SHA-256(call secret, statement). The call secret is never written.
+Supplied facts are written per field in ascending field order with the existing observation
+encoding (`encode_supplied`, with the definition's age limit), items sorted by their encoded bytes.
+
+Query value = HMAC-SHA-256(call secret, statement of stages 1 and 2 with the query tag). Full
+value = the same over 1 to 3 with the full tag. The call secret is never written, and only these
+two values enter a receipt's evidence.
 
 ## Cursor
 
 Lower-case hex of: version byte 1, order value (2-byte length, bytes), row ID (2-byte length,
-bytes), 32-byte tag. At most 1,098 characters, within the bound of 2,048. A longer input is refused
+bytes), 32-byte tag. At most 1,098 characters. An input over 2,048 bytes is refused at row 5,
 before decoding, and decoding accepts one form only.
 
 Tag = HMAC-SHA-256(cursor key, domain, actor key, tenant, chain mandate IDs, list action,
@@ -49,11 +63,15 @@ in constant time.
 
 - Collection, rows and fields are the server's. A call reads one consistent state of them.
 - Bounds: at most 1,000 candidates; page limit 1 to 100; 1 to 16 distinct fields; term at most 256
-  bytes; field value at most 65,536; order value and row ID at most 256; cursor at most 2,048.
+  bytes; values read on one row at most 65,536 bytes together; order value and row ID at most 256;
+  cursor at most 2,048. So one call holds at most 62.5 MiB of values and a page 6.25 MiB. Facts
+  have no size bound.
 - A description is refused at construction unless the definition declares the list action for the
-  collection kind and every field action for the row kind, the order field is a described field,
-  names are unique and well formed, and the count field, if named, is a decimal fact with a unit.
+  collection kind and every field action for the row kind, the list action is no field action,
+  the order field is a described field, names are unique and well formed, and the count field, if
+  named, is a decimal fact with a unit.
 - Order is byte order of the order value, then of the row ID. Row IDs in one page are unique.
+- Duplicate IDs count only among candidates that are visible at the decision time and prepared.
 - Page size is the smaller of the limit and the visible matching rows after the position. A next
   cursor exists exactly when more remain.
 - Call outcomes: refused unverified (code 1, names no grant), refused at screening (rows 1 to 10,

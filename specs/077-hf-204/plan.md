@@ -39,11 +39,17 @@ call per row, publishes one receipt per row and charges per row. Both are compar
    which to cut: its view returns all candidates, `matches` sees permitted searchable fields of one
    row and no ID, and `order_value` sees one permitted value. The server still owes: rows chosen
    without regard to term or cursor, one consistent state, independent rows, IDs without sequence.
-3. **Hidden rows.** The adapter prevents any dependence of page, page size, cursor, refusal, error
-   and charge on hidden rows, shown with paired collections. Stated limits: timing and contention,
-   row 12 (more than 1,000 candidates), the public totals of summed fields, the difference between
-   the remaining budget and a page total, the order value and ID inside a cursor, shared-sequence
-   IDs, and whatever server code does outside the gate. The full table is in `spec.md`.
+3. **Hidden rows.** While the candidates number at most 1,000, and between calls with equal clock
+   readings, hidden rows change no page, cursor, refusal, error or charge; paired collections show
+   it. Clock time is a stated limit, not a prevented channel: the commit judges fact age, time
+   conditions and proof windows at its own reading, which comes later the more hidden rows were
+   judged, so a long call can leave a visible row out, let one in, shorten or empty a page, move
+   the cursor, change a charge or refuse. Judging everything at the first reading would remove the
+   effect and release rows on lapsed facts, grants and proofs; it is recorded and not taken. Other
+   limits: timing and contention, row 12, the public totals of summed fields, the difference
+   between the remaining budget and a page total, the order value and ID inside a cursor,
+   shared-sequence IDs, and whatever server code does outside the gate. The full table is in
+   `spec.md`.
 4. **Unknown and failed rows.** The row is left out. Refusing the call would let one hidden row
    change every answer. The call record lists it with a typed cause that separates a defect (fact
    unknown, stale, contradictory, field unreadable, duplicate ID) from a denial. The caller sees
@@ -55,21 +61,27 @@ call per row, publishes one receipt per row and charges per row. Both are compar
    list action, collection, term, fields, order field and position. It grants nothing: each page is
    a new full call. It binds no policy, collection version or page limit, so a changed grant or
    collection applies to the next page. Only the order value and ID of the last returned row are
-   inside it, both already shown or orderable by the caller's own permitted data.
+   inside it, both already shown or orderable by the caller's own permitted data. Over 2,048 bytes
+   it is refused at row 5; any other bad cursor at row 10.
 7. **Quota.** `calls` counts one per permitted list call. `sum(field)` charges the exact total over
    returned rows. A per-row unit is a sum of the description's row-count field, which the gate
    counts as one per returned row. Charged in the permit transaction before any row is released. A
    page over a limit refuses the whole call and is never cut. Hidden rows are never summed.
-8. **The receipt.** One receipt per call. The evidence blinding of a list receipt is
-   HMAC-SHA-256(call secret, canonical statement of scope, candidates, outcomes, returned values
-   and positions). The existing evidence digest therefore binds them, and no one without the secret
-   can confirm a guess. An auditor re-runs `authorize_list` over the kept call record, secret,
-   cursor key and server inputs and compares receipt bytes.
-9. **Bounds.** At most 1,000 candidates, page limit 1 to 100, 1 to 16 fields, term 256 bytes, field
-   value 65,536 bytes, order value and row ID 256 bytes, cursor 2,048 characters. Work is bounded
-   by candidates times read fields times grants. A larger collection is split into partitions that
-   are collections of their own.
-10. **Single actions.** The list modules call the existing judgment through two small crate-private
+8. **The receipt.** One receipt per call. The gate derives the evidence blinding of a list receipt
+   as HMAC-SHA-256(call secret, canonical statement). For a permit and a refusal at row 13 the
+   statement holds scope, candidates, outcomes, returned values and positions; for a refusal at
+   rows 6 to 9 it holds the query alone. The evidence recorder adds the blinding value only after
+   proofs, revocations and request syntax have passed, so rows 3 and 4 and codes 11 to 13 bind no
+   more than a receipt of HF-203 does, and code 1 has no digest. Without the secret nobody can
+   confirm a guess. An auditor rebuilds the statement from the call record with the pure list
+   functions and compares receipt bytes.
+9. **Bounds.** At most 1,000 candidates, page limit 1 to 100, 1 to 16 fields, term 256 bytes,
+   65,536 bytes of read values on one row together, order value and row ID 256 bytes, cursor 2,048
+   bytes. One call therefore holds at most 62.5 MiB of field values and returns at most 6.25 MiB.
+   Facts have no size bound, as in a single decision; that is a server duty and a stated limit.
+   Work is bounded by candidates times field actions times grants. A larger collection is split
+   into partitions that are collections of their own.
+10. **Single actions.** The list modules call the existing judgment through a few crate-private
     seams. Receipt bytes, reasons and charges of the single gate and evaluators are frozen from the
     planning base before those seams are cut.
 
@@ -78,7 +90,7 @@ refused; over-limit pages are refused, not cut; a disallowed field refuses the c
 signed conditions are row conditions, not collection conditions; a cursor binds no collection
 version. Each alternative is recorded in `research.md`.
 
-### Judgment in handfest-core (proposed, FR-002, FR-003, FR-005 to FR-008, FR-013 to FR-015)
+### Judgment in handfest-core (proposed, FR-002, FR-003, FR-005 to FR-008, FR-011 to FR-015)
 
 New `crates/handfest-core/src/gate/list.rs` with the submodules below, declared by `mod list;` and
 a `pub use` in the existing `crates/handfest-core/src/gate.rs`.
@@ -88,44 +100,74 @@ a `pub use` in the existing `crates/handfest-core/src/gate.rs`.
 | `gate/list/description.rs` | Collection description and its validation against the definition (FR-001, FR-004) |
 | `gate/list/row.rs` | `admit_row` and `judge_row` (FR-003, FR-013) |
 | `gate/list/page.rs` | Duplicate IDs, order, position, page, limit totals (FR-005, FR-007, FR-008) |
-| `gate/list/statement.rs` | Canonical statement and blinding derivation (FR-014, FR-015) |
+| `gate/list/statement.rs` | Canonical statement and blinding derivation, with their unit tests (FR-014, FR-015) |
 | `gate/list/cursor.rs` | Cursor codec and tag (FR-011, FR-012) |
-| `gate/list/mac.rs` | HMAC-SHA-256 over the existing `sha2`, checked with RFC 4231 vectors |
+| `gate/list/mac.rs` | `hmac_sha256(&[u8; 32], &[u8]) -> [u8; 32]` over the existing `sha2`, checked with RFC 4231 vectors |
 
-Shared edits, all additive:
+Shared edits. Each is additive or a visibility change, and none changes an encoded byte:
 
-- `gate/evaluation.rs`: one `pub(crate) use quota::evaluate_quota;`.
+- `gate/evaluation.rs`: `pub(crate)` re-exports of `evaluate_quota` and `evaluate_predicate`.
 - `gate/profiled.rs`: a `pub(super) fn seal_ruling` that takes the check as a closure;
   `evaluate_and_seal` delegates to it.
 - `receipt/evidence.rs`: `encode_supplied` becomes `pub(crate)`; `EvidenceBlinding` gains a
-  crate-private reader. No public accessor and no change of encoded bytes.
+  crate-private reader. No public accessor.
+- `receipt/codec.rs`: `write_u64`, `write_str` and `write_key` become `pub(crate)`, so that the
+  statement and the cursor reuse the one length-prefixed writer.
 
-Call check (FR-002, FR-004). Rows 1 to 8 reuse `screen_resource` with the list action on the
-collection. A refusal of rows 1 to 5 is returned as it is. Then, in order: list request validity
-(rest of row 5); the screen's vocabulary and scope refusals (rows 6, 7); field actions in `ALLOW`
-(row 7, after list action and collection of every grant, by `check_profiled_scope` on a request
-for the field action on the collection); the screen's policy refusal (row 8);
-`context.time` conditions (row 9); the cursor (row 10). Every `RefusalCause` is matched without a
-wildcard. Rows 11 and 12 are `refuse_list_source`, which repeats rows 1 to 10 first.
-`authorize_list` refuses more than 1,000 candidates itself, so a caller of core cannot skip the
-bound.
+**Two blinding values.** The raw call secret never enters evidence in a list call. Before the
+screen, `screen_list` derives the query value, HMAC of the query statement, and puts it in the
+`ResourceQuestion` that the resource screen reads. The permit and a refusal at row 13 are sealed with the
+full value, HMAC of the full statement. Both statements start with a domain and a stage tag.
 
-Row check (FR-003). In order: row ID form; for each read field action the vocabulary, `ALLOW`,
-`ON` and policy; then facts. The judgment drops any supplied row-count fact and supplies the value
-one itself, runs `check_required_facts`, requires every condition of every grant to be known true,
-and refuses a negative summed value. A test compares it with `authorize_resource` under a grant
-without limits.
+**Call check (FR-002, FR-004, FR-012).** `screen_list` runs `screen_resource` with the list action
+on the collection and matches every `RefusalCause` without a wildcard:
 
-Charge (FR-008). For every grant and limit, an exhaustive match on `Quota`: calls go to
+1. `TenantMismatch`, `Grants`, `Proof`, `Revoked` and `Operation` are returned as they are (rows 1
+   to 4 and codes 11 to 13 of row 5). `ChainUnverified` and `ResourceUnavailable` cannot come from
+   the screen and are returned too.
+2. The list request is checked (rest of row 5: field count, names, repeats, limit, term size and
+   searchability, cursor size). A failure is `invalid_list_request`, code 1, naming every grant.
+3. A `Profile` refusal of the screen is returned (rows 6 and 7).
+4. Each field action that the call reads is checked in every grant's `ALLOW` with
+   `check_profiled_scope` on a request for that action on the collection, field by field in asked
+   order, each over the grants root first. The `ON` test of that request already passed for the list
+   action. The refusal is sealed like the screen's, with the query value (row 7). This runs before
+   a `Trust` refusal of the screen is returned, so row 7 precedes row 8.
+5. A `Trust` refusal of the screen is returned (row 8).
+6. Each `context.time` condition is judged by `evaluate_predicate` with its own hop and ordinal
+   (row 9).
+7. The cursor is decoded and its tag checked (row 10, `cursor_mismatch`, code 1).
+
+A clear screen returns a `ListClear` with the resolved chain and the starting position. The row
+functions take it, so the chain is resolved once per screen and not once per row. Rows 11 and 12
+are `refuse_list_source`, which repeats rows 1 to 10 first. `authorize_list` screens again, and
+itself refuses more than 1,000 candidates, so a caller of core cannot skip the bound.
+
+**Row check (FR-003).** In order: row ID form; for each field action that the call reads, the
+vocabulary, `ALLOW`, `ON` and policy on the row; then facts, once for the row. The judgment drops
+any supplied row-count fact and inserts the value one itself (first declared producer, declared
+unit, observed at the decision time, the row as resource, the pinned digest), runs
+`check_required_facts`, requires every condition of every grant to be known true, and refuses a
+negative summed value. `authorize_list` then checks each visible row's prepared values: exactly one
+value per field read, and at most 65,536 bytes together, else the row is left out. A test compares
+row visibility with `authorize_resource` under a grant without limits.
+
+**Page (FR-005, FR-007).** Visible at the decision time and prepared, then match, then sort by
+order value and row ID, then drop up to the position, then take the limit. Two such candidates
+with one ID are both left out. A row that is visible now but was not when match and order ran has
+no prepared values; it is hidden for this call and counts for nothing, the duplicate rule
+included.
+
+**Charge (FR-008).** For every grant and limit, an exhaustive match on `Quota`: calls go to
 `evaluate_quota` unchanged; for sums the gate adds the returned rows with checked decimals, puts
-the totals in one synthetic fact set and calls `evaluate_quota`, which stages the charges. A new
-`Quota` variant does not compile until the list judgment handles it.
+the totals in one synthetic fact set and calls `evaluate_quota`, which stages the charges. An
+overflow while adding is the profile refusal `SumOverflow`, without any total. A new `Quota`
+variant does not compile until the list judgment handles it.
 
-Receipt (FR-014, FR-015). `authorize_list` is pure and is also the replay function. Refusals of
-rows 3 to 9 use the call statement as blinding input; permits and row 13 use the full statement,
-which adds the starting position, every candidate with supplied facts, outcome, order value and
-match, the returned rows and the next position. Rows 1 and 2 keep the existing digest-free
-receipts.
+**Receipt (FR-014, FR-015).** `authorize_list` is pure and reproduces permits, row 13 and every
+refusal that a repeated screen gives. `screen_list` reproduces rows 5, 9 and 10 and the other
+screen rows, and `refuse_list_source` rows 11 and 12 from the recorded fault. Rows 1 and 2 keep the
+existing digest-free receipts.
 
 ### Write path in handfest-ledger (proposed, FR-009, FR-010)
 
@@ -135,18 +177,26 @@ private read of revocations, tip, usage and clock and the one append and charge 
 new `src/anchored_list.rs` declared inside `src/anchored_resource.rs`. `src/lib.rs` gains the
 modules and exports. One `BEGIN EXCLUSIVE` transaction per call; no server match, order, fact or
 field code runs inside it. Screening writes nothing when clear. A version 1 ledger is refused at
-screening. Permits are anchored like resource permits.
+screening. Permits are anchored like resource permits. The transaction judges up to 1,000
+candidates, so other writers wait for it and can reach the existing 5 s busy limit.
 
 ### Entry point in handfest-pep (proposed, FR-001, FR-005, FR-006, FR-009, FR-012, FR-013)
 
 New `src/list.rs` and `src/list/record.rs`: `ListGate::new(policy, reference, definition,
-description, ledger, clock, cursor_key)`, `list`, `refuse_unverified`. The call takes an `open`
-function that returns a view with `candidates`, `facts`, `field`, `order_value` and `matches`.
-Order of one call: screen; open; read candidates; refuse rows 11 or 12; for each candidate
-`admit_row` (no fact is asked for a row outside grant or policy), facts, clock, `judge_row`, then
-read the asked and order fields and match; commit; build the page from the committed permit. The
-view is held until the call returns. `src/lib.rs` gains exports and its module text; two comments
-in `src/chain.rs` name the list gate.
+description, ledger, clock, cursor_key)`, `list`, `refuse_unverified`. The ledger is both a
+`ListLedger` and a `ResourceLedger`, so that unverified envelopes use the existing
+`record_resource_unverified`. The call takes an `open` function that returns a view with
+`candidates`, `facts`, `field`, `order_value` and `matches`. Order of one call: screen; open; read
+candidates; refuse rows 11 or 12; for each candidate `admit_row` (no fact is asked for a row
+outside grant or policy), facts, clock, `judge_row`, then read the fields the call reads, the order
+value and the match; commit; build the page from the committed permit. The view is held until the
+call returns. `src/lib.rs` gains exports and its module text; two comments in `src/chain.rs` name
+the list gate.
+
+Facts are asked once per admitted row, with the caller as actor, the **list** action, the row kind
+and the row ID. A source whose value depends on a field action cannot be expressed; it must answer
+for the row. The gate reuses `observe_required` through an adapter over the view, so a failing
+source leaves every needed field unknown, and grants that need no fact still show the row.
 
 ### Reference adapter (proposed, FR-016, FR-017)
 
@@ -156,43 +206,64 @@ New `crates/handfest-pep/examples/list_server/` with `main.rs`, `server.rs` and
 `mail.body.read` and `mail.date.read` on `message`, facts `message.label` and `message.count`
 (decimal, unit `rows`), newest first through `order_value`. The owner signs the root and a
 narrowed code-only child for label `signin`. The order field's action must be in `ALLOW` even when
-it is not asked for. Existing definitions and their digests are untouched, and the existing
-`examples/resource_server` stays byte for byte.
+it is not asked for. A description is refused if its list action is also a field action, so no
+grant signed for single reads gains a search. Existing definitions and their digests are
+untouched, and the existing `examples/resource_server` stays byte for byte.
 
 ### Trust boundaries (FR-011, FR-013, FR-018)
 
-- Caller to server: term, field names, limit and cursor are untrusted and bounded before use. The
-  caller receives the page and cursor, or a fixed reason and code, and never the call record.
+- Caller to server: collection ID, term, field names, limit and cursor are untrusted and bounded
+  before use. The caller receives the page and cursor, or a fixed reason and code, and never the
+  call record.
 - Server to gate: the server is trusted for the verified chain, caller identity, tenant, the
-  candidate set, facts, fields, a consistent state, the cursor key and each call's blinding secret.
-  Nothing checks these.
+  candidate set, facts, fields, a consistent state, the cursor key and each call's secret. Nothing
+  checks these.
 - Gate to server code: `matches` and `order_value` receive permitted values of one row. No type
   stops server code from reading its own store; that is a duty, not a guarantee.
 - Gate to ledger: the receipt carries no row ID, value, fact or term. Page totals of summed fields
   are public in it.
 - Operator: the call record holds row IDs, facts and outcomes. Its debug form is redacted.
 
+The guide states the server duties of FR-018: rows of the named collection only, chosen without
+regard to term or cursor, as the whole collection or a fixed partition; partitions of at most 1,000
+rows that are collections of their own, small enough that a call is short against the age limits of
+its facts; small facts per row; one consistent state, immutable or held until the call returns; no
+row's facts, fields or order value depending on another row; unknown, not failure, for an
+unreadable row; IDs without sequence; the call record kept or logged for the operator and never
+sent to the caller; the cursor key and each call secret kept secret. It adds the duties of HF-203
+that the list gate shares: the clock, authenticator and witness run inside the transaction while
+the view is held, so they finish in bounded time and wait for neither; the view is opened within
+the caller's tenant; the server authenticates the caller, verifies the envelopes, controls every
+other path to the data and supplies the definition it implements; a trust policy needs a rule for
+the list action on the collection and for each field action on the rows. It says that a permitted
+list call does not show that any row met a signed condition, and that the evidence digest of a
+list receipt covers rows and results only through the derived value, so it is checked by
+rebuilding that value from the call record with the list function and not from evidence entries.
+
 ### Errors (FR-002, FR-004, FR-012)
 
 Rows 1 to 9 and 13 keep the existing codes and reasons; a field action outside `ALLOW` gives the
-existing `profile_action_not_allowed` with code 14. Code 1 carries `invalid_list_request`, `cursor_mismatch`, `resource_unavailable` and
-`too_many_candidates`. Ledger failures are `LedgerError` as in HF-203 and release no row. New
-typed causes are `ListCause`, `RowCause`, `ListRequestError` and `ListDescriptionError`; they hold
-declared field names and hop numbers, never caller or row values. `RefusalCause` is not changed.
+existing `profile_action_not_allowed` with code 14. Code 1 carries `invalid_list_request`,
+`cursor_mismatch`, `resource_unavailable` and `too_many_candidates`. Ledger failures are
+`LedgerError` as in HF-203 and release no row. New typed causes are `ListCause`, `RowCause`,
+`ListRequestError` and `ListDescriptionError`; they hold declared field names and hop numbers,
+never caller or row values. `RefusalCause` is not changed. A panic in server code records, charges
+and returns nothing.
 
 ### Compatibility and migration
 
 Additive public API only. No schema, frame, code or digest change, so earlier readers read list
 receipts, subject to the profile codes they already need. No migration and no new data at rest in
 Handfest. Embedders that decided lists with `ResourceGate` under a list action keep working, and
-that gate still filters no row.
+that gate still filters no row. Removing the list API later leaves recorded receipts valid.
 
 ### Affected paths
 
-Existing files, additive edits only:
+Existing files: additive edits, visibility changes and comments.
 
 - `crates/handfest-core/src/gate.rs`, `crates/handfest-core/src/gate/evaluation.rs`,
-  `crates/handfest-core/src/gate/profiled.rs`, `crates/handfest-core/src/receipt/evidence.rs`
+  `crates/handfest-core/src/gate/profiled.rs`, `crates/handfest-core/src/receipt/evidence.rs`,
+  `crates/handfest-core/src/receipt/codec.rs`
 - `crates/handfest-core/src/gate/resource.rs`, `crates/handfest-core/src/receipt/mod.rs` (comments)
 - `crates/handfest-ledger/src/lib.rs`, `crates/handfest-ledger/src/write_resource.rs`,
   `crates/handfest-ledger/src/anchored_resource.rs` (module lines and exports)
@@ -228,69 +299,89 @@ Proposed tests, checks and records: `crates/handfest-core/tests/single_action_fr
 ### Documents and comments this story makes false or incomplete
 
 Found by searching all tracked Markdown, Rust sources, examples and scripts for the resource
-gate's names, "only", "every version 2 permit", per-row and list wording and `HF-204`. The
-implementing tasks repeat the search on the finished tree.
+gate's names, "only", "every version 2 permit", blinding, evidence, replay, per-row and list wording
+and `HF-204`. Line numbers are those of the planning base. The implementing tasks repeat the search
+on the finished tree, and the document check holds each false sentence.
 
 | Place | Statement today | Change |
 |---|---|---|
 | `docs/reference/decision-receipts.md:7` | Only the resource gate's ledger methods record a profile-aware decision; the producer list names no list function | False. Restate with both gates and add the list functions |
-| `docs/reference/decision-receipts.md:15` | Resource functions bullet is the only embedding write path | Add the list functions |
-| `docs/reference/decision-receipts.md:111` | History of writers ends before lists | Add HF-204 |
-| `docs/reference/decision-receipts.md:141` | A sum records the delta "evaluated on a mandate for this decision" | Add that a list delta is the total over returned rows |
-| `docs/reference/decision-receipts.md:199` | `TrustPolicy` comes after a permit or, in the resource gate, before observation | False for the list gate. Name it |
-| `docs/reference/decision-receipts.md:203` | Codes 31 to 47 come from the resource gate's ledger methods | Add the list gate |
-| `docs/reference/decision-receipts.md:237` | Digest scope of policy and scope denials names the resource gate only | Add the list gate |
+| `docs/reference/decision-receipts.md:15` | The resource functions bullet is the only embedding write path | Add the list functions |
+| `docs/reference/decision-receipts.md:16` | The trust policy bullet names the producers of a policy refusal | Add the list functions |
+| `docs/reference/decision-receipts.md:111` | The history of writers ends before lists | Add HF-204 |
+| `docs/reference/decision-receipts.md:141` | A sum records the delta "assessed for this decision" | Add that a list delta is the total over returned rows |
+| `docs/reference/decision-receipts.md:199` | Code 29 comes after a permit or, in the resource gate, before any observation, as do 14 and 15 there | False for the list gate. Name it |
+| `docs/reference/decision-receipts.md:203` | Codes 31 to 47 come from the resource gate's ledger methods | Add the list methods: 31 to 34, never 35 to 47 |
+| `docs/reference/decision-receipts.md:209` | The evidence digest is "over the complete set of inputs actually consulted" | False for lists: rows and results enter it only through the derived blinding value. State it |
+| `docs/reference/decision-receipts.md:237` | The digest scope of codes 29, 14 and 15 names the resource gate only | Add the list gate |
 | `docs/reference/decision-receipts.md:244` | Scopes 21 to 23 by producer | Add the list gate: 21 and 22, never 23 |
-| `docs/reference/decision-receipts.md:264-270` | Replay inputs table has no list decision | Add the call record, secret and cursor key and `authorize_list` |
-| `docs/reference/decision-receipts.md:291-294` | The host's blinding value is the digest blinding | False for lists. State the derivation |
+| `docs/reference/decision-receipts.md:264-270` | The replay inputs and functions include no list decision | Add the call record, secret, cursor key and the three list functions |
+| `docs/reference/decision-receipts.md:291` | Excluded data: an amount is public only as the summed field of the decided resource | False. A list receipt publishes the page total, also of a field the caller may not read |
+| `docs/reference/decision-receipts.md:292` | Offline comparison needs no "network access or gate re-execution" | False for lists: the derived value is rebuilt with the list function |
+| `docs/reference/decision-receipts.md:293-294` | Linkability, and the host's blinding value for profiled decisions | Add that a list receipt's value is derived from the call secret |
+| `docs/reference/trust-policy.md:5` | A policy "can only turn a permit into a denial" | Incomplete. In a list a row rule removes rows |
+| `docs/reference/trust-policy.md:146` | No rule applies: the request is denied | Incomplete. A list row is left out |
+| `docs/reference/trust-policy.md:156,175` | Order of checks and enforcement through the resource gate | Add the list gate |
 | `docs/reference/trust-policy.md:178` | The policy is asked before the resource is opened | False for row rules of a list. Add a list bullet |
 | `docs/reference/trust-policy.md:258` | Names `ResourceGate` and its functions as the profiled calls under a policy | Incomplete. Add the list gate |
-| `docs/guides/embedding-facts.md:11` | Enforcement goes through the resource gate | Keep the sentence; the next sentence sends lists and searches to the list gate. Add the list section |
+| `docs/guides/embedding-facts.md:3` | The introduction speaks of a decision on one resource | Add lists and searches |
+| `docs/guides/embedding-facts.md:11` | "Enforcement goes through the resource gate." | Keep the sentence, required by two checks; the next sentence sends lists and searches to the list gate. Add the list section |
+| `docs/guides/embedding-facts.md:58,123` | Replay is described for one decision and the resource gate | Add the list functions |
 | `docs/guides/embedding-facts.md:111` | A receipt publishes each permitted request's cost | Incomplete. Add the page total |
-| `docs/guides/domain-profiles.md:20,25,246` | The resource gate is the one enforcing entry for embedders | Add the list gate |
-| `docs/guides/README.md` | Task table has no list task | Add it |
+| `docs/guides/embedding-facts.md:113` | "The verdict and the code also tell the holder of a receipt whether the signed condition was met" | False for a list permit. State it |
+| `docs/guides/embedding-facts.md:115` | The evidence digest covers every observed value that the decision reached | False for lists. State the derived value |
+| `docs/guides/domain-profiles.md:20,25,246` | The resource gate is the one enforcing entry for embedders | Add the list gate beside each; keep the required sentence of line 246 |
+| `docs/guides/README.md:20` | The task table has no list task | Add it |
 | `docs/security-model.md:149,150` | Embedding enforcement ends at the resource gate | Add an HF-204 bullet with the limits |
 | `docs/status.md:14,70` | The crate row and feature rows name one gate | Add the list gate |
-| `ARCHITECTURE.md:48,50,51,131,158,169` | "beside it a gate"; component and write path lists | False at 169. Add the list judgment, write path and `ListGate` |
+| `ARCHITECTURE.md:48,50,51,131,158,169` | Component and write path lists; "beside it a gate" | False at 169. Add the list judgment, write path and `ListGate`; keep the sentences HF-203's check requires |
 | `crates/handfest-core/src/gate/profiled.rs:142-143` | Every version 2 permit of a profiled request comes from `evaluate_and_seal` | False. Name `seal_ruling` and both callers |
 | `crates/handfest-core/src/gate/profiled.rs:184-185` | Only two functions permit | False. Add `authorize_list` |
 | `crates/handfest-core/src/gate/resource.rs:1` | "The one judgment" of an embedding server | False. Say it judges one action |
 | `crates/handfest-core/src/receipt/mod.rs:210-211` | As `decision-receipts.md:199` | Name the list gate |
-| `crates/handfest-core/src/receipt/evidence.rs:68` | "There is ... no accessor" | False. Say no public accessor and that the list judgment derives from it |
+| `crates/handfest-core/src/receipt/evidence.rs:68` | "There is no default and no accessor" | False. Say no public accessor and that the list judgment derives from it |
 | `crates/handfest-pep/src/lib.rs:3-4` | "beside it the gate" of an embedding server | False. Two gates |
 | `crates/handfest-pep/src/chain.rs:56,116` | Envelope-only verification feeds `ResourceGate` | Incomplete. Add `ListGate` |
 
 Searched and left unchanged: `README.md`, `docs/reference/cli.md`, the quickstart and folder
 guides and the plugins (their `calls` wording stays true), `crates/handfest-ledger/src/resource.rs:55`
-(it speaks of the resource gate only), `crates/handfest-ledger/src/write.rs:80` and
-`crates/handfest-pep/src/facts.rs:51` (true as written), and the delivery records of earlier
-stories, which are history.
+(it speaks of the resource gate only), `crates/handfest-ledger/src/write.rs:80`,
+`crates/handfest-pep/src/facts.rs:51` and `crates/handfest-pep/src/resource.rs:279` (true as
+written), and the delivery records of earlier stories, which are history.
 
-Left stale on purpose, refreshed once before the release rehearsal: `docs/product-brief.md` rows at
-lines 137 (HF-204 proposed), 252 (contract question), 272, 274, 275 (core, ledger and gate members
-name no list support), 278 (list filtering proposed) and 288 (embedded authorization);
-`docs/reference/p256-review-packet.md` checksum rows for `crates/handfest-core/src/gate.rs` (lines
-172 and 218) and `crates/handfest-core/src/gate/evaluation.rs` (lines 173 and 219). Neither file is
-edited.
+Left stale on purpose, refreshed once before the release rehearsal. Neither file is edited:
+
+- `docs/product-brief.md` rows at lines 137 (HF-204 proposed), 252 (contract question), 272, 274 and
+  275 (core, ledger and gate members name no list support), 278 (list filtering proposed), 287 and
+  288 (embedded authorization).
+- The same file's links to source lines that move: line 272 to
+  `crates/handfest-core/src/gate.rs#L344-L364` and `receipt/mod.rs#L300-L312`, and line 287 to
+  `crates/handfest-core/src/gate.rs#L247`. The implementing tasks check every `#L` link into a
+  touched file and report each that moved.
+- `docs/reference/p256-review-packet.md` checksum rows for `crates/handfest-core/src/gate.rs` (lines
+  172 and 218) and `crates/handfest-core/src/gate/evaluation.rs` (lines 173 and 219). The packet
+  lists no other file this story changes.
 
 ### Recheck list
 
-| Story | Recheck when it merges with this one |
-|---|---|
-| HF-103 | It owns the load-sensitive `hf903_http_tests`. Repeat the concurrent and busy-ledger list tests under its deadline changes |
-| HF-206 | The exhaustive match in the list totals must handle `WindowCalls` and `WindowSum`. `write_list.rs` must load window usage for the chain before judging, or window limits refuse every list. Its `sum_key` in `profile/validation.rs` must name the fields totalled. Its `evaluate_quota` and `write.rs` changes must keep `seal_ruling` and the append used by `write_list.rs`. The call record and replay must carry window usage. No signed limit may be ignored |
-| HF-207 | A list call has no operation identity. Its schema upgrade, history entry hash, audit and reconcile changes must accept list receipts and their charges. Its visibility changes in `receipt/codec.rs` and `receipt/evidence.rs` overlap ours |
-| HF-208 | A wait or stream must not treat a cursor or a returned page as authority and must recheck each page. This story adds no event |
-| HF-211 | A broker must decide lists through the list gate or refuse them, never through the single gate, which filters no row |
-| HF-212 | Replay must reach `authorize_list` with the call record, secret and cursor key, or say that list decisions are not captured. Stored records must commit with the receipt on plain and witnessed ledgers for every appending list method, redacted like the call record. `lib.rs` and write path conflicts, and the sentence in its replay reference |
+The refs are unmerged and were read as they stood at planning. No code is copied from them.
+
+| Story | Files both touch or must agree on | What the ref does today, and the recheck |
+|---|---|---|
+| HF-103 | theirs: `crates/handfest-http/tests/hf903_http_tests.rs`; ours: `write_list_tests.rs`, `list_ledger_tests.rs`, `list_gate_tests.rs`, `list_order_tests.rs`, `list_paired_tests.rs`, `list_example_tests.rs`, `list_audit_cli_tests.rs` | No ref. It owns the load-sensitive HTTP tests. Repeat the concurrent and busy-ledger list tests under its deadline changes |
+| HF-206 | core `ast/mandate.rs` (declares `Quota::sum_key`), `profile/validation.rs` (uses it), `gate.rs` (`QuotaSnapshot.windows`), `gate/evaluation.rs`, `gate/evaluation/quota.rs`, `gate/resource.rs`; ledger `lib.rs`, `window.rs`, `write.rs`, `write_select.rs`, `write_list.rs`; pep `select.rs`, `list.rs`, `list/record.rs` | The ref adds `Quota::WindowCalls` and `WindowSum` and derives window usage in the ledger after the lifetime snapshot. Recheck: the list totals match both variants; `write_list.rs` runs the same derivation with the decision time read inside the transaction before it judges, or window limits refuse every list; no append charges without the window check; the call record and replay carry window usage; the sum keys name the fields totalled; no document calls quotas lifetime only. No signed limit may be ignored |
+| HF-207 | core `operation.rs`, `lib.rs`, `trust.rs`, `receipt/codec.rs`, `receipt/evidence.rs`; ledger `lib.rs`, `write.rs`, `write_select.rs`, `schema.rs`, `history.rs`, `audit.rs`, `reconcile.rs`, `transition.rs`, `upgrade.rs`; pep `lib.rs`; cli `upgrade.rs`, `main.rs`, `witness.rs` | The ref adds opt-in `upgrade-ledger`, an operations table and operation identities; the resource gate takes none, and neither does a list call. It holds its own private `hmac_sha256` in `operation.rs`: keep one of the two. It widens the same codec writers. Recheck that `write_list.rs` accepts the upgraded layout, and that audit and reconcile pass list receipts and charges |
+| HF-208 | pep `list.rs`; core `gate/list.rs`, `gate/list/`, `gate/resource.rs` | No ref. A wait or stream must not treat a cursor or returned page as authority, must recheck each page, and a recheck must not charge. This story adds no event |
+| HF-211 | pep `list.rs`, `resource.rs` | No ref. A broker must decide lists through `ListGate` or refuse them, never through `ResourceGate`, which filters no row |
+| HF-212 | ledger `lib.rs`, `reads.rs`, `replay_read.rs`, `write.rs`, `anchored.rs`, `revocations.rs`; pep `lib.rs`, `capture.rs`, `record/`, `replay/`; docs `decision-replay.md`, `decision-replay-delivery.md`, `cli.md`, `decision-receipts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md`, `specs/architecture.md`; `scripts/check-hf212-documents.py` | The ref commits the decision first and then writes a record file; a permit is withheld if the record fails. It captures no resource gate decision, and its `decision-replay.md` says so under "Who captures". Recheck: add list decisions to that sentence as not captured, or capture them with call record, secret and cursor key, redacted; its sentence in `ARCHITECTURE.md` that `--capture` keeps each evaluated decision's inputs must not be read to cover the gates; its `QuotaSnapshot` literals and `write.rs` changes compile with `write_list.rs` |
 
 HF-209 builds on this story's cases. HF-210 pilots are out of scope.
 
 ## House rules
 
 - SOLID and DRY: the list path is new modules; it reuses the screen, the scope, vocabulary, fact,
-  quota, seal and append functions instead of copying them. `ListLedger` is its own narrow trait.
-  Description, clock, policy and server code are injected.
+  predicate, quota, seal, codec and append functions instead of copying them. `ListLedger` is its
+  own narrow trait. Description, clock, policy and server code are injected.
 - One home for each security rule: statement, cursor and MAC each have one module.
 - Config over code: the definition and policy stay closed schemas; the description is typed; no
   `serde_json::Value` enters core or the gate.
@@ -298,7 +389,8 @@ HF-209 builds on this story's cases. HF-210 pilots are out of scope.
 - Exhaustive matches without wildcards over `RefusalCause`, `Quota` and every new enum.
 - Core stays `no_std`, with no clock, randomness or I/O; secrets and keys come from the server.
 - Zero unsafe, typed errors, `#[expect]` with reasons only, limits of 100 lines per function, 800
-  per production file and 2,000 per test file. No new dependency; MIT OR Apache-2.0.
+  per production file and 2,000 per test file. `receipt/codec.rs` and the ledger's `lib.rs` are
+  close to 800 and gain only what is named above. No new dependency; MIT OR Apache-2.0.
 - Fail closed: unknown rows are left out, unsupported descriptions are refused at construction,
   uncertain commits release no page.
 
@@ -330,8 +422,8 @@ use their own `CARGO_TARGET_DIR` and are deleted. Concurrency uses barriers and 
 | Requirement | Design | Evidence |
 |---|---|---|
 | FR-001 | `ListGate`, description validated at construction, no caller-supplied time, usage or judgment | `list_gate_tests` |
-| FR-002 | Call check over the screen, list action on the collection | `list_judgment_tests`, `list_gate_tests` |
-| FR-003 | `admit_row` and `judge_row`, limits never consulted | differential test against `authorize_resource` |
+| FR-002 | Call check over the screen, list action on the collection, `context.time` only | `list_judgment_tests`, `list_gate_tests` |
+| FR-003 | `admit_row` and `judge_row`, limits never consulted, summed fields required | differential test against `authorize_resource` in `list_judgment_tests` |
 | FR-004 | Description and request validation before open; rows are ID plus asked fields | `list_gate_tests` |
 | FR-005 | Fixed order in `page.rs`; server sees one permitted row or value | `list_order_tests` |
 | FR-006 | Hidden rows enter only the blinded digest | `list_paired_tests` |
@@ -339,26 +431,26 @@ use their own `CARGO_TARGET_DIR` and are deleted. Concurrency uses barriers and 
 | FR-008 | Exhaustive quota totals and the gate's own row count | `list_order_tests`, `list_judgment_tests` |
 | FR-009 | One exclusive transaction, no server match or field code inside, refuse not cut | `write_list_tests`, `list_order_tests` |
 | FR-010 | Current layout, plain and witnessed, version 1 refused at screening | `list_ledger_tests`, `list_audit_cli_tests` |
-| FR-011 | Keyed tag over caller, grants, query and position, 2,048 limit, constant-time compare | `list_statement_tests` |
+| FR-011 | Keyed tag over caller, grants, query and position; 2,048 bytes at row 5; constant-time compare | `list_statement_tests` |
 | FR-012 | Each page is a full call | `list_order_tests`, `list_gate_tests` |
 | FR-013 | Typed `RowCause` in the call record; redacted debug forms | `list_gate_tests` canaries |
-| FR-014 | Derived blinding over the canonical statement | `list_statement_tests` |
-| FR-015 | `authorize_list` as the replay function | `list_statement_tests`, `list_ledger_tests` |
+| FR-014 | Query value for rows 6 to 9, full value for permits and row 13 | unit tests in `statement.rs`, `list_statement_tests` |
+| FR-015 | `screen_list`, `refuse_list_source` and `authorize_list` as replay functions | `list_statement_tests`, `list_ledger_tests` |
 | FR-016 | `examples/list_server` | `list_example_tests` |
 | FR-017 | Frozen values, unchanged existing tests | `single_action_frozen_tests` |
-| FR-018 | Guide section, references, recheck and stale rows | `check-hf204-documents.py` |
+| FR-018 | Guide section, references, false-statement, recheck and stale lists | `check-hf204-documents.py` |
 
 | Criterion | Deterministic check; it fails when the named guard is removed |
 |---|---|
 | SC-001 | Mixed folder under condition, `ON` selector, policy row rule and narrowed child; refused field, undeclared field, unsupported description; term only in an unreadable field. Guard: each row check |
 | SC-002 | One differing case per row 1 to 13 with reason, code, one denial, no charge, no rows, open count for rows 1 to 10, and adjacent pairs for order. Guard: each call check |
-| SC-003 | Paired collections differing in hidden rows of every left-out kind, matching, first, last, between, sharing a visible ID; whole traversals at several page sizes; receipts equal except digest, receipt hash, previous hash. Guard: filtering removed or moved after match, sort or page |
+| SC-003 | Paired collections differing in hidden rows of every left-out kind, matching, first, last, between, sharing a visible ID, from none to the bound, under equal clock readings; whole traversals for listing and search at several page sizes; receipts equal except digest, receipt hash, previous hash. Guard: filtering removed or moved after match, sort or page |
 | SC-004 | Page lengths and cursor at, below and above boundaries; all hidden equals empty; recorded arguments of `matches` and `order_value`. Guard: the take and the argument filter |
 | SC-005 | Exact charges for full, partial and empty pages on both hops; row count the server cannot state; smallest overflow refuses without charge, smaller limit passes; hidden large values have no effect. Guard: totals over returned rows |
-| SC-006 | One call or unit left while a second call completes inside the first one's observation; revocation, time and aged fact between observe and commit; failure after each write step and at commit yields no page. Guard: rejudging in the transaction |
-| SC-007 | Traversal visits each visible row once, ties included; each binding changed, a byte changed, another key, overlong cursor give row 10; hidden inserts and removals change nothing. Guard: each tag input |
-| SC-008 | Every left-out cause in the record with an unchanged answer; canaries absent from receipts, reasons, errors, display and debug. Guard: each cause and redaction |
-| SC-009 | Permits and evaluated denials reproduced byte for byte; altering each bound part changes the digest; two secrets differ. Guard: each statement member |
-| SC-010 | The reference adapter and tests run offline, name no socket |
+| SC-006 | One call or unit left while a second call completes inside the first one's observation; revocation, time and aged fact between observe and commit; failure after each write step and at commit yields no page or cursor; version 1 unchanged; audit and witness accept. Guard: rejudging in the transaction |
+| SC-007 | Traversal visits each visible row once, ties included; each binding changed, a byte changed and another key give row 10; an overlong cursor gives row 5; a revoked grant with a good cursor gives row 4; hidden inserts and removals change nothing; a visible insert after the position appears. Guard: each tag input and the size bound |
+| SC-008 | Every left-out cause in the record with an unchanged answer, a failing fact source and duplicate IDs among them; canaries absent from receipts, reasons, errors, display and debug. Guard: each cause and redaction |
+| SC-009 | Permits, each kind of evaluated denial and rows 5, 10, 11 and 12 reproduced byte for byte with their reason from the record. Unit tests of `statement.rs` alter each member, outcome, row order and next position included; integration tests alter each input. A refusal at rows 6 to 9 changes with the query. Two secrets differ at rows 6 to 9, 13 and permits, and not at rows 3 and 4. Guard: each statement member |
+| SC-010 | The reference adapter and its tests run offline and open no socket |
 | SC-011 | Frozen receipt bytes, reasons and charges from the planning base; existing tests unchanged |
 | SC-012 | Document check with self-test; format, lint, tests for default and all features; coverage of new and changed code |

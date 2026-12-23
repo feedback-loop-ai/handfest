@@ -39,10 +39,22 @@ Why the derived blinding is sound: the statement is length-prefixed and tagged, 
 scopes or results give different inputs; the output is a secret-keyed value of 32 bytes, which is
 what the blinding slot already holds; earlier readers see an ordinary digest; and an auditor who
 has the secret and record recomputes it. Its cost: the digest of a list receipt cannot be checked
-with the evidence scopes alone, only through `authorize_list`.
+with the evidence entries alone, only by rebuilding the value with the list functions.
 
-The statement is bound in two stages. Refusals of rows 3 to 9 are decided before any candidate
-exists, so they bind the call statement only. Permits and row 13 bind the full statement.
+**How far it reaches.** `check_before_observations` in `gate/evaluation.rs` records the mandate
+IDs, proofs, revocations and the request's action, kind and ID first, and the profile digest and
+blinding value only after they passed. `receipt/codec.rs` gives a code 1 receipt no evidence
+digest. So a refusal at rows 3 or 4 or with code 11 to 13 holds no blinding value, rows 1, 2, 5
+(`invalid_list_request`), 10, 11 and 12 have no digest, and only rows 6 to 9, row 13 and permits
+bind more of a list call than a receipt of HF-203 does.
+
+The statement therefore has two stages. The query value, over the query alone, is given to the
+screen and reaches rows 6 to 9. The full value, over scope, candidates, outcomes and projection,
+seals permits and row 13. The raw call secret enters no evidence.
+
+**Clock.** The commit reads the clock after the server has observed every candidate. More hidden
+rows make that later, which can change what is fresh, what time conditions hold and whether a
+proof still holds. The design keeps one commit-time judgment and states the effect as a limit.
 
 ## Alternatives
 
@@ -70,6 +82,12 @@ be proven.
 | Refuse an over-limit page | Cut the page to the remaining budget | The cut would reveal the budget and depend on order |
 | Derived blinding | New receipt field for a result digest | A frame change, which the operator would have to decide |
 | Derived blinding | Digest in the permit reason | Audit refuses a reason on a permit |
+| Blinding value recorded where HF-203 records it | Record it before the runtime checks, so rows 3 and 4 bind the query | It changes the evidence bytes of existing decisions, which only the operator may decide |
+| Judge each row at the commit reading | Judge all at the first reading of the call | It removes the time effect of hidden rows and releases rows on lapsed facts, grants and proofs |
+| Facts asked once per row, for the list action | Facts asked for each field action | One row would have several fact sets, and the statement and conditions would need one per field |
+| Refuse a list action that is also a field action | Allow it | A grant signed to read one field would gain a search of the collection |
+| Bound the bytes of one row together | Bound all rows together, or each value alone | A total would let hidden rows refuse a call; per value alone allows about 1 GiB |
+| Refuse an overlong cursor at row 5 | Refuse it at row 10 | Rows 6 to 9 would bind a caller's string of any length |
 | One receipt per call | One receipt per row | Publishes row count and IDs and grows the ledger with data |
 | Bounded candidates and partitions | Take the first 1,000 | Hidden rows would push visible ones out |
 | Bounded candidates and partitions | Scan windows with a continuation cursor | Empty windows and cursors reveal hidden rows |
@@ -80,8 +98,10 @@ be proven.
 
 ## Risks and limits carried into implementation
 
-- Timing and lock contention grow with hidden rows. Stated, not prevented.
+- Timing and lock contention grow with hidden rows. Stated, not prevented. Through the clock the
+  same time can also change a page, a charge or a refusal.
 - Page totals of summed fields are public in the receipt, a row count included.
 - Server code can read its own store whatever it is handed. The duty is documented.
+- Facts have no size bound, so their size is a server duty.
 - The transaction judges up to 1,000 candidates while holding the ledger lock; a test shows that
   it completes, without a time assertion.
