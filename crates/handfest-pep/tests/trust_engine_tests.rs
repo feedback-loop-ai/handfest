@@ -13,7 +13,7 @@ use handfest_pep::{
     load_signed_mandates_files, resolve_trust_mode, verify_mandate_chain, FixedClock, GateDecision,
     GateEngine, TrustFlags, TrustMode,
 };
-use trust_cases::{case, run, Case, Files, ALTERED, NOW};
+use trust_cases::{case, refuse_bad_choices, run, Case, Files, ALTERED, NOW};
 
 type Engine = GateEngine<FixedClock>;
 
@@ -36,13 +36,23 @@ fn open_copy(files: &Files, name: &str) -> SqliteLedger {
     SqliteLedger::open_existing(path).unwrap()
 }
 
+/// The trust flags among the options that a binary would be given.
+fn trust_flags(options: &[String]) -> TrustFlags {
+    let value = |prefix| {
+        options
+            .iter()
+            .find_map(|option| option.strip_prefix(prefix))
+    };
+    TrustFlags {
+        trust_policy: value("--trust-policy=").map(Into::into),
+        tenant: value("--tenant=").map(Into::into),
+        unpinned: value("--unpinned").is_some(),
+    }
+}
+
 /// The binding that the operator's flags give.
 fn binding(case: &Case, files: &Files) -> TrustBinding {
-    let flags = TrustFlags {
-        trust_policy: Some(files.policy.clone()),
-        tenant: case.tenant.map(str::to_string),
-        unpinned: false,
-    };
+    let flags = trust_flags(&files.options(case));
     let TrustMode::Pinned(binding) = resolve_trust_mode(&flags).unwrap() else {
         panic!("a policy path must pin");
     };
@@ -82,6 +92,14 @@ fn hf108_engine_shared_cases() {
             assert_eq!(verify_mandate_chain(&signed).unwrap(), case.chain());
         }
         pinned(case, files, case.chain())
+    });
+}
+
+#[test]
+fn hf108_bad_choices_resolve_to_no_mode() {
+    refuse_bad_choices(|_, _, options| {
+        let err = resolve_trust_mode(&trust_flags(options)).unwrap_err();
+        (err.code().to_string(), err.to_string())
     });
 }
 

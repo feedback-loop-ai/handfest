@@ -10,7 +10,7 @@ Handfest emits deterministic, hash-chained decision receipts for every authoriza
 
 ## 1. Public API & Mixed-Version Verification
 
-- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`.
+- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. They take no [trust policy](trust-policy.md), so they establish no owner binding and no evidence requirement, and a `v2` receipt has no policy cause. Policy denials are recorded as `v1` receipts.
 - **Pre-gate denials:** `build_denial_receipt_v2(chain_ids, request, timestamp, prev_receipt_hash)` produces a `RefusalCode::PreGate` denial with zero charge groups and `EvidenceState::NotEvaluated`, rejecting out-of-range timestamps with `ReceiptError::InvalidReceiptField(ReceiptField::Timestamp)`. It accepts no free-form diagnostic string.
 - **Codec & cursor:**
   - `ReceiptV2::encode(&self) -> Vec<u8>` produces the canonical body followed by its 32-byte SHA-256 trailer.

@@ -172,6 +172,8 @@ pub trait ReceiptLedger {
     /// Atomically evaluates `chain` against `request` and `facts` at timestamp `now`, records the
     /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
     /// across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record(
         &mut self,
         chain: &[VerifiedMandate],
@@ -192,6 +194,8 @@ pub trait ReceiptLedger {
     /// evaluates `chain` via `handfest_core::gate::authorize_with_revocations`, records the
     /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
     /// across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -326,6 +330,8 @@ pub trait TransactionalLedger: ReceiptLedger + ReadSnapshotLedger {
     /// Executes [`ReceiptLedger::evaluate_and_record_with_revocations`] inside an exclusive write
     /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
     /// `COMMIT`. Drops `G` inside the exclusive lock if `COMMIT` fails.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record_atomic<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,

@@ -67,6 +67,9 @@ impl<C: Clock, L: ReceiptLedger> fmt::Debug for GateEngine<C, L> {
 
 impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
     /// Constructs a validated [`GateEngine`] over a verified mandate chain and [`ReceiptLedger`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the engine establishes no owner
+    /// binding and no evidence requirement.
     pub fn new(
         verified_chain: Vec<VerifiedMandate>,
         actor_key: KeyId,
@@ -169,6 +172,9 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
     }
 
     /// Mutably borrows the underlying [`ReceiptLedger`].
+    ///
+    /// An evaluation called on the ledger itself passes by an installed trust policy: it establishes
+    /// no owner binding and no evidence requirement.
     #[must_use]
     pub fn ledger_mut(&mut self) -> &mut L {
         &mut self.ledger

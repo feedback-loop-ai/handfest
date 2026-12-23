@@ -124,6 +124,9 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> fmt::Debug for HttpProxy<
 impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
     /// Constructs a validated [`HttpProxy`] from a verified mandate chain, actor key, policy map,
     /// receipt ledger, clock, and upstream transport.
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn new(
         verified_chain: Vec<VerifiedMandate>,
         actor_key: KeyId,

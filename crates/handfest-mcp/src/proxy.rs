@@ -63,6 +63,9 @@ impl<C: Clock, L: ReceiptLedger> fmt::Debug for McpProxy<C, L> {
 
 impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
     /// Constructs a validated [`McpProxy`] over a verified mandate chain and [`ReceiptLedger`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn new(
         verified_chain: Vec<VerifiedMandate>,
         actor_key: KeyId,
@@ -84,6 +87,9 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
 
     /// Atomically loads, verifies, and constructs a hot-reloading [`McpProxy`] directly from
     /// on-disk `--chain` files using [`AnchorRegistry::default_registry`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn from_chain_files(
         chain_paths: Vec<PathBuf>,
         actor_key: KeyId,
@@ -103,6 +109,9 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
 
     /// Atomically loads, verifies, and constructs a hot-reloading [`McpProxy`] directly from
     /// on-disk `--chain` files using a custom [`AnchorVerifier`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn from_chain_files_with_verifier<V: AnchorVerifier + Send + 'static>(
         chain_paths: Vec<PathBuf>,
         verifier: V,

@@ -179,6 +179,8 @@ impl SqliteLedger {
     /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize`,
     /// persists the hash-chained `DecisionReceipt`, and on `Permit` increments quotas across
     /// every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record(
         &mut self,
         chain: &[VerifiedMandate],
@@ -199,6 +201,8 @@ impl SqliteLedger {
     /// `extra_revocations`, loads prior quotas, evaluates `chain` via
     /// `handfest_core::gate::authorize_with_revocations`, persists the hash-chained
     /// `DecisionReceipt`, and on `Permit` increments quotas across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -224,6 +228,8 @@ impl SqliteLedger {
     /// Executes [`Self::evaluate_and_record_with_revocations`] inside a `BEGIN EXCLUSIVE`
     /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
     /// committing. Drops `G` inside the exclusive lock if `COMMIT` fails.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_atomic<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,

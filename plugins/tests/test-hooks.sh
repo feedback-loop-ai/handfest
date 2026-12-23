@@ -1877,4 +1877,7 @@ HOME="$INSTALL_HOME" HANDFEST_HOME="$INSTALL_HF_HOME" "$REPO_ROOT/plugins/instal
 assert_eq "install.sh preserves existing policy-map.json" "$(cat "$INSTALL_HF_HOME/policy-map.json")" '{"tools":{}}'
 pass "plugins/install.sh installed all 3 skills, 0755 hook, 0700 HANDFEST_HOME, and localized valid JSON/TOML templates without overwriting policy-map.json"
 
+# HF-108 trust policy cases
+. "$REPO_ROOT/plugins/tests/test-hooks-trust.sh"
+
 echo "ALL $PASS_COUNT HOOK & PLUGIN TESTS PASSED."

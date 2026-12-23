@@ -90,6 +90,11 @@ Return to your first terminal. Review the rules in the second terminal or its ap
 before approving. The check for `notes.txt` should pass. The check for `/etc/hosts` should
 fail because it falls outside the test folder. Neither check reads the files.
 
+`--unpinned` tells Handfest that you chose to run without a
+[trust policy](../reference/trust-policy.md). It then accepts a permission slip signed by any key
+and asks for no evidence about the signature. That is enough for this test folder. For real
+work, write a policy that names your key and pass it with `--trust-policy`.
+
 ```bash
 # Request an out-of-band signature over the Unix socket using the live validity window
 handfest request \
@@ -114,7 +119,8 @@ handfest check \
   --policy-map ~/.handfest/staging-fs-policy-map.json \
   --tool-name read_file \
   --tool-input "{\"path\":\"${STAGING_DIR}/notes.txt\"}" \
-  --now "${NOW}"
+  --now "${NOW}" \
+  --unpinned
 
 handfest check \
   --ledger ~/.handfest/state/handfest-ledger.sqlite \
@@ -123,7 +129,8 @@ handfest check \
   --policy-map ~/.handfest/staging-fs-policy-map.json \
   --tool-name read_file \
   --tool-input '{"path":"/etc/hosts"}' \
-  --now "${NOW}" || true
+  --now "${NOW}" \
+  --unpinned || true
 
 # Read-only tamper-evident audit (use --verify-witness only on ledgers witnessed with
 # --witness ots starting from their first Permit or revocation; see quickstart §4.5)
@@ -200,6 +207,7 @@ with tempfile.TemporaryDirectory() as tmpdir:
             "--ledger", f"{home}/.handfest/state/handfest-ledger.sqlite",
             "--actor-key", agent_key,
             "--policy-map", f"{home}/.handfest/staging-fs-policy-map.json",
+            "--unpinned",
             "--", "sh", "-c",
             'npx -y @modelcontextprotocol/server-filesystem "$1"; rc=$?; printf "%s" "$rc" > "$2"; exit "$rc"',
             "sh", staging_dir, upstream_rc_path,

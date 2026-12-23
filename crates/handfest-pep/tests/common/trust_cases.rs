@@ -536,6 +536,24 @@ impl Files {
         receipts
     }
 
+    /// The options that give `case` to a binary, except its policy map and what it is asked to do.
+    pub(crate) fn options(&self, case: &Case) -> Vec<String> {
+        let mut options = vec![
+            option("ledger", &self.ledger),
+            format!("--actor-key={}", case.request.actor_key),
+            format!("--now={NOW_RFC3339}"),
+            option("trust-policy", &self.policy),
+        ];
+        options.extend(self.chain.iter().map(|path| option("chain", path)));
+        options.extend(case.tenant.map(|tenant| format!("--tenant={tenant}")));
+        options.extend(
+            self.revocation
+                .iter()
+                .map(|path| option("revocation", path)),
+        );
+        options
+    }
+
     /// Caller text that names the admitted tenant, the listed owner and a policy that permits.
     pub(crate) fn untrusted_inputs(&self, case: &Case) -> [(&'static str, String); 3] {
         let permitting = document("single", &[plain(case.root())]).to_string();
@@ -548,7 +566,11 @@ impl Files {
     }
 }
 
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
+fn option(name: &str, path: &Path) -> String {
+    format!("--{name}={}", path.display())
+}
+
+fn write(dir: &Path, name: &str, text: impl AsRef<[u8]>) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, text).unwrap();
     path
@@ -649,7 +671,7 @@ impl Case {
                 write(dir.path(), &format!("grant-{hop}.json"), &text)
             })
             .collect();
-        let policy = write(dir.path(), "trust-policy.json", &self.policy.to_string());
+        let policy = write(dir.path(), "trust-policy.json", self.policy.to_string());
         let path = dir.path().join("ledger.sqlite");
         let mut ledger = SqliteLedger::open(&path).unwrap();
         let mut revocation = None;
@@ -709,5 +731,138 @@ pub(crate) fn run(left_out: &[&str], mut decide: impl FnMut(&Case, &Files) -> Op
     assert_eq!(skipped.len(), left_out.len(), "every name is a case");
     for case in reached {
         case.judge(&mut decide);
+    }
+}
+
+type RefusedDocument = (&'static str, Vec<u8>, &'static str, &'static str);
+
+/// Faults of the document itself, made from the `good` one.
+fn refused_documents(good: &str) -> [RefusedDocument; 7] {
+    let invalid = "trust_policy_invalid";
+    let owned_by = |owner: &str| document("single", &[plain(owner)]).to_string();
+    [
+        (
+            "large",
+            vec![b' '; (1 << 20) + 1],
+            "trust_policy_too_large",
+            "trust policy exceeds 1048576 bytes",
+        ),
+        (
+            "version",
+            good.replace("policy/v1", "policy/v2").into(),
+            "trust_policy_version",
+            "unsupported trust policy schema 'handfest.trust-policy/v2'; expected \
+             'handfest.trust-policy/v1'",
+        ),
+        (
+            "bytes",
+            vec![0xff],
+            invalid,
+            "trust policy is not valid UTF-8",
+        ),
+        (
+            "twice",
+            good.replacen('{', r#"{"tenancy":"single","#, 1).into(),
+            invalid,
+            "invalid trust policy JSON: duplicate JSON object key 'tenancy'",
+        ),
+        (
+            "unknown",
+            good.replacen('{', r#"{"default":"permit","#, 1).into(),
+            invalid,
+            "unexpected trust policy key 'default'",
+        ),
+        (
+            "wildcard",
+            owned_by("ed25519:*").into(),
+            invalid,
+            "rule 0: an owner must be one exact key, without '*'",
+        ),
+        (
+            "empty",
+            document("single", &[]).to_string().into(),
+            invalid,
+            "trust policy must declare at least one rule",
+        ),
+    ]
+}
+
+/// Trust options that every binary must refuse, each with its code and message.
+fn refused_choices(dir: &Path) -> Vec<(Vec<String>, &'static str, String)> {
+    let neither = "choose one of --trust-policy <PATH> and --unpinned; neither was given";
+    let both = "choose one of --trust-policy <PATH> and --unpinned; both were given";
+    let unreadable = "trust_policy_unreadable";
+    let tenant = || "--tenant=acme".to_string();
+    let unpinned = || "--unpinned".to_string();
+    let file = |name: &str, text: &[u8]| option("trust-policy", &write(dir, name, text));
+
+    let good = document("single", &[plain(&other_key())]).to_string();
+    let single = file("single.json", good.as_bytes());
+    let tenant_rule = with(plain(&other_key()), "tenant", "acme");
+    let multi_text = document("multi", &[tenant_rule]).to_string();
+    let multi = file("multi.json", multi_text.as_bytes());
+    let mut faults = vec![
+        (vec![], "trust_choice_missing", neither.to_string()),
+        (vec![tenant()], "trust_choice_missing", neither.into()),
+        (
+            vec![single.clone(), unpinned()],
+            "trust_choice_conflict",
+            both.into(),
+        ),
+        (
+            vec![unpinned(), tenant()],
+            "trust_tenant_forbidden",
+            "--tenant needs a trust policy, not --unpinned".into(),
+        ),
+        (
+            vec![single, tenant()],
+            "trust_tenant_forbidden",
+            "a single-tenant trust policy does not accept a tenant".into(),
+        ),
+        (
+            vec![multi.clone()],
+            "trust_tenant_required",
+            "a multi-tenant trust policy requires a tenant".into(),
+        ),
+        (
+            vec![multi, "--tenant=ac/me".into()],
+            "trust_tenant_invalid",
+            "tenant must be 1 to 128 ASCII letters, digits, '.', '_' or '-', starting with a \
+             letter or digit"
+                .into(),
+        ),
+    ];
+    let absent = dir.join("absent.json");
+    for (path, detail) in [
+        (absent.as_path(), "No such file or directory (os error 2)"),
+        (dir, "not a regular file"),
+    ] {
+        let message = format!("cannot read trust policy '{}': {detail}", path.display());
+        faults.push((vec![option("trust-policy", path)], unreadable, message));
+    }
+    for (name, text, code, message) in refused_documents(&good) {
+        faults.push((vec![file(name, &text)], code, message.into()));
+    }
+    faults
+}
+
+/// Requires a surface to refuse each bad choice of trust options before it touches the ledger,
+/// existing or absent. `start` gives the options to the surface and returns the code and message
+/// of its refusal.
+pub(crate) fn refuse_bad_choices(start: impl Fn(&Case, &Files, &[String]) -> (String, String)) {
+    let case = case("permit_one");
+    let files = case.files();
+    let ledger = fs::read(&files.ledger).unwrap();
+    for (options, code, message) in refused_choices(files.dir.path()) {
+        let refusal = (code.to_string(), message);
+        assert_eq!(start(&case, &files, &options), refusal, "{options:?}");
+        assert!(
+            fs::read(&files.ledger).unwrap() == ledger,
+            "{options:?}: ledger changed"
+        );
+        fs::remove_file(&files.ledger).unwrap();
+        assert_eq!(start(&case, &files, &options), refusal, "{options:?}");
+        assert!(!files.ledger.exists(), "{options:?}: ledger created");
+        fs::write(&files.ledger, &ledger).unwrap();
     }
 }
