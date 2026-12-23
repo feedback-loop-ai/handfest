@@ -221,11 +221,13 @@ fn what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words() {
         }
     }
     let mut stand = Stand::new();
-    for ask in &asks {
+    for (now, ask) in (NOW..).zip(&asks) {
+        stand.clock.0.set(now);
         let found = stand.refused(ask, 1, "unmapped_operation");
         assert_eq!(found.steps, []);
         assert_eq!(found.closed, []);
         let denial = receipt(&found.recorded[0]);
+        assert_eq!(denial.timestamp(), now);
         assert_eq!(denial.action(), "broker.unmapped");
         assert_eq!(denial.resource_kind(), "unmapped");
         assert_eq!(denial.resource_id(), "unmapped");

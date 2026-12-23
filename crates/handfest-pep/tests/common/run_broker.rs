@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use handfest_anchors::SignedMandate;
 use handfest_core::ast::MandateId;
+use handfest_core::gate::RefusalCause;
 use handfest_core::receipt::{EvidenceBlinding, ReceiptV2, VerdictV2};
 use handfest_core::trust::TrustPolicy;
 use handfest_ledger::{RecordedDecision, SqliteLedger};
@@ -131,6 +132,8 @@ pub(crate) struct Found {
     pub(crate) steps: Vec<Step>,
     /// The typed causes that the broker logged.
     pub(crate) closed: Vec<Closed>,
+    /// The typed causes of the gate that the broker logged.
+    pub(crate) causes: Vec<RefusalCause>,
     /// The rows that the ledger gained.
     pub(crate) recorded: Vec<RecordedDecision>,
     pub(crate) store_changed: bool,
@@ -194,18 +197,23 @@ impl Stand {
         format!("{:?}", self.realms)
     }
 
+    /// The call alone. It reads neither the ledger nor the store beside it.
+    pub(crate) fn handle(&mut self, ask: &Ask) -> Result<Reply, BrokerError> {
+        let blinding = EvidenceBlinding::new(BLINDING);
+        self.broker
+            .handle(&ask.caller, &ask.grants, &ask.request, blinding)
+    }
+
     pub(crate) fn call(&mut self, ask: &Ask) -> Found {
         let (snapshot, rows) = (self.snapshot(), self.recorded().len());
-        let closed = self.broker.log().len();
+        let (closed, causes) = (self.broker.log().len(), self.broker.refusals().len());
         self.steps.borrow_mut().clear();
-        let blinding = EvidenceBlinding::new(BLINDING);
-        let reply = self
-            .broker
-            .handle(&ask.caller, &ask.grants, &ask.request, blinding);
+        let reply = self.handle(ask);
         Found {
             reply,
             steps: self.steps.take(),
             closed: self.broker.log()[closed..].to_vec(),
+            causes: self.broker.refusals()[causes..].to_vec(),
             recorded: self.recorded().split_off(rows),
             store_changed: self.snapshot() != snapshot,
         }

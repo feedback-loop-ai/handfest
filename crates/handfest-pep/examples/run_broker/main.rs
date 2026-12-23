@@ -78,5 +78,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("  {action}: {}", decision.reason().unwrap_or("permit"));
     }
     println!("views that did not open: {}", broker.log().len());
+    println!("why the gate refused, for the operator alone:");
+    for cause in broker.refusals() {
+        println!("  {cause:?}");
+    }
     Ok(())
 }

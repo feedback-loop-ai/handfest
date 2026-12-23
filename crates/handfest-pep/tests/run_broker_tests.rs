@@ -1,13 +1,18 @@
 //! The run broker example: what it permits, what it refuses and what a failure leaves (HF-211).
 
 use std::cell::{Cell, RefCell};
+use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::thread;
 
-use handfest_core::ast::MandateId;
+use handfest_core::ast::{ActionPat, MandateId, Quota, ResourceSel};
+use handfest_core::gate::{ChainStructureError, RefusalCause};
+use handfest_core::lattice::NarrowError;
+use handfest_core::profile::{ProfileChainError, ProfileRefusal, ProfileRefusalCode};
 use handfest_core::receipt::EvidenceBlinding;
-use handfest_core::revocation::RevocationTarget;
+use handfest_core::revocation::{DenyReason, RevocationId, RevocationTarget};
 use handfest_ledger::LedgerError;
 
 #[path = "../examples/run_broker/broker.rs"]
@@ -150,6 +155,7 @@ fn a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them() {
     let found = stand.refused(&ask, 21, "profile_calls_exhausted");
     let looked = [Step::Lookup, Step::Hold, Step::Observe, Step::Release];
     assert_eq!(found.steps, looked);
+    assert_eq!(found.causes, [at_host(ProfileRefusalCode::CallsExhausted)]);
     let alpha = &stand.realms[ask.caller.tenant.as_ref().unwrap()];
     let waiting: Vec<_> = {
         let queue = alpha.queues["builds"].lock().unwrap();
@@ -168,11 +174,27 @@ fn a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them() {
     assert_eq!([operator, claims, appends].map(count), [3, 2, 1]);
 }
 
-/// A refusal of the gate that opens nothing.
+/// The cause where a term of the host's own grant refuses.
+fn at_host(code: ProfileRefusalCode) -> RefusalCause {
+    RefusalCause::Profile(ProfileRefusal {
+        code,
+        hop: Some(1),
+        field: None,
+    })
+}
+
+/// A refusal of the gate that opens nothing and names the grants `ids`. The broker logs its cause.
 #[track_caller]
-fn refused_unopened(stand: &mut Stand, ask: &Ask, code: u8, reason: &str, ids: &[MandateId]) {
+fn refused_unopened(
+    stand: &mut Stand,
+    ask: &Ask,
+    (code, reason): (u8, &str),
+    cause: &RefusalCause,
+    ids: &[MandateId],
+) {
     let found = stand.refused(ask, code, reason);
     assert_eq!(found.steps, [], "{reason}");
+    assert_eq!(found.causes, std::slice::from_ref(cause), "{reason}");
     assert_eq!(receipt(&found.recorded[0]).chain_ids(), ids, "{reason}");
 }
 
@@ -182,19 +204,21 @@ fn a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation() {
     // The names in both realms are the same, and so is the operator's grant above.
     let beta = CLAIM_TERMS.replace("alpha", "beta");
     let ask = claim_builds().in_realm("beta");
-    let (code, reason) = (15, "profile_resource_not_matched");
-    refused_unopened(&mut stand, &ask, code, reason, &ask.ids());
+    let refusal = (15, "profile_resource_not_matched");
+    let cause = at_host(ProfileRefusalCode::ResourceNotMatched);
+    refused_unopened(&mut stand, &ask, refusal, &cause, &ask.ids());
     let caller = HOST.caller("beta").unwrap();
     let ask = Ask { caller, ..ask };
-    refused_unopened(&mut stand, &ask, code, reason, &ask.ids());
+    refused_unopened(&mut stand, &ask, refusal, &cause, &ask.ids());
     let grants = Ask::host(&beta, "queue.claim", "builds").grants;
     let control = Ask { grants, ..ask };
     assert_eq!(stand.permitted(&control), Reply::Claimed("job-1".into()));
 
-    let (code, reason) = (14, "profile_action_not_allowed");
+    let refusal = (14, "profile_action_not_allowed");
+    let cause = at_host(ProfileRefusalCode::ActionNotAllowed);
     for terms in [CLAIM_TERMS, APPEND_TERMS] {
         let ask = Ask::host(terms, "run.cancel", "run-1");
-        refused_unopened(&mut stand, &ask, code, reason, &ask.ids());
+        refused_unopened(&mut stand, &ask, refusal, &cause, &ask.ids());
     }
     let cancels = APPEND_TERMS.replace("run.append", "run.cancel");
     let control = Ask::host(&cancels, "run.cancel", "run-1");
@@ -203,30 +227,44 @@ fn a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation() {
 
 #[test]
 fn a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain() {
+    let (resource, action, quota) = (
+        ResourceSel::new("queue", "realm/alpha-2/queue/*").unwrap(),
+        ActionPat::parse("broker.*").unwrap(),
+        // The limit of the operator, which the child exceeds.
+        Quota::Calls(100),
+    );
     // The terms of the claim grant, once wider than the operator's grant and once within it.
-    for (term, wider, within) in [
+    for (term, wider, within, source) in [
         (
             r#"queue "realm/alpha/queue/*""#,
             r#"queue "realm/alpha-2/queue/*", queue "realm/alpha/queue/*""#,
             r#"queue "realm/alpha/queue/*", queue "realm/beta/queue/*""#,
+            NarrowError::ResourceWidening { resource },
         ),
         (
             "ALLOW broker.queue.claim",
             "ALLOW broker.*",
             "ALLOW broker.queue.claim",
+            NarrowError::ActionWidening { action },
         ),
-        ("LIMIT 2 calls", "LIMIT 101 calls", "LIMIT 100 calls"),
+        (
+            "LIMIT 2 calls",
+            "LIMIT 101 calls",
+            "LIMIT 100 calls",
+            NarrowError::QuotaWidening { quota },
+        ),
     ] {
         let mut stand = Stand::new();
         let ask = |new| Ask::host(&CLAIM_TERMS.replace(term, new), "queue.claim", "builds");
         let refused = ask(wider);
-        refused_unopened(
-            &mut stand,
-            &refused,
-            1,
-            "attenuation_failed",
-            &refused.ids(),
-        );
+        // The hop is that of the operator's grant, which the child does not fit.
+        let error = ChainStructureError::AttenuationFailed {
+            hop: 0,
+            source: Box::new(source),
+        };
+        let cause = RefusalCause::Grants(ProfileChainError::Structure(error));
+        let refusal = (1, "attenuation_failed");
+        refused_unopened(&mut stand, &refused, refusal, &cause, &refused.ids());
         let reply = stand.permitted(&ask(within));
         assert_eq!(reply, Reply::Claimed("job-1".into()), "{within}");
     }
@@ -245,9 +283,14 @@ fn a_revoked_child_or_parent_refuses_the_next_call() {
 
         let target = ask.ids()[hop];
         stand.site.revoke(seed, RevocationTarget::Mandate(target));
-        let found = stand.call(&ask);
-        let reason = found.recorded[0].reason().unwrap().to_string();
-        refused_unopened(&mut stand, &ask, 9, &reason, &ask.ids());
+        let words = revocation(seed, RevocationTarget::Mandate(target)).canonical_words;
+        let deny = DenyReason::MandateRevoked {
+            hop,
+            mandate_id: target,
+            revocation_id: RevocationId::sha256(words.as_bytes()),
+        };
+        let (reason, cause) = (deny.to_string(), RefusalCause::Revoked(deny));
+        refused_unopened(&mut stand, &ask, (9, &reason), &cause, &ask.ids());
         let expected = format!("hop {hop}: mandate {target} revoked by ");
         assert!(reason.starts_with(&expected), "{reason}");
     }
@@ -259,7 +302,14 @@ fn an_envelope_that_does_not_verify_is_refused_and_names_no_grant() {
     let mut ask = claim_builds();
     let signature = ask.grants[1].signature_hex.clone();
     ask.grants[1].signature_hex = ask.grants[0].signature_hex.clone();
-    refused_unopened(&mut stand, &ask, 1, "chain_unverified", &[]);
+    let refusal = (1, "chain_unverified");
+    refused_unopened(
+        &mut stand,
+        &ask,
+        refusal,
+        &RefusalCause::ChainUnverified,
+        &[],
+    );
     ask.grants[1].signature_hex = signature;
     assert_eq!(stand.permitted(&ask), Reply::Claimed("job-1".into()));
 }
@@ -494,6 +544,60 @@ fn an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged() {
         let steps = [Step::Lookup, Step::Hold, Step::Observe, Step::Release];
         assert_eq!(found.steps, steps);
         assert!(!found.store_changed);
+    }
+}
+
+/// A denial that the broker owes before the gate judges a chain. If it cannot be recorded, the answer
+/// is the error of the ledger and never a refusal, which would say that there is a record.
+#[test]
+fn an_error_of_the_ledger_at_an_early_denial_is_not_answered_as_a_refusal() {
+    let mut unverified = claim_builds();
+    unverified.grants[1].signature_hex = unverified.grants[0].signature_hex.clone();
+    for (ask, reason) in [
+        (
+            Ask::operator("queue.enqueue", "builds"),
+            "unmapped_operation",
+        ),
+        (Ask::operator("run.view", "../run-1"), "unmapped_operation"),
+        (unverified, "chain_unverified"),
+    ] {
+        let mut stand = Stand::new();
+        let (path, before) = (stand.site.path.clone(), stand.snapshot());
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, [0; 4096]).unwrap();
+        let error = stand.handle(&ask).unwrap_err();
+        assert!(
+            matches!(&error, BrokerError::Ledger(LedgerError::Integrity(text)) if text == "file is not a database"),
+            "{error:?}"
+        );
+        assert_eq!(stand.snapshot(), before, "{reason}");
+        // Once the ledger is whole again it has no row, and the same call is refused and recorded.
+        fs::write(&path, whole).unwrap();
+        assert_eq!(stand.recorded().len(), 0, "{reason}");
+        let found = stand.refused(&ask, 1, reason);
+        assert_eq!(found.steps, [], "{reason}");
+        assert_eq!(stand.recorded().len(), 1, "{reason}");
+    }
+}
+
+/// A call that panics in its change may have left the change half done, so nobody gets to it again.
+#[test]
+fn a_call_that_is_interrupted_in_its_change_keeps_its_charge_and_closes_what_it_held() {
+    for (ask, action, _) in controls() {
+        let mut stand = Stand::watched(|step, _, _| {
+            assert_ne!(step, Step::Change, "interrupted");
+            Ok(())
+        });
+        let interrupted = catch_unwind(AssertUnwindSafe(|| stand.handle(&ask)));
+        assert!(interrupted.is_err(), "{action}");
+        let [permit] = &stand.recorded()[..] else {
+            panic!("{action}: not one row");
+        };
+        assert_eq!(denied(permit), None, "{action}");
+        assert_eq!(charged(permit), ask.charges(), "{action}");
+        let found = stand.refused(&ask, 1, "resource_unavailable");
+        assert_eq!(found.closed, [Closed::Busy], "{action}");
+        assert_eq!(found.steps, [Step::Lookup], "{action}");
     }
 }
 

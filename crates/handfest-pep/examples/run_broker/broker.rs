@@ -8,7 +8,7 @@ use std::path::Path;
 
 use handfest_anchors::{AnchorRevocationAuthenticator, SignedMandate};
 use handfest_core::ast::{KeyId, Scalar};
-use handfest_core::gate::ActionRequest;
+use handfest_core::gate::{ActionRequest, RefusalCause};
 use handfest_core::profile::{ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef};
 use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::trust::{TenantId, TrustPolicy};
@@ -26,7 +26,7 @@ pub(crate) type Setup<T> = Result<T, Box<dyn std::error::Error>>;
 type FileLedger = SqliteLedger<AnchorRevocationAuthenticator>;
 
 /// What a client asks. All of it is untrusted, and none of it is a caller or a fact.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Request {
     /// Only selects a row of the table.
     pub(crate) operation: String,
@@ -96,6 +96,7 @@ pub(crate) struct Broker<C> {
     clock: C,
     store: Store,
     log: Vec<Closed>,
+    refusals: Vec<RefusalCause>,
 }
 
 /// The hold, with the label that was read under it.
@@ -153,12 +154,18 @@ impl<C: Clock + Clone> Broker<C> {
             clock,
             store,
             log: Vec::new(),
+            refusals: Vec::new(),
         })
     }
 
     /// Why views did not open, oldest first.
     pub(crate) fn log(&self) -> &[Closed] {
         &self.log
+    }
+
+    /// Why the gate refused, oldest first. Like [`Self::log`] it is for the operator and no caller.
+    pub(crate) fn refusals(&self) -> &[RefusalCause] {
+        &self.refusals
     }
 
     /// The one way to the store. `caller` comes from the broker's own authentication, `grants` is one
@@ -182,7 +189,8 @@ impl<C: Clock + Clone> Broker<C> {
         };
         let operation = asked.operation();
         let Ok(chain) = verify_mandate_envelopes(grants) else {
-            gate.refuse_unverified(caller, &operation)?;
+            let refused = gate.refuse_unverified(caller, &operation)?;
+            self.refusals.push(refused.refusal.cause);
             return Ok(Reply::Refused);
         };
         let call = GateCall {
@@ -204,7 +212,10 @@ impl<C: Clock + Clone> Broker<C> {
             perform(&mut view.hold, worker, &request.line)
         })?;
         match outcome {
-            GateOutcome::Refused(_) => Ok(Reply::Refused),
+            GateOutcome::Refused(refused) => {
+                self.refusals.push(refused.refusal.cause);
+                Ok(Reply::Refused)
+            }
             GateOutcome::Permitted { used, .. } => used.map_err(BrokerError::ChangeFailed),
         }
     }
