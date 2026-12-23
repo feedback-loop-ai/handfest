@@ -22,13 +22,15 @@ A changed format gets a new version. A program that does not know a version repo
 
 **The directory must exist and be private.** It must be a directory, not a link, that only its owner can use (mode `0700`). Each program checks it, and tries to publish in it, before it opens the ledger. Every file is created with mode `0600`, whatever the creation mask is. Extended access lists on macOS are not examined. Capture is refused on systems without owner and mode permissions.
 
+**One directory belongs to one ledger.** Handfest does not check this. A record of another ledger is reported as `record_without_entry`, although nothing was altered.
+
 **Records are confidential.** They hold facts, resource names, policies and, for profiled decisions, the blinding value. They hold no signing key, credential or environment value, and no tool argument that the policy map does not name.
 
 **Growth, retention and deletion are the operator's duties.** Handfest writes one file for each decision, removes none and sets no limit on the directory. A deleted record makes its decision `no_record`, not a mismatch.
 
 ## When a record cannot be written
 
-The decision is first committed to the ledger and then recorded. So the ledger can hold a decision without a record, and a record is never of a decision that was rolled back.
+The decision is first committed to the ledger and then recorded. So the ledger can hold a decision without a record. No record is written for a decision that was rolled back. Only a power failure just after the commit could lose the entry and keep its record.
 
 - **A permit is withheld.** Nothing runs, is forwarded or is printed as permitted. The ledger keeps the permit, and **its charges stay spent**.
 - **A denial stands.** Its answer is unchanged, and a `capture_failed` line goes to `stderr`.
@@ -49,7 +51,7 @@ handfest replay --ledger <PATH> --records <DIR> \
   [--accept-trust-policy <PATH>]... [--tenant <ID>]... [--accept-unpinned] [--receipt sha256:<HEX>]
 ```
 
-It audits the whole ledger in one read transaction, then rebuilds each decision with the ordinary evaluator and compares it. It uses no network and no clock, and changes neither the ledger nor a record.
+It audits the whole ledger in one read transaction, then rebuilds each decision with the ordinary evaluator and compares it. It uses no network and no clock, and changes neither the ledger nor a record. Beside a running program, a decision that is committed but not yet recorded is `no_record`, so the run can be `incomplete`. Run it again.
 
 **You state which trust choices you accept.** At least one `--accept-trust-policy` or `--accept-unpinned` is required. A multi-tenant policy is accepted under each `--tenant` and needs one. A single-tenant policy takes none. A record made under any other choice is `trust_not_accepted`, so a record cannot choose its own policy. A profiled record counts as unpinned.
 
@@ -78,6 +80,8 @@ A run takes the most severe result: `mismatch`, `unreadable`, `unsupported_versi
 | `redacted_input` | `insufficient_commitments` |
 | `version_1_receipt`, `pre_gate_denial`, `no_record`, `no_profiled_record`, `carried_sum_unproven` | `incomplete` |
 
+`record_without_entry` means that the ledger does not hold the decision of a record. Either the entry was removed or lost, or the directory also holds records of another ledger. Check the second before you suspect the first.
+
 A run with no entry states its own cause: `nothing_replayed`, `ledger_audit_failed`, `ledger_unreadable` or `records_unreadable`. No report holds a fact, a reason, a policy or the text of an error. For the detail of a ledger that fails, run `handfest audit` on the same copy.
 
 The report also states three checks and the trust choice of each reproduced entry, with its tenant. `checkpoint` is always `not_checked`: use `handfest audit --verify-witness`. Sums carried over from a version 1 ledger cannot be rebuilt from receipts. `carried_unreconstructed_sums` counts them, and `totals` then says `carried_unreconstructed`.
@@ -86,11 +90,13 @@ The report also states three checks and the trust choice of each reproduced entr
 
 It proves that these inputs, under a trust choice that you accept, give exactly the receipt in the ledger, in its place in the history and with the charges and prior usage that the history gives.
 
+**What binds a record to an entry is the receipt hash.** It names the one entry, and it covers the receipt before it. Replay rebuilds the whole receipt from the record and requires the same bytes, then the same stored reason and prior usage. An input that no receipt commits is not bound.
+
 **An editor of the records alone** cannot change an input that the decision consulted without a mismatch. They can delete records, and change what no receipt commits, such as a fact that no rule read.
 
-**An editor of the ledger alone** is caught by the audit, or by the records that no longer fit.
+**An editor of the ledger alone** can compute its hashes again, because they need no key, so the audit can pass. A captured decision that they changed or removed no longer fits its record, which is a mismatch while that record is there. **Replay does not notice** a stored revocation that they removed, or latest decisions without a record that they cut off.
 
-**An editor of both** can remove the latest decisions with their records, or write a new history from grants that verify. Replay does not show that. Only a checkpoint that the editor could not reach shows that history was replaced.
+**An editor of both** can remove the latest decisions with their records, or write a new history from grants that verify. Replay does not show that either. Only a checkpoint that the editor could not reach shows that history was replaced.
 
 **No receipt commits a trust choice.** A permit that two accepted policies both admit is reproduced under either one, and the report names the one that the record states. A denial by the grants shows nothing about the policy. A refusal by the policy is told apart by its reason, which the ledger holds.
 

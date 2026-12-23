@@ -13,8 +13,9 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
 use handfest_core::gate::{
-    authorize_v2_with_reason, ActionRequest, ProfiledDecisionV2, ProfiledInputs, QuotaSnapshot,
-    RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
+    authorize_profiled_v2, authorize_v2_with_reason, ActionRequest, ProfiledDecisionV2,
+    ProfiledInputs, QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    VerifiedRevocation,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
@@ -31,8 +32,9 @@ use handfest_pep::{
     CaptureSources, ChainEnvelopes, Clock, DecisionRecord, EntryCause, FactProvider, FactQuery,
     FactsUnavailable, FixedClock, GateDecision, GateEngine, GrantInputs, HostState,
     ProfiledDecisionSources, ProfiledRecordInputs, RecordError, RecordNames, RecordStore,
-    RecordWriteError, RecordedInputs, RecordedObservation, RecordedState, RecordedTrust,
-    RecordsUnreadable, Redactable, ReplayResult, ReproducedReceipt, RunCause, StatedTrust,
+    RecordWriteError, RecordedInputs, RecordedItem, RecordedObservation, RecordedState,
+    RecordedTrust, RecordsUnreadable, Redactable, ReplayResult, ReproducedReceipt, RunCause,
+    StatedTrust,
 };
 use tempfile::TempDir;
 
@@ -67,9 +69,12 @@ fn id_of(grant: &SignedMandate) -> MandateId {
 
 /// A revocation of the root grant from 4000, with a proof whose window starts at `from`.
 fn revocation(from: i64) -> SignedRevocation {
+    revocation_of(RevocationTarget::Mandate(id_of(&grants("")[0])), from)
+}
+
+fn revocation_of(target: RevocationTarget, from: i64) -> SignedRevocation {
     let issuer = key(1);
     let by = ActorDecl::new(ActorKind::Org, "A", issuer.key_id(), BTreeMap::new()).unwrap();
-    let target = RevocationTarget::Mandate(id_of(&grants("")[0]));
     let words = RevocationAst::new(by, target, 4_000, None).unwrap();
     let words = render_canonical_revocation(&words);
     sign_revocation_with(&issuer, &words, "local-ed25519", from, 9_000).unwrap()
@@ -724,6 +729,120 @@ fn hf212_each_change_to_a_profiled_record_has_its_cause() {
 fn hf212_no_record_is_returned_that_does_not_rebuild_its_receipt() {
     let (_, bytes) = embed(vec!["bank"], BLINDING, [0x5d; 32]);
     assert_eq!(bytes, Err(CaptureFault::InputsUnavailable));
+}
+
+/// One profile-aware decision over `facts` and `revocations`, and its record from the envelopes in
+/// `held`.
+fn decide_directly(
+    facts: &ProfileFacts,
+    revocations: &[SignedRevocation],
+    held: &[SignedRevocation],
+) -> (ReceiptV2, Result<Vec<u8>, CaptureFault>) {
+    let signed = grants(&format!("PROFILE {}\n", pinned()));
+    let chain = verify_profiled_mandate_chain(&signed).unwrap();
+    let registry = ProfileRegistry::build(&[(pinned(), DEFINITION.as_bytes())]).unwrap();
+    let resolved = resolve_profiled_chain(&chain, &registry).unwrap();
+    let inputs = ProfiledInputs {
+        request: &permit().request,
+        facts,
+        usage: &QuotaSnapshot::new(),
+        revocations: &verify_revocations(revocations).unwrap(),
+        prev_receipt_hash: None,
+        blinding: EvidenceBlinding::new(BLINDING),
+        now: NOW,
+    };
+    let receipt = authorize_profiled_v2(&resolved, &inputs).receipt;
+    let sources = ProfiledDecisionSources {
+        mandates: &signed,
+        revocations: held,
+        definition: DEFINITION.as_bytes(),
+        blinding: BLINDING,
+        inputs: &inputs,
+        receipt: &receipt,
+    };
+    let bytes = profiled_record(&sources, &AnchorRegistry::default_registry());
+    (receipt, bytes)
+}
+
+#[test]
+fn hf212_items_without_an_observation_are_recorded_as_they_were_supplied() {
+    let field = "resource.amount";
+    let mut unverified = ProfileFacts::new();
+    unverified.insert_unverified(field).unwrap();
+    let mut unknown = ProfileFacts::new();
+    unknown.insert_unknown(field).unwrap();
+    let (unverified_code, unknown_code) = (
+        RefusalCode::ProfileFactUnverified,
+        RefusalCode::ProfileFactUnknown,
+    );
+    for (facts, state, refusal) in [
+        (unverified, RecordedState::Unverified, unverified_code),
+        (unknown, RecordedState::Unknown, unknown_code),
+    ] {
+        let (receipt, bytes) = decide_directly(&facts, &[], &[]);
+        assert_eq!(code(&receipt), Some(refusal));
+        let record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+        let RecordedInputs::Profiled(inputs) = &record.inputs else {
+            panic!("the record is profiled")
+        };
+        let field = field.to_string();
+        assert_eq!(inputs.items, [RecordedItem { field, state }]);
+        assert!(replay(&record, &receipt, &unpinned()).is_ok());
+    }
+}
+
+#[test]
+fn hf212_a_profiled_record_holds_the_revocations_that_can_apply() {
+    let none = ProfileFacts::new();
+    let root = id_of(&grants(&format!("PROFILE {}\n", pinned()))[0]);
+    let of_grant = revocation_of(RevocationTarget::Mandate(root), 1_500);
+    let of_key = revocation_of(RevocationTarget::Key(key(1).key_id()), 1_500);
+    let unrelated = revocation(1_500);
+    for (applies, refusal) in [
+        (&of_grant, RefusalCode::RevokedMandate),
+        (&of_key, RefusalCode::RevokedKey),
+    ] {
+        let supplied = [unrelated.clone(), applies.clone()];
+        let (receipt, bytes) = decide_directly(&none, &supplied, &supplied);
+        assert_eq!(code(&receipt), Some(refusal));
+        let record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+        assert_eq!(record.revocations, [Redactable::Value(applies.clone())]);
+        assert!(replay(&record, &receipt, &unpinned()).is_ok());
+    }
+
+    // Neither without the envelope that applied nor with another proof of the same revocation.
+    let supplied = [of_grant];
+    let other_proof = revocation_of(RevocationTarget::Mandate(root), 1_400);
+    for held in [vec![], vec![other_proof]] {
+        let (_, bytes) = decide_directly(&none, &supplied, &held);
+        assert_eq!(bytes, Err(CaptureFault::InputsUnavailable));
+    }
+}
+
+/// The definition of the root is there, but the chain does not resolve under it.
+#[test]
+fn hf212_a_chain_with_two_profiles_is_unresolved() {
+    let (decision, bytes) = embed(vec!["bank"], BLINDING, BLINDING);
+    let mut record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+    let root = id_of(record.chain[0].value().unwrap()).to_string();
+    let pin = format!("PROFILE {}\n", pinned());
+    let other = format!("PROFILE ops.v1 {}\n", MandateId::sha256(b"definition"));
+    for (profile, resolves) in [(pin.as_str(), true), ("", false), (&other, false)] {
+        let [parent, child] = &grants(profile)[..] else {
+            panic!("a chain has two grants")
+        };
+        let words = child
+            .canonical_words
+            .replace(&id_of(parent).to_string(), &root);
+        let child = key(2).sign_mandate(&words, "local-ed25519", 1_000, 9_000);
+        record.chain[1] = Redactable::Value(child.unwrap());
+        let replayed = replay(&record, &decision.receipt, &unpinned());
+        if resolves {
+            assert!(replayed.is_ok());
+        } else {
+            assert_eq!(replayed, Err(EntryCause::ProfileUnresolved));
+        }
+    }
 }
 
 type Remove<'a> = &'a dyn Fn(&mut ProfiledRecordInputs);

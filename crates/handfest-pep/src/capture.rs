@@ -18,9 +18,7 @@ use handfest_core::gate::{
 };
 use handfest_core::profile::Supplied;
 use handfest_core::receipt::ReceiptV2;
-use handfest_core::revocation::{
-    parse_canonical_revocation, render_canonical_revocation, RevocationId, RevocationTarget,
-};
+use handfest_core::revocation::{parse_canonical_revocation, RevocationId, RevocationTarget};
 use handfest_core::trust::{TrustBinding, TrustPolicyError, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{AtomicEvalRequest, DecisionReads, DecisionReadsLedger, StoredRevocation};
@@ -333,7 +331,9 @@ fn is_chain_of(envelopes: &[SignedMandate], chain: &[VerifiedMandate]) -> bool {
         })
 }
 
-fn is_revocation_of(signed: &SignedRevocation, verified: &VerifiedRevocation) -> bool {
+/// Whether `signed` carries the proof of `verified`. Their words are the same, because the caller
+/// chose `signed` by its identifier, which is the digest of the words.
+fn has_proof_of(signed: &SignedRevocation, verified: &VerifiedRevocation) -> bool {
     let stated = StatedProof {
         anchor_id: &signed.anchor_id,
         assurance: &signed.assurance,
@@ -341,8 +341,7 @@ fn is_revocation_of(signed: &SignedRevocation, verified: &VerifiedRevocation) ->
         signer_key: &signed.signer_key,
         window: (signed.valid_from, signed.valid_until),
     };
-    signed.canonical_words == render_canonical_revocation(&verified.ast)
-        && stated.is(&verified.proof)
+    stated.is(&verified.proof)
 }
 
 /// The members of an envelope that a verified proof repeats.
@@ -426,7 +425,7 @@ fn supplied_envelopes(
     let mut places = BTreeSet::new();
     for (id, revocation) in used.iter().filter(|(_, used)| scope.covers(used)) {
         let (_, at) = selected.get(id).ok_or(CaptureFault::InputsUnavailable)?;
-        if !is_revocation_of(&held[*at].signed, revocation) {
+        if !has_proof_of(&held[*at].signed, revocation) {
             return Err(CaptureFault::InputsUnavailable);
         }
         places.insert(*at);

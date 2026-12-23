@@ -429,6 +429,8 @@ fn hf212_another_type_or_an_invalid_profiled_value_is_unreadable() {
         let case = with(PROFILED, pointer, value.clone());
         assert_eq!(refusal(&case), RecordError::Unreadable, "{pointer} {value}");
     }
+    let other_trust = with(GRANT, "/inputs/trust/kind", json!("other"));
+    assert_eq!(refusal(&other_trust), RecordError::Unreadable);
     let other_tenant = with(GRANT, "/inputs/trust/tenant", json!(1));
     assert_eq!(refusal(&other_tenant), RecordError::Unreadable);
     assert_eq!(

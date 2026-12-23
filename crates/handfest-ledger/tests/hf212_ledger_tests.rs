@@ -362,6 +362,22 @@ fn hf212_a_snapshot_continues_from_the_carried_rows_of_a_transitioned_ledger() {
     }
 }
 
+/// A version 1 permit whose sum has no row leaves its amount unknown, which is not zero.
+#[test]
+fn hf212_a_sum_that_was_not_carried_stays_absent() {
+    let dir = TempDir::new().unwrap();
+    let path = copy_fixture("v1_sum.sqlite", dir.path().join("ledger.sqlite"));
+    raw(&path).execute("DELETE FROM quota_sums", []).unwrap();
+    upgrade(&path);
+    let snapshot = decide_and_compare(&path);
+    let root = chain(SUM_LIMITS)[0].ast.mandate_id();
+    assert!(snapshot.v1_permitted.contains(&root));
+    assert!(snapshot.unreconstructed_sums.contains_key(&root));
+    let first = &snapshot.entries[3].usage.per_mandate[&root];
+    assert!(first.calls > 0);
+    assert!(first.sums.is_empty());
+}
+
 #[test]
 fn hf212_a_version_1_ledger_is_read_without_a_transition() {
     let dir = TempDir::new().unwrap();

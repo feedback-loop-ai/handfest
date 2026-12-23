@@ -8,15 +8,25 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use handfest_anchors::{sign_revocation_with, verify_chain, Ed25519Keypair, SignedMandate};
+use handfest_anchors::{
+    sign_revocation_with, verify_chain, AnchorRegistry, Ed25519Keypair, SignedMandate,
+};
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
-use handfest_core::gate::{authorize, ActionRequest, QuotaSnapshot, VerifiedFacts};
+use handfest_core::gate::{
+    authorize, authorize_profiled_v2, ActionRequest, ProfiledInputs, QuotaSnapshot,
+    RevocationSnapshot, VerifiedFacts,
+};
+use handfest_core::profile::{
+    resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileRef, ProfileRegistry,
+};
+use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::TrustPolicy;
 use handfest_core::{ActorKind, Verdict};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    DecisionRecord, FixedClock, GateEngine, GrantInputs, RecordedInputs, RecordedTrust, Redactable,
+    profiled_record, verify_profiled_mandate_chain, DecisionRecord, FixedClock, GateEngine,
+    GrantInputs, ProfiledDecisionSources, RecordedInputs, RecordedTrust, Redactable,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -858,8 +868,9 @@ fn hf212_a_removed_input_is_insufficient_whatever_else_was_changed() {
 }
 
 /// Records one permit of version 1 in a frozen empty ledger, as the earlier program did, and moves
-/// the ledger to the present format. Its sums are carried and no receipt states them.
-fn site_with_carried_sums() -> Site {
+/// the ledger to the present format. Its sums are carried and no receipt states them. Without
+/// `has_sums` their rows were lost before.
+fn site_with_v1_permit(has_sums: bool) -> Site {
     let site = frozen("v1_empty.sqlite");
     let chain = verify_chain(&grants("")).unwrap();
     let request = request("pay.transfer");
@@ -877,6 +888,9 @@ for mandate in json.loads('{ids}'):
     c.execute("INSERT INTO quota_calls VALUES (?, 1)", (mandate,))
     c.execute("INSERT INTO quota_sums VALUES (?, 'USD', 'resource.amount', '2.5')", (mandate,))"#
     ));
+    if !has_sums {
+        site.edit(r#"c.execute("DELETE FROM quota_sums")"#);
+    }
     let ledger = format!("--ledger={}", site.ledger.display());
     let moved = run_handfest(&["transition-ledger".into(), ledger]);
     assert!(moved.status.success(), "{moved:?}");
@@ -894,7 +908,7 @@ fn request(action: &str) -> ActionRequest {
 
 #[test]
 fn hf212_a_carried_sum_that_was_read_is_not_proven() {
-    let site = site_with_carried_sums();
+    let site = site_with_v1_permit(true);
     let permit = site.check("1.0", &["--unpinned"]);
     // Refused before any total is read.
     let denial = site.decide("other", "1.0", &["--unpinned"]);
@@ -930,6 +944,98 @@ fn hf212_a_carried_sum_that_was_read_is_not_proven() {
     // What was changed outranks what cannot be proven.
     site.change(&denial, |record| record.decided_at += 1);
     assert_eq!(site.causes(&["--accept-unpinned"])[2], "receipt_differs");
+}
+
+/// A total that such a decision found absent is as unproven as one that it found.
+#[test]
+fn hf212_a_sum_that_was_absent_after_a_version_1_permit_is_not_proven() {
+    let site = site_with_v1_permit(false);
+    let permit = site.check("1.0", &["--unpinned"]);
+    site.decide("other", "1.0", &["--unpinned"]);
+    let record = fs::read(site.record_path(&permit)).unwrap();
+    let usage = DecisionRecord::decode(&record).unwrap().usage;
+    assert_eq!(usage.per_mandate.len(), 2);
+    assert!(usage.per_mandate.values().all(|row| row.sums.is_empty()));
+    let expected = ["version_1_receipt", "carried_sum_unproven", "reproduced"];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+    let named = format!("--receipt={permit}");
+    assert_eq!(site.replay(&["--accept-unpinned", &named]).0, 11);
+}
+
+const DEFINITION: &str = r#"{
+  "schema": "handfest.domain-profile/v1",
+  "id": "ops.v1",
+  "actions": { "pay.transfer": { "meaning": "Send money", "resource_kinds": ["account"] } },
+  "resources": { "account": { "meaning": "One account", "id_scope": "ops-*" } },
+  "facts": {
+    "resource.amount": { "meaning": "Amount", "type": "decimal", "unit": "USD", "producers": ["bank"] }
+  }
+}
+"#;
+
+/// A profiled denial as a host's own backend would store it, its receipt hash and the record that
+/// the host made.
+fn site_with_profiled_denial() -> (Site, String, Vec<u8>) {
+    let digest = ProfileDigest::sha256(DEFINITION.as_bytes());
+    let pin = ProfileRef::new("ops.v1", digest).unwrap();
+    let signed = grants(&format!("PROFILE {pin}\n"));
+    let chain = verify_profiled_mandate_chain(&signed).unwrap();
+    let registry = ProfileRegistry::build(&[(pin, DEFINITION.as_bytes())]).unwrap();
+    let blinding = [0x5c; 32];
+    let inputs = ProfiledInputs {
+        request: &request("pay.transfer"),
+        facts: &ProfileFacts::new(),
+        usage: &QuotaSnapshot::new(),
+        revocations: &RevocationSnapshot::new(),
+        prev_receipt_hash: None,
+        blinding: EvidenceBlinding::new(blinding),
+        now: 5_000,
+    };
+    let resolved = resolve_profiled_chain(&chain, &registry).unwrap();
+    let decision = authorize_profiled_v2(&resolved, &inputs);
+    let Verdict::Deny { reason } = decision.verdict else {
+        panic!("no source stated the amount")
+    };
+    let receipt = decision.receipt;
+    let sources = ProfiledDecisionSources {
+        mandates: &signed,
+        revocations: &[],
+        definition: DEFINITION.as_bytes(),
+        blinding,
+        inputs: &inputs,
+        receipt: &receipt,
+    };
+    let record = profiled_record(&sources, &AnchorRegistry::default_registry()).unwrap();
+
+    let site = Site::new();
+    let replaced = site.decide("other", "1.0", &["--unpinned"]);
+    fs::remove_file(site.record_path(&replaced)).unwrap();
+    let hash = receipt.receipt_hash();
+    reseal(&site, |rows| {
+        *rows = vec![(hash, receipt.encode(), Some(reason))]
+    });
+    (site, hash.to_string(), record)
+}
+
+#[test]
+fn hf212_a_profiled_entry_has_its_own_causes_in_the_report() {
+    let (site, hash, record) = site_with_profiled_denial();
+    let judged = || {
+        let (status, report) = site.replay(&["--accept-unpinned"]);
+        let entry = &report["entries"][0];
+        (status, entry["result"].clone(), entry["cause"].clone())
+    };
+    let is = |status, result, cause| (status, json!(result), json!(cause));
+    assert_eq!(judged(), is(11, "incomplete", "no_profiled_record"));
+    fs::write(site.record_path(&hash), record).unwrap();
+    assert_eq!(judged(), is(0, "reproduced", "reproduced"));
+    site.change(&hash, |record| {
+        let RecordedInputs::Profiled(inputs) = &mut record.inputs else {
+            panic!("the record is profiled")
+        };
+        inputs.definition = Redactable::Value(DEFINITION.replace("Amount", "Sum"));
+    });
+    assert_eq!(judged(), is(10, "mismatch", "profile_unresolved"));
 }
 
 #[test]

@@ -145,7 +145,7 @@ The following boundaries remain **explicit non-goals or open assumptions**:
 With `--capture`, `check` and the three proxies keep the inputs of each evaluated decision in a private directory, and [`handfest replay`](reference/decision-replay.md) repeats them offline.
 
 * **What it gives.** A changed input that the decision consulted, a changed order, amount or reason, and a record without its entry are reported as mismatches. The auditor states which trust choices they accept, and a record cannot choose its own.
-* **What it does not give.** An editor of both the ledger and the records can cut off the latest decisions or write another history. Only a checkpoint out of their reach shows that. A receipt commits no trust choice, and replay says nothing about whether a fact was true.
+* **What it does not give.** An editor of the ledger alone can remove a stored revocation, or cut off latest decisions that have no record, and replay does not notice. An editor of both the ledger and the records can cut off the latest decisions or write another history. Only a checkpoint out of their reach shows that. A receipt commits no trust choice, and replay says nothing about whether a fact was true.
 * **What it costs.** A permit whose record fails is withheld and stays charged. Records are confidential, grow without a limit, and are the operator's to keep and delete.
 
 ### Ledger history and checkpoints

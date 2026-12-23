@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with th
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`) repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`), repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |

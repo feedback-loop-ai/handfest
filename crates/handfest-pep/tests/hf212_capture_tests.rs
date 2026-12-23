@@ -20,7 +20,7 @@ use handfest_pep::{
     AcceptedTrust, Capture, CaptureFailure, CaptureFault, CaptureSources, ChainEnvelopes,
     DecisionRecord, DirectoryRecords, EntryCause, FixedClock, GateDecision, GateEngine, PepError,
     PolicyDocument, RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs,
-    RecordedTrust, RecordsUnreadable, MAX_RECORD_FACTS,
+    RecordedTrust, RecordsUnreadable, Redactable, MAX_RECORD_FACTS,
 };
 use tempfile::TempDir;
 
@@ -632,9 +632,45 @@ fn hf212_a_supplied_revocation_is_recorded_as_the_evaluation_selected_it() {
 
     // A held envelope of a revocation that the evaluation did not have is left out.
     assert!(permit_with(&setup(), &installed).is_ok());
+    // So is one whose words no evaluation can have read.
+    let mut unusable = first.clone();
+    unusable.canonical_words.push(' ');
+    let beside = supplied(&[&unusable, &first]);
+    assert!(permit_with(&supplied(&[&first]), &beside).is_ok());
+    assert_inputs_unavailable(&supplied(&[&first]), &supplied(&[&unusable]));
     assert_inputs_unavailable(&installed, &setup());
     assert_inputs_unavailable(&supplied(&[&first]), &supplied(&[&tied]));
     assert_inputs_unavailable(&supplied(&[&late]), &supplied(&[&late, &earlier]));
+}
+
+/// Only the root grant names the key of its issuer, and not as the receiving one.
+#[test]
+fn hf212_a_revocation_of_the_root_issuer_key_is_recorded() {
+    let signed = revocation(RevocationTarget::Key(key(1).key_id()), 4_000, 1_500);
+    for is_stored in [true, false] {
+        let site = Site::new();
+        let mut setup = setup();
+        if is_stored {
+            let verified = handfest_anchors::verify_revocation(&signed).unwrap();
+            open(&site.ledger)
+                .record_revocation(&verified, &signed.signature_hex)
+                .unwrap();
+        } else {
+            setup.supplied = vec![signed.clone()];
+        }
+        let store = Memory::default();
+        let (capture, _, _) = capture(store.clone(), &setup);
+        let mut engine = engine(&site.ledger, &setup).with_capture(capture);
+        let denial = engine
+            .authorize(&request("ops-main"), &amount("1.0"))
+            .unwrap();
+        let revoked = VerdictV2::Deny(RefusalCode::RevokedKey);
+        assert_eq!(verdict_of(&denial), revoked);
+        let recorded = store.record(hash_of(&denial)).revocations;
+        assert_eq!(recorded, [Redactable::Value(signed.clone())]);
+        let causes = site.causes(&store, &accepted(&setup));
+        assert_eq!(causes, [EntryCause::Reproduced]);
+    }
 }
 
 #[test]
