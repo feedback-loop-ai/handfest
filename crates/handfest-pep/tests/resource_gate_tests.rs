@@ -941,6 +941,8 @@ fn a_write_from_the_clock_of_the_commit_finds_the_ledger_busy() {
 
 const SECRET_SIZE: i64 = 7_316_255_049;
 const SECRET_NAME: &str = "abel-canary-recipient";
+/// A name that the signed prefix refuses.
+const SECRET_STRANGER: &str = "canary-stranger-recipient";
 const SECRET_VALUE: &str = "canary-value-of-the-use";
 const SECRET_ERROR: &str = "canary-error-of-the-server";
 const SECRET_BLINDING: [u8; 32] = *b"canary-blinding-value-32-bytes!!";
@@ -953,7 +955,7 @@ fn canaries() -> Vec<Vec<u8>> {
         SECRET_SIZE.to_le_bytes().to_vec(),
         SECRET_BLINDING.to_vec(),
     ];
-    let texts = [SECRET_NAME, SECRET_VALUE, SECRET_ERROR];
+    let texts = [SECRET_NAME, SECRET_STRANGER, SECRET_VALUE, SECRET_ERROR];
     raw.extend(texts.map(|text| text.as_bytes().to_vec()));
     // The debug form of a byte array.
     raw.push(format!("{SECRET_BLINDING:?}").into_bytes());
@@ -1003,10 +1005,10 @@ fn no_observed_value_blinding_value_or_result_of_the_use_is_recorded_or_shown() 
         store_failure().map_err(|_| FactsUnavailable)?;
         Ok(ProfileFacts::new())
     };
-    // A forbidden prefix, so that the refusal is about a value.
+    // The refusal is about this value.
     let refusing = |query: &FactQuery<'_>, _: &Message| {
         changed(query, NOW, "m.name", |seen| {
-            seen.value = Scalar::Str(SECRET_NAME.replacen("ab", "Ab", 1));
+            seen.value = Scalar::Str(SECRET_STRANGER.into());
         })
     };
     let run = |source: &Source<'_>, opens: bool, used: Result<&'static str, &'static str>| {
