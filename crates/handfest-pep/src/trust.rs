@@ -408,6 +408,9 @@ mod tests {
         let bytes = read_policy(&mut endless).unwrap();
         assert_eq!(bytes.len(), MAX_TRUST_POLICY_BYTES + 1);
         assert_eq!(endless.0, MAX_TRUST_POLICY_BYTES + 1);
+        // A failed read is an error, not a shorter document.
+        let err = read_policy(endless).unwrap_err();
+        assert_eq!(err.to_string(), "read past the limit");
     }
 
     #[cfg(unix)]

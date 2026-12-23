@@ -11,7 +11,7 @@ use handfest_core::trust::{TrustBinding, TrustCause};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
     load_signed_mandates_files, resolve_trust_mode, verify_mandate_chain, FixedClock, GateDecision,
-    GateEngine, TrustFlags, TrustMode,
+    GateEngine, PepError, TrustFlags, TrustMode,
 };
 use trust_cases::{case, refuse_bad_choices, run, Case, Files, ALTERED, NOW};
 
@@ -217,6 +217,18 @@ fn hf108_wrong_actor_pre_gate() {
         .unwrap();
     assert_eq!((split(decision).0, denial), (Some(expected), None));
     assert_eq!(engine.ledger().list_receipts().unwrap().len(), 1);
+}
+
+#[test]
+fn hf108_ledger_error_is_no_decision() {
+    // The policy admits this chain, so a ruling made without the ledger would be a permit.
+    let case = case("permit_one");
+    let files = case.files();
+    let mut engine =
+        engine(&case, case.chain(), open(&files)).with_trust_policy(binding(&case, &files));
+    fs::write(&files.ledger, [0; 4096]).unwrap();
+    let result = engine.authorize_at_ruled(&case.request, &VerifiedFacts::new(), NOW);
+    assert!(matches!(result, Err(PepError::Ledger(_))), "{result:?}");
 }
 
 #[test]
