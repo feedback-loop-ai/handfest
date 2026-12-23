@@ -467,7 +467,7 @@ c=sqlite3.connect(f,isolation_level=None); c.execute('PRAGMA journal_mode=DELETE
 
 This section is the current record. It covers the run of 23 December 2026 that proves HF-110 together with HF-108 and marks the tasks. The sections after it record the earlier delivery on `d02429f`, whose evidence revision was `e71ccd8`, and stay as they were written.
 
-**Evidence revision: `65d1e29ea7f966fb368411a5f3f1c38cc18cb41a`**, the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. Linux, `rustc 1.98.0`, rusqlite 0.41.1 with its bundled SQLite 3.54.1. HF-108 comes from its commit `6264feccfb6b4ed03dce19e90afb80116ada3665`, not from main. Merging this delivery brings HF-108 to main with it.
+**Evidence revision: `ef40b0820e05ea21e29ae202374a70e7125e1d50`**, the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. It differs there from `65d1e29ea7f966fb368411a5f3f1c38cc18cb41a`, the revision that the review read, in five test files. The results below ran at `65d1e29`. What ran again is under [After the review](#after-the-review-at-900ed10). Linux, `rustc 1.98.0`, rusqlite 0.41.1 with its bundled SQLite 3.54.1. HF-108 comes from its commit `6264feccfb6b4ed03dce19e90afb80116ada3665`, not from main. Merging this delivery brings HF-108 to main with it.
 
 ### Base (T001)
 
@@ -513,7 +513,7 @@ The read-only opening of `audit` and `verify` checks no layout, so its own messa
 
 ### Gates
 
-All ran on a clean clone at the evidence revision, the review packet check on the working tree.
+All ran on a clean clone at `65d1e29`, the review packet check on the working tree.
 
 | Check | Result |
 | --- | --- |
@@ -543,7 +543,7 @@ assertion `left == right` failed
  right: 5
 ```
 
-It is the failure that the untouched `d02429f` gave once on disk, [recorded below](#resumed-run-on-main-d02429f). The client got four of five responses. It is reported here apart from ledger outcomes. Its cause was not examined, so no owning story is established. A later run of the whole suite on disk at the same revision, and both disk runs at the evidence revision, passed. The test was not changed.
+It is the failure that the untouched `d02429f` gave once on disk, [recorded below](#resumed-run-on-main-d02429f). The client got four of five responses. It is reported here apart from ledger outcomes. **Owner: HF-103.** Its brief takes this test and its scripted client into scope under "MCP denial receipt fixture": there a final reply held back past the 500 ms shutdown window lost the same fifth response. Neither failure here was instrumented, so that cause is likely and not shown. The record below, which names no owner, was written before that brief was read. A later run of the whole suite on disk at the same revision, and both disk runs at `65d1e29`, passed. The test was not changed.
 
 ### Races
 
@@ -629,17 +629,17 @@ KILLED | absent write reported as persisted | ran 2 | write::tests::commit_error
 KILLED | staged file kept after a commit that persisted nothing | ran 2 | write::tests::commit_error_without_persist_leaves_prior_state
 ```
 
-The 140 mutations of the earlier delivery, [listed below](#mutations), were applied again at `427be33`, whose production code is that of the evidence revision. 139 failed their test. "Covered position counts as own" survived `checkpoint_repair_tests` again, for the reason given there, and its unit case fails under it. Removing the capture script's refusal is under [HF-108 capture](#hf-108-capture-sc-027).
+The 140 mutations of the earlier delivery, [listed below](#mutations), were applied again at `427be33`, whose production code is that of `65d1e29` and of the evidence revision. 139 failed their test. "Covered position counts as own" survived `checkpoint_repair_tests` again, for the reason given there, and its unit case fails under it. Removing the capture script's refusal is under [HF-108 capture](#hf-108-capture-sc-027).
 
 ### Acceptance criteria and changed paths
 
-The [mapping to the acceptance criteria](#acceptance-criteria-of-the-brief) and to [SC-001 to SC-025](#criteria) holds, and every test that it names passed at the evidence revision. SC-026 to SC-028 are above, SC-028 with the layout refusals: `layout_refusals_are_one_line_in_every_command`, `trust_choice_comes_before_the_layout_refusal`, the three `transition_required_tests` and `documentation_states_open_limits`.
+The [mapping to the acceptance criteria](#acceptance-criteria-of-the-brief) and to [SC-001 to SC-025](#criteria) holds, and every test that it names passed at `65d1e29` and in the later runs. SC-026 to SC-028 are above, SC-028 with the layout refusals: `layout_refusals_are_one_line_in_every_command`, `trust_choice_comes_before_the_layout_refusal`, the three `transition_required_tests` and `documentation_states_open_limits`.
 
 Every path that this run changed is in `repos.yaml`. Against `6264fec` one path is not: `crates/handfest-ledger/src/sqlite_eval.rs`, which HF-108 had added and the merge `01288f3` removed when it joined the two evaluation transactions in `write.rs`. That removal was in the starting commit.
 
 ### Restated expectations against `6264fec`
 
-A comparison of every `#[test]` name with `6264fec` finds five that are gone. Each was renamed or restated, none was dropped, and no test, assertion or timeout was relaxed, ignored, serialized or retried. The [earlier list](#restated-expectations) holds for the rest.
+A comparison of every `#[test]` name with `6264fec` finds five that are gone. Each was renamed or restated and none was dropped. No test or timeout was relaxed, ignored, serialized or retried. One assertion was relaxed at `427be33` and is exact again: the three `transition_required_tests` accepted either layout refusal for either fixture, see [After the review](#after-the-review-at-900ed10). The [earlier list](#restated-expectations) holds for the rest.
 
 - `trust_compat_tests`: the programs record version 2, so each captured hash is compared with the version 1 receipt rebuilt from the recorded decision. The captured lines did not change. Both modes must also record identical version 2 receipts.
 - `trust_gate_tests`, `trust_engine_tests`, the shared trust cases and `trust_ledger_tests`: receipts are version 2, a policy refusal has code 29, and the reason is read from the ledger's record.
@@ -653,7 +653,7 @@ A comparison of every `#[test]` name with `6264fec` finds five that are gone. Ea
 - `crates`, the manifests, the lock file and `scripts` are equal at the evidence revision and HEAD. The same comparison against `6264fec` exits 1.
 - All 44 distinct line links of the brief were printed and read. The 132 line links of the P-256 record each show the item they name. The 73 of the HF-901 record each show the line that its tested tree has at the cited number, after one was repointed (`main.rs#L85` to `#L89`).
 - Every decision command on a page that this change edits has a policy or `--unpinned`.
-- The six helper cases, each with its own line. They ran on the tree of the evidence revision:
+- The six helper cases, each with its own line. They ran on the tree of `65d1e29` and passed again at the evidence revision:
 
 ```text
 test signer_resolution_fails_closed_on_bad_credentials_and_unsupported_hosts ... ok
@@ -672,7 +672,7 @@ Both scripts ran unchanged. `check-review-packet.py` gives `passed=9 failed=1 no
 
 ### Coverage with HF-108
 
-Lines come from `cargo llvm-cov --workspace --all-features --locked` on 1.98.0 and branches from `cargo llvm-cov --branch` on `nightly-2026-12-13` for the core, ledger, CLI, PEP, exec, HTTP and MCP crates, all features. Both ran at the evidence revision and exited 0. The table lists every production file that differs from `6264fec`. A script compared the reasons with both reports: every uncovered line and every line with an uncovered branch has exactly one entry. "Older" means that `git blame` gives the line to `6264fec`.
+Lines come from `cargo llvm-cov --workspace --all-features --locked` on 1.98.0 and branches from `cargo llvm-cov --branch` on `nightly-2026-12-13` for the core, ledger, CLI, PEP, exec, HTTP and MCP crates, all features. Both ran at `65d1e29`, whose production files are those of the evidence revision, and exited 0. The table lists every production file that differs from `6264fec`. A script compared the reasons with both reports: every uncovered line and every line with an uncovered branch has exactly one entry. "Older" means that `git blame` gives the line to `6264fec`.
 
 | File | Lines | Branches |
 | --- | --- | --- |
@@ -801,6 +801,40 @@ Lines come from `cargo llvm-cov --workspace --all-features --locked` on 1.98.0 a
 ### Still not covered
 
 What the [earlier list](#not-covered) names stays unverified: a change of a file's owner between accounts, a real failure to set a file's mode, access lists on macOS, NFSv4 and other network or stacked file systems, mandatory access control labels, behavior across power loss, a real OpenTimestamps confirmation and Windows.
+
+### After the review at `900ed10`
+
+The review found one medium, one low and four notes. No product file changed for them.
+
+| Finding | Answer |
+| --- | --- |
+| Medium: the exec, HTTP and MCP `transition_required_tests` accepted `TransitionRequired` or `PreRevocation` for either fixture | Correct, and the sentence here that no assertion was relaxed was false. `v1_calls.sqlite` must give `TransitionRequired` and its command, `calls.sqlite` must give `PreRevocation` |
+| Low: no test needed the kept checkpoint of a policy-bound permit in memory | `in_memory_checkpoint_of_an_admitted_permit_is_kept` |
+| Note: pages called a branch commit a revision of main | The pages name the revision alone. The brief says that a merge commit makes it a main revision. A squash or rebase would move it |
+| Note: the disk failure had no owner | HF-103, [above](#failure-seen-on-the-way) |
+| Note: no policy-admitted permit under a log name that is too long | A case in `one_byte_longer_refuses_before_commit` |
+| Note: a path with U+2028 or U+202E is printed as it is inside its quotes | Not changed. It is older than this run and the message stays one line |
+
+Mutations, each on a disposable copy whose unchanged exec and ledger suites passed first:
+
+| Mutation | Result |
+| --- | --- |
+| A v1 ledger is refused as `PreRevocation` | All three `transition_required_tests` fail. With their text from `900ed10` all three pass |
+| A pre-revocation ledger is refused as `TransitionRequired` | All three fail |
+| `self.keep(kept)` in `anchored_trust.rs` becomes `let _ = kept` | `in_memory_checkpoint_of_an_admitted_permit_is_kept` fails, the other 18 of the suite pass |
+| A policy-bound permit commits when its record cannot be staged | `one_byte_longer_refuses_before_commit` fails, the other 7 of the suite pass |
+
+Gates on a clean clone at the evidence revision:
+
+| Check | Result |
+| --- | --- |
+| Format, clippy with default and all features | Clean |
+| Core without default features: check, `thumbv7em-none-eabihf` check, clippy, tests | Clean, 282 passed |
+| `cargo test --workspace --locked`, memory (tmpfs) and disk (ext4) | Exit 0 twice. 1424 passed, 0 failed, 0 ignored in each |
+| The same with `--all-features` | Exit 0 twice. 1443 passed, 0 failed, 0 ignored in each |
+| `plugins/tests/test-hooks.sh`, `scripts/test-packaging.sh` with umask 022 | Exit 0. 40 and 14 passed |
+
+The one more passed test than at `900ed10` is the new one; every other test name is the same. The races ran as part of the four suites, and their counts were not taken again. The earlier programs and the HF-108 capture were not run again, since no program or script changed. Coverage was not measured again: no production line changed, and the test edits only add calls. The review packet check gave the same `passed=9 failed=1 not_verified=5`.
 
 ## Delivery on `d02429f`
 
