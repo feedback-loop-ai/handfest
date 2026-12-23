@@ -1,17 +1,18 @@
 //! The one evaluation transaction of [`SqliteLedger`], with and without an operator trust policy.
 
+use handfest_core::revocation_auth::RevocationAuthenticator;
 use handfest_core::trust::{GateInputs, TrustBinding, TrustRuling};
 
 use super::{
     apply_quota_updates, authorize_with_revocations, collect_verified_chain_hashes_in_conn,
-    commit_tx_or_rollback_guard, compute_quota_updates, insert_receipt, load_latest_receipt_hash,
-    load_quota_snapshot, verify_and_load_revocations, verify_schema_integrity, AtomicEvalRequest,
-    DecisionReceipt, LedgerChainHashes, LedgerError, MandateId, SqliteLedger, TransactionBehavior,
-    Verdict,
+    commit_tx_or_rollback_guard, compute_quota_updates, insert_receipt,
+    load_authenticated_revocations, load_latest_receipt_hash, load_quota_snapshot,
+    verify_schema_integrity, AtomicEvalRequest, DecisionReceipt, LedgerChainHashes, LedgerError,
+    MandateId, SqliteLedger, TransactionBehavior, Verdict,
 };
 use crate::{TransactionalTrustPolicyLedger, TrustPolicyLedger};
 
-impl TrustPolicyLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> TrustPolicyLedger for SqliteLedger<A> {
     fn evaluate_and_record_with_trust(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -22,7 +23,7 @@ impl TrustPolicyLedger for SqliteLedger {
     }
 }
 
-impl TransactionalTrustPolicyLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> TransactionalTrustPolicyLedger for SqliteLedger<A> {
     fn evaluate_and_record_atomic_with_trust<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -44,9 +45,10 @@ impl TransactionalTrustPolicyLedger for SqliteLedger {
 }
 
 /// Rules on `eval` inside one `BEGIN EXCLUSIVE` transaction, under `binding` when there is one,
-/// and records the receipt. Only a permit is charged.
-pub(super) fn evaluate_in_transaction<P, G, FPre, FPost>(
-    ledger: &mut SqliteLedger,
+/// and records the receipt. Every stored revocation is authenticated first, so one that fails
+/// refuses the call before any receipt or charge. Only a permit is charged.
+pub(super) fn evaluate_in_transaction<A: RevocationAuthenticator, P, G, FPre, FPost>(
+    ledger: &mut SqliteLedger<A>,
     eval: AtomicEvalRequest<'_>,
     binding: Option<&TrustBinding>,
     before_insert: FPre,
@@ -72,7 +74,7 @@ where
     let prev_receipt_hash = load_latest_receipt_hash(&tx)?;
     let chain_ids: Vec<MandateId> = eval.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
     let usage = load_quota_snapshot(&tx, &chain_ids)?;
-    let (_, mut revocations) = verify_and_load_revocations(&tx)?;
+    let mut revocations = load_authenticated_revocations(&tx, &ledger.authenticator)?;
     revocations.extend_from(eval.extra_revocations);
 
     let inputs = GateInputs {

@@ -1,15 +1,17 @@
 //! Tamper-evident hash-chained SQLite persistence and integrity verification for revocations.
 
 use handfest_core::ast::{KeyId, MandateId};
-use handfest_core::envelope;
+use handfest_core::envelope::{self, RawEnvelopeFields};
 use handfest_core::evidence::{
     check_revocation_binding, CheckedRevocationEnvelopeView, EnvelopeProofView,
+    EvidenceBindingError,
 };
-use handfest_core::gate::{VerifiedAnchorProof, VerifiedRevocation};
+use handfest_core::gate::{RevocationProofError, VerifiedAnchorProof, VerifiedRevocation};
 use handfest_core::revocation::{
     parse_canonical_revocation, render_canonical_revocation, validate_verified_revocation,
     RevocationId, RevocationSnapshot,
 };
+use handfest_core::revocation_auth::{RevocationAuthError, RevocationAuthenticator};
 use handfest_core::{ActorKind, AssuranceLevel};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
@@ -19,12 +21,38 @@ use crate::LedgerError;
 
 const REVOCATION_ENTRY_HASH_PREFIX: &[u8] = b"HANDFEST-REVOCATION-ENTRY-v1\0";
 
-/// Complete verified revocation envelope record persisted in a [`crate::ReceiptLedger`].
+/// Complete revocation envelope record persisted in a [`crate::ReceiptLedger`].
+///
+/// Structural: the row was well formed, canonical and correctly hash-chained when it was read.
+/// Reading it did not verify `signature_hex`, so `verified` carries no evidence attachment and
+/// must not enforce anything until a [`crate::RevocationAuthenticator`] accepts the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredRevocation {
     pub revocation_id: RevocationId,
     pub verified: VerifiedRevocation,
     pub signature_hex: String,
+}
+
+impl StoredRevocation {
+    /// Rebuilds the signed envelope fields of this record and passes them, with the signature
+    /// text, to `f`. This is the one place that turns a stored record back into signed fields.
+    pub fn with_envelope_fields<R>(&self, f: impl FnOnce(RawEnvelopeFields<'_>, &str) -> R) -> R {
+        let canonical_words = render_canonical_revocation(&self.verified.ast);
+        let proof = &self.verified.proof;
+        let signer_key = proof.signer_key.to_string();
+        f(
+            RawEnvelopeFields {
+                anchor_id: &proof.anchor_id,
+                assurance: format_assurance(proof.assurance),
+                actor_kind: format_actor_kind(proof.actor_kind),
+                signer_key: &signer_key,
+                valid_from: proof.valid_from,
+                valid_until: proof.valid_until,
+                canonical_words: &canonical_words,
+            },
+            &self.signature_hex,
+        )
+    }
 }
 
 struct EntryHashInput<'a> {
@@ -103,6 +131,27 @@ fn validate_signature_hex(raw: &str) -> Result<(), LedgerError> {
     })
 }
 
+/// Checks that evidence attached to `verified` binds the envelope of `canonical_words`,
+/// `verified.proof` and `signature_hex`.
+fn check_attached_evidence(
+    verified: &VerifiedRevocation,
+    canonical_words: &str,
+    signature_hex: &str,
+) -> Result<(), EvidenceBindingError> {
+    let view = CheckedRevocationEnvelopeView::new(
+        canonical_words,
+        EnvelopeProofView::from_proof(&verified.proof),
+        signature_hex,
+    )?;
+    check_revocation_binding(&view, verified)
+}
+
+fn invalid_proof_binding(seq: impl std::fmt::Display, err: &RevocationProofError) -> LedgerError {
+    LedgerError::Integrity(format!(
+        "revocation seq {seq}: invalid proof binding: {err}"
+    ))
+}
+
 /// Persists a validated revocation into the hash-chained `revocations` table inside `tx`.
 ///
 /// Idempotent when the exact same revocation envelope is already persisted; fails closed on any
@@ -118,13 +167,7 @@ pub(crate) fn record_revocation_tx(
 
     let canonical_words = render_canonical_revocation(&verified.ast);
     if verified.has_evidence_attachment() {
-        let view = CheckedRevocationEnvelopeView::new(
-            &canonical_words,
-            EnvelopeProofView::from_proof(&verified.proof),
-            signature_hex,
-        )
-        .map_err(|_| LedgerError::RevocationEvidenceBindingMismatch)?;
-        check_revocation_binding(&view, verified)
+        check_attached_evidence(verified, &canonical_words, signature_hex)
             .map_err(|_| LedgerError::RevocationEvidenceBindingMismatch)?;
     }
     let revocation_id_str = revocation_id.to_string();
@@ -236,20 +279,68 @@ fn load_latest_revocation_hash(tx: &Transaction<'_>) -> Result<Option<MandateId>
     }
 }
 
-/// Verifies `revocations` `seq` contiguity (`1..=count`), hash-chain continuity from genesis
-/// (`None`) to tip, every `entry_hash`, canonical `HANDFEST REVOKE v1` syntax and `RevocationId`,
-/// proof invariants, and `sqlite_sequence` high-water mark, returning all stored revocations and
-/// the corresponding [`RevocationSnapshot`].
+/// Loads every stored revocation inside `tx`, authenticates each one with `authenticator` and
+/// returns the snapshot that the same transaction decides on.
+///
+/// This is the only ledger function that builds a [`RevocationSnapshot`] from stored rows. All
+/// rows pass their structural checks before the first is authenticated. Rows are then
+/// authenticated in sequence, and the first that fails ends the operation with
+/// [`LedgerError::RevocationAuthentication`]: none is skipped, whatever it targets.
+pub(crate) fn load_authenticated_revocations<A: RevocationAuthenticator>(
+    tx: &Transaction<'_>,
+    authenticator: &A,
+) -> Result<RevocationSnapshot, LedgerError> {
+    let stored = verify_and_load_revocations(tx)?;
+    let mut snapshot = RevocationSnapshot::new();
+    for (seq, record) in (1u64..).zip(&stored) {
+        let authenticated = authenticate_record(record, authenticator).map_err(|source| {
+            LedgerError::RevocationAuthentication {
+                revocation_id: record.revocation_id,
+                seq,
+                source,
+            }
+        })?;
+        snapshot
+            .insert(authenticated)
+            .map_err(|err| invalid_proof_binding(seq, &err))?;
+    }
+    Ok(snapshot)
+}
+
+/// Authenticates one record and admits the authenticator's result only if it is the statement and
+/// proof of that record and any evidence it carries binds that exact envelope.
+fn authenticate_record<A: RevocationAuthenticator>(
+    record: &StoredRevocation,
+    authenticator: &A,
+) -> Result<VerifiedRevocation, RevocationAuthError> {
+    record.with_envelope_fields(|fields, signature_hex| {
+        let result = authenticator.authenticate_revocation(fields, signature_hex)?;
+        if result != record.verified {
+            return Err(RevocationAuthError::ResultMismatch);
+        }
+        if result.has_evidence_attachment() {
+            check_attached_evidence(&result, fields.canonical_words, signature_hex)
+                .map_err(|_| RevocationAuthError::ResultMismatch)?;
+        }
+        Ok(result)
+    })
+}
+
+/// Structurally verifies `revocations`: `seq` contiguity (`1..=count`), hash-chain continuity from
+/// genesis (`None`) to tip, every `entry_hash`, canonical `HANDFEST REVOKE v1` syntax and
+/// `RevocationId`, proof invariants, and the `sqlite_sequence` high-water mark.
+///
+/// Signatures are not checked, so this returns records and never a [`RevocationSnapshot`].
 pub(crate) fn verify_and_load_revocations(
     conn: &Connection,
-) -> Result<(Vec<StoredRevocation>, RevocationSnapshot), LedgerError> {
+) -> Result<Vec<StoredRevocation>, LedgerError> {
     verify_and_load_revocations_inner(conn, None)
 }
 
 pub(crate) fn verify_and_load_revocations_inner(
     conn: &Connection,
     mut collect_entry_hashes: Option<&mut Vec<[u8; 32]>>,
-) -> Result<(Vec<StoredRevocation>, RevocationSnapshot), LedgerError> {
+) -> Result<Vec<StoredRevocation>, LedgerError> {
     let mut stmt = conn.prepare(
         "SELECT seq, prev_entry_hash, entry_hash, revocation_id, canonical_words,
                 anchor_id, assurance, actor_kind, signer_key,
@@ -261,7 +352,6 @@ pub(crate) fn verify_and_load_revocations_inner(
     let mut expected_prev: Option<MandateId> = None;
     let mut expected_seq: i64 = 1;
     let mut stored = Vec::new();
-    let mut snapshot = RevocationSnapshot::new();
 
     while let Some(row) = rows.next()? {
         let seq = col_i64(row, 0, "revocations.seq")?;
@@ -271,11 +361,8 @@ pub(crate) fn verify_and_load_revocations_inner(
             )));
         }
         let (entry_hash, record) = reconstruct_and_verify_revocation_row(row, seq, expected_prev)?;
-        snapshot.insert(record.verified.clone()).map_err(|err| {
-            LedgerError::Integrity(format!(
-                "revocation seq {seq}: invalid proof binding: {err}"
-            ))
-        })?;
+        validate_verified_revocation(&record.verified)
+            .map_err(|err| invalid_proof_binding(seq, &err))?;
         stored.push(record);
         if let Some(hashes) = collect_entry_hashes.as_deref_mut() {
             hashes.push(*entry_hash.as_bytes());
@@ -285,7 +372,7 @@ pub(crate) fn verify_and_load_revocations_inner(
     }
 
     verify_sqlite_sequence_hwm(conn, "revocations", expected_seq - 1)?;
-    Ok((stored, snapshot))
+    Ok(stored)
 }
 
 fn reconstruct_and_verify_revocation_row(

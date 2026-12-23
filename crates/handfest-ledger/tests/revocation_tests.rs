@@ -17,6 +17,10 @@ use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
 
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
+
 fn ts(s: &str) -> i64 {
     parse_rfc3339_utc(s).expect("valid timestamp")
 }
@@ -86,7 +90,9 @@ fn build_verified_revocation(
 fn persisted_revocation_enforces_atomically_without_consuming_quota() {
     let dir = tempfile::TempDir::new().unwrap();
     let db_path = dir.path().join("ledger.sqlite");
-    let mut ledger = SqliteLedger::open(&db_path).unwrap();
+    let mut ledger = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
 
     let (alice, _agent, chain, req) = build_chain_with_quota();
     let m0_id = chain[0].ast.mandate_id();
@@ -348,7 +354,9 @@ fn record_denial_with_revocations_enforces_precedence_and_tamper() {
 
     let dir = tempfile::TempDir::new().unwrap();
     let db_path = dir.path().join("denial_rev.sqlite");
-    let mut ledger = SqliteLedger::open(&db_path).unwrap();
+    let mut ledger = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
 
     let (reason_ok, rec_ok) = ReceiptLedger::record_denial_with_revocations(
         &mut ledger,
@@ -415,7 +423,9 @@ fn record_denial_with_revocations_enforces_precedence_and_tamper() {
     .unwrap();
     drop(raw);
 
-    let mut tampered = SqliteLedger::open_existing(&db_path).unwrap();
+    let mut tampered = SqliteLedger::open_existing(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
     let err = tampered
         .record_denial_with_revocations(
             &chain,
@@ -515,7 +525,7 @@ mod hf107_ledger_compat {
     }
 
     fn assert_pinned_row_duplicate_and_conflict(
-        ledger: &mut SqliteLedger,
+        ledger: &mut SqliteLedger<UnverifiedStandIn>,
         row: &handfest_ledger::StoredRevocation,
     ) {
         // Exact idempotent duplicate succeeds; different signature on same ID conflicts!
@@ -533,7 +543,7 @@ mod hf107_ledger_compat {
         ));
     }
 
-    fn assert_pinned_row_rulings(ledger: &mut SqliteLedger) {
+    fn assert_pinned_row_rulings(ledger: &mut SqliteLedger<UnverifiedStandIn>) {
         // Evaluate historical grant before (1795543199 -> Permit) and at cutoff (1795543200 -> Revoked)
         let g_words = "HANDFEST v1\nFROM human \"Élodie🌲\" (key: ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc)\nTO agent \"brokkr:hf107-agent\" (key: ed25519:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565)\nDELEGATION max 1 hop\nALLOW git.pr.merge\nON repo \"feedback-loop-ai/*\"\nWHERE context.time >= 2026-11-24T17:00:00Z\n  AND context.time < 2026-11-25T01:00:00Z\n  AND resource.author == \"valentin\"\nLIMIT 2 calls\n";
         let g_ast = parse_canonical(g_words).unwrap();
@@ -594,7 +604,9 @@ mod hf107_ledger_compat {
             .execute_batch(PINNED_SQL)
             .unwrap();
 
-        let mut ledger = SqliteLedger::open(&db).unwrap();
+        let mut ledger = SqliteLedger::open(&db)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn);
         let hashes = ledger.verified_chain_hashes().unwrap();
         assert_eq!(hashes.revocation_hashes.len(), 1);
         assert_eq!(
@@ -914,7 +926,7 @@ mod duplicate_cutoffs {
 
         fn snapshot(
             &self,
-            ledger: &mut SqliteLedger,
+            ledger: &mut SqliteLedger<UnverifiedStandIn>,
             first: usize,
             persist: bool,
         ) -> RevocationSnapshot {
@@ -932,7 +944,7 @@ mod duplicate_cutoffs {
 
         fn decide(
             &self,
-            ledger: &mut SqliteLedger,
+            ledger: &mut SqliteLedger<UnverifiedStandIn>,
             files: &RevocationSnapshot,
             now: i64,
             early: bool,
@@ -960,7 +972,7 @@ mod duplicate_cutoffs {
 
         fn assert_pair(
             &self,
-            ledger: &mut SqliteLedger,
+            ledger: &mut SqliteLedger<UnverifiedStandIn>,
             files: &RevocationSnapshot,
             time: i64,
             deny: Option<&str>,
@@ -1002,7 +1014,7 @@ mod duplicate_cutoffs {
             }
         }
 
-        fn assert_denial_only_receipts(&self, ledger: &SqliteLedger) {
+        fn assert_denial_only_receipts<A>(&self, ledger: &SqliteLedger<A>) {
             let expected = Verdict::Deny {
                 reason: self.reason.clone(),
             };
@@ -1018,7 +1030,9 @@ mod duplicate_cutoffs {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(file_name);
             {
-                let mut ledger = SqliteLedger::open(&path).unwrap();
+                let mut ledger = SqliteLedger::open(&path)
+                    .unwrap()
+                    .with_revocation_authenticator(UnverifiedStandIn);
                 let files = self.snapshot(&mut ledger, 0, false);
                 self.assert_pair(&mut ledger, &files, 1500, Some(self.reason.as_str()));
             }
@@ -1033,7 +1047,9 @@ mod duplicate_cutoffs {
         for case in [Case::new(false), Case::new(true)] {
             for (first, persist) in [(0, false), (1, false), (0, true), (1, true)] {
                 for time in [BEFORE, 300, 480, GAP, 900] {
-                    let mut ledger = SqliteLedger::open_in_memory().unwrap();
+                    let mut ledger = SqliteLedger::open_in_memory()
+                        .unwrap()
+                        .with_revocation_authenticator(UnverifiedStandIn);
                     let files = case.snapshot(&mut ledger, first, persist);
                     case.assert_pair(
                         &mut ledger,
@@ -1043,7 +1059,9 @@ mod duplicate_cutoffs {
                     );
                     assert_eq!(ledger.verify_integrity().unwrap(), 2);
                 }
-                let mut ledger = SqliteLedger::open_in_memory().unwrap();
+                let mut ledger = SqliteLedger::open_in_memory()
+                    .unwrap()
+                    .with_revocation_authenticator(UnverifiedStandIn);
                 let files = case.snapshot(&mut ledger, first, persist);
                 case.assert_pair(&mut ledger, &files, 1500, Some(case.reason.as_str()));
                 case.assert_denial_only_receipts(&ledger);
@@ -1059,7 +1077,9 @@ mod duplicate_cutoffs {
             for first in [0, 1] {
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("restart.sqlite");
-                let mut ledger = SqliteLedger::open(&path).unwrap();
+                let mut ledger = SqliteLedger::open(&path)
+                    .unwrap()
+                    .with_revocation_authenticator(UnverifiedStandIn);
                 let files = case.snapshot(&mut ledger, first, true);
                 let stored = &case.proofs[first];
                 let id = stored.ast.revocation_id();
@@ -1075,7 +1095,9 @@ mod duplicate_cutoffs {
                 );
                 case.assert_pair(&mut ledger, &files, GAP, Some(&case.reason));
                 drop(ledger);
-                let mut reopened = SqliteLedger::open_existing(&path).unwrap();
+                let mut reopened = SqliteLedger::open_existing(&path)
+                    .unwrap()
+                    .with_revocation_authenticator(UnverifiedStandIn);
                 case.assert_pair(&mut reopened, &files, GAP, Some(&case.reason));
                 case.assert_pair(
                     &mut reopened,
@@ -1097,7 +1119,9 @@ mod duplicate_cutoffs {
         let case = Case::new(false);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("damaged.sqlite");
-        let mut ledger = SqliteLedger::open(&path).unwrap();
+        let mut ledger = SqliteLedger::open(&path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn);
         let files = case.snapshot(&mut ledger, 1, true);
         assert_eq!(
             case.decide(&mut ledger, &files, at(BEFORE), false)
@@ -1111,7 +1135,9 @@ mod duplicate_cutoffs {
             .unwrap()
             .execute("UPDATE revocations SET seq=2 WHERE seq=1", [])
             .unwrap();
-        let mut ledger = SqliteLedger::open_existing(&path).unwrap();
+        let mut ledger = SqliteLedger::open_existing(&path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn);
         for early in [false, true] {
             let err = case
                 .decide(&mut ledger, &files, at(GAP), early)
@@ -1129,7 +1155,9 @@ mod duplicate_cutoffs {
         let case = Case::new(false);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("usage.sqlite");
-        let mut ledger = SqliteLedger::open(&path).unwrap();
+        let mut ledger = SqliteLedger::open(&path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn);
         let files = case.snapshot(&mut ledger, 1, true);
         assert_eq!(
             case.decide(&mut ledger, &files, at(BEFORE), false)
