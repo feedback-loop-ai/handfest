@@ -14,7 +14,9 @@ use rustix::io::Errno;
 
 use super::tmux_control::send_protected;
 use super::tmux_deadline::paths::{CONFIRMATION_FILE, DISPLAY_FILE, RESULT_FILE};
-use super::tmux_deadline::{AttemptPaths, Clock, Owner, Pending, PopupPaths, Role, Tick};
+use super::tmux_deadline::{
+    AttemptPaths, Clock, Owner, Pending, PopupPaths, Role, Tick, POLL_INTERVAL,
+};
 use super::tmux_foreground::run_foreground;
 use super::tmux_input::PopupDecision;
 use super::tmux_lifetime::ExclusiveLock;
@@ -308,6 +310,17 @@ pub(crate) enum Received {
     Closed,
 }
 
+/// Why a role never used its activation, and whether the complete record arrived nevertheless.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unactivated {
+    pub(crate) failure: RoleFailure,
+    pub(crate) was_received: bool,
+}
+
+fn decode_activation(bytes: &[u8]) -> Option<[u8; 16]> {
+    bytes.strip_prefix(&[ACTIVATION_TAG])?.try_into().ok()
+}
+
 /// One end of a private channel.
 #[derive(Debug)]
 pub(crate) struct Channel(OwnedFd);
@@ -374,25 +387,28 @@ impl Channel {
         self.send(&record.encode())
     }
 
-    /// Reads exactly `length` bytes before the role limit.
-    fn read_exact(
+    /// Fills `bytes` up to `length` before the role limit. A failure keeps what arrived.
+    fn fill(
         &self,
         env: &RoleEnv,
+        bytes: &mut Vec<u8>,
         length: usize,
         check: &mut dyn FnMut() -> Result<(), RoleFailure>,
-    ) -> Result<Vec<u8>, RoleFailure> {
-        let mut bytes = Vec::new();
+    ) -> Result<(), RoleFailure> {
         while bytes.len() < length {
             check()?;
             let received = self.receive(length - bytes.len());
+            if let Ok(Received::Bytes(more)) = &received {
+                bytes.extend_from_slice(more);
+            }
             env.require_time()?;
             match received? {
                 Received::Nothing => env.clock.pause(env.limit),
-                Received::Bytes(more) => bytes.extend_from_slice(&more),
+                Received::Bytes(_) => {}
                 Received::Closed => return Err(RoleFailure::Cancelled),
             }
         }
-        Ok(bytes)
+        Ok(())
     }
 
     /// Reads the queued prelude and shortens the role limit to the inherited one.
@@ -401,7 +417,8 @@ impl Channel {
         env: &mut RoleEnv,
         check: &mut dyn FnMut() -> Result<(), RoleFailure>,
     ) -> Result<Prelude, RoleFailure> {
-        let bytes = self.read_exact(env, PRELUDE_BYTES, check)?;
+        let mut bytes = Vec::new();
+        self.fill(env, &mut bytes, PRELUDE_BYTES, check)?;
         let prelude = Prelude::decode(&bytes, env.paths.deadline())
             .ok_or_else(|| protocol_error("the deadline record is invalid"))?;
         env.limit = env.limit.min(prelude.limit);
@@ -415,11 +432,42 @@ impl Channel {
         env: &RoleEnv,
         check: &mut dyn FnMut() -> Result<(), RoleFailure>,
     ) -> Result<[u8; 16], RoleFailure> {
-        let bytes = self.read_exact(env, ACTIVATION_BYTES, check)?;
-        bytes
-            .strip_prefix(&[ACTIVATION_TAG])
-            .and_then(|challenge| challenge.try_into().ok())
-            .ok_or_else(|| protocol_error("the activation record is invalid"))
+        self.settle_activation(env, check, &mut Vec::new())
+    }
+
+    /// Waits like [`Self::await_activation`] and leaves the received part in `bytes`.
+    fn settle_activation(
+        &self,
+        env: &RoleEnv,
+        check: &mut dyn FnMut() -> Result<(), RoleFailure>,
+        bytes: &mut Vec<u8>,
+    ) -> Result<[u8; 16], RoleFailure> {
+        self.fill(env, bytes, ACTIVATION_BYTES, check)?;
+        decode_activation(bytes).ok_or_else(|| protocol_error("the activation record is invalid"))
+    }
+
+    /// Waits for the activation and settles after a failure whether it arrived. The parent either
+    /// completes the record or closes the channel, so the answer has no limit of its own.
+    pub(crate) fn take_activation(
+        &self,
+        env: &RoleEnv,
+        check: &mut dyn FnMut() -> Result<(), RoleFailure>,
+    ) -> Result<[u8; 16], Unactivated> {
+        let mut bytes = Vec::new();
+        self.settle_activation(env, check, &mut bytes)
+            .map_err(|failure| {
+                while bytes.len() < ACTIVATION_BYTES {
+                    match self.receive(ACTIVATION_BYTES - bytes.len()) {
+                        Ok(Received::Nothing) => std::thread::sleep(POLL_INTERVAL),
+                        Ok(Received::Bytes(more)) => bytes.extend_from_slice(&more),
+                        Ok(Received::Closed) | Err(_) => break,
+                    }
+                }
+                Unactivated {
+                    failure,
+                    was_received: decode_activation(&bytes).is_some(),
+                }
+            })
     }
 
     pub(crate) fn activate(&self, challenge: [u8; 16]) -> Result<(), RoleFailure> {

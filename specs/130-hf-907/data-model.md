@@ -270,6 +270,11 @@ When recovery receives A and immediately observes cancellation, close all worker
 
 The foreground alone owns the original duplicates and independent pre-A observations in that case. Require the actual recovery wait and independent identity, flags and terminal readback on every surviving shared endpoint against these originals before Z. Neither K alone nor zero launches proves equality. On missing originals, failed readback or mismatch withhold release and approval. If any stream operation began, use ordinary verified cleanup with actual retained originals. An incomplete snapshot without adequate proof leaves the reservation charged.
 
+The deadline can also pass while recovery still waits for A or captures its originals. Recovery then settles what happened before it exits:
+
+- Waiting for A: read on until the record is complete or the foreground closes the channel. A complete A allows the zero-operation proof and K. A missing, partial or foreign record writes no K. The foreground closes the channel on every failure path, so this wait ends with it.
+- Capturing: no worker can start any more. Wait at most 250 ms after the failure for the capture, then compare both streams with the recorded originals without changing them. Equality allows K. A failed or unfinished capture and any difference leave B, which keeps the reservation charged.
+
 ## Exit before admission
 
 For both supported routes bind one non-retried submission to exactly one foreground invocation in the trusted server. The retained reservation owner creates the ownership directory and both files before launch. Open against the confirmed private directory without following links and compare the original identities. The ownership paths survive publication retirement so a scheduled foreground can acknowledge refusal even if it runs for the first time after cancellation. Keep only the two bounded reservations. The owner retires the publication namespace on the original schedule regardless of these files. Never read or install any result under the ownership directory.

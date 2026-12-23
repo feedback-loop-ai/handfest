@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use rustix::fs::OFlags;
 
-use super::tmux_control::fresh_token;
-use super::tmux_deadline::{AttemptPaths, Clock, Owner, Role, POLL_INTERVAL};
+use super::tmux_control::{fresh_token, CLEANUP_GRACE};
+use super::tmux_deadline::{AttemptPaths, Clock, Owner, Role, Waited, POLL_INTERVAL};
 use super::tmux_lifetime::{ServerState, StateLock, STATE_FILE};
 use super::tmux_managed::{Channel, Prelude, Record, RoleEnv, RoleFailure, TailProof};
 use super::tmux_managed_cleanup::{
     await_owner, distinct_challenge, open_private, role_process, Completion, Dismissal, Draw,
     FinalWait, LeaseProbe, LeaseWatch, SpawnRole, Supervised,
 };
-use super::tmux_modes::{Restoration, StreamSnapshot};
+use super::tmux_modes::{Faults, Restoration, StreamSnapshot};
 use super::tmux_stream_identity::FileId;
 use super::tmux_stream_owner::{standard_streams, OpenStreams};
 
@@ -108,7 +108,18 @@ impl Joined {
         let state = Owner::start("handfest-recovery-state", state).map_err(RoleFailure::failed)?;
         let lease = LeaseWatch::start(probe)?;
         channel.report(Record::State(id))?;
-        let challenge = channel.await_activation(env, &mut || dismissal.check())?;
+        let taken = channel.take_activation(env, &mut || dismissal.check());
+        let challenge = match taken {
+            Ok(challenge) => challenge,
+            Err(unused) => {
+                if unused.was_received {
+                    // The foreground relies on this record once it activated. No stream was
+                    // touched and no worker can exist any more.
+                    record_cleanup(&state)?;
+                }
+                return Err(unused.failure);
+            }
+        };
         Ok(Self {
             prelude,
             state,
@@ -169,7 +180,11 @@ impl Recovery<'_> {
             record_cleanup(&state)?;
             return Err(failure);
         }
-        let streams = self.retain_streams(streams)?;
+        let (streams, captured) = self.retain_streams(streams)?;
+        if let Err(failure) = captured {
+            // No worker can exist any more, so the originals must only be found unchanged.
+            return conclude(&state, Err(failure), compare(self.env, &streams));
+        }
         let spawn = spawn_worker(self.env);
         let launched = distinct_challenge(challenge, draw)
             .and_then(|distinct| Supervised::launch(self.env, prelude, spawn, distinct));
@@ -188,8 +203,12 @@ impl Recovery<'_> {
         conclude(&state, result, restore(&streams))
     }
 
-    /// Records the original stream state on a retained owner. Nothing is changed yet.
-    fn retain_streams(&self, streams: OpenStreams) -> Result<RetainedStreams, RoleFailure> {
+    /// Records the original stream state on a retained owner. Nothing is changed yet. A failure
+    /// leaves the owner, which may still finish its record.
+    fn retain_streams(
+        &self,
+        streams: OpenStreams,
+    ) -> Result<(RetainedStreams, Result<(), RoleFailure>), RoleFailure> {
         let owner = Owner::start("handfest-recovery-streams", None).map_err(RoleFailure::failed)?;
         let adapter = Arc::clone(&self.env.adapter);
         let captured = owner.request(
@@ -202,8 +221,8 @@ impl Recovery<'_> {
                 Ok(())
             },
         );
-        self.env.settle(&captured, &mut || self.check())??;
-        Ok(owner)
+        let settled = self.env.settle(&captured, &mut || self.check());
+        Ok((owner, settled.and_then(|captured| captured)))
     }
 
     fn supervise(
@@ -243,6 +262,22 @@ fn restore(streams: &RetainedStreams) -> Restoration {
     await_owner(&restored)
         .flatten()
         .unwrap_or_else(|| Restoration::Failed("popup stream owner ended".to_string()))
+}
+
+/// Compares the streams with their originals behind a capture that the role stopped waiting for. A
+/// capture may never return, so this ends one cleanup grace after the failure. Without a complete record nothing
+/// is proven.
+fn compare(env: &RoleEnv, streams: &RetainedStreams) -> Restoration {
+    let end = env.clock.now().plus(CLEANUP_GRACE);
+    let compared = streams.request(&env.clock, |retained| {
+        retained
+            .as_ref()
+            .map(|snapshot| snapshot.verify(Faults::default()))
+    });
+    match compared.wait(&env.clock, end.unwrap_or(env.limit)) {
+        Waited::Ready(Some(restoration)) => restoration,
+        _ => Restoration::Failed("popup streams were not recorded".to_string()),
+    }
 }
 
 /// Records verified cleanup, then selects the report. Only a buffered-tail denial survives the loss
@@ -298,7 +333,10 @@ mod tests {
     use rustix::io::Errno;
 
     use super::*;
-    use crate::tests::{claimed, spawned, Attempt, Child, Peer, Play, Terminal};
+    use crate::tests::{
+        claimed, eventually, prelude, spawned, Attempt, Child, Peer, Play, Terminal,
+    };
+    use crate::tmux::tmux_deadline::Tick;
     use crate::tmux::tmux_modes::{DescriptorAdapter, SystemDescriptors};
 
     /// Runs a recovery with the challenge `A` on `terminal` and returns its report and status.
@@ -407,5 +445,117 @@ mod tests {
         let ready = Record::Ready([b'A'; 16]);
         assert_eq!(finished, (vec![ready, Record::Failed(1)], 1));
         assert_eq!(attempt.state(), "K", "the cleanup itself was verified");
+    }
+
+    /// Attempt whose clock only the test moves, with its job already claimed.
+    fn claimed_on_controlled_clock() -> (Attempt, Clock) {
+        let clock = Clock::controlled(1_000, false);
+        let attempt = Attempt::new(clock.clone(), Tick::from_ns(2_000_000_000));
+        attempt.claim();
+        (attempt, clock)
+    }
+
+    /// Recovery that must neither open a stream nor start a worker.
+    fn untouched(attempt: &Attempt) -> Child {
+        let env = attempt.env(Arc::new(SystemDescriptors));
+        Child::start(attempt, move |channel| {
+            let io = RecoveryIo {
+                channel,
+                streams: Box::new(|| panic!("streams stay untouched")),
+                spawn_worker: Box::new(|_| panic!("no worker starts")),
+                draw: fresh_token,
+            };
+            serve_recovery(env, io, &Dismissal::default())
+        })
+    }
+
+    #[test]
+    fn tmux_recovery_settles_an_activation_that_its_deadline_overtakes() {
+        let expired = || (vec![Record::Failed(143)], 143);
+        // Parts of the record that arrive after the deadline, before the parent gives up.
+        let whole = [b'A'; 17];
+        for (label, parts, state) in [
+            ("whole", vec![&whole[..]], "K"),
+            ("in two parts", vec![&whole[..5], &whole[5..]], "K"),
+            ("never", vec![], "B"),
+            ("incomplete", vec![&whole[..16]], "B"),
+            ("foreign", vec![&[b'B'; 17][..]], "B"),
+        ] {
+            let (attempt, clock) = claimed_on_controlled_clock();
+            let child = untouched(&attempt);
+            let lock = attempt.paths.root().join("control");
+            child.parent.send(&prelude(attempt.limit.ns(), &lock));
+            assert_eq!(child.parent.receive(17).len(), 17, "{label}");
+            clock.set_ns(attempt.limit.ns());
+            // Several samples behind the deadline end the timely wait.
+            let seen = clock.samples();
+            eventually("late sample", || clock.samples() > seen);
+            std::thread::sleep(POLL_INTERVAL * 4);
+            for part in parts {
+                child.parent.send(part);
+                std::thread::sleep(POLL_INTERVAL * 2);
+            }
+            let settled = child.settle();
+            assert_eq!(settled, expired(), "{label}");
+            assert_eq!(attempt.state(), state, "{label}");
+        }
+    }
+
+    /// Changes what a later comparison finds.
+    struct Drifting(AtomicBool);
+
+    impl DescriptorAdapter for Drifting {
+        fn flags(&self, fd: &OwnedFd) -> Result<OFlags, Errno> {
+            let flags = SystemDescriptors.flags(fd)?;
+            let drifts = self.0.load(Ordering::SeqCst);
+            Ok(if drifts {
+                flags ^ OFlags::APPEND
+            } else {
+                flags
+            })
+        }
+
+        fn attributes(&self, fd: &OwnedFd) -> Result<rustix::termios::Termios, Errno> {
+            let attributes = SystemDescriptors.attributes(fd);
+            self.0.store(true, Ordering::SeqCst);
+            attributes
+        }
+    }
+
+    #[test]
+    fn tmux_recovery_settles_a_capture_that_its_deadline_overtakes() {
+        let system = || Arc::new(SystemDescriptors) as Arc<dyn DescriptorAdapter>;
+        for (label, adapter, opens, state) in [
+            ("unchanged", system(), true, "K"),
+            ("unopened", system(), false, "B"),
+            (
+                "changed",
+                Arc::new(Drifting(AtomicBool::new(false))),
+                true,
+                "B",
+            ),
+        ] {
+            let ((attempt, clock), terminal) = (claimed_on_controlled_clock(), Terminal::open());
+            let before = terminal.settings();
+            let (streams, limit) = (terminal.streams(), attempt.limit);
+            let change = move |io: &mut RecoveryIo| {
+                io.streams = Box::new(move || {
+                    // The recovery gives up while its streams are still being opened.
+                    clock.set_ns(limit.ns());
+                    std::thread::sleep(POLL_INTERVAL * 10);
+                    let opened = streams();
+                    if opens {
+                        opened
+                    } else {
+                        Err(io::Error::from(Errno::MFILE))
+                    }
+                });
+            };
+            let dismissal = Dismissal::default();
+            let finished = recover(&attempt, &terminal, adapter, change, no_worker(), dismissal);
+            assert_eq!(finished, (vec![Record::Failed(143)], 143), "{label}");
+            assert_eq!(attempt.state(), state, "{label}");
+            assert_eq!(terminal.settings(), before, "{label}");
+        }
     }
 }

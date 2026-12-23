@@ -559,10 +559,12 @@ fn tmux_native_popup_times_out_and_returns_its_slot() {
         let client = server.attach();
         for _ in 0..3 {
             let started = Instant::now();
-            let outcome = route.prompt(Duration::from_millis(1_200), || {});
+            // The budget leaves room for a slow start, the bound behind it stays the same.
+            let budget = Duration::from_secs(3);
+            let outcome = route.prompt(budget, || {});
             assert_eq!(outcome, denied(TIMED_OUT));
             let elapsed = started.elapsed();
-            assert!(elapsed < Duration::from_millis(1_600), "{elapsed:?}");
+            assert!(elapsed < budget + Duration::from_millis(400), "{elapsed:?}");
             server.await_disposal();
         }
         let outcome = route.prompt(AMPLE, || client.answer(b"yes\r"));

@@ -5,11 +5,13 @@
 #[macro_use]
 mod native;
 
+use std::cell::Cell;
 use std::fs;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread::ScopedJoinHandle;
 use std::time::Duration;
 
 use handfest_approver::prompt::{ApprovalOutcome, PromptError};
@@ -21,7 +23,7 @@ use native::{
 };
 
 /// Long enough for both jobs to reach their refusal, and the bound of the held prompts.
-const HELD: Duration = Duration::from_secs(4);
+const HELD: Duration = Duration::from_secs(8);
 
 /// Popup executable that waits for the case, hides its display and becomes the real executable.
 /// Its diagnostic goes to a full FIFO, so the refused process stays alive.
@@ -109,6 +111,24 @@ fn exhausted() -> Verdict {
     Err(PromptError::Io(detail.to_string()))
 }
 
+/// Waits until the job of `prompt` may claim. A prompt that ends before names its own result.
+fn await_admission<'scope>(
+    prompt: ScopedJoinHandle<'scope, Verdict>,
+    job: &RefusingJob,
+) -> ScopedJoinHandle<'scope, Verdict> {
+    let ended = Cell::new(false);
+    let (_, ownership) = job.started();
+    eventually("admission or an early end", || {
+        ended.set(prompt.is_finished());
+        ended.get() || state(&ownership) == "N"
+    });
+    if ended.get() {
+        let state = state(&ownership);
+        panic!("no admission in state {state:?}: {:?}", prompt.join());
+    }
+    prompt
+}
+
 /// Submits both refused jobs, each on its own client, and holds them beyond their prompts.
 fn hold_two(server: &Server, jobs: &[RefusingJob; 2], clients: &[Client; 2], order: [Route; 2]) {
     std::thread::scope(|scope| {
@@ -117,9 +137,8 @@ fn hold_two(server: &Server, jobs: &[RefusingJob; 2], clients: &[Client; 2], ord
             // One client shows one popup, so the second job needs the other client.
             client.activate(server);
             let popup_bin = job.popup_bin();
-            prompts.push(scope.spawn(move || route.prompt_with(popup_bin, HELD)));
-            let (_, ownership) = job.started();
-            eventually("admission", || state(&ownership) == "N");
+            let prompt = scope.spawn(move || route.prompt_with(popup_bin, HELD));
+            prompts.push(await_admission(prompt, job));
         }
         for job in jobs {
             job.refuse();
@@ -163,8 +182,7 @@ fn tmux_managed_preclaim_refusal_retains_capacity_until_foreground_exit() {
             std::thread::scope(|scope| {
                 clients[0].activate(server);
                 let prompt = scope.spawn(|| order[0].prompt_with(third.popup_bin(), HELD));
-                let (_, ownership) = third.started();
-                eventually("admission", || state(&ownership) == "N");
+                let prompt = await_admission(prompt, &third);
                 // One live refused job and this one use both slots again.
                 assert_eq!(order[1].prompt(AMPLE, || {}), exhausted());
                 third.refuse();

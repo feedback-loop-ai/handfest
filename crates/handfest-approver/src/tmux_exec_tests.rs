@@ -283,7 +283,7 @@ fn cli_parses_webauthn_p256_and_its_biometric_key_alias() {
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-fn eventually(what: &str, condition: impl Fn() -> bool) {
+pub(super) fn eventually(what: &str, condition: impl Fn() -> bool) {
     let started = Instant::now();
     while !condition() {
         assert!(started.elapsed() < PATIENCE, "{what} never happened");
@@ -309,7 +309,7 @@ pub(super) struct Attempt {
     _base: tempfile::TempDir,
     pub(super) paths: AttemptPaths,
     pub(super) clock: Clock,
-    limit: Tick,
+    pub(super) limit: Tick,
     pub(super) lease: File,
 }
 
@@ -361,6 +361,11 @@ impl Attempt {
     fn ownership(&self) -> PathBuf {
         let root = self.paths.root();
         root.with_file_name(self.paths.ownership_name())
+    }
+
+    /// Leaves the record of a claimed job.
+    pub(super) fn claim(&self) {
+        fs::write(self.ownership().join("server.state"), b"B").unwrap();
     }
 
     pub(super) fn state(&self) -> String {
@@ -1761,7 +1766,7 @@ fn tmux_foreground_leaves_the_streams_when_their_lock_owner_is_lost() {
 
 /// Child role of a test on its own thread with the parent end of its channel.
 pub(super) struct Child {
-    parent: Peer,
+    pub(super) parent: Peer,
     running: JoinHandle<u8>,
 }
 
@@ -1818,6 +1823,12 @@ impl Child {
         self.parent.send(&[&[b'A'; 17][..], more].concat());
     }
 
+    /// Closes the parent end for writing like a parent that gave up, then finishes.
+    pub(super) fn settle(self) -> (Vec<Record>, u8) {
+        rustix::net::shutdown(&self.parent.channel, rustix::net::Shutdown::Write).unwrap();
+        self.finish()
+    }
+
     /// Everything that the role reported and its exit status.
     pub(super) fn finish(self) -> (Vec<Record>, u8) {
         let status = self.running.join().unwrap();
@@ -1831,7 +1842,7 @@ impl Child {
 }
 
 /// Prelude with the attempt deadline and the lock at `path`.
-fn prelude(limit: u64, path: &Path) -> Vec<u8> {
+pub(super) fn prelude(limit: u64, path: &Path) -> Vec<u8> {
     let mut prelude = limit.to_be_bytes().to_vec();
     prelude.extend(&identified(b'L', path)[1..]);
     prelude
@@ -1908,7 +1919,7 @@ fn activated_recovery(
 
 pub(super) fn claimed() -> Attempt {
     let attempt = Attempt::ample();
-    fs::write(attempt.ownership().join("server.state"), b"B").unwrap();
+    attempt.claim();
     attempt
 }
 
