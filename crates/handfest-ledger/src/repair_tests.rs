@@ -8,8 +8,8 @@ use crate::log_files::faults::{self, Step};
 use crate::log_files::{published_path, set_aside_path};
 use crate::repair::{RepairRefusal, RepairStatus, StagedRecordFault};
 use crate::test_common::{
-    append, copy_fixture, fault_child_environment, file_digest, permit, published_copies, revoke,
-    run_fault_child, Site,
+    append, copy_fixture, fault_child_environment, file_digest, passed_in_own_process, permit,
+    published_copies, revoke, run_fault_child, Site,
 };
 use crate::{LedgerChainHashes, LedgerCheckpoint, LedgerError, UnpublishedState};
 
@@ -56,6 +56,12 @@ fn unpublished_revocation(appended: usize) -> (Site, Vec<u8>) {
 
 #[test]
 fn killed_repair_ends_like_an_uninterrupted_one() {
+    if passed_in_own_process(
+        module_path!(),
+        "killed_repair_ends_like_an_uninterrupted_one",
+    ) {
+        return;
+    }
     for appended in [0, 100, usize::MAX] {
         for step in PUBLISHING_STEPS {
             let length = unpublished_revocation(0).1.len();
@@ -102,6 +108,12 @@ fn unconfirmed_permit() -> (Site, Vec<u8>) {
 
 #[test]
 fn killed_set_aside_ends_like_an_uninterrupted_one() {
+    if passed_in_own_process(
+        module_path!(),
+        "killed_set_aside_ends_like_an_uninterrupted_one",
+    ) {
+        return;
+    }
     for (step, expected) in [
         (Step::RetainRename, RepairStatus::SetAside),
         (Step::RetainDirectorySync, RepairStatus::NothingToRepair),
@@ -129,6 +141,9 @@ fn killed_set_aside_ends_like_an_uninterrupted_one() {
 
 #[test]
 fn sync_failure_keeps_the_staged_record() {
+    if passed_in_own_process(module_path!(), "sync_failure_keeps_the_staged_record") {
+        return;
+    }
     for step in [Step::LogSync, Step::LogDirectorySync] {
         for found_published in [false, true] {
             let (site, line) = unpublished_revocation(0);
@@ -155,6 +170,9 @@ fn sync_failure_keeps_the_staged_record() {
 
 #[test]
 fn repairs_at_once_serialize() {
+    if passed_in_own_process(module_path!(), "repairs_at_once_serialize") {
+        return;
+    }
     let (site, line) = unpublished_revocation(0);
     let barrier = Barrier::new(2);
     let (ledger, log) = (&site.ledger, &site.log);
@@ -180,6 +198,9 @@ fn repairs_at_once_serialize() {
 
 #[test]
 fn repair_and_writer_at_once_serialize() {
+    if passed_in_own_process(module_path!(), "repair_and_writer_at_once_serialize") {
+        return;
+    }
     for _ in 0..8 {
         let (site, _) = unpublished_revocation(0);
         let barrier = Barrier::new(2);
@@ -213,6 +234,9 @@ fn repair_and_writer_at_once_serialize() {
 
 #[test]
 fn taken_target_names() {
+    if passed_in_own_process(module_path!(), "taken_target_names") {
+        return;
+    }
     // A set-aside name with the same bytes: only the staged file goes.
     let (site, line) = unconfirmed_permit();
     let target = set_aside_path(&site.log, &line);
@@ -257,6 +281,9 @@ fn taken_target_names() {
 
 #[test]
 fn repair_leaves_a_v1_ledger_as_it_is() {
+    if passed_in_own_process(module_path!(), "repair_leaves_a_v1_ledger_as_it_is") {
+        return;
+    }
     let site = Site::new();
     copy_fixture("v1_empty.sqlite", site.ledger.clone());
     let digest = file_digest(&site.ledger);
@@ -267,6 +294,12 @@ fn repair_leaves_a_v1_ledger_as_it_is() {
 
 #[test]
 fn failed_mode_change_moves_only_a_narrow_file() {
+    if passed_in_own_process(
+        module_path!(),
+        "failed_mode_change_moves_only_a_narrow_file",
+    ) {
+        return;
+    }
     for (mode, moves) in [(0o400, true), (0o640, false)] {
         let (site, line) = unpublished_revocation(0);
         let staged = site.staged().committed;
@@ -292,6 +325,12 @@ fn failed_mode_change_moves_only_a_narrow_file() {
 
 #[test]
 fn unpublished_write_is_repaired_from_its_own_files() {
+    if passed_in_own_process(
+        module_path!(),
+        "unpublished_write_is_repaired_from_its_own_files",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     let mut writer = site.strict();
     faults::fail_at(&[Step::Append]);

@@ -513,6 +513,33 @@ pub(crate) fn fault_child_environment() -> Option<(PathBuf, String, String)> {
     Some((PathBuf::from(dir), step, action))
 }
 
+/// Runs the calling in-crate test alone in a process of its own and returns `true` once it has
+/// passed there; in that process returns `false`, so that the test goes on.
+///
+/// The registry of open ledger files is process-wide and defers at most 64 descriptors while any
+/// handle is open, which many tests that open one ledger twice reach together.
+#[cfg(test)]
+pub(crate) fn passed_in_own_process(module: &str, test: &str) -> bool {
+    const ALONE: &str = "HF110_OWN_PROCESS";
+    if std::env::var_os(ALONE).is_some() {
+        return false;
+    }
+    let (_, module) = module.split_once("::").expect("a module path");
+    let name = format!("{module}::{test}");
+    let output = std::process::Command::new(std::env::current_exe().expect("test program"))
+        .args(["--exact", &name, "--nocapture"])
+        .env(ALONE, "1")
+        .output()
+        .expect("run the test alone");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && printed.contains("1 passed"),
+        "{name}: {printed}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
 /// Runs the test `child` of this binary in a process of its own and requires that it aborts.
 #[cfg(unix)]
 pub(crate) fn run_fault_child(child: &str, dir: &Path, step: &str, action: &str) {

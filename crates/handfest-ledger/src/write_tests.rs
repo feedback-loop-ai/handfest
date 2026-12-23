@@ -8,8 +8,8 @@ use handfest_core::ast::MandateId;
 use crate::log_files::faults::{self, Step};
 use crate::repair::{RepairRefusal, RepairStatus};
 use crate::test_common::{
-    fault_child_environment, permit, published_copies, request, revocation, revoke, rows,
-    run_fault_child, Site, NOW,
+    fault_child_environment, passed_in_own_process, permit, published_copies, request, revocation,
+    revoke, rows, run_fault_child, Site, NOW,
 };
 use crate::{
     LedgerError, ReceiptLedger, SqliteLedger, UnpublishedState, WitnessError, WitnessPolicy,
@@ -156,6 +156,12 @@ fn kill_at(site: &Site, step: Step, kind: Kind) {
 
 #[test]
 fn failure_before_commit_leaves_the_prior_state() {
+    if passed_in_own_process(
+        module_path!(),
+        "failure_before_commit_leaves_the_prior_state",
+    ) {
+        return;
+    }
     for step in STEPS_BEFORE_COMMIT {
         each_case(|site, kind| {
             let permits_only = matches!(step, Step::RevocationsRead | Step::CountersApplied);
@@ -185,6 +191,12 @@ fn failure_before_commit_leaves_the_prior_state() {
 
 #[test]
 fn abort_after_staging_needs_explicit_set_aside() {
+    if passed_in_own_process(
+        module_path!(),
+        "abort_after_staging_needs_explicit_set_aside",
+    ) {
+        return;
+    }
     each_case(|site, kind| {
         let before = (rows(&site.ledger), site.log_lines());
         kill_at(site, Step::Commit, kind);
@@ -230,11 +242,17 @@ fn assert_unconfirmed_needs_option(site: &Site, writer: &mut crate::test_common:
 
 #[test]
 fn abort_after_commit_before_mark() {
+    if passed_in_own_process(module_path!(), "abort_after_commit_before_mark") {
+        return;
+    }
     assert_repair_publishes_after(Step::MarkRename, false);
 }
 
 #[test]
 fn abort_after_mark_before_append() {
+    if passed_in_own_process(module_path!(), "abort_after_mark_before_append") {
+        return;
+    }
     assert_repair_publishes_after(Step::Append, true);
 }
 
@@ -255,6 +273,9 @@ fn assert_repair_publishes_after(step: Step, marked: bool) {
 
 #[test]
 fn abort_during_append_is_completed_by_repair() {
+    if passed_in_own_process(module_path!(), "abort_during_append_is_completed_by_repair") {
+        return;
+    }
     each_case(|site, kind| {
         let before = site.log_lines().concat().len();
         kill_at(site, Step::LogSync, kind);
@@ -271,6 +292,9 @@ fn abort_during_append_is_completed_by_repair() {
 
 #[test]
 fn abort_before_staged_removal_publishes_once() {
+    if passed_in_own_process(module_path!(), "abort_before_staged_removal_publishes_once") {
+        return;
+    }
     for (kind, step) in [
         (Kind::Permit, Step::Remove),
         (Kind::Revocation, Step::RetainRename),
@@ -303,6 +327,12 @@ fn assert_kept_and_repairable(site: &Site, before: usize, status: RepairStatus) 
 
 #[test]
 fn failed_publication_returns_checkpoint_unpublished() {
+    if passed_in_own_process(
+        module_path!(),
+        "failed_publication_returns_checkpoint_unpublished",
+    ) {
+        return;
+    }
     for step in [Step::Append, Step::LogSync, Step::LogDirectorySync] {
         each_case(|site, kind| {
             if step == Step::LogDirectorySync && site.log.exists() {
@@ -324,6 +354,9 @@ fn failed_publication_returns_checkpoint_unpublished() {
 
 #[test]
 fn failed_mark_and_append_returns_unmarked() {
+    if passed_in_own_process(module_path!(), "failed_mark_and_append_returns_unmarked") {
+        return;
+    }
     for (mark, renamed) in [(Step::MarkRename, false), (Step::MarkDirectorySync, true)] {
         each_case(|site, kind| {
             let before = rows(&site.ledger).len();
@@ -337,6 +370,12 @@ fn failed_mark_and_append_returns_unmarked() {
 
 #[test]
 fn failed_mark_and_retention_is_not_plain_success() {
+    if passed_in_own_process(
+        module_path!(),
+        "failed_mark_and_retention_is_not_plain_success",
+    ) {
+        return;
+    }
     for (retention, staged) in [
         (Step::RetainRename, true),
         (Step::RetainDirectorySync, false),
@@ -363,6 +402,9 @@ fn failed_mark_and_retention_is_not_plain_success() {
 
 #[test]
 fn first_covering_record_is_retained() {
+    if passed_in_own_process(module_path!(), "first_covering_record_is_retained") {
+        return;
+    }
     let site = Site::with_permit();
     assert!(published_copies(site.dir.path()).is_empty());
     revoke(&mut site.strict(), "first").unwrap();
@@ -398,6 +440,9 @@ fn first_covering_record_is_retained() {
 
 #[test]
 fn commit_error_after_persist_keeps_record() {
+    if passed_in_own_process(module_path!(), "commit_error_after_persist_keeps_record") {
+        return;
+    }
     each_case(|site, kind| {
         let before = rows(&site.ledger).len();
         let result = kind.with_faults(site, &[Step::CommitReport]);
@@ -409,6 +454,12 @@ fn commit_error_after_persist_keeps_record() {
 
 #[test]
 fn commit_error_after_persist_is_reported_without_files() {
+    if passed_in_own_process(
+        module_path!(),
+        "commit_error_after_persist_is_reported_without_files",
+    ) {
+        return;
+    }
     let mut writer = crate::AnchoredLedger::new(
         SqliteLedger::open_in_memory().unwrap(),
         crate::test_common::MockWitness::default(),
@@ -437,6 +488,9 @@ fn commit_error_after_persist_is_reported_without_files() {
 
 #[test]
 fn commit_error_unreadable_keeps_record() {
+    if passed_in_own_process(module_path!(), "commit_error_unreadable_keeps_record") {
+        return;
+    }
     each_case(|site, kind| {
         let result = kind.with_faults(site, &[Step::CommitReport, Step::ReadBack]);
         assert_unpublished(result, site, UnpublishedState::Unknown);
@@ -449,6 +503,12 @@ fn commit_error_unreadable_keeps_record() {
 
 #[test]
 fn failed_cleanup_leaves_the_staged_file_for_repair() {
+    if passed_in_own_process(
+        module_path!(),
+        "failed_cleanup_leaves_the_staged_file_for_repair",
+    ) {
+        return;
+    }
     for step in [Step::StageSync, Step::Commit] {
         each_case(|site, kind| {
             let before = (rows(&site.ledger), site.log_lines());
@@ -462,6 +522,12 @@ fn failed_cleanup_leaves_the_staged_file_for_repair() {
 
 #[test]
 fn failed_removal_after_publication_keeps_the_success() {
+    if passed_in_own_process(
+        module_path!(),
+        "failed_removal_after_publication_keeps_the_success",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     Kind::Permit.with_faults(&site, &[Step::Remove]).unwrap();
     assert_eq!(site.log_lines().len(), 2);
@@ -473,6 +539,9 @@ fn failed_removal_after_publication_keeps_the_success() {
 
 #[test]
 fn failed_lock_release_closes_the_handle() {
+    if passed_in_own_process(module_path!(), "failed_lock_release_closes_the_handle") {
+        return;
+    }
     let site = Site::with_permit();
     let mut writer = site.strict();
     faults::fail_at(&[Step::Release]);
@@ -494,6 +563,9 @@ fn failed_lock_release_closes_the_handle() {
 
 #[test]
 fn unwritable_log_refuses_before_commit() {
+    if passed_in_own_process(module_path!(), "unwritable_log_refuses_before_commit") {
+        return;
+    }
     let site = Site::with_permit();
     let log = fs::read(&site.log).unwrap();
     let mut mode = fs::metadata(&site.log).unwrap().permissions();
@@ -514,6 +586,12 @@ fn unwritable_log_refuses_before_commit() {
 
 #[test]
 fn reader_never_observes_commit_without_record() {
+    if passed_in_own_process(
+        module_path!(),
+        "reader_never_observes_commit_without_record",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     let mut writer = site.plain();
     let (ledger, log) = (site.ledger.clone(), site.log.clone());
@@ -559,6 +637,12 @@ fn reader_never_observes_commit_without_record() {
 
 #[test]
 fn log_ahead_of_ledger_is_refused_and_not_truncated() {
+    if passed_in_own_process(
+        module_path!(),
+        "log_ahead_of_ledger_is_refused_and_not_truncated",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     let older = fs::read(&site.ledger).unwrap();
     permit(&mut site.strict(), 1).unwrap();
@@ -576,6 +660,12 @@ fn log_ahead_of_ledger_is_refused_and_not_truncated() {
 
 #[test]
 fn torn_log_without_matching_staged_record_is_refused() {
+    if passed_in_own_process(
+        module_path!(),
+        "torn_log_without_matching_staged_record_is_refused",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     let mut torn = fs::read(&site.log).unwrap();
     torn.extend_from_slice(&torn.clone()[..40]);
@@ -595,6 +685,12 @@ fn torn_log_without_matching_staged_record_is_refused() {
 
 #[test]
 fn staged_file_replaced_after_a_failed_commit_is_left_alone() {
+    if passed_in_own_process(
+        module_path!(),
+        "staged_file_replaced_after_a_failed_commit_is_left_alone",
+    ) {
+        return;
+    }
     let site = Site::with_permit();
     let mut writer = site.strict();
     let staged = site.staged().pending;
@@ -626,6 +722,9 @@ fn staged_file_replaced_after_a_failed_commit_is_left_alone() {
 
 #[test]
 fn retry_after_unpublished_revocation() {
+    if passed_in_own_process(module_path!(), "retry_after_unpublished_revocation") {
+        return;
+    }
     let retries: [(i64, &str, usize); 3] = [(0, "ab", 1), (5, "ab", 2), (0, "cd", 0)];
     for (later, signature, expected) in retries {
         let site = Site::with_permit();

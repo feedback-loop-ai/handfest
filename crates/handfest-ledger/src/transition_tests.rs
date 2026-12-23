@@ -5,7 +5,8 @@ use std::path::Path;
 use crate::log_files::checkpoint_staged_paths;
 use crate::log_files::faults::{self, Step};
 use crate::test_common::{
-    copy_fixture, fault_child_environment, published_copies, raw, run_fault_child, Site,
+    copy_fixture, fault_child_environment, passed_in_own_process, published_copies, raw,
+    run_fault_child, Site,
 };
 use crate::{LedgerError, LedgerFormat, SqliteLedger, TransitionRequest, WitnessPolicy};
 
@@ -88,6 +89,9 @@ fn assert_completes(site: &Site) {
 
 #[test]
 fn refused_transition_leaves_no_copy() {
+    if passed_in_own_process(module_path!(), "refused_transition_leaves_no_copy") {
+        return;
+    }
     let failing = STEPS.map(|step| (step, false));
     let failing_later = STEPS_OF_EACH_COPY.map(|step| (step, true));
     for write_ahead_log in [false, true] {
@@ -140,6 +144,12 @@ fn fault_child() {
 
 #[test]
 fn killed_transition_is_wholly_absent_and_completes() {
+    if passed_in_own_process(
+        module_path!(),
+        "killed_transition_is_wholly_absent_and_completes",
+    ) {
+        return;
+    }
     for write_ahead_log in [false, true] {
         for step in STEPS {
             let site = v1_site(write_ahead_log);
