@@ -1,41 +1,60 @@
 ---
 name: handfest
-description: Draft canonical HANDFEST v1 mandates using public KeyIds from ~/.handfest/profile.json, format them with `handfest fmt` for WYSIWYS human review, hand off out-of-band YubiKey/local signing or `handfest revoke` kill-switch commands, verify delegation chains, and inspect audit trails with `handfest audit`.
+description: Draft canonical HANDFEST v1 mandates using public KeyIds from the selected Handfest installation's profile.json, format them with `handfest fmt` for WYSIWYS human review, hand off out-of-band YubiKey/local signing or `handfest revoke` kill-switch commands, verify delegation chains, and inspect audit trails with `handfest audit`.
 ---
 
 # `/handfest` — Ricardian Mandate Drafting & Audit Skill (Claude Code)
 
-Use this skill to help a human principal draft, format, verify, and audit `HANDFEST v1` mandates.
+Use this skill to help a human principal draft, canonicalize, verify, and audit `HANDFEST v1` mandates for the selected Handfest installation.
 
 ## Hard Security Boundary (Non-Negotiable)
 
-1. **Never hold, read, request, or touch private signing keys or PINs.** The human principal's private key (`*.key.json`, SSH private handles, GPG secret keys, PIV PINs) and `agent.key.json` must stay strictly outside the workspace, prompt context, and agent environment. Never run `handfest sign` or `handfest revoke` with the human's root key.
-2. **Read public metadata only (`~/.handfest/profile.json`).** When `~/.handfest/profile.json` is present, read it (read-only) to automatically populate `principal_name`, `principal_key_id`, `signer_kind`, `signer_hint`, `agent_name`, `agent_key_id`, `mandates_dir`, `ledger_path`, and `policy_map_path`. Never open `agent.key.json` or any secret key file.
-3. **Never decide `Permit` or `Deny` in prose.** Runtime authorization happens deterministically outside the model — via `pre-tool-use.sh` (`handfest check`) or the `handfest-mcp` stdio proxy.
-4. **Always show canonical WYSIWYS text.** Before handing a mandate to the human for signing, run `handfest fmt <file>` so the human reviews the exact canonical text bound alongside envelope metadata (`anchor_id`, `assurance`, `actor_kind`, `signer_key`, `valid_from`, `valid_until`) into the domain-separated signing payload.
+1. **Never access, read, request, or store private signing keys or PINs.** The principal's signing key (`*.key.json`, SSH private handles, GPG secret keys, PIV PINs) and `agent.key.json` stay strictly outside the agent workspace and conversation context. Never run `handfest sign`, `handfest request`, `handfest revoke`, or any function below that is marked as a human step.
+2. **Read public metadata only, and only from the selected installation.** `handfest_load_public` below is the only lookup you run. It checks `"$handfest_home/profile.json"` and returns `principal_name_q`, `principal_key_id`, `signer_kind`, `signer_hint`, `agent_name_q`, `agent_key_id`, `mandates_dir`, `ledger_path`, and `policy_map_path`. Never fall back to another profile or to a default home, and never open `agent.key.json` or any secret key file.
+3. **Never make allow/deny rulings in prose.** Tool authorization is enforced deterministically outside the model by `"$handfest_home/hooks/pre-tool-use.sh"` (`handfest check`, configured from `"$handfest_home/templates/claude-settings.json"`) or the `handfest-mcp` stdio proxy (configured from `"$handfest_home/templates/claude-mcp.json"`).
+4. **Canonical WYSIWYS first.** Always run `"$handfest_bin" fmt` on every drafted mandate so the human reviews the exact canonical text bound alongside envelope metadata (`anchor_id`, `assurance`, `actor_kind`, `signer_key`, `valid_from`, `valid_until`) into the domain-separated signing payload.
+
+## Selected Installation & Verified Public Profile Lookup
+
+This installation is bound to one directory, by its literal path and by the physical identity stamped at install time. Use only these two assignments and the definitions after them.
+
+```bash
+handfest_home='/path/to/handfest-config'
+handfest_root_id='INSTALL_ROOT_ID'
+# HANDFEST_COMMON_PROFILE_READER
+```
+
+Load them in clean Bash. They perform no action until called. Then run `handfest_load_public` and use the nine fields only on success. It needs no terminal and asks nothing. The blocks below are joined with `&&`: the first failure skips the rest of its block and keeps the shell. Stop there.
+
+On any failure stop, show the human the one-line identifier and use no value from an earlier lookup. `reader.confirmation.missing` means that the human has not finished provisioning. `reader.profile.missing` means that this installation has no profile yet, and [setup](#0-one-time-out-of-band-setup-human-terminal-only) is a human step. Any other identifier needs the human to inspect the selected installation. Never provision, set up, repair or select another installation yourself.
+
+**For the human.** The lookup trusts your record `profile-reader.v1.confirmed`, which you create once with `handfest_provision` after confirming the six fields of `handfest_capture_identity` independently. That name directly under the selected home is reserved for this record. Never place a key or any other file there. Before each setup, adoption, signing or refresh, confirm that you have continuously controlled this directory since selection. Retire the record before deletion, recovery, relocation, restoration or an executable upgrade. If continuity is uncertain, stop even when the device and inode match, then select, install and confirm again.
 
 ## Workflows
 
 ### 0. One-Time Out-of-Band Setup (Human Terminal Only)
 
-If `~/.handfest/profile.json` does not exist yet, instruct the human principal to derive their public `KeyId` and bootstrap `~/.handfest` out-of-band:
+Only when the lookup reports `reader.profile.missing` for the verified installation, and you have controlled it continuously:
 
 ```bash
-# Inspect public KeyId for any of the 4 YubiKey interfaces, a biometric platform authenticator, or a local Ed25519 key:
-handfest keyid --ssh-key ~/.ssh/id_ed25519_sk.pub
-handfest keyid --fido2-cred ~/.handfest/yubikey.fido2.json
-handfest keyid --gpg-key <40-hex-fingerprint>
-handfest keyid --piv-pubkey ~/.handfest/yubikey-9c.pem
-handfest keyid --webauthn-p256 ~/.handfest/biometric.json
-handfest keyid --key ~/.handfest/human.key.json
+# Check the home, worktrees, managed directories, agent file, ledger and access. Add --reuse-agent only to keep an existing default agent on purpose.
+handfest_prepare_init &&
 
-# Bootstrap ~/.handfest (creates 0700 dir, initialized ledger, 0600 agent.key.json, public-only 0644 profile.json):
-handfest init --principal-name "<principal>" --ssh-key ~/.ssh/id_ed25519_sk.pub
+# Check the public principal file. Use the kind ssh for --ssh-key and principal for the other file options.
+handfest_receive_path principal &&
+handfest_anchor_file ssh "$handfest_path" &&
+
+"$handfest_bin" keyid --ssh-key "$handfest_file" &&
+"$handfest_bin" init --dir "$handfest_init_dir" --principal-name "<principal>" --ssh-key "$handfest_file"
 ```
+
+`handfest_init_dir` exists only when every check passed. On a refusal keep these files, offer no `init` command and explicitly select and install an eligible home outside all Git worktrees. A missing database beside an old checkpoint or transaction file is lost history, not a fresh start. Recover it first.
+
+Other signers use `--fido2-cred`, `--piv-pubkey`, `--webauthn-p256` or `--key` with the same checked file, or `--gpg-key` with a fingerprint matching `(?:[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?`. Check an explicit agent file with `handfest_anchor_file agent PATH` and pass it as `--agent-key "$handfest_file"`. These checks also refuse every location that reaches the reserved name. The public `.pub` file is enough for `keyid` and `init`, but not for signing.
 
 ### 1. Draft a `HANDFEST v1` Mandate
 
-Read `~/.handfest/profile.json` first (if present) so you do not have to ask the human to paste public KeyIds. Write a draft `.hf` file conforming to `specs/grammar.ebnf`:
+Use `$principal_name_q`, `$principal_key_id`, `$agent_name_q` and `$agent_key_id` exactly as `handfest_load_public` returned them. The name tokens are already quoted. The key values are complete and include their scheme (`ssh-sk-ed25519:`, `ssh-sk-p256:`, `fido2-ed25519:`, `openpgp-ed25519:`, `piv-ed25519:`, `webauthn-p256:` or `ed25519:`), so replace each whole placeholder and never add a second prefix. Before adoption the human compares `"$mandates_dir"`, `"$ledger_path"` and `"$policy_map_path"` with `"$handfest_home/templates/claude-mcp.json"` and `"$handfest_home/templates/claude-settings.json"`. Gather allowed actions, resource globs, time bounds, predicates, hop limit, and quotas, then prepare text like this example:
 
 ```text
 HANDFEST v1
@@ -52,96 +71,43 @@ WHERE context.time >= 2026-11-24T17:00:00Z
 LIMIT 5 calls
 ```
 
-> Replace `ed25519:<principal-pub-hex>` with the principal's actual `principal_key_id` from `~/.handfest/profile.json` (`ssh-sk-ed25519:<hex>`, `fido2-ed25519:<hex>`, `openpgp-ed25519:<hex>`, `piv-ed25519:<hex>`, `webauthn-p256:<hex>`, or `ed25519:<hex>`).
-> Dynamic predicates (such as `resource.ci_status`) must be queried and injected by a trusted broker outside the model — never hardcode dynamic runtime state in `static_facts`.
-
-Confirm with the human:
-- Principal name and public `KeyId` (pre-filled from `~/.handfest/profile.json` when available)
-- Target agent name and public `KeyId` (pre-filled from `~/.handfest/profile.json` when available)
-- Exact actions (`ALLOW`), resource globs (`ON`), time window and predicates (`WHERE`), hop ceiling (`DELEGATION max N hop(s)`), and quotas (`LIMIT`)
+Dynamic predicates (such as `resource.ci_status`) must be queried and injected by a trusted broker outside the model. Never hardcode dynamic runtime state in `static_facts`.
 
 ### 2. Canonicalize for WYSIWYS Review
 
-Run:
+Pipe your proposed text to the checked formatter and show its exact output to the principal:
 
 ```bash
-handfest fmt draft.hf
+"$handfest_bin" fmt /dev/stdin <<'HANDFEST_TEXT'
+<complete draft text>
+HANDFEST_TEXT
 ```
 
-Present the exact stdout verbatim to the human principal so they verify every clause before signing.
+Because `render(parse(text)) == text`, the words displayed are byte-for-byte identical to what will be signed. The human publishes the reviewed text with `handfest_draft` from the [checked operator procedure](#checked-operator-procedure).
 
 ### 3. Out-of-Band Human Signing Handoff
 
-Do **not** sign on the human's behalf. Print the exact command matching `signer_kind` and `signer_hint` from `~/.handfest/profile.json` for the human to run in their own terminal:
-
-```bash
-# YubiKey OpenSSH FIDO2 (`ssh-sk`):
-handfest sign --mandate draft.hf --ssh-key ~/.ssh/id_ed25519_sk.pub \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-
-# YubiKey FIDO2/CTAP2 (`fido2`):
-handfest sign --mandate draft.hf --fido2-cred ~/.handfest/yubikey.fido2.json \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-
-# YubiKey OpenPGP smartcard (`openpgp`):
-handfest sign --mandate draft.hf --gpg-key <40-hex-fingerprint> \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-
-# YubiKey PIV slot 9c (`piv`):
-handfest sign --mandate draft.hf --piv-pubkey ~/.handfest/yubikey-9c.pem \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-
-# Biometric platform authenticator — Touch ID / Windows Hello (`webauthn-p256`):
-handfest sign --mandate draft.hf --webauthn-p256 ~/.handfest/biometric.json \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-
-# Local software Ed25519 key (`local-ed25519`):
-handfest sign --mandate draft.hf --key ~/.handfest/human.key.json \
-  --valid-from 2026-11-24T17:00:00Z --valid-until 2026-11-25T01:00:00Z \
-  --out ~/.handfest/mandates/root.signed.json
-```
+Give the principal the draft text, both validity times and the names of the draft and signed files. They run `handfest_draft` and then `handfest_sign` or `handfest_request` from the [checked operator procedure](#checked-operator-procedure) in their own terminal. That procedure uses the stored `$signer_kind` and `$signer_hint` unless the human names another signer, shows the canonical text and exact command, and publishes under `"$mandates_dir"` only after the result matches the approval. For SSH the human must confirm that this exact identity can sign in that terminal. A public file or a daemon confirmation alone does not show that.
 
 ### 4. Out-of-Band Kill Switch (`handfest revoke`)
 
-When the human principal wants to revoke a mandate or an entire agent key immediately, print the exact out-of-band `handfest revoke` command matching their `signer_kind` / `signer_hint` (never run it with the principal's key inside Claude Code):
+**Who may revoke at the affected hop:**
+- **A key (`--target-key "$agent_key_id"`)** may be revoked by itself, or by a principal (`FROM`) upstream of that key within the affected chain.
+- **A mandate** may be revoked by its issuer, by an upstream principal, or by its grantee renouncing it.
+- An unrelated signer has no authority over that hop.
+
+Name the affected chain, the complete target, the authorized signer, one literal UTC second and the reason. The human then runs `handfest_revoke` from the [checked operator procedure](#checked-operator-procedure). It previews the exact revocation text, requires the selected ledger to pass its audit and, with `--record`, to be writable. The signed file and the ledger entry are separate outcomes. If either is uncertain, the human reconciles both before any retry.
+
+### 5. Verify a Signed Chain & Inspect Receipts (Read-Only)
+
+Name every file of the chain from root to leaf. Check that each is a regular file with one link directly under `"$mandates_dir"`, then run these read-only commands and stop at the first failure:
 
 ```bash
-# Revoke a signed mandate and persist it directly in the ledger:
-handfest revoke \
-  --mandate ~/.handfest/mandates/root.signed.json \
-  --effective now \
-  --reason "operator kill-switch" \
-  --ssh-key ~/.ssh/id_ed25519_sk.pub \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite \
-  --out ~/.handfest/mandates/root.revoked.json
-
-# Or revoke an agent's KeyId across chains rooted at this principal (or self-revoked by the agent):
-handfest revoke \
-  --target-key ed25519:<agent-pub-hex> \
-  --effective now \
-  --reason "agent key retired" \
-  --ssh-key ~/.ssh/id_ed25519_sk.pub \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite
+handfest_load_audited &&
+"$handfest_bin" verify "$mandates_dir/root.signed.json" --ledger "$ledger_path" &&
+"$handfest_bin" audit --ledger "$ledger_path" --actor-key "$agent_key_id"
 ```
 
-### 5. Verify a Signed Chain
+A missing or failing ledger is a recovery case for the human. Never create, replace or select another ledger.
 
-Once the human provides the signed JSON envelope(s), verify signatures, monotonic lattice attenuation, and persisted ledger revocations:
-
-```bash
-handfest verify ~/.handfest/mandates/root.signed.json --ledger ~/.handfest/state/handfest-ledger.sqlite
-```
-
-### 6. Inspect Receipts & Track Record
-
-Verify hash-chain integrity of the SQLite ledger (read-only) and optionally inspect an actor's track record:
-
-```bash
-handfest audit --ledger ~/.handfest/state/handfest-ledger.sqlite
-handfest audit --ledger ~/.handfest/state/handfest-ledger.sqlite --actor-key ed25519:<agent-pub-hex>
-```
+<!-- HANDFEST_OPERATOR_PROCEDURE -->

@@ -9,14 +9,14 @@ Literal markers in local fixture checks below locate the evidence at `8c38fc6`. 
 - [X] FR-001 and FR-002 define the outcome for T001. T002 checks SC-001.
 - [X] All three skill copies match their sources and both private directories have mode 0700.
 
-- [`INSTALL_HF_HOME`](../../../plugins/tests/test-hooks.sh#L1789)
+- [`test_t008_compatibility_modes_and_refusals`](../../../plugins/tests/test-installer-refusals.py#L34), which replaced `INSTALL_HF_HOME` in HF-904
 
 ## US2 · Keep local policy on upgrade
 
 - [X] FR-003 and FR-004 define the outcome for T003. T004 checks SC-002.
 - [X] The active policy is byte-identical across reinstall and the service command retains the intended path.
 
-- [`INSTALL_DOLLAR_HOME`](../../../plugins/tests/test-hooks.sh#L1838)
+- [`test_t008_compatibility_modes_and_refusals`](../../../plugins/tests/test-installer-refusals.py#L34), which replaced `INSTALL_DOLLAR_HOME` in HF-904
 - [`policy-map.json`](../../../plugins/tests/test-hooks.sh#L290)
 
 ## Scope check

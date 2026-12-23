@@ -73,7 +73,14 @@ fn append_refusal(
     tip: &LedgerTip,
 ) -> Result<(), LedgerError> {
     let reason = Some(refused.refusal.reason.as_str());
-    append_and_charge(tx, &refused.receipt, reason, tip, &QuotaSnapshot::new()).map(|_| ())
+    append_and_charge(
+        tx,
+        &refused.receipt,
+        reason,
+        tip.entry_hash,
+        &QuotaSnapshot::new(),
+    )
+    .map(|_| ())
 }
 
 impl<A: RevocationAuthenticator> ResourceLedger for SqliteLedger<A> {
@@ -206,7 +213,8 @@ impl<A: RevocationAuthenticator> TransactionalResourceLedger for SqliteLedger<A>
                     }
                 };
                 let pre_state = before_insert(load_hashes)?;
-                let entry = append_and_charge(tx, receipt, reason, &read.tip, &read.usage)?;
+                let entry =
+                    append_and_charge(tx, receipt, reason, read.tip.entry_hash, &read.usage)?;
                 let guard = before_commit(pre_state, &ruling, *entry.entry_hash.as_bytes())?;
                 let pending = guard.map(|guard| PendingWrite { entry, guard });
                 Ok((read.record(ruling), pending))

@@ -303,6 +303,8 @@ pub(crate) mod faults {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Step {
+        /// Before a write takes its lock.
+        Begin,
         RevocationsRead,
         EntryInserted,
         CountersApplied,

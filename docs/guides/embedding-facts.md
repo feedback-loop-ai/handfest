@@ -183,6 +183,7 @@ The gate cannot check any of these.
 * **Hold the resource still.** Open a view that makes a change impossible, by holding a lock, or irrelevant, by reading and using one immutable version.
 * **Write conditionally.** A change to the resource needs that lock, or a write that takes effect only on the version you observed. If the condition fails, the use has failed.
 * **Give the gate a verified chain only.** Use `verify_mandate_envelopes`, or `verify_mandate_envelopes_with` for your own verifier. Report a call whose envelopes fail with `refuse_unverified`.
+* **Give one chain for each call.** The gate judges exactly that chain and never chooses among several. The [choice of one grant among several chains](../reference/cli.md#several-candidate-chains) refuses every profiled grant.
 * **Attach the authenticator of stored revocations** to the ledger handle.
 * **Write a witnessed ledger through its witness.** Give the gate an `AnchoredLedger`, never the plain handle of a witnessed file.
 * **Look the resource up within the caller's tenant,** under one stable form of its ID.

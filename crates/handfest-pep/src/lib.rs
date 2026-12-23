@@ -8,6 +8,8 @@
 //!   [`verify_revocations_with`]
 //! - [`GateEngine`] for atomic chain/revocation evaluation, quota accounting, and pre-gate denial
 //!   receipts
+//! - [`authorize_candidates`] for one decision over several chains of one actor, of which it charges
+//!   one; no proxy uses it
 //! - [`FactProvider`] and [`decide_profiled`] for servers that decide on grants pinned to a domain
 //!   profile, with [`verify_profiled_mandate_chain`]; no adapter uses them
 //! - [`ResourceGate`] for an embedding server that enforces such grants, with
@@ -23,6 +25,7 @@ mod error;
 mod facts;
 mod resource;
 mod secret;
+mod select;
 mod trust;
 
 pub use chain::{
@@ -38,7 +41,7 @@ pub use facts::{
     decide_profiled, FactProvider, FactQuery, FactsUnavailable, HostState, ProfiledEvaluation,
 };
 pub use handfest_core::Verdict;
-pub use handfest_ledger::ReceiptLedger;
+pub use handfest_ledger::{ReceiptLedger, SelectError, SelectionLedger};
 pub use resource::{
     Caller, DecisionRecord, GateCall, GateOutcome, Operation, Permit, RefusedCall, ResourceGate,
     ViewUnavailable,
@@ -49,4 +52,5 @@ pub use secret::{
     decode_credential_source, is_valid_env_var_name, validate_absolute_clean_path,
     CredentialSource, SecretError, SecretString,
 };
+pub use select::authorize_candidates;
 pub use trust::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};

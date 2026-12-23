@@ -24,6 +24,7 @@ mod resource;
 mod retained;
 mod revocations;
 mod schema;
+mod select;
 mod sqlite;
 mod sqlite_trust;
 mod staged;
@@ -80,6 +81,7 @@ pub use resource::{
 pub use retained::{LostRecord, RetainedCopyFault};
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
+pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};
 pub use sqlite::SqliteLedger;
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};

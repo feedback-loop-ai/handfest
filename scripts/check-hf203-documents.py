@@ -52,6 +52,7 @@ REQUIRED = [
     Statement(GUIDE, "terms before the source", "The resource gate judges them first."),
     # FR-011: the server's duties.
     Statement(GUIDE, "duties: unchecked", "The gate cannot check any of these."),
+    Statement(GUIDE, "duties: one chain", "**Give one chain for each call.** The gate judges exactly that chain and never chooses among several."),
     Statement(GUIDE, "duty: still view", "**Hold the resource still.** Open a view that makes a change impossible, by holding a lock, or irrelevant, by reading and using one immutable version."),
     Statement(GUIDE, "duty: conditional write", "A change to the resource needs that lock, or a write that takes effect only on the version you observed. If the condition fails, the use has failed."),
     Statement(GUIDE, "duty: verified chain", "**Give the gate a verified chain only.**"),
@@ -100,7 +101,7 @@ REQUIRED = [
     Statement(RECEIPTS, "code 29", "after a permit of the grants, or, in the resource gate, after the signed `ALLOW` and `ON` terms and before any observation."),
     Statement(RECEIPTS, "digest of code 29", "One of the resource gate covers only the checks before the observations, and so do its denials with the codes 14 and 15."),
     Statement(RECEIPTS, "scopes", "The resource functions add them too, with scope 23 only once an observation is judged."),
-    Statement(RECEIPTS, "code 30", "`handfest check` and the `evaluate_and_record` calls of the ledger record code 30"),
+    Statement(RECEIPTS, "code 30", "`handfest check --chain` and the `evaluate_and_record` calls of the ledger record code 30"),
     Statement(RECEIPTS, "write path", "**HF-203:** The ledger write path of the resource gate, in the same tables."),
     Statement(RECEIPTS, "replay inputs", "also needs the exact bytes of the trust policy, the tenant for which the policy was bound, and the tenant of the caller."),
     Statement(RECEIPTS, "replay function", "| A permit, or a refusal by any check before or after the observations | `authorize_resource` |"),
