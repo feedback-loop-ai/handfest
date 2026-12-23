@@ -1,6 +1,6 @@
 # HF-207 requirements quality
 
-Checked in the tasks phase at `f2568fb` by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a test result. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked in the tasks phase at `cf83255` by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a test result. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
 ## A retry returns the same operation
 
@@ -23,7 +23,7 @@ Checked in the tasks phase at `f2568fb` by reading the specification, the design
 
 ## An old receipt is not permission to act
 
-- [X] FR-009 and SC-006 are testable by compile-failure examples paired with ones that compile. [Work](../tasks/handfest.md#group-5--fresh-authority-and-the-witness)
+- [X] FR-009 and SC-006 are testable by compile-failure examples paired with ones that compile. A trait implementation must have every method, so the fresh check joins the traits and both ledgers in one commit. [Work](../tasks/handfest.md#group-5--fresh-authority-and-the-witness)
 - [X] FR-010 names each refusal. Its witness conditions are those of the existing check before a witnessed write, which also checks the coverage that the policy requires. [Plan](../plan.md#the-fresh-check)
 - [X] FR-011 and SC-007 are limited to a local fixture and claim no exactly-once delivery. [Operation states](../spec.md#operation-states-and-the-outbox)
 
@@ -31,7 +31,7 @@ Checked in the tasks phase at `f2568fb` by reading the specification, the design
 
 - [X] FR-013 and SC-009 rest on the entry hash, which the ledger tip and checkpoints already cover, and state what only a retained checkpoint shows. [Invariants](../data-model.md#invariants-checked-by-audit)
 - [X] FR-014 and SC-010 can be met: the existing classification refuses any unknown schema object, so an earlier program refuses the whole upgraded ledger. [Compatibility](../contracts/README.md#compatibility)
-- [X] FR-017 and SC-013 list statements that a document check can hold one by one. The plan's sentence table omits some sentences that this story makes incomplete or false. T036 and T037 name them, and the run result returns the gap to design. [Sentence table](../plan.md#sentences-and-comments-this-story-makes-false)
+- [X] FR-017 and SC-013 list statements that a document check can hold one by one. The plan's sentence table now holds the seven rows that the earlier tasks visit reported missing, and every file it asks to change is in the manifest. A further search of the guides, references and source comments for statements about every or each decision showed no other. That was a spot check and not a new full sweep. [Sentence table](../plan.md#sentences-and-comments-this-story-makes-false)
 - [X] FR-020 and SC-017 are testable on the altered ledger of SC-015, on the existing single read snapshot. [Contracts](../contracts/README.md#interface)
 
 ## Nothing changes without an identity
