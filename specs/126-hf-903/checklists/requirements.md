@@ -1,6 +1,6 @@
 # HF-903 requirements quality checklist
 
-These items judge the written requirements against the brief, the design and the source at planning revision `f9f8a3c`, whose product tree is that of `a193aac4cb8b1d4d0c9b2a0747eec88780feac08`. They were judged by reading and Git queries. Nothing was built or run; this seat has no Rust toolchain. A checked box is not implementation or test evidence. Delivery progress stays in the [task list](../tasks/handfest.md).
+These items judge the written requirements against the brief, the design and the source at planning revision `52d5de7`, whose product tree is that of `a193aac4cb8b1d4d0c9b2a0747eec88780feac08`. They were judged by reading and Git queries. Nothing was built or run; this seat has no Rust toolchain. A checked box is not implementation or test evidence. Delivery progress stays in the [task list](../tasks/handfest.md).
 
 ## Functional requirements
 
@@ -38,4 +38,6 @@ These items judge the written requirements against the brief, the design and the
 - [X] CHK026 Every user story has requirements, success criteria, implementation tasks and proof tasks, and every declared path appears in a task.
 - [X] CHK027 Refusal cases, precedence and compatibility regressions, out-of-scope work, limitations and dependence on unmerged stories are stated, with no unresolved question.
 - [X] CHK028 The corrections made after analysis have tasks: the trait clauses, the error texts and sources, the exact host messages and process exits, the running-host text for operators and the classifier module for the three arms no command reaches (FR-004, FR-006, FR-009, SC-002).
-- [X] CHK029 Existing tests that store a row and then decide or load were searched for across the crates. The files the tasks edit cover those found by reading; a run has not confirmed it (FR-008, SC-010).
+- [X] CHK029 Existing tests that store a row and then decide or load were searched for across the crates. The files the tasks edit cover those found by reading. In the witness rollback tests the later decisions on stored rows expect a sidecar refusal, which the witness check raises before rows are loaded. A run has not confirmed either point (FR-008, SC-010).
+- [X] CHK030 The corrections made after the second analysis have tasks: the listed-pair ledger authenticator with a passing unaltered pair before each altered one, the three open statements and two consumer-map rows of the field-encoding reference, the two unchanged-caller statements of the verified-evidence reference and the revision named in the merge record. Each named line was read in the source documents (FR-005, FR-006, FR-014, SC-002). The specification still counts two open statements; the third adds to that count and contradicts no requirement.
+- [X] CHK031 Three test files compile examples from the verified-evidence reference. The tasks add the new error arm inside the marked ledger example and keep the lines its refusal control removes (FR-004, SC-010).
