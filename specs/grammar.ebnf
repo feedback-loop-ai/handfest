@@ -2,6 +2,7 @@
 (* Bijective with the HandfestAst meet-semilattice in handfest-core. *)
 
 mandate        = "HANDFEST v1" NL
+                 [ profile_clause ]
                  [ "PARENT " digest NL ]
                  "FROM " actor_decl NL
                  "TO " actor_decl NL
@@ -10,6 +11,9 @@ mandate        = "HANDFEST v1" NL
                  "ON " resource_list NL
                  [ "WHERE " predicate ( NL "  AND " predicate )* NL ]
                  [ "LIMIT " quota ( NL "  AND " quota )* NL ] ;
+
+(* Pins every action, resource and fact term to one exact domain profile definition. *)
+profile_clause = "PROFILE " field_path " " digest NL ;
 
 actor_decl     = actor_kind " " quoted_str " (" "key: " key_id ( ", " attr_kv )* ")" ;
 actor_kind     = "human" | "org" | "agent" | "service" ;

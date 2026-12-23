@@ -1,0 +1,24 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "object.storage.v1",
+  "actions": {
+    "object.read": {
+      "meaning": "Read the full content of one stored object",
+      "resource_kinds": ["object"]
+    }
+  },
+  "resources": {
+    "object": {
+      "meaning": "One stored object, named by its full key",
+      "id_scope": "objects/*"
+    }
+  },
+  "facts": {
+    "object.size": {
+      "meaning": "Size of the stored object content",
+      "type": "int",
+      "unit": "bytes",
+      "producers": ["storage.inventory"]
+    }
+  }
+}

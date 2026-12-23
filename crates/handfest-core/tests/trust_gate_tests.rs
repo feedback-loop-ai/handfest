@@ -86,6 +86,7 @@ fn chain_of(kind: ActorKind, signers: &[u8], on: &[(&str, &str)]) -> Vec<Verifie
             .get(hop + 1)
             .map_or_else(|| actor(ActorKind::Agent, AGENT), |&next| actor(kind, next));
         let ast = HandfestAstBuilder {
+            profile: None,
             parent: chain.last().map(|parent| parent.ast.mandate_id()),
             from: actor(kind, signer),
             to,
@@ -176,6 +177,13 @@ fn attest(grant: &VerifiedMandate, entries: &[(EvidenceRequirement, State)]) -> 
             .unwrap();
     let token = seal_mandate_evidence(&view, grant.clone(), verified, claims).unwrap();
     attach_mandate(&view, token).unwrap()
+}
+
+/// The same grant with a pinned profile that no gate here has a definition for (HF-201).
+fn pin(grant: &VerifiedMandate) -> VerifiedMandate {
+    let clause = format!("HANDFEST v1\nPROFILE ops.v1 sha256:{}\n", "0".repeat(64));
+    let words = render_canonical(&grant.ast).replacen("HANDFEST v1\n", &clause, 1);
+    VerifiedMandate::legacy(parse_canonical(&words).unwrap(), grant.proof.clone())
 }
 
 /// Changes a result after its verification, in a field that the existing gate does not compare.
@@ -945,6 +953,49 @@ fn hf108_discovery_binding_failure() {
     assert!(!binding.forecloses(&chain, MERGE, "repo", None));
     alter(&mut chain[1]);
     assert!(binding.forecloses(&chain, MERGE, "repo", None));
+}
+
+/// The missing profile context is refused before any policy is asked. No owner and no verified
+/// evidence replaces it, and discovery offers no such tool.
+#[test]
+fn hf201_a_policy_never_replaces_profile_context() {
+    let plain = chain(&[ALICE]);
+    let present = |grant: &VerifiedMandate| attest(grant, &[(UserPresence, State::Verified)]);
+    let pinned = pin(&plain[0]);
+    let links = chain(&[ALICE, BOB]);
+    let mismatch = "hop 0 -> 1: attenuation check failed: profile mismatch";
+    let refused = [
+        (vec![pinned.clone()], "profile_context_required"),
+        (vec![present(&pinned)], "profile_context_required"),
+        (vec![links[0].clone(), pin(&links[1])], mismatch),
+    ];
+    let admitting = bind(&[owned("*", ALICE)]);
+    let policies = [
+        admitting.clone(),
+        bind(&[rule(("repo", "*"), &[ALICE], &[(UserPresence, "root")])]),
+        bind(&[owned("*", BOB)]),
+        bind(&[with(owned("*", ALICE), "actions", json!(["git.pr.close"]))]),
+    ];
+    for (chain, expected) in &refused {
+        for binding in &policies {
+            let ruled = ruling(binding, chain, &merge("acme/app"));
+            let Verdict::Deny { reason } = &ruled.verdict else {
+                panic!("{ruled:?}");
+            };
+            assert!(reason.starts_with(expected), "{reason}");
+            assert_eq!(ruled.receipt.verdict, ruled.verdict);
+            assert_eq!(ruled.denial, None);
+            for fixed in [None, Some("acme/app")] {
+                assert!(binding.forecloses(chain, MERGE, "repo", fixed));
+            }
+        }
+    }
+    // Without the profile the first two policies permit and offer the same request.
+    for binding in &policies[..2] {
+        let chain = [present(&plain[0])];
+        assert_eq!(answer(binding, &chain, &merge("acme/app")), Ok(()));
+        assert!(!binding.forecloses(&chain, MERGE, "repo", None));
+    }
 }
 
 #[test]

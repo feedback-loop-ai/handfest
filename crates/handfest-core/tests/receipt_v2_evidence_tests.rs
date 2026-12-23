@@ -164,6 +164,7 @@ fn t015_consulted_value_and_identity_mutation_changes_digest() {
     let now = ts("2026-11-24T18:01:30Z");
     let make_prefix_chain = |field: &str| {
         let ast = HandfestAstBuilder {
+            profile: None,
             parent: None,
             from: ActorDecl::new(
                 ActorKind::Human,
@@ -250,6 +251,7 @@ fn t015_isolated_scope_18_and_scope_20_absence_vs_explicit_zero() {
     };
 
     let call_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(
             ActorKind::Human,
@@ -325,6 +327,7 @@ fn scope20_fixture() -> (
         resource_id: "a1".into(),
     };
     let mixed_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(
             ActorKind::Human,
@@ -1416,6 +1419,7 @@ fn t016_confidential_markers_absent_from_encoded_bytes_and_diagnostics() {
         "CONFIDENTIAL_ANCHOR_PROOF_993",
     );
     let priv_ast = HandfestAstBuilder {
+        profile: None,
         parent: None,
         from: ActorDecl::new(
             ActorKind::Human,

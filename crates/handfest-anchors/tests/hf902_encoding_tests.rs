@@ -315,6 +315,7 @@ impl TestSigner {
             Act::Grant => {
                 let other = Ed25519Keypair::from_secret_bytes([0x5b; 32]).key_id();
                 let ast = HandfestAstBuilder {
+                    profile: None,
                     parent: None,
                     from: actor,
                     to: ActorDecl::new(ActorKind::Agent, "Bot", other, BTreeMap::new()).unwrap(),

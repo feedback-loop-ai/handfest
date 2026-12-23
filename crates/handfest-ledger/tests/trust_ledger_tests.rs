@@ -80,6 +80,7 @@ fn grant(
 ) -> VerifiedMandate {
     let max = Decimal::parse("100.0").unwrap();
     let ast = HandfestAstBuilder {
+        profile: None,
         parent: parent.map(|parent| parent.ast.mandate_id()),
         from: actor(ActorKind::Human, signer),
         to,

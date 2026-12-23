@@ -209,11 +209,10 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
         },
     };
 
-    let signed = load_signed_mandates(&args.chain)?;
+    let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-    let extra_revocations =
-        load_and_verify_revocations(&args.revocations).map_err(|err| err.to_string())?;
+    let extra_revocations = load_and_verify_revocations(&args.revocations)?;
 
     let ledger = if args.require_existing_ledger {
         match SqliteLedger::open_existing(&args.ledger) {

@@ -6,6 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::cnl::{render_canonical, try_render_canonical};
+use crate::profile::ProfileRef;
 
 use super::{
     is_valid_field_path, is_valid_ident, is_valid_timestamp, validate_quoted_str, ActionPat,
@@ -267,6 +268,8 @@ impl Quota {
 /// Unvalidated draft used to build a validated [`HandfestAst`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandfestAstBuilder {
+    /// Pinned domain profile; `None` is an unprofiled mandate with its original meaning.
+    pub profile: Option<ProfileRef>,
     pub parent: Option<MandateId>,
     pub from: ActorDecl,
     pub to: ActorDecl,
@@ -281,6 +284,7 @@ impl HandfestAstBuilder {
     /// Validates all invariants and constructs a canonicalized [`HandfestAst`].
     pub fn build(self) -> Result<HandfestAst, AstError> {
         let mut ast = HandfestAst {
+            profile: self.profile,
             parent: self.parent,
             from: self.from,
             to: self.to,
@@ -299,6 +303,7 @@ impl HandfestAstBuilder {
 /// Complete typed, validated `HANDFEST v1` mandate AST.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandfestAst {
+    profile: Option<ProfileRef>,
     parent: Option<MandateId>,
     from: ActorDecl,
     to: ActorDecl,
@@ -315,6 +320,7 @@ impl HandfestAst {
     #[must_use]
     pub fn into_builder(self) -> HandfestAstBuilder {
         HandfestAstBuilder {
+            profile: self.profile,
             parent: self.parent,
             from: self.from,
             to: self.to,
@@ -349,6 +355,12 @@ impl HandfestAst {
             quota.validate()?;
         }
         Ok(())
+    }
+
+    /// Returns the optional `PROFILE` reference pinning this mandate's domain vocabulary.
+    #[must_use]
+    pub const fn profile(&self) -> Option<&ProfileRef> {
+        self.profile.as_ref()
     }
 
     /// Returns the optional `PARENT` mandate digest.
