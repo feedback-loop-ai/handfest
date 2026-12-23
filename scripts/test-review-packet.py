@@ -17,21 +17,24 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/check-review-packet.py"
 PACKET = "docs/reference/p256-review-packet.md"
+RECORD = "docs/reference/p256-dependency-decision.md"
 P256 = "crates/handfest-anchors/src/p256.rs"
 FIXTURES = "crates/handfest-anchors/tests/fixtures/p256"
 JSON_NUM = "crates/handfest-core/src/json_num.rs"
 OFFLINE = {  # rules in each expect block
-    "reviewed-files": 29,
+    "reviewed-files": 42,
     "toolchain": 2,
     "corpora": 4,
     "primitive": 1,
     "adapter-ssh-sk": 2,
     "adapter-webauthn": 2,
+    "evidence": 1,
     "mcp-revocation": 1,
     "duplicate-versions": 1,
+    "owner-decision": 4,
 }
 NETWORK = ("fetch", "nist-upstream", "wycheproof-upstream", "upstream-statements", "crate-archives")
-REVIEWED = (  # the here-document; the same block checks JSON_NUM beside it
+REVIEWED = (  # every file of the here-document, each with one rule
     P256,
     "crates/handfest-anchors/src/p256_tests.rs",
     "crates/handfest-anchors/src/ssh_sk_p256.rs",
@@ -42,12 +45,23 @@ REVIEWED = (  # the here-document; the same block checks JSON_NUM beside it
     "crates/handfest-anchors/src/webauthn_p256_signer.rs",
     "crates/handfest-anchors/src/webauthn_p256_signer_tests.rs",
     "crates/handfest-anchors/src/fido2.rs",
+    "crates/handfest-anchors/tests/webauthn_p256_tests.rs",
     "crates/handfest-anchors/src/lib.rs",
     "crates/handfest-anchors/src/revocation.rs",
     "crates/handfest-anchors/src/error.rs",
     "crates/handfest-anchors/src/lower_hex.rs",
+    "crates/handfest-anchors/src/evidence.rs",
     "crates/handfest-core/src/base64.rs",
     "crates/handfest-core/src/exact_json.rs",
+    JSON_NUM,
+    "crates/handfest-core/src/envelope.rs",
+    "crates/handfest-core/src/lib.rs",
+    "crates/handfest-core/src/gate.rs",
+    "crates/handfest-core/src/gate/evaluation.rs",
+    "crates/handfest-core/src/gate_errors.rs",
+    "crates/handfest-core/src/revocation.rs",
+    "crates/handfest-core/src/evidence.rs",
+    "crates/handfest-core/src/evidence/properties.rs",
     "crates/handfest-anchors/tests/p256_conformance.rs",
     "crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp",
     "crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json",
@@ -59,6 +73,8 @@ REVIEWED = (  # the here-document; the same block checks JSON_NUM beside it
     "Cargo.toml",
     "Cargo.lock",
     "crates/handfest-anchors/Cargo.toml",
+    "crates/handfest-core/Cargo.toml",
+    "crates/handfest-mcp/Cargo.toml",
     "deny.toml",
     "rust-toolchain.toml",
 )
@@ -368,8 +384,8 @@ def inventory(text):
         if wanted is not None and len(command.rules) != wanted:
             problems.append(f"{command.name} has {len(command.rules)} rule(s), expected {wanted}")
         if command.name == "reviewed-files":
-            listed = re.findall(r"^(?:shared=')?[0-9a-f]{64}  ([^'\n]+)'?$", command.script, re.MULTILINE)
-            problems += difference("reviewed file", listed, (JSON_NUM, *REVIEWED))
+            listed = re.findall(r"^[0-9a-f]{64}  (.+)$", command.script, re.MULTILINE)
+            problems += difference("reviewed file", listed, REVIEWED)
     return problems
 
 
@@ -398,6 +414,75 @@ class PacketInventory(unittest.TestCase):
                         env={"PATH": f"{scratch}:{os.environ['PATH']}", "TMPDIR": scratch})
                     self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                     self.assertRegex(done.stdout, "FAILED|differ")
+
+
+def real_block(name):
+    """Return one command of the real packet with its rules, as packet text."""
+    block = next(c for c in PARSE((ROOT / PACKET).read_text(encoding="utf-8")) if c.name == name)
+    return command(name, block.script, *(f"{count} {prefix}" for count, prefix in block.rules),
+                   tools=",".join(block.tools))
+
+
+class OwnerDecision(Scratch):
+    """Run the packet's own block over copies of the decision record."""
+
+    def test_recorded_decision_passes(self):
+        self.check(real_block("owner-decision"), 0, ["PASS owner-decision"],
+                   {RECORD: (ROOT / RECORD).read_text(encoding="utf-8")})
+
+    def test_damaged_decision_is_named(self):
+        record = (ROOT / RECORD).read_text(encoding="utf-8")
+        made = ("Owner decision for v0.1: **keep the current verifier**, made on 2026-12-23 "
+                "by the project owner.\n")
+        limits = ("The decision is for one release, v0.1. It closes no gap, accepts no library "
+                  "and is no evidence that the verifier is correct.\n")
+        for name, old, new in (
+            ("removed decision", made, ""),
+            ("not made", made, "Owner decision: **not made**\n"),
+            ("other choice", "**keep the current verifier**, made", "**adopt p256**, made"),
+            ("other date", "made on 2026-12-23 by", "made on 2026-12-22 by"),
+            ("other scope", "Owner decision for v0.1:", "Owner decision for v1.0:"),
+            ("other text", "> Keep Handfest's own P-256 verifier for v0.1. Do not describe it as "
+             "independently reviewed.", "> Keep Handfest's own P-256 verifier for v0.1."),
+            ("text continued", "before the choice is treated as final.\n",
+             "before the choice is treated as final. It is safe.\n"),
+            ("removed limits", limits, ""),
+            ("wider limits", "for one release, v0.1. It", "for every release. It"),
+            ("second decision", limits, limits + "\nOwner decision: **not made**\n"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(record.count(old), 1, old)
+                self.check(real_block("owner-decision"), 1, ["FAIL owner-decision: exit status 1"],
+                           {RECORD: record.replace(old, new)})
+
+
+class ReviewedFiles(Scratch):
+    """Run the packet's own block over copies of the reviewed files."""
+
+    def setUp(self):
+        super().setUp()
+        for name in REVIEWED:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, self.repo / name)
+
+    def test_dropped_digest_line_is_named(self):
+        packet = real_block("reviewed-files")
+        self.check(packet, 0, ["PASS reviewed-files"])
+        for name in REVIEWED:
+            with self.subTest(name=name):
+                line = re.search(rf"^[0-9a-f]{{64}}  {re.escape(name)}\n", packet, re.MULTILINE)[0]
+                self.check(packet.replace(line, ""), 1, [
+                    f"FAIL reviewed-files: expected 1 line(s) starting '{name}: OK', found 0"])
+
+    def test_every_altered_file_is_named(self):
+        for name in REVIEWED:
+            with self.subTest(name=name):
+                content = (self.repo / name).read_bytes()
+                (self.repo / name).write_bytes(content + b"\n")
+                done = self.check(real_block("reviewed-files"), 1, ["FAIL reviewed-files: exit status 1"])
+                self.assertEqual([line for line in done.stderr.splitlines() if line.endswith(": FAILED")],
+                                 [f"{name}: FAILED"])
+                (self.repo / name).write_bytes(content)
 
 
 class PacketControls(unittest.TestCase):
@@ -430,7 +515,7 @@ class PacketControls(unittest.TestCase):
         self.assertEqual(sorted(done.stdout.splitlines()[:-1]), sorted(
             lines + [f"NOT-VERIFIED {name}: needs network" for name in NETWORK]), done.stderr)
         failed = int(failing is not None)
-        self.assertIn(f"SUMMARY passed={8 - failed} failed={failed} not_verified=5 ", done.stdout)
+        self.assertIn(f"SUMMARY passed={10 - failed} failed={failed} not_verified=5 ", done.stdout)
         self.assertEqual(done.returncode, failed)
         return done
 
@@ -462,18 +547,17 @@ class PacketControls(unittest.TestCase):
         prose = re.sub("(?m)^```(sh packet|expect):corpora.*$", "```text", blocks)
         rule = "1 test result: ok. 28 passed; 0 failed; 0 ignored;\n"
         digest = re.search(rf"^[0-9a-f]{{64}}  {re.escape(P256)}\n", self.packet, re.MULTILINE)[0]
-        shared = re.search(rf"^shared='[0-9a-f]{{64}}  {re.escape(JSON_NUM)}'\n",
-                           self.packet, re.MULTILINE)[0]
+        number = re.search(rf"^[0-9a-f]{{64}}  {re.escape(JSON_NUM)}\n", self.packet, re.MULTILINE)[0]
         fetch = "```sh packet:fetch tools:cargo network\ncargo fetch --locked\n```\n"
         for changes, problems in (
             ([(blocks, "")], ["missing offline block corpora"]),
             ([(blocks, prose)], ["missing offline block corpora"]),
             ([(rule, "")], ["corpora has 3 rule(s), expected 4"]),
             ([(digest, ""), (f"1 {P256}: OK\n", "")],
-             ["reviewed-files has 28 rule(s), expected 29", f"missing reviewed file {P256}"]),
+             ["reviewed-files has 41 rule(s), expected 42", f"missing reviewed file {P256}"]),
             ([(digest, digest.replace("p256.rs", "p256_tests.rs"))],
              [f"missing reviewed file {P256}", f"unexpected reviewed file {REVIEWED[1]}"]),
-            ([(shared, "")], [f"missing reviewed file {JSON_NUM}"]),
+            ([(number, "")], [f"missing reviewed file {JSON_NUM}"]),
             ([(fetch, "")], ["missing network block fetch"]),
             ([(fetch, fetch.replace("packet:fetch", "packet:other"))],
              ["missing network block fetch", "unexpected network block other"]),

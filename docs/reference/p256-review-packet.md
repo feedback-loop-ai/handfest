@@ -1,6 +1,8 @@
 # P-256 verifier: packet for an independent review
 
-This packet lets an outside reviewer identify, build and check Handfest's P-256 verifier from a clone of this repository and the public sources named here. It contains no review. **No independent review of this code exists yet** (`unverified U6`). Everything the project has run is an internal test result.
+This packet lets an outside reviewer identify, build and check Handfest's P-256 verifier from a clone of this repository and the public sources named here. It contains no review. **No independent review of this code is known** (`unverified U6`). Everything the project has run is an internal test result.
+
+The project owner keeps this verifier for v0.1, and the review this packet asks for is still open under that decision.
 
 The [decision record](p256-dependency-decision.md) explains why the review is wanted. The reviewer does not need it.
 
@@ -16,7 +18,7 @@ The [decision record](p256-dependency-decision.md) explains why the review is wa
 
 ## Content under review
 
-* The reviewed files are those of `552f6662922a54398e3e20124a4b0cbf60648f4e`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
+* The reviewed files are those of `0be4a6717802d36d081f94afcf433a07ac9ec063`, the base revision (`checked` against its Git objects). The digests in [reviewed-files](#1-reviewed-files) identify them.
 * The packet cannot name its own commit. The third line below finds it. Check out that revision, because a later one may change a reviewed file. These steps were followed against a local clone only (`unverified U5`).
 
 ```text
@@ -27,7 +29,7 @@ git checkout --detach "$revision"
 ```
 
 * The query leaves out a later commit that changes only `scripts/test-review-packet.py` or the decision record. The record in that checkout can therefore lack later corrections and test results. Read the current one with `git show origin/HEAD:docs/reference/p256-dependency-decision.md`.
-* Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=8 failed=0 not_verified=5`, the revision and the umask (`internal`).
+* Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=10 failed=0 not_verified=5`, the revision and the umask (`internal`). It refuses a revision that holds a committed symbolic link anywhere, because a link could bring in content from outside the clone. The base revision holds none (`checked` with `git ls-files --stage`).
 * The runner alone does not notice a block or file that was removed from this packet. `python3 scripts/test-review-packet.py` does. It also damages disposable clones to show that the runner fails (`internal`).
 * The runner is a convenience. To run a block by hand, save its lines to a file outside the clone and run `bash -euo pipefail <file>` from the repository root. Without these options a failed comparison in the middle of a block can go unnoticed. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
 
@@ -38,17 +40,33 @@ git checkout --detach "$revision"
 | Field, scalar and point arithmetic, key validation, ECDSA verification | [p256.rs](../../crates/handfest-anchors/src/p256.rs) |
 | OpenSSH security-key signatures (`ssh-sk-p256`) | [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs), [ssh_sk.rs](../../crates/handfest-anchors/src/ssh_sk.rs) |
 | WebAuthn assertions (`webauthn-p256`) and their signer | [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs), [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs), [fido2.rs](../../crates/handfest-anchors/src/fido2.rs) |
-| Shared code on the verification path | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs), [json_num.rs](../../crates/handfest-core/src/json_num.rs) |
-| Tests, fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
+| Registry, envelope checks and hex decoding in the anchors crate | [lib.rs](../../crates/handfest-anchors/src/lib.rs), [revocation.rs](../../crates/handfest-anchors/src/revocation.rs), [error.rs](../../crates/handfest-anchors/src/error.rs), [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs) |
+| Bytes that are signed, and decoding of client data | [envelope.rs](../../crates/handfest-core/src/envelope.rs), [base64.rs](../../crates/handfest-core/src/base64.rs), [exact_json.rs](../../crates/handfest-core/src/exact_json.rs), [json_num.rs](../../crates/handfest-core/src/json_num.rs) |
+| Evidence that an adapter records, seals and binds to the envelope | anchors [evidence.rs](../../crates/handfest-anchors/src/evidence.rs), core [evidence.rs](../../crates/handfest-core/src/evidence.rs), [evidence/properties.rs](../../crates/handfest-core/src/evidence/properties.rs) |
+| Returned proof and its shape check, in part (see below) | [gate.rs](../../crates/handfest-core/src/gate.rs), [gate/evaluation.rs](../../crates/handfest-core/src/gate/evaluation.rs), [gate_errors.rs](../../crates/handfest-core/src/gate_errors.rs), core [revocation.rs](../../crates/handfest-core/src/revocation.rs), [lib.rs](../../crates/handfest-core/src/lib.rs) |
+| Tests of the verifier, both adapters and the signer, including [webauthn_p256_tests.rs](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs) through the public API | The test files in [reviewed-files](#1-reviewed-files) |
+| Fixtures and build inputs | The remaining files in [reviewed-files](#1-reviewed-files) |
+
+**Files in scope in part.** In `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, core `revocation.rs` and core `lib.rs`, the packet asks only about the proof types, the actor and assurance enums and the proof-shape check. The policy gate, chain revocation and revocation text in those files are out of scope. So are the verifiers of other schemes that share a file with P-256 code, such as the Ed25519 ones in `ssh_sk.rs` and `fido2.rs`.
 
 `json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`.
 
-Out of scope:
+**Called on the path and out of scope.** Both adapters run this code, but the packet asks for no opinion on it:
 
-* All other workspace code. The commands compile some of it, but the packet asks for no opinion on it.
-* Mandate canonicalization and the policy gate, and the parser and renderer of revocation text in [core revocation.rs](../../crates/handfest-core/src/revocation.rs). Open question 8 asks only whether an adapter binds the text it is given. The adapters receive a mandate or revocation and return a verified signer. What that signer may do is decided elsewhere.
-* Ed25519, SHA-256 and every other registry dependency.
-* Authenticator hardware and key generation. The verifier handles public inputs only.
+* `crates/handfest-core/src/ast/`: `KeyId::parse`, the actor and mandate types, timestamp and quoted-text validation, and the decimal type that the JSON number scanner uses.
+* `crates/handfest-core/src/cnl.rs`: `parse_canonical`, `try_render_canonical` and `render_canonical` for mandate text.
+* The text parser and renderer in core `revocation.rs`.
+* The registry crates `sha2`, `hex` and `serde`, and the standard library.
+
+**All other code is out of scope:** the other verifiers, `signer.rs`, the other crates and the policy gate. The commands compile some of it. Open question 8 asks only whether an adapter binds the text it is given, not whether that text is parsed correctly. What a verified signer may do is decided elsewhere.
+
+**Tests outside the reviewed set**, although some of them run code of the set:
+
+* The test files of the core files, such as `crates/handfest-core/src/evidence/tests.rs`, `crates/handfest-core/src/exact_json_tests.rs` and `crates/handfest-core/tests/`. A test module written inside a listed file is part of that file.
+* The anchors integration tests of other schemes, chains and cross-anchor evidence: every file under `crates/handfest-anchors/tests/` that the list does not name.
+* The tests of the consumers, among them `crates/handfest-approver/tests/webauthn_p256_tests.rs`, `crates/handfest-cli/tests/webauthn_p256_cli_tests.rs` and `crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs`. The one MCP revocation test of HF-105 is in the set.
+
+Authenticator hardware and key generation are out of scope too. The verifier handles public inputs only.
 
 ### Open questions
 
@@ -62,6 +80,9 @@ No independent party has answered these. A reviewer may add others.
 6. **Two S forms.** SSH-SK accepts low-S and high-S signatures, so a signature can be re-encoded without the key. WebAuthn refuses high-S. Is either rule a risk for how Handfest stores and compares signed mandates?
 7. **Constant-time comment.** The module comment in `p256.rs` says "constant-time", yet `mul_add` branches on scalar bits (`checked` in the source). The inputs are public in verification. Is the comment misleading, and does anything secret reach this code?
 8. **Signed transcript.** Does each adapter bind the domain, the mandate or revocation text and all envelope metadata into the bytes it verifies? For SSH-SK, that includes the namespace, application, flags and counter. For WebAuthn, it includes the challenge, relying party, origin, type and flags.
+9. **Returned evidence.** Does each adapter record only what its signature check established? SSH-SK records user presence as verified, and user verification as claimed only when flag `0x04` is set. WebAuthn records both as verified (`checked` in the source). Does the SHA-256 binding digest tie this evidence to the exact envelope and assertion?
+
+The public functions `authenticate_mandate_evidence` and `authenticate_revocation_evidence` in anchors `evidence.rs` trust the verifier callback they are given: they check the shape and binding of what it returns, not its signature check (`checked` in the source). `attach_mandate_evidence` and `attach_revocation_evidence` accept only the sealed result, and so rest on the same trust.
 
 ### Known limits of the internal tests
 
@@ -75,12 +96,12 @@ No independent party has answered these. A reviewer may add others.
 
 | Item | Value | Class |
 | --- | --- | --- |
-| Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.88 | `checked` |
+| Toolchain | Rust 1.98.0, pinned in [rust-toolchain.toml](../../rust-toolchain.toml). The workspace declares Rust 1.89 as its minimum | `checked` |
 | Features | None selected. `handfest-anchors` declares none | `checked` in its [manifest](../../crates/handfest-anchors/Cargo.toml) |
 | Platform | Linux on x86_64 is the only platform with internal test results | `internal` |
-| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform, 143 tests | `internal` |
+| Release build | `cargo test --release --offline --locked -p handfest-anchors` passed on that platform at the base revision, 212 tests, on 23 December 2026 | `internal` |
 | Other platforms | No result | `unverified U3` |
-| Tools | `git`, `bash`, GNU coreutils, `awk`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
+| Tools | `git`, `bash`, GNU coreutils, `awk`, `grep`, Python 3, Cargo and a C compiler and linker for the SQLite source that one check builds. The network blocks also need `curl` and `cmp` | `internal` |
 | Dependencies | Registry packages at the versions and checksums in [Cargo.lock](../../Cargo.lock) | `checked` |
 
 ## Public sources
@@ -120,27 +141,38 @@ cargo fetch --locked
 
 ### 1. Reviewed files
 
-One `sha256sum` call checks 30 files: `json_num.rs` from the first line and the 29 in the list. Any difference in any of them fails the block and prints `<path>: FAILED`. The `expect` lines repeat the list only.
+One `sha256sum` call checks the 42 files below, and each has its own `expect` line. Any difference in any of them fails the block. The `awk` command prints every line that is not `OK` last, so the name of an altered file is always among the last lines that the runner shows.
 
-```sh packet:reviewed-files tools:sha256sum
-shared='a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs'
-sha256sum --check --strict - <(echo "$shared") <<'DIGESTS'
+```sh packet:reviewed-files tools:sha256sum,awk
+set -o pipefail
+sha256sum --check --strict 2>&1 <<'DIGESTS' | awk '/: OK$/ { print; next } { late[++n] = $0 } END { for (i = 1; i <= n; i++) print late[i] }'
 dc7f0eb44aadbc98cdb1ee5dcb906aeabdc8702894138357553386a5b5465036  crates/handfest-anchors/src/p256.rs
 7efe4792dabb7cc4c410f5816400f9bcac75a73baa27152ebca62ca7af3daca7  crates/handfest-anchors/src/p256_tests.rs
-6e9d6276396bf4f4b635cca00c36eebe398bfdd3db238a13889fbe387c5a6387  crates/handfest-anchors/src/ssh_sk_p256.rs
-1790986f80e7ce6733ffbed1a21da53e79e1dc178d0357fad3928c812eee6948  crates/handfest-anchors/src/ssh_sk_p256_tests.rs
-3c4630a3f55679618e009ef24516e15b56099ed4d3a6642e080d534d3628b5a4  crates/handfest-anchors/src/ssh_sk.rs
-8c3534c9459d4a390798ef410ab0db95a53d602e87ee7b3a8ed1f8d6ee3b851b  crates/handfest-anchors/src/webauthn_p256.rs
-da45cb7ec2e8e832c71248f800889b8c25a085cac2bae99f75fda7d366a3d805  crates/handfest-anchors/src/webauthn_p256_tests.rs
+7ef3ef54b585d1e679ef9449b632192a1ba8f90524ae4636a58450294a6426d2  crates/handfest-anchors/src/ssh_sk_p256.rs
+51d43d55e2fe695d08392d0cd87c61ee8bc49146e12d09701ed495f80b6a6d6b  crates/handfest-anchors/src/ssh_sk_p256_tests.rs
+69fa243329eec7f49de3e8ff9f75230544fd4ab8b997e5eef693353e57f9fe29  crates/handfest-anchors/src/ssh_sk.rs
+0186c982199ddc574e027e1ffe65d16ea25ffdf864501cb209028c3d16085b93  crates/handfest-anchors/src/webauthn_p256.rs
+d1fbcc2b9a825a7bab6a0081bbad613dd6de330280792ad87ae5e1246c408b73  crates/handfest-anchors/src/webauthn_p256_tests.rs
 81c5d82cb5a262fa083275427f15b6e6c35795f11e05efa7c470081741e4e3e2  crates/handfest-anchors/src/webauthn_p256_signer.rs
 1d4cd2eb5e1fd7be390736945311b258345831dedd47cd7428ad1808c6caaf52  crates/handfest-anchors/src/webauthn_p256_signer_tests.rs
-d10de486e8f65b9699067605e72335b66a690123668c1e43280a53173c5f35c5  crates/handfest-anchors/src/fido2.rs
-41a6592722826d954170d3d3d21338aa0a90e15a6489443b8bf72a9ade1ff0f6  crates/handfest-anchors/src/lib.rs
-6a136aa16cc3a9f02661418ac2da073c526a309bdab69f193a78ea736a715173  crates/handfest-anchors/src/revocation.rs
-dfc3a3417d7d048a7d459fc91ab85ed8ab8e9d67f98ccfc978358e2cc84132c4  crates/handfest-anchors/src/error.rs
-30bb690fea2f7ef672e5b9da7d6cbcd7958b6910e25c1ebf0723761c66ca4104  crates/handfest-anchors/src/lower_hex.rs
+a490af158ea795b90d552be9af10c50f1eed63e0146bf50e983818b9f403c0eb  crates/handfest-anchors/src/fido2.rs
+c6c9028184e5465a3b7d39df4fa73973b8f783adee2d2117313e26a80e69772c  crates/handfest-anchors/tests/webauthn_p256_tests.rs
+96c66d58422a02ec502cc5742c982b7292c38263852ab70bac9e87109205b117  crates/handfest-anchors/src/lib.rs
+1acf7650376ccf9fdefc9eded58239b864f6b55c94aa3029587f37c557d42260  crates/handfest-anchors/src/revocation.rs
+603124de64b7ce415bc902de3a49b93f4c22679de3203f87a0636fec05504818  crates/handfest-anchors/src/error.rs
+031e4cc67bad830fb33d028ac7d5ac010b58dadbdef78e7d66f757a938283c83  crates/handfest-anchors/src/lower_hex.rs
+1bc2a3d27e0eeeb7183994e7bdf184b4e2bb97590a5eb1fdf4a94c7ed02d14d3  crates/handfest-anchors/src/evidence.rs
 dc4f4e3649a549031a64c628242bde4de8dea785c8d49bb78d05d24b2abcec26  crates/handfest-core/src/base64.rs
 8514853f9cf89edcc0c9534c8a1179bb14fb8a40303f76993dad428c862b3516  crates/handfest-core/src/exact_json.rs
+a7159e042e93e9b529950008bf4caf6c0e87818b88cab1e92a5efd8e864693bc  crates/handfest-core/src/json_num.rs
+a685ce40b0188c33f4c9f253e7f2a4acff115dbe4f27ce973366afe348cc69e2  crates/handfest-core/src/envelope.rs
+ad5b0767b8462a645c49b82376242c4e028de555939c03acfd748cde4b02ef9a  crates/handfest-core/src/lib.rs
+0e4a1bb65c673f696a77252529075ea5a323262d8acb495a4bc0624cf218f9fa  crates/handfest-core/src/gate.rs
+2ef74385d0cf4f79adae9d35d392759699426c12c6a4bc4f6c91e7263313c498  crates/handfest-core/src/gate/evaluation.rs
+60391240f077ebdaf9dcba025bc20b9e5126b37ddc1af06fb3c0e58543751d85  crates/handfest-core/src/gate_errors.rs
+a011318ce4cf930a69aea8874ec87bd02284423a19aa2b72e8f696d335fc2cb4  crates/handfest-core/src/revocation.rs
+fc16164626b7563b1cadb47a9b7d3478ce21e9f3fc7b58d7f3f1c1448bda4807  crates/handfest-core/src/evidence.rs
+2bac2068139b88be1724e66b24f3ebae881a4b9c4c6118ce390d5c9944e4b103  crates/handfest-core/src/evidence/properties.rs
 c16e237198d3a95289ebfdeba829eccc39135de07053da7efeae76aaf664ab35  crates/handfest-anchors/tests/p256_conformance.rs
 e9841c3d12e323042751460d0b8ef4bc59c2640105ec7da4852775f80ab10191  crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp
 c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json
@@ -149,9 +181,11 @@ c60de693930e386c3a5472d08081623ef8504decc54b38ac01ec6b2a2575c986  crates/handfes
 3a45c545483a5c7f13b233664b4055ddcf23d7eb0ea3d3394d8a3905dd6e643f  crates/handfest-anchors/tests/fixtures/p256/.gitattributes
 86b60a3edc9a497e2fcb75440423828099c76466cf327aac9c2652ee18ba52e6  crates/handfest-mcp/tests/p256_revocation_conformance.rs
 5130f97cdd447d50ea5a5a6ba773abb6336621c4e0f6e16317e52771ad61cbec  crates/handfest-mcp/tests/fixtures/hf105-ssh-sk-p256-revocation.json
-cef73e70a762d9b5afa5b909f4187c4200722a81224c2f1c0a962429f3469bbc  Cargo.toml
-af9afa25895c9360df608b7fd964f1484799e8a3e82c6a35f3004b41356dca21  Cargo.lock
+34037584fe0cb5ebd8913bff43edcefba24f194c82985097dff3a836f3afdda5  Cargo.toml
+8ee70bedafdb6ef89024669ab7c5d417eca009214571d7c1378a40a65776d747  Cargo.lock
 ebd7cf07fa16805e447ad31aea3cc310d83e967358348fa15ffcb00d7b8e9de2  crates/handfest-anchors/Cargo.toml
+2bf93b30a3edc36e8293d422bdf8a366796a4c5232b156d4043bcb41ab42c02f  crates/handfest-core/Cargo.toml
+cb1b1fcced361c44e20f5c1f058e9fbaf4a14cedeabba002da92dcfe02408ab0  crates/handfest-mcp/Cargo.toml
 3826ed994c9168dd7e5a2ec0004b2da9e24f2a1f655a6f60d36b44787c18caa1  deny.toml
 2d4ec63fa017442c601706b110ad05a05a7a075714832a9eb7f0914565fa30ad  rust-toolchain.toml
 DIGESTS
@@ -168,12 +202,23 @@ DIGESTS
 1 crates/handfest-anchors/src/webauthn_p256_signer.rs: OK
 1 crates/handfest-anchors/src/webauthn_p256_signer_tests.rs: OK
 1 crates/handfest-anchors/src/fido2.rs: OK
+1 crates/handfest-anchors/tests/webauthn_p256_tests.rs: OK
 1 crates/handfest-anchors/src/lib.rs: OK
 1 crates/handfest-anchors/src/revocation.rs: OK
 1 crates/handfest-anchors/src/error.rs: OK
 1 crates/handfest-anchors/src/lower_hex.rs: OK
+1 crates/handfest-anchors/src/evidence.rs: OK
 1 crates/handfest-core/src/base64.rs: OK
 1 crates/handfest-core/src/exact_json.rs: OK
+1 crates/handfest-core/src/json_num.rs: OK
+1 crates/handfest-core/src/envelope.rs: OK
+1 crates/handfest-core/src/lib.rs: OK
+1 crates/handfest-core/src/gate.rs: OK
+1 crates/handfest-core/src/gate/evaluation.rs: OK
+1 crates/handfest-core/src/gate_errors.rs: OK
+1 crates/handfest-core/src/revocation.rs: OK
+1 crates/handfest-core/src/evidence.rs: OK
+1 crates/handfest-core/src/evidence/properties.rs: OK
 1 crates/handfest-anchors/tests/p256_conformance.rs: OK
 1 crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp: OK
 1 crates/handfest-anchors/tests/fixtures/p256/ecdsa_secp256r1_sha256_p1363_test.json: OK
@@ -185,6 +230,8 @@ DIGESTS
 1 Cargo.toml: OK
 1 Cargo.lock: OK
 1 crates/handfest-anchors/Cargo.toml: OK
+1 crates/handfest-core/Cargo.toml: OK
+1 crates/handfest-mcp/Cargo.toml: OK
 1 deny.toml: OK
 1 rust-toolchain.toml: OK
 ```
@@ -261,7 +308,21 @@ cargo test --offline --locked -p handfest-anchors --lib \
 1 test result: ok. 1 passed; 0 failed; 0 ignored;
 ```
 
-### 7. Signed revocation through MCP
+### 7. Returned evidence
+
+One test per P-256 adapter, for human and organization signers. It checks which properties each adapter records for a grant and a revocation, that the evidence is bound to its own envelope, and that a second valid assertion on the same act does not match it.
+
+```sh packet:evidence tools:cargo,cc
+cargo test --offline --locked -p handfest-anchors --lib -- --exact \
+  ssh_sk_p256::tests::hf107_ssh_sk_p256::hf107_ssh_sk_p256_human_org_attributed_flags_binding_and_namespaces \
+  webauthn_p256::tests::hf107_webauthn_p256::hf107_webauthn_human_org_attributed_pinned_custom_origin_and_flags
+```
+
+```expect:evidence
+1 test result: ok. 2 passed; 0 failed; 0 ignored;
+```
+
+### 8. Signed revocation through MCP
 
 One signed SSH-SK revocation is accepted with its pinned identifiers. The same envelope with one bit of `s` flipped is refused.
 
@@ -273,9 +334,9 @@ cargo test --offline --locked -p handfest-mcp --test p256_revocation_conformance
 1 test result: ok. 1 passed; 0 failed; 0 ignored;
 ```
 
-### 8. Packages locked at two versions
+### 9. Packages locked at two versions
 
-[deny.toml](../../deny.toml) denies duplicate versions. The lockfile already holds two names twice.
+The lockfile holds two names twice. [deny.toml](../../deny.toml) denies duplicate versions, and `cargo deny` reports only `syn`: the second `getrandom` comes in through a dev-dependency alone, which that check skips (`internal`, see the [baselines](p256-dependency-decision.md#baselines)).
 
 ```sh packet:duplicate-versions tools:awk,sort,uniq,paste
 awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -
@@ -285,7 +346,26 @@ awk -F'"' '/^name = /{print $2}' Cargo.lock | sort | uniq -d | paste -sd, -
 1 getrandom,syn
 ```
 
-### 9. Public sources
+### 10. Recorded owner decision
+
+This block checks the project's own record: that the [decision](p256-dependency-decision.md#status) for v0.1 is there once, with its text, date and scope. It tells a reviewer nothing about the verifier.
+
+```sh packet:owner-decision tools:grep,awk
+record=docs/reference/p256-dependency-decision.md
+grep -Fx 'Owner decision for v0.1: **keep the current verifier**, made on 2026-12-23 by the project owner.' "$record"
+grep -Fx "> Keep Handfest's own P-256 verifier for v0.1. Do not describe it as independently reviewed. An independent review and an evaluation of p256 in a disposable copy stay open before the choice is treated as final." "$record"
+grep -Fx 'The decision is for one release, v0.1. It closes no gap, accepts no library and is no evidence that the verifier is correct.' "$record"
+awk '/^Owner decision/ { n++ } END { if (n == 1) print "decision-lines 1"; else { print "found " n + 0 " lines that start Owner decision"; exit 1 } }' "$record"
+```
+
+```expect:owner-decision
+1 Owner decision for v0.1: **keep the current verifier**, made on 2026-12-23 by the project owner.
+1 > Keep Handfest's own P-256 verifier for v0.1. Do not describe it as independently reviewed.
+1 The decision is for one release, v0.1. It closes no gap, accepts no library
+1 decision-lines 1
+```
+
+### 11. Public sources
 
 These four blocks need the network. They write only to a new temporary directory and execute nothing they download. Each is expected to exit 0 and stops at the first failed download or comparison. None was run against its real source while this packet was written (`unverified U1`, `unverified U2`).
 
@@ -342,10 +422,12 @@ DIGESTS
 
 ## What the commands do not cover
 
-* Any input outside the two corpora, the ten adapter cases, the one revocation and the unit tests.
+* Any input outside the two corpora, the ten adapter cases, the two evidence tests, the one revocation and the five unit tests.
+* Most tests in the reviewed set. The commands run only part of them. None runs [webauthn_p256_tests.rs](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs), the public-API test of the WebAuthn adapter, or the signer tests. `cargo test --offline --locked -p handfest-anchors` runs all tests of that crate.
 * Any library in place of the verifier. No library has been run against these corpora.
 * Timing, power or other side channels, and the compiled code (`unverified U4`).
 * Slow disks. No packet command tests storage.
+* Whether the project's decision is right. `owner-decision` compares text.
 * The open questions above. A green run answers none of them.
 
 ## Unverified
