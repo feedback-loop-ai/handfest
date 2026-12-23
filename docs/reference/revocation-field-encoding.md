@@ -5,10 +5,11 @@ HF-902 shows that signed envelopes and stored revocations use one definition for
 | Name | Revision | Full SHA |
 | --- | --- | --- |
 | P | Prepared revision, before any HF-902 test | `b836cce398c67d5d2e2fc6b8633655aa356f9b6e` |
-| T | Test commit, the last change to any test file | `c677b2a35d77a649e68ca2c73392c9519efe8aec` |
+| T | First test commit | `c677b2a35d77a649e68ca2c73392c9519efe8aec` |
+| R | Repair test commit after review, the last change to any test file | `ad5e3f901442a5b2baa258012fc88ee735a7b2fe` |
 | H | Historical control, before HF-107 | `f49a673035cf1cc217d08e74ba1a41781357225f` |
 
-Results below were observed at T unless a row says otherwise. Later commits may change only this file and the task marks. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. Independent review had not run when this was written.
+Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), and then the [review repair](#review-repair). After R only this file changes. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. Independent review had not run on R when this was written.
 
 The work was done on `planning/125-hf-902`. The brief names `delivery/125-hf-902`, which this checkout does not have.
 
@@ -158,7 +159,7 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 | anchors `verified_evidence_tests` | 50 |
 | ledger `revocation_tests` | 16 |
 
-The new test files have 125 to 570 lines.
+The new test files have 125 to 585 lines at R.
 
 ### Gate failures outside this story
 
@@ -192,7 +193,7 @@ One driver source runs in disposable `git archive` trees. It writes a database o
 
 ## Scope and layering
 
-The scope block ended in `scope check passed` at T. Its controls first reported the source and fixture changes that HF-107 made since H. From P to T:
+The scope block ended in `scope check passed` at T. After the merges it must compare with main instead of P, as [integration](#integration-with-main) explains. Its controls first reported the source and fixture changes that HF-107 made since H. From P to T:
 
 * shipping sources, manifests, `Cargo.lock`, `deny.toml` and fixtures are identical;
 * the only change under `crates/` is seven added test files, so no existing test changed;
@@ -201,7 +202,7 @@ The scope block ended in `scope check passed` at T. Its controls first reported 
 
 ## Coverage
 
-Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. A dash means the function has no branch.
+Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. The measurement was repeated at R with the same tools: 1,139 passed, and every count below is the same. A dash means the function has no branch.
 
 | File | Function | Lines | Branches |
 | --- | --- | --- | --- |
@@ -257,7 +258,7 @@ The uncovered parts of the listed functions are the arms the plan names as unrea
 
 ## Integration with main
 
-The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` into this story on 23 December 2026, at `09af3ef`, and wrote this section. Independent review had not run on the merged revision.
+The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` into this story on 23 December 2026, at `09af3ef`, and wrote this section. The first independent review ran on the next commit, `faaddf9`. The implementer then corrected the statements marked in the [review repair](#review-repair).
 
 Main corrected both tests named under [gate failures](#gate-failures-outside-this-story), each without changing an assertion:
 
@@ -266,7 +267,7 @@ Main corrected both tests named under [gate failures](#gate-failures-outside-thi
 | Popup deadline | `874c7a7`. The reply and the end of input wait in the pipe before the popup starts. | Under load 0 of 400 runs failed, the old test 21 of 100. |
 | End of input behind 64 notifications | `a5c4eb9`. The MCP transport drops its finished reader after it records the end of input, and the test waits for that. | With the gap held open for 20 ms 0 of 40 runs failed, the old test 40 of 40. Under load 0 of 600, the old test 4 of 600. |
 
-The first merged gate, at `73513e9` with main `874c7a7`, still failed the second test once with all features: the ledger held one receipt where the test expects none. The other gates passed. That result stands, and the gate was not repeated until main had the correction.
+The first merged gate, at `73513e9` with main `874c7a7`, still failed the second test once with all features: the ledger held one receipt where the test expects none. The other gates passed. That result stands, and the gate was not repeated until main had the correction. This checkout keeps no log of that failed gate or of the runs counted in the table above. Those figures are the operator's report and were not checked again.
 
 | Gate at `09af3ef` | Result |
 | --- | --- |
@@ -279,15 +280,38 @@ The first merged gate, at `73513e9` with main `874c7a7`, still failed the second
 Temporary test files were in memory, so these runs say nothing about slow disks.
 
 * **Scope.** Against main `a5c4eb9`, `crates/` differs in the seven added HF-902 test files alone. Manifests, the lockfile and `deny.toml` are those of main. Every default-feature test of main `874c7a7` is present at `73513e9`, plus the 24 HF-902 tests.
-* **Other changes from main.** HF-908 brought tests only. rusqlite 0.41.1 with SQLite 3.54.1, serde_json 1.0.157 and minimum Rust 1.89 also came with main. In shipping source main changed the read-only check in `sqlite.rs`, so DA-03 no longer holds to the letter for that line, and the end-of-input handling in the MCP `transport.rs`. No function in the consumer map changed.
+* **Comparison base.** The operator ruled on 23 December 2026 that main `a5c4eb9` takes the place of P when shipping sources are compared, because main changed sources after P. The approved texts still name P: SC-009, T019 and the quickstart scope block. As written, that block exits 1 on the merged story, on changes that main made. With `a5c4eb9` in place of P it ends in `scope check passed`, also at R.
+* **Other changes from main.** HF-908 brought tests only. rusqlite 0.41.1 with SQLite 3.54.1, serde_json 1.0.157 and minimum Rust 1.89 also came with main. In shipping source main changed the read-only check in `sqlite.rs` and the end-of-input handling in the MCP `transport.rs`. DA-03 therefore no longer holds to the letter for three of its files: the workspace `Cargo.toml`, `Cargo.lock` and `sqlite.rs` now differ from H. The crate manifests, `deny.toml`, `schema.rs`, `preflight.rs` and `preflight_open.rs` still do not. No function in the consumer map changed.
 * **Cross-revision runs.** All 12 invocations passed at `73513e9`, whose crates differ from `09af3ef` only in `handfest-mcp`. P and H used SQLite from rusqlite 0.32 and the merged revision SQLite 3.54.1, so both directions also hold between those versions.
-* **Not repeated.** Coverage and the 79 mutation controls stand at T. No listed function and no HF-902 test has changed since.
+* **Not repeated at the merge.** Coverage and the 79 mutation controls stood at T then. Both were repeated at R.
 
 HF-908 is now merged and its row is done: the line counts of RD-08 are unchanged. HF-110, HF-910, HF-907 and HF-904 are not, and their rows stay open.
 
+## Review repair
+
+The review of `faaddf983c17df6b595e4b77bc7973ff0e8a532a` found no fault in shipping code and reported six findings. They stay on record with the severity it gave them.
+
+| Finding | Severity | Disposition |
+| --- | --- | --- |
+| `hf902-whitespace-hex-guard-untested` | Medium | Closed by tests. The whitespace rows, such as ` 0a0`, had odd length once trimmed, so a reader that trimmed its input still refused them. The ledger tests and the tests of all seven schemes now also refuse text that would be canonical once trimmed. The two evidence views had the same gap, which the review did not name: with both trimming, all 1,143 tests passed. `hf902_binding_check_order` now covers them. |
+| `hf902-stale-post-merge-scope-wording` | Low | Corrected in this file. The specification, quickstart and task list are approved text and unchanged. The comparison base under [integration](#integration-with-main) governs how to read them. |
+| `hf902-anchors-test-harness-duplicated` | Low | Open. The two anchor test files each hold the envelope and signer helpers. Sharing them needs a third test file, which the approved paths do not include. |
+| `hf902-unretained-gate-load-figures` | Info | The integration section now says that no log is kept. |
+| `hf902-da03-wording-understated` | Info | Corrected in the integration section. |
+| `hf902-check-order-doc-overclaims` | Info | Closed by a test. The one second fault not asserted alone, an invalid assurance through the registry, now is. |
+
+| Gate at R | Result |
+| --- | --- |
+| Format and Clippy | Exit 0 |
+| Default-feature tests | 1,131 passed, 0 failed, 0 ignored |
+| All-feature tests | 1,143 passed, 0 failed, 0 ignored |
+| Inventory | 1,141 tests, all 1,117 from P among them |
+
+The repair adds rows to existing HF-902 tests and no new test, so the counts match T. No assertion was removed or relaxed.
+
 ## Mutation controls
 
-Each control is one edit in a disposable copy. For all 79, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
+Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. The tables give the values at R. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. For all 87, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
 
 * The signature-first control of each scheme verifier failed on both label rows and on the `00` key row, for that scheme and act alone. The Ed25519 functions also serve `piv-ed25519`, so they list six rows.
 * Moving the actor-kind read between the two signer matches failed on the input whose proof matches the envelope key alone, on each act.
@@ -313,13 +337,13 @@ Each control is one edit in a disposable copy. For all 79, the named tests passe
 | `validate_signature_hex` without odd-length guard | core `hf902_signature_syntax_classification`<br>ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text`<br>anchors `hf902_variable_length_signature_schemes` | `Ok(())` for `Err(OddLength { bytes: 1 })` |
 | `validate_signature_hex` without digit check | core `hf902_signature_syntax_classification`<br>ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text`<br>anchors `hf902_variable_length_signature_schemes` | `Ok(())` for `Err(InvalidDigit { offset: 1 })` |
 | `validate_signature_hex` digits above odd length | core `hf902_signature_syntax_classification` | `Err(InvalidDigit { offset: 1 })` for `Err(OddLength { bytes: 3 })` |
-| `validate_lower_hex_exact` without length comparison | anchors `hf902_exact_length_signature_schemes` | 28 rows listed, first `ed25519 Grant 00: Err(InvalidSignature("Invalid string length"))` |
+| `validate_lower_hex_exact` without length comparison | anchors `hf902_exact_length_signature_schemes` | 44 rows listed, first `ed25519 Grant 00: Err(InvalidSignature("Invalid string length"))` |
 | `validate_lower_hex_exact` without digit check | anchors `hf902_exact_length_signature_schemes` | 8 rows listed, first `ed25519 Grant 5CF94280…: Ok(VerifiedAnchorProof { anchor_id: "hf902", assurance: LocalKey, signer_key: KeyId { scheme: "ed25519", value: "0d755075…" }` |
-| `validate_lower_hex_exact` digits above length | anchors `hf902_exact_length_signature_schemes` | 8 rows listed, first `ed25519 Grant 0A: Err(InvalidSignature("expected lowercase hexadecimal digits only"))` |
+| `validate_lower_hex_exact` digits above length | anchors `hf902_exact_length_signature_schemes` | 24 rows listed, first `ed25519 Grant 0A: Err(InvalidSignature("expected lowercase hexadecimal digits only"))` |
 | `validate_lower_hex_bounded` without empty guard | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "" of 0: Err(InvalidSignature("truncated FIDO2 assertion envelope version"))` |
 | `validate_lower_hex_bounded` without odd-length guard | anchors `hf902_variable_length_signature_schemes` | 12 rows listed, first `fido2-ed25519 Grant "0" of 1: Err(InvalidSignature("Odd number of digits"))` |
 | `validate_lower_hex_bounded` without limit | anchors `hf902_variable_length_signature_schemes` | 8 rows listed, first `fido2-ed25519 Grant "00000000" of 33422: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 0"))` |
-| `validate_lower_hex_bounded` without digit check | anchors `hf902_variable_length_signature_schemes` | 8 rows listed, first `fido2-ed25519 Grant "0A" of 2: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 10"))` |
+| `validate_lower_hex_bounded` without digit check | anchors `hf902_variable_length_signature_schemes` | 20 rows listed, first `fido2-ed25519 Grant "0A" of 2: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 10"))` |
 | `validate_lower_hex_bounded` limit above odd length | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "00000000" of 33423: Err(InvalidSignature("hex payload length 16711 bytes exceeds maximum 16710 bytes"))` |
 | `validate_lower_hex_bounded` digits above limit | anchors `hf902_variable_length_signature_schemes` | 4 rows listed, first `fido2-ed25519 Grant "00000000" of 33422: Err(InvalidSignature("expected lowercase hexadecimal digits only"))` |
 
@@ -392,6 +416,19 @@ Each control is one edit in a disposable copy. For all 79, the named tests passe
 | Stored record rebuilt with `local_key` respelled | CLI `hf902_stored_records_verify_through_binary` | exit 1 for 0, `stored revocation sha256:292f9e239a08467dde97c6a538d07f566c1c307bfa2b2d983a8224a53aa6059c failed cryptographic verification: unknown assurance level 'LOCAL_KEY'` |
 | Stored record returned without the verifier call | CLI `hf902_inauthentic_row_loads_but_never_verifies` | exit 0 for 1 |
 | Test with the valid signature in place of the inauthentic one | CLI `hf902_inauthentic_row_loads_but_never_verifies` | `Ok(VerifiedRevocation { ast: RevocationAst { by: ActorDecl { kind: Human, name: "Élodie🌲", key: KeyId { scheme…` for `Err(InvalidSignature("signature error"))` |
+
+### Review repair controls
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| Ledger wrapper `validate_signature_hex` trims its input | ledger `hf902_row_writes_refuse_signature_text`<br>ledger `hf902_row_reloads_refuse_signature_text` | `expected an integrity refusal, got a result` |
+| `decode_lower_hex_vec` trims its input | anchors `hf902_variable_length_signature_schemes` | 18 rows listed, first `ssh-sk-ed25519 Grant " 00 " of 4: Err(InvalidSignature("truncated SSHSIG magic: needed 6 byte(s), 1 remaining"))` |
+| `decode_lower_hex_var` trims its input | anchors `hf902_variable_length_signature_schemes` | 12 rows listed, first `fido2-ed25519 Grant " 00 " of 4: Err(InvalidSignature("unsupported FIDO2 assertion envelope version 0"))` |
+| `decode_lower_hex_fixed` trims its input | anchors `hf902_exact_length_signature_schemes` | The padded valid signature verifies on both schemes and acts: `Ok(VerifiedAnchorProof { anchor_id: "hf902", assurance: LocalKey, …` |
+| `CheckedMandateEnvelopeView::new` trims the signature text | anchors `hf902_binding_check_order` | `Ok(())` for `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 0 })))` |
+| `CheckedRevocationEnvelopeView::new` trims the signature text | anchors `hf902_binding_check_order` | `Ok(())` for `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 0 })))` |
+| `AnchorRegistry::verify` lowercases the assurance | anchors `hf902_envelope_check_order` | A verified mandate where a refusal is expected |
+| `AnchorRegistry::verify_revocation` lowercases the assurance | anchors `hf902_envelope_check_order` | A verified revocation where a refusal is expected |
 
 ## Limits
 
