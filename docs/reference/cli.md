@@ -163,7 +163,7 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 
 #### A ledger refused because of a stored revocation
 
-`handfest check`, `handfest-mcp`, `handfest-http` and `handfest-exec` authenticate every stored revocation with the default registry before each decision, early denial and tool listing. They have no flag to choose another verifier or to skip one. If a record fails, nothing is decided, recorded or charged, whether or not the record concerns the request. The refusal names the record:
+`handfest check`, `handfest-mcp`, `handfest-http` and `handfest-exec` authenticate every stored revocation with the default registry before each decision and early denial, and before a tool listing that offers any tool. They have no flag to choose another verifier or to skip one. If a record fails, nothing is decided, recorded or charged, whether or not the record concerns the request. The refusal names the record:
 
 ```text
 error: ledger evaluation failed: ledger integrity error: stored revocation sha256:<id> at seq <n> failed authentication: <reason>

@@ -1206,7 +1206,11 @@ fn race_a_revocation_commit<T: Send + 'static>(
     });
 
     let blocked = blocked_rx.recv_timeout(CONTENTION_LIMIT);
-    blocked.expect("the worker must wait for the writer's lock");
+    assert!(
+        blocked.is_ok(),
+        "the worker must wait for the writer's lock: {blocked:?}; its own error: {:?}",
+        result_rx.recv_timeout(CONTENTION_LIMIT).map(Result::err)
+    );
     record_revocation_tx(&tx, &rev, &"aa".repeat(64)).unwrap();
     tx.commit().unwrap();
     committed_tx.send(()).unwrap();

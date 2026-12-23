@@ -52,7 +52,7 @@ Why: structural acceptance as the default is what makes the gap. Recording and s
 
 Alternatives: (a) keep structural acceptance as the default and add opt-in verification: less disruptive to embedding callers and tests, but fail-open; rejected. (b) require a verifier to open a ledger: visible at compile time, but it breaks every caller that only records or audits and collides with unmerged stories; design may still choose a type-level form that meets FR-005.
 
-The selected registry or supplied verifier authenticates both file and stored revocations, with no fallback to the default registry. That includes a verifier passed to the MCP proxy. Shipped programs select the default registry and say so. A verifier's result is accepted only if its statement and proof equal the stored row's.
+The selected registry or supplied verifier authenticates both file and stored revocations, with no fallback to the default registry. A verifier passed to the MCP proxy authenticates the files it loads. It authenticates stored rows too when the caller attaches it to the ledger; a ledger without one refuses to decide once it holds a stored revocation. Shipped programs select the default registry and say so. A verifier's result is accepted only if its statement and proof equal the stored row's.
 
 `load_revocations`, the snapshot read that discovery consumes, is an enforcing read: it authenticates, and refuses stored rows when no verifier is supplied. `list_stored_revocations` stays structural. Alternative: keep `load_revocations` structural and add a second, authenticated read. Rejected, because an existing caller of `load_revocations` would go on enforcing unverified rows without noticing.
 

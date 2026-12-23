@@ -64,7 +64,7 @@ The `paper2_bench` example, whose revocation case now attaches the real authenti
 | Drop a bad row, or skip one that seems unrelated | It would hide a damaged history. The refusal names the record instead |
 | Remember which rows were already verified | A changed row could keep an old result, and the measured cost does not call for it |
 
-Every implementation of the two ledger traits in this repository was read. `AnchoredLedger` delegates to the ledger it wraps, and in shipped programs that is a `SqliteLedger`. In the tests, `CommitFailingLedger`, `ReadOnlySnapshotWrapper` and the `RecordingLedger` of `round11_tests.rs` wrap a `SqliteLedger`. The `RecordingLedger` of `denial_receipt_tests.rs`, `InMemoryLedger` and `FailingDenialLedger` hold no stored revocation. The compiler does not enforce the duty on a new backend. The `ReceiptLedger` documentation states it.
+Every implementation of the two ledger traits in this repository was read. `AnchoredLedger` delegates to the ledger it wraps, and in shipped programs that is a `SqliteLedger`. In the tests, `CommitFailingLedger`, `ReadOnlySnapshotWrapper` and the `RecordingLedger` of `round11_tests.rs` wrap a `SqliteLedger`. The `RecordingLedger` of `denial_receipt_tests.rs`, `InMemoryLedger`, `FailingDenialLedger` and the `FailingLedger` of `proxy_e2e_tests.rs` in `handfest-http` hold no stored revocation. The compiler does not enforce the duty on a new backend. The `ReceiptLedger` documentation states it.
 
 ## Proof
 
@@ -84,7 +84,17 @@ Commands: `cargo test --locked --all-features -p <crate> --test <file>`, and `ca
 
 ### Acceptance criteria
 
-| Criterion of the story | Proof |
+The brief has five numbered criteria. The subject rows named here follow in the second table.
+
+| Criterion of the brief | Proof or stated limitation |
+| --- | --- |
+| 1. One verifier contract for explicit and stored revocations, and structural audit kept distinct from an authenticated result | The rows on explicit inputs, persisted inputs, custom verifiers and structural checks. The named review lines are under [Review observations](#review-observations) |
+| 2. The exact stored snapshot authenticated for decisions, early denials and discovery, with atomic quotas and decisions | The rows on persisted inputs and transaction consistency. Precedence and binding: the `duplicate_cutoffs` and `hf107_cli_cutoffs` selections under [Final gates](#final-gates) |
+| 3. Positive and negative fixtures, typed errors, no permission, charge, tool exposure or upstream effect after a failed check, and the CLI flag and output faults | The row on persisted inputs, the classifier test and [Revoke flag rules](#revoke-flag-rules) |
+| 4. The same stored evidence authenticated again after reopening | cli `genuine_stored_revocation_denies_check_again_after_reopening_and_charges_nothing`. Limitations: a caller inside the process is trusted to attach its verifier. An old ledger is read as it is, and a row that does not authenticate stops every decision until an operator acts. Authentication does not show that a row is missing from the end of the history; only a [checkpoint](cli.md) kept elsewhere can. See the [security model](../security-model.md) |
+| 5. Snapshot ordering proven on observed lock contention, with bounded waits, reported worker failures and a control that reads before the lock | The row on transaction consistency, [the concurrent test under load](#the-concurrent-test-under-load) and the early-read control under [Controls](#controls) |
+
+| Subject | Proof |
 | --- | --- |
 | Explicit inputs | cli `default_registry_refuses_the_same_fault_in_a_file_and_in_a_stored_row`; engine `supplied_verifier_alone_decides_file_and_stored_revocations`; the startup file cases of `structural_failure_and_invalid_startup_target_keep_their_own_refusals` in mcp, http and exec |
 | Persisted inputs | cli `genuine_stored_revocation_denies_check_again_after_reopening_and_charges_nothing`, `genuine_unrelated_rows_permit_and_charge_check`, `check_refuses_each_bad_row_by_name_without_receipt_or_charge`; the genuine and `each_bad_row_*` tests of mcp, http and exec |

@@ -1,7 +1,5 @@
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::rc::Rc;
 
 use handfest_core::ast::{
     encode_lower_hex, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP,
@@ -21,97 +19,14 @@ use handfest_ledger::{
     CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+#[path = "support/recording_witness.rs"]
+mod recording_witness;
+use recording_witness::RecordingWitness;
 #[path = "support/unverified_stand_in.rs"]
 mod unverified_stand_in;
 use unverified_stand_in::UnverifiedStandIn;
 
 const NOW: i64 = 1_764_000_000;
-
-#[derive(Clone)]
-struct RecordingWitness {
-    kind: String,
-    anchored: Rc<RefCell<Vec<LedgerCheckpoint>>>,
-    verified: Rc<RefCell<Vec<LedgerCheckpoint>>>,
-    fail_anchor: Rc<RefCell<Option<WitnessError>>>,
-    fail_verify: Rc<RefCell<Option<WitnessError>>>,
-    override_proof: Rc<RefCell<Option<WitnessProof>>>,
-}
-
-impl RecordingWitness {
-    fn new(kind: &str) -> Self {
-        Self {
-            kind: kind.to_string(),
-            anchored: Rc::new(RefCell::new(Vec::new())),
-            verified: Rc::new(RefCell::new(Vec::new())),
-            fail_anchor: Rc::new(RefCell::new(None)),
-            fail_verify: Rc::new(RefCell::new(None)),
-            override_proof: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    fn anchor_count(&self) -> usize {
-        self.anchored.borrow().len()
-    }
-
-    fn anchored_checkpoints(&self) -> Vec<LedgerCheckpoint> {
-        self.anchored.borrow().clone()
-    }
-
-    fn verified_count(&self) -> usize {
-        self.verified.borrow().len()
-    }
-
-    fn set_fail_anchor(&self, err: Option<WitnessError>) {
-        *self.fail_anchor.borrow_mut() = err;
-    }
-
-    fn set_fail_verify(&self, err: Option<WitnessError>) {
-        *self.fail_verify.borrow_mut() = err;
-    }
-
-    fn set_override_proof(&self, proof: Option<WitnessProof>) {
-        *self.override_proof.borrow_mut() = proof;
-    }
-}
-
-impl CheckpointWitness for RecordingWitness {
-    fn witness_kind(&self) -> &str {
-        &self.kind
-    }
-
-    fn anchor(&self, cp: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
-        self.anchored.borrow_mut().push(cp.clone());
-        if let Some(err) = self.fail_anchor.borrow().clone() {
-            return Err(err);
-        }
-        if let Some(proof) = self.override_proof.borrow().clone() {
-            return Ok(proof);
-        }
-        let mut proof_bytes = b"mock-proof:".to_vec();
-        proof_bytes.extend_from_slice(&cp.checkpoint_digest());
-        Ok(WitnessProof {
-            witness_kind: self.kind.clone(),
-            checkpoint_digest_hex: cp.checkpoint_digest_hex(),
-            proof_bytes_b64: encode_standard(&proof_bytes),
-            anchored_at: cp.timestamp,
-        })
-    }
-
-    fn verify(&self, cp: &LedgerCheckpoint, proof: &WitnessProof) -> Result<(), WitnessError> {
-        self.verified.borrow_mut().push(cp.clone());
-        if let Some(err) = self.fail_verify.borrow().clone() {
-            return Err(err);
-        }
-        let mut expected = b"mock-proof:".to_vec();
-        expected.extend_from_slice(&cp.checkpoint_digest());
-        if proof.proof_bytes_b64 != encode_standard(&expected) {
-            return Err(WitnessError::VerificationFailed(
-                "mock proof bytes do not match checkpoint digest".to_string(),
-            ));
-        }
-        Ok(())
-    }
-}
 
 fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId) {
     let root_key =
@@ -299,6 +214,7 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
         .evaluate_and_record(&chain, &deny_req, &VerifiedFacts::new(), NOW + 1)
         .unwrap();
     assert!(matches!(v2, Verdict::Deny { .. }));
+
     ledger
         .record_denial(Vec::new(), &deny_req, NOW + 2, "pre-gate deny".to_string())
         .unwrap();
@@ -336,6 +252,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         .unwrap()
         .with_revocation_authenticator(UnverifiedStandIn);
     let mut ledger = AnchoredLedger::new(sql, witness.clone(), WitnessPolicy::SyncStrict).unwrap();
+
     // Pre-receipt revocation anchors with receipt_seq == 0 and EMPTY_RECEIPT_TIP_HASH.
     let rev0 = make_revocation(&root_key, b"rev0", NOW - 10, "before any receipt");
     ledger.record_revocation(&rev0, "deadbeef").unwrap();
@@ -345,6 +262,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(cp0.receipt_hash, EMPTY_RECEIPT_TIP_HASH);
     assert_eq!(cp0.revocation_seq, 1);
     assert!(cp0.revocation_tip_hash.is_some());
+
     // Deny does NOT anchor.
     let deny_req = ActionRequest {
         action: "forbidden.action".to_string(),
@@ -355,6 +273,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         .unwrap();
     assert!(matches!(v_deny, Verdict::Deny { .. }));
     assert_eq!(witness.anchor_count(), 1);
+
     // Permit anchors.
     let (v_permit, r_permit) = ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 1)
@@ -367,6 +286,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(cp1.revocation_seq, 1);
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
     assert_eq!(witness.verified_count(), 2);
+
     // Witness failure on Permit fails closed.
     witness.set_fail_anchor(Some(WitnessError::Backend("calendar down".to_string())));
     let err = ledger
@@ -376,6 +296,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         err,
         LedgerError::Witness(WitnessError::Backend(_))
     ));
+
     // Witness failure on record_revocation fails closed.
     let rev1 = make_revocation(&root_key, b"rev1", NOW + 3, "failed witness");
     let rev_err = ledger.record_revocation(&rev1, "00112233").unwrap_err();
@@ -384,6 +305,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         LedgerError::Witness(WitnessError::Backend(_))
     ));
     witness.set_fail_anchor(None);
+
     // Witness returning mismatched kind fails closed without persisting.
     let bad_kind = WitnessProof {
         witness_kind: "wrong-kind".to_string(),
@@ -400,6 +322,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
         LedgerError::Witness(WitnessError::KindMismatch { .. })
     ));
     assert_eq!(ledger.checkpoint_count().unwrap(), 2);
+
     // Verify failure propagates cleanly.
     witness.set_override_proof(None);
     witness.set_fail_verify(Some(WitnessError::VerificationFailed("tampered".into())));
@@ -461,6 +384,7 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
         &sidecar,
     )
     .unwrap();
+
     ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap();
@@ -468,10 +392,12 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     let rev1 = make_revocation(&root_key, b"b1", NOW + 1, "batch deferred");
     ledger.record_revocation(&rev1, "aabb").unwrap();
     assert_eq!(witness.anchor_count(), 0);
+
     ledger
         .evaluate_and_record(&chain, &deny_req, &VerifiedFacts::new(), NOW + 2)
         .unwrap();
     assert_eq!(witness.anchor_count(), 0);
+
     ledger
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW + 3)
         .unwrap();
