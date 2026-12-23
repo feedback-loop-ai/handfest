@@ -43,7 +43,7 @@ A run of the example shows what Handfest decides, records and charges when the b
 * that platform labels, assignments and heads in a real store are true and current,
 * that names are never used again,
 * that clocks, blinding values and one shared ledger work on a real host, under its real load,
-* that these four operations, their names and their preconditions fit Brokkr's own.
+* that these four operations, their names and their preconditions fit what the Brokkr side needs.
 
 Issues 61 of this repository and 1463 of brokkr were not read, because no phase of this story had network access. The four operations follow the account of the proposal in the commission of this story.
 
@@ -86,7 +86,7 @@ These ran in the checkout with the documents of the story in place, each with ex
 * `python3 -I scripts/check-hf211-documents.py`, also with `--self-test`, and the checks of HF-202, HF-203 and HF-205.
 * `git diff --exit-code` from the planning base for all library sources, the Cargo files, the example definitions and the core and ledger fixtures. No existing test file is changed or removed.
 
-The added lines outside `specs` that name Brokkr were read. Each says that Brokkr does not support this, that the page is no statement about it, or names a check of such a sentence.
+The added lines outside `specs` that name Brokkr were read. None says or implies that Brokkr supports the mapping, the contract or any Handfest check.
 
 Every file is below the limits of the house rules. The largest example file is `broker.rs` with 279 lines and the largest test file `run_broker_tests.rs` with 590.
 
