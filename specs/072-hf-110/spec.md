@@ -377,7 +377,10 @@ It added two notes to the table above: the product brief's line links, and the b
 | `spec.md` unmerged work, HF-110 row | With v2 receipts the cause cannot be recorded. It is recorded beside the receipt; this specification is the return to specification that the row asked for |
 | `plan.md` rows for FR-009, SC-005 and HF-110 | A refusal is a v1 receipt and the capture's hashes are equal |
 | `data-model.md` opening statement and `TrustDenial` row | Schema, encodings and rows are unchanged, a policy denial is a v1 receipt and its text is the receipt's reason: the text is the recorded reason |
-| `contracts/README.md` ruling and compatibility table | The ruling returns the v1 receipt, no v2 variant exists, and v2 bytes, schema and rows are unchanged |
+| `contracts/README.md` ruling and compatibility table | The ruling returns the v1 receipt, no v2 variant exists, and v2 bytes, checkpoint bytes, schema and rows are unchanged: the v2 layout stands and its code table gains 29, and the schema, rows and checkpoints of a v2 ledger are those of this change |
+| `contracts/README.md` compatibility row on the v2 receipt evaluators and builder | No ledger or surface uses them: they still take no policy, and the ledger and every surface that records a decision use them |
+| `contracts/README.md` cause grammar | The receipt's own action and resource fields stay escaped: a v2 receipt [frames them as raw text](../../docs/reference/decision-receipts.md), so whoever displays them escapes them. The cause line still holds no caller text |
+| `data-model.md` ruling | A refusal builds a new receipt through the gate's private builder: the one evaluation seals one receipt, the refusal, with the gate's evidence, and builds no permit receipt first |
 | `contracts/README.md` old-ledger row and rollback | Earlier programs read ledgers that contain policy denials, and a rollback converts no data: an earlier program refuses a transitioned or new ledger, and there is no downgrade (R7) |
 | `quickstart.md` capture section, candidate commands and expected results | The script runs on this code and its output equals the capture: on this code it records v2 (FR-034) |
 | `research.md` decision table, rule row | The rule runs the v1 evaluator: it runs the v2 evaluation once |
@@ -388,8 +391,8 @@ It added two notes to the table above: the product brief's line links, and the b
 
 | Record | Why it stays |
 | --- | --- |
-| Recheck results RA-5 and D-1 in `spec.md`; DA-5 and the source evidence table in `plan.md` | Each reports the source of HF-108's delivery revision `98be799` and says so |
-| The non-goals and FR-012 in `spec.md`; the approach and the FR-012 row in `plan.md` | They bound what HF-108 itself changes |
+| Recheck results RA-5, RA-7, D-1 and step 4 of the planning-time results in `spec.md`; DA-4, DA-5 and the source evidence table in `plan.md` | Each is a dated reading of the source of an HF-108 planning or delivery revision |
+| The scope, non-goals and FR-012 in `spec.md`; the approach and the FR-012 row in `plan.md`; the sentence on unchanged signatures in `research.md`; the compatibility rows of the contract on existing public signatures, exit codes and decision JSON and the crate graph | They bound what HF-108 itself changes. This change alters the receipt type that ledger and engine methods return, which its own [contract](contracts/README.md) states |
 | Rejected options in `research.md` | They are the reasons for a choice whose replacement is noted |
 | Review records, done tasks and the HF-110 row of the task list | They record work done, or say what to do if this story merges, which the corrected HF-110 row of `spec.md` answers |
 
@@ -431,7 +434,7 @@ Clarify also completed the list of stories in [R1](#assumptions) and in the rech
 | Area | Result |
 | --- | --- |
 | Refusal paths of `audit` and `verify` | A reading of the source agrees. The [read-only opening](../../crates/handfest-ledger/src/sqlite.rs) reads no layout. The later read refuses a pre-revocation ledger through `require_readable`, and its [message](../../crates/handfest-ledger/src/schema.rs) quotes the path with every control character escaped. The commission names a fix for a defect that the source does not have and also says to change code only where it is wrong or missing, so proof of the present behavior answers it. The operator can still ask for the library message without the words ahead of it, which edits those three report places and not the opening. That is not needed for FR-035 |
-| HF-108 statements | A search of HF-108's records for its v1 receipts, receipt hashes, schema, rows and earlier programs found no further statement that the two subjects named by the commission make false. FR-008's equal hashes for gate denials, US4's equal hashes between the two modes and the v1 rule that library callers keep all remain true |
+| HF-108 statements | The search made then, for v1 receipts, receipt hashes, schema, rows and earlier programs, missed statements on who uses the v2 evaluators, on how the receipt holds its fields and on how a refusal is built. The analysis at `0772fa9` returned one of them, and the [table above](#clarifications) now has them. FR-008's equal hashes for gate denials, US4's equal hashes between the two modes and the v1 rule that library callers keep remain true |
 | Measurable success | SC-028 left out `transition-ledger` and `repair-checkpoint`, which open a ledger and so fall under FR-035. T086 already covers both, and both [refuse a pre-revocation ledger](../../crates/handfest-ledger/src/repair.rs) with the same quoted message. SC-028 now names them |
 | Delivery prerequisites | The review packet check and its test are stated as expected to fail. `6264fec` is in this branch and not on the local `main` ref. The product tree outside this directory equals `7ddce78` |
 | A count | The number of moved links in the product brief that was given above did not reproduce in analysis. It is replaced by one that compares the cited lines at the brief's own evidence revision. No requirement rests on it, because every link is read again |
@@ -453,6 +456,25 @@ Clarify also completed the list of stories in [R1](#assumptions) and in the rech
 | Keep a policy or `--unpinned` in every documented decision command that this change adds | FR-033 |
 | Recheck the checklist for FR-001, FR-003, FR-031 to FR-036, SC-001, SC-005, SC-009 and SC-026 to SC-028 | New and changed requirements |
 | Say in the corrected HF-110 row of HF-108 that its unchanged encodings, schema and rows describe HF-108 alone | The answer on HF-108's FR-012 |
+
+**What did the analysis at `0772fa9` return to this specification?** Two low findings and one informational one, none a security gap and none needing a new operator ruling. The answers are planning corrections, not operator approvals.
+
+| Finding | Answer |
+| --- | --- |
+| Low, `hf108-false-statement-list-incomplete`: the contract row that says no ledger or surface uses the v2 evaluators was not listed | Confirmed: the ledger's write module calls `authorize_v2_with_reason` and `build_denial_receipt_v2`. Specify then read HF-108's specification, contract, data model, research, plan and quickstart for what else this change makes false, and found the escaped fields and the second receipt of a refusal. All three are in the table of statements above, with checkpoint bytes added to the row on schema and rows. The records that stay are listed with their reason. FR-036 and SC-027 keep their text, as they bind to that list |
+| Low, `init-refusal-prefix-stale`: the quickstart and T040 say that `init` keeps its own prefix with the raw path | Confirmed by reading [`init.rs`](../../crates/handfest-cli/src/init.rs) and its committed test: since `7ddce78`, `init` prints `error: ` and the library message as one whole line, for the quote, control-character and line-break folders, and writes no profile. FR-035 already requires one line, so no requirement changes |
+| Info, `plan-task-correction-outstanding`: the plan still says that the task list carries the message edit | `0772fa9` removed that edit |
+
+Specify also read the published pages for the same claims. The [trust policy reference](../../docs/reference/trust-policy.md), which the combination edited, names the stored receipt among the places where the reason of a denial appears. A v2 receipt holds no reason; the ledger records it beside the receipt. FR-036 requires that page to be true. No build or test was run in this pass.
+
+**What do design and tasks carry from this analysis?**
+
+| Carried | Why |
+| --- | --- |
+| Add to the plan's table of HF-108 records and to T089 the contract row on the v2 evaluators, the cause grammar sentence on escaped fields, the data model sentence on building a new receipt and checkpoint bytes beside schema and rows. Extend the plan's list of records that stay as above. T090 reads each one as corrected | FR-036, SC-027 |
+| In the quickstart's transition case and in T040, require that `init` prints the library message alone behind `error: `, as one whole line, for the quote, control-character and line-break folders. Keep the note that `init` refuses a directory that is not UTF-8 before it opens a ledger. Correct the plan row that says its prefix is unchanged | FR-035, SC-028 |
+| Drop from the plan the sentence that the task list still carries the message edit | `0772fa9` |
+| Under T091, say in the trust policy reference that the reason is recorded beside the stored receipt and not in it, also where its limits say what denials carry | FR-032, FR-036 |
 
 ## Assumptions
 
