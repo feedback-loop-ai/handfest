@@ -28,7 +28,7 @@ It does not make carried amounts true. Someone who can rewrite the file can reco
 
 ### Earlier programs
 
-Read from each revision's source. None of these programs was built or run. The table describes a ledger in rollback-journal mode. The [mode sequence](#the-fr-011-mode-sequence) covers the other case.
+Read from each revision's source. When this was written none of these programs had been built or run. The stopped run has since [run those of `04f08b8` and `77b81c18d`](../../docs/research/hf-110-evidence.md#output-of-the-earlier-programs) on a disposable v2-shaped ledger, which does not prove SC-009 on the real layout. The table describes a ledger in rollback-journal mode. The [mode sequence](#the-fr-011-mode-sequence) covers the other case.
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
@@ -163,6 +163,8 @@ HF-101's brief states what works at one evidence revision. This delivery makes s
 
 `specs/architecture.md` is added for the same reason: HF-101 wrote into it that audit only checks the structure of sum counters.
 
+A diff does not bound a statement of what was run. The brief says that six helper cases ran and passed for its edition. Attributing that result to edition 1 is simpler and needs no run, but it leaves edition 2 with no observed helper result although the workspace gate runs those tests anyway. **Require a named pass of each case at the new evidence revision** is chosen. It costs two test targets. A case that does not pass is named as unverified, with its owner.
+
 **Add charges to the present `receipts` table (simplest).** Keep the v1 row, add a charge or frame column and a boundary row, leave names and checkpoints alone. This is a much smaller change. It fails four requirements: the v1 row hash does not cover the new column; checkpoints would not cover the boundary, carried amounts or refusal text (FR-014, FR-018); revocation writes from a build without a per-write check would still succeed (FR-011); and audit could not tell a v1 permit whose amount was stripped from one that never had it. Rejected.
 
 **Keep v1 writing and add a separate charge log.** Smaller public API change. It contradicts FR-001 and the HF-109 rollout, and leaves two descriptions of one decision that can disagree. Rejected.
@@ -229,7 +231,7 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 FR-026 reaches these writes only if the bundled SQLite can report a commit error for a persisted one. The review's replay on 3.46.1 found none in the normal locking mode, and [the bundled build showed none](#observed-on-sqlite-3541).
 
-- **Treat every commit error as nothing persisted (simplest).** It is the present behavior and needs no code. It is kept only if T002 confirms the replay on the bundled build.
+- **Treat every commit error as nothing persisted (simplest).** It is the present behavior and needs no code. It was to be kept only if T002 confirmed the replay on the bundled build, which [it since has](#observed-on-sqlite-3541).
 - **Build the typed outcome regardless.** One path for every write, but a public variant and messages that no real run may ever produce, which the house rules call speculative. Rejected.
 - **Condition it on T002.** Chosen. The design is complete for both results, so the probe selects one without returning the plan.
 
@@ -313,7 +315,7 @@ Also observed here: a new file in a directory with a default list carries a list
 - **Copy the mode bits and ignore lists.** It widens access in the observed case, against FR-030. Rejected.
 - **Always give owner bits only (simplest).** No list is read and no dependency is added. FR-030 requires the log's mode where a list can be ruled out, and a log that a service group reads would lose that reader on Linux. Rejected.
 - **Read the lists with a direct system call.** Needs `unsafe`, which the workspace forbids. Rejected.
-- **Read them with `rustix`.** Chosen. It is a safe wrapper, `tempfile` already brings version 1.1.6 into `Cargo.lock`, and it is used on Linux only to ask whether a file carries a list. The mode is copied only on a plain answer that it does not; every other answer and every other platform give owner bits. The call was not compiled here; T002 confirms it. The dependency is a new runtime edge, which the house rules require to be justified: std cannot read an extended attribute.
+- **Read them with `rustix`.** Chosen. It is a safe wrapper, `tempfile` already brings version 1.1.6 into `Cargo.lock`, and it is used on Linux only to ask whether a file carries a list. The mode is copied only on a plain answer that it does not; every other answer and every other platform give owner bits. The call was not compiled when this was chosen; the stopped run has since [compiled it and observed its answers](#observed-on-sqlite-3541). The dependency is a new runtime edge, which the house rules require to be justified: std cannot read an extended attribute.
 
 **Which answer rules a list out.** Treating a filesystem that does not support the POSIX attribute as having no list, as the earlier design did, gives group bits where FR-030 requires owner-only, so it is rejected. The POSIX name alone may not be enough either: recalled from the kernel and not run here, an NFSv4 mount can answer `ENODATA` for it while the server's list applies. Asking `system.nfs4_acl` too costs one call. An allow list of filesystem types would be a second source of truth that goes stale and was rejected, with the stated limit that a filesystem which reports neither name while enforcing its own list is not detected.
 

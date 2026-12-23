@@ -26,7 +26,7 @@ Two calls outside SQLite are confirmed in the same step, and a failure changes o
 
 ## Setup
 
-This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
+This is the proof procedure for the implementation. None of the new tests or scripts exists yet, and no command below has been run on a tree that holds this change. The stopped run ran the workspace tests of the base and the T002 probes. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
 The stopped run froze the old fixtures at `94a8248`, before any product edit. Check them with their [digest list](../../crates/handfest-ledger/tests/fixtures/hf110/SHA256SUMS) and do not write them again. They were made as follows. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `a5c4eb9`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. The generator source and digests are committed, and no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
@@ -391,6 +391,36 @@ grep -oE '\.\./[^)# ]+#L[0-9]+(-L[0-9]+)?' docs/product-brief.md | sort -u |
 
 The document check needs Python 3.11 or newer with markdown-it-py 3.x. It must print its matrix line and exit 0, and the section check must exit 0. A reader confirms that each printed range still shows what its sentence claims, and that no revision header names an older commit. The inventory half of the document check needs the seven recorded index editions, which this checkout does not hold, and no milestone membership changes; report that half unverified.
 
+The brief says of edition 1 that six helper cases ran and passed on Linux. Edition 2 may say it only after the block below passes on Linux at a tree whose crates, manifests and scripts equal the evidence revision, which the script above has checked. A passing Cargo run alone is not evidence for an individual case.
+
+```bash
+set -euo pipefail
+test "$(uname -s)" = Linux
+named_passes() {
+    package=$1 target=$2
+    shift 2
+    output=$(cargo test --locked -p "$package" --test "$target" 2>&1) && status=0 || status=$?
+    printf '%s\n' "$output"
+    for case_name; do
+        grep -Fxq "test $case_name ... ok" <<< "$output" ||
+            { printf 'no named pass: %s\n' "$case_name"; status=1; }
+    done
+    return "$status"
+}
+failed=0
+named_passes handfest-approver webauthn_p256_tests \
+    daemon_signs_with_the_biometric_bridge_only_after_operator_approval \
+    daemon_fails_closed_when_the_biometric_bridge_refuses_or_skips_verification \
+    signer_resolution_fails_closed_on_bad_credentials_and_unsupported_hosts || failed=1
+named_passes handfest-cli webauthn_p256_cli_tests \
+    cli_webauthn_p256_end_to_end_sign_delegate_check_revoke_and_audit \
+    cli_refuses_touch_only_assertions_replays_and_helper_failures \
+    cli_touch_id_bridge_fails_closed_off_macos_before_running_any_helper || failed=1
+test "$failed" = 0
+```
+
+Record each case's line in `docs/research/hf-110-evidence.md`. If one does not pass, record its output and owner, name it in the brief as unverified and report the block as failed. Do not run it again for a different answer.
+
 Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
 
 ```sh
@@ -427,6 +457,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - A ledger name of 162 bytes completes every witnessed step and a host's log name of 180 a witnessed write; 163 and 181 refuse before commit with rows, log and directory listing unchanged.
 - No file beside the log has a permission bit that the log lacks, one with a list not ruled out has no group or other bit, and an unreadable one refuses until its mode is restored.
 - No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried; every restated expectation is listed with its reason.
+- Each of the six helper cases that the brief reports for its edition has a named pass at the evidence revision, or the brief names it as unverified.
 - The brief, the status matrix, the security model, both architecture pages and the command reference state the delivered behavior at one evidence revision; HF-101's document and section checks pass, and every HF-907 and HF-911 note is still in place.
 - All gates pass. A failure is reported with its output and its owner. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 

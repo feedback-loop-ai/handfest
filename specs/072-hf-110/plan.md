@@ -78,7 +78,7 @@ The third analysis returned one low and two informational points, none about sec
 | The task corrections of the second analysis still read as outstanding | The table is replaced by the sentence above |
 | The encoding of a file name in a JSON field was not stated for a name that is not UTF-8 | The rule for [names in JSON fields](contracts/README.md#refusal-on-writable-opening), a named test and its control, carried by T053, T057, T069 and T071 |
 
-These changes need this work and proof:
+These changes need this work and proof. The probe of the first two items has since run and [selected no typed outcome](research.md#observed-on-sqlite-3541):
 
 - The probe fails each sync of a normal-mode `COMMIT`, for a row insert and a layout change, and records which design it selects.
 - If it selects the typed outcome: the variant and its reading, one more transition code, the command-line lines, the MCP prefix change and the [library and host proofs](quickstart.md#commit-errors-without-a-checkpoint).
@@ -167,7 +167,7 @@ The merge changed these facts, and the artifacts now state them.
 
 | Change from `77b81c18d` to `a5c4eb9` | Consequence here |
 | --- | --- |
-| `rusqlite` 0.41.1, `libsqlite3-sys` 0.39.1, bundled SQLite 3.54.1 in place of `libsqlite3-sys` 0.30.1 | No SQLite behavior the design relies on has been observed on it. [T002](quickstart.md#confirm-first-t002) observes each before any product edit; a failed one returns to design |
+| `rusqlite` 0.41.1, `libsqlite3-sys` 0.39.1, bundled SQLite 3.54.1 in place of `libsqlite3-sys` 0.30.1 | When this merge was designed, no SQLite behavior the design relies on had been observed on it, so [T002](quickstart.md#confirm-first-t002) was to observe each before any product edit. The stopped run has since [recorded them](research.md#observed-on-sqlite-3541) |
 | Minimum Rust 1.89, `serde_json` 1.0.157 | The toolchain pin stays 1.98.0. Probe and access code use only std calls at or below 1.89, T002 confirming the one error kind |
 | In the ledger's shipping source only the read-only check of `sqlite.rs` | `sqlite.rs` is 789 lines. Write paths, layout, checkpoints and frames are as reviewed |
 | HF-107 guard tests | `rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped` edits `revocations` rows and is aimed at `revocation_log`. `cli_revoke_refuses_absent_ledger_and_sidecar_out_paths_before_any_write` stays true |
@@ -259,7 +259,7 @@ Besides the new behavior, these passages of listed files become false and are co
 | --- | --- |
 | `ARCHITECTURE.md`, section 3, lines 155 to 159 | It names the v1 `DecisionReceipt` writer, five checkpoint fields and append without staging |
 | `docs/product-brief.md` | Its statements of version 1 writers, unrecorded charges, what audit and a checkpoint cover, HF-110 as proposed and its line links into edited files ([what changes](#the-product-brief)) |
-| `specs/architecture.md`, design invariant 5 and the link in invariant 6 | It says audit only checks the structure of sum counters, and it links `sqlite.rs` lines 223 to 490, from which the write paths move |
+| `specs/architecture.md`, design invariant 5 and the link in invariant 6 | Invariant 5 (line 14) says every ruling produces a hash-chained `DecisionReceipt` in the ledger, which writers no longer record, and that audit only checks the structure of sum counters. Invariant 6 links `sqlite.rs` lines 223 to 490, from which the write paths move |
 | `docs/reference/decision-receipts.md`, line 46 | The frozen v1 prefix is no longer read from `SqliteLedger::list_receipts` as `DecisionReceipt`s; it is `receipt().as_v1()` of a recorded decision |
 | `docs/reference/decision-receipts.md`, section "Migration & Persistence Boundary" | Shipped writers no longer remain on v1 |
 | `docs/reference/verified-evidence.md` | Two sentences and the match arms ([interface](contracts/README.md#exhaustive-matches)) |
@@ -310,7 +310,8 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 
 - **Evidence revision.** The brief and the pages that name a revision name the last commit of this delivery that changes `crates/`, `Cargo.toml`, `Cargo.lock` or `scripts/`. A commit cannot name itself, so the documentation follows in a later commit. A code repair after that moves the revision again, and the claims are reread. The edition becomes 2, a planning choice.
 - **Recheck list.** Persisted receipt version and charges, sum totals and rollback limits, audit reconciliation, checkpoint coverage, ledger transactions, schema, the status matrix rows and the walkthrough's receipts.
-- **Passages.** Trust boundaries (one ledger, what an audit proves, what a checkpoint adds), revocation and witnessing (the transition, repair, a lost record), the open limit on persisted charges, the HF-101, HF-109 and HF-110 rows, the sentence on what v0.2 needs, the release rehearsal statuses, the evidence decision's storage, the core, ledger and CLI capability rows and every line-anchored link.
+- **Passages.** Trust boundaries (one ledger, what an audit proves, what a checkpoint adds), revocation and witnessing (the transition, repair, a lost record), the open limit on persisted charges, the HF-101, HF-109 and HF-110 rows, the sentence on what v0.2 needs, the release rehearsal statuses, the evidence decision's storage, the core, ledger and CLI capability rows and every line-anchored link. Also the sentence under WebAuthn that says six approver and CLI helper cases ran and passed on Linux for this edition, and the acceptance row that names HF-101's correction record.
+- **Observed results are observed again.** Edition 2 says of itself only what was run at its evidence revision. The WebAuthn sentence is kept only after a [named pass](quickstart.md#published-pages-and-the-product-brief) of each of the six cases there, recorded in the evidence record. A case that does not pass is recorded with its output and owner, and the brief then names it as unverified, without a retry or any change to the test. HF-101's correction record describes edition 1, so the acceptance row says so and links the HF-110 evidence record for edition 2. The sentence that the issue pages were not opened stays true, since delivery opens nothing external.
 - **Open limits it states instead.** Amounts before a transition are not reconstructed; a v1 ledger takes no write until it is transitioned; an interrupted witnessed write stops witnessed writes until repair; a log that lacks a saved record refuses until investigated; and the retained copies protect only while they and the directory are kept.
 - **Kept as they are.** The milestone membership, the matrix format, every HF-907 and HF-911 note with no further word on either defect, the other open limits and the six-channel statements. HF-101 is marked delivered, since the new revision holds it.
 - **Proof.** HF-101's [document and section checks](quickstart.md#published-pages-and-the-product-brief) on disposable copies, and a reading of each line-anchored link. The names of the two lock and revocation fixtures that HF-101 requires stay.
@@ -449,6 +450,16 @@ The task list must take up the following.
 | T062 to T064 | Recorded as selected out by row S4 |
 | Documentation tasks | `docs/product-brief.md`, `specs/architecture.md`, the revision headers, the `revoke --out` sentences and the three status rows, with every HF-907 and HF-911 note kept and HF-101's checks as their proof |
 | Recheck tables | Drop HF-101 and HF-909; keep HF-106, HF-108, HF-201, HF-902 with HF-903, HF-904, HF-907 with HF-911, and HF-910 |
+
+#### The analysis of `8483d3b`
+
+The analysis returned one low and two informational findings, none a security gap. None is waived. No requirement, mechanism, ruling or listed path changes.
+
+| Finding | Design | For the task list |
+| --- | --- | --- |
+| Low: edition 2 of the brief would keep the statement that six helper cases ran and passed for that edition, with no run required | The sentence and the acceptance row join the [brief's passages](#the-product-brief), and the [quickstart](quickstart.md#published-pages-and-the-product-brief) requires a named pass of each case at the new evidence revision | T082 keeps the sentence only on those passes and corrects the acceptance row. T083 runs the named-pass block and records each result |
+| Info: three sentences still said that SQLite behavior, the earlier programs or the `rustix` call had not been observed | Each now says when that was true and links the [recorded observations](research.md#observed-on-sqlite-3541). T002 records its result and measures again only what changed | None beyond T002 |
+| Info: the plan did not name the receipt type in design invariant 5 | Named in the [passage list](#planned-paths) | T082 corrects the receipt type with the sum-counter statement |
 
 ## House rules
 
