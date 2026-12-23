@@ -1,5 +1,5 @@
 //! Private popup dispatch of the executable: role selection, the control frames between managed
-//! processes, staged confirmation and the reader worker.
+//! processes and the reader worker.
 
 use std::fs::File;
 use std::io;
@@ -13,18 +13,18 @@ use rustix::fs::{fstat, FileType, OFlags};
 use rustix::io::Errno;
 
 use super::tmux_control::send_protected;
-use super::tmux_deadline::paths::{CONFIRMATION_FILE, DISPLAY_FILE, RESULT_FILE};
+use super::tmux_deadline::paths::DISPLAY_FILE;
 use super::tmux_deadline::{
     AttemptPaths, Clock, Owner, Pending, PopupPaths, Role, Tick, POLL_INTERVAL,
 };
 use super::tmux_foreground::run_foreground;
 use super::tmux_input::PopupDecision;
 use super::tmux_lifetime::ExclusiveLock;
-use super::tmux_managed_cleanup::{open_private, LeaseProbe};
+use super::tmux_managed_cleanup::{open_private, stage_decision, LeaseProbe};
 use super::tmux_modes::DescriptorAdapter;
-use super::tmux_namespace::{read_display, Directory, Fault};
+use super::tmux_namespace::{read_display, Fault};
 use super::tmux_recovery::run_recovery;
-use super::tmux_stage::{Draft, Ledger, Publication, Refusal, Rollback};
+use super::tmux_stage::{Ledger, Refusal, Rollback};
 use super::tmux_stream_identity::FileId;
 use super::tmux_stream_owner::{
     run_ordinary, standard_streams, OpenStreams, Settled, StreamAccess, StreamSlot, StreamTask,
@@ -513,39 +513,6 @@ pub(crate) fn withheld(decision: &PopupDecision) -> RoleFailure {
     }
 }
 
-/// Installs `decision` and, for an approval, its confirmation. A failure removes both and keeps the
-/// result of that removal beside its cause.
-pub(crate) fn stage_decision(
-    ledger: &mut Ledger,
-    directory: &Arc<Directory>,
-    decision: &[u8],
-    evidence: Option<&[u8]>,
-    permit: &mut dyn FnMut() -> Result<(), Refusal>,
-) -> Result<(), RoleFailure> {
-    let result = Draft {
-        name: RESULT_FILE,
-        bytes: decision,
-    };
-    let confirmation = evidence.map(|bytes| Draft {
-        name: CONFIRMATION_FILE,
-        bytes,
-    });
-    for draft in std::iter::once(result).chain(confirmation) {
-        if let Publication::RolledBack(refusal, rollback) =
-            ledger.publish(directory, &draft, permit)
-        {
-            let cause = match refusal {
-                Refusal::Expired => RoleFailure::Expired,
-                Refusal::Revoked => RoleFailure::Cancelled,
-                Refusal::Failed(detail) => RoleFailure::Failed(detail),
-            };
-            let earlier = ledger.remove(directory, RESULT_FILE);
-            return Err(cause.with_cleanup(rollback.and(earlier)));
-        }
-    }
-    Ok(())
-}
-
 /// Files of the worker on their retained owner.
 struct WorkerFiles {
     ledger: Ledger,
@@ -759,63 +726,7 @@ impl WorkerFiles {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
-
-    /// Stages an approval whose permit number `stop` answers `refusal` once the directory has
-    /// `mode`. Returns the failure and the names that are left.
-    fn stage_until(stop: usize, refusal: &Refusal, mode: u32) -> (RoleFailure, Vec<String>) {
-        let base = tempfile::TempDir::new().unwrap();
-        let path = base.path().canonicalize().unwrap();
-        let protect = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
-        protect(0o700);
-        let directory = Arc::new(open_private(&path).unwrap());
-        let mut asked = 0;
-        let mut permit = || {
-            asked += 1;
-            if asked < stop {
-                return Ok(());
-            }
-            protect(mode);
-            Err(refusal.clone())
-        };
-        let (mut ledger, evidence) = (Ledger::default(), Some(&b"evidence"[..]));
-        let staged = stage_decision(&mut ledger, &directory, b"x", evidence, &mut permit);
-        protect(0o700);
-        let entries = fs::read_dir(&path).unwrap();
-        let mut names: Vec<_> = entries
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        (staged.unwrap_err(), names)
-    }
-
-    #[test]
-    fn tmux_staging_failure_keeps_its_cause_and_its_cleanup() {
-        // Permits 1 and 2 surround the result, 3 and 4 the confirmation.
-        let left: [&[&str]; 4] = [
-            &[".stage-result.txt"],
-            &["result.txt"],
-            &[".stage-confirmed.v1", "result.txt"],
-            &["confirmed.v1", "result.txt"],
-        ];
-        for (index, left) in left.into_iter().enumerate() {
-            for (refusal, cause) in [
-                (Refusal::Expired, RoleFailure::Expired),
-                (Refusal::Revoked, RoleFailure::Cancelled),
-                (Refusal::Failed("x".into()), RoleFailure::failed("x")),
-            ] {
-                let (failure, names) = stage_until(index + 1, &refusal, 0o700);
-                assert_eq!((failure, names), (cause.clone(), Vec::new()));
-                let (failure, names) = stage_until(index + 1, &refusal, 0o500);
-                let residue = RoleFailure::Residue(Box::new(cause), Fault::Fatal);
-                assert_eq!(failure, residue, "{left:?}");
-                assert_eq!(names, left);
-            }
-        }
-    }
 
     #[test]
     fn tmux_role_failure_records_the_first_cleanup_fault() {

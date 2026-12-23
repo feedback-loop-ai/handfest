@@ -16,11 +16,11 @@ use super::tmux_lifetime::{
     REGISTRATION_BYTES, STATE_FILE,
 };
 use super::tmux_managed::{
-    stage_decision, Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof, WORKER_LOCK_FILE,
+    Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof, WORKER_LOCK_FILE,
 };
 use super::tmux_managed_cleanup::{
-    await_owner, open_private, role_process, Completion, Dismissal, FinalWait, LeaseProbe,
-    LeaseWatch, Supervised,
+    await_owner, open_private, role_process, stage_decision, Completion, Dismissal, FinalWait,
+    LeaseProbe, LeaseWatch, Supervised,
 };
 use super::tmux_modes::{Faults, Restoration, StreamSnapshot};
 use super::tmux_namespace::{read_display, Directory, Fault, ReadFault};
@@ -266,21 +266,39 @@ impl RoleFiles {
     fn create(paths: &AttemptPaths) -> Result<(Self, FileId), RoleFailure> {
         let proposal = Arc::new(open_private(&paths.role(Role::Foreground))?);
         let display = read_display(&proposal.path().join(DISPLAY_FILE))?;
+        Self::create_below(paths, proposal, &display)
+    }
+
+    /// Creates every entry or removes again what it created. The caller may retire the tree in
+    /// between. It never removes an entry of a child role, so one that stays keeps its reservation.
+    fn create_below(
+        paths: &AttemptPaths,
+        proposal: Arc<Directory>,
+        display: &str,
+    ) -> Result<(Self, FileId), RoleFailure> {
         let mut ledger = Ledger::default();
-        let worker = ledger
-            .create_directory(&proposal, "recovery")
-            .and_then(|_| ledger.create_directory(&proposal, "worker"))
-            .map_err(RoleFailure::failed)?;
-        ledger.create_file(&worker, DISPLAY_FILE, display.as_bytes())?;
-        let (worker_lock, id) = ledger.create_file(&proposal, WORKER_LOCK_FILE, &[])?;
-        let files = Self {
-            ledger,
-            proposal,
-            worker,
-            worker_lock,
-            lease: LeaseProbe::open(paths)?,
+        let mut create = || {
+            let worker = ledger
+                .create_directory(&proposal, "recovery")
+                .and_then(|_| ledger.create_directory(&proposal, "worker"))
+                .map_err(RoleFailure::failed)?;
+            ledger.create_file(&worker, DISPLAY_FILE, display.as_bytes())?;
+            let lock = ledger.create_file(&proposal, WORKER_LOCK_FILE, &[])?;
+            Ok::<_, RoleFailure>((worker, lock, LeaseProbe::open(paths)?))
         };
-        Ok((files, id))
+        match create() {
+            Ok((worker, (worker_lock, id), lease)) => {
+                let files = Self {
+                    ledger,
+                    proposal,
+                    worker,
+                    worker_lock,
+                    lease,
+                };
+                Ok((files, id))
+            }
+            Err(failure) => Err(failure.with_cleanup(ledger.dispose(None))),
+        }
     }
 
     /// Reads the exact worker files. A tail completion only ever supports a denial without any
@@ -603,14 +621,18 @@ mod tests {
 
     use super::*;
     use crate::tests::{
-        answer_in_time, failed, failed_with_residue, faultless, watched_family, Due, Raise,
-        CANCELLED, DISMISS, EXPIRE, EXPIRED, WORKER_STAGED,
+        answer_in_time, claimed, failed, failed_with_residue, faultless, watched_family, Attempt,
+        Due, Raise, Terminal, CANCELLED, DISMISS, EXPIRE, EXPIRED, WORKER_STAGED,
     };
+    use crate::tmux::tmux_modes::SystemDescriptors;
 
     const PROPOSAL_STAGED: Due = |paths| {
         let proposal = paths.role(Role::Foreground);
         proposal.join(".stage-result.txt").exists()
     };
+
+    /// Keeps the setup from creating one of its entries.
+    type Block = fn(&AttemptPaths);
 
     /// Lets nobody remove an entry of `directory` any more, or allows it again.
     fn protect(directory: &Path, mode: u32) {
@@ -671,6 +693,67 @@ mod tests {
             }
             assert_eq!(family.attempt.state(), "Z", "the streams were restored");
         }
+    }
+
+    #[test]
+    fn tmux_foreground_removes_a_setup_that_stops_halfway() {
+        // Each row stops the setup behind more of its own entries. A foreign entry stays.
+        let exists = |detail: &str| failed(&format!("{detail}File exists (os error 17)"));
+        let rows: [(Block, RoleExit, &[&str]); 3] = [
+            (
+                |paths| fs::create_dir(paths.role(Role::Worker)).unwrap(),
+                exists(""),
+                &[DISPLAY_FILE, "worker"],
+            ),
+            (
+                |paths| {
+                    let lock = paths.role(Role::Foreground).join(WORKER_LOCK_FILE);
+                    fs::write(lock, b"").unwrap();
+                },
+                exists("failed to create private popup entry: "),
+                &[DISPLAY_FILE, WORKER_LOCK_FILE],
+            ),
+            (
+                |paths| protect(&paths.root().join("control"), 0o640),
+                failed(CANCELLED),
+                &[DISPLAY_FILE],
+            ),
+        ];
+        for (block, expected, left) in rows {
+            let (attempt, terminal) = (Attempt::ample(), Terminal::open());
+            let (paths, streams) = (attempt.paths.clone(), terminal.streams());
+            let io = ForegroundIo {
+                // Behind the first checks and the claim, before the setup.
+                streams: Box::new(move || {
+                    block(&paths);
+                    streams()
+                }),
+                spawn_recovery: Box::new(|_| panic!("no role starts")),
+                process: std::process::id(),
+            };
+            let env = attempt.env(Arc::new(SystemDescriptors));
+            let exit = serve_foreground(env, io, Ok(Dismissal::default()));
+            assert_eq!(exit, expected);
+            let entries = fs::read_dir(attempt.paths.role(Role::Foreground)).unwrap();
+            let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+            names.sort();
+            assert_eq!(names, left);
+            assert_eq!(attempt.state(), "Z");
+        }
+    }
+
+    #[test]
+    fn tmux_foreground_leaves_nothing_in_a_tree_that_is_retired_during_its_setup() {
+        let attempt = claimed();
+        let proposal = open_private(&attempt.paths.role(Role::Foreground)).unwrap();
+        let retired = attempt.paths.root().with_extension("retired");
+        fs::rename(attempt.paths.root(), &retired).unwrap();
+        let created = RoleFiles::create_below(&attempt.paths, Arc::new(proposal), "view");
+        let missing = RoleFailure::failed(rustix::io::Errno::NOENT);
+        assert_eq!(created.map(drop), Err(missing));
+        // The caller removes its display and then only an empty proposal.
+        fs::remove_file(retired.join("proposal/display.txt")).unwrap();
+        fs::remove_dir(retired.join("proposal")).unwrap();
     }
 
     #[test]

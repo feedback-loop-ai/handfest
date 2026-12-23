@@ -1767,7 +1767,7 @@ fn tmux_foreground_leaves_the_streams_when_their_lock_owner_is_lost() {
 /// Child role of a test on its own thread with the parent end of its channel.
 pub(super) struct Child {
     pub(super) parent: Peer,
-    running: JoinHandle<u8>,
+    pub(super) running: JoinHandle<u8>,
 }
 
 impl Child {
