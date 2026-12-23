@@ -18,7 +18,7 @@ Non-goals:
 * List filtering in `handfest check`, the proxies, the hooks or tool discovery.
 * A new grammar, profile schema, receipt field, frame, evidence scope or refusal code, a ledger schema change, a change to the bytes of any existing text, receipt or digest, a new dependency and network access.
 
-Terms. A **collection** is one resource that holds rows, such as a mail folder. A **row** is one resource in it. A **field** is one named value of a row. A **list call** is one request for rows of one collection, listed or searched. The **candidates** are the rows the server hands to the gate. The fields a call **reads** are those it asks for, those the search term is matched against and the one it orders by. A candidate is **visible** if the caller may read every field the call reads on it and it could be judged. A **hidden row** is a candidate that is not visible. The **page** is what the caller receives. The **call record** is what the server receives for its operator, never the caller.
+Terms. A **collection** is one resource that holds rows, such as a mail folder. A **row** is one resource in it. A **field** is one named value of a row. A **list call** is one request for rows of one collection, listed or searched. The **candidates** are the rows the server hands to the gate. The fields a call **reads** are those it asks for and the one it orders by. A search term is matched against the asked fields that the collection declares searchable, and no others. A candidate is **visible** if the caller may read every field the call reads on it and it could be judged. A **hidden row** is a candidate that is not visible. The **page** is what the caller receives. The **call record** is what the server receives for its operator, never the caller.
 
 ## Assumptions
 
@@ -80,7 +80,7 @@ Given any call that passed before this story through the single resource gate, t
 
 ### The order of checks
 
-The first failing row refuses the call. Rows 1 to 9 read no usage and nothing from the collection. Every refusal is recorded, charges nothing and returns no row. All that rows 1 to 9 judge is judged again in the transaction that records the result.
+The first failing row refuses the call. Rows 1 to 10 read no usage and nothing from the collection. Every refusal is recorded, charges nothing and returns no row. All that rows 1 to 9 judge is judged again in the transaction that records the result.
 
 | Row | Refused when | Reason | Version 2 code |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ The first failing row refuses the call. Rows 1 to 9 read no usage and nothing fr
 | 2 | The grants cannot be used under the gate's one definition, or an envelope does not verify | as in HF-203 | 1 |
 | 3 | The clock, a proof or the caller's key fails | the evaluator's own | 3 to 8 |
 | 4 | A mandate or key is revoked | the evaluator's own | 9, 10 |
-| 5 | The collection operation is not well formed; or no field or more than 16 are asked for, a field is unknown or repeated, the page limit is not 1 to 100, or the term is over 256 bytes | the evaluator's own, else `invalid_list_request` | 11 to 13, else 1 |
+| 5 | The collection operation is not well formed; or no field or more than 16 are asked for, a field is unknown or repeated, the page limit is not 1 to 100, or the term is over 256 bytes or comes with no searchable field | the evaluator's own, else `invalid_list_request` | 11 to 13, else 1 |
 | 6 | The list operation is outside the definition's vocabulary | HF-201's profile code | 31 to 34 |
 | 7 | A grant does not allow the list action or cover the collection, or does not allow the action of a field the call reads | `profile_action_not_allowed`, `profile_resource_not_matched` | 14, 15 |
 | 8 | The trust policy does not admit the list action on the collection | the policy's denial text | 29 |
@@ -123,7 +123,7 @@ For each channel, what the gate prevents and what stays a limit.
 
 ## Functional requirements
 
-- **FR-001** (US1) `handfest-pep` must offer one list entry point beside the existing gate, which needs a trust policy, one definition, a ledger, a clock and the server's description of its collection: the list action, the collection and row resource kinds, the action of each field, the searched fields, the order, and the field that counts rows if there is one. A description that the definition's vocabulary does not support must be refused at construction. Caller and operation are apart as in HF-203. The caller of the gate supplies no time, usage, previous hash, row judgment or charge.
+- **FR-001** (US1) `handfest-pep` must offer one list entry point beside the existing gate, which needs a trust policy, one definition, a ledger, a clock and the server's description of its collection: the list action, the collection and row resource kinds, the action of each field, the searchable fields, the order, and the field that counts rows if there is one. A description that the definition's vocabulary does not support must be refused at construction. Caller and operation are apart as in HF-203. The caller of the gate supplies no time, usage, previous hash, row judgment or charge.
 - **FR-002** (US1) The call must be judged as one operation on the collection, by rows 1 to 9 and 13 of [the order](#the-order-of-checks), with the clock and the gate's own totals as its only facts. A signed condition on any field but `context.time` is a condition on rows and is not judged for the collection.
 - **FR-003** (US1) A candidate is visible only if, for every field the call reads, every grant's `ALLOW` and `ON`, the definition's vocabulary and the trust policy admit that field's action on that row, and every signed condition holds on facts observed for that row at the decision time. These are the rules of a single decision of the resource gate without its limits. Limits never decide which rows are visible.
 - **FR-004** (US1) A returned row holds its ID and exactly the fields asked for, never fewer and never more. A field whose action a grant does not allow, or that the collection does not declare, refuses the whole call before the collection is opened. A field that only a rule for particular rows excludes leaves those rows out.
@@ -181,7 +181,7 @@ The call check covers who asks, the list action on the collection, the fields' a
 
 **4. Unknown, stale or contradictory rows?** Left out (FR-013). Refusing the call would let one row that the caller may not see deny every list and announce itself. The cost is that an outage of the server's fact source can give an empty, charged page where a single read would be refused; the call record shows the causes, so the operator can tell. If the collection itself cannot be produced, the call is refused. Alternative: refuse on any defect, which is louder for the operator and tells the caller.
 
-**5. Projection?** Each field belongs to one action, so `ALLOW` limits fields with today's grammar and the policy limits them per resource (FR-004). A field that was asked for and is not allowed refuses the call when the grant alone shows it, which reveals only the caller's own grant. Where only a policy rule for some rows excludes it, those rows are left out, so no returned row is partial. Alternative: omit the field and mark it. It returns more, and the marks differ with each row's rules, which a caller can read as information about them; a silent omission also lets a search run on less than was asked.
+**5. Projection?** Each field belongs to one action, so `ALLOW` limits fields with today's grammar and the policy limits them per resource (FR-004). A field that was asked for and is not allowed refuses the call when the grant alone shows it, which reveals only the caller's own grant. Where only a policy rule for some rows excludes it, those rows are left out, so no returned row is partial. A search matches only the searchable fields that the caller also asks for, so what a hit rests on is always returned with it. A separate list of fields to search would let a caller search what they do not fetch, at the cost of one more thing to bind; it is left out. Alternative: omit the field and mark it. It returns more, and the marks differ with each row's rules, which a caller can read as information about them; a silent omission also lets a search run on less than was asked.
 
 **6. Cursors?** FR-011 and FR-012. The position is the last returned row, so it is no secret from its holder. The collection's state is deliberately not bound: a cursor that stopped working after any change would report activity on hidden rows. The price is that a page sequence is not a snapshot. A changed grant is another chain and the old cursor is refused; a revoked or expired one is refused by rows 3 and 4; a changed policy judges the next page anew. Alternatives: bind a collection version, which leaks as above; or keep cursor state on the server, which needs storage and expiry.
 
