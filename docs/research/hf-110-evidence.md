@@ -731,7 +731,7 @@ No test, assertion or timeout was removed, relaxed, ignored, serialized or retri
 
 - The brief's document check with this revision prints `matrix: brief and README pass, 19 controls` and exits 0. Its section check exits 0, and exits 1 on a copy of the walkthrough without its prompt notes.
 - `git diff --exit-code` between the evidence revision and HEAD is empty for `crates`, the manifests, the lock file and `scripts`, and is not empty against `d02429f`.
-- No page header names `0be4a67`. Every line link of the brief was printed and read after the edit.
+- No page header names an older revision. Every line link of the brief was printed and read after the edit.
 - The six helper cases, each with its own line:
 
 ```text
