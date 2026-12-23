@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run from a clean checkout on Linux with the repository on ext4, `/dev/shm` on tmpfs and at least six CPUs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. The campaign's base is a separate worktree of `4e64623` that stays unmodified. The base controls and stage A are already recorded ([research](research.md#results-recorded-by-the-earlier-runs)). The blocks use `CPUS` (export it for the campaign script), six CPUs of the shell's affinity list (`taskset -pc $$`), `0-5` by default; record the set used.
+Run from a clean checkout on Linux with Rust 1.89 or newer, the repository on ext4, `/dev/shm` on tmpfs and at least six CPUs. All data is disposable. Record `readlink /proc/self/ns/pid` and `cat /proc/2/comm` with every run: `pid:[4026531836]` and `kthreadd` mean the initial PID namespace. The campaign's base is a separate worktree of `4e64623` that stays unmodified. The base controls and stage A are already recorded ([research](research.md#results-recorded-by-the-earlier-runs)). The blocks use `CPUS` (export it for the campaign script), six CPUs of the shell's affinity list (`taskset -pc $$`), `0-5` by default; record the set used.
 
 ```sh
 readlink /proc/self/ns/pid
@@ -10,6 +10,8 @@ cat /proc/2/comm || true
 git status --porcelain
 git rev-parse HEAD HEAD:crates/handfest-ledger
 wc -lc /proc/locks
+rustc --version
+grep -A1 'name = "libsqlite3-sys"' Cargo.lock
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -51,7 +53,8 @@ for rev in $REVS; do
     >"$lists/$label.json" || exit 1
   sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$lists/$label.json" >"$lists/$label"
   [ -s "$lists/$label" ] || exit 1
-  echo "$label $(git -C "$dir" rev-parse HEAD) features=$FEATURES rounds=$ROUNDS"
+  lib=$(grep -A1 'name = "libsqlite3-sys"' "$dir/Cargo.lock" | sed -n 's/^version = //p')
+  echo "$label $(git -C "$dir" rev-parse HEAD) libsqlite3-sys=$lib features=$FEATURES rounds=$ROUNDS"
 done
 
 # Revisions alternate inside each round.
@@ -239,4 +242,4 @@ The gate tests also run the zeroed-magic cases with supplied, withheld and inter
 - The lookup-count test prints its count and elapsed time; the count is at most the elapsed milliseconds plus one.
 - The recorded base stage A holds the required disk failures.
 - Memory results are listed but support no reliability claim.
-- Record host, filesystem types, PID namespace, revision, the `crates/handfest-ledger` tree hash, the size of `/proc/locks`, feature set, load, round count and every result. Logs and scratch data stay out of the commit.
+- Record host, filesystem types, PID namespace, revision, Rust version, each revision's `libsqlite3-sys` version, the `crates/handfest-ledger` tree hash, the size of `/proc/locks`, feature set, load, round count and every result. Logs and scratch data stay out of the commit.

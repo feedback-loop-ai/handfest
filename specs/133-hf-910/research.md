@@ -10,7 +10,7 @@ SQLite already separates a hot journal from a writer's journal: it needs a non-e
 
 ### Evidence gathered in design
 
-Disposable databases on ext4, Linux 7.0, Python's SQLite 3.46.1. The crate then bundled SQLite 3.46.0 through `libsqlite3-sys` 0.30.1; since main `c529404` it bundles 3.54.1. The Rust controls must repeat these observations on the bundled build.
+Disposable databases on ext4, Linux 7.0, Python's SQLite 3.46.1. The crate then bundled SQLite 3.46.0 through `libsqlite3-sys` 0.30.1; since main `c529404` it bundles 3.54.1, on which they were [repeated](#repeated-on-the-merged-checkout). The Rust controls repeat them in the implementation run.
 
 | State | Journal header | `/proc/locks` on the database | Read-only new or open connection |
 | --- | --- | --- | --- |
@@ -127,7 +127,7 @@ The tasks phase of this run returned the design of `57d8826` with three findings
 
 The POSIX step of T1 was checked by the tasks phase with a Python probe: closing a second descriptor of the file removed the listed `WRITE` lock. The interleaving comes from reading the design.
 
-The design relies on `open_conn` taking no file lock, because a writable connection is opened before its registration. Probe in `.brokkr/state/hf910/design-open.2DTxcX` (Python SQLite 3.46.1, rollback-journal database on ext4): `/proc/locks` listed no lock of the process on the file after a read-write or read-only open, and its `READ` lock after the first read. The bundled SQLite differs in version; the held-close test takes its lock after registration and does not depend on this.
+The design relies on `open_conn` taking no file lock, because a writable connection is opened before its registration. Probe in `.brokkr/state/hf910/design-open.2DTxcX` (Python SQLite 3.46.1, rollback-journal database on ext4): `/proc/locks` listed no lock of the process on the file after a read-write or read-only open, and its `READ` lock after the first read. The result was [repeated](#repeated-on-the-merged-checkout) on 3.54.1; the held-close test takes its lock after registration and does not depend on it.
 
 ### Where the registry lock is held
 
@@ -144,7 +144,7 @@ Measured in a disposable directory (`.brokkr/state/hf910/design-sync.h5pYeX`), P
 | `synchronous = FULL` | `d9d505f920a163d7` | `database is locked` | 3 | 1 |
 | `PRAGMA synchronous = OFF` first | `d9d505f920a163d7` | `database is locked` | 0 | 0 |
 
-So the same case, a blocking writer with a real journal, releases without waiting for the disk's sync. The crate's bundled SQLite differs in version; the changed test repeats the observation.
+So the same case, a blocking writer with a real journal, releases without waiting for the disk's sync. The result was [repeated](#repeated-on-the-merged-checkout) on 3.54.1, and the changed test observes it in Rust.
 
 ### Writer-side evidence
 
@@ -159,12 +159,26 @@ So writers, like readers, miss free moments while SQLite's handler sleeps up to 
 
 SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: the count starts again for a separately prepared statement and continues across two lock waits of one statement. The handler times from the count's zero, so two waits inside one statement share 5 s. SQLite's own timeout handler works from the same count, so this is unchanged from the base and only ever shortens a wait.
 
+### Repeated on the merged checkout
+
+The specify pass of 2026-12-23 repeated the library observations with probes against the 3.54.1 library of the crate build, on ext4 ([table](spec.md#confirmed-on-the-merged-checkout); `.brokkr/state/hf910/specify-sqlite.OwnWlw`). The design pass of the same day built a shared library from the same build's `libsqlite3.a` and ran two of the probes again (`.brokkr/state/hf910/design-obs.t4kOSJ`, outside the initial PID namespace).
+
+| Observation the design rests on | 3.54.1 |
+| --- | --- |
+| Live, killed and planted journals; own-process writer; which journals need rollback, also when the journal cannot be opened | Both passes: as in the tables above |
+| Opening a connection takes no file lock; the first read takes SHARED | Both passes |
+| Rollback required beside a healthy `IMMEDIATE` writer, none beside `EXCLUSIVE` | Specify: 1,515 of 30,645, writer listed in 1,512. Design: 1,773 of 30,461, listed in 1,772. The rest had a changed or missing journal. `EXCLUSIVE`: none of 47,985 and of 50,201 |
+| RESERVED is queried before the journal is opened; EXCLUSIVE is held before the magic is written | Specify, by system call trace |
+| The busy handler's retry count, and no sync during `ROLLBACK` under `synchronous = OFF` | Specify |
+
+The design needs no change for the new library. The poll-interval and slow-disk comparisons were not repeated and keep their 3.46.0 basis. No SQLite source was read for 3.54.1.
+
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
 - Recovery always costs 500 ms of observation. A call that reaches the deadline with a younger observation is named by SQLite's last answer: busy where SQLite still refuses the read, writer not established where it grants it. That covers a proof of absence that arrives with less than 500 ms left. The next call reports recovery of a journal that is still abandoned and can be proven so.
 - An open reader on a filesystem that lists another file identity now waits 500 ms, or until the journal clears, for the snapshot the base returned at once.
-- A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls can leave two. No probability is claimed.
+- A table that omits the reader's own lock from every lookup of a grace still yields a snapshot beside an abandoned journal. At 1 ms spacing a normal grace holds up to 501 lookups of up to three reads each; stalls, or a stretch that SQLite answers busy, can leave two. No probability is claimed.
 - A call that had a proof of absence and then only misses refuses a healthy writer at 5 s as writer not established. This takes a table that missed the writer once while listing the reader, then missed the reader for seconds.
 - Passes between lookups take SHARED and probe the journal without learning who holds it. That is the work of `26f7d9c` less the lookup, and it keeps the operator's poll for every waiting reader.
 - The slot per inode adds state and new tests to the descriptor registry. The alternative that adds none leaves FR-016 unmet.
@@ -196,6 +210,7 @@ SQLite passes its handler a retry count. Measured with Python on SQLite 3.46.1: 
 | Read the table more times in one lookup. The smallest change: one constant. | A lookup can still miss, and one inconclusive lookup would still decide, which FR-015 forbids. |
 | Never accept on a missed own lock | Fails safe and is smaller, but a filesystem that lists another identity would refuse every read beside a healthy writer's journal at 5 s, against FR-007. |
 | Accept after N consecutive misses | A count has no time basis: stalls and churn cluster misses, and the specification defines the grace. |
+| Restart the count of misses after a busy pass or on a new journal | Requires more evidence, but the specification counts it over the call. A reader on a filesystem that lists another identity could be refused beside back-to-back writers, against FR-007. |
 | Sleep after a lookup until the next one is due (the design of `ff48fed`). The smaller change: no new pass kind. | A reader that SQLite refuses with a required rollback, and a new open waiting on a journal with unprovable evidence, would ask every 1 ms, against FR-017 and operator decision 1. The second is every new open beside a writer outside the initial PID namespace, where the back-to-back test has overrun; it would meet a gap between transactions about twenty times less often. |
 | Ask at once on the pass that reaches the deadline | Adds a lookup that can break the one-per-millisecond limit of FR-017, to change the report only within about 1 ms of the bound, between two storage errors or a later recovery. |
 | Keep one `Unknown` answer and let the gate infer the reason | The gate cannot tell an unprovable environment from a missed own lock, and the `shared_held` wiring stays unobservable. |

@@ -49,7 +49,7 @@ The database, its journal, the lock table and the namespace link are local input
 
 ## Compatibility
 
-No migration. Existing ledgers, receipts, checkpoints and witness files are read as before.
+No migration. Existing ledgers, receipts, checkpoints and witness files are read as before. The minimum Rust version of 1.89 and the bundled SQLite 3.54.1 come from merged main, not from this story; the base of the table below is `4e64623` with SQLite 3.46.0.
 
 "Established" below means the reader can prove whether a writer exists. "Unavailable" means no listed writer and evidence that is permanently unavailable. Six reports change by intent: (1) an open reader's invalid journal is `Integrity`; (2) an open reader's persisted hot journal is `Integrity`; (3) an open reader that reaches its bound without establishing either case is `Storage`; (4) a busy writer is no longer recovery required; (5) a new open with the writer not established is `Storage` at the bound; (6) descriptor shortage at an open of the ledger or journal is `Storage`.
 

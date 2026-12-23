@@ -4,7 +4,9 @@
 
 ### State of the checkout
 
-Run `hf-910-residual-correction-make--f463a9a4` implemented the first design. Run `hf-910-residual-correction-make--a8f04dd6` finished its 26 tasks and was reviewed at `26f7d9c`. The code and tests are in the checkout. This plan keeps that design and changes it in six places. The registry design of `57d8826` was returned by the tasks phase and is replaced below. This revision follows the specification as of `6313026` and corrects the design of `ff48fed` in three points: the report at the bound follows SQLite's answer, the pause after a lock lookup stays 50 µs, and the registry tests get their own file.
+Run `hf-910-residual-correction-make--f463a9a4` implemented the first design. Run `hf-910-residual-correction-make--a8f04dd6` finished its 26 tasks and was reviewed at `26f7d9c`. Later runs wrote and checked the six changes below, through `70e066e`, and ended when main was merged into the checkout.
+
+That code, with main `c529404` merged, is the starting point (`4a4277b`), and none of the six changes is in it. `writer_lock.rs` still answers `Unknown`, `decide` (`read_gate.rs`) still accepts it for an open reader at once, `preflight.rs` still holds `ACTIVE_HANDLES` across disk calls, and `handle_registry.rs` does not exist. This design pass compared the six changes with the specification as of `2cd1e0b` and with the merged source, and keeps their mechanism. It adds what the merge changed ([Integration](#integration)), one more way to reach the limit that remains, and the library and toolchain in the campaign record.
 
 | Change | Finding | Requirement |
 | --- | --- | --- |
@@ -80,7 +82,7 @@ The **recovery record** gets two added rules. An inconclusive granted pass keeps
 
 So the abandoned journal of finding A, on a host that can prove absence, is refused 500 ms after the first proof however the misses fall. A healthy writer that a lookup lists with SHARED granted is accepted at once. A healthy writer that lookups sometimes miss is reported as needing recovery only if every conclusive lookup across 500 ms missed it, at least two of them.
 
-**What remains.** A table that omits the reader's own lock from every lookup of the grace cannot be told from one that never lists it, and an open reader then returns the snapshot. With lookups 1 ms apart a grace holds up to about 500 of them, each of up to three reads; stalled lookups or passes can leave as few as two. No probability is claimed.
+**What remains.** A table that omits the reader's own lock from every lookup of the grace cannot be told from one that never lists it, and an open reader then returns the snapshot. With lookups 1 ms apart a grace holds up to about 500 of them, each of up to three reads. Stalled lookups or passes can leave as few as two, and so can a stretch that SQLite answers busy, because a busy pass makes no lookup: a miss before the stretch and one after it, 500 ms apart, meet the rule, although only the second may concern the journal then on disk. Restarting the count after a busy pass or on a new journal was not chosen. The specification counts the evidence over the call, and a reader on a filesystem with permanently unavailable evidence would then be refused beside back-to-back writers, against FR-007. No probability is claimed.
 
 The `begin` wiring becomes observable (finding D). If the gate passed `false` for a held lock, the answer would be `NoReadLock`, which never counts, and an open reader beside a table without its own lock would fail at 5 s instead of returning the snapshot after 500 ms. Passing `true` for a lock not held only costs two extra reads and changes no verdict: it is an equivalent mutation.
 
@@ -200,7 +202,7 @@ Tests of this story and of `preflight` change where a signature or an enum chang
 | FR-009 | Structural refusals run before and inside the gate. The changed cases are in `contracts/README.md`. An interrupted header read is resumed. Other unexpected errors leave on first occurrence. |
 | FR-010 | The recorded base campaign and three controls ([Base reproduction](#base-reproduction-and-cause)). |
 | FR-011 | The guard table, including the real `begin` to lookup connection. |
-| FR-012 | The four named test files are untouched. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. |
+| FR-012 | This story edits none of the four named test files; main did ([Integration](#integration)), and no assertion of the base is missing. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. |
 | FR-013 | The campaign in `quickstart.md`, declared before it runs, base and delivered revision alternating, on disk and in memory. Every failure is reported. The workspace gate's memory-backed files are no evidence about disks. |
 | FR-014 | Every listed path is in `crates/handfest-ledger`. Local disposable data, no network or signing. |
 | FR-015 | [Writer lookup](#writer-lookup-and-what-one-call-has-shown). |
@@ -322,13 +324,13 @@ After the FR-016 correction, run the whole `read_beside_writer_tests` binary 50 
 
 ### Campaign host
 
-The operator runs the quickstart blocks on a clean checkout of the delivered revision and records the revision, the tree hash of `crates/handfest-ledger`, host facts, load, counts and every failure log. The merge waits for zero failures. The record counts only while `crates/handfest-ledger` is byte-identical at the measured and the merged revision. The campaign at `26f7d9c` is evidence for that revision only.
+The operator runs the quickstart blocks on a clean checkout of the delivered revision and records the revision, the tree hash of `crates/handfest-ledger`, the `libsqlite3-sys` version of each revision, the Rust version, host facts, load, counts and every failure log. The delivered revision needs Rust 1.89 or newer (the repository pins 1.98.0). The base bundles SQLite 3.46.0 through `libsqlite3-sys` 0.30.1 and the delivered revision 3.54.1 through 0.39.1, so a difference between them is not this story's effect alone. The base has seven ledger test binaries and the merged checkout nine; the script lists each revision's own. The merge waits for zero failures. The record counts only while `crates/handfest-ledger` is byte-identical at the measured and the merged revision. The campaign at `26f7d9c` is evidence for that revision only.
 
 ### Wait measurement
 
 Load declared here: 20 rounds of every ledger test binary per feature set on ext4, 24 threads on six CPUs, under the quickstart competing load, base and delivered revision alternating.
 
-The implementation run regenerates `.brokkr/state/hf910/fr004-base.patch` and `fr004-candidate.patch` for the delivered code and leaves them uncommitted for the operator. The candidate patch must apply over the new `read_gate.rs` and test file. Each patch gives every measured test's ledger a file name beginning `measured-` and changes no assertion. Only those lines count. Each line holds the revision label, process ID, ledger file name, figure, outcome and value.
+The implementation run regenerates `.brokkr/state/hf910/fr004-base.patch` and `fr004-candidate.patch` for the delivered code and leaves them uncommitted for the operator. The base patch still applies to `4e64623`. The candidate patch applies to `26f7d9c` but no longer to the merged checkout: main changed lines beside its hunk in `witness_tests.rs`. The regenerated patch must apply to the delivered revision, with the new `read_gate.rs` and test file and, on `rusqlite` 0.41, a busy handler set through `&mut self`. Each patch gives every measured test's ledger a file name beginning `measured-` and changes no assertion. Only those lines count. Each line holds the revision label, process ID, ledger file name, figure, outcome and value.
 
 | Measured test | Revisions |
 | --- | --- |
@@ -368,12 +370,19 @@ A base writable figure is the whole statement and is an upper bound. The candida
 
 ### Integration
 
-Main `c529404`, with HF-105, HF-107, HF-109, HF-908 and SQLite 3.54.1, was merged into this checkout before the correction was implemented. The [specification](spec.md#integration) records what that changed. In `rusqlite` 0.41 `Connection::busy_handler` takes `&mut self`, so a test that sets a handler owns its fixture mutably, and `is_readonly` takes `MAIN_DB`. The observations of the bundled library in [research](research.md) were made on 3.46; the Rust controls repeat them on 3.54.1. At integration:
+Main `c529404`, with HF-105, HF-107, HF-109, HF-908 and SQLite 3.54.1, is merged into this checkout. The dependency changes belong to main. The [specification](spec.md#integration) records what the merge changed and what was checked. For this design:
+
+- `preflight.rs`, `read_gate.rs`, `writer_lock.rs` and `sqlite_read.rs` are unchanged by the merge (`git diff 70e066e 4a4277b`), so the current behaviour described above holds. No merged story adds a read operation, writable open or lock wait.
+- In `rusqlite` 0.41 `Connection::busy_handler` takes `&mut self`, so a test that sets a handler owns its fixture mutably, and `is_readonly` takes `MAIN_DB`.
+- The observations of the bundled library that the design rests on were repeated on 3.54.1 and match ([research](research.md#repeated-on-the-merged-checkout)). The Rust controls repeat them in the implementation run.
+
+Recheck at a later merge, against main as it then stands:
 
 1. `git diff --exit-code <measured> <merged> -- crates/handfest-ledger`. Any difference voids the campaign record: repeat SC-002, SC-003 and FR-004 at the merged revision. If a difference is known beforehand, measure the merged revision.
 2. Run format, Clippy and tests with default and all features at the merged revision, with HF-105's fixtures and test dependencies.
 3. Every read a merged story adds or changes on a read-only handle starts through `begin_read`; a writable open goes through `open_writable_guarded` and `SqliteLedger::init`; any new raw open of a ledger or journal goes through the slot of its inode. No new disk call under the registry mutex.
 4. The four preserved test files keep their assertions and the SC-003 tests their names. A storage-error retry helper, as in the HF-107 candidate `5c1d37e`, is forbidden by FR-012.
 5. Check new ledger error variants, schema or receipt changes and command-line error classification against the six changed reports in [contracts](contracts/README.md#compatibility).
+6. A change of the bundled SQLite, `rusqlite` or the minimum Rust version. After a library change, repeat the [observations](research.md#repeated-on-the-merged-checkout) and the controls of SC-001, SC-004 and SC-009.
 
-No Rust was compiled or run for this revision of the plan. Statements about the checkout come from reading the source and the earlier runs' logs. One Python probe checked that opening a connection takes no file lock ([research](research.md#findings-of-the-tasks-phase)).
+No Rust was compiled or run for this design pass. Statements about the checkout come from reading the source and the earlier runs' logs. Two Python probes were run again against the bundled library ([research](research.md#repeated-on-the-merged-checkout)).
