@@ -23,6 +23,10 @@ NOW = "2026-11-24T18:00:00Z"
 RACE_TRIALS = 6
 RACE_WRITERS = 4
 
+# The program directories whose source holds the trust module: their decision programs require an
+# explicit policy or the unpinned option.
+CHOOSING = set()
+
 UPSTREAM = """
 import json, sys
 for line in sys.stdin:
@@ -67,7 +71,13 @@ def build(revision, work):
     environment.pop("RUSTUP_TOOLCHAIN", None)
     result = run(args, cwd=source, env=environment)
     require(result.returncode == 0, f"build of {revision or 'this checkout'}:\n{result.stderr}")
+    if (source / "crates/handfest-pep/src/trust.rs").is_file():
+        CHOOSING.add(target / "debug")
     return target / "debug"
+
+
+def unpinned(programs):
+    return ["--unpinned"] if programs in CHOOSING else []
 
 
 class Site:
@@ -91,8 +101,10 @@ class Site:
              + ["--valid-from", "2026-11-24T00:00:00Z", "--valid-until", "2026-11-26T00:00:00Z"])
 
     def check(self, program, *extra):
-        # Only this checkout knows the trust choice, and it requires one.
-        extra = ("--unpinned", *extra) if program == self.current else extra
+        extra = (*unpinned(program.parent), *extra)
+        return self.check_as_given(program, *extra)
+
+    def check_as_given(self, program, *extra):
         return [program, "check", "--ledger", self.ledger, "--chain", self.chain,
                 "--actor-key", self.key_id, "--action", "git.pr.merge", "--resource-kind", "repo",
                 "--resource-id", "org/app", "--now", NOW, *extra]
@@ -133,12 +145,41 @@ class Site:
         """A ledger that this checkout created, or one of `old` that was transitioned."""
         if kind == "transitioned":
             done(self.check(old / "handfest"))
+            refusal = self.refuse_by_policy(old / "handfest") if old in CHOOSING else None
             done(self.revoke(old / "handfest"))
             result = self.transition()
             require(result.returncode == 0, f"transition: {result.stderr}")
+            if refusal:
+                require(self.last_v1_receipt("receipts_v1") == refusal,
+                        "the transition changed the policy refusal")
+                done(self.audit(self.current))
+                print(f"  policy refusal kept as v1 row {refusal[0]}")
         else:
             done(self.check(self.current))
             done(self.revoke(self.current))
+
+    def refuse_by_policy(self, program):
+        """Records one refusal by a trust policy on a v1 ledger and returns its row."""
+        policy = self.dir / "trust.json"
+        policy.write_text(json.dumps({
+            "schema": "handfest.trust-policy/v1", "tenancy": "single",
+            "rules": [{"resource_kind": "repo", "resource_pattern": "org/*",
+                       "actions": ["git.pr.merge"], "owners": ["ed25519:" + "7" * 64],
+                       "require": []}]}))
+        result = run(self.check_as_given(program, "--trust-policy", policy))
+        reason = json.loads(result.stdout or "{}").get("reason", "")
+        require(result.returncode == 1 and reason.startswith("trust-policy sha256:"),
+                f"policy refusal: {result.stdout}{result.stderr}")
+        row = self.last_v1_receipt("receipts")
+        require(reason in row, f"the refusal is not the last v1 row: {row}")
+        return row
+
+    def last_v1_receipt(self, table):
+        opened = sqlite3.connect(f"file:{self.ledger}?mode=ro", uri=True)
+        try:
+            return opened.execute(f"SELECT * FROM {table} ORDER BY seq DESC LIMIT 1").fetchone()
+        finally:
+            opened.close()
 
     def verify_next(self, expected_permits):
         """A current writer records the next decision and the audit gives the exact totals."""
@@ -163,7 +204,7 @@ class OldProxy:
         policy = site.dir / "policy.json"
         policy.write_text(json.dumps({"tools": {"merge_pr": {
             "action": "git.pr.merge", "resource_kind": "repo", "resource_id_arg": "repo"}}}))
-        self.args = [programs / "handfest-mcp", "--chain", site.chain, "--ledger", site.ledger,
+        self.args = [programs / "handfest-mcp", *unpinned(programs), "--chain", site.chain, "--ledger", site.ledger,
                      "--actor-key", site.key_id, "--policy-map", policy, "--now", NOW,
                      "--", sys.executable, "-Ic", UPSTREAM, site.dir / "calls"]
         self.calls = site.dir / "calls"

@@ -1,7 +1,8 @@
 //! HF-108 compatibility: the twelve recorded steps of the public v1 grant fixture.
 //!
 //! `CAPTURE` is the output of `scripts/hf108-compat-capture.py` with the parent's binary, taken
-//! before the first product edit. It is never replaced by the output of a newer binary.
+//! before the first product edit. It holds the parent's v1 hashes and must not be replaced: the
+//! script refuses a program that records v2 receipts.
 //!
 //! The parent recorded v1 receipts and the ledger records v2 receipts since HF-110. So each hash of
 //! the capture is compared with the v1 receipt of the recorded decision, see [`v1_receipt`].

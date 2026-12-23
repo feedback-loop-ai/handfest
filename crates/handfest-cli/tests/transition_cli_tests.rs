@@ -119,6 +119,11 @@ impl Site {
     }
 
     fn check(&self, existing: bool) -> Output {
+        self.check_with(&os(&["--unpinned"]), existing)
+    }
+
+    /// `check` with these trust options.
+    fn check_with(&self, trust: &[OsString], existing: bool) -> Output {
         let mut rest = os(&["--actor-key", &self.key_id, "--action", "git.pr.merge"]);
         rest.extend(os(&["--resource-kind", "repo", "--resource-id", "org/app"]));
         rest.extend(os(&["--now", "2026-11-24T18:00:00Z", "--chain"]));
@@ -126,7 +131,23 @@ impl Site {
         if existing {
             rest.push("--require-existing-ledger".into());
         }
-        with_ledger(&["check", "--unpinned"], &self.ledger, &rest)
+        rest.extend_from_slice(trust);
+        with_ledger(&["check"], &self.ledger, &rest)
+    }
+
+    /// The option that names a policy whose one owner is the key of the chain.
+    fn policy(&self) -> OsString {
+        let path = self.dir.path().join("trust.json");
+        let rule = json!({
+            "resource_kind": "repo", "resource_pattern": "org/*", "actions": ["git.pr.merge"],
+            "owners": [self.key_id], "require": []
+        });
+        let policy =
+            json!({"schema": "handfest.trust-policy/v1", "tenancy": "single", "rules": [rule]});
+        fs::write(&path, policy.to_string()).unwrap();
+        let mut option = OsString::from("--trust-policy=");
+        option.push(path);
+        option
     }
 
     fn revoke_args(&self, key: &Path, out: Option<&Path>) -> Vec<OsString> {
@@ -234,6 +255,117 @@ fn init_refuses_a_v1_ledger_and_writes_no_profile() {
         assert_eq!(library.lines().count(), 1);
         assert_eq!(fs::read(&ledger).unwrap(), fs::read(&site.ledger).unwrap());
         assert!(!home.join("profile.json").exists());
+    }
+}
+
+/// The two layouts that a writer refuses, at a path that would break an unquoted message.
+const REFUSED: [&str; 2] = ["v1_calls.sqlite", "calls.sqlite"];
+const TWO_LINES: &str = "two\nlines.sqlite";
+
+/// Requires a message of one line that holds the library's refusal and no unquoted path. A JSON
+/// report must be decoded first, since its escapes would hide a line break.
+#[track_caller]
+fn assert_one_line(message: &str, prefix: &str, site: &Site, library: &str) {
+    assert_eq!(message, format!("{prefix}{library}"));
+    assert_eq!(message.lines().count(), 1, "{message:?}");
+    assert!(!message.contains(site.ledger.to_str().unwrap()));
+}
+
+#[test]
+fn layout_refusals_are_one_line_in_every_command() {
+    for fixture in REFUSED {
+        let site = Site::named(fixture, OsStr::new(TWO_LINES));
+        let policy = site.policy();
+        let home = site.dir.path().join("two\nhomes");
+        let home_ledger = home.join("state/handfest-ledger.sqlite");
+        fs::create_dir_all(home.join("state")).unwrap();
+        fs::copy(&site.ledger, &home_ledger).unwrap();
+        let state = || {
+            let mut files = BTreeMap::new();
+            for entry in fs::read_dir(site.dir.path()).unwrap() {
+                let path = entry.unwrap().path();
+                files.insert(path.clone(), fs::read(&path).ok());
+            }
+            files
+        };
+        let before = state();
+        let library = library_refusal(&site.ledger);
+        assert_eq!(library.lines().count(), 1, "{library:?}");
+
+        for trust in [OsString::from("--unpinned"), policy] {
+            let trust = [trust];
+            let line = refusal(&site.check_with(&trust, false));
+            assert_one_line(line.trim_end(), "error: ", &site, &library);
+            let report: Value =
+                serde_json::from_str(&refusal(&site.check_with(&trust, true))).unwrap();
+            assert_one_line(report["message"].as_str().unwrap(), "", &site, &library);
+        }
+        let line = refusal(&site.revoke());
+        assert_one_line(line.trim_end(), "error: ", &site, &library);
+
+        let mut args = os(&["init", "--principal-name", "alice", "--allow-in-repo"]);
+        args.extend(["--key".into(), site.key.clone().into()]);
+        args.extend(["--dir".into(), home.clone().into()]);
+        let output = handfest(&args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = text(&output.stderr);
+        let expected = format!("error: {}", library_refusal(&home_ledger));
+        assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+        assert!(!stderr.contains(home.to_str().unwrap()), "{stderr}");
+        assert_eq!(
+            fs::read(&home_ledger).unwrap(),
+            fs::read(&site.ledger).unwrap()
+        );
+
+        let audit = with_ledger(&["audit"], &site.ledger, &[]);
+        let witnessed = with_ledger(&["audit", "--verify-witness"], &site.ledger, &[]);
+        let mut rest = os(&["--now", "2026-11-24T18:00:00Z"]);
+        rest.push(site.chain.clone().into());
+        let verify = with_ledger(&["verify"], &site.ledger, &rest);
+        if fixture == "v1_calls.sqlite" {
+            // Reading needs no transition. The witnessed audit lacks only its log.
+            success(&audit);
+            assert_eq!(success(&verify)["status"], "verified");
+            let report: Value = serde_json::from_str(&refusal(&witnessed)).unwrap();
+            assert_eq!(report["code"], "missing_sidecar");
+        } else {
+            let line = refusal(&audit);
+            let prefix = "error: audit integrity check failed: ";
+            assert_one_line(line.trim_end(), prefix, &site, &library);
+            let report: Value = serde_json::from_str(&refusal(&witnessed)).unwrap();
+            let prefix = "audit witness checkpoint verification failed: ";
+            assert_one_line(report["message"].as_str().unwrap(), prefix, &site, &library);
+            let line = refusal(&verify);
+            let prefix = "error: failed to load ledger revocations: ";
+            assert_one_line(line.trim_end(), prefix, &site, &library);
+            for command in ["transition-ledger", "repair-checkpoint"] {
+                let line = refusal(&with_ledger(&[command], &site.ledger, &[]));
+                let report: Value = serde_json::from_str(&line).unwrap();
+                assert_one_line(report["message"].as_str().unwrap(), "", &site, &library);
+            }
+        }
+        assert_eq!(state(), before);
+    }
+}
+
+#[test]
+fn trust_choice_comes_before_the_layout_refusal() {
+    for fixture in REFUSED {
+        let site = Site::named(fixture, OsStr::new(TWO_LINES));
+        let both = [OsString::from("--unpinned"), site.policy()];
+        let before = site.state();
+        for (trust, code) in [
+            (&[][..], "trust_choice_missing"),
+            (&both[..], "trust_choice_conflict"),
+        ] {
+            for existing in [false, true] {
+                let line = refusal(&site.check_with(trust, existing));
+                let report: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(report["error"], "trust_config_failed");
+                assert_eq!(report["code"], code);
+                assert_eq!(site.state(), before);
+            }
+        }
     }
 }
 
@@ -505,4 +637,18 @@ fn upgrade_warning_precedes_install_step() {
     let text = page(name);
     let step = text.find("<h2>Debian / Ubuntu (APT)</h2>").expect(name);
     assert!(text.find(&html).is_some_and(|at| at < step), "{name}");
+}
+
+#[test]
+fn documentation_states_open_limits() {
+    let reference = page("docs/reference/cli.md");
+    let limit = "Other failures to open a ledger print the path as given, so a path with a line break splits that message.";
+    assert!(reference.contains(limit));
+    let model = page("docs/security-model.md");
+    for part in [
+        "at most 64 file descriptors",
+        "`deferred raw-open fd cap (64) reached while ledger handles are active`",
+    ] {
+        assert!(model.contains(part), "{part}");
+    }
 }

@@ -90,6 +90,8 @@ handfest <SUBCOMMAND>
 
 *Note: For every `handfest` subcommand, Clap argument/usage errors print plain-text diagnostics to `stderr` and exit `2`, while runtime errors print `error: ...` (or the subcommand's structured JSON error where noted below) and exit `1`.*
 
+**A ledger that does not open.** A ledger of an earlier layout is refused in one line, with the path quoted. Other failures to open a ledger print the path as given, so a path with a line break splits that message. This applies to `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger` and `repair-checkpoint`, and to `handfest-mcp`, `handfest-exec` and `handfest-http`. Where the message is a JSON string, the line break is escaped.
+
 ### `handfest fmt <FILE>`
 Parses a `HANDFEST v1` mandate file and prints its unique canonical text to `stdout`.
 * **Exit codes:** `0` on valid mandate; `1` on read/parse/render error (`error: ...` on `stderr`).

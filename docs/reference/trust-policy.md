@@ -185,7 +185,7 @@ Only evidence that the verifier checked itself counts. A claim inside the signed
 
 ## Causes in a denial
 
-A policy denial appears in the usual place for a reason: `reason` in the `handfest check` output, the data of an MCP `-32001` error, the `handfest-exec` denial line, the HTTP 403 body, the hook's message and the stored receipt. It is one line in one of these forms:
+A policy denial appears in the usual place for a reason: `reason` in the `handfest check` output, the data of an MCP `-32001` error, the `handfest-exec` denial line, the HTTP 403 body and the hook's message. The ledger records it beside the stored receipt, not in it: the receipt says only that a trust policy refused ([what the receipt shows](decision-receipts.md#what-a-trustpolicy-receipt-shows)). It is one line in one of these forms:
 
 ```text
 trust-policy sha256:<hex> cause=no_applicable_rule
@@ -244,7 +244,7 @@ The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations` and `authoriz
 ## Limits
 
 * **Ownership is your statement.** Handfest checks that a listed key signed. It does not know who holds the key, or that the holder really owns the resource, works for its owner or may speak for them. A policy gives no signature a qualified status or a legal effect.
-* **A permit does not name its policy.** Denials carry the policy identity and tenant. A permit receipt has no field for either, so keep your past policy files if you need to show which one admitted a request.
+* **A permit does not name its policy.** The recorded reason of a denial names the policy identity and the tenant. No receipt does, that of a denial included, and a permit has no reason, so keep your past policy files if you need to show which one admitted a request.
 * **Quotas follow the grant, not the tenant.** One chain used under two tenants on the same ledger shares its limits.
 * **Resources are compared as text.** `..` and symbolic links are not resolved, as for [grants](../security-model.md#4-explicit-non-goals--remaining-assumptions).
 * **The policy file is only as safe as its directory.** Handfest does not sign it or notice that an older version was put back. Keep it where the agent cannot write.

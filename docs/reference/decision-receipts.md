@@ -189,7 +189,7 @@ Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` tim
 
 - For [presence checks](../../specs/071-hf-109/contracts/README.md), a nonempty chain (scope 0) or a revocation for the queried target (scope 12) uses Boolean true (`05 01`). An empty chain or a query with no matching target uses the absent tag (`00`, no payload). Neither check uses Boolean false. A matching target alone does not establish that the revocation applies.
 - An evaluated `EmptyChain` denial records only the scope 0 key and the absent tag. A `PreGate` denial skips evaluation and carries `NotEvaluated`.
-- A `TrustPolicy` denial carries the digest of the complete gate evaluation, as the permit would have. What the policy itself read (its rules, the tenant and the evidence attached to the grants) is not in the digest.
+- A `TrustPolicy` denial carries the digest of the complete gate evaluation, as the permit would have. What the policy itself read (its rules, the tenant and the evidence attached to the grants) is not in the digest. See [what a `TrustPolicy` receipt shows](#what-a-trustpolicy-receipt-shows).
 - A missing fact or prior row also uses the absent tag. An explicit zero retains its type (`u64(0)` or `Decimal("0.0")`). A skipped check contributes no entry.
 - For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation.
 - Empty revocation snapshots and snapshots containing only disjoint targets produce identical scope-12 absent observations when revocation evaluation is reached, and zero revocation observations if evaluation fails earlier.
@@ -197,6 +197,18 @@ Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` tim
 ---
 
 ## 4. Disclosure, Privacy & Trust Limitations
+
+### What a `TrustPolicy` receipt shows
+
+Someone who holds only a receipt with code 29 sees the previous receipt hash, the mandate IDs of the chain, the actor key, the action, the resource, the time, that a trust policy denied the request, that nothing was charged, the evidence digest and the receipt hash.
+
+They do not see which policy it was, the tenant, the cause, the hop or the requirement. Two policies, or two tenants of one policy, that refuse the same request on the same history give the same bytes and the same hash, so receipts alone do not tell them apart.
+
+- **Where the reason is.** The ledger records the reason beside the receipt. It names the policy identity, the tenant where there is one, and the cause. No `handfest` command prints a stored reason. Read it through the library, with `reason()` of a decision from `SqliteLedger::list_receipts`.
+- **How far it is protected.** The ledger's entry hash covers the reason and the receipt hash does not. Someone who can write the ledger file can change the reason and recompute the local hashes. A retained receipt hash does not show that. Only a checkpoint that was retained after the record does, and a refusal writes no checkpoint itself.
+- **Older readers.** A `v2` reader whose code table ends at 28 rejects the receipt with `ReceiptError::InvalidRefusalCode`.
+
+### Disclosure and limits
 
 - **Intentional disclosures:** A `v2` receipt publicly discloses version, predecessor hash, ordered `MandateId`s, actor `KeyId`, action, resource kind/ID, timestamp, verdict/closed refusal code, assessed charge keys (`unit`, `field`) and exact nonnegative decimal deltas, and the optional aggregate evidence digest.
 - **Excluded data:** Raw confidential fact values, credential material, anchor proof bodies/IDs, unused facts, unused prior counters, and unrelated revocation entries never enter the public `v2` receipt frame, `ReceiptV2` debug output, or `ReceiptError` diagnostic text.
