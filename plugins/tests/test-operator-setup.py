@@ -377,8 +377,8 @@ def test_demo_steps(base: Path, real: str) -> None:
     bench.passes(guide_block('"$handfest_bin" audit \\\n  --ledger "$ledger_path"'))
     assert bench.acted("audit")[-1] == ["audit", "--ledger", str(bench.ledger), "--actor-key", AGENT]
     (bench.mandates / "live-fs.signed.json").write_text("{}\n")
-    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\") private_files=(\"$5\") client_path=$PATH\n" + guide_block(
-        "handfest_verified_chain 1 --chain live-fs")
+    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\") private_files=(\"$5\") client_path=$PATH\n"
+    live += guide_block("handfest_verified_chain 1 --chain live-fs")
     operands = (IDS[0], bench.stand_ins / "handfest-mcp", "/srv/shared", bench.project, bench.home.signer)
     found = bench.passes(live + 'printf "%s\\n" "${expected_proxy[@]}"', operands, rules=(one,))
     assert found.out.decode().splitlines() == proxy_vector(bench.root, "live-fs.signed.json", "staging-fs-policy-map.json",
@@ -436,10 +436,87 @@ def test_interactive_blocks(base: Path, real: str) -> None:
     ok(f"SC-005 {len(blocks)} published blocks in one interactive Bash: a refusal skips its block, starts nothing and keeps the shell")
 
 
+SOURCES = {"plugins/profile-reader.bash": lambda: proof.extract_common_reader_from_installer(),
+           "#checked-operator-procedure": lambda: proof.block(QUICKSTART_DOC.read_text(encoding="utf-8"), "HANDFEST_OPERATOR_PY"),
+           "#adoption-checks": lambda: proof.block(QUICKSTART_DOC.read_text(encoding="utf-8"), "HANDFEST_ADOPT_PY")}
+
+
+def step(text: str, number: int) -> str:
+    """Return one numbered step of a README's setup list."""
+    found = re.search(rf"^{number}\. .*?(?=^{number + 1}\. |^#)", text, re.M | re.S)
+    assert found, number
+    return found[0]
+
+
+def undefined(loading: str, blocks: list[str]) -> set[str]:
+    """Load what a text names in a clean shell and return every function and program text that its blocks need and the shell does not have."""
+    script = "".join(source() + "\n" for name, source in SOURCES.items() if name in loading)
+    done = subprocess.run(["bash", "--noprofile", "--norc", "-c", script + "\ndeclare -f\ncompgen -v\n"], capture_output=True, text=True, timeout=60,
+                          env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    assert done.returncode == 0, done.stderr
+    bodies = dict(re.findall(r"^(\w+) \(\) \n(.*?)^\}$", done.stdout, re.M | re.S))
+    needed, seen = {name for text in blocks for name in re.findall(r"^ *(handfest_[a-z_]+)(?= |$)(?!=)", text, re.M)}, set()
+    held = {*bodies, *re.findall(r"^_HF_[A-Z_]+$", done.stdout, re.M)}
+    assert needed
+    while needed - seen:
+        name = (needed - seen).pop()
+        seen.add(name)
+        text = bodies.get(name, "")
+        needed |= {word for word in re.findall(r"\b_(?:hf_[a-z_]+|HF_[A-Z_]+)\b", text) if not re.search(rf"\b{word}=|[$][{{]?{word}\b|-a {word}\b", text)
+                   or word.isupper()}
+    return needed - held
+
+
+def test_loading(base: Path, real: str) -> None:
+    """What each README tells the operator to load defines every function that its later steps call."""
+    shell = r"^ *```bash\n(.*?)^ *```$"
+    plugin = guidance.PLUGINS_README.read_text(encoding="utf-8")
+    texts = {"plugin README step 6": (step(plugin, 6), [step(plugin, 5), "handfest_receive_path home\nhandfest_refresh\n"])}
+    for name, path in (("Codex README", guidance.CODEX_README), ("dsh README", guidance.DSH_README)):
+        text = path.read_text(encoding="utf-8")
+        bodies = [body for part in (step(text, 4), step(text, 5), text[text.index("## Out-of-Band Kill Switch"):])
+                  for body in re.findall(shell, part, re.M | re.S)]
+        assert len(bodies) == 4 and "handfest_revoke" in bodies[2], (name, len(bodies))
+        texts[name] = step(text, 3), bodies
+    for name, (loading, blocks) in texts.items():
+        assert undefined(loading, blocks) == set(), (name, undefined(loading, blocks))
+        for source in SOURCES:
+            assert source in loading and undefined(loading.replace(source, ""), blocks), (name, source)
+    ok("SC-016 loading: plugin README step 6 and the Codex and dsh steps 4, 5 and kill switch have every function, and none without each named source")
+
+
+def test_key_id_reads(base: Path, real: str) -> None:
+    """A key ID that cannot be read stops each published setup block before init."""
+    bench = Bench(base, real)
+    (bench.root / "profile.json").unlink()
+    guide = QUICKSTART_DOC.read_text(encoding="utf-8")
+    readme = re.findall(r"^ *```bash\n(.*?)^ *```$", step(guidance.PLUGINS_README.read_text(encoding="utf-8"), 3), re.M | re.S)
+    blocks = {letter: re.search(rf"^### Option {letter}: .*?^```bash\n((?:(?!^```$).)*? init --dir .*?)^```$", guide, re.M | re.S)[1] for letter in "ABCDEF"}
+    blocks |= {f"README {number}": body for number, body in enumerate(readme, 1)}
+    assert len(blocks) == 8 and all(body.count(" init --dir ") == 1 for body in blocks.values())
+    chosen, fingerprint, descriptor = bench.home.keys / "chosen", "0123456789ABCDEF", bench.root / "biometric.json"
+    (bench.home.keys / "chosen.pub").write_text("inert\n")
+    prepare = "principal_file=$1 new_key_path=$2 gpg_fpr=$3 biometric_json='{\"bridge\":\"x\"}'\nhandfest_prepare_init || exit 1\n"
+    for name, body in blocks.items():
+        fresh = bench.home.keys / "fresh"
+        operand = {"A": fresh, "D": fingerprint, "F": descriptor}.get(name, chosen)
+        flag, = re.findall(r"keyid (--[a-z0-9-]+) ", body)
+        vector = ["init", "--dir", str(bench.root), "--principal-name", "Valentin", flag, str(operand)]
+        loose, count = re.subn(r" &&(\n *\"\$handfest_bin\" init )", r"\1", body)
+        assert count == 1, name
+        for text, status, expected in ((body, 1, []), (loose, 1, [vector]), (body, 0, [vector])):
+            for path in (fresh, descriptor):
+                path.unlink(missing_ok=True)
+            found = bench.do(prepare + text, (chosen, fresh, fingerprint), rules=(rule("keyid", None, b"ssh-sk-ed25519:00\n", "", status),))
+            assert bench.acted("init") == expected and len(bench.acted("keyid")) == 1, (name, status, found.refusal, bench.home.log())
+            assert (found.status == 0) == (status == 0 or text is loose), (name, status)
+    ok(f"SC-016 key ID reads: {len(blocks)} published blocks call no init after a failed read, one exact init after a good one, and need the && between them")
+
+
 def main() -> int:
     return proof.run_trials("OPERATOR-SETUP", (
         test_gate_sequence, test_witnessed_first_use, test_first_writes, test_refresh, test_setup_options, test_demo_steps, test_two_hosts,
-        test_practice_order, test_interactive_blocks))
+        test_practice_order, test_interactive_blocks, test_loading, test_key_id_reads))
 
 
 if __name__ == "__main__":

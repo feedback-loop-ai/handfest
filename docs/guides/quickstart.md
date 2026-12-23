@@ -1406,6 +1406,7 @@ HOME_FILES = ("staging-fs-policy-map.json", "claude-write-policy-map.json", "bio
 SSH_TYPES = ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
 MANAGED = ("state", "mandates", "hooks", "templates", "public")
 MOUNT_TABLE = "/proc/self/mountinfo"
+LINUX = sys.platform == "linux"  # no other system lists its mounts there
 
 def physical(path):
     """Resolve one existing absolute path and return it with its identity."""
@@ -1513,6 +1514,11 @@ def servers(kind, raw):
     require(type(found) is dict and type(found.get("mcpServers", {})) is dict)
     return found.get("mcpServers", {})
 
+def beside(path):
+    """Return every top-level setting of one client file but its servers. A new file has no earlier state."""
+    found = strict_json(open(path, "rb").read()) if path else {}
+    return {key: value for key, value in found.items() if key != "mcpServers"}
+
 def client(stack, args):
     """Compare one saved server with the reviewed vector and every other one with before."""
     home, _, _, (kind, after, before, name, *vector) = bound(stack, args)
@@ -1520,10 +1526,7 @@ def client(stack, args):
     with check("adoption.client.unreadable"):
         found = servers(kind, open(after, "rb").read())
         earlier = servers(kind, open(before, "rb").read()) if before else {}
-        if kind != "codex":
-            rest = [{key: value for key, value in strict_json(open(path, "rb").read()).items() if key != "mcpServers"} if path else {}
-                    for path in (after, before)]
-            require(rest[0] == rest[1])
+        require(kind == "codex" or beside(after) == beside(before))
     with check("adoption.client.unrelated"):
         require({key: value for key, value in found.items() if key != name} == {key: value for key, value in earlier.items() if key != name})
     with check("adoption.client.command"):
@@ -1632,7 +1635,7 @@ def staging(stack, args):
         kept = Kept(home, user, private, [physical(chosen)[0]])
         kept.apart(found)
     with check("adoption.staging.shared"):
-        if sys.platform == "linux":
+        if LINUX:
             require(not any(below(found, point) for _, point in mounts()))
         device = ident(os.stat(found))[0]
         for st in tree(found):
@@ -1711,7 +1714,7 @@ def placement(stack, args):
         steps, programs = trusted(home, chosen, kind, search, more[:cut])
         kept = Kept(home, user, more[cut + 1:])
         require(roots)
-        if sys.platform == "linux":
+        if LINUX:
             for point in refused_mounts(roots, kept, steps, programs):
                 shown = json.dumps(point).replace("\x7f", "\\u007f")
                 REACHED.append(f"Mount point {shown} must be unmounted or placed outside the writable root.")

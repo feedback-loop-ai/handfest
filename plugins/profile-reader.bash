@@ -192,7 +192,6 @@ def route(spelling):
     Yield for every component its physical holding directory and that directory's status,
     the name, the path, the entry's status or None, and the parts still to walk.
     """
-    require(spelling.startswith("/"))
     current, parts, links = "/", spelling.split("/"), 0
     while parts:
         name = parts.pop(0)
@@ -219,6 +218,7 @@ def walk_location(home, location, new):
     reserved = leaf(home.fd, RECORD)
     target = os.stat(RECORD, dir_fd=home.fd) if reserved else None
     root = ident(os.fstat(home.fd))
+    require(location.startswith("/"))
     for _, holder, name, _, st, rest in route(location):
         if name == "..":
             continue

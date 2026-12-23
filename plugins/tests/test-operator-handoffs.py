@@ -3,14 +3,17 @@
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -568,10 +571,87 @@ def test_outcomes(base: Path, real: str) -> None:
     ok("SC-005 interrupts and moved state after the writer started report ledger and file separately, and nothing before it")
 
 
+CHOICE = ("Choose one", "alternatives", "is permanent", "this installation refuses the mandate everywhere", "no mandate to that key works")
+STAND_INS = r'''declare -i calls=0
+note() { calls+=1; printf '%s\n' "$1"; ((calls != FAIL)); }
+handfest_load_public() { note load; }
+handfest_revoke() { note "$1 $2"; }
+'''
+
+
+def revocation_block(text: str) -> tuple[str, str]:
+    """Return the one published block that joins the revocations, and the words before it."""
+    found, = [match for match in re.finditer(r"^```bash\n((?:(?!^```$).*\n)*)^```$", text, re.M)
+              if "handfest_revoke root.revoked.json" in match[1] and "handfest_revoke agent.revoked.json" in match[1]]
+    return found[1], " ".join(text[:found.start()].split()[-160:])
+
+
+def test_joined_revocations(base: Path, real: str) -> None:
+    """A refused revocation hands nothing on, so no block retires the agent key after it."""
+    bench = Bench(base, real)
+    texts = {"guide": proof.QUICKSTART_DOC.read_text(encoding="utf-8"), "handoff": bench.home.handoff,
+             **{name: bench.home.skills[name].read_text(encoding="utf-8") for name in ("agy", "claude", "codex")},
+             "Codex README": guidance.CODEX_README.read_text(encoding="utf-8"), "dsh README": guidance.DSH_README.read_text(encoding="utf-8")}
+    one, joined = proof.rule("verify", None, proof.ONE_HOP), {}
+    for name, text in texts.items():
+        published, words = revocation_block(text)
+        joined[name] = published
+        assert all(phrase in words for phrase in CHOICE), (name, [phrase for phrase in CHOICE if phrase not in words])
+        if name in ("handoff", "agy", "claude", "codex"):
+            assert published == joined["guide"], name
+            bench.program = bench.home.script(name)
+        check_revocations(bench, "reviewed_root_id=$1\n" + published, one, name)
+    for name in ("guide", "Codex README", "dsh README"):
+        check_joins(joined[name], name)
+    ok(f"SC-013 joined revocations in {len(texts)} places: after a refusal no later handoff or prompt, each && needed, with the choice rule and warning")
+
+
+def check_revocations(bench: Bench, published: str, one: dict[str, object], name: str) -> None:
+    """Run the real functions: a failed first writer ends the block, and without a failure the block goes on."""
+    moment = re.search(r"revoke_at='([^']*)'", published)[1]
+    second = calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ"))
+    bodies = [envelope(revocation_text(bench.home.name, target, reason, at=moment), second, LAST_SECOND)
+              for target, reason in ((IDS[0], "operator kill-switch"), (AGENT, "agent key retired"))]
+
+    def writes(number: int) -> None:
+        control = json.loads((bench.home.base / "control").read_text())
+        (bench.home.base / "control").write_text(json.dumps({**control, "output": json.dumps(bodies[number - 1], ensure_ascii=False).encode().hex()}))
+
+    names = [bench.mandates / f"{kind}.revoked.json" for kind in ("root", "agent")]
+    failed = bench.do(published, (IDS[0],), rules=(one, proof.rule("revoke", 1, status=1)), on_prompt=writes)
+    assert failed.status != 0 and failed.prompts == 1 and len(bench.acted("revoke")) == 1 and not any(path.exists() for path in names), (name, failed.refusal)
+    done = bench.do(published, (IDS[0],), rules=(one,), on_prompt=writes)
+    if "README" in name:
+        assert (done.status, done.prompts, len(bench.acted("revoke")), [path.exists() for path in names]) == (0, 2, 2, [True, True]), (name, done.refusal)
+    else:
+        assert done.status != 0 and done.refusal == "operator.destination.refused" and done.prompts == 1 and len(bench.acted("revoke")) == 1, (name,
+                                                                                                                                               done.refusal)
+        assert [path.exists() for path in names] == [True, False], "the occupied name refuses the second command before the key is retired"
+    for path in names:
+        path.unlink(missing_ok=True)
+
+
+def check_joins(published: str, name: str) -> None:
+    """Fail the command before each && in turn: nothing after it runs, and without that && something does."""
+    commands = published.count("handfest_revoke ") + 1
+    assert published.count(" &&") == commands, name
+
+    def calls(text: str, fail: int) -> int:
+        done = subprocess.run(["bash", "-c", f"FAIL={fail}\n" + STAND_INS + text], capture_output=True, text=True, timeout=30)
+        return len(done.stdout.splitlines())
+
+    assert calls(published, 0) == commands
+    for number in range(commands):
+        failing = max(number, 1)  # the assignment after the lookup cannot fail, so the lookup stands for it
+        place = [match.start() for match in re.finditer(r" &&", published)][number]
+        assert calls(published, failing) == failing < calls(published[:place] + published[place + 3:], failing), (name, number)
+
+
 def run_operator_proofs() -> int:
     return proof.run_trials("OPERATOR-HANDOFF", (
         test_writer_routes, test_validity_vectors, test_writer_outputs, test_output_controls, test_previews, test_replacements, test_races,
-        test_changed_inputs, test_chain_results, test_procedure_arguments, test_drafts, test_installed_copies, test_outcomes), test_clap_vectors)
+        test_changed_inputs, test_chain_results, test_procedure_arguments, test_drafts, test_installed_copies, test_outcomes, test_joined_revocations),
+                            test_clap_vectors)
 
 
 if __name__ == "__main__":

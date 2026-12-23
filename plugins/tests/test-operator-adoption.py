@@ -494,10 +494,214 @@ def test_other_spellings(base: Path, real: str) -> None:
     ok("SC-008 linked, dotted and parent selections: four client templates and one exact Write hook adopt, other roots, routes and 15 hook settings refuse")
 
 
+# The removals of the placement matrix, each as the exact text that takes one part of the traversed entry rule away.
+LAST_ONLY = tuple((f"steps += route({name})\n", f"steps += list(route({name}))[-1:]\n") for name in ("spelled", "spelling"))
+NO_SEARCH = (("        steps += route(spelled)\n", ""), ("            return spelled, steps\n", "            return spelled, [*route(spelled)]\n"))
+ANY_FOLDER = (('        require(folder.startswith("/"))\n', ""),)
+NO_SHELL = (('"/hooks/pre-tool-use.sh", SHELL]', '"/hooks/pre-tool-use.sh"]'),)
+CONSUMERS = {"hook": ("start",), "mcp": ("guide", "codex", "dsh")}  # agy and Claude Code share the block of the guide
+
+
+def matrix_rows(stage: object) -> list[tuple[str, dict[str, object], tuple[str, ...], tuple]]:
+    """Every row of the placement matrix: what the operator spells, the kinds that walk it and the removal that accepts it."""
+    at, search, exposed = stage.at, stage.search, proof.without("R")
+    for name, goal in (("work/home", stage.physical), ("work/handfest", at("cliup/cli/handfest")), ("work/handfest-mcp", at("mcpup/mcp/handfest-mcp")),
+                       ("work/deep/mid", stage.physical.parent), ("srvh/links/chain", at("work/second")), ("work/second", stage.physical),
+                       ("work/relative", Path("..") / stage.HOME), ("work/python3", at("pyup/py/python3")), ("work/folder/py", at("pyup/py")),
+                       ("work/folder/mcp", at("mcpup/mcp"))):
+        at(name).parent.mkdir(parents=True, exist_ok=True)
+        at(name).symlink_to(goal)
+    at("work/ahead").mkdir()
+    both = ("hook", "mcp")
+
+    def ahead(folder: object) -> dict[str, object]:
+        return {"search": {kind: f"{folder}:{search[kind]}" for kind in both}}
+
+    return [("home through a link", {"home": at("work/home")}, both, exposed), ("HANDFEST_BIN as a link", {"cli": at("work/handfest")}, both, exposed),
+            ("handfest-mcp as a link", {"program": at("work/handfest-mcp"), "search": {**search, "mcp": str(at("work"))}}, ("mcp",), exposed),
+            ("a middle link in a subdirectory", {"home": at("work/deep/mid/hf")}, both, exposed),
+            ("a middle link", {"home": at("work/deep/mid/hf")}, both, LAST_ONLY), ("a chain", {"home": at("srvh/links/chain")}, both, exposed),
+            ("a chain by its intermediate link", {"home": at("srvh/links/chain")}, both, LAST_ONLY),
+            ("a relative link", {"home": at("work/relative")}, both, exposed),
+            ("a linked search directory", {"search": {kind: f"{at('work/folder')}/{name}:{search[kind]}" for kind, name in (("hook", "py"), ("mcp", "mcp"))}},
+             both,
+             exposed), ("a writable directory ahead", ahead(at("work/ahead")), both, NO_SEARCH),
+            ("a missing directory ahead", ahead(at("work/gone")), both, NO_SEARCH),
+            ("an empty entry", ahead(""), both, ANY_FOLDER), ("a relative entry", ahead("bin"), both, ANY_FOLDER),
+            ("python3 behind a link", ahead(at("work")), ("hook",), exposed),
+            ("python3 behind a directory", ahead(at("work/ahead") / ".." / ".." / "pyup" / "py"), ("hook",), exposed),
+            ("/bin/bash", {"root": Path(os.path.realpath("/bin/bash")).parent}, ("hook",), NO_SHELL)]
+
+
+def test_placement_matrix(base: Path, real: str) -> None:
+    """Every entry on a route to an enforcement file that lies in a writable root refuses each published adoption."""
+    stage = proof.Stage(base, proof.Checks(), real)
+    usual = {"home": stage.home, "cli": stage.cli, "program": stage.program, "search": dict(stage.search)}
+    rows, work = matrix_rows(stage), stage.at("work")
+    stage.search["hook"] = usual["search"]["hook"]
+    for words, spelled, kinds, removal in rows:
+        root = spelled.pop("root", work)
+        for name, value in {**usual, **spelled}.items():
+            setattr(stage, name, value)
+        stage.bind()
+        for kind in kinds:
+            roots = [root]
+            for consumer in CONSUMERS[kind] if removal != LAST_ONLY else ():
+                stage.refuses(consumer, roots, proof.EXPOSED)
+            assert proof.World.placement(stage, roots, kind=kind) == proof.EXPOSED and proof.World.placement(stage, roots, *removal, kind=kind) == "", (words,
+                                                                                                                                                        kind)
+        if words == "home through a link":
+            stage.refuses("publish", [root], proof.EXPOSED)
+            assert json.loads(stage.settings.read_text()) == {"kept": True}, "no saved hook command follows the link"
+    for name, value in usual.items():
+        setattr(stage, name, value)
+    stage.bind()
+    for whole in (None, proof.WHOLE_HOST):  # the supplied table, then the host's own
+        stage.table = whole
+        for consumer in ("start", "publish", "guide", "codex", "dsh"):
+            stage.accepts(consumer, [work])
+    stage.table = None
+    check_script_link(stage)
+    check_call_forms(stage)
+    ok(f"SC-011 placement matrix: {len(rows)} rows for the hook, agy, Claude Code, Codex and dsh, five removals, the linked hook script and four call forms")
+
+
+def check_script_link(stage: object) -> None:
+    """The published block refuses a linked hook script before placement, so the check is called directly for it."""
+    script, target, work = stage.physical / "hooks" / "pre-tool-use.sh", stage.at("outup/out/pre-tool-use.sh"), stage.at("work")
+    kept = script.read_bytes()
+    script.unlink()
+    script.symlink_to(work / "hook.sh")
+    (work / "hook.sh").symlink_to(target)
+    stage.refuses("start", [work], "adoption.source.invalid")
+    assert stage.direct("hook", [work]).refusal == proof.EXPOSED and proof.World.placement(stage, None, *proof.without("R"), kind="hook") == ""
+    script.unlink()
+    script.symlink_to(target)
+    assert stage.direct("hook", [work]).status == 0 and proof.World.placement(stage, None, kind="hook") == ""
+    script.unlink()
+    script.write_bytes(kept)
+    script.chmod(0o755)
+
+
+def check_call_forms(stage: object) -> None:
+    """The earlier call form, an unknown kind, a missing command and a program other than the one found refuse."""
+    work, search, listed = [stage.at("work")], stage.search["mcp"], stage.private
+    other = stage.at("spare/handfest-mcp")
+    shutil.copy2(stage.program, other)
+    for operands in (("--", stage.program), ("--", "shell", search, stage.program, "--", *listed),
+                     ("--", "mcp", stage.at("spare/x"), stage.program, "--", *listed),
+                     ("--", "mcp", search, other, "--", *listed), ("--", "hook", search, stage.program, "--", *listed)):
+        found = stage.direct("mcp", work, *operands)
+        assert found.status != 0 and found.refusal == proof.EXPOSED, operands
+    assert stage.direct("mcp", work, "--", "mcp", search, stage.program, "--", *listed).status == 0
+
+
+def test_search_path_settings(base: Path, real: str) -> None:
+    """No saved hook setting and no private client entry may give the client another search path."""
+    stage = proof.Stage(base, proof.Checks(), real)
+    work, document = [stage.at("work")], stage.document
+    stage.document = {**document, "env": {"PATH": "/elsewhere"}}
+    taken = (' or name == "PATH" for name', " for name")
+    for consumer, new in (("publish", False), ("publish", True), ("start", False)):
+        stage.refuses(consumer, work, "adoption.hook.settings", new=new)
+        assert stage.settings.exists() != new
+        stage.accepts(consumer, work, new=new, changes=(taken,))
+    call = 'handfest_prepare_hook "$edited" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" &&\n'
+    kept = stage.blocks["publish"]
+    assert kept.count(call) == 1
+    stage.blocks["publish"] = kept.replace(call, "")
+    assert stage.published("publish", work).status == 0 and "PATH" in stage.settings.read_text(), "without the settings check the live file changes"
+    stage.blocks["publish"], stage.document = kept, document
+    stage.accepts("publish", work)
+    check_private_entries(stage.bench)
+    ok("SC-011 search path settings: hook publication and start, private agy, Claude Code and dsh entries, project and Codex entries")
+
+
+SAVING = 'edited=$1 before=$2 config_base=$3 config_relative=$4\nshift 4\nexpected_proxy=("$@")\n'
+STILL_SET = '\nstatus=$?\nprintf "%s" "${#expected_proxy[@]}"\nexit "$status"\n'
+
+
+def check_private_entries(bench: Bench) -> None:
+    """A private entry with a search path, and any other entry with an environment, is refused before publication."""
+    vector, edited, before = proxy_vector(bench.root), bench.home.base / "edited", bench.home.base / "before"
+    block, taken = guide_block('handfest_publish_file "$config_base" "$config_relative" replace').removesuffix(proof.GO_ON), (
+        ' or "PATH" not in (entry.get("env") or {}))', " or True)")
+    spelled, chosen = f"{bench.home.base}/{proof.Stage.HOME}", str(bench.root)
+    for name, (after_text, before_text) in client_files(bench).items():
+        document = json.loads(after_text.replace(spelled, chosen))
+        document["mcpServers"]["github-handfest"]["env"] = {"PATH": "/elsewhere"}
+        for new in (False, True):
+            saved = bench.project / name
+            saved.unlink(missing_ok=True)
+            earlier = json.dumps({"mcpServers": {}}) if new else before_text
+            if new:
+                document = {"mcpServers": {"github-handfest": document["mcpServers"]["github-handfest"]}}
+            else:
+                saved.write_text(before_text)
+            edited.write_text(json.dumps(document))
+            before.write_text(earlier)
+            text = block.replace("client project", "client private").replace("replace <", "new <" if new else "replace <")
+            operands = (edited, before, bench.project, name, *vector)
+            for published, code in ((text, "command"), (block, "credential")):
+                found = bench.stops("adoption.client." + code, SAVING + published + STILL_SET, operands)
+                assert found.out == str(len(vector)).encode() and not bench.acted("consent") and saved.exists() != new
+                assert new or saved.read_text() == before_text
+            assert bench.passes(SAVING + text + STILL_SET, operands, changes=(taken,)).status == 0 and saved.read_bytes() == edited.read_bytes()
+    listed = [{"name": "github_handfest", "enabled": True, "transport": {"type": "stdio", "command": vector[0], "args": vector[1:],
+                                                                         "env": {"PATH": "/elsewhere"}}}]
+    edited.write_text(json.dumps(listed))
+    before.write_text("[]")
+    bench.stops("adoption.client.credential", 'handfest_check_client "$@"', ("codex", edited, before, "github_handfest", *vector))
+
+
+def test_client_account(base: Path, real: str) -> None:
+    """The comparison covers exactly what the guide says of it for a project, a private and a Codex client."""
+    bench = Bench(base, real)
+    vector, edited, before = proxy_vector(bench.root), bench.home.base / "edited", bench.home.base / "before"
+    server = {"command": vector[0], "args": vector[1:]}
+    account = " ".join(proof.QUICKSTART_DOC.read_text(encoding="utf-8").split())
+
+    def compared(kind: str, after: object, earlier: object, name: str, code: str = "", changes: tuple = ()) -> None:
+        edited.write_text(json.dumps(after))
+        before.write_text(json.dumps(earlier))
+        done = bench.do('handfest_check_client "$@"', (kind, edited, before if earlier else "", name, *vector), changes=changes)
+        assert (done.refusal, done.status == 0) == (code and "adoption.client." + code, not code), (kind, after, done.refusal)
+
+    for kind in ("project", "private"):
+        good, other = {"mcpServers": {"github-handfest": server}}, {"other": {"command": "keep"}}
+        earlier = {"theme": "dark", "mcpServers": other}
+        kept = {"theme": "dark", "mcpServers": {**other, "github-handfest": server}}
+        compared(kind, good, None, "github-handfest")
+        compared(kind, kept, earlier, "github-handfest")
+        compared(kind, {**good, "theme": "dark"}, None, "github-handfest", "unreadable")
+        compared(kind, {**kept, "theme": "light"}, earlier, "github-handfest", "unreadable")
+        for change, code in (({"command": "env"}, "command"), ({"args": vector[1:-1]}, "command"), ({"args": [*vector[1:], "x"]}, "command")):
+            compared(kind, {**kept, "mcpServers": {**other, "github-handfest": {**server, **change}}}, earlier, "github-handfest", code)
+        compared(kind, {**kept, "mcpServers": {"other": {"command": "lost"}, "github-handfest": server}}, earlier, "github-handfest", "unrelated")
+        loose = (('kind == "codex" or beside', 'kind == "codex" or not before or beside'),)
+        compared(kind, {**good, "theme": "dark"}, None, "github-handfest", changes=loose)
+    assert "A new file has no earlier state, so it may hold only `mcpServers`." in account
+
+    def listed(**change: object) -> list[dict[str, object]]:
+        return [{"name": "github_handfest", "enabled": True, "transport": {"type": "stdio", **server}, **change}]
+
+    other = {"name": "other", "enabled": True, "transport": {"type": "stdio", "command": "keep"}}
+    compared("codex", [other, *listed()], [other], "github_handfest")
+    for change in ({"startup_timeout_sec": 90}, {"enabled_tools": ["x"]}):
+        compared("codex", [{**other, **change}, *listed(**change)], [other], "github_handfest")
+    for words in ("Other fields of any server entry, such as timeouts, tool filters", "every setting outside the server tables are not compared"):
+        assert words in account
+    for change, code in (({"command": "env"}, "command"), ({"args": vector[1:-1]}, "command")):
+        compared("codex", [other, *listed(transport={"type": "stdio", **server, **change})], [other], "github_handfest", code)
+    compared("codex", [{**other, "transport": {"type": "stdio", "command": "lost"}}, *listed()], [other], "github_handfest", "unrelated")
+    ok("SC-015 saved clients: other settings of a new and an old file, unrelated servers, commands, arguments and the Codex fields the guide leaves out")
+
+
 def main() -> int:
     return proof.run_trials("OPERATOR-ADOPTION", (
         test_client_configurations, test_destinations, test_sources_and_sockets, test_live_mandates, test_hook_environment,
-        test_service_adoption, test_codex_configurations, test_other_spellings))
+        test_service_adoption, test_codex_configurations, test_other_spellings,
+        test_placement_matrix, test_search_path_settings, test_client_account))
 
 
 if __name__ == "__main__":
