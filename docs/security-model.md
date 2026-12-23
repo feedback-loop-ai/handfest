@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`0be4a67`).
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`0be4a67`), with the trust policy (`--trust-policy`, `--tenant`, `--unpinned`) added since by HF-108.
 
 ---
 
@@ -14,7 +14,7 @@ Handfest assumes an adversary who:
 
 What Handfest trusts:
 * **The principal's signing device and out-of-band confirmation path** (`handfest-approver` prompt + hardware token / local key).
-* **The compiled gate binaries** (`handfest`, `handfest-approver`, `handfest-mcp`, `handfest-exec`, `handfest-http`) and the **operator/launcher** that supplies `--chain`, `--actor-key`, `--policy-map`, `--ledger`, upstream target, and host clock.
+* **The compiled gate binaries** (`handfest`, `handfest-approver`, `handfest-mcp`, `handfest-exec`, `handfest-http`) and the **operator/launcher** that supplies `--chain`, `--actor-key`, `--policy-map`, `--ledger`, the trust policy and tenant (`--trust-policy`, `--tenant`) or the choice to run without one (`--unpinned`), upstream target, and host clock.
 * **OS process and filesystem isolation** keeping the untrusted agent and upstream subprocess away from private keys, `0600` approver sockets, outside-workspace `~/.handfest` config/mandates/ledgers, and operator-held `CredentialSource` secrets.
 
 ```mermaid
@@ -50,7 +50,7 @@ sequenceDiagram
         PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
     else Core authorization
         PEP->>Ledger: Exclusive transaction (load quotas + revocations)
-        Ledger->>Core: authorize(chain, revocations, request, facts, now, usage)
+        Ledger->>Core: authorize(chain, revocations, request, facts, now, usage), then the configured trust policy
         alt Verdict::Permit
             Core-->>Ledger: Permit + DecisionReceipt
             Ledger->>Ledger: Append hash-chained receipt + increment ALL ancestor quotas
@@ -117,7 +117,7 @@ Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`0be4a67`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented on `main` (at `0be4a67`, and the operator trust policy after it): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
 * **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request. [HF-907](../backlog/stories/HF-907.md) tracks the correction.
@@ -126,7 +126,7 @@ The following boundaries remain **explicit non-goals or open assumptions**:
 * **Sum-counter receipts & persistence boundary:** `handfest-core` provides an opt-in versioned receipt contract (`ReceiptV2`, see [`docs/reference/decision-receipts.md`](reference/decision-receipts.md)) that cryptographically commits per-mandate call increments, exact canonical sum deltas (`unit`, `field`, decimal amount), closed refusal codes, and one aggregate evaluated-evidence digest while remaining backwards-readable across historical `v1` prefixes. However, the shipped `SqliteLedger` writer, `handfest audit` reconciliation, and witness `LedgerCheckpoint` (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`) still operate on unversioned `v1` rows until HF-110 migrates persistence and checkpoint coverage. Until that persistence rollout lands, canonical `quota_sums` totals in SQLite still sit outside the persisted receipt chain and witness checkpoint commitment.
 * **No OS sandboxing of upstream tools:** PEPs launch or forward to upstream servers/binaries without OS containerization; OS permissions must keep upstream processes away from the ledger file and private keys.
 * **Lexical `ON` glob matching (no filesystem canonicalization):** Because `handfest-core` is `#![no_std]` with zero I/O, `ON` resource globs (`glob_matches`) are evaluated purely lexically without `..` path normalization or symlink `realpath` / `O_NOFOLLOW` confinement. A wildcard such as `ON path "/dir/*"` matches lexical traversal strings (e.g. `/dir/../etc/passwd`) and symlinks unless the enforcement layer below it confines filesystem access. Even an **exact literal** path grant without `*` (such as `ON path "/home/you/handfest-staging/notes.txt"` in Claude Code's `PreToolUse` `Write` hook) relies on a **trusted-filesystem assumption**: a symlink at `notes.txt` itself or in any of its parent directories can still redirect the permitted write outside the intended directory if an untrusted process or unsandboxed agent tool (e.g. same-UID `Bash`) can plant or swap symlinks along that path. For untrusted filesystems or directory-wide write grants, enforce the boundary below Handfest using a confined MCP server (such as `@modelcontextprotocol/server-filesystem` confined to the target directory) or an OS sandbox/container.
-* **Root-key pinning & minimum assurance policy:** Operators currently supply trusted `--chain` files; multi-tenant root allowlists and minimum `AssuranceLevel` policy requirements inside mandates are not yet enforced by the gate.
+* **Root-key pinning & minimum assurance policy:** With a [trust policy](reference/trust-policy.md) the gate refuses a chain whose root signer is not a listed owner of the resource, for one or several tenants, and an action can require verified evidence. No requirement over `AssuranceLevel` labels is enforced. Running with `--unpinned`, and the library entry points that take no policy, check neither owner nor evidence, so the operator must then supply only trusted `--chain` files. Who really owns a resource stays the operator's statement.
 * **Dynamic runtime fact brokers:** `static_facts` are operator-pinned constants and `arg_facts` come from the request itself. Dynamic external facts (such as live CI status) must be fetched and attested by a trusted broker outside the model.
 * **Authenticator flags and qualification (HF-107).** On grants and revocations, `fido2-ed25519` and both `ssh-sk-*` schemes verify user presence and report optional signed user verification as `ClaimedOnly` when set. `webauthn-p256` requires and verifies both flags under its default or pinned RP and origin policy. Software fixtures can sign both flags without a gesture. Hardware enrollment, local helpers and honest presentation remain external assumptions. No shipping verifier establishes identity, a human signature or an organizational seal. The [eIDAS definition](https://eur-lex.europa.eu/eli/reg/2014/910) requires an advanced electronic signature, a qualified signature creation device and a qualified certificate for electronic signatures. The [verified evidence reference](reference/verified-evidence.md) lists the separate checks and external assumptions for each act.
 * **Legal weight & presentation provenance:** A signed `HANDFEST v1` envelope provides deterministic cryptographic evidence of the exact canonical text that was signed; WYSIWYS human presentation assurance relies on the approval path (`handfest-approver` popup/TTY confirmation or human-reviewed `handfest fmt` prior to `handfest sign`, rather than direct `handfest sign` on an unreviewed file). Handfest makes no jurisdiction-specific legal claim that a mandate constitutes a binding Power of Attorney; legal weight depends on the trust anchor (e.g., future eIDAS QES) and forum.

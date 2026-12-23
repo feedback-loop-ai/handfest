@@ -212,6 +212,9 @@ impl DecisionReceipt {
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, and explicit UTC timestamp `now` (with an empty revocation snapshot).
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize(
     chain: &[VerifiedMandate],
@@ -234,6 +237,9 @@ pub fn authorize(
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, verified revocations, and explicit UTC timestamp `now`.
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_with_revocations(
     chain: &[VerifiedMandate],
@@ -274,6 +280,9 @@ pub fn authorize_with_revocations(
 
 /// Deterministically evaluates a full delegation chain and returns a sealed v2 decision receipt
 /// with exact quota charge and evaluated-evidence commitments (using an empty revocation snapshot).
+///
+/// No v2 evaluator takes a trust policy: this call establishes no owner binding and no evidence
+/// requirement.
 #[must_use]
 pub fn authorize_v2(
     chain: &[VerifiedMandate],
@@ -296,6 +305,9 @@ pub fn authorize_v2(
 
 /// Deterministically evaluates a full delegation chain with verified revocations and returns a
 /// sealed v2 decision receipt committing exact quota deltas and one aggregate evidence digest.
+///
+/// No v2 evaluator takes a trust policy: this call establishes no owner binding and no evidence
+/// requirement.
 #[must_use]
 pub fn authorize_v2_with_revocations(
     chain: &[VerifiedMandate],
@@ -404,7 +416,7 @@ pub fn build_denial_receipt_v2(
     }))
 }
 
-fn build_receipt(
+pub(crate) fn build_receipt(
     chain_ids: Vec<MandateId>,
     actor_key: KeyId,
     action: &str,

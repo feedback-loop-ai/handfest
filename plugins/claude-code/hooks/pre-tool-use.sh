@@ -7,7 +7,12 @@
 #   HANDFEST_CHAIN       Colon-separated ordered SignedMandate JSON path(s), root first
 #   HANDFEST_ACTOR_KEY   Concrete requesting actor KeyId (e.g. ed25519:<64-hex>)
 #
+# Required env, exactly one of:
+#   HANDFEST_TRUST_POLICY  Trust policy JSON path naming who owns each resource and what evidence an action needs
+#   HANDFEST_UNPINNED      Set to "1" to run without a trust policy ("0" or empty: not chosen)
+#
 # Optional env:
+#   HANDFEST_TENANT               Tenant to apply a multi-tenant trust policy for
 #   HANDFEST_BIN                  Path or command name for `handfest` CLI (default: handfest)
 #   HANDFEST_NOW                  Fixed RFC 3339 UTC timestamp (defaults to host UTC clock)
 #   HANDFEST_ALLOW_CREATE_LEDGER  Set to "1" only during initial setup to allow creating/initializing a ledger file
@@ -40,6 +45,14 @@ RECEIPT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z", re.ASCII)
 MAX_JSON_DEPTH = 128
 MAPPING_ERROR_CODES = frozenset(
     {"invalid_policy_map", "unmapped_tool", "invalid_input", "invalid_argument"}
+)
+
+TRUST_ERROR_CODES = frozenset(
+    {
+        "trust_choice_missing", "trust_choice_conflict", "trust_tenant_required",
+        "trust_tenant_forbidden", "trust_tenant_invalid", "trust_policy_unreadable",
+        "trust_policy_too_large", "trust_policy_version", "trust_policy_invalid",
+    }
 )
 
 
@@ -251,6 +264,44 @@ def resolve_allow_create_ledger() -> bool:
     raise HookError("missing_config", f"invalid HANDFEST_ALLOW_CREATE_LEDGER '{raw}': expected '0' or '1'")
 
 
+def resolve_unpinned() -> bool:
+    raw = os.environb.get(b"HANDFEST_UNPINNED", b"")
+    if raw in (b"", b"0"):
+        return False
+    if raw == b"1":
+        return True
+    shown = raw.decode("utf-8", errors="replace")
+    raise HookError("trust_unpinned_invalid", f"invalid HANDFEST_UNPINNED '{shown}': expected '0' or '1'")
+
+
+def get_env_nonempty(name: str) -> str | None:
+    val = get_env_strict(name)
+    if val == "":
+        raise HookError("missing_config", f"environment variable {name} is set but empty")
+    return val
+
+
+def resolve_trust_args() -> list[str]:
+    """The check flags for the operator's trust choice. The order of the refusals is part of the contract."""
+    unpinned = resolve_unpinned()
+    trust_policy = get_env_nonempty("HANDFEST_TRUST_POLICY")
+    tenant = get_env_nonempty("HANDFEST_TENANT")
+    if trust_policy is None and not unpinned:
+        raise HookError(
+            "trust_choice_missing",
+            "set one of HANDFEST_TRUST_POLICY and HANDFEST_UNPINNED=1; neither is set",
+        )
+    if trust_policy is not None and unpinned:
+        raise HookError(
+            "trust_choice_conflict",
+            "set one of HANDFEST_TRUST_POLICY and HANDFEST_UNPINNED=1; both are set",
+        )
+    args = ["--unpinned"] if trust_policy is None else [f"--trust-policy={trust_policy}"]
+    if tenant is not None:
+        args.append(f"--tenant={tenant}")
+    return args
+
+
 def read_stdin_bytes() -> bytes:
     chunks = []
     while True:
@@ -311,6 +362,8 @@ def parse_gate_stderr_error(stderr_bytes: bytes) -> tuple[str, str] | None:
         return None
     if err_kind == "policy_mapping_failed" and code in MAPPING_ERROR_CODES:
         return code, msg
+    if err_kind == "trust_config_failed" and code in TRUST_ERROR_CODES:
+        return code, msg
     if err_kind == "ledger_open_failed" and code == "missing_ledger":
         return "missing_ledger", msg
     return None
@@ -359,6 +412,7 @@ def main() -> None:
     chain_paths = resolve_chain(chain_raw)
     now_utc = resolve_now()
     allow_create_ledger = resolve_allow_create_ledger()
+    trust_args = resolve_trust_args()
     tool_name, tool_input = parse_stdin()
     raw_tool_input = encode_exact_json(tool_input).encode("utf-8", errors="strict")
 
@@ -371,6 +425,7 @@ def main() -> None:
         f"--tool-name={tool_name}",
         "--tool-input=-",
         f"--now={now_utc}",
+        *trust_args,
     ]
     if not allow_create_ledger:
         cmd.append("--require-existing-ledger")

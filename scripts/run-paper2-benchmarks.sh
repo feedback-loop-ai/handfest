@@ -109,6 +109,7 @@ pep_benches.append(measure_ms("pep.cli_check_permit", 3, 25, lambda: run([
     "--resource-kind", "target",
     "--resource-id", "local/ok",
     "--now", "2026-12-01T12:00:00Z",
+    "--unpinned",
 ])))
 
 # 3c. handfest-exec wrapping /bin/true
@@ -132,6 +133,7 @@ pep_benches.append(measure_ms("pep.exec_true_permit", 3, 25, lambda: run([
     "--actor-key", agent_kid,
     "--policy-map", exec_policy,
     "--now", "2026-12-01T12:00:00Z",
+    "--unpinned",
     "--command", "noop",
     "--",
 ])))
@@ -182,6 +184,7 @@ proc = subprocess.Popen(
         "--actor-key", agent_kid,
         "--policy-map", http_policy,
         "--now", "2026-12-01T12:00:00Z",
+        "--unpinned",
     ],
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,

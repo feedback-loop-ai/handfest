@@ -14,7 +14,10 @@ use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_ledger::SqliteLedger;
 use handfest_mcp::{verify_revocations_with, MappingError, McpProxy, ProxyError};
-use handfest_pep::{load_signed_revocations_files, PepError, RuntimeClock};
+use handfest_pep::{
+    load_signed_revocations_files, resolve_trust_mode, PepError, RuntimeClock, TrustConfigError,
+    TrustFlags, TrustMode,
+};
 
 const CHILD_EXIT_GRACE_POLLS: usize = 20;
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -50,6 +53,18 @@ struct Cli {
     #[arg(long = "revocation")]
     revocations: Vec<PathBuf>,
 
+    /// Trust policy JSON file naming who owns each resource and what evidence an action needs.
+    #[arg(long)]
+    trust_policy: Option<PathBuf>,
+
+    /// Tenant to apply a multi-tenant trust policy for.
+    #[arg(long)]
+    tenant: Option<String>,
+
+    /// Run without a trust policy: no owner binding and no evidence requirement.
+    #[arg(long, default_value_t = false)]
+    unpinned: bool,
+
     /// Upstream MCP server command and arguments (passed after `--`).
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     upstream: Vec<String>,
@@ -66,6 +81,7 @@ enum StartupError {
     LedgerOpen(String),
     UpstreamSpawn(String),
     RuntimeError(String),
+    TrustConfig { code: &'static str, message: String },
 }
 
 impl StartupError {
@@ -79,6 +95,7 @@ impl StartupError {
             Self::LedgerOpen(_) => "ledger_open",
             Self::UpstreamSpawn(_) => "upstream_spawn",
             Self::RuntimeError(_) => "runtime_error",
+            Self::TrustConfig { code, .. } => code,
         }
     }
 
@@ -91,7 +108,8 @@ impl StartupError {
             | Self::PolicyInvalid(msg)
             | Self::LedgerOpen(msg)
             | Self::UpstreamSpawn(msg)
-            | Self::RuntimeError(msg) => msg,
+            | Self::RuntimeError(msg)
+            | Self::TrustConfig { message: msg, .. } => msg,
         }
     }
 
@@ -112,6 +130,15 @@ impl fmt::Display for StartupError {
 }
 
 impl std::error::Error for StartupError {}
+
+impl From<TrustConfigError> for StartupError {
+    fn from(err: TrustConfigError) -> Self {
+        Self::TrustConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
 
 struct ChildGuard {
     child: Child,
@@ -225,6 +252,12 @@ fn parse_upstream_command(upstream: &[String]) -> Result<(&str, &[String]), Star
 }
 
 fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, SqliteLedger>, StartupError> {
+    // First of all, so that a refusal opens no ledger and starts no upstream.
+    let trust = resolve_trust_mode(&TrustFlags {
+        trust_policy: cli.trust_policy.clone(),
+        tenant: cli.tenant.clone(),
+        unpinned: cli.unpinned,
+    })?;
     let actor_key = KeyId::parse(&cli.actor_key).map_err(|err| {
         StartupError::CliArgs(format!("invalid --actor-key '{}': {err}", cli.actor_key))
     })?;
@@ -257,6 +290,10 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, SqliteLedger>, Startu
 
     McpProxy::from_chain_files(cli.chain.clone(), actor_key, policy_map, ledger, clock)
         .map(|proxy| proxy.with_revocations(verified_revocations))
+        .map(|proxy| match trust {
+            TrustMode::Unpinned => proxy,
+            TrustMode::Pinned(binding) => proxy.with_trust_policy(binding),
+        })
         .map_err(|err| match err {
             ProxyError::Io(io_err) => StartupError::ChainIo(io_err.to_string()),
             ProxyError::Mapping(map_err) => {
@@ -309,6 +346,10 @@ mod tests {
                 "upstream_spawn",
             ),
             (StartupError::RuntimeError("eof".into()), "runtime_error"),
+            (
+                StartupError::from(TrustConfigError::ChoiceMissing),
+                "trust_choice_missing",
+            ),
         ];
         for (err, expected_code) in cases {
             assert_eq!(err.code(), expected_code);

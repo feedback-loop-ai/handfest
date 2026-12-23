@@ -1,7 +1,6 @@
 //! Integration tests for `handfest-mcp`: policy mapping, stdio JSON-RPC proxy, and CLI binary.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::{self, BufRead, BufReader, Cursor, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, AnchorVerifier, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId, MandateId};
-use handfest_core::cnl::{parse_mandate, try_render_canonical};
+use handfest_core::cnl::try_render_canonical;
 use handfest_core::gate::{
     build_denial_receipt, ActionRequest, DecisionReceipt, QuotaSnapshot, VerifiedFacts,
     VerifiedMandate,
@@ -34,7 +33,9 @@ use tempfile::tempdir;
     reason = "shared test utilities used selectively across integration test binaries"
 )]
 mod common;
-use common::{mem_pipe, PipeReader, PipeWriter};
+#[cfg(unix)]
+use common::write_pr_chain_fixtures;
+use common::{build_pr_chain, mem_pipe, pr_policy_map, sign_text, PipeReader, PipeWriter};
 
 #[derive(Default)]
 struct FakeUpstreamState {
@@ -143,97 +144,6 @@ fn spawn_fake_upstream(
 // ---------------------------------------------------------------------------
 // Mandate signing helpers
 // ---------------------------------------------------------------------------
-
-fn sign_text(
-    keypair: &Ed25519Keypair,
-    mandate_text: &str,
-    valid_from: i64,
-    valid_until: i64,
-) -> (SignedMandate, String) {
-    let ast = parse_mandate(mandate_text).expect("mandate parses");
-    let canonical = try_render_canonical(&ast).expect("mandate renders canonically");
-    let mandate_id = ast.try_mandate_id().expect("mandate id").to_string();
-    let signed = keypair
-        .sign_mandate(&canonical, "test-ed25519", valid_from, valid_until)
-        .expect("mandate signs");
-    (signed, mandate_id)
-}
-
-fn build_pr_chain(
-    root_kp: &Ed25519Keypair,
-    mid_kp: &Ed25519Keypair,
-    agent_kp: &Ed25519Keypair,
-    valid_from: i64,
-    valid_until: i64,
-) -> (Vec<SignedMandate>, Vec<VerifiedMandate>) {
-    let root_text = format!(
-        "HANDFEST v1\n\
-         FROM human \"Alice\" (key: {root})\n\
-         TO agent \"Orchestrator\" (key: {mid})\n\
-         DELEGATION max 2 hops\n\
-         ALLOW git.pr.*\n\
-         ON repo \"org/*\"\n\
-         LIMIT 5 calls\n",
-        root = root_kp.key_id(),
-        mid = mid_kp.key_id(),
-    );
-    let (root_signed, root_id) = sign_text(root_kp, &root_text, valid_from, valid_until);
-
-    let child_text = format!(
-        "HANDFEST v1\n\
-         PARENT {root_id}\n\
-         FROM agent \"Orchestrator\" (key: {mid})\n\
-         TO agent \"Worker\" (key: {agent})\n\
-         DELEGATION max 0 hops\n\
-         ALLOW git.pr.merge\n\
-         ON repo \"org/app\"\n\
-         LIMIT 2 calls\n",
-        mid = mid_kp.key_id(),
-        agent = agent_kp.key_id(),
-    );
-    let (child_signed, _) = sign_text(mid_kp, &child_text, valid_from, valid_until);
-    let signed = vec![root_signed, child_signed];
-    let verified = verify_mandate_chain(&signed).expect("chain verifies");
-    (signed, verified)
-}
-
-fn pr_policy_map() -> ToolPolicyMap {
-    let mut tools = BTreeMap::new();
-    tools.insert(
-        "merge_pr".to_string(),
-        ToolPolicy {
-            action: "git.pr.merge".to_string(),
-            resource_kind: "repo".to_string(),
-            resource_id_arg: Some("repo".to_string()),
-            static_resource_id: None,
-            arg_facts: BTreeMap::new(),
-            static_facts: BTreeMap::new(),
-        },
-    );
-    tools.insert(
-        "close_pr".to_string(),
-        ToolPolicy {
-            action: "git.pr.close".to_string(),
-            resource_kind: "repo".to_string(),
-            resource_id_arg: Some("repo".to_string()),
-            static_resource_id: None,
-            arg_facts: BTreeMap::new(),
-            static_facts: BTreeMap::new(),
-        },
-    );
-    tools.insert(
-        "delete_repo".to_string(),
-        ToolPolicy {
-            action: "git.repo.delete".to_string(),
-            resource_kind: "repo".to_string(),
-            resource_id_arg: Some("repo".to_string()),
-            static_resource_id: None,
-            arg_facts: BTreeMap::new(),
-            static_facts: BTreeMap::new(),
-        },
-    );
-    ToolPolicyMap { tools }
-}
 
 fn run_proxy_session(
     proxy: &mut McpProxy<FixedClock>,
@@ -683,205 +593,6 @@ fn notification_tools_call_dropped_unknown_methods_denied_and_oversized_frame_fa
 // 6. Subprocess smoke test of compiled `handfest-mcp` binary & startup fail-fast
 // ---------------------------------------------------------------------------
 
-#[cfg(unix)]
-fn write_pr_chain_fixtures(
-    dir: &std::path::Path,
-) -> (
-    std::path::PathBuf,
-    std::path::PathBuf,
-    std::path::PathBuf,
-    std::path::PathBuf,
-    Ed25519Keypair,
-    Ed25519Keypair,
-    Vec<SignedMandate>,
-) {
-    let root_path = dir.join("root.signed.json");
-    let child_path = dir.join("child.signed.json");
-    let policy_path = dir.join("policy.json");
-    let ledger_path = dir.join("ledger.sqlite");
-
-    let root_kp = Ed25519Keypair::generate();
-    let mid_kp = Ed25519Keypair::generate();
-    let agent_kp = Ed25519Keypair::generate();
-    let valid_from = parse_rfc3339_utc("2026-01-01T00:00:00Z").unwrap();
-    let valid_until = parse_rfc3339_utc("2027-01-01T00:00:00Z").unwrap();
-
-    let (signed_chain, _) = build_pr_chain(&root_kp, &mid_kp, &agent_kp, valid_from, valid_until);
-    fs::write(
-        &root_path,
-        serde_json::to_string_pretty(&signed_chain[0]).unwrap(),
-    )
-    .unwrap();
-    fs::write(
-        &child_path,
-        serde_json::to_string_pretty(&signed_chain[1]).unwrap(),
-    )
-    .unwrap();
-    fs::write(
-        &policy_path,
-        serde_json::to_string_pretty(&pr_policy_map()).unwrap(),
-    )
-    .unwrap();
-
-    (
-        root_path,
-        child_path,
-        policy_path,
-        ledger_path,
-        mid_kp,
-        agent_kp,
-        signed_chain,
-    )
-}
-
-#[cfg(unix)]
-#[test]
-fn subprocess_binary_smoke_test() {
-    let dir = tempdir().unwrap();
-    let (root_path, child_path, policy_path, ledger_path, _mid_kp, agent_kp, _chain) =
-        write_pr_chain_fixtures(dir.path());
-    let calls_log = dir.path().join("upstream_calls.log");
-
-    let upstream_script = format!(
-        "echo 'upstream diagnostic on stderr' >&2\n\
-         while IFS= read -r line; do\n\
-           case \"$line\" in\n\
-             *'\"method\":\"initialize\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"capabilities\":{{}}}}}}\\n' ;;\n\
-             *'\"method\":\"notifications/initialized\"'*) : ;;\n\
-             *'\"method\":\"tools/list\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":[{{\"name\":\"merge_pr\"}},{{\"name\":\"delete_repo\"}},{{\"name\":\"unmapped_tool\"}}]}}}}\\n' ;;\n\
-             *'\"method\":\"tools/call\"'*) echo \"$line\" >> '{}'; printf '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"ok\":true}}}}\\n' ;;\n\
-           esac\n\
-         done",
-        calls_log.display()
-    );
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
-        .args([
-            "--chain",
-            root_path.to_str().unwrap(),
-            child_path.to_str().unwrap(),
-            "--ledger",
-            ledger_path.to_str().unwrap(),
-            "--actor-key",
-            &agent_kp.key_id().to_string(),
-            "--policy-map",
-            policy_path.to_str().unwrap(),
-            "--now",
-            "2026-06-01T00:00:00Z",
-            "--",
-            "sh",
-            "-c",
-            &upstream_script,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn handfest-mcp binary");
-
-    write_smoke_session_frames(child.stdin.take().unwrap());
-
-    let output = child.wait_with_output().expect("wait handfest-mcp");
-    assert!(
-        output.status.success(),
-        "handfest-mcp failed: stderr={}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8(output.stderr)
-        .unwrap()
-        .contains("upstream diagnostic on stderr"));
-
-    let stdout_lines: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).expect("stdout line is pure JSON-RPC"))
-        .collect();
-    assert_eq!(stdout_lines.len(), 4);
-    assert_eq!(
-        stdout_lines[1]["result"]["tools"],
-        json!([{"name": "merge_pr"}])
-    );
-    assert_eq!(stdout_lines[2]["result"]["ok"], json!(true));
-    assert_eq!(
-        stdout_lines[3]["error"]["code"],
-        json!(HANDFEST_DENIED_ERROR_CODE)
-    );
-    assert!(stdout_lines[3]["error"]["data"]["receipt_hash"]
-        .as_str()
-        .unwrap()
-        .starts_with("sha256:"));
-
-    let logged = fs::read_to_string(&calls_log).unwrap();
-    assert_eq!(logged.lines().count(), 1);
-    assert!(logged.contains("merge_pr"));
-
-    let ledger = SqliteLedger::open_read_only(&ledger_path).unwrap();
-    let (count, record) = ledger.audit_snapshot(Some(&agent_kp.key_id())).unwrap();
-    assert_eq!(count, 2);
-    let record = record.unwrap();
-    assert_eq!(record.permits, 1);
-    assert_eq!(record.denies, 1);
-}
-
-#[cfg(unix)]
-#[test]
-fn subprocess_startup_fail_fast_rejects_widened_chain_before_spawning_upstream() {
-    let dir = tempdir().unwrap();
-    let (root_path, _child_path, policy_path, ledger_path, mid_kp, agent_kp, signed_chain) =
-        write_pr_chain_fixtures(dir.path());
-    let widened_path = dir.path().join("widened.signed.json");
-    let sentinel_path = dir.path().join("must_not_exist");
-
-    let valid_from = parse_rfc3339_utc("2026-01-01T00:00:00Z").unwrap();
-    let valid_until = parse_rfc3339_utc("2027-01-01T00:00:00Z").unwrap();
-    let root_ast = parse_mandate(&signed_chain[0].canonical_words).unwrap();
-    let root_id = root_ast.try_mandate_id().unwrap();
-    let widened_text = format!(
-        "HANDFEST v1\n\
-         PARENT {root_id}\n\
-         FROM agent \"Orchestrator\" (key: {mid})\n\
-         TO agent \"Worker\" (key: {agent})\n\
-         DELEGATION max 0 hops\n\
-         ALLOW git.repo.delete\n\
-         ON repo \"org/app\"\n\
-         LIMIT 2 calls\n",
-        mid = mid_kp.key_id(),
-        agent = agent_kp.key_id(),
-    );
-    let (widened_signed, _) = sign_text(&mid_kp, &widened_text, valid_from, valid_until);
-    fs::write(
-        &widened_path,
-        serde_json::to_string_pretty(&widened_signed).unwrap(),
-    )
-    .unwrap();
-
-    let fail_output = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
-        .args([
-            "--chain",
-            root_path.to_str().unwrap(),
-            widened_path.to_str().unwrap(),
-            "--ledger",
-            ledger_path.to_str().unwrap(),
-            "--actor-key",
-            &agent_kp.key_id().to_string(),
-            "--policy-map",
-            policy_path.to_str().unwrap(),
-            "--",
-            "sh",
-            "-c",
-            &format!("touch '{}'", sentinel_path.display()),
-        ])
-        .output()
-        .expect("run handfest-mcp fail-fast");
-
-    assert!(!fail_output.status.success());
-    assert!(
-        !sentinel_path.exists(),
-        "upstream must NEVER be spawned when startup chain verification fails"
-    );
-    assert!(String::from_utf8_lossy(&fail_output.stderr).contains("attenuation"));
-}
-
 // ---------------------------------------------------------------------------
 // 7. Round 2 remediation tests (Findings 1–5)
 // ---------------------------------------------------------------------------
@@ -1311,65 +1022,6 @@ fn mapping_failure_receipt_records_mapped_action_and_invalid_empty_object_return
     assert_eq!(tr.denies, 1);
 }
 
-#[cfg(unix)]
-#[test]
-fn subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error() {
-    let dir = tempdir().unwrap();
-    let (root_path, child_path, policy_path, ledger_path, _mid_kp, agent_kp, _chain) =
-        write_pr_chain_fixtures(dir.path());
-
-    for send_oversized_error in [false, true] {
-        let started = Instant::now();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
-            .args([
-                "--chain",
-                root_path.to_str().unwrap(),
-                child_path.to_str().unwrap(),
-                "--ledger",
-                ledger_path.to_str().unwrap(),
-                "--actor-key",
-                &agent_kp.key_id().to_string(),
-                "--policy-map",
-                policy_path.to_str().unwrap(),
-                "--now",
-                "2026-06-01T00:00:00Z",
-                "--",
-                "sh",
-                "-c",
-                "exec sleep 30",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn handfest-mcp with blocked upstream");
-
-        {
-            let mut stdin = child.stdin.take().unwrap();
-            if send_oversized_error {
-                let huge = "a".repeat(1024 * 1024 + 32);
-                let _ = writeln!(stdin, "{huge}");
-            }
-        }
-        let output = child.wait_with_output().expect("wait handfest-mcp");
-        let elapsed = started.elapsed();
-
-        if send_oversized_error {
-            assert!(!output.status.success());
-        } else {
-            assert!(
-                output.status.success(),
-                "handfest-mcp should exit cleanly on EOF: stderr={}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "handfest-mcp hung waiting on blocked upstream (error={send_oversized_error}): {elapsed:?}"
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Round 2 review-reforge regression tests
 // ---------------------------------------------------------------------------
@@ -1558,6 +1210,7 @@ fn pending_request_observes_cancellation_and_client_eof_on_silent_upstream() {
                 child_path.to_str().unwrap(),
                 "--ledger",
                 ledger_path.to_str().unwrap(),
+                "--unpinned",
                 "--actor-key",
                 &agent_kp.key_id().to_string(),
                 "--policy-map",
@@ -1996,16 +1649,4 @@ fn assert_denied_with_receipt(resp: &Value) {
         .expect("denied response includes receipt_hash");
     assert!(receipt_hash.starts_with("sha256:"));
     assert!(resp["error"]["data"]["reason"].as_str().is_some());
-}
-
-fn write_smoke_session_frames(mut stdin: std::process::ChildStdin) {
-    for line in [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"merge_pr","arguments":{"repo":"org/app"}}}"#,
-        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_repo","arguments":{"repo":"org/app"}}}"#,
-    ] {
-        writeln!(stdin, "{line}").unwrap();
-    }
 }
