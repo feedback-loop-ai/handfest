@@ -514,8 +514,8 @@ fn blocking_writer_that_releases_before_the_bound_is_waited_for() {
         for read in [&(|| open_and_audit(&db)) as &dyn Fn() -> _, &|| {
             audit(&reader)
         }] {
-            // Without syncs the release does not wait for the disk. The locks and the journal are
-            // those of a writer that does sync.
+            // Without syncs the release does not wait for the disk. The writer still takes the locks
+            // of one that syncs, and its journal is as nonempty.
             let sql = format!("PRAGMA synchronous = OFF; {sql}");
             let mut writer = WriterProcess::start(&db, &sql);
             std::thread::scope(|scope| {

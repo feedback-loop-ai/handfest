@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_unreadable_evidence_is_unprovable_and_other_errors_are_storage() {
+    fn missing_or_unreadable_evidence_is_unknown_and_other_errors_are_storage() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = TempDir::new().unwrap();
