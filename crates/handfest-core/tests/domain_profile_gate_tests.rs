@@ -18,7 +18,7 @@ use handfest_core::gate::{
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
-    ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry,
+    ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry, Supplied,
 };
 use handfest_core::receipt::{EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
@@ -166,14 +166,36 @@ impl Case {
     }
 
     fn fact(mut self, field: &str, value: Scalar, unit: Option<&str>, producer: &str) -> Self {
-        self.facts
-            .insert_verified(field, observation(value, unit, producer))
-            .unwrap();
+        let seen = ProfileObservation {
+            resource_kind: self.request.resource_kind.clone(),
+            resource_id: self.request.resource_id.clone(),
+            observed_at: self.now,
+            profile: pin(&self.body).digest(),
+            ..observation(value, unit, producer)
+        };
+        self.facts.insert_verified(field, seen).unwrap();
         self
     }
 
+    /// Moves the decision to `now`, with every observation made at that moment.
     fn at(mut self, now: i64) -> Self {
         self.now = now;
+        let mut facts = ProfileFacts::new();
+        for (field, item) in self.facts.iter() {
+            match item {
+                Supplied::Observed(seen) => facts.insert_verified(
+                    field,
+                    ProfileObservation {
+                        observed_at: now,
+                        ..seen.clone()
+                    },
+                ),
+                Supplied::Unverified => facts.insert_unverified(field),
+                Supplied::Unknown => facts.insert_unknown(field),
+            }
+            .unwrap();
+        }
+        self.facts = facts;
         self
     }
 
@@ -268,6 +290,11 @@ fn observation(value: Scalar, unit: Option<&str>, producer: &str) -> ProfileObse
         value,
         unit: unit.map(str::to_string),
         producer: producer.into(),
+        resource_kind: "mailbox".into(),
+        resource_id: "org/a".into(),
+        observed_at: NOW,
+        max_age_seconds: 1,
+        profile: pin(OPS).digest(),
     }
 }
 
@@ -507,9 +534,11 @@ fn a_resolved_chain_keeps_its_own_revision_when_others_are_installed() {
             let resolved = resolve_profiled_chain(&chain, &registry).unwrap();
             for (producer, allowed) in [("gateway", gateway_allowed), ("meter", true)] {
                 let mut facts = ProfileFacts::new();
-                facts
-                    .insert_verified("m.size", observation(size(1), Some("bytes"), producer))
-                    .unwrap();
+                let seen = ProfileObservation {
+                    profile: pin(mine).digest(),
+                    ..observation(size(1), Some("bytes"), producer)
+                };
+                facts.insert_verified("m.size", seen).unwrap();
                 let decision = authorize_profiled(
                     &resolved,
                     &request(2, "mail.send", "mailbox", "org/a"),

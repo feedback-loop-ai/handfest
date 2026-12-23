@@ -6,8 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::ast::{
-    ActionPat, HandfestAst, MandateId, Predicate, PredicateOp, Quota, ResourceSel, Scalar,
-    ScalarKind,
+    ActionPat, HandfestAst, MandateId, Predicate, PredicateOp, Quota, ResourceSel, ScalarKind,
 };
 use crate::cnl::render_canonical;
 use crate::gate::{
@@ -15,6 +14,7 @@ use crate::gate::{
     VerifiedFacts, VerifiedMandate, CONTEXT_TIME,
 };
 
+use super::observation::{judge, Expected};
 use super::{
     is_reviewable_line, is_reviewable_text, FactDefinition, ProfileDefinition, ProfileFacts,
     ProfileRef, ProfileRefusal, ProfileRefusalCode, ProfileRegistry, PROFILE_UNSAFE_REVIEW_TEXT,
@@ -347,6 +347,7 @@ pub(crate) fn check_request(
     resolved: &ResolvedProfiledChain<'_>,
     request: &ActionRequest,
     facts: &ProfileFacts,
+    now: i64,
 ) -> Result<VerifiedFacts, ProfileRefusal> {
     check_request_vocabulary(resolved.definition, request).map_err(|code| ProfileRefusal {
         code,
@@ -355,13 +356,18 @@ pub(crate) fn check_request(
     })?;
     let mut projected = VerifiedFacts::new();
     for (field, hop) in required_fields(resolved.chain) {
-        let declared = &resolved.definition.facts[field];
-        let value = check_observation(declared, facts, field).map_err(|code| ProfileRefusal {
+        let expected = Expected {
+            declared: &resolved.definition.facts[field],
+            request,
+            profile: resolved.reference.digest(),
+            now,
+        };
+        let value = judge(facts.items(field), &expected).map_err(|code| ProfileRefusal {
             code,
             hop: Some(hop),
             field: Some(field.into()),
         })?;
-        projected.insert(field, value.clone());
+        projected.insert(field, value);
     }
     Ok(projected)
 }
@@ -409,30 +415,4 @@ fn required_fields(chain: &[VerifiedMandate]) -> BTreeMap<&str, usize> {
         }
     }
     required
-}
-
-fn check_observation<'a>(
-    declared: &FactDefinition,
-    facts: &'a ProfileFacts,
-    field: &str,
-) -> Result<&'a Scalar, ProfileRefusalCode> {
-    let observation = facts
-        .entries
-        .get(field)
-        .ok_or(ProfileRefusalCode::FactMissing)?
-        .as_ref()
-        .ok_or(ProfileRefusalCode::FactUnverified)?;
-    if !declared.producers.contains(&observation.producer) {
-        return Err(ProfileRefusalCode::FactProducer);
-    }
-    if observation.value.validate().is_err() {
-        return Err(ProfileRefusalCode::FactValue);
-    }
-    if observation.value.kind() != declared.kind {
-        return Err(ProfileRefusalCode::FactType);
-    }
-    if observation.unit != declared.unit {
-        return Err(ProfileRefusalCode::FactUnit);
-    }
-    Ok(&observation.value)
 }

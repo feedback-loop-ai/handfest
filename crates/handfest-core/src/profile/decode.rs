@@ -7,11 +7,15 @@ use core::fmt;
 use crate::ast::{is_valid_field_path, is_valid_ident, ResourceSel, ScalarKind};
 use crate::exact_json::{parse_exact_json, reject_unknown_keys, ExactJson, JsonError};
 use crate::gate::CONTEXT_TIME;
+use crate::json_num::parse_canonical_json_int;
 
 use super::{
     is_blank, is_reviewable_text, ActionDefinition, FactDefinition, ProfileDefinition,
     ResourceDefinition, CLOCK_PRODUCER, PROFILE_SCHEMA,
 };
+
+/// Optional member of a fact: its longest age in whole seconds.
+const MAX_AGE: &str = "max_age_seconds";
 
 /// Constraint a definition violates. Carries no definition text, which may be unsafe to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +39,7 @@ pub enum DefinitionError {
     BlankMeaning,
     UnsafeText,
     Clock,
+    MaxAge,
 }
 
 impl fmt::Display for DefinitionError {
@@ -59,6 +64,7 @@ impl fmt::Display for DefinitionError {
             Self::BlankMeaning => "meaning must not be blank",
             Self::UnsafeText => "text cannot be shown safely for review",
             Self::Clock => "invalid use of the intrinsic clock field or producer",
+            Self::MaxAge => "maximum age must be a positive whole number of seconds in range",
         })
     }
 }
@@ -125,19 +131,22 @@ fn decode_resource(kind: &str, value: &ExactJson) -> Result<ResourceDefinition, 
 }
 
 fn decode_fact(field: &str, value: &ExactJson) -> Result<FactDefinition, DefinitionError> {
-    let members = closed_object(value, &["meaning", "type", "unit", "producers"])?;
+    let members = object_with(value, &["meaning", "type", "unit", "producers"], &[MAX_AGE])?;
     let fact = FactDefinition {
         meaning: meaning(&members["meaning"])?,
         kind: scalar_kind(string(&members["type"])?)?,
         unit: unit(&members["unit"])?,
         producers: identifier_set(&members["producers"], is_valid_field_path)?,
+        max_age_seconds: members.get(MAX_AGE).map(max_age).transpose()?,
     };
     let numeric = matches!(fact.kind, ScalarKind::Int | ScalarKind::Decimal);
     if fact.unit.is_some() && !numeric {
         return Err(DefinitionError::Unit);
     }
     let valid_clock_use = if field == CONTEXT_TIME {
-        fact.kind == ScalarKind::Timestamp && fact.producers.iter().all(|id| id == CLOCK_PRODUCER)
+        fact.kind == ScalarKind::Timestamp
+            && fact.producers.iter().all(|id| id == CLOCK_PRODUCER)
+            && fact.max_age_seconds.is_none()
     } else {
         !fact.producers.contains(CLOCK_PRODUCER)
     };
@@ -145,6 +154,17 @@ fn decode_fact(field: &str, value: &ExactJson) -> Result<FactDefinition, Definit
         return Err(DefinitionError::Clock);
     }
     Ok(fact)
+}
+
+/// A positive integer token of at most `i64::MAX`.
+fn max_age(value: &ExactJson) -> Result<u64, DefinitionError> {
+    let ExactJson::Number(number) = value else {
+        return Err(DefinitionError::MaxAge);
+    };
+    parse_canonical_json_int(number.as_str())
+        .and_then(|seconds| u64::try_from(seconds).ok())
+        .filter(|seconds| *seconds > 0)
+        .ok_or(DefinitionError::MaxAge)
 }
 
 /// Exact lowercase spellings only; the policy-map decoder's extra aliases are not accepted.
@@ -190,10 +210,19 @@ fn string(value: &ExactJson) -> Result<&str, DefinitionError> {
 
 /// Returns an object with exactly the members `names`, so indexing by those names cannot fail.
 fn closed_object<'a>(value: &'a ExactJson, names: &[&str]) -> Result<&'a Members, DefinitionError> {
+    object_with(value, names, &[])
+}
+
+/// As [`closed_object`], but the object may also have members in `optional`.
+fn object_with<'a>(
+    value: &'a ExactJson,
+    names: &[&str],
+    optional: &[&str],
+) -> Result<&'a Members, DefinitionError> {
     let members = value.as_object().ok_or(DefinitionError::MemberType)?;
-    reject_unknown_keys(members, names, "profile definition")
+    reject_unknown_keys(members, &[names, optional].concat(), "profile definition")
         .map_err(|_| DefinitionError::UnknownMember)?;
-    if members.len() != names.len() {
+    if !names.iter().all(|name| members.contains_key(*name)) {
         return Err(DefinitionError::MissingMember);
     }
     Ok(members)

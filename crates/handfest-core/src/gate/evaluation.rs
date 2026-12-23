@@ -194,7 +194,7 @@ pub(crate) fn evaluate_profiled(
     let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
     check_runtime_and_revocations(chain, chain_ids, ctx, &mut ProfiledSink)?;
     validate_request_fields(ctx.request, &mut ProfiledSink)?;
-    let projected = check_request(resolved, ctx.request, facts)?;
+    let projected = check_request(resolved, ctx.request, facts, ctx.now)?;
     let ctx = EvalContext {
         facts: &projected,
         ..*ctx

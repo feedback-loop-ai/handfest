@@ -767,6 +767,32 @@ fn every_restricted_field_is_shown_with_its_declared_type() {
 }
 
 #[test]
+fn a_facts_age_limit_is_shown_only_when_the_definition_sets_one() {
+    let plain = "\"producers\": [\"review.host\"]";
+    assert!(DEFINITION.contains(plain), "{DEFINITION}");
+    let mut hops = chain(1);
+    hops[0].draft = "ALLOW review.write\nON repository \"feedback-loop-ai/*\"\nWHERE change.region == \"eu\"\nLIMIT 9.0 USD sum(billing.total)\n".into();
+    hops[0].source = edit(
+        &edit(&hops[0].draft, "review.write", "git.pr.merge"),
+        "repository",
+        "repo",
+    );
+    hops[0].mapping = straight(&["depth", "merge", "where", "eu", "sum"]);
+    let limited = DEFINITION.replacen(plain, &format!("{plain}, \"max_age_seconds\": 90"), 1);
+    let total = "  billing.total: Measured item total (type decimal, unit USD, produced by billing.audit, billing.primary)\n";
+    let region =
+        "  change.region: Region of the change (type str, unit none, produced by review.host";
+    for (definition, limit) in [
+        (DEFINITION, ")\n"),
+        (limited.as_str(), ", at most 90 seconds old)\n"),
+    ] {
+        let review = Bench::with(hops.clone(), definition).accepted();
+        let expected = format!("{total}{region}{limit}");
+        assert!(review.contains(&expected), "{expected}\n{review}");
+    }
+}
+
+#[test]
 fn every_proof_operand_is_compared_at_review_and_at_issue() {
     let key = |index: u8| actor(index).key_id().to_string();
     let anchor = "/hops/1/anchor_id";

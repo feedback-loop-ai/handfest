@@ -527,9 +527,12 @@ fn write_definition(
             .facts()
             .get(field)
             .ok_or_else(|| ProfileGrantError::UndeclaredField(field.to_string()))?;
+        let limit = fact.max_age_seconds.map_or(String::new(), |seconds| {
+            format!(", at most {seconds} seconds old")
+        });
         let _ = writeln!(
             out,
-            "  {field}: {} (type {}, unit {}, produced by {})",
+            "  {field}: {} (type {}, unit {}, produced by {}{limit})",
             fact.meaning,
             scalar_name(fact.kind),
             fact.unit.as_deref().unwrap_or("none"),
