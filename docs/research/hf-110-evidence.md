@@ -463,9 +463,82 @@ print('changed bytes',diff(a,b),'18-19',a[18:20].hex(),b[18:20].hex(),'counter 2
 c=sqlite3.connect(f,isolation_level=None); c.execute('PRAGMA journal_mode=DELETE'); c.close(); e=open(f,'rb').read(); print('after next rollback open',diff(a,e))
 ```
 
+## Combination with HF-910
+
+This section covers the merge of 23 December 2026 that brought HF-910 at `d3ac410` and `704a2f0`, with main `89f3662` (HF-902, HF-903), into this branch. What was decided is in the [plan](../../specs/072-hf-110/plan.md#recheck-of-hf-910). The sections below record earlier revisions and stay as they were written. Linux, `rustc 1.98.0`, bundled SQLite 3.54.1.
+
+### Gates with HF-910
+
+CI ran on a clean tree at `64f3839c97b8ba299434e5e94e5e547ff091abe7`. Later commits change records only.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`, also with `--all-features` | Clean |
+| `cargo test --workspace --locked`, memory (tmpfs) | 1622 passed, 0 failed, 0 ignored |
+| The same with `--all-features`, memory | 1644 passed, 0 failed, 0 ignored |
+| The ledger crate with `--all-features`, disk (ext4) | 499 passed, 0 failed |
+| Core without default features: check, `thumbv7em-none-eabihf` check, clippy, tests | Clean, 288 passed |
+| Agent hook tests | Exit 0 |
+| `scripts/test-packaging.sh` with umask 022 | Exit 0. All 14 checks passed |
+
+### Races with HF-910
+
+SC-002 of this story was observed again with the merged ledger crate, on 8 processors of a shared, loaded host:
+
+| Case | Memory (tmpfs) | Disk (ext4) |
+| --- | --- | --- |
+| `four_writer_races` | 48 trials, 96 permits, 96 denials, no storage refusal | The same |
+| `transition_writer_races` | 24 trials, 24 transitions, 24 old writes and no current write | The same |
+
+`scripts/check-hf110-prior-program.py` also passed again with the four earlier programs of the [quickstart](../../specs/072-hf-110/quickstart.md). Each was refused and changed no decision, revocation or counter.
+
+After these observations only tests changed: `read_gate_v2_tests.rs`, and HF-910's test and comment from `704a2f0`.
+
+### Due on this revision
+
+- **HF-910's campaign: SC-002, SC-003 and the FR-004 measurement.** It passed at `5cdf263`, and `crates/handfest-ledger` has changed since. Its figures do not stand for this revision. The operator runs it; the measurement patch for the merged code compiles and records every measured ledger.
+- The whole test suite with its temporary files on disk was not repeated, only the ledger crate. The gate keeps them in memory.
+
+### Observed with HF-910
+
+- A witnessed write holds the exclusive lock past its commit, and SQLite zeroes the journal then. A writer killed there leaves a journal of zeros. A read-only audit takes it as clean and reads the committed write, whose checkpoint record is still missing from the log.
+- A writer killed before its commit can leave a journal that SQLite reads past. A read-only audit refuses it. The next recorded write clears it. `repair-checkpoint` and a writable opening do not. Both stories behaved so before the merge.
+- The transition of a ledger in write-ahead-log mode that another connection has open is refused in about a millisecond with `database is locked`. SQLite does not call the busy handler there. The ledger stays unchanged.
+
+### Mutations with HF-910
+
+Each was applied alone to the merged source. The ledger, enforcement, command-line, MCP, HTTP and command-host tests then ran with all features. Unchanged source: 1,014 passed, 0 failed. Counts include child processes.
+
+| Change | Failed tests | One of them |
+| --- | --- | --- |
+| Readers of an open read-only handle start their own transaction, past the gate | 28 | `readers_beside_a_repair_wait_and_then_read` |
+| A read-only opening does not pass the gate | 10 | `journal_of_a_writer_killed_before_its_commit_requires_recovery` |
+| Attaching a verifier drops the gate | 7 | `a_failed_commit_is_read_back_under_the_registry_and_the_lock` |
+| The full audit starts its own transaction | 6 | `readers_wait_for_the_publication_of_a_witnessed_commit` |
+| The revocation reads start their own transaction | 4 | `journal_of_a_writer_killed_before_its_commit_requires_recovery` |
+| The read snapshot starts its own transaction | 2 | `every_read_operation_of_a_read_only_handle_checks_the_journal` |
+| SQLite's own busy timeout replaces HF-910's wait | 1 | `blocked_handles_take_the_lock_soon_after_it_is_free` |
+| Writable handles do not wait | 13, and two tests hung until they were stopped | `upgrade_repair_and_reopen_wait_for_a_lock_up_to_the_bound` |
+| The wait lasts 9 s | 2 | `upgrade_repair_and_reopen_wait_for_a_lock_up_to_the_bound` |
+| Attaching a verifier drops the registration of the handle | 3 | `attaching_an_authenticator_keeps_the_handle_counted_and_the_writers_lock` |
+| A close drops the registration | 2 | `every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock` |
+| The handle that reads a failed commit back is not registered | 2 | `every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock` |
+| The transition runs on a handle that is not registered | 1 | `every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock` |
+| The repair runs on a handle that is not registered | 1 | `every_writer_of_a_v2_ledger_stays_counted_and_keeps_its_lock` |
+| A v2 decision reads stored revocations without authenticating them | 31 | `v2_writes_refuse_a_bad_row_on_new_and_upgraded_ledgers` |
+| An early v2 denial does so | 22 | `v2_writes_refuse_a_bad_row_on_new_and_upgraded_ledgers` |
+| `load_revocations` does so | 24 | `the_upgrade_authenticates_every_row_and_refuses_without_a_change` |
+| The transition does so | 4 | `the_upgrade_authenticates_every_row_and_refuses_without_a_change` |
+| A bound trust policy is ignored | 26 | `hf108_each_requirement_refuses_both_permits_uncharged` |
+| A writable opening accepts v1 | 12 | `a_refused_writer_and_repair_keep_the_bytes_of_a_v1_ledger` |
+| A write transaction does not check the format again | 2 | `a_v1_ledger_is_refused_for_its_format_before_any_row_is_authenticated` |
+
+The changes to the registration were made at `704a2f0`, the others at `d3ac410` before one of the new tests was made firmer: under the changed decision above, `readers_beside_an_upgrade_wait_and_see_one_whole_format` failed on a loaded host for its own reason, because its reader could start its clock late. The reader now reports its start before the hold begins. That failure is in the count of 31.
+
 ## Delivery with HF-108
 
-This section is the current record. It covers the run of 23 December 2026 that proves HF-110 together with HF-108 and marks the tasks. The sections after it record the earlier delivery on `d02429f`, whose evidence revision was `e71ccd8`, and stay as they were written.
+This section was the current record before the merge of HF-910. It covers the run of 23 December 2026 that proves HF-110 together with HF-108 and marks the tasks. The sections after it record the earlier delivery on `d02429f`, whose evidence revision was `e71ccd8`, and stay as they were written.
 
 **Evidence revision: `65d1e29ea7f966fb368411a5f3f1c38cc18cb41a`**, the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. Linux, `rustc 1.98.0`, rusqlite 0.41.1 with its bundled SQLite 3.54.1. HF-108 comes from its commit `6264feccfb6b4ed03dce19e90afb80116ada3665`, not from main. Merging this delivery brings HF-108 to main with it.
 
