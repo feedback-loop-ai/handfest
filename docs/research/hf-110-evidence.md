@@ -834,7 +834,7 @@ Gates on a clean clone at the evidence revision:
 | The same with `--all-features` | Exit 0 twice. 1443 passed, 0 failed, 0 ignored in each |
 | `plugins/tests/test-hooks.sh`, `scripts/test-packaging.sh` with umask 022 | Exit 0. 40 and 14 passed |
 
-The one more passed test than at `900ed10` is the new one; every other test name is the same. The races ran as part of the four suites, and their counts were not taken again. The earlier programs and the HF-108 capture were not run again, since no program or script changed. Coverage was not measured again: no production line changed, and the test edits only add calls. The review packet check gave the same `passed=9 failed=1 not_verified=5`.
+The one more passed test than at `900ed10` is the new one; every other test name is the same. The races ran as part of the four suites, and their counts were not taken again. The HF-108 capture block gave the same refusal and the same twelve parent steps. The document and section checks of the brief exit 0 with this revision, no file behind a line link of the brief, the P-256 record or the HF-901 record changed since `900ed10`, and the six helper cases each have a named pass. The earlier programs were not run again, since no program or script changed. Coverage was not measured again: no production line changed, and the test edits only add calls. The review packet check gave the same `passed=9 failed=1 not_verified=5`.
 
 ## Delivery on `d02429f`
 
