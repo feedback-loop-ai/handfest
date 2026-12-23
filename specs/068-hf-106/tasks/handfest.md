@@ -4,9 +4,9 @@ Each task starts from the committed delivery: keep what already meets it, change
 
 ## Runner
 
-- [ ] T001 [US2] Add symbolic link tests over temporary repositories, keeping every existing test: a committed docs/reference directory and a committed docs directory, each linked to a directory outside the repository that holds a passing packet, a link to a directory inside it and a linked file that a block reads must each refuse with the exact line naming the link's path and run nothing, while the refusal for a linked packet file keeps its present message; see the new cases fail against the delivered runner (FR-007, SC-004) in `scripts/test-review-packet.py`.
-- [ ] T002 [US2] After T001, refuse the first committed symbolic link in the clone's index, after the existing packet check and before the packet is read, as the contract states, with the standard library and git only, until T001 passes (FR-007) in `scripts/check-review-packet.py`.
-- [ ] T003 [US2] After T002, remove the new refusal and each earlier refusal and guard in turn on a disposable copy, confirm that a named test fails, restore it and add any test that is missing (FR-007) in `scripts/check-review-packet.py` and `scripts/test-review-packet.py`.
+- [X] T001 [US2] Add symbolic link tests over temporary repositories, keeping every existing test: a committed docs/reference directory and a committed docs directory, each linked to a directory outside the repository that holds a passing packet, a link to a directory inside it and a linked file that a block reads must each refuse with the exact line naming the link's path and run nothing, while the refusal for a linked packet file keeps its present message; see the new cases fail against the delivered runner (FR-007, SC-004) in `scripts/test-review-packet.py`.
+- [X] T002 [US2] After T001, refuse the first committed symbolic link in the clone's index, after the existing packet check and before the packet is read, as the contract states, with the standard library and git only, until T001 passes (FR-007) in `scripts/check-review-packet.py`.
+- [X] T003 [US2] After T002, remove the new refusal and each earlier refusal and guard in turn on a disposable copy, confirm that a named test fails, restore it and add any test that is missing (FR-007) in `scripts/check-review-packet.py` and `scripts/test-review-packet.py`.
 
 ## Owner decision
 

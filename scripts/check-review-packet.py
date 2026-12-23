@@ -30,6 +30,7 @@ FIXED = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
 }
 TAIL = 40
+LINK_MODE = "120000 "
 
 
 class Refused(Exception):
@@ -121,6 +122,8 @@ def clone_committed(repository, clone, env):
                         str(repository.resolve()), str(clone)], env=env, check=True)
         revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=clone, env=env,
                                   check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+        index = subprocess.run(["git", "ls-files", "--stage", "-z"], cwd=clone, env=env,
+                               check=True, stdout=subprocess.PIPE).stdout
     except FileNotFoundError as error:
         raise Refused("tool 'git' not available") from error
     except subprocess.CalledProcessError as error:
@@ -128,6 +131,9 @@ def clone_committed(repository, clone, env):
     packet = clone / PACKET
     if packet.is_symlink() or not packet.is_file():
         raise Refused(f"{PACKET} is not a committed file")
+    for entry in index.decode("utf-8", "backslashreplace").split("\0"):
+        if entry.startswith(LINK_MODE):
+            raise Refused(f"{entry.partition(chr(9))[2]} is a committed symbolic link")
     try:
         return revision, packet.read_bytes().decode("utf-8")
     except UnicodeDecodeError as error:

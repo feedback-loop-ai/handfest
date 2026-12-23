@@ -216,14 +216,17 @@ class Outcomes(Scratch):
 
     def test_commands_see_only_the_contract_environment(self):
         names = ("LC_ALL", "CARGO_NET_OFFLINE", "CARGO_TERM_COLOR", "RUSTUP_AUTO_INSTALL",
-                 "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "HF106_CANARY", "CARGO_HOME")
+                 "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "HF106_CANARY", "CARGO_HOME", "HOME",
+                 "RUSTUP_HOME")
         script = "\n".join(f'echo "{name}=${{{name}-absent}}"' for name in names)
         script += '\ncase "$CARGO_TARGET_DIR" in "$TMPDIR"/*) echo private target;; esac'
         self.check(command("env", script, "1 LC_ALL=C", "1 CARGO_NET_OFFLINE=true",
                            "1 CARGO_TERM_COLOR=never", "1 RUSTUP_AUTO_INSTALL=0",
                            "1 GIT_CONFIG_NOSYSTEM=1", "1 GIT_CONFIG_GLOBAL=/dev/null",
-                           "1 HF106_CANARY=absent", "1 CARGO_HOME=/hf106/cargo", "1 private target"),
+                           "1 HF106_CANARY=absent", "1 CARGO_HOME=/hf106/cargo", "1 HOME=/hf106/home",
+                           "1 RUSTUP_HOME=/hf106/rustup", "1 private target"),
                    0, ["PASS env"], HF106_CANARY="leaked", CARGO_HOME="/hf106/cargo",
+                   HOME="/hf106/home", RUSTUP_HOME="/hf106/rustup",
                    LC_ALL="C.UTF-8", CARGO_TARGET_DIR="/hf106/target", TMPDIR=str(self.scratch))
 
     def test_caller_git_variables_do_not_redirect_the_clone(self):
@@ -302,6 +305,34 @@ class Refusals(Scratch):
         path.write_bytes(b"\xff\n")
         commit(self.repo, {})
         self.refuse(f"{PACKET} is not UTF-8 text")
+
+    def refuse_link(self, link, target, home):
+        """Commit one link beside a packet in home that passes unless the link is refused."""
+        marker = self.scratch / "marker"
+        home.mkdir(parents=True)
+        packet = command("read", f"touch '{marker}'; cat a.txt", "1 ready")
+        (home / Path(PACKET).name).write_text(packet, encoding="utf-8")
+        for file in {self.scratch / "a.txt", self.repo / "a.txt"} - {self.repo / link}:
+            file.write_text("ready\n", encoding="utf-8")
+        (self.repo / link).parent.mkdir(exist_ok=True)
+        (self.repo / link).symlink_to(target)
+        commit(self.repo, {})
+        self.refuse(f"{link} is a committed symbolic link")
+        self.assertFalse(marker.exists())
+
+    def test_packet_directory_linked_outside_the_repository(self):
+        outside = self.scratch / "reference"
+        self.refuse_link("docs/reference", outside, outside)
+
+    def test_directory_above_the_packet_directory_linked_outside(self):
+        outside = self.scratch / "docs"
+        self.refuse_link("docs", outside, outside / "reference")
+
+    def test_packet_directory_linked_inside_the_repository(self):
+        self.refuse_link("docs/reference", "../other", self.repo / "other")
+
+    def test_linked_file_that_a_block_reads(self):
+        self.refuse_link("a.txt", self.scratch / "a.txt", self.repo / "docs/reference")
 
     def test_repository_must_have_committed_content(self):
         self.refuse("cannot clone committed content")
