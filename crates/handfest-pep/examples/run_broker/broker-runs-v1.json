@@ -1,0 +1,40 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "broker.runs.v1",
+  "actions": {
+    "broker.queue.claim": {
+      "meaning": "Broker operation queue.claim: take the entry that the broker picks and make it a run assigned to the caller. Resource realm/REALM/queue/NAME. Only if it exists in the realm of the caller and it has a waiting entry.",
+      "resource_kinds": ["queue"]
+    },
+    "broker.run.append": {
+      "meaning": "Broker operation run.append: add one line to one run. Resource realm/REALM/run/NAME. Only if it exists in the realm of the caller and it is not cancelled and it is assigned to the key of the caller and the head that the client states is the stored head.",
+      "resource_kinds": ["run"]
+    },
+    "broker.run.cancel": {
+      "meaning": "Broker operation run.cancel: cancel one run for good. Resource realm/REALM/run/NAME. Only if it exists in the realm of the caller and it is not cancelled.",
+      "resource_kinds": ["run"]
+    },
+    "broker.run.view": {
+      "meaning": "Broker operation run.view: read the state and the lines of one run. Resource realm/REALM/run/NAME. Only if it exists in the realm of the caller.",
+      "resource_kinds": ["run"]
+    }
+  },
+  "resources": {
+    "queue": {
+      "meaning": "One queue of waiting entries, named realm/REALM/queue/NAME",
+      "id_scope": "realm/*"
+    },
+    "run": {
+      "meaning": "One run, named realm/REALM/run/NAME. A waiting entry is not a run",
+      "id_scope": "realm/*"
+    }
+  },
+  "facts": {
+    "work.platform": {
+      "meaning": "Platform label that the store of the broker holds for the run, or for the entry that a claim would take",
+      "type": "str",
+      "unit": null,
+      "producers": ["broker.store"]
+    }
+  }
+}
