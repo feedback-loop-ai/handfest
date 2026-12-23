@@ -96,6 +96,14 @@ impl Files {
         Self { dir, ledger }
     }
 
+    /// A new ledger that the command has upgraded.
+    fn upgraded() -> Self {
+        let files = Self::new();
+        let upgraded = handfest(&["upgrade-ledger".to_string(), files.operand()]);
+        assert_eq!(upgraded["exit"], 0, "{upgraded}");
+        files
+    }
+
     /// Writes the chain of `org` and returns its files after `option`.
     fn chain(&self, option: &str, org: &str) -> Vec<String> {
         let signed = chain(org);
@@ -270,13 +278,24 @@ fn frozen() -> Value {
     serde_json::from_slice(&base.unwrap()).unwrap()
 }
 
+/// The three captured cases, each on a ledger of its own.
+fn observed(files: fn() -> Files) -> Value {
+    json!({
+        "one_chain": one_chain(&files()),
+        "candidate_chains": candidate_chains(&files()),
+        "library_calls": library_calls(&files()),
+    })
+}
+
 #[test]
 fn hf207_values_without_an_identity_are_those_of_the_base() {
-    let observed = json!({
-        "one_chain": one_chain(&Files::new()),
-        "candidate_chains": candidate_chains(&Files::new()),
-        "library_calls": library_calls(&Files::new()),
-    });
+    let observed = observed(Files::new);
     println!("{MARKER}{observed}");
     assert_eq!(observed, frozen());
+}
+
+/// The base compiles this case and cannot pass it, because it has no such command.
+#[test]
+fn hf207_values_on_an_upgraded_ledger_are_those_of_the_base() {
+    assert_eq!(observed(Files::upgraded), frozen());
 }
