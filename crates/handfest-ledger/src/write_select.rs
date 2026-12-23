@@ -1,7 +1,8 @@
 //! The selection transaction of [`SqliteLedger`], beside the single-chain one.
 //!
 //! It shares the exclusive write, the judgment and the record step with
-//! `SqliteLedger::evaluate_in_transaction`. A step added there belongs here too.
+//! `SqliteLedger::evaluate_in_transaction`. A step added there belongs here too, and in
+//! `write_operation.rs`, which shares the choice and the record step with this file.
 
 use handfest_core::ast::MandateId;
 use handfest_core::gate::QuotaSnapshot;

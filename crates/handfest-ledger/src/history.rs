@@ -1,4 +1,4 @@
-//! Reading of the recorded decisions in global order, the coverage boundary and the two
+//! Reading of the recorded decisions in global order, the coverage boundary and the three
 //! domain-separated ledger hashes.
 
 use std::collections::BTreeMap;
@@ -104,7 +104,7 @@ impl Boundary {
     }
 }
 
-/// The hash that commits a v2 record, its reason text and everything before it.
+/// The hash that commits a v2 record without an identity, its reason text and everything before it.
 pub(crate) fn entry_hash(
     previous: MandateId,
     receipt_hash: MandateId,

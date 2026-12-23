@@ -1,4 +1,4 @@
-//! Evaluation of [`SqliteLedger`] under an operator trust policy, in its one evaluation transaction.
+//! Evaluation of [`SqliteLedger`] under an operator trust policy, in the single-chain transaction.
 
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::trust::{TrustBinding, TrustRuling};

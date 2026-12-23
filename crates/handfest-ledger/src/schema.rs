@@ -26,7 +26,7 @@ macro_rules! v1_receipts_ddl {
     };
 }
 
-/// DDL of a revocation table, equal in both layouts but for the name.
+/// DDL of a revocation table, equal in every layout but for the name.
 macro_rules! revocations_ddl {
     ($name:literal) => {
         concat!(
@@ -98,7 +98,7 @@ CREATE TABLE operations (entry_seq INTEGER PRIMARY KEY, actor_key TEXT NOT NULL,
 const RECEIPTS_TOMBSTONE: &str = tombstone_ddl!("receipts");
 const REVOCATIONS_TOMBSTONE: &str = tombstone_ddl!("revocations");
 
-/// The tables that only the v2 layout has. The transition creates them beside the kept counters.
+/// The tables that both v2 layouts have and the v1 layout lacks. The transition creates them beside the kept counters.
 pub(crate) const V2_TABLES: [&str; 6] = [
     CARRIED_RECEIPTS,
     RECEIPTS_V2,
@@ -212,7 +212,7 @@ impl LedgerLayout {
         }
     }
 
-    /// Accepts only the layout that a current writer may write.
+    /// Accepts only the two layouts that a current writer may write.
     pub(crate) fn require_writable(self, path: &Path) -> Result<(), LedgerError> {
         match self {
             Self::V2 | Self::V2Operations => Ok(()),
@@ -222,7 +222,7 @@ impl LedgerLayout {
         }
     }
 
-    /// Accepts the two layouts that audit reads.
+    /// Accepts the three layouts that audit reads.
     pub(crate) fn require_readable(self, path: &Path) -> Result<(), LedgerError> {
         match self {
             Self::V1 => Ok(()),

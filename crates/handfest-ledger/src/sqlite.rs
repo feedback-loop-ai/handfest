@@ -186,7 +186,7 @@ impl SqliteLedger<NoRevocationAuthenticator> {
     }
 
     /// Classifies the file before any statement that can write, then sets the journal mode and
-    /// checks or creates the v2 layout.
+    /// checks the v2 or the upgraded layout or creates the v2 layout.
     fn init(
         mut self,
         expected_journal_mode: &str,

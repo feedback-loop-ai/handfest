@@ -75,7 +75,7 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
             .map(|ruling| (ruling.verdict, ruling.receipt))
     }
 
-    /// The one evaluation transaction: authenticates every stored revocation, rules on `eval`,
+    /// The single-chain evaluation transaction: authenticates every stored revocation, rules on `eval`,
     /// under `binding` when there is one, records the receipt with its reason and applies the
     /// receipt's own charges.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
@@ -233,7 +233,8 @@ impl<A> SqliteLedger<A> {
         )
     }
 
-    /// Runs `body` in one exclusive transaction of a v2 ledger and commits it.
+    /// Runs `body` in one exclusive transaction of a ledger that a current writer may write and
+    /// commits it.
     ///
     /// Without a pending write the commit is a plain one. With one the write lock outlasts the
     /// commit, so that `after_commit` settles the pending write before anyone reads the result.

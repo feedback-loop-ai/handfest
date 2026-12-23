@@ -1,5 +1,5 @@
-//! Reconciliation of a whole ledger inside one read snapshot: records, boundary, counters and
-//! revocations, and the coverage that the result can claim.
+//! Reconciliation of a whole ledger inside one read snapshot: records, boundary, counters,
+//! revocations and identity records, and the coverage that the result can claim.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

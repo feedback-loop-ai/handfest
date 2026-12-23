@@ -1,5 +1,5 @@
 //! Hash-chained receipt ledger abstraction, transactional SQLite store, atomic chain-wide quota
-//! tracking, and offline audit replay.
+//! tracking, operations that are decided once for each identity, and offline audit replay.
 
 #[cfg(test)]
 extern crate self as handfest_ledger;
@@ -122,7 +122,8 @@ pub enum LedgerError {
     TransitionRequired(PathBuf),
     /// The ledger at this path has no revocation history and cannot be transitioned.
     PreRevocation(PathBuf),
-    /// An unpublished checkpoint is beside this log, so no witnessed write is accepted.
+    /// An unpublished checkpoint is beside this log, so no witnessed write, replay of an identified
+    /// call or check for fresh authority is accepted.
     RepairRequired {
         log: PathBuf,
     },
@@ -272,7 +273,8 @@ pub struct LedgerChainHashes {
     pub v2: Option<V2ChainHashes>,
 }
 
-/// The chain that commits v2 records with their reasons and everything carried from v1.
+/// The chain that commits v2 records with their reasons, their operation identities and keyed
+/// commitments, and everything carried from v1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V2ChainHashes {
     /// The global position of the last v1 record, or 0.
@@ -458,7 +460,8 @@ pub trait ReceiptLedger {
     /// `quota_sums` must equal the carried amounts plus the charges of every v2 receipt. A v1 ledger
     /// records no charge, so there only structural invariants are checked (valid `MandateId` backed
     /// by at least one persisted `Permit`, valid `unit`/`field` syntax, non-negative canonical
-    /// `Decimal` total, and no duplicate keys).
+    /// `Decimal` total, and no duplicate keys). Each identity record of an upgraded ledger must
+    /// belong to exactly one decision of the same actor.
     fn verify_integrity(&self) -> Result<usize, LedgerError> {
         self.audit_snapshot(None).map(|(count, _)| count)
     }
