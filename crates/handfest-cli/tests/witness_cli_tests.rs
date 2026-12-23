@@ -92,6 +92,7 @@ fn default_witness_none_creates_no_sidecar_and_verify_witness_fails_closed_when_
 
     let out = run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -171,6 +172,7 @@ fn ots_witness_flags_fail_closed_when_feature_not_compiled() {
 
     let check_out = run_raw(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -310,6 +312,7 @@ fn ots_cli_end_to_end_anchor_verify_and_detect_sqlite_rollback() {
         .env("PATH", &test_path)
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             path_str(&f.ledger_path),
             "--chain",
@@ -395,6 +398,7 @@ fn assert_ots_stamp_failure_and_db_rollback(f: &TestFixtures, bin_dir: &TempDir,
         .env("FAKE_OTS_FAIL", "1")
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             path_str(&f.ledger_path),
             "--chain",
@@ -458,6 +462,7 @@ fn revoke_out_rejects_ledger_and_all_sidecar_paths_without_clobbering() {
     // Create ledger + sentinel checkpoint sidecar content.
     run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -558,6 +563,7 @@ fn run_ots_check(
     }
     cmd.args([
         "check",
+        "--unpinned",
         "--ledger",
         path_str(ledger_path),
         "--chain",
@@ -669,6 +675,7 @@ fn audit_verify_witness_accepts_deny_only_ledger_without_sidecar() {
     // Record a Deny receipt (disallowed action); no Permit or Revocation exists.
     let deny_out = run_raw(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -864,6 +871,7 @@ fn revoke_out_rejects_hardlink_and_two_hop_symlinks() {
     let f = setup_fixtures();
     run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -1126,6 +1134,7 @@ fn audit_verify_witness_malformed_expected_checkpoint_emits_structured_json_erro
     // Create a minimal Deny-only ledger so --ledger exists.
     let _ = run_raw(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&f.ledger_path),
         "--chain",
@@ -1407,6 +1416,7 @@ fn audit_verify_witness_maps_permission_denied_ledger_to_storage_error_json() {
     let restricted_db = restricted_dir.join("ledger.sqlite");
     run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&restricted_db),
         "--chain",

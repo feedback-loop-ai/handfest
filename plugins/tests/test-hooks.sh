@@ -5,6 +5,7 @@
 
 set -euo pipefail
 unset HANDFEST_ALLOW_CREATE_LEDGER
+unset HANDFEST_TRUST_POLICY HANDFEST_TENANT HANDFEST_UNPINNED
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 HOOK="$REPO_ROOT/plugins/claude-code/hooks/pre-tool-use.sh"
@@ -214,6 +215,7 @@ export HANDFEST_LEDGER="$TMP_DIR/ledger.sqlite"
 export HANDFEST_CHAIN="$ROOT_SIGNED"
 export HANDFEST_ACTOR_KEY="$AGENT_KEY"
 export HANDFEST_NOW="2026-11-24T18:30:00Z"
+export HANDFEST_UNPINNED=1
 
 # Test 1: Permitted call #1 via pre-tool-use.sh (initial ledger bootstrap) -> exit 0 + Permit receipt
 HANDFEST_ALLOW_CREATE_LEDGER=1 run_hook '{"hook_event_name":"PreToolUse","tool_name":"merge_pull_request","tool_input":{"owner":"feedback-loop-ai","repo":"handfest","pullNumber":10}}'
