@@ -1,8 +1,8 @@
 # HF-110 evidence
 
-This file records what was run for `072-hf-110`. It covers T001 and T002 of the [tasks](../../specs/072-hf-110/tasks/handfest.md), on 23 December 2026, before any product edit.
+This file records what was run for `072-hf-110`, on 23 December 2026. T001 and T002 of the [tasks](../../specs/072-hf-110/tasks/handfest.md) were done before any product edit.
 
-**Status: stopped at T002.** Row S7 of the [Confirm first table](../../specs/072-hf-110/quickstart.md#confirm-first-t002) does not hold as written on the bundled SQLite 3.54.1. Every other row and both calls outside SQLite hold. The task sends a failed SQLite assumption back to design, so T003 and later tasks have not started and no product file has changed.
+**Status of T002: every row of the [Confirm first table](../../specs/072-hf-110/quickstart.md#confirm-first-t002) holds or is observed, judged against its present wording.** A first run stopped because row S7 did not hold as it was then written. The row now lists the header fields that were observed, so it holds. Row S4 found no persisted failed commit in the normal locking mode, so no type, code or message is added for commit errors without a checkpoint.
 
 ## T001: base
 
@@ -11,7 +11,39 @@ This file records what was run for `072-hf-110`. It covers T001 and T002 of the 
 - No commit subject on the branch names HF-910, HF-101, HF-106, HF-108, HF-201, HF-902, HF-904, HF-907 or HF-909, so no recheck table applies.
 - The three C5 ledgers were copied after their published `SHA256SUMS` passed. The v1 ledgers, the checkpoint logs, the generator and all digests are frozen in the [fixture folder](../../crates/handfest-ledger/tests/fixtures/hf110/README.md). No private key is committed.
 
-### Results on the base
+### Resumed run on main `d02429f`
+
+Delivery resumed on a base that contains main `d02429fb4332cb7f8bcad3e5cf9f83cc09c9b99a`, merged at `4c2d22e`.
+
+- `git merge-base --is-ancestor` succeeds for `d02429f`, `4c2d22e`, `a5c4eb9` and `238033ed6` against HEAD `fe74aea`.
+- `git diff --stat d02429f HEAD -- crates Cargo.toml Cargo.lock rust-toolchain.toml scripts` lists only the 13 files of `crates/handfest-ledger/tests/fixtures/hf110/`.
+- `git diff --stat a5c4eb9 d02429f` over the same paths lists one test file, `crates/handfest-anchors/tests/ssh_sk_tests.rs`.
+- No commit subject of that history names HF-910, HF-106, HF-108, HF-201, HF-902, HF-903, HF-904, HF-907 or HF-911, so no recheck table applies.
+- `sha256sum --check SHA256SUMS` passes for all 11 listed fixture files and for the C5 source folder. No fixture was written again.
+
+An untouched `git archive` copy of `d02429f`, `rustc 1.98.0`, `cargo test --workspace --locked --offline --no-fail-fast`:
+
+| Run | Temporary files | Passed | Failed |
+| --- | --- | --- | --- |
+| Default features | Memory (`/dev/shm`) | 1109 | 0 |
+| All features | Memory (`/dev/shm`) | 1121 | 0 |
+| Default features | Disk (`/tmp/h`, ext4) | 1108 | 1 |
+
+The failure of the disk run is `mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons` in `crates/handfest-mcp/tests/denial_receipt_tests.rs:583`:
+
+```text
+assertion `left == right` failed
+  left: 4
+ right: 5
+```
+
+The client had sent five requests and got four responses. The suite then passed three times alone on the same disk (7 tests each). Which response was missing and why was not examined, so no cause or owning story is established. It is code that this change had not touched.
+
+An earlier disk run of this session is not a result about the base. It used a temporary folder with a long path and failed 48 tests, 13 of whose messages say `path must be shorter than SUN_LEN`. It was replaced by the run above.
+
+The test names are those at the [end of this file](#base-test-names) and two more in `ssh_sk_tests`: `ssh_sk_registry_propagates_strict_verification_errors` and `ssh_sk_revocation_propagates_strict_verification_errors`.
+
+### Results on the first base
 
 The runs used an untouched `git archive` copy of `a5c4eb9`, `rustc 1.98.0` and `cargo test --workspace --locked --offline --no-fail-fast`.
 
@@ -26,8 +58,8 @@ The three failures of the disk run, in code that this change has not touched:
 | Test | Output | Owner |
 | --- | --- | --- |
 | `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`, ledger `hardening_and_denial_tests.rs` | "hot rollback journal … requires recovery before read-only audit" | HF-910 (slow disks) |
-| `tmux_internal_popup_binary_rejects_nul_and_missing_display`, approver `tmux_and_auto_prompt_tests.rs` | "write stdin: BrokenPipe" | Approver test suite; no story established |
-| `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup`, same file | "hung display-popup exceeded caller deadline: 1.843351436s" | Approver test suite; no story established |
+| `tmux_internal_popup_binary_rejects_nul_and_missing_display`, approver `tmux_and_auto_prompt_tests.rs` | "write stdin: BrokenPipe" | HF-103 |
+| `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup`, same file | "hung display-popup exceeded caller deadline: 1.843351436s" | HF-103 |
 
 Both suites were then run alone three times each on disk, and passed every time (32 and 11 tests). The failures are therefore intermittent; their cause was not examined. The first result stands as recorded.
 
@@ -46,16 +78,18 @@ Two disposable programs outside the workspace, built on `rusqlite` 0.41.1 with i
 | S3 | Observed. With sync 5 failing, `COMMIT` returns "disk I/O error" and the write persists. Failures of syncs 1, 3 and 4 return an error and persist nothing. Failures of syncs 2 and 6 return success. Rows and layout changes behave alike. |
 | S4 | Observed. **No failed commit persists**: failures of syncs 1, 3 and 4 return an error and persist nothing, and a failure of sync 2 (the directory) returns success. |
 | S5, S6 | Hold. |
-| **S7** | **Does not hold as written.** See below. |
+| S7 | Holds as the row is now written. It did not hold as first written. See below. |
 | S8 to S11 | Hold. A table filled from an empty one has a sequence row of 0; `receipts_v2`, which is only created, has none. |
 | `InvalidFilename` | Holds on Rust 1.89, for a 256-byte name and for an over-long path. A 255-byte name works. |
 | `fgetxattr` | Holds on both filesystems. |
 
-S4 selects the design without a commit-error type, code or message. By their own conditions T062, T063 and T064 then only record that result.
+S4 selects the design without a commit-error type, code or message. By their own conditions T062, T063 and T064 are completed by this result: no variant, host text or test is added.
+
+No row was measured again in the resumed run: the SQLite version, the filesystem and what each row must show are unchanged, and only the wording of S7 moved, to these observations.
 
 ### S7
 
-The row says that the statements of `04f08b8` "change only header bytes 18 and 19" and that "the next rollback-journal open restores them". Observed:
+At the first run the row said that the statements of `04f08b8` "change only header bytes 18 and 19" and that "the next rollback-journal open restores them". That was refuted. Observed:
 
 | Writer of the statements | Changed bytes |
 | --- | --- |
@@ -70,7 +104,7 @@ The row says that the statements of `04f08b8` "change only header bytes 18 and 1
 
 The rest of the row holds. The old statements fail on the views, every row and schema object stays identical, and the statements of a rollback-journal program change no byte. The real `77b81c18d` program refuses the file in `audit` and `check` and changes no byte.
 
-A wording that matches the observations: *those of `04f08b8` change no row and no schema object, and in the file only database-header fields: the journal versions (18 and 19), the change counter (24 to 27), the version-valid-for number (92 to 95) and, where another SQLite version writes, the writer version (96 to 99); the next rollback-journal open restores 18 and 19 only.* The same claim stands in the S7 summary of T002. This record changes neither text.
+The row now lists those header fields and says that the next open restores bytes 18 and 19 only, which is what was observed.
 
 ### Output of the probes
 
@@ -211,7 +245,7 @@ rows and schema identical
 
 - No power loss was simulated. S3 and S4 cover reported sync errors, and S2 and S8 cover killed processes.
 - Only ext4 and tmpfs on Linux were used.
-- SC-009 is not proven by this. It needs the real v2 layout, which does not exist yet.
+- SC-009 is not proven by this, since it needs the real v2 layout.
 
 ## Probe sources
 
