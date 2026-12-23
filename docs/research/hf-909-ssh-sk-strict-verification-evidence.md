@@ -1,6 +1,6 @@
 # HF-909 strict SSH-SK verification evidence
 
-The existing guard on the grant path is sufficient, and it is unchanged. The revocation path of the same verifier had no equivalent guard: three defects passed the whole workspace suite. One test, `ssh_sk_revocation_propagates_strict_verification_errors`, closes that gap. Review then found that the registry dispatch in front of both entries was also untested. A second test, `ssh_sk_registry_propagates_strict_verification_errors`, closes it. Production code is correct and unchanged.
+The existing guard on the grant path is sufficient for the entry function and the shared verifier, and it is unchanged. The revocation path of the same verifier had no equivalent guard: three defects passed the whole workspace suite. One test, `ssh_sk_revocation_propagates_strict_verification_errors`, closes that gap. Review then found that the registry dispatch in front of both entries was also untested. A second test, `ssh_sk_registry_propagates_strict_verification_errors`, closes it. Production code is correct and unchanged.
 
 [Specification](../../specs/132-hf-909/spec.md) · [Trial commands](../../specs/132-hf-909/quickstart.md) · [HF-901 record](hf-901-ssh-sk-ed25519-fixture-evidence.md)
 
@@ -259,7 +259,8 @@ This story does not cause it and does not change the script.
 - The attachment helpers have other callers in `ssh_sk_p256.rs`, `webauthn_p256.rs` and `fido2.rs`. Those schemes are outside this story and were not examined.
 - No runtime test here tells strict from ordinary verification. Only the source comparison does.
 - Fixtures use synthetic software keys. No device was used, and the packaging checks ran on Linux only.
-- Raw logs and copy diffs are not committed. The [quickstart](../../specs/132-hf-909/quickstart.md) reproduces them, except the [dispatch trial](#the-dispatch-gap-found-in-review), whose defect is printed above.
+- Raw logs and copy diffs are not committed. The [quickstart](../../specs/132-hf-909/quickstart.md) reproduces them, except the [dispatch trial](#the-dispatch-gap-found-in-review), whose defect is printed above, the registry column of the defect matrix and the unused-anchor trial. Its named-checks loop does not select the registry test.
+- The registry test goes beyond the approved plan, which named one new test. Review asked for it. `change_signed_counter` repeats part of an older helper, because this story may not edit existing test lines.
 
 ## If another story merges first
 
@@ -271,6 +272,21 @@ This story does not cause it and does not change the script.
 | HF-904 | Base and parents, inventory, packaging checks, all gates |
 
 For any of them, compare the three blobs under [Revisions](#revisions). The test file blob now also includes this story's added lines. A change to `ssh_sk.rs` or `evidence.rs` reopens the derivation and every trial. A change to the test file reopens the trials and the inventory.
+
+## Integration with main
+
+The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` on 23 December 2026 and repeated the gates on the merged tree. `ssh_sk.rs`, `evidence.rs` and the SSH test file on main are the blobs under [Revisions](#revisions), so no trial is reopened. Main brought HF-908's tests, four HF-107 guard tests, SQLite 3.54.1, serde_json 1.0.157, minimum Rust 1.89 and two corrected timing tests.
+
+| Gate on the merged tree | Result |
+| --- | --- |
+| Format, Clippy with default and all features | Exit 0 |
+| `cargo test --workspace --locked` | 1109 passed, 0 failed |
+| `cargo test --workspace --all-features --locked` | 1121 passed, 0 failed |
+| Core without default features: tests, Clippy, `thumbv7em-none-eabihf` check | 226 passed, exit 0, exit 0 |
+| Hook suite | Exit 0 |
+| `./scripts/test-packaging.sh`, umask 022 | Exit 0, 14 checks |
+
+Main alone gives 1107 and 1119 passes, so the two tests of this story are the only difference. Temporary test files were in memory. HF-110, HF-910, HF-907 and HF-904 are still not merged, and their rows above stay open.
 
 ## Appendix: every added test
 
