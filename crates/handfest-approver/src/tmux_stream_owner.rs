@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use super::tmux_control::Cutoff;
 use super::tmux_deadline::{reply_pair, Clock, Owner, Pending, Reply, Tick, Waited};
-use super::tmux_input::{observe_reply, PopupDecision};
+use super::tmux_input::{observe_reply, InputSource, PopupDecision};
 use super::tmux_modes::{DescriptorAdapter, Restoration, Restored, StreamSnapshot};
 use super::tmux_namespace::{read_display, Directory};
 use super::tmux_stage::{Draft, Ledger, Publication, Refusal, Rollback};
@@ -117,6 +117,10 @@ pub(crate) enum Settled {
 }
 
 impl Settled {
+    fn unverified() -> Self {
+        Self::Failed("popup stream restoration is unverified".to_string())
+    }
+
     /// Only a verified restoration keeps the decision. A buffered tail stays a denial when nothing
     /// but the input terminal was lost, and expiry is never replaced.
     pub(crate) fn confirm(&self, decision: PopupDecision) -> PopupDecision {
@@ -257,13 +261,14 @@ impl Conversation<'_> {
         is_cancelled: &mut dyn FnMut() -> bool,
         on_ready: ReadyHook,
     ) -> Result<PopupDecision, PopupDecision> {
-        if is_cancelled() {
+        // A host thread may hold the shared buffer for any time. Nothing changes before it is ours.
+        let mut source = DescriptorSource::new(self.snapshot, self.policy, is_cancelled);
+        if source.is_cancelled() {
             return Err(PopupDecision::Cancelled);
         }
         self.admit(require_flowing(self.snapshot, self.clock))?;
         self.admit(protect_output(self.snapshot.output_class(), self.policy))?;
         self.admit(self.snapshot.configure())?;
-        let mut source = DescriptorSource::new(self.snapshot, self.policy, is_cancelled);
         self.show(&format!("{display}\n"))?;
         source.arm()?;
         self.show(QUESTION)?;
@@ -298,23 +303,30 @@ pub(crate) fn rolled_back(refusal: Refusal) -> Result<InternalPopupOutcome, Prom
     }
 }
 
-/// Outcome of a direct request together with the state of its private files.
-#[derive(Debug)]
+/// Reply of the file owner to one publication.
+type Published = Result<Publication, PromptError>;
+
+/// Public outcome of a direct request with the cleanup of its private files. That is `None` while
+/// the retained thread still owns the cleanup at the cutoff.
+type Filed = (Result<InternalPopupOutcome, PromptError>, Option<Rollback>);
+
+const fn filed(outcome: Result<InternalPopupOutcome, PromptError>) -> Filed {
+    (outcome, Some(Rollback::Complete))
+}
+
+/// Outcome of a direct request together with the state of everything that it used.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DirectReport {
     pub(crate) outcome: Result<InternalPopupOutcome, PromptError>,
-    /// `None` while the retained thread still owns the cleanup at the cutoff.
+    /// Private files, or `None` while their owner is still at work at the cutoff.
     pub(crate) cleanup: Option<Rollback>,
+    /// Streams, or `None` while their owner is still at work at the cutoff.
+    pub(crate) streams: Option<Settled>,
 }
 
 impl DirectReport {
-    const fn clean(outcome: Result<InternalPopupOutcome, PromptError>) -> Self {
-        Self {
-            outcome,
-            cleanup: Some(Rollback::Complete),
-        }
-    }
-
-    /// Adds a cleanup failure to an error. A timeout or a decision has no place to report one.
+    /// Adds a file cleanup failure to an error, whose text already names a failed restoration. The
+    /// public timeout and decisions stay as they are, so only this report records their cleanup.
     pub(crate) fn into_result(self) -> Result<InternalPopupOutcome, PromptError> {
         match (self.outcome, self.cleanup) {
             (Err(PromptError::Io(detail)), Some(Rollback::Incomplete(fault))) => Err(
@@ -372,7 +384,12 @@ impl DirectRun {
             )),
         };
         access.reserved.cancel();
-        DirectReport::clean(refusal)
+        let (outcome, cleanup) = filed(refusal);
+        DirectReport {
+            outcome,
+            cleanup,
+            streams: Some(Settled::Verified),
+        }
     }
 
     fn converse(&self, access: StreamAccess, display: String, result: &Path) -> DirectReport {
@@ -387,7 +404,7 @@ impl DirectRun {
         let job = task.submit(&self.streams);
         let decision = match job.decision.wait(&self.clock, self.limit) {
             Waited::Ready(decision) => decision,
-            Waited::Expired => return self.expire(&job),
+            Waited::Expired => return self.expire(&job, None),
             Waited::Lost => PopupDecision::Io("popup stream owner ended".to_string()),
         };
         // A refusal waits for its restoration no longer than one cleanup interval.
@@ -396,30 +413,47 @@ impl DirectRun {
         } else {
             Cutoff::at(self.clock.now()).cleanup.min(self.limit)
         };
-        let settled = match job.settled.wait(&self.clock, until) {
-            Waited::Ready(settled) => settled,
-            Waited::Expired if until == self.limit => return self.expire(&job),
-            Waited::Expired | Waited::Lost => {
-                Settled::Failed("popup stream restoration is unverified".to_string())
-            }
+        let streams = match job.settled.observe(&self.clock, until) {
+            Err(_) => Some(Settled::unverified()),
+            Ok(seen) => match seen.map(|seen| seen.split(until)) {
+                Some(Ok(settled)) => Some(settled),
+                late if until == self.limit => {
+                    return self.expire(&job, late.and_then(Result::err));
+                }
+                _ => None,
+            },
         };
-        self.conclude(settled.confirm(decision), result)
+        let restored = streams.clone().unwrap_or_else(Settled::unverified);
+        let (outcome, cleanup) = self.conclude(restored.confirm(decision), result);
+        DirectReport {
+            outcome,
+            cleanup,
+            streams,
+        }
     }
 
     /// Closes authority at expiry and waits for the outstanding stream work up to the cutoff. The
-    /// retained stream thread keeps the guard when it has not finished by then.
-    fn expire(&self, job: &StreamJob) -> DirectReport {
+    /// retained stream thread keeps the guard when it has not finished by then. `late` is a
+    /// restoration that already arrived.
+    fn expire(&self, job: &StreamJob, late: Option<Settled>) -> DirectReport {
         self.cancelled.store(true, Ordering::SeqCst);
-        drop(
-            job.settled
-                .wait(&self.clock, Cutoff::at(self.limit).cleanup),
-        );
-        DirectReport::clean(Ok(InternalPopupOutcome::TimedOut))
+        let cutoff = Cutoff::at(self.limit).cleanup;
+        let streams = late.or_else(|| match job.settled.wait(&self.clock, cutoff) {
+            Waited::Ready(settled) => Some(settled),
+            Waited::Expired => None,
+            Waited::Lost => Some(Settled::unverified()),
+        });
+        let (outcome, cleanup) = filed(Ok(InternalPopupOutcome::TimedOut));
+        DirectReport {
+            outcome,
+            cleanup,
+            streams,
+        }
     }
 
-    fn conclude(&self, decision: PopupDecision, result: &Path) -> DirectReport {
+    fn conclude(&self, decision: PopupDecision, result: &Path) -> Filed {
         let Some(bytes) = decision.bytes() else {
-            return DirectReport::clean(match decision {
+            return filed(match decision {
                 PopupDecision::Io(detail) => Err(PromptError::Io(detail)),
                 _ => Ok(InternalPopupOutcome::TimedOut),
             });
@@ -430,26 +464,21 @@ impl DirectRun {
             InternalPopupOutcome::Denied
         };
         let publication = self.publish(result.to_path_buf(), bytes);
-        match publication.wait(&self.clock, self.limit) {
-            Waited::Ready(Ok(Publication::Installed)) => DirectReport::clean(Ok(outcome)),
-            Waited::Ready(Ok(Publication::RolledBack(refusal, rollback))) => DirectReport {
-                outcome: rolled_back(refusal),
-                cleanup: Some(rollback),
-            },
-            Waited::Ready(Err(err)) => DirectReport::clean(Err(err)),
-            Waited::Expired => self.withdraw(),
-            Waited::Lost => DirectReport {
-                outcome: Err(PromptError::Io("popup file owner ended".to_string())),
-                cleanup: None,
-            },
+        let Ok(seen) = publication.observe(&self.clock, self.limit) else {
+            let lost = "popup file owner ended".to_string();
+            return (Err(PromptError::Io(lost)), None);
+        };
+        match seen.map(|seen| seen.split(self.limit)) {
+            Some(Ok(Ok(Publication::Installed))) => filed(Ok(outcome)),
+            Some(Ok(Ok(Publication::RolledBack(refusal, rollback)))) => {
+                (rolled_back(refusal), Some(rollback))
+            }
+            Some(Ok(Err(err))) => filed(Err(err)),
+            late => self.withdraw(&publication, late.and_then(Result::err)),
         }
     }
 
-    fn publish(
-        &self,
-        result: PathBuf,
-        bytes: &'static [u8],
-    ) -> Pending<Result<Publication, PromptError>> {
+    fn publish(&self, result: PathBuf, bytes: &'static [u8]) -> Pending<Published> {
         let (clock, limit) = (self.clock.clone(), self.limit);
         let cancelled = Arc::clone(&self.cancelled);
         self.files.request(&self.clock, move |ledger| {
@@ -466,20 +495,28 @@ impl DirectRun {
         })
     }
 
-    /// Removes a result whose installation was not observed in time.
-    fn withdraw(&self) -> DirectReport {
+    /// Removes a result whose installation was not observed in time. `late` is a reply that already
+    /// arrived. A fault of the first rollback is kept, even when this removal succeeds.
+    fn withdraw(&self, publication: &Pending<Published>, late: Option<Published>) -> Filed {
         self.cancelled.store(true, Ordering::SeqCst);
         let disposal = self
             .files
             .request(&self.clock, |ledger| ledger.dispose(None));
         let cutoff = Cutoff::at(self.limit).cleanup;
-        DirectReport {
-            outcome: Ok(InternalPopupOutcome::TimedOut),
-            cleanup: match disposal.wait(&self.clock, cutoff) {
-                Waited::Ready(rollback) => Some(rollback),
-                Waited::Expired | Waited::Lost => None,
-            },
-        }
+        let cleanup = match disposal.wait(&self.clock, cutoff) {
+            Waited::Ready(rollback) => {
+                // The same owner answered the publication before it started this removal.
+                let next = || publication.poll().ok().flatten();
+                let first =
+                    late.or_else(|| Some(next()?.split(cutoff).unwrap_or_else(|late| late)));
+                Some(match first {
+                    Some(Ok(Publication::RolledBack(_, first))) => first.and(rollback),
+                    _ => rollback,
+                })
+            }
+            Waited::Expired | Waited::Lost => None,
+        };
+        (Ok(InternalPopupOutcome::TimedOut), cleanup)
     }
 }
 

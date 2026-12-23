@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,8 +17,8 @@ use rustix::io::Errno;
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
 use super::tests::{
-    free_slots, isolated_in, make_fifo, private_directory, private_tempdir, registration, unlock,
-    Job,
+    finished_process, free_slots, isolated_in, make_fifo, private_directory, private_tempdir,
+    registration, unlock, Job,
 };
 use super::tmux_attempt::{
     create_parent, denied, is_trusted_base, pause_after, timed_out, unread_result, Attempt,
@@ -34,11 +34,12 @@ use super::tmux_lifetime::{
 use super::tmux_namespace::{Directory, Fault, ReadFault};
 use super::tmux_reservation::{Ownership, ServerPool};
 use super::tmux_retirement::{
-    probe_release, Dispatch, ProcessView, Release, ReleaseProof, SubmissionFacts,
+    is_absence, probe_release, Dispatch, LocalProcesses, ProcessView, Release, ReleaseProof,
+    SubmissionFacts,
 };
 use super::tmux_stage::{Draft, Ledger, Publication, Refusal, Rollback};
 use super::tmux_stream_identity::FileId;
-use super::tmux_stream_owner::DirectReport;
+use super::tmux_stream_owner::{DirectReport, Settled};
 use crate::prompt::PromptError;
 
 fn new_pool() -> &'static ServerPool {
@@ -417,6 +418,7 @@ fn tmux_undispatched_release_requires_the_final_client_wait() {
         ),
         (facts(Dispatch::ZeroTransfer, Disposition::Pending), false),
         (facts(Dispatch::Possible, Disposition::NeverSpawned), false),
+        (facts(Dispatch::HandedOff, Disposition::NeverSpawned), false),
     ];
     for (facts, released) in undispatched {
         let records = records(ServerState::Waiting);
@@ -434,6 +436,20 @@ fn tmux_undispatched_release_requires_the_final_client_wait() {
     write_lifetime(&registered, &registration(4_242, LOCAL));
     let withheld = facts(Dispatch::Withheld, Disposition::NeverSpawned);
     assert_eq!(probe_absent(&registered, withheld), Release::Pending);
+}
+
+#[test]
+fn tmux_only_a_missing_process_is_absent() {
+    use nix::errno::Errno;
+    assert!(is_absence(Err(Errno::ESRCH)));
+    for query in [Ok(()), Err(Errno::EPERM), Err(Errno::EINVAL)] {
+        assert!(!is_absence(query), "{query:?}");
+    }
+    let own = i32::try_from(std::process::id()).unwrap();
+    assert!(!LocalProcesses.is_absent(own));
+    // An unprivileged query of the first process is refused. It exists all the same.
+    assert!(!LocalProcesses.is_absent(1));
+    assert!(LocalProcesses.is_absent(finished_process()));
 }
 
 /// Client whose final wait the test controls.
@@ -619,6 +635,7 @@ fn tmux_failed_staging_unlink_is_reported() {
     let report = DirectReport {
         outcome: Err(PromptError::Io(detail)),
         cleanup: Some(rollback),
+        streams: Some(Settled::Verified),
     };
     assert_eq!(
         report.into_result(),
@@ -1259,6 +1276,24 @@ fn tmux_publication_rechecks_authority_around_its_installation() {
     assert!(trial.root().exists() && !trial.outer().exists());
     fs::remove_file(retired).unwrap();
     assert_eq!(trial.attempt.conclude(), denied("fixture"));
+}
+
+#[test]
+fn tmux_publication_keeps_its_exclusion_through_the_installation() {
+    static PROBES: AtomicUsize = AtomicUsize::new(0);
+    for entry in [".stage-result.txt", "result.txt"] {
+        let (outer, trial, _) = publish_against(entry, |_, root| {
+            let lifetime = Job::of(&root.join("proposal/display.txt")).open("foreground.lock");
+            let taken = flock(&lifetime, FlockOperation::NonBlockingLockExclusive);
+            // A panic here ends the owner, and then no installation is reported.
+            assert_eq!(taken, Err(Errno::WOULDBLOCK), "the job could come back");
+            PROBES.fetch_add(1, Ordering::SeqCst);
+        });
+        let installed = Outer::Installed(ServerState::Finished);
+        assert_eq!(outer, Some(installed), "{entry}");
+        assert_eq!(fs::read(trial.outer()).unwrap(), b"approved\n");
+    }
+    assert_eq!(PROBES.load(Ordering::SeqCst), 2);
 }
 
 #[test]

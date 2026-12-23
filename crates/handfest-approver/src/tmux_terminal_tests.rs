@@ -27,7 +27,9 @@ use super::tmux_stream_owner::{
 };
 #[cfg(target_os = "linux")]
 use super::tmux_terminal::require_blocked;
-use super::tmux_terminal::{progress, require_readable, write_bounded, HostPolicy};
+use super::tmux_terminal::{
+    progress, require_flowing, require_readable, write_bounded, HostPolicy,
+};
 use super::InternalPopupOutcome;
 use crate::prompt::PromptError;
 
@@ -805,6 +807,21 @@ fn popup_loss_of_a_separate_output_terminal_is_a_failure() {
         assert_eq!(detail, format!("popup stream restoration failed: {cause}"));
         let _ = snapshot.put_back();
     }
+}
+
+#[test]
+fn popup_hung_up_terminal_is_not_flowing() {
+    let terminal = Terminal::open(|_| {});
+    let snapshot = snapshot_of(&terminal, system()).unwrap();
+    let clock = Clock::default();
+    assert_eq!(require_flowing(&snapshot, &clock), Ok(()));
+    // Without its other end the terminal still reports that a write would not block.
+    drop(terminal.master);
+    let detail = "popup terminal output is suspended or unavailable".to_string();
+    assert_eq!(
+        require_flowing(&snapshot, &clock),
+        Err(PromptError::Io(detail))
+    );
 }
 
 #[test]

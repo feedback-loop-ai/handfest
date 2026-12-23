@@ -14,8 +14,10 @@ use handfest_core::ast::encode_lower_hex;
 use rustix::fs::{flock, FlockOperation, RawMode};
 use rustix::io::Errno;
 
-use super::tmux_control::{encode_control, fresh_token, Cutoff, SLOT_OFFSET};
-use super::tmux_deadline::paths::{ATTEMPT_PREFIX, PARENT_PREFIX};
+use super::tmux_control::{encode_control, fresh_token, Cutoff, CONTROL_FILE, SLOT_OFFSET};
+use super::tmux_deadline::paths::{
+    ATTEMPT_PREFIX, CONFIRMATION_FILE, DISPLAY_FILE, PARENT_PREFIX, RESULT_FILE,
+};
 use super::tmux_deadline::{
     AttemptPaths, Clock, Owner, Pending, Role, Tick, Waited, POLL_INTERVAL,
 };
@@ -44,11 +46,6 @@ const RELEASE_BACKOFF: Duration = Duration::from_millis(250);
 const NO_RELEASE_RECORD: &str = "the registered job ended without a release record";
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-const RESULT_FILE: &str = "result.txt";
-const DISPLAY_FILE: &str = "display.txt";
-const CONTROL_FILE: &str = "control";
-const CONFIRMATION_FILE: &str = "confirmed.v1";
 
 /// What the helper proposed, after its exact bytes were checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,12 +265,9 @@ impl AttemptFiles {
             b"approved\n" => {}
             _ => return Err("operator did not confirm approval in tmux popup"),
         }
-        let expected = format!(
-            "handfest-confirm-v1\n{}\nsupervisor\napproved\n",
-            tree.paths.basename()
-        );
+        let expected = tree.paths.confirmation("supervisor");
         let confirmation = directory.read_private(CONFIRMATION_FILE, MAX_CONFIRMATION_BYTES);
-        if confirmation.is_ok_and(|bytes| bytes == expected.as_bytes()) {
+        if confirmation.is_ok_and(|bytes| bytes == expected) {
             Ok(Proposal::Approved)
         } else {
             Err(invalid)
@@ -553,8 +547,11 @@ impl Attempt {
         }
     }
 
+    /// Records how far the submission got. A handoff to an injected runner is final.
     pub(crate) fn record_dispatch(&self, dispatch: Dispatch) {
-        self.dispatch.set(dispatch);
+        if self.dispatch.get() != Dispatch::HandedOff {
+            self.dispatch.set(dispatch);
+        }
     }
 
     pub(crate) fn record_client(&self, client: Arc<dyn DispositionSource>) {

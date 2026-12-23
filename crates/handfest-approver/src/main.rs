@@ -591,10 +591,9 @@ mod boundary_tests {
         assert_eq!(RoleFailure::from(command), failed(&text));
         // The parent of recovery and recovery itself never share a challenge.
         let draw = || Ok([7; 16]);
-        assert_eq!(distinct_challenge(None, draw), Ok([7; 16]));
-        assert_eq!(distinct_challenge(Some([8; 16]), draw), Ok([7; 16]));
+        assert_eq!(distinct_challenge([8; 16], draw), Ok([7; 16]));
         let twice = failed("popup challenge was drawn twice");
-        assert_eq!(distinct_challenge(Some([7; 16]), draw), Err(twice));
+        assert_eq!(distinct_challenge([7; 16], draw), Err(twice));
     }
 
     #[test]
@@ -706,7 +705,7 @@ mod boundary_tests {
             device: 1,
             inode: 1,
         };
-        let launch = |spawn| Supervised::launch(&env, Prelude { limit, lock }, spawn, None);
+        let launch = |spawn| Supervised::launch(&env, Prelude { limit, lock }, spawn, [9; 16]);
         // The slot thread is gone together with its child, so the status is unknown.
         let broken = launch(Box::new(|_| Ok(Box::new(Broken) as _))).unwrap();
         assert_eq!(broken.finish(true), FinalWait::Missing);

@@ -16,13 +16,14 @@ use nix::sys::signal::{SigSet, Signal};
 use rustix::fs::{flock, FileType, FlockOperation, OFlags};
 use rustix::io::Errno;
 
-use super::tmux_control::{connected_pair, encode_control, fresh_token, Cutoff, SLOT_OFFSET};
+use super::tmux_control::{connected_pair, encode_control, Cutoff, CONTROL_FILE, SLOT_OFFSET};
+use super::tmux_deadline::paths::{DISPLAY_FILE, RESULT_FILE};
 use super::tmux_deadline::{
     AttemptPaths, Clock, Owner, Pending, Role, Tick, Waited, POLL_INTERVAL,
 };
 use super::tmux_managed::{
     Channel, Prelude, Received, Record, RecordReader, RoleEnv, RoleFailure, TailProof,
-    DISPLAY_FILE, EXPIRED_STATUS, RESULT_FILE,
+    EXPIRED_STATUS,
 };
 use super::tmux_namespace::{is_private, Directory};
 use super::tmux_stream_identity::FileId;
@@ -30,7 +31,6 @@ use crate::prompt::PromptError;
 
 /// Longest pause between two observations of a child after the role failed.
 const WAIT_BACKOFF: Duration = Duration::from_millis(25);
-const CONTROL_FILE: &str = "control";
 
 /// Opens a private `0700` directory of the effective user.
 pub(crate) fn open_private(path: &Path) -> Result<Directory, RoleFailure> {
@@ -327,13 +327,13 @@ pub(crate) struct Supervised {
 /// Reasons of the supervising role to stop, checked around every wait.
 pub(crate) type Check<'a> = &'a mut dyn FnMut() -> Result<(), RoleFailure>;
 
-/// Draws the challenge of one activation. It has to differ from the one of the parent role.
-pub(crate) fn distinct_challenge(
-    used: Option<[u8; 16]>,
-    draw: impl FnOnce() -> Result<[u8; 16], PromptError>,
-) -> Result<[u8; 16], RoleFailure> {
+/// Source of activation challenges. Production draws them from the operating system.
+pub(crate) type Draw = fn() -> Result<[u8; 16], PromptError>;
+
+/// Draws the challenge of the next role. It has to differ from the one that this role received.
+pub(crate) fn distinct_challenge(used: [u8; 16], draw: Draw) -> Result<[u8; 16], RoleFailure> {
     let challenge = draw()?;
-    if used == Some(challenge) {
+    if used == challenge {
         return Err(RoleFailure::failed("popup challenge was drawn twice"));
     }
     Ok(challenge)
@@ -344,14 +344,14 @@ fn out_of_order() -> RoleFailure {
 }
 
 impl Supervised {
-    /// Queues the prelude and creates the child on its slot thread.
+    /// Queues the prelude and creates the child on its slot thread. `challenge` belongs to this
+    /// child alone.
     pub(crate) fn launch(
         env: &RoleEnv,
         prelude: Prelude,
         spawn: SpawnRole,
-        used: Option<[u8; 16]>,
+        challenge: [u8; 16],
     ) -> Result<Self, RoleFailure> {
-        let challenge = distinct_challenge(used, fresh_token)?;
         let owner = Owner::start("handfest-role", Slot::Empty).map_err(RoleFailure::failed)?;
         let (near, far) = connected_pair().map_err(RoleFailure::failed)?;
         let channel = Channel::new(near);

@@ -8,24 +8,24 @@ use std::sync::Arc;
 
 use rustix::fs::OFlags;
 
-use super::tmux_control::CLEANUP_GRACE;
+use super::tmux_control::{fresh_token, CLEANUP_GRACE};
+use super::tmux_deadline::paths::{CONFIRMATION_FILE, DISPLAY_FILE, RESULT_FILE};
 use super::tmux_deadline::{AttemptPaths, Clock, Owner, Pending, Role, POLL_INTERVAL};
 use super::tmux_lifetime::{
-    observe_binding, ExclusiveLock, ServerState, StateLock, LIFETIME_FILE, REGISTRATION_BYTES,
-    STATE_FILE,
+    observe_binding, ExclusiveLock, Registration, ServerState, StateLock, LIFETIME_FILE,
+    REGISTRATION_BYTES, STATE_FILE,
 };
 use super::tmux_managed::{
-    confirmation, stage_decision, Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof,
-    CONFIRMATION_FILE, DISPLAY_FILE, RESULT_FILE, WORKER_LOCK_FILE,
+    stage_decision, Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof, WORKER_LOCK_FILE,
 };
 use super::tmux_managed_cleanup::{
     await_owner, open_private, role_process, Completion, Dismissal, FinalWait, LeaseProbe,
     LeaseWatch, Supervised,
 };
 use super::tmux_modes::{Faults, Restoration, StreamSnapshot};
-use super::tmux_namespace::{read_display, Directory, ReadFault};
+use super::tmux_namespace::{read_display, Directory, Fault, ReadFault};
 use super::tmux_recovery::RoleFactory;
-use super::tmux_stage::{Ledger, Refusal, Rollback};
+use super::tmux_stage::{staged_name, Ledger, Refusal, Rollback};
 use super::tmux_stream_identity::FileId;
 use super::tmux_stream_owner::{standard_streams, OpenStreams};
 
@@ -57,10 +57,7 @@ pub(crate) fn serve_foreground(
     dismissal: Result<Dismissal, RoleFailure>,
 ) -> RoleExit {
     match attend(&env, io, dismissal) {
-        Ok(()) => RoleExit {
-            status: 0,
-            diagnostic: None,
-        },
+        Ok(()) => RoleExit::silent(0),
         Err(failure) => failure.into_exit(),
     }
 }
@@ -179,19 +176,19 @@ fn write_registration(lifetime: &File, process: u32) -> Result<(), String> {
     if !evidence.established || process <= 1 {
         return Err("has no usable process identity".to_string());
     }
-    let mut record = vec![evidence.binding.platform];
-    record.extend_from_slice(&process.to_be_bytes());
-    record.extend_from_slice(&evidence.binding.id.device.to_be_bytes());
-    record.extend_from_slice(&evidence.binding.id.inode.to_be_bytes());
+    let registration = Registration {
+        process,
+        binding: evidence.binding,
+    };
     let mut readback = [0; REGISTRATION_BYTES + 1];
     let earlier = lifetime.read_at(&mut readback, 0);
     if !earlier.is_ok_and(|count| count == 0) {
         return Err("found an earlier record".to_string());
     }
-    let written = lifetime.write_at(&record, 0);
+    let written = lifetime.write_at(&registration.encode(), 0);
     let read = lifetime.read_at(&mut readback, 0);
     let is_complete = written.is_ok_and(|count| count == REGISTRATION_BYTES)
-        && read.is_ok_and(|count| readback[..count] == record[..]);
+        && read.is_ok_and(|count| Registration::decode(&readback[..count]) == Some(registration));
     if is_complete {
         Ok(())
     } else {
@@ -301,7 +298,7 @@ impl RoleFiles {
             (Ok(b"denied\n"), Err(ReadFault::Absent)) => Ok((b"denied\n", false)),
             (Ok(b"approved\n"), Ok(evidence))
                 if completion == Completion::Finished
-                    && evidence == confirmation(paths, "worker") =>
+                    && evidence == paths.confirmation("worker") =>
             {
                 Ok((b"approved\n", true))
             }
@@ -313,23 +310,24 @@ impl RoleFiles {
     fn dispose_roles(&mut self) -> Rollback {
         for name in [RESULT_FILE, CONFIRMATION_FILE] {
             self.ledger.adopt(&self.worker, name);
-            self.ledger.adopt(&self.worker, &format!(".stage-{name}"));
+            self.ledger.adopt(&self.worker, &staged_name(name));
         }
         let mut rollback = self.ledger.dispose(Some(&self.worker));
         for name in ["worker", "recovery", WORKER_LOCK_FILE] {
-            let removed = self.ledger.remove(&self.proposal, name);
-            if rollback == Rollback::Complete {
-                rollback = removed;
-            }
+            rollback = rollback.and(self.ledger.remove(&self.proposal, name));
         }
         rollback
     }
 
-    fn withdraw_proposal(&mut self) {
+    /// Removes the own proposal, also what an earlier rollback had to leave in its stage.
+    fn withdraw_proposal(&mut self) -> Rollback {
+        let mut rollback = Rollback::Complete;
         for name in [RESULT_FILE, CONFIRMATION_FILE] {
-            // What stays belongs to the retired tree. The caller reports its disposal.
-            let _ = self.ledger.remove(&self.proposal, name);
+            for name in [name, &staged_name(name)] {
+                rollback = rollback.and(self.ledger.remove(&self.proposal, name));
+            }
         }
+        rollback
     }
 }
 
@@ -390,10 +388,7 @@ impl Job<'_> {
             .and_then(|completion| self.propose(&family, completion));
         match finished {
             Ok(()) => self.checks.dismissal.arm(env),
-            Err(failure) => {
-                self.abandon(&family);
-                Err(failure)
-            }
+            Err(failure) => Err(failure.with_cleanup(self.abandon(&family))),
         }
     }
 
@@ -412,7 +407,7 @@ impl Job<'_> {
             limit: env.limit,
             lock,
         };
-        let mut recovery = Supervised::launch(env, prelude, spawn_recovery(env), None)?;
+        let mut recovery = Supervised::launch(env, prelude, spawn_recovery(env), fresh_token()?)?;
         let result = self.follow(&mut recovery, state);
         family.was_activated = recovery.was_activated;
         if recovery.finish(false) == FinalWait::Missing {
@@ -496,11 +491,11 @@ impl Job<'_> {
         }
     }
 
-    /// Cleans up after a failure. Recovery has already ended and cannot activate a worker.
-    fn abandon(&self, family: &Family) {
+    /// Cleans up after a failure. Recovery has already ended and cannot activate a worker. Returns
+    /// what happened to the private entries. The state records only the restoration.
+    fn abandon(&self, family: &Family) -> Rollback {
         let withdrawn = family.files.request(&self.env.clock, |files| {
-            files.withdraw_proposal();
-            files.dispose_roles()
+            files.withdraw_proposal().and(files.dispose_roles())
         });
         match self.recorded_state() {
             Some(ServerState::Cleaned) => {
@@ -512,7 +507,8 @@ impl Job<'_> {
             Some(ServerState::Claimed) => family.restore_without_recovery(),
             _ => {}
         }
-        let _ = await_owner(&withdrawn);
+        // Without its owner nothing shows that an entry is gone.
+        await_owner(&withdrawn).unwrap_or(Rollback::Incomplete(Fault::Fatal))
     }
 }
 
@@ -552,12 +548,11 @@ impl Family {
         let dismissal = dismissal.clone();
         self.files.request(&env.clock, move |files| {
             let (bytes, approves) = files.decision(&paths, completion)?;
-            let evidence = approves.then(|| confirmation(&paths, "supervisor"));
+            let evidence = approves.then(|| paths.confirmation("supervisor"));
             // Only the proposal may remain when the job records its end.
-            if let Rollback::Incomplete(fault) = files.dispose_roles() {
-                return Err(RoleFailure::Failed(format!(
-                    "popup role cleanup: {fault:?}"
-                )));
+            let disposed = files.dispose_roles();
+            if disposed != Rollback::Complete {
+                return Err(RoleFailure::failed("popup role cleanup failed").with_cleanup(disposed));
             }
             let RoleFiles {
                 ledger,
@@ -593,5 +588,105 @@ impl Family {
             // The outcome cannot improve the failure that is already reported.
             drop(self.snapshot.verify(self.snapshot.put_back()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::tests::{
+        answer_in_time, failed, failed_with_residue, faultless, watched_family, Due, Raise,
+        CANCELLED, DISMISS, END_LEASE, EXPIRE, EXPIRED, WORKER_STAGED,
+    };
+
+    const PROPOSAL_STAGED: Due = |paths| {
+        let proposal = paths.role(Role::Foreground);
+        proposal.join(".stage-result.txt").exists()
+    };
+
+    /// Lets nobody remove an entry of `directory` any more, or allows it again.
+    fn protect(directory: &Path, mode: u32) {
+        fs::set_permissions(directory, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn tmux_managed_failed_unlink_is_recorded_beside_its_cause() {
+        // The entry stays behind every retry, so the role reports the fault with its first cause.
+        let expired_proposal: Raise = |watched| {
+            protect(&watched.paths.role(Role::Foreground), 0o500);
+            EXPIRE(watched);
+        };
+        let dismissed_proposal: Raise = |watched| {
+            protect(&watched.paths.role(Role::Foreground), 0o500);
+            DISMISS(watched);
+        };
+        let expired_worker: Raise = |watched| {
+            protect(&watched.paths.role(Role::Worker), 0o500);
+            EXPIRE(watched);
+        };
+        let (proposing, publishing) = ("handfest-job-files", "handfest-worker-files");
+        for (thread, is_due, event, cause, role) in [
+            (
+                proposing,
+                PROPOSAL_STAGED,
+                expired_proposal,
+                EXPIRED,
+                Role::Foreground,
+            ),
+            (
+                proposing,
+                PROPOSAL_STAGED,
+                dismissed_proposal,
+                failed_with_residue(CANCELLED, Fault::Fatal),
+                Role::Foreground,
+            ),
+            (
+                publishing,
+                WORKER_STAGED,
+                expired_worker,
+                EXPIRED,
+                Role::Worker,
+            ),
+        ] {
+            let family = watched_family(thread, is_due, event);
+            let typing = answer_in_time(&family, b"yes\r");
+            let exit = family.run(faultless());
+            typing.join().unwrap();
+            let directory = family.attempt.paths.role(role);
+            protect(&directory, 0o700);
+            let RoleExit { cleanup, .. } = failed_with_residue(CANCELLED, Fault::Fatal);
+            assert_eq!(exit, RoleExit { cleanup, ..cause }, "{role:?}");
+            let left = fs::read(directory.join(".stage-result.txt")).unwrap();
+            assert_eq!(left, b"approved\n", "{role:?}: the exact staged bytes");
+            for name in [RESULT_FILE, CONFIRMATION_FILE] {
+                assert!(!directory.join(name).exists(), "{role:?}: {name}");
+            }
+            assert_eq!(family.attempt.state(), "Z", "the streams were restored");
+        }
+    }
+
+    #[test]
+    fn tmux_foreground_rechecks_its_lease_behind_the_proposal() {
+        // The second sample behind the installation is the reply. No permit follows it any more.
+        let samples = AtomicUsize::new(0);
+        let is_replying = move |paths: &AttemptPaths| {
+            let is_installed = paths.role(Role::Foreground).join(RESULT_FILE).exists();
+            is_installed && samples.fetch_add(1, Ordering::SeqCst) == 1
+        };
+        let family = watched_family("handfest-job-files", is_replying, END_LEASE);
+        let typing = answer_in_time(&family, b"no\r");
+        assert_eq!(family.run(faultless()), failed(CANCELLED));
+        typing.join().unwrap();
+        family.attempt.require_no_proposal();
+        assert_eq!(
+            family.attempt.state(),
+            "Z",
+            "no end is recorded as finished"
+        );
     }
 }

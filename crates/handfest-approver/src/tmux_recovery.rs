@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use rustix::fs::OFlags;
 
+use super::tmux_control::fresh_token;
 use super::tmux_deadline::{AttemptPaths, Clock, Owner, Role, POLL_INTERVAL};
 use super::tmux_lifetime::{ServerState, StateLock, STATE_FILE};
 use super::tmux_managed::{Channel, Prelude, Record, RoleEnv, RoleFailure, TailProof};
 use super::tmux_managed_cleanup::{
-    await_owner, open_private, role_process, Completion, Dismissal, FinalWait, LeaseProbe,
-    LeaseWatch, SpawnRole, Supervised,
+    await_owner, distinct_challenge, open_private, role_process, Completion, Dismissal, Draw,
+    FinalWait, LeaseProbe, LeaseWatch, SpawnRole, Supervised,
 };
 use super::tmux_modes::{Restoration, StreamSnapshot};
 use super::tmux_stream_identity::FileId;
@@ -25,6 +26,8 @@ pub(crate) struct RecoveryIo {
     pub(crate) channel: Channel,
     pub(crate) streams: OpenStreams,
     pub(crate) spawn_worker: RoleFactory,
+    /// Draws the challenge of the worker.
+    pub(crate) draw: Draw,
 }
 
 /// Entry of the recovery process.
@@ -42,6 +45,7 @@ pub(crate) fn run_recovery(env: RoleEnv) -> u8 {
                 channel,
                 streams: Box::new(standard_streams),
                 spawn_worker: Box::new(|env| role_process(env, Role::Worker)),
+                draw: fresh_token,
             };
             serve_recovery(env, io, &dismissal)
         }
@@ -55,6 +59,7 @@ pub(crate) fn serve_recovery(mut env: RoleEnv, io: RecoveryIo, dismissal: &Dismi
         channel,
         streams,
         spawn_worker,
+        draw,
     } = io;
     let served = Joined::join(&mut env, &channel, dismissal).and_then(|joined| {
         let recovery = Recovery {
@@ -62,7 +67,7 @@ pub(crate) fn serve_recovery(mut env: RoleEnv, io: RecoveryIo, dismissal: &Dismi
             channel: &channel,
             dismissal,
         };
-        let record = recovery.run(joined, streams, spawn_worker)?;
+        let record = recovery.run(joined, streams, spawn_worker, draw)?;
         dismissal.arm(&env)?;
         Ok(record)
     });
@@ -151,6 +156,7 @@ impl Recovery<'_> {
         joined: Joined,
         streams: OpenStreams,
         spawn_worker: RoleFactory,
+        draw: Draw,
     ) -> Result<Record, RoleFailure> {
         let Joined {
             prelude,
@@ -165,7 +171,9 @@ impl Recovery<'_> {
         }
         let streams = self.retain_streams(streams)?;
         let spawn = spawn_worker(self.env);
-        let result = match Supervised::launch(self.env, prelude, spawn, Some(challenge)) {
+        let launched = distinct_challenge(challenge, draw)
+            .and_then(|distinct| Supervised::launch(self.env, prelude, spawn, distinct));
+        let result = match launched {
             Err(failure) => Err(failure),
             Ok(mut worker) => {
                 let result = self.supervise(&mut worker, &mut lease, prelude, challenge);
@@ -277,5 +285,127 @@ fn record_cleanup(state: &Owner<File>) -> Result<(), RoleFailure> {
     match await_owner(&recorded) {
         Some(Ok(())) => Ok(()),
         _ => Err(RoleFailure::failed("popup cleanup could not be recorded")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::os::fd::OwnedFd;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use rustix::fs::OFlags;
+    use rustix::io::Errno;
+
+    use super::*;
+    use crate::tests::{claimed, spawned, Attempt, Child, Peer, Play, Terminal};
+    use crate::tmux::tmux_modes::{DescriptorAdapter, SystemDescriptors};
+
+    /// Runs a recovery with the challenge `A` on `terminal` and returns its report and status.
+    fn recover(
+        attempt: &Attempt,
+        terminal: &Terminal,
+        adapter: Arc<dyn DescriptorAdapter>,
+        change: impl FnOnce(&mut RecoveryIo) + Send + 'static,
+        play: Play,
+        dismissal: Dismissal,
+    ) -> (Vec<Record>, u8) {
+        let (env, streams) = (attempt.env(adapter), terminal.streams());
+        let worker = spawned(attempt, false, play);
+        let child = Child::start(attempt, move |channel| {
+            let mut io = RecoveryIo {
+                channel,
+                streams,
+                spawn_worker: Box::new(move |_| worker),
+                draw: fresh_token,
+            };
+            change(&mut io);
+            serve_recovery(env, io, &dismissal)
+        });
+        child.activate(attempt, b"");
+        child.finish()
+    }
+
+    fn no_worker() -> Play {
+        Box::new(|_: &Peer| panic!("no worker starts"))
+    }
+
+    /// Cannot read the status flags of any stream.
+    struct Unreadable;
+
+    impl DescriptorAdapter for Unreadable {
+        fn flags(&self, _fd: &OwnedFd) -> Result<OFlags, Errno> {
+            Err(Errno::IO)
+        }
+    }
+
+    #[test]
+    fn tmux_recovery_records_no_cleanup_without_the_original_streams() {
+        let system = || Arc::new(SystemDescriptors) as Arc<dyn DescriptorAdapter>;
+        let refuse: fn(&mut RecoveryIo) =
+            |io| io.streams = Box::new(|| Err(io::Error::from(Errno::MFILE)));
+        for (label, adapter, change) in [
+            ("unopened", system(), refuse),
+            ("unreadable", Arc::new(Unreadable), |_| {}),
+        ] {
+            let (attempt, terminal) = (claimed(), Terminal::open());
+            let before = terminal.settings();
+            let dismissal = Dismissal::default();
+            let finished = recover(&attempt, &terminal, adapter, change, no_worker(), dismissal);
+            assert_eq!(finished, (vec![Record::Failed(1)], 1), "{label}");
+            // Without the originals nothing can be compared, so the claim stays as it is.
+            assert_eq!(attempt.state(), "B", "{label}");
+            assert_eq!(terminal.settings(), before, "{label}");
+        }
+    }
+
+    #[test]
+    fn tmux_recovery_never_passes_its_own_challenge_on() {
+        let (attempt, terminal) = (claimed(), Terminal::open());
+        let finished = recover(
+            &attempt,
+            &terminal,
+            Arc::new(SystemDescriptors),
+            |io| io.draw = || Ok([b'A'; 16]),
+            no_worker(),
+            Dismissal::default(),
+        );
+        assert_eq!(finished, (vec![Record::Failed(1)], 1));
+        assert_eq!(attempt.state(), "K", "no worker used the streams");
+    }
+
+    /// Dismisses recovery while it puts the streams back, behind its last regular check.
+    struct Dismissing(Arc<AtomicBool>);
+
+    impl DescriptorAdapter for Dismissing {
+        fn set_flags(&self, fd: &OwnedFd, flags: OFlags) -> Result<(), Errno> {
+            self.0.store(true, Ordering::SeqCst);
+            SystemDescriptors.set_flags(fd, flags)
+        }
+    }
+
+    #[test]
+    fn tmux_recovery_dismissed_during_its_restoration_reports_no_success() {
+        let (attempt, terminal) = (claimed(), Terminal::open());
+        let dismissal = Dismissal::default();
+        let adapter = Dismissing(Arc::clone(&dismissal.cancelled));
+        let play = Box::new(|peer: &Peer| {
+            let prelude = peer.receive(24);
+            peer.send(&[b"L", &prelude[8..]].concat());
+            let activation = peer.receive(17);
+            peer.send(&[b"R", &activation[1..], b"F\0\x01"].concat());
+            0
+        });
+        let finished = recover(
+            &attempt,
+            &terminal,
+            Arc::new(adapter),
+            |_| {},
+            play,
+            dismissal,
+        );
+        let ready = Record::Ready([b'A'; 16]);
+        assert_eq!(finished, (vec![ready, Record::Failed(1)], 1));
+        assert_eq!(attempt.state(), "K", "the cleanup itself was verified");
     }
 }

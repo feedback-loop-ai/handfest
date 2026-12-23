@@ -162,6 +162,43 @@ pub(crate) struct KernelBinding {
     pub(crate) id: FileId,
 }
 
+/// The one registered foreground: its process and the kernel in which that ID has a meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Registration {
+    pub(crate) process: i32,
+    pub(crate) binding: KernelBinding,
+}
+
+impl Registration {
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut record = vec![self.binding.platform];
+        record.extend_from_slice(&self.process.to_be_bytes());
+        record.extend_from_slice(&self.binding.id.device.to_be_bytes());
+        record.extend_from_slice(&self.binding.id.inode.to_be_bytes());
+        record
+    }
+
+    /// Refuses every other length and an ID that names no ordinary process.
+    pub(crate) fn decode(record: &[u8]) -> Option<Self> {
+        let record: &[u8; REGISTRATION_BYTES] = record.try_into().ok()?;
+        let (platform, rest) = record.split_first()?;
+        let (process, rest) = rest.split_first_chunk::<4>()?;
+        let (device, rest) = rest.split_first_chunk::<8>()?;
+        let (inode, _) = rest.split_first_chunk::<8>()?;
+        let process = i32::from_be_bytes(*process);
+        (process > 1).then_some(Self {
+            process,
+            binding: KernelBinding {
+                platform: *platform,
+                id: FileId {
+                    device: u64::from_be_bytes(*device),
+                    inode: u64::from_be_bytes(*inode),
+                },
+            },
+        })
+    }
+}
+
 /// Locally observed binding and whether its host precondition was established.
 #[derive(Debug)]
 pub(crate) struct BindingEvidence {

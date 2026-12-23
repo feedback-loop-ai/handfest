@@ -42,6 +42,16 @@ pub(crate) enum Rollback {
     Incomplete(Fault),
 }
 
+impl Rollback {
+    /// Keeps the first fault of two removals.
+    pub(crate) fn and(self, later: Self) -> Self {
+        match self {
+            Self::Complete => later,
+            Self::Incomplete(_) => self,
+        }
+    }
+}
+
 /// Why a publication stopped before or after its installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
@@ -62,6 +72,11 @@ pub(crate) enum Publication {
 pub(crate) struct Draft<'a> {
     pub(crate) name: &'a str,
     pub(crate) bytes: &'a [u8],
+}
+
+/// Private name under which an entry is staged before its installation.
+pub(crate) fn staged_name(name: &str) -> String {
+    format!(".stage-{name}")
 }
 
 fn stage_error(action: &str, err: impl std::fmt::Display) -> PromptError {
@@ -150,7 +165,7 @@ impl Ledger {
         draft: &Draft<'_>,
         permit: &mut dyn FnMut() -> Result<(), Refusal>,
     ) -> Publication {
-        let staged = format!(".stage-{}", draft.name);
+        let staged = staged_name(draft.name);
         let mut current = staged.as_str();
         let outcome = self
             .create_file(within, &staged, draft.bytes)
@@ -212,10 +227,7 @@ impl Ledger {
         for index in (0..self.entries.len()).rev() {
             let owner = self.entries[index].within.path();
             if within.is_none_or(|within| owner.starts_with(within.path())) {
-                let removal = self.remove_at(index);
-                if result == Rollback::Complete {
-                    result = removal;
-                }
+                result = result.and(self.remove_at(index));
             }
         }
         result

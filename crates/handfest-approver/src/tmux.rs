@@ -135,7 +135,7 @@ mod caller {
     use std::time::Duration;
 
     use super::tmux_attempt::{timed_out, Attempt, Verdict};
-    use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner, Scope};
+    use super::tmux_command::{seal, BoundedCommandOutcome, BoundedCommandRunner, Scope};
     use super::tmux_deadline::{Clock, Tick};
     use super::tmux_lifetime::ServerState;
     use super::tmux_outcome::resolve;
@@ -417,9 +417,10 @@ mod caller {
                 "--timeout-ms",
                 &timeout_ms,
             ];
-            if route.binding.is_none() {
-                // From here on an injected runner may have created a job, whatever it returns.
-                attempt.record_dispatch(Dispatch::Possible);
+            if route.binding.is_none() || !self.runner.is_system(seal::Crate) {
+                // From here on an injected runner may have created a job, whatever it returns and
+                // whichever of its calls it forwards. Only the native sender accounts for its own.
+                attempt.record_dispatch(Dispatch::HandedOff);
             }
             let scope = Rc::new(Scope::popup(attempt, route.binding.clone()));
             let timeout = self.clock.now().until(self.limit);
@@ -434,6 +435,12 @@ mod caller {
 /// canonical WYSIWYS view to a private `0600` file inside a `0700` temporary directory, and floats
 /// a bounded-timeout popup running `handfest-approver --internal-popup-prompt` without ever
 /// invoking a shell or interpolating mandate text into argv.
+///
+/// At most two popups may be open or unaccounted for in one process. A popup whose end leaves no
+/// proof that its job is gone keeps its place until the process ends: a custom runner that returns
+/// an error or a timeout, a popup that is closed from outside, or a client that detaches or cannot
+/// show the popup. After two of them every later prompt is refused with
+/// `tmux server reservation capacity exhausted` until the process is restarted.
 #[derive(Debug, Clone)]
 pub struct TmuxPrompt<R: BoundedCommandRunner = SystemCommandRunner> {
     runner: R,
@@ -467,8 +474,11 @@ impl<R: BoundedCommandRunner> TmuxPrompt<R> {
         self
     }
 
-    /// Overrides the binary path invoked inside `tmux display-popup` (defaults to
-    /// `std::env::current_exe()`).
+    /// Sets the `handfest-approver` executable that runs inside `tmux display-popup`.
+    ///
+    /// The default is `std::env::current_exe()`, which serves the popup only when the current
+    /// process is `handfest-approver` itself. Every other program that embeds this prompt has to
+    /// set the path, because the popup role is private to that executable.
     #[must_use]
     pub fn with_popup_bin(mut self, popup_bin: PathBuf) -> Self {
         self.popup_bin = Some(popup_bin);
@@ -600,7 +610,8 @@ impl<R: BoundedCommandRunner, D: DisplayDetector> AutoPrompt<R, D> {
         self
     }
 
-    /// Overrides the binary path invoked inside `tmux display-popup`.
+    /// Sets the `handfest-approver` executable that runs inside `tmux display-popup`. A program
+    /// other than `handfest-approver` has to set it, as for [`TmuxPrompt::with_popup_bin`].
     #[must_use]
     pub fn with_popup_bin(mut self, popup_bin: PathBuf) -> Self {
         self.popup_bin = Some(popup_bin);

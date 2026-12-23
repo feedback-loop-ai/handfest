@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -15,9 +16,10 @@ use super::tests::{available, isolated_in, preloaded, private_pipe, private_temp
 use super::tmux_control::CLEANUP_GRACE;
 use super::tmux_deadline::Clock;
 use super::tmux_modes::{DescriptorAdapter, SystemDescriptors};
+use super::tmux_namespace::Fault;
 use super::tmux_stage::Rollback;
 use super::tmux_stream_owner::{
-    DirectReport, DirectRun, OpenStreams, StreamAccess, StreamSlot, PROCESS_STREAMS,
+    DirectReport, DirectRun, OpenStreams, Settled, StreamAccess, StreamSlot, PROCESS_STREAMS,
 };
 use super::tmux_terminal::HostPolicy;
 use super::{run_internal_popup_prompt, InternalPopupOutcome};
@@ -278,6 +280,7 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
             // The retained thread still owns the streams. A second request cannot enter.
             let refusal = slot.acquire().unwrap_err();
             assert_eq!(refusal, PromptError::Io(in_use.to_string()), "{step}");
+            assert_eq!(report.streams, None, "{step}: the report says so");
         }
         drop(release);
         let deadline = Instant::now() + LIMIT;
@@ -305,6 +308,7 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
     let started = Instant::now();
     let report = run.decide(access, &paths.display, &paths.result);
     assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut));
+    assert_eq!(report.streams, Some(Settled::Verified), "never used");
     assert!(started.elapsed() < bound);
     assert!(slot.acquire().is_ok());
     drop(release);
@@ -492,6 +496,7 @@ fn popup_direct_expiry_wins_at_every_observation() {
                 let mut pipes = Pipes::answering(answer);
                 let report = pipes.decide(clock, Arc::new(SystemDescriptors));
                 assert_eq!(report.cleanup, Some(Rollback::Complete));
+                assert_eq!(report.streams, Some(Settled::Verified));
                 if report.outcome == Ok(decided) {
                     let late = late.load(Ordering::SeqCst);
                     // The caller may notice a reply that was stamped in time at its next sample.
@@ -539,6 +544,13 @@ fn popup_direct_request_survives_a_lost_owner_without_a_decision() {
         let mut pipes = Pipes::answering(b"yes\n");
         let report = pipes.decide(clock, Arc::new(SystemDescriptors));
         assert_eq!(report.outcome, failed(expected));
+        let unverified = "popup stream restoration is unverified".to_string();
+        let restored = if thread == FILES {
+            Settled::Verified
+        } else {
+            Settled::Failed(unverified)
+        };
+        assert_eq!(report.streams, Some(restored), "{expected}");
         assert!(!pipes.paths.result.exists());
         // Only a request that never used the streams or restored them gives them back.
         assert_eq!(pipes.slot.acquire().is_ok(), thread == FILES, "{expected}");
@@ -573,6 +585,90 @@ fn popup_direct_expiry_reports_an_outstanding_withdrawal() {
     while pipes.has_result() {
         assert!(Instant::now() < deadline, "never withdrawn");
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Expires a publication while its staged file exists in a directory that just turned read-only. The
+/// directory is writable again behind the failed rollback when `recovers`.
+fn expire_while_staged(recovers: bool) -> (Pipes, DirectReport) {
+    let mut pipes = Pipes::answering(b"yes\n");
+    let clock = Clock::controlled(1_000, false);
+    let directory = pipes.paths.result.parent().unwrap().to_path_buf();
+    let (source, samples, passed) = (clock.clone(), AtomicUsize::new(0), AtomicUsize::new(0));
+    let watched = clock.watched(move |name| {
+        if name == STREAMS {
+            progress(&source, &passed);
+        } else if name == FILES {
+            // The display reply, the first permit of the publication, and its reply.
+            match samples.fetch_add(1, Ordering::SeqCst) {
+                1 => {
+                    fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+                    source.advance_to(2_000_000_000);
+                }
+                2 if recovers => {
+                    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+                }
+                _ => {}
+            }
+        }
+    });
+    let report = pipes.decide(watched, Arc::new(SystemDescriptors));
+    (pipes, report)
+}
+
+#[test]
+fn popup_direct_expiry_records_its_failed_cleanup() {
+    for recovers in [false, true] {
+        let (pipes, report) = expire_while_staged(recovers);
+        let expected = DirectReport {
+            outcome: Ok(InternalPopupOutcome::TimedOut),
+            cleanup: Some(Rollback::Incomplete(Fault::Fatal)),
+            streams: Some(Settled::Verified),
+        };
+        assert_eq!(report, expected, "recovers: {recovers}");
+        assert_eq!(report.into_result(), Ok(InternalPopupOutcome::TimedOut));
+        let directory = pipes.paths.result.parent().unwrap();
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!pipes.paths.result.exists());
+        assert_eq!(pipes.has_result(), !recovers, "only the staged file stays");
+        if !recovers {
+            let staged = fs::read(directory.join(".stage-result.txt")).unwrap();
+            assert_eq!(staged, b"approved\n", "the residue is the reported one");
+        }
+    }
+}
+
+#[test]
+fn popup_direct_expiry_records_its_failed_restoration() {
+    // Two calls apply the flags. The deadline passes behind the last of them or during the
+    // restoration, which then fails.
+    for expires_at in [1, 2] {
+        let clock = Clock::controlled(1_000, false);
+        let (source, passed) = (clock.clone(), AtomicUsize::new(0));
+        let watched = clock.watched(move |name| {
+            if name == STREAMS {
+                progress(&source, &passed);
+            }
+        });
+        let adapter = Recorded::new(move |operation, index| {
+            if operation == "set_flags" && index == expires_at {
+                clock.advance_to(2_000_000_000);
+            }
+            (operation == "set_flags" && index >= 2).then_some(Errno::PERM)
+        });
+        let mut pipes = Pipes::answering(b"yes\n");
+        let report = pipes.decide(watched, adapter);
+        let detail = format!("popup stream restoration failed: {}", Errno::PERM);
+        let expected = DirectReport {
+            outcome: Ok(InternalPopupOutcome::TimedOut),
+            cleanup: Some(Rollback::Complete),
+            streams: Some(Settled::Failed(detail)),
+        };
+        assert_eq!(report, expected, "at {expires_at}");
+        assert_eq!(report.into_result(), Ok(InternalPopupOutcome::TimedOut));
+        assert!(!pipes.has_result());
+        let refusal = pipes.slot.acquire().unwrap_err();
+        assert_eq!(refusal, PromptError::Io(LOST.to_string()));
     }
 }
 
@@ -617,6 +713,7 @@ fn popup_refusal_waits_one_cleanup_interval_for_its_restoration() {
         Errno::IO
     );
     assert_eq!(report.outcome, Err(PromptError::Io(expected)));
+    assert_eq!(report.streams, None);
     assert!(
         pipes.slot.acquire().is_err(),
         "the streams are still in use"
@@ -663,6 +760,52 @@ fn popup_direct_request_checks_its_limits_and_paths() {
         assert_eq!(answer(PathBuf::from("answer.txt")), approved);
         let written = fs::read(fixture.join("answer.txt")).unwrap();
         assert_eq!(written, b"approved\n");
+    });
+}
+
+#[test]
+fn popup_shared_buffer_in_use_leaves_the_terminal_untouched() {
+    let test = "tmux::ownership_tests::popup_shared_buffer_in_use_leaves_the_terminal_untouched";
+    isolated_in(test, "held", |_| {
+        let (paths, slot) = (Paths::new(), new_slot());
+        let terminal = Terminal::open(|_| {});
+        let before = terminal.settings();
+        let (locked, is_locked) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let host = std::thread::spawn(move || {
+            let _buffer = io::stdin().lock();
+            locked.send(()).unwrap();
+            let _ = held.recv();
+        });
+        is_locked.recv().unwrap();
+        let access = StreamAccess {
+            reserved: slot.acquire().unwrap(),
+            adapter: Arc::new(SystemDescriptors),
+            open: streams(terminal.duplicate(), terminal.duplicate()),
+            policy: HostPolicy {
+                is_dedicated: false,
+            },
+        };
+        let run = DirectRun::begin(Clock::default(), Duration::from_millis(150)).unwrap();
+        let report = run.decide(access, &paths.display, &paths.result);
+        let expected = DirectReport {
+            outcome: Ok(InternalPopupOutcome::TimedOut),
+            cleanup: Some(Rollback::Complete),
+            streams: None,
+        };
+        assert_eq!(report, expected);
+        // Nobody can put the terminal back while the buffer is held, so nothing may differ.
+        assert_eq!(terminal.settings(), before);
+        drop(release);
+        host.join().unwrap();
+        let deadline = Instant::now() + LIMIT;
+        while slot.acquire().is_err() {
+            assert!(Instant::now() < deadline, "never released");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(terminal.settings(), before);
+        assert_eq!(terminal.shown(), b"", "no display after the expiry");
+        assert!(!paths.result.exists());
     });
 }
 

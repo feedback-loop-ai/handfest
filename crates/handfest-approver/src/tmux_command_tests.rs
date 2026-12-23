@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use handfest_anchors::SystemCommandRunner;
+use handfest_anchors::{AnchorError, CommandOutput, CommandRunner, SystemCommandRunner};
 use rustix::fs::{flock, FlockOperation, OFlags};
 use rustix::io::Errno;
 use rustix::net::{shutdown, Shutdown};
@@ -20,12 +20,12 @@ use rustix::net::{shutdown, Shutdown};
 use super::caller::{run_tmux_prompt, CallerFlow};
 use super::no_prompt_available;
 use super::outcome_tests::{Route, ROUTES};
-use super::tests::{isolated_in, make_fifo, private_directory, sample_view, Job};
+use super::tests::{free_slots, isolated_in, make_fifo, private_directory, sample_view, Job};
 use super::tmux_attempt::{denied, timed_out, Attempt, Verdict};
 use super::tmux_command::{BoundedCommandOutcome, BoundedCommandRunner, Scope};
 use super::tmux_control::{send_protected, SLOT_OFFSET};
 use super::tmux_deadline::{Clock, Tick};
-use super::tmux_lifetime::{ServerState, LIFETIME_FILE};
+use super::tmux_lifetime::{ServerState, StateLock, LIFETIME_FILE, STATE_FILE};
 use super::tmux_protocol::{
     encode_program, fresh_tag, parse_native_clients, submission_args, Transcript,
     NATIVE_CLIENT_FORMAT,
@@ -120,6 +120,9 @@ leave
 
 /// Fails to connect.
 const UNCONNECTED: &str = "leave\n";
+
+/// Fails to connect and leaves nothing behind that holds its streams.
+const REFUSED: &str = "cat \"$D/diagnostic\" >&2\nexit 1\n";
 
 /// Starts the submitted popup and ends together with it.
 const CANCELLED_POPUP: &str = r#"
@@ -432,6 +435,17 @@ impl Timeline<'_> {
         });
     }
 
+    /// Lets the controlled time pass from `from` on until the caller is back.
+    fn pass_from(&self, from: u64) {
+        let mut offset = from;
+        while !self.returned.load(Ordering::SeqCst) {
+            assert!(offset < from + 9_000, "never returned");
+            self.at(offset);
+            offset += 1;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn await_return(&self) {
         eventually("caller return", || self.returned.load(Ordering::SeqCst));
     }
@@ -446,6 +460,7 @@ fn run(
     drive: impl FnOnce(&Timeline<'_>) + Send,
 ) -> Verdict {
     run_as(
+        &SystemCommandRunner,
         route,
         fake,
         pool,
@@ -456,6 +471,7 @@ fn run(
 }
 
 fn run_as(
+    runner: &impl BoundedCommandRunner,
     route: Route,
     fake: &Fake,
     pool: &'static ServerPool,
@@ -475,8 +491,7 @@ fn run_as(
     std::thread::scope(|scope| {
         let driver = scope.spawn(move || drive(&timeline));
         let limit = Tick::from_ns((ORIGIN + limit_ms) * MS);
-        let runner = SystemCommandRunner;
-        let mut flow = CallerFlow::new(&runner, Some(&popup_bin), &view, clock, limit);
+        let mut flow = CallerFlow::new(runner, Some(&popup_bin), &view, clock, limit);
         flow.storage = fake.storage();
         flow.pool = pool;
         let outcome = run_tmux_prompt(&flow, |err| match route {
@@ -960,6 +975,100 @@ fn tmux_popup_status_is_separate_from_a_failed_submission() {
             assert_eq!(failure.run(route, fixture.clone()), command_failed(detail));
         }
     });
+}
+
+/// Runner of an embedding program in front of the system runner. It forwards everything except what
+/// `popup` answers itself.
+struct Wrapper {
+    popup: OwnPopup,
+}
+
+type OwnPopup = fn(&[&str], Duration) -> BoundedCommandOutcome;
+
+impl CommandRunner for Wrapper {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        _stdin: &[u8],
+    ) -> Result<CommandOutput, AnchorError> {
+        panic!("unexpected unbounded run of {program} {args:?}");
+    }
+}
+
+impl BoundedCommandRunner for Wrapper {
+    fn run_bounded(
+        &self,
+        program: &str,
+        args: &[&str],
+        timeout: Duration,
+    ) -> BoundedCommandOutcome {
+        assert_eq!(program, "tmux");
+        if args[0] == "display-popup" {
+            (self.popup)(args, timeout)
+        } else {
+            SystemCommandRunner.run_bounded(program, args, timeout)
+        }
+    }
+}
+
+/// The wrapper created a popup of its own and then lost it.
+fn lose_own_popup(_: &[&str], _: Duration) -> BoundedCommandOutcome {
+    BoundedCommandOutcome::Completed(Err(AnchorError::CommandIo {
+        program: "tmux".to_string(),
+        detail: "fixture lost its popup".to_string(),
+    }))
+}
+
+fn expire_own_popup(_: &[&str], _: Duration) -> BoundedCommandOutcome {
+    BoundedCommandOutcome::TimedOut
+}
+
+/// Nobody outside the wrapper knows what it did before it forwarded the popup.
+fn forward_popup(args: &[&str], timeout: Duration) -> BoundedCommandOutcome {
+    SystemCommandRunner.run_bounded("tmux", args, timeout)
+}
+
+#[test]
+fn tmux_wrapped_system_runner_keeps_its_possible_jobs() {
+    let test = "tmux::command_tests::tmux_wrapped_system_runner_keeps_its_possible_jobs";
+    let cases: [(&str, OwnPopup, usize, Verdict); 3] = [
+        (
+            "error",
+            lose_own_popup,
+            0,
+            command_failed("failed to run 'tmux': fixture lost its popup"),
+        ),
+        ("timeout", expire_own_popup, 0, timed_out()),
+        (
+            "forwarded",
+            forward_popup,
+            1,
+            command_failed(UNCONNECTED_DETAIL),
+        ),
+    ];
+    for (label, popup, submissions, expected) in cases {
+        let runner = Wrapper { popup };
+        isolated_in(test, label, |fixture| {
+            let (pool, popup_bin) = (new_pool(), "/fixture/handfest-approver");
+            for route in ROUTES {
+                let fake = Fake::new(fixture.clone(), REFUSED);
+                fake.set("diagnostic", UNCONNECTED_TEXT);
+                let drive = |timeline: &Timeline<'_>| timeline.pass_from(1);
+                let outcome = run_as(&runner, route, &fake, pool, 10_000, popup_bin, drive);
+                assert_eq!(outcome, expected, "{route:?}");
+                // The native discovery ran, so the attempt had a client of its own.
+                assert_eq!(fake.calls("discovery"), 1);
+                assert_eq!(fake.calls("submission"), submissions);
+            }
+            assert_eq!(free_slots(pool), 0, "both possible jobs stay charged");
+            let fake = Fake::new(fixture, HEALTHY);
+            let refused = run(Route::Explicit, &fake, pool, 10_000, |_| {});
+            let exhausted = "tmux server reservation capacity exhausted".to_string();
+            assert_eq!(refused, Err(PromptError::Io(exhausted)));
+            assert_eq!(fake.calls("submission"), 0);
+        });
+    }
 }
 
 /// Replaces the sender of the calling thread until the guard is gone.
@@ -1525,7 +1634,8 @@ fn tmux_submission_arguments_and_program_are_exact() {
         let popup_bin = "/fixture/a b;#{pid}\"$X\\'~é";
         let fake = Fake::new(fixture, HEALTHY);
         let drive = |_: &Timeline<'_>| finish_job(&fake, b"approved\n");
-        let outcome = run_as(route, &fake, new_pool(), 10_000, popup_bin, drive);
+        let runner = SystemCommandRunner;
+        let outcome = run_as(&runner, route, &fake, new_pool(), 10_000, popup_bin, drive);
         assert_eq!(outcome, Ok(ApprovalOutcome::Approved));
         let argv = fake.read("argv");
         let argv: Vec<&str> = argv.trim_end_matches('\0').split('\0').collect();
@@ -1683,6 +1793,25 @@ fn tmux_success_needs_its_program_status_and_time() {
         let detail = "popup client ended with an incomplete transcript";
         assert_eq!(outcome, failed(detail));
         eventually("returned slot", || charged(pool) == "ServerPool(0)");
+    });
+    on_both_routes(test, "no_admission", |route, fixture| {
+        // The client reports a complete popup whose admission is still outstanding.
+        let (fake, pool) = (Fake::new(fixture, HEALTHY), new_pool());
+        fake.set("hold-ready", "");
+        let outcome = run(route, &fake, pool, 10_000, |timeline| {
+            let watch = Watch::start(&fake);
+            let record = fake.job().expect("one attempt").open(STATE_FILE);
+            let contended = StateLock::try_acquire(&record).unwrap();
+            fake.release("ready");
+            eventually("start", || fake.has("started"));
+            fake.release("job");
+            watch.await_cutoff(0);
+            assert_eq!(contended.state(), Some(ServerState::Waiting));
+            drop(contended);
+            timeline.pass_from(1);
+        });
+        let detail = "popup client ended with an incomplete transcript";
+        assert_eq!(outcome, failed(detail));
     });
     on_both_routes(test, "unobserved_status", |route, fixture| {
         let fake = Fake::new(fixture, HEALTHY);

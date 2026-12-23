@@ -13,15 +13,16 @@ use rustix::fs::{fstat, FileType, OFlags};
 use rustix::io::Errno;
 
 use super::tmux_control::send_protected;
+use super::tmux_deadline::paths::{CONFIRMATION_FILE, DISPLAY_FILE, RESULT_FILE};
 use super::tmux_deadline::{AttemptPaths, Clock, Owner, Pending, PopupPaths, Role, Tick};
 use super::tmux_foreground::run_foreground;
 use super::tmux_input::PopupDecision;
 use super::tmux_lifetime::ExclusiveLock;
 use super::tmux_managed_cleanup::{open_private, LeaseProbe};
 use super::tmux_modes::DescriptorAdapter;
-use super::tmux_namespace::{read_display, Directory};
+use super::tmux_namespace::{read_display, Directory, Fault};
 use super::tmux_recovery::run_recovery;
-use super::tmux_stage::{Draft, Ledger, Publication, Refusal};
+use super::tmux_stage::{Draft, Ledger, Publication, Refusal, Rollback};
 use super::tmux_stream_identity::FileId;
 use super::tmux_stream_owner::{
     run_ordinary, standard_streams, OpenStreams, Settled, StreamAccess, StreamSlot, StreamTask,
@@ -34,9 +35,6 @@ use crate::prompt::{InternalPopupOutcome, PromptError};
 pub(crate) const EXPIRED_STATUS: u8 = 143;
 const FAILED_STATUS: u8 = 1;
 
-pub(crate) const RESULT_FILE: &str = "result.txt";
-pub(crate) const DISPLAY_FILE: &str = "display.txt";
-pub(crate) const CONFIRMATION_FILE: &str = "confirmed.v1";
 pub(crate) const WORKER_LOCK_FILE: &str = "worker.lock";
 
 const DEDICATED: HostPolicy = HostPolicy { is_dedicated: true };
@@ -46,6 +44,19 @@ const DEDICATED: HostPolicy = HostPolicy { is_dedicated: true };
 pub(crate) struct RoleExit {
     pub(crate) status: u8,
     pub(crate) diagnostic: Option<String>,
+    /// First cleanup result of the private entries. An expiry stays silent about a fault, so this
+    /// is its only record beside the entry that is still in place.
+    pub(crate) cleanup: Rollback,
+}
+
+impl RoleExit {
+    pub(crate) const fn silent(status: u8) -> Self {
+        Self {
+            status,
+            diagnostic: None,
+            cleanup: Rollback::Complete,
+        }
+    }
 }
 
 /// First cause that ends a role without success.
@@ -54,6 +65,8 @@ pub(crate) enum RoleFailure {
     Expired,
     Cancelled,
     Failed(String),
+    /// The cause, and why its cleanup left a private entry in place.
+    Residue(Box<Self>, Fault),
 }
 
 impl RoleFailure {
@@ -61,22 +74,43 @@ impl RoleFailure {
         Self::Failed(err.to_string())
     }
 
-    pub(crate) const fn status(&self) -> u8 {
+    /// Records the first cleanup fault beside the cause and never in its place.
+    pub(crate) fn with_cleanup(self, rollback: Rollback) -> Self {
+        match (self, rollback) {
+            (recorded @ Self::Residue(..), _) => recorded,
+            (cause, Rollback::Complete) => cause,
+            (cause, Rollback::Incomplete(fault)) => Self::Residue(Box::new(cause), fault),
+        }
+    }
+
+    pub(crate) fn status(&self) -> u8 {
         match self {
             Self::Expired => EXPIRED_STATUS,
             Self::Cancelled | Self::Failed(_) => FAILED_STATUS,
+            Self::Residue(cause, _) => cause.status(),
         }
     }
 
     /// Exit of the foreground, the only role whose standard error reaches an operator.
     pub(crate) fn into_exit(self) -> RoleExit {
+        let silent = RoleExit::silent(self.status());
+        let diagnostic = match self {
+            Self::Expired => return silent,
+            Self::Cancelled => "handfest popup cancelled".to_string(),
+            Self::Failed(detail) => detail,
+            Self::Residue(cause, fault) => {
+                let RoleExit { diagnostic, .. } = cause.into_exit();
+                let explain = |cause| format!("{cause}; private cleanup incomplete: {fault:?}");
+                return RoleExit {
+                    diagnostic: diagnostic.map(explain),
+                    cleanup: Rollback::Incomplete(fault),
+                    ..silent
+                };
+            }
+        };
         RoleExit {
-            status: self.status(),
-            diagnostic: match self {
-                Self::Expired => None,
-                Self::Cancelled => Some("handfest popup cancelled".to_string()),
-                Self::Failed(detail) => Some(detail),
-            },
+            diagnostic: Some(diagnostic),
+            ..silent
         }
     }
 }
@@ -96,10 +130,7 @@ pub(crate) fn dispatch(
     result: &Path,
     timeout: Duration,
 ) -> Result<RoleExit, PromptError> {
-    let silent = |status| RoleExit {
-        status,
-        diagnostic: None,
-    };
+    let silent = RoleExit::silent;
     match PopupPaths::classify(display, result)? {
         PopupPaths::Ordinary => {
             run_ordinary(display, result, timeout, DEDICATED).map(|outcome| match outcome {
@@ -434,16 +465,8 @@ pub(crate) fn withheld(decision: &PopupDecision) -> RoleFailure {
     }
 }
 
-/// Exact private evidence that accompanies an approval of `role`.
-pub(crate) fn confirmation(paths: &AttemptPaths, role: &str) -> Vec<u8> {
-    format!(
-        "handfest-confirm-v1\n{}\n{role}\napproved\n",
-        paths.basename()
-    )
-    .into_bytes()
-}
-
-/// Installs `decision` and, for an approval, the confirmation of `role`. A failure removes both.
+/// Installs `decision` and, for an approval, its confirmation. A failure removes both and keeps the
+/// result of that removal beside its cause.
 pub(crate) fn stage_decision(
     ledger: &mut Ledger,
     directory: &Arc<Directory>,
@@ -463,14 +486,13 @@ pub(crate) fn stage_decision(
         if let Publication::RolledBack(refusal, rollback) =
             ledger.publish(directory, &draft, permit)
         {
-            let earlier = ledger.remove(directory, RESULT_FILE);
-            return Err(match refusal {
+            let cause = match refusal {
                 Refusal::Expired => RoleFailure::Expired,
                 Refusal::Revoked => RoleFailure::Cancelled,
-                Refusal::Failed(detail) => {
-                    RoleFailure::Failed(format!("{detail} (cleanup: {rollback:?}, {earlier:?})"))
-                }
-            });
+                Refusal::Failed(detail) => RoleFailure::Failed(detail),
+            };
+            let earlier = ledger.remove(directory, RESULT_FILE);
+            return Err(cause.with_cleanup(rollback.and(earlier)));
         }
     }
     Ok(())
@@ -537,7 +559,9 @@ pub(crate) fn serve_worker(mut env: RoleEnv, io: WorkerIo) -> u8 {
         Ok(record) => (record, 0),
         Err(failure) => (Record::Failed(failure.status()), failure.status()),
     };
-    // A lost parent leaves an incomplete transcript, which never counts as success.
+    // The channel carries no cleanup fault. The foreground lists the entries that a worker left,
+    // removes them and reports what stays. A lost parent leaves an incomplete transcript, which
+    // never counts as success.
     match channel.report(record) {
         Ok(()) => status,
         Err(failure) => status.max(failure.status()),
@@ -619,7 +643,7 @@ impl Worker {
     fn complete(&self, decision: PopupDecision, settled: &Settled) -> Result<Record, RoleFailure> {
         let bytes = decision.bytes().ok_or_else(|| withheld(&decision))?;
         let evidence =
-            (decision == PopupDecision::Approved).then(|| confirmation(&self.env.paths, "worker"));
+            (decision == PopupDecision::Approved).then(|| self.env.paths.confirmation("worker"));
         let (clock, limit) = (self.env.clock.clone(), self.env.limit);
         let directory = self.env.paths.role(Role::Worker);
         let staged = self.files.request(&self.env.clock, move |files| {
@@ -682,5 +706,76 @@ impl WorkerFiles {
             }
         };
         stage_decision(ledger, &directory, decision, evidence, &mut permit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// Stages an approval whose permit number `stop` answers `refusal` once the directory has
+    /// `mode`. Returns the failure and the names that are left.
+    fn stage_until(stop: usize, refusal: &Refusal, mode: u32) -> (RoleFailure, Vec<String>) {
+        let base = tempfile::TempDir::new().unwrap();
+        let path = base.path().canonicalize().unwrap();
+        let protect = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        protect(0o700);
+        let directory = Arc::new(open_private(&path).unwrap());
+        let mut asked = 0;
+        let mut permit = || {
+            asked += 1;
+            if asked < stop {
+                return Ok(());
+            }
+            protect(mode);
+            Err(refusal.clone())
+        };
+        let (mut ledger, evidence) = (Ledger::default(), Some(&b"evidence"[..]));
+        let staged = stage_decision(&mut ledger, &directory, b"x", evidence, &mut permit);
+        protect(0o700);
+        let entries = fs::read_dir(&path).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (staged.unwrap_err(), names)
+    }
+
+    #[test]
+    fn tmux_staging_failure_keeps_its_cause_and_its_cleanup() {
+        // Permits 1 and 2 surround the result, 3 and 4 the confirmation.
+        let left: [&[&str]; 4] = [
+            &[".stage-result.txt"],
+            &["result.txt"],
+            &[".stage-confirmed.v1", "result.txt"],
+            &["confirmed.v1", "result.txt"],
+        ];
+        for (index, left) in left.into_iter().enumerate() {
+            for (refusal, cause) in [
+                (Refusal::Expired, RoleFailure::Expired),
+                (Refusal::Revoked, RoleFailure::Cancelled),
+                (Refusal::Failed("x".into()), RoleFailure::failed("x")),
+            ] {
+                let (failure, names) = stage_until(index + 1, &refusal, 0o700);
+                assert_eq!((failure, names), (cause.clone(), Vec::new()));
+                let (failure, names) = stage_until(index + 1, &refusal, 0o500);
+                let residue = RoleFailure::Residue(Box::new(cause), Fault::Fatal);
+                assert_eq!(failure, residue, "{left:?}");
+                assert_eq!(names, left);
+            }
+        }
+    }
+
+    #[test]
+    fn tmux_role_failure_records_the_first_cleanup_fault() {
+        let recorded = RoleFailure::Expired
+            .with_cleanup(Rollback::Incomplete(Fault::Foreign))
+            .with_cleanup(Rollback::Incomplete(Fault::Fatal));
+        let cleanup = Rollback::Incomplete(Fault::Foreign);
+        let silent = RoleExit::silent(EXPIRED_STATUS);
+        assert_eq!(recorded.into_exit(), RoleExit { cleanup, ..silent });
     }
 }

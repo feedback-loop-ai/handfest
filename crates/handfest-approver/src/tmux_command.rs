@@ -26,6 +26,20 @@ pub enum BoundedCommandOutcome {
 pub trait BoundedCommandRunner: CommandRunner {
     fn run_bounded(&self, program: &str, args: &[&str], timeout: Duration)
         -> BoundedCommandOutcome;
+
+    /// Whether every call is the system runner itself, without foreign code in between. No other
+    /// crate can name the argument, so none can answer or ask this for its own runner.
+    #[doc(hidden)]
+    fn is_system(&self, _: seal::Crate) -> bool {
+        false
+    }
+}
+
+pub(crate) mod seal {
+    //! Keeps a provided trait method private to this crate.
+
+    #[derive(Debug, Clone, Copy)]
+    pub struct Crate;
 }
 
 impl BoundedCommandRunner for SystemCommandRunner {
@@ -40,6 +54,10 @@ impl BoundedCommandRunner for SystemCommandRunner {
             return scope.run_system(program, args, timeout);
         }
         system_command(program, args, Clock::default(), timeout).run()
+    }
+
+    fn is_system(&self, _: seal::Crate) -> bool {
+        true
     }
 }
 

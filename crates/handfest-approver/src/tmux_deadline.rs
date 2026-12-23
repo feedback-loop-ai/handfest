@@ -210,13 +210,18 @@ impl<T> Observed<T> {
         &self.value
     }
 
-    /// Yields the value only when it was observed strictly before `limit`.
-    pub(crate) fn admit(self, limit: Tick) -> Result<T, Expired> {
+    /// Separates a value observed strictly before `limit` from a late one.
+    pub(crate) fn split(self, limit: Tick) -> Result<T, T> {
         if self.at.is_before(limit) {
             Ok(self.value)
         } else {
-            Err(Expired)
+            Err(self.value)
         }
+    }
+
+    /// Yields the value only when it was observed strictly before `limit`.
+    pub(crate) fn admit(self, limit: Tick) -> Result<T, Expired> {
+        self.split(limit).map_err(|_| Expired)
     }
 }
 
@@ -296,7 +301,6 @@ impl<S: Send + 'static> Owner<S> {
 
 impl<T> Pending<T> {
     /// Takes the reply when it already arrived. `Err` reports a lost owner.
-    #[cfg(unix)]
     pub(crate) fn poll(&self) -> Result<Option<Observed<T>>, Expired> {
         match self.reply.try_recv() {
             Ok(observed) => Ok(Some(observed)),
@@ -305,20 +309,27 @@ impl<T> Pending<T> {
         }
     }
 
-    /// Waits until the reply arrives or `limit` is reached.
-    pub(crate) fn wait(&self, clock: &Clock, limit: Tick) -> Waited<T> {
+    /// Waits until the reply arrives or `limit` is reached. A late reply keeps its stamp.
+    pub(crate) fn observe(
+        &self,
+        clock: &Clock,
+        limit: Tick,
+    ) -> Result<Option<Observed<T>>, Expired> {
         loop {
-            match self.reply.try_recv() {
-                Ok(observed) => {
-                    return observed.admit(limit).map_or(Waited::Expired, Waited::Ready)
-                }
-                Err(mpsc::TryRecvError::Disconnected) => return Waited::Lost,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-            if !clock.now().is_before(limit) {
-                return Waited::Expired;
+            let arrived = self.poll()?;
+            if arrived.is_some() || !clock.now().is_before(limit) {
+                return Ok(arrived);
             }
             clock.pause(limit);
+        }
+    }
+
+    /// Waits as [`Self::observe`] and yields only a reply in time.
+    pub(crate) fn wait(&self, clock: &Clock, limit: Tick) -> Waited<T> {
+        match self.observe(clock, limit) {
+            Ok(Some(observed)) => observed.admit(limit).map_or(Waited::Expired, Waited::Ready),
+            Ok(None) => Waited::Expired,
+            Err(_) => Waited::Lost,
         }
     }
 }
@@ -339,6 +350,11 @@ pub(crate) mod paths {
 
     pub(crate) const ATTEMPT_PREFIX: &str = "handfest-tmux-v1-";
     pub(crate) const PARENT_PREFIX: &str = "handfest-private-";
+
+    pub(crate) const DISPLAY_FILE: &str = "display.txt";
+    pub(crate) const RESULT_FILE: &str = "result.txt";
+    /// Private evidence beside an approving result.
+    pub(crate) const CONFIRMATION_FILE: &str = "confirmed.v1";
 
     /// Managed process role selected by the exact directory below the attempt root.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,6 +426,12 @@ pub(crate) mod paths {
         pub(crate) fn role(&self, role: Role) -> PathBuf {
             self.root().join(role.directory())
         }
+
+        /// Exact private evidence that accompanies an approval of `role`.
+        pub(crate) fn confirmation(&self, role: &str) -> Vec<u8> {
+            let basename = &self.basename;
+            format!("handfest-confirm-v1\n{basename}\n{role}\napproved\n").into_bytes()
+        }
     }
 
     impl PopupPaths {
@@ -420,8 +442,8 @@ pub(crate) mod paths {
                 return Ok(Self::Ordinary);
             }
             let directory = display.parent().unwrap_or(display);
-            if display.as_os_str() != directory.join("display.txt").as_os_str()
-                || result.as_os_str() != directory.join("result.txt").as_os_str()
+            if display.as_os_str() != directory.join(DISPLAY_FILE).as_os_str()
+                || result.as_os_str() != directory.join(RESULT_FILE).as_os_str()
             {
                 return Err(refused("role needs its exact display and result siblings"));
             }

@@ -17,6 +17,9 @@ use crate::prompt::PromptError;
 /// Interval after the first terminal event during which synchronous cleanup may still be awaited.
 pub(crate) const CLEANUP_GRACE: Duration = Duration::from_millis(250);
 
+/// Name of the control record below the attempt root.
+pub(crate) const CONTROL_FILE: &str = "control";
+
 const MAGIC: &[u8; 8] = b"HFCTRL2\n";
 /// Offset of the 16-byte slot holding E and C.
 pub(crate) const SLOT_OFFSET: usize = 16;

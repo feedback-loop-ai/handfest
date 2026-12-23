@@ -95,9 +95,17 @@ fn write_private(path: &Path, bytes: &[u8]) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("fix mode");
 }
 
+/// Process ID that belonged to an already reaped child.
+fn finished_process() -> i32 {
+    let mut finished = Command::new("true").spawn().expect("start placeholder job");
+    let process = i32::try_from(finished.id()).expect("process id");
+    finished.wait().expect("reap placeholder job");
+    process
+}
+
 /// Plays a cooperative foreground that finished with `decision` and exited: records `N -> B -> K
-/// -> F`, registers an already reaped process and writes the evidence of an approval.
-fn complete_managed_job(display: &Path, decision: &[u8]) {
+/// -> F`, registers the reaped `process` and writes the evidence of an approval.
+fn complete_managed_job(display: &Path, decision: &[u8], process: i32) {
     use rustix::fs::{flock, FlockOperation};
     use std::os::unix::fs::{FileExt, MetadataExt};
 
@@ -112,9 +120,6 @@ fn complete_managed_job(display: &Path, decision: &[u8]) {
         flock(&file, FlockOperation::LockExclusive).expect("lock record");
         file
     };
-    let mut finished = Command::new("true").spawn().expect("start placeholder job");
-    let process = i32::try_from(finished.id()).expect("process id");
-    finished.wait().expect("reap placeholder job");
     let lifetime = open("foreground.lock");
     let (platform, bound) = if cfg!(target_os = "macos") {
         (2, lifetime.metadata().expect("lifetime metadata"))
@@ -269,6 +274,8 @@ fn popup_step_write_result(
     exit_result: Result<(), AnchorError>,
     captured_dir: Option<Arc<Mutex<Option<PathBuf>>>>,
 ) -> RunnerHook {
+    // Starting a program is slow under load and is no part of the prompt that a test measures.
+    let process = finished_process();
     Box::new(move |program, args| {
         assert_eq!(program, "tmux");
         assert_eq!(args[0], "display-popup");
@@ -317,7 +324,7 @@ fn popup_step_write_result(
         match files {
             JobFiles::Missing => {}
             JobFiles::Bare(bytes) => write_private(result_path, bytes),
-            JobFiles::Managed(bytes) => complete_managed_job(display_path, bytes),
+            JobFiles::Managed(bytes) => complete_managed_job(display_path, bytes, process),
         }
         exit_result.clone().map(|()| CommandOutput {
             stdout: Vec::new(),
@@ -902,7 +909,7 @@ fn pass_remaining_budget() {
             assert_eq!(args[sep + 7], "--timeout-ms");
             let ms: u64 = args[sep + 8].parse().expect("u64 timeout-ms");
             *observed_clone.lock().unwrap() = Some(ms);
-            complete_managed_job(Path::new(args[sep + 4]), b"approved\n");
+            complete_managed_job(Path::new(args[sep + 4]), b"approved\n", finished_process());
             Ok(CommandOutput {
                 stdout: Vec::new(),
                 stderr: Vec::new(),

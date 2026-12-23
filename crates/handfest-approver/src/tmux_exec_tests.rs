@@ -18,7 +18,7 @@ use rustix::net::{shutdown, Shutdown};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcgetattr, LocalModes, Termios};
 
-use super::tmux::tmux_control::{connected_pair, encode_control, send_protected};
+use super::tmux::tmux_control::{connected_pair, encode_control, fresh_token, send_protected};
 use super::tmux::tmux_deadline::{AttemptPaths, Clock, Role, Tick};
 use super::tmux::tmux_foreground::{serve_foreground, ForegroundIo};
 use super::tmux::tmux_managed::{
@@ -27,7 +27,9 @@ use super::tmux::tmux_managed::{
 };
 use super::tmux::tmux_managed_cleanup::{Dismissal, RoleChild, SpawnRole};
 use super::tmux::tmux_modes::{DescriptorAdapter, Restoration, StreamSnapshot, SystemDescriptors};
+use super::tmux::tmux_namespace::Fault;
 use super::tmux::tmux_recovery::{serve_recovery, RecoveryIo, RoleFactory};
+use super::tmux::tmux_stage::Rollback;
 use super::tmux::tmux_stream_owner::{OpenStreams, StreamSlot};
 use super::*;
 
@@ -381,20 +383,20 @@ impl Attempt {
         (names, result)
     }
 
-    fn require_no_proposal(&self) {
+    pub(super) fn require_no_proposal(&self) {
         let (names, _) = self.proposal();
         assert_eq!(names, ["display.txt"], "no proposal and no role entry");
     }
 }
 
 /// Disposable terminal whose slave serves every role.
-struct Terminal {
+pub(super) struct Terminal {
     master: OwnedFd,
     slave: OwnedFd,
 }
 
 impl Terminal {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
@@ -407,7 +409,7 @@ impl Terminal {
         Self { master, slave }
     }
 
-    fn streams(&self) -> OpenStreams {
+    pub(super) fn streams(&self) -> OpenStreams {
         let (input, output) = (self.slave.try_clone(), self.slave.try_clone());
         Box::new(move || Ok((input?, output?)))
     }
@@ -416,7 +418,7 @@ impl Terminal {
         fcntl_getfl(&self.slave).unwrap()
     }
 
-    fn settings(&self) -> String {
+    pub(super) fn settings(&self) -> String {
         format!("{:?} {:?}", tcgetattr(&self.slave).unwrap(), self.flags())
     }
 
@@ -445,7 +447,7 @@ impl Terminal {
 }
 
 /// Terminal operations of one role with injected faults.
-struct Faulty {
+pub(super) struct Faulty {
     /// Shared by all roles: once the terminal is lost it stays lost.
     lost: Arc<AtomicBool>,
     errno: Errno,
@@ -596,9 +598,9 @@ fn tapped(parent: OwnedFd, records: Transcript) -> OwnedFd {
 }
 
 /// All three production stages over private sockets on one disposable terminal.
-struct Family {
-    attempt: Attempt,
-    terminal: Terminal,
+pub(super) struct Family {
+    pub(super) attempt: Attempt,
+    pub(super) terminal: Terminal,
     dismissal: Dismissal,
     worker: Transcript,
     recovery: Transcript,
@@ -619,7 +621,7 @@ impl Family {
     }
 
     /// Runs the job with one adapter for the foreground, recovery and worker.
-    fn run(&self, adapters: [Faulty; 3]) -> RoleExit {
+    pub(super) fn run(&self, adapters: [Faulty; 3]) -> RoleExit {
         let [foreground, recovery, worker] = adapters.map(Arc::new);
         let (recovery_env, worker_env) = (self.attempt.env(recovery), self.attempt.env(worker));
         let (recovery_streams, worker_streams) = (self.terminal.streams(), self.terminal.streams());
@@ -642,6 +644,7 @@ impl Family {
                         channel,
                         streams: recovery_streams,
                         spawn_worker: Box::new(spawn_worker),
+                        draw: fresh_token,
                     };
                     serve_recovery(recovery_env, io, &Dismissal::default())
                 }))
@@ -665,15 +668,12 @@ impl Family {
 }
 
 /// Three adapters without a fault, in the order of [`Family::run`].
-fn faultless() -> [Faulty; 3] {
+pub(super) fn faultless() -> [Faulty; 3] {
     let lost = Arc::new(AtomicBool::new(false));
     [Errno::IO; 3].map(|errno| Faulty::new(&lost, errno))
 }
 
-const SUCCESS: RoleExit = RoleExit {
-    status: 0,
-    diagnostic: None,
-};
+const SUCCESS: RoleExit = RoleExit::silent(0);
 
 /// Role that finds the terminal gone first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -997,19 +997,19 @@ fn tmux_failed_termios_still_restores_flags() {
 }
 
 /// Test side of one private channel. It plays a role that departs from the protocol.
-struct Peer {
+pub(super) struct Peer {
     channel: OwnedFd,
-    paths: AttemptPaths,
+    pub(super) paths: AttemptPaths,
 }
 
 impl Peer {
-    fn send(&self, bytes: &[u8]) {
+    pub(super) fn send(&self, bytes: &[u8]) {
         // A production role that already refused the peer may have closed the channel.
         let _ = send_protected(&self.channel, bytes);
     }
 
     /// Reads exactly `length` bytes, or less at a hangup.
-    fn receive(&self, length: usize) -> Vec<u8> {
+    pub(super) fn receive(&self, length: usize) -> Vec<u8> {
         let mut bytes = Vec::new();
         while bytes.len() < length {
             let mut chunk = vec![0; length - bytes.len()];
@@ -1098,10 +1098,10 @@ impl RoleChild for Vanished {
     }
 }
 
-type Play = Box<dyn FnOnce(&Peer) -> u8 + Send>;
+pub(super) type Play = Box<dyn FnOnce(&Peer) -> u8 + Send>;
 
 /// Role process that is played by `play`.
-fn spawned(attempt: &Attempt, vanishes: bool, play: Play) -> SpawnRole {
+pub(super) fn spawned(attempt: &Attempt, vanishes: bool, play: Play) -> SpawnRole {
     let paths = attempt.paths.clone();
     Box::new(move |channel| {
         let peer = Peer { channel, paths };
@@ -1141,19 +1141,24 @@ fn against_recovery(attempt: &Attempt, vanishes: bool, play: Play) -> RoleExit {
     exit
 }
 
-fn failed(detail: &str) -> RoleExit {
+pub(super) fn failed(detail: &str) -> RoleExit {
     RoleExit {
-        status: 1,
         diagnostic: Some(detail.to_string()),
+        ..RoleExit::silent(1)
     }
 }
 
-const EXPIRED: RoleExit = RoleExit {
-    status: 143,
-    diagnostic: None,
-};
+/// Exit of a role with `cause` that had to leave a private entry in place.
+pub(super) fn failed_with_residue(cause: &str, fault: Fault) -> RoleExit {
+    RoleExit {
+        cleanup: Rollback::Incomplete(fault),
+        ..failed(&format!("{cause}; private cleanup incomplete: {fault:?}"))
+    }
+}
+
+pub(super) const EXPIRED: RoleExit = RoleExit::silent(143);
 const OUT_OF_ORDER: &str = "popup role reported out of order";
-const CANCELLED: &str = "handfest popup cancelled";
+pub(super) const CANCELLED: &str = "handfest popup cancelled";
 
 /// Runs `play` as recovery and requires a refusal without any proposal.
 fn require_refusal(label: &str, play: Play, expected: &RoleExit, state: &str) {
@@ -1283,7 +1288,7 @@ fn tmux_foreground_checks_the_worker_evidence_itself() {
         peer.send(b"F\0\x01");
         0
     };
-    let incomplete = failed("popup role cleanup: Foreign");
+    let incomplete = failed_with_residue("popup role cleanup failed", Fault::Foreign);
     require_refusal("foreign", Box::new(foreign_entry), &incomplete, "Z");
     // The own readback of the foreground is good. It cannot give back what recovery withheld.
     let attempt = Attempt::ample();
@@ -1451,13 +1456,11 @@ impl Attempt {
                     lower();
                     Box::new(|_| panic!("no worker without a channel"))
                 }),
+                draw: fresh_token,
             };
             serve_recovery(env, io, &Dismissal::default())
         });
-        let lock = attempt.paths.root().join("control");
-        child.parent.send(&prelude(attempt.limit.ns(), &lock));
-        child.parent.receive(17);
-        child.parent.send(&[b'A'; 17]);
+        child.activate(&attempt, b"");
         let (records, status) = child.finish();
         lift();
         assert_eq!(records, [Record::Failed(1)]);
@@ -1538,23 +1541,24 @@ fn tmux_foreground_ends_its_claim_when_its_entries_cannot_be_created() {
 }
 
 /// What a hook on a sampling thread can change.
-struct Watched {
-    clock: Clock,
-    limit: Tick,
-    paths: AttemptPaths,
+pub(super) struct Watched {
+    pub(super) clock: Clock,
+    pub(super) limit: Tick,
+    pub(super) paths: AttemptPaths,
     lease: File,
     cancelled: Arc<AtomicBool>,
 }
 
-type Raise = fn(&Watched);
+pub(super) type Raise = fn(&Watched);
 
-const EXPIRE: Raise = |watched| watched.clock.advance_to(watched.limit.ns());
-const DISMISS: Raise = |watched| watched.cancelled.store(true, Ordering::SeqCst);
-const END_LEASE: Raise = |watched| flock(&watched.lease, FlockOperation::Unlock).unwrap();
+pub(super) const EXPIRE: Raise = |watched| watched.clock.advance_to(watched.limit.ns());
+pub(super) const DISMISS: Raise = |watched| watched.cancelled.store(true, Ordering::SeqCst);
+pub(super) const END_LEASE: Raise =
+    |watched| flock(&watched.lease, FlockOperation::Unlock).unwrap();
 const PANIC: Raise = |_| panic!("fixture panic");
 
 /// Family that raises `event` once, at the first sample of `thread` at which `is_due` holds.
-fn watched_family(
+pub(super) fn watched_family(
     thread: &'static str,
     is_due: impl Fn(&AttemptPaths) -> bool + Send + Sync + 'static,
     event: Raise,
@@ -1588,11 +1592,11 @@ fn watched_family(
     family
 }
 
-type Due = fn(&AttemptPaths) -> bool;
+pub(super) type Due = fn(&AttemptPaths) -> bool;
 
 /// Types `answer` at the question of a family on a controlled clock and lets the time pass that a
 /// reply needs. Half of the budget stays.
-fn answer_in_time(family: &Family, answer: &'static [u8]) -> JoinHandle<()> {
+pub(super) fn answer_in_time(family: &Family, answer: &'static [u8]) -> JoinHandle<()> {
     let clock = family.attempt.clock.clone();
     family.terminal.at_question(move |master| {
         assert_eq!(rustix::io::write(master, answer), Ok(answer.len()));
@@ -1603,7 +1607,7 @@ fn answer_in_time(family: &Family, answer: &'static [u8]) -> JoinHandle<()> {
     })
 }
 
-const WORKER_STAGED: Due = |paths| {
+pub(super) const WORKER_STAGED: Due = |paths| {
     let worker = paths.role(Role::Worker);
     worker.join(".stage-result.txt").exists()
 };
@@ -1749,20 +1753,25 @@ fn tmux_foreground_leaves_the_streams_when_their_lock_owner_is_lost() {
     let io = foreground_of(&family.terminal, played(&family.attempt, false, play));
     let env = family.attempt.env(Arc::new(adapter));
     let exit = serve_foreground(env, io, Ok(Dismissal::default()));
-    assert_eq!(exit, failed("popup role ended early"));
+    // Nothing shows either whether the private entries are gone.
+    let unknown = failed_with_residue("popup role ended early", Fault::Fatal);
+    assert_eq!(exit, unknown);
     assert_eq!(family.attempt.state(), "B");
     assert_eq!(calls.load(Ordering::SeqCst), 2, "only the capture");
 }
 
 /// Child role of a test on its own thread with the parent end of its channel.
-struct Child {
+pub(super) struct Child {
     parent: Peer,
     running: JoinHandle<u8>,
 }
 
 impl Child {
     /// Starts `serve` with the child end of a fresh channel.
-    fn start(attempt: &Attempt, serve: impl FnOnce(Channel) -> u8 + Send + 'static) -> Self {
+    pub(super) fn start(
+        attempt: &Attempt,
+        serve: impl FnOnce(Channel) -> u8 + Send + 'static,
+    ) -> Self {
         let (near, far) = connected_pair().unwrap();
         fcntl_setfl(&far, fcntl_getfl(&far).unwrap() | OFlags::NONBLOCK).unwrap();
         Self {
@@ -1796,13 +1805,22 @@ impl Child {
                 channel,
                 streams,
                 spawn_worker: Box::new(move |_| worker),
+                draw: fresh_token,
             };
             serve_recovery(env, io, &Dismissal::default())
         })
     }
 
+    /// Activates a recovery with the challenge `A`. `more` follows at once.
+    pub(super) fn activate(&self, attempt: &Attempt, more: &[u8]) {
+        let lock = attempt.paths.root().join("control");
+        self.parent.send(&prelude(attempt.limit.ns(), &lock));
+        self.parent.receive(17);
+        self.parent.send(&[&[b'A'; 17][..], more].concat());
+    }
+
     /// Everything that the role reported and its exit status.
-    fn finish(self) -> (Vec<Record>, u8) {
+    pub(super) fn finish(self) -> (Vec<Record>, u8) {
         let status = self.running.join().unwrap();
         let (mut bytes, mut chunk) = (Vec::new(), [0; 64]);
         while let Ok(count @ 1..) = rustix::io::read(&self.parent.channel, &mut chunk) {
@@ -1883,16 +1901,13 @@ fn activated_recovery(
     let terminal = Terminal::open();
     let before = terminal.settings();
     let child = Child::recovery(attempt, &terminal, vanishes, play);
-    let lock = attempt.paths.root().join("control");
-    child.parent.send(&prelude(attempt.limit.ns(), &lock));
-    child.parent.receive(17);
-    child.parent.send(&[&[b'A'; 17][..], more].concat());
+    child.activate(attempt, more);
     let finished = child.finish();
     assert_eq!(terminal.settings(), before);
     finished
 }
 
-fn claimed() -> Attempt {
+pub(super) fn claimed() -> Attempt {
     let attempt = Attempt::ample();
     fs::write(attempt.ownership().join("server.state"), b"B").unwrap();
     attempt

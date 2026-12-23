@@ -10,10 +10,10 @@ use nix::unistd::Pid;
 
 use super::tmux_launch::Disposition;
 use super::tmux_lifetime::{
-    observe_binding, BindingEvidence, ExclusiveLock, KernelBinding, ServerState, REGISTRATION_BYTES,
+    observe_binding, BindingEvidence, ExclusiveLock, KernelBinding, Registration, ServerState,
+    REGISTRATION_BYTES,
 };
 use super::tmux_reservation::Ownership;
-use super::tmux_stream_identity::FileId;
 
 /// How far one popup got on its way to a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub(crate) enum Dispatch {
     ZeroTransfer,
     /// A job may exist, may have existed or may still appear.
     Possible,
+    /// An injected runner received the attempt. No later observation withdraws its possible job.
+    HandedOff,
 }
 
 /// Evidence that returns one reservation. Only this module creates it.
@@ -58,34 +60,6 @@ pub(crate) enum Release {
     Proven(ReleaseProof),
 }
 
-/// Registered process and the kernel in which its ID has a meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Registration {
-    process: i32,
-    binding: KernelBinding,
-}
-
-impl Registration {
-    fn decode(record: &[u8]) -> Option<Self> {
-        let record: &[u8; REGISTRATION_BYTES] = record.try_into().ok()?;
-        let (platform, rest) = record.split_first()?;
-        let (process, rest) = rest.split_first_chunk::<4>()?;
-        let (device, rest) = rest.split_first_chunk::<8>()?;
-        let (inode, _) = rest.split_first_chunk::<8>()?;
-        let process = i32::from_be_bytes(*process);
-        (process > 1).then_some(Self {
-            process,
-            binding: KernelBinding {
-                platform: *platform,
-                id: FileId {
-                    device: u64::from_be_bytes(*device),
-                    inode: u64::from_be_bytes(*inode),
-                },
-            },
-        })
-    }
-}
-
 /// The one kernel comparison for every platform tag.
 fn is_same_kernel(registered: &KernelBinding, observed: &BindingEvidence) -> bool {
     observed.established && *registered == observed.binding
@@ -106,8 +80,13 @@ impl ProcessView for LocalProcesses {
     }
 
     fn is_absent(&self, process: i32) -> bool {
-        kill(Pid::from_raw(process), None) == Err(Errno::ESRCH)
+        is_absence(kill(Pid::from_raw(process), None))
     }
+}
+
+/// Only a missing process proves absence. A refused query still has a process to protect.
+pub(crate) fn is_absence(query: nix::Result<()>) -> bool {
+    query == Err(Errno::ESRCH)
 }
 
 fn read_registration(lifetime: &File) -> Option<Vec<u8>> {
@@ -173,7 +152,7 @@ fn completed_registration(
         && processes.is_absent(registration.process);
     let is_unchanged = || {
         let state = ownership.lock_state().and_then(|lock| lock.state());
-        state == Some(recorded) && read_registration(lifetime).as_deref() == Some(&record[..])
+        state == Some(recorded) && read_registration(lifetime) == Some(registration.encode())
     };
     if is_gone && is_unchanged() {
         Ok(())
@@ -185,8 +164,9 @@ fn completed_registration(
 /// Without a possible job the closed admission, the empty lifetime record and the final wait of the
 /// submission client prove that nothing was created.
 fn probe_undispatched(ownership: &Ownership, facts: SubmissionFacts) -> Option<Release> {
-    if facts.dispatch == Dispatch::Possible {
-        return None;
+    match facts.dispatch {
+        Dispatch::Possible | Dispatch::HandedOff => return None,
+        Dispatch::Withheld | Dispatch::ZeroTransfer => {}
     }
     if facts.client == Disposition::Pending {
         return Some(Release::Pending);
