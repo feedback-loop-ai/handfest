@@ -66,9 +66,20 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// whether such a journal still has a writer. A listed writer always counts. That there is none is
 /// trusted only in the initial PID namespace, and only when the table lists this reader's own lock.
 /// Without a lock table (every platform but Linux), in another PID namespace (most containers), or
-/// without the own lock in the table, the writer is not established. Then a new open waits for the
-/// journal to clear and fails after 5 s with [`LedgerError::Storage`] starting
-/// `writer not established:`, and a handle that is already open returns the committed snapshot.
+/// without the own lock in the table, the writer is not established. Then
+///
+/// - a new open waits for the journal to clear and fails after 5 s with [`LedgerError::Storage`]
+///   starting `writer not established:`;
+/// - a handle that is already open returns the committed snapshot, but only where the evidence is
+///   permanently unavailable: at once without a lock table or in another PID namespace, and after
+///   500 ms where repeated lookups never list its own lock. Once a lookup of that call has proven
+///   that no writer exists, or if 5 s pass first, it fails like a new open.
+///
+/// A call that reaches the 5 s without a result is named by SQLite's last answer: `ledger busy:`
+/// where SQLite still refuses the read, and `writer not established:` where it grants the read.
+///
+/// A process without a free file descriptor cannot check a journal. That is
+/// [`LedgerError::Storage`] with the operating system's error, and says nothing about the journal.
 pub struct SqliteLedger {
     // Field order matters: `conn` drops before `_handle_guard` so the in-process handle entry,
     // active-writer count, and any deferred raw header fds remain registered until SQLite finishes

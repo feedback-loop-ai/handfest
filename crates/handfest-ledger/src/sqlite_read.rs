@@ -35,15 +35,18 @@ impl SqliteLedger {
     /// # Waiting for writers
     ///
     /// The call waits for writers for at most 5 s in total, and so does every read on the returned
-    /// handle (see [`SqliteLedger`]). A ledger still blocked then is [`LedgerError::Storage`]
-    /// starting `ledger busy:`. A journal that stays abandoned for 500 ms is
-    /// [`LedgerError::Integrity`] and requires recovery.
+    /// handle (see [`SqliteLedger`]). The 5 s includes the time writers spend syncing, so where one
+    /// sync takes about 100 ms or more, healthy contention can exceed it. A ledger still blocked then
+    /// is [`LedgerError::Storage`] starting `ledger busy:`. A journal that stays abandoned for 500 ms
+    /// is [`LedgerError::Integrity`] and requires recovery.
     ///
     /// If a journal's writer is not established (no lock table, a PID namespace other than the
     /// initial one, or a table without this reader's own lock), the open waits for that journal to
-    /// clear. If it is still there after 5 s, the open fails with [`LedgerError::Storage`] starting
-    /// `writer not established:`. A read on a handle that is already open returns the committed
-    /// snapshot in that case.
+    /// clear. If it is still there after 5 s and SQLite would grant the read, the open fails with
+    /// [`LedgerError::Storage`] starting `writer not established:`. A read on a handle that is already
+    /// open then returns the committed snapshot: at once where the environment rules out a proof, and
+    /// after 500 ms where repeated lookups never list its own lock. It fails like the open once the
+    /// same call has proven that no writer exists, or at 5 s.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, LedgerError> {
         Self::open_read_only_with(path.as_ref(), LockSource::system())
     }
@@ -85,7 +88,8 @@ impl SqliteLedger {
     /// Loads and integrity-verifies all persisted revocations as a [`RevocationSnapshot`] inside
     /// a single read transaction.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
         let tx = self.begin_read(ReadCaller::Reader)?;
         verify_schema_integrity(&tx)?;
@@ -97,7 +101,8 @@ impl SqliteLedger {
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records inside a single
     /// read transaction.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError> {
         let tx = self.begin_read(ReadCaller::Reader)?;
         verify_schema_integrity(&tx)?;
@@ -111,7 +116,8 @@ impl SqliteLedger {
     /// `quota_calls` consistency, and `quota_sums` structural validity inside a single read
     /// transaction.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn verify_integrity(&self) -> Result<usize, LedgerError> {
         self.audit_snapshot(None).map(|(count, _)| count)
     }
@@ -123,7 +129,8 @@ impl SqliteLedger {
     /// across all `Permit` and `Deny` receipts for `actor_key` (excluding intermediate delegator
     /// and root mandates).
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
         run_verified_track_record(self.begin_read(ReadCaller::Reader)?, actor_key)
     }
@@ -132,7 +139,8 @@ impl SqliteLedger {
     /// single read transaction so concurrent writers cannot split the verified receipt count and
     /// the actor projection across two snapshots.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn audit_snapshot(
         &self,
         actor_key: Option<&KeyId>,
@@ -143,7 +151,8 @@ impl SqliteLedger {
     /// Integrity-verifies the entire ledger and returns all persisted [`DecisionReceipt`] records
     /// in ascending `seq` order inside a single consistent read transaction.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn list_receipts(&self) -> Result<Vec<DecisionReceipt>, LedgerError> {
         run_verified_list_receipts(self.begin_read(ReadCaller::Reader)?)
     }
@@ -152,7 +161,8 @@ impl SqliteLedger {
     /// the ordered 32-byte receipt hashes (`seq = 1..=N`) and revocation entry hashes
     /// (`seq = 1..=M`).
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn verified_chain_hashes(&self) -> Result<LedgerChainHashes, LedgerError> {
         run_verified_chain_hashes(self.begin_read(ReadCaller::Reader)?)
     }
@@ -160,8 +170,9 @@ impl SqliteLedger {
     /// Integrity-verifies the entire ledger inside a single read transaction (`SHARED` lock) and
     /// invokes `with_hashes` before committing/releasing the read lock.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]),
-    /// not counting `with_hashes`.
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]). Neither counts
+    /// `with_hashes`.
     pub fn with_read_snapshot<T, F>(&self, with_hashes: F) -> Result<T, LedgerError>
     where
         F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
@@ -173,7 +184,8 @@ impl SqliteLedger {
     /// [`TrackRecord`], stored revocations, and optional [`LedgerChainHashes`] inside a single
     /// consistent read transaction.
     ///
-    /// On a read-only handle, waits for writers for at most 5 s in total (see [`SqliteLedger`]).
+    /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
+    /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn audit_full_snapshot(
         &self,
         actor_key: Option<&KeyId>,
