@@ -14,7 +14,8 @@ Design choices made in this phase:
 | Source failure | `FactsUnavailable`, a unit type | The type cannot carry source text, so FR-008 needs no redaction rule. A source logs its own cause. |
 | Duplicates | Keep every item and compute duplication | An ignored error cannot hide the second item, the digest covers both, and order cannot matter. Memory grows with what the host supplies. |
 | Profiled version 1 and 2 | One evaluation with optional recorders | Checks cannot drift apart. `ProfiledSink` gains state. |
-| When the source is asked | Once on every call, before any check | One code path and an honest time order. A source may be asked about a request that is then refused, so a lookup must change and reveal nothing. |
+| When the source is asked | Once, after the checks that precede the observations pass at a first clock reading; the decision is taken at a second | A revoked agent or a request outside the vocabulary causes no lookup. The clock is read twice and those checks run twice. The signed terms still follow the observations, so a lookup must change and reveal nothing. |
+| How the call reaches those checks | A public `refuse_before_observations` in core, the first stage of the one evaluation | `handfest-pep` holds no copy of a check. One more public function. |
 | Definition limit | Optional member of the existing schema | Old definitions keep their digests. A new schema tag would force every grant to be reissued. |
 | Largest definition limit | `i64::MAX` | The existing canonical integer parser reads it. Reaching `u64::MAX` would need a second parse for a range that no time limit uses. A signed grant pins the definition, so the bound is part of the contract. |
 | Where the reader moves | `receipt/reader.rs` takes the view and cursor | The code tables stay where HF-110 edits them, so its merge there is small. |
@@ -28,6 +29,10 @@ Design choices made in this phase:
 | A wrapper `BoundObservation` around the HF-201 struct | HF-201 callers still compile | Two observation shapes; the old one keeps the hole. |
 | A new crate for the interface | Separate surface | A public crate with one consumer; `handfest-pep` already owns `Clock`. |
 | The interface only in core | No PEP change | Each host orders source and clock itself. |
+| Ask on every call and read the clock once | One reading, one evaluation, no new core function | A revoked or wrong-key actor makes the server read a resource of that actor's choosing. FR-001 excludes it. |
+| Judge `ALLOW` and `ON` before asking too | Fewer lookups | It changes the first reason HF-201 gives. |
+| Call `authorize_profiled_v2` with empty facts and sort its result into early and late refusals | No new core function | It runs the signed terms on empty facts, and a new refusal code could be sorted wrongly. |
+| Repeat the checks in `handfest-pep`, as the ledger's pre-gate reason does | No new core function | A second copy of the checks that can drift. FR-001 excludes it. |
 | A source that returns its own error type | Richer host diagnostics | Its text could reach a Handfest output; discarding it by rule is weaker than having no place for it. |
 | Refuse a second item at insertion and set a flag | Less memory | A flag and the items can disagree, and the digest would not show what was refused. |
 | Ignore a bad observation when a good one exists | More availability | A host or broken source can hide a disagreement. |

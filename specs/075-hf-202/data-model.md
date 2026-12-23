@@ -34,23 +34,34 @@ The applied limit is the smaller of the host's and the definition's. It is never
 | Type | Members | Owner |
 | --- | --- | --- |
 | `EvidenceBlinding` | 32 bytes; no `Default`, no accessor, redacted `Debug` | core `receipt::evidence` |
-| `ProfiledInputs` | request, facts, usage, revocations, previous receipt hash, blinding, now | core `gate` |
+| `ProfiledInputs` | request, facts, usage, revocations, previous receipt hash, blinding, now; `refuse_before_observations` reads neither facts nor usage | core `gate` |
 | `ProfiledDecisionV2` | verdict (version 1 reason), sealed `ReceiptV2`, optional `ProfileRefusal` | core `gate` |
 | `FactQuery` | request, pinned `ProfileRef`, required fields in ascending order | `handfest-pep` |
 | `HostState` | usage, revocations, previous receipt hash, blinding | `handfest-pep` |
-| `ProfiledEvaluation` | `ProfiledDecisionV2`, `ProfileFacts` as supplied | `handfest-pep` |
+| `ProfiledEvaluation` | `ProfiledDecisionV2`, `ProfileFacts` as supplied, empty when the source was not asked | `handfest-pep` |
 
 The decision time is `receipt.timestamp()`; it is not stored twice.
 
 ### Order of one decision
 
-1. `decide_profiled` asks the source once, then reads the clock.
-2. Mandate IDs, runtime proofs, attenuation, actor key, revocations.
-3. Request syntax. A refusal up to here adds no new evidence entry.
-4. Evidence: profile digest and blinding value.
-5. Request vocabulary.
-6. For each required field in ascending path order: record its items or the absent mark, then run the checks. Stop at the first refusal.
-7. Each signed grant, root first, as before; charges are sealed only on a permit.
+Inside the core evaluator:
+
+1. Mandate IDs, runtime proofs, attenuation, actor key, revocations.
+2. Request syntax. A refusal up to here adds no new evidence entry.
+3. Evidence: profile digest and blinding value.
+4. Request vocabulary. Steps 1 to 4 are the first stage, the whole of `refuse_before_observations`.
+5. For each required field in ascending path order: record its items or the absent mark, then run the checks. Stop at the first refusal.
+6. Each signed grant, root first, as before; charges are sealed only on a permit.
+
+Around it, in `decide_profiled`:
+
+| State | Entered by | Leaves to |
+| --- | --- | --- |
+| First reading | the call | Refused, if a step from 1 to 4 fails: decided at this reading, source not asked, facts empty. Otherwise asking. |
+| Asking | the first reading passed | The second reading, after the one `observe` call, whether it answered or failed. |
+| Second reading | the source returned | Decided, by steps 1 to 6 from the start at this reading. |
+
+A clock that moves backwards between the readings needs no rule: the whole evaluation is repeated at the second reading, so nothing is permitted that this time would not permit, and an observation stamped after it is future-dated. Usage and revocations are borrowed for the whole call and do not change within it.
 
 ### Evidence entries
 

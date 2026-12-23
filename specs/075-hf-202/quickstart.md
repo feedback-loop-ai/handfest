@@ -52,7 +52,7 @@ git diff "$base" HEAD -- . ':(exclude)specs' | grep -nE '^\+.*HF-9(07|11)' || tr
 
 ## Expected results
 
-Every command exits 0. The embedding tests permit both examples and name each refusal. A permit and a denial are reproduced byte for byte from `hf202-replay.json`. The earlier reader rejects all eighteen codes with `InvalidRefusalCode`, keeps its cursor state and refuses the definition. The earlier frozen vectors pass unchanged. `scripts/check-review-packet.py` is expected to fail for the edited reviewed files; it is not part of these commands and the packet is not edited.
+Every command exits 0. The embedding tests permit both examples and name each refusal, and the source is not asked when a check that precedes the observations fails. A permit, a fact denial and a revocation denial are reproduced byte for byte from `hf202-replay.json`, the last only with the revocations in their recorded order. The earlier reader rejects all eighteen codes with `InvalidRefusalCode`, keeps its cursor state and refuses the definition. The earlier frozen vectors pass unchanged. `scripts/check-review-packet.py` is expected to fail for the edited reviewed files; it is not part of these commands and the packet is not edited.
 
 A failure of a test outside this story is recorded with its command, output and owner. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried.
 
