@@ -25,6 +25,7 @@ pub use crate::revocation::{
     VerifiedRevocation,
 };
 use crate::trust::GateInputs;
+use crate::window::WindowUsage;
 use crate::{ActorKind, AssuranceLevel, Verdict};
 
 pub(crate) use evaluation::first_profiled_hop;
@@ -112,6 +113,9 @@ pub struct MandateUsage {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuotaSnapshot {
     pub per_mandate: BTreeMap<MandateId, MandateUsage>,
+    /// What still counts for limits over a period of time. No entry means unknown, and the gate
+    /// refuses the limit. Lifetime limits never read it.
+    pub windows: BTreeMap<MandateId, WindowUsage>,
 }
 
 impl QuotaSnapshot {
@@ -120,6 +124,7 @@ impl QuotaSnapshot {
     pub const fn new() -> Self {
         Self {
             per_mandate: BTreeMap::new(),
+            windows: BTreeMap::new(),
         }
     }
 

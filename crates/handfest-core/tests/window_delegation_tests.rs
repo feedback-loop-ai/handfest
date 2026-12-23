@@ -124,7 +124,10 @@ fn hf206_delegation_rows() {
         assert_eq!(widened(&[parent], &[&widest]), None, "{parent} / {widest}");
         assert_eq!(widened(&[parent], &[&wider]), Some(0), "{parent} / {wider}");
     }
+}
 
+#[test]
+fn hf206_other_pairs_never_narrow() {
     // A window never implies a lifetime limit, and another measure never implies anything.
     let window_sum = "5.0 USD sum(payment.amount) in any 1 hour";
     let never = [

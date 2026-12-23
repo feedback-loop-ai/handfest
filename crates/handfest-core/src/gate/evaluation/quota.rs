@@ -67,8 +67,8 @@ pub(crate) fn evaluate_quota<S: EvalSink>(
         Quota::Sum { max, unit, field } => {
             evaluate_sum_quota(line, (*max, unit, field), facts, usage, collector)
         }
-        Quota::WindowCalls { max, .. } => {
-            let prior = None;
+        Quota::WindowCalls { window, max } => {
+            let prior = usage.window_calls(&mid, *window);
             if let Some(ev) = collector.evidence() {
                 ev.observe_call_prior(hop, ordinal, prior);
             }
@@ -82,10 +82,13 @@ pub(crate) fn evaluate_quota<S: EvalSink>(
             check_call_room(line, used, max.get(), collector)
         }
         Quota::WindowSum {
-            unit, field, max, ..
+            window,
+            unit,
+            field,
+            max,
         } => {
             let delta = read_sum_fact(line, unit, field, facts, collector)?;
-            let prior = None;
+            let prior = usage.window_sum(&mid, unit, field, *window);
             if let Some(ev) = collector.evidence() {
                 ev.observe_sum_prior(hop, ordinal, unit, field, prior);
             }
