@@ -7,7 +7,7 @@ Refresh the four delivered files on the new base. Do not rewrite them. No Rust s
 | Path | State | What changes |
 | --- | --- | --- |
 | `docs/reference/p256-dependency-decision.md` | on this branch since `eea207e`, not on `main` | New basis, the owner decision, the HF-107 recheck, seven integration entries, rechecked numbers, two corrected claims |
-| `docs/reference/p256-review-packet.md` | same | New reviewed set of 41 files in one list, new scope and question, two new offline blocks |
+| `docs/reference/p256-review-packet.md` | same | New reviewed set of 42 files in one list, new scope and question, two new offline blocks |
 | `scripts/check-review-packet.py` | same | Refuses committed symbolic links |
 | `scripts/test-review-packet.py` | same | Tests for that refusal, the new inventory, a dropped reviewed file and a damaged owner decision |
 
@@ -37,7 +37,7 @@ Keeping the verifier means owning a 713-line module that no located outside part
 
 ### The main tradeoff
 
-The reviewed set grows from 30 files to 41. HF-107 put signed-transcript framing, evidence sealing and binding into files the old list did not hold, and the proof both adapters return is defined in core. A wider set means that more later changes fail the runner and need a new packet revision, and that a reviewer gets large files of which only parts are in scope. A narrow set would be cheaper to maintain and would let the code that builds what a caller receives change unnoticed. The [rule and the files](data-model.md#reviewed-files) are written down, so the owner can ask for a different line.
+The reviewed set grows from 30 files to 42. HF-107 put signed-transcript framing, evidence sealing and binding into files the old list did not hold, the proof both adapters return is defined in core, and the old list left out the public-API test of the WebAuthn adapter. A wider set means that more later changes fail the runner and need a new packet revision, and that a reviewer gets large files of which only parts are in scope. A narrow set would be cheaper to maintain and would let the code that builds what a caller receives change unnoticed. The [rule and the files](data-model.md#reviewed-files) are written down, so the owner can ask for a different line.
 
 ### Functional requirements
 
@@ -48,12 +48,12 @@ The reviewed set grows from 30 files to 41. HF-107 put signed-transcript framing
 | FR-003 | "What adopting would change" is reread against HF-107: the adapters now attach evidence, the exports grew, and the P-256 types still do not leave the anchors crate. [Research](research.md#hf-107-recheck) has the facts. Undemonstrated effects keep their unverified entry. |
 | FR-004 | The seven earlier statements get a new outcome each, row 2 against 1.89. The record holds one recommendation, its conditions, the open questions, the missing evidence and the decision lines above. |
 | FR-005 | Every claim, including each `Status` bullet, carries one of five [classes](data-model.md#claim-classes). The quoted decision is a ruling with its attribution, not a claim. |
-| FR-006 | The packet's digest block is one here-document of 41 files with one rule each. `json_num.rs` moves into it. The rule for the set and the named exclusions are in the [data model](data-model.md#reviewed-files). |
+| FR-006 | The packet's digest block is one here-document of 42 files with one rule each. `json_num.rs` moves into it. The rule for the set and the named exclusions, of called code and of tests, are in the [data model](data-model.md#reviewed-files). |
 | FR-007 | The runner adds one refusal, for any committed symbolic link. Two packet blocks are added: `evidence` for the proof fields and `owner-decision` for the record. [Tests](contracts/README.md#runner-tests) fail without the refusal, without a digest line and on a damaged decision. |
 | FR-008 | No tracked line cites local run state. The added lines since the new base are scanned and then read. The owner is "the project owner" everywhere. |
 | FR-009 | The record gains an `HF-107 recheck` section and one [integration entry](data-model.md#integration-rows) each for HF-910, HF-904, HF-907, HF-108, HF-110 and HF-201. |
 | FR-010 | [Research](research.md#what-the-new-base-changes) lists every figure `main` changed or could have changed, with how to recheck it. Figures this design could not rerun are rerun by the implementer or recorded as unverified with the command. |
-| FR-011 | One count (41), one base, one decision across record, packet, planning files and tests. Task and checklist headers state no completion state at all. |
+| FR-011 | One count (42), one base, one decision across record, packet, planning files and tests. Task and checklist headers state no completion state at all. |
 
 ### Success criteria
 
@@ -68,7 +68,7 @@ The reviewed set grows from 30 files to 41. HF-107 put signed-transcript framing
 | SC-007 | Gate results on the delivery revision, with temporary-file location, every failure and every gate not run. The disk limit stays open under HF-910, and earlier failures stay listed. |
 | SC-008 | The HF-107 result and six integration entries. |
 | SC-009 | Every digest, count, line number and version is compared at `0be4a67`, or carries the revision it came from, or is unverified with its command. |
-| SC-010 | The count check in [quickstart](quickstart.md) and the inventory test give 41. The header check finds no completion statement. |
+| SC-010 | The count check in [quickstart](quickstart.md) and the inventory test give 42. The header check finds no completion statement. |
 
 The findings of the last review are covered as follows: the linked parent directory by FR-007, `json_num.rs` by FR-006, the two counts by FR-011, the yanked release by FR-001, the headers by FR-011, the unclassed status bullet by FR-005 and the disk limit by SC-007.
 

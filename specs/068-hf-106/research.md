@@ -2,7 +2,7 @@
 
 ## Decision
 
-Keep the delivered shape: a Markdown record, a Markdown packet whose fenced blocks are the commands, and a standard-library runner. Move all of it to `0be4a6717802d36d081f94afcf433a07ac9ec063`, record the owner decision in fixed lines that a packet block checks, widen the reviewed set to 41 files in one list, and refuse any committed symbolic link.
+Keep the delivered shape: a Markdown record, a Markdown packet whose fenced blocks are the commands, and a standard-library runner. Move all of it to `0be4a6717802d36d081f94afcf433a07ac9ec063`, record the owner decision in fixed lines that a packet block checks, widen the reviewed set to 42 files in one list, and refuse any committed symbolic link.
 
 Everything below was read or compared at design time. Nothing was built, and no Cargo or advisory command ran.
 
@@ -10,7 +10,7 @@ Everything below was read or compared at design time. Nothing was built, and no 
 
 | Subject | At `552f666` | At `0be4a67` (compared here) | Recheck in delivery |
 | --- | --- | --- | --- |
-| Reviewed digests | 30 files | 12 of the 30 differ. 11 files join the set | Take all 41 from the base objects |
+| Reviewed digests | 30 files | 12 of the 30 differ. 12 files join the set, one of them unchanged since `552f666` and left out of the earlier list | Take all 42 from the base objects |
 | Verifier | 713 lines, 274 test lines, two commits | Unchanged | None beyond the digest |
 | Declared Rust | 1.88 | 1.89. The toolchain file still pins 1.98.0 | `cargo +1.89.0 check --workspace --locked --offline`, or unverified |
 | Lockfile | SHA-256 in the packet | Changed: `serde` 1.0.230, `serde_json` 1.0.157, `rusqlite` 0.41.1, `libsqlite3-sys` 0.39.1 | New digest. `sha2` 0.10.9, `digest` 0.10.7, `signature` 2.2.0, `rand_core` 0.6.4, `ed25519-dalek` 2.2.0 and `curve25519-dalek` 4.1.3 are unchanged |
@@ -36,7 +36,7 @@ Read in `git diff 552f666 0be4a67` and in the current sources. These are the fac
 | Evidence | SSH-SK records user presence as verified and, if flag `0x04` is set, user verification as claimed only. WebAuthn records both as verified |
 | Attachment | Both adapters go through [anchors evidence.rs](../../crates/handfest-anchors/src/evidence.rs), which checks the postconditions, seals against [core evidence.rs](../../crates/handfest-core/src/evidence.rs) and binds a SHA-256 digest of the envelope and signature text |
 | Refusals | New `AnchorError::EvidenceBinding` |
-| Exports | New public `evidence` module and four attach and authenticate functions. `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN` are unchanged |
+| Exports | New public `envelope` and `evidence` modules in core's [lib.rs](../../crates/handfest-core/src/lib.rs). New public `evidence` module and four attach and authenticate functions in anchors' [lib.rs](../../crates/handfest-anchors/src/lib.rs). `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN` are unchanged |
 | Callers | No crate outside anchors names `P256PublicKey` or `P256Error`. The CLI key identifiers, the approver signer and the benchmark example are unchanged. CLI revocation loading now returns typed errors, and the ledger checks an attached binding before it writes a revocation |
 | Effect on adoption | The evidence layer uses no P-256 type. A library behind `verify_prehash` would not change it |
 
@@ -45,6 +45,8 @@ No security gap was seen in this reading. It is not a review, and the reviewer g
 ### Which files are reviewed
 
 The rule and the list are in the [data model](data-model.md#reviewed-files). It was applied by following both `verify` and `verify_revocation` from the registry to the returned value. `gate.rs` and core `revocation.rs` enter because they define the returned types, `gate/evaluation.rs` and `gate_errors.rs` because the proof-shape check runs there, and `envelope.rs` because it builds the signed bytes. The act's grammar (`ast/`, `cnl.rs`) stays outside and is named. That includes `KeyId::parse` and the timestamp and text validators, which the packet must name so that the exclusion is visible.
+
+The [public-API WebAuthn test](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs) drives the adapter and the signer through the default registry and the pinned verifier. It is in the set, although the earlier list did not hold it. It is the only anchors integration test written for either P-256 adapter besides the HF-105 conformance target. The tests left outside are named in the [data model](data-model.md#reviewed-files).
 
 ### Library lines and earlier statements
 

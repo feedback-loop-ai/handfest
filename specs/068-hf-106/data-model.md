@@ -97,15 +97,15 @@ Only the last message comes from the verifier's error. The adapter messages come
 
 ### Reviewed files
 
-**Rule.** The set holds every file of this repository that either P-256 adapter runs to verify a grant or a revocation and to build what it returns, with the verifier's and adapters' tests, the HF-105 fixtures and the build inputs. The one exception is the grammar of the signed act, which is called and named as out of scope.
+**Rule.** The set holds every file of this repository that either P-256 adapter runs to verify a grant or a revocation and to build what it returns, the WebAuthn signer that the first packet already reviewed, the HF-105 conformance tests and fixtures, and the build inputs. It also holds the tests of the verifier, both P-256 adapters and that signer: their unit-test files and the anchors integration tests written for them. The one exception among the called files is the grammar of the signed act, which is named as out of scope.
 
-The packet's digest block lists exactly these 41 files in one here-document, with one `1 <path>: OK` rule each. Each digest equals the one from `git show 0be4a6717802d36d081f94afcf433a07ac9ec063:<path> | sha256sum`.
+The packet's digest block lists exactly these 42 files in one here-document, with one `1 <path>: OK` rule each. Each digest equals the one from `git show 0be4a6717802d36d081f94afcf433a07ac9ec063:<path> | sha256sum`.
 
 | Group | Count | Paths |
 | --- | --- | --- |
 | Verifier | 2 | `crates/handfest-anchors/src/p256.rs`, `crates/handfest-anchors/src/p256_tests.rs` |
 | SSH-SK adapter | 3 | `crates/handfest-anchors/src/ssh_sk_p256.rs`, `crates/handfest-anchors/src/ssh_sk_p256_tests.rs`, `crates/handfest-anchors/src/ssh_sk.rs` |
-| WebAuthn adapter and signer | 5 | `crates/handfest-anchors/src/webauthn_p256.rs`, `crates/handfest-anchors/src/webauthn_p256_tests.rs`, `crates/handfest-anchors/src/webauthn_p256_signer.rs`, `crates/handfest-anchors/src/webauthn_p256_signer_tests.rs`, `crates/handfest-anchors/src/fido2.rs` |
+| WebAuthn adapter and signer | 6 | `crates/handfest-anchors/src/webauthn_p256.rs`, `crates/handfest-anchors/src/webauthn_p256_tests.rs`, `crates/handfest-anchors/src/webauthn_p256_signer.rs`, `crates/handfest-anchors/src/webauthn_p256_signer_tests.rs`, `crates/handfest-anchors/src/fido2.rs`, `crates/handfest-anchors/tests/webauthn_p256_tests.rs` |
 | Anchors code on the path | 5 | `crates/handfest-anchors/src/lib.rs`, `crates/handfest-anchors/src/revocation.rs`, `crates/handfest-anchors/src/error.rs`, `crates/handfest-anchors/src/lower_hex.rs`, `crates/handfest-anchors/src/evidence.rs` |
 | Decoding and signed bytes | 4 | `crates/handfest-core/src/base64.rs`, `crates/handfest-core/src/exact_json.rs`, `crates/handfest-core/src/json_num.rs`, `crates/handfest-core/src/envelope.rs` |
 | Returned proof and its checks | 7 | `crates/handfest-core/src/lib.rs`, `crates/handfest-core/src/gate.rs`, `crates/handfest-core/src/gate/evaluation.rs`, `crates/handfest-core/src/gate_errors.rs`, `crates/handfest-core/src/revocation.rs`, `crates/handfest-core/src/evidence.rs`, `crates/handfest-core/src/evidence/properties.rs` |
@@ -122,7 +122,13 @@ The packet's digest block lists exactly these 41 files in one here-document, wit
 - The text parser and renderer in core `revocation.rs`.
 - The registry crates `sha2`, `hex` and `serde`, and the standard library.
 
-All other code is compiled but not reviewed: the other verifiers, `signer.rs`, the other crates and the policy gate. Tests of the core files and the cross-anchor HF-107 suite are outside the set.
+All other code is not reviewed: the other verifiers, `signer.rs`, the other crates and the policy gate.
+
+**Tests outside the set**, to be named in the packet, although some of them run code of the set:
+
+- The test files of the core files, such as `crates/handfest-core/src/evidence/tests.rs`, `crates/handfest-core/src/exact_json_tests.rs` and `crates/handfest-core/tests/`. A test module written inside a listed file is part of that file.
+- The anchors integration tests of other schemes, chains and cross-anchor evidence: every file under `crates/handfest-anchors/tests/` that the table does not list.
+- The tests of the consumers, among them `crates/handfest-approver/tests/webauthn_p256_tests.rs`, `crates/handfest-cli/tests/webauthn_p256_cli_tests.rs` and `crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs`. The one MCP revocation test of HF-105 is in the set.
 
 ### Packet report fields
 
