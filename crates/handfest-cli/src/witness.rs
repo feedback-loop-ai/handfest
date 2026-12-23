@@ -13,9 +13,10 @@ use handfest_core::gate::{
 use handfest_core::revocation::RevocationId;
 use handfest_core::Verdict;
 use handfest_ledger::{
-    canonical_checkpoint_sidecar_path, verify_audit_snapshot_with_witness, AuditSnapshot,
-    LedgerError, SqliteLedger, WitnessError, WitnessRegistry,
+    canonical_checkpoint_sidecar_path, verify_audit_snapshot_with_witness, AtomicEvalRequest,
+    AuditSnapshot, LedgerError, SqliteLedger, TrustPolicyLedger, WitnessError, WitnessRegistry,
 };
+use handfest_pep::TrustMode;
 use serde_json::json;
 
 #[cfg(feature = "witness-ots")]
@@ -140,6 +141,7 @@ pub(crate) struct WitnessedEvalContext<'a> {
     pub(crate) facts: &'a VerifiedFacts,
     pub(crate) extra_revocations: &'a RevocationSnapshot,
     pub(crate) now: i64,
+    pub(crate) trust: &'a TrustMode,
 }
 
 /// Evaluates `ctx.request` against `ctx.verified` and records the receipt, optionally anchoring
@@ -149,15 +151,7 @@ pub(crate) fn evaluate_with_witness(
     ctx: &WitnessedEvalContext<'_>,
 ) -> Result<(Verdict, DecisionReceipt), String> {
     match ctx.witness_mode {
-        WitnessMode::None => ledger
-            .evaluate_and_record_with_revocations(
-                ctx.verified,
-                ctx.request,
-                ctx.facts,
-                ctx.extra_revocations,
-                ctx.now,
-            )
-            .map_err(|err| format!("ledger evaluation failed: {err}")),
+        WitnessMode::None => evaluate_under_trust(&mut ledger, ctx),
         WitnessMode::Ots => {
             #[cfg(feature = "witness-ots")]
             {
@@ -170,15 +164,7 @@ pub(crate) fn evaluate_with_witness(
                     sidecar,
                 )
                 .map_err(|err| format!("failed to initialize OTS witness ledger: {err}"))?;
-                anchored
-                    .evaluate_and_record_with_revocations(
-                        ctx.verified,
-                        ctx.request,
-                        ctx.facts,
-                        ctx.extra_revocations,
-                        ctx.now,
-                    )
-                    .map_err(|err| format!("ledger evaluation failed: {err}"))
+                evaluate_under_trust(&mut anchored, ctx)
             }
             #[cfg(not(feature = "witness-ots"))]
             {
@@ -188,6 +174,36 @@ pub(crate) fn evaluate_with_witness(
             }
         }
     }
+}
+
+/// Rules on `ctx.request` under the operator's trust choice, on the ledger that the witness mode
+/// selected.
+fn evaluate_under_trust<L: TrustPolicyLedger>(
+    ledger: &mut L,
+    ctx: &WitnessedEvalContext<'_>,
+) -> Result<(Verdict, DecisionReceipt), String> {
+    match ctx.trust {
+        TrustMode::Unpinned => ledger.evaluate_and_record_with_revocations(
+            ctx.verified,
+            ctx.request,
+            ctx.facts,
+            ctx.extra_revocations,
+            ctx.now,
+        ),
+        TrustMode::Pinned(binding) => ledger
+            .evaluate_and_record_with_trust(
+                AtomicEvalRequest {
+                    chain: ctx.verified,
+                    request: ctx.request,
+                    facts: ctx.facts,
+                    extra_revocations: ctx.extra_revocations,
+                    now: ctx.now,
+                },
+                binding,
+            )
+            .map(|ruling| (ruling.verdict, ruling.receipt)),
+    }
+    .map_err(|err| format!("ledger evaluation failed: {err}"))
 }
 
 /// Records `verified` revocation in `ledger`, optionally anchoring the updated checkpoint via the

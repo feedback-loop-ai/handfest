@@ -330,6 +330,7 @@ dependencies = [
  "handfest-approver",
  "handfest-core",
  "handfest-ledger",
+ "handfest-pep",
  "hex",
  "serde",
  "serde_json",

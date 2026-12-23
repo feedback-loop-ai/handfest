@@ -37,6 +37,9 @@ This plugin wraps upstream MCP servers in `dsh` behind `handfest-mcp` so every t
    ```
 5. Review `~/.handfest/policy-map.json`, then copy `~/.handfest/templates/dsh-mcp.json` into your `dsh` MCP configuration and replace `ed25519:<agent-public-key-hex>` with `agent_key_id` from `~/.handfest/profile.json`.
    - For attenuated multi-hop chains, list all signed mandate files after `--chain` in root-to-leaf order.
+6. Create the trust policy that the template names, `~/.handfest/trust-policy.json`. Copy `~/.handfest/templates/trust-policy.example.json` and fill in your `principal_key_id`, resources and actions. `handfest-mcp` refuses to start without it. The [trust policy reference](../../docs/reference/trust-policy.md) gives the format and the alternative, `--unpinned`, which checks neither the owner of a resource nor the evidence of a signature.
+
+Installed templates are copies. After updating Handfest, rerun `./plugins/install.sh` with the new binary on your `PATH` and add the `--trust-policy` lines to a configuration you copied earlier.
 
 ## Out-of-Band Kill Switch & Audit
 

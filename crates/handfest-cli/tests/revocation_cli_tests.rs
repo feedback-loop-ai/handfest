@@ -125,6 +125,7 @@ impl CliFixture {
         let mut cmd = handfest_bin();
         cmd.args([
             "check",
+            "--unpinned",
             "--ledger",
             ledger.to_str().unwrap(),
             "--chain",
@@ -435,7 +436,8 @@ fn hf107_check_refuses_bad_facts_and_missing_chain() {
         (missing, "{}", absent.as_str()),
     ] {
         let out = handfest_bin()
-            .args(["check", "--ledger", f.ledger_path.to_str().unwrap()])
+            .args(["check", "--unpinned", "--ledger"])
+            .arg(f.ledger_path.to_str().unwrap())
             .args(["--chain", chain, "--facts", facts])
             .args(["--actor-key", &f.agent.key_id().to_string()])
             .args(["--action", "git.pr.merge", "--resource-kind", "repo"])
@@ -1420,6 +1422,7 @@ mod duplicate_cutoffs {
             cmd.arg(mode);
             if mode == "check" {
                 cmd.args([
+                    "--unpinned",
                     "--actor-key",
                     &self.f.agent.key_id().to_string(),
                     "--action",
