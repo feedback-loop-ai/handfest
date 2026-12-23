@@ -463,6 +463,276 @@ print('changed bytes',diff(a,b),'18-19',a[18:20].hex(),b[18:20].hex(),'counter 2
 c=sqlite3.connect(f,isolation_level=None); c.execute('PRAGMA journal_mode=DELETE'); c.close(); e=open(f,'rb').read(); print('after next rollback open',diff(a,e))
 ```
 
+## Delivery on `d02429f`
+
+What follows was run in the resumed delivery. The evidence revision is `9adb0e1c0f82ee64a27515688d724f4acc45acd2`: the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. `rustc 1.98.0`, Linux, rusqlite 0.41.1 with SQLite 3.54.1.
+
+### Gates
+
+| Check | Result at the evidence revision |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`, also with `--all-features` | Clean |
+| `cargo test --workspace --locked`, files in memory | 1278 passed, 0 failed |
+| The same with `--all-features`, files in memory | 1292 passed, 0 failed |
+| The same with default features, files on disk | 1278 passed, 0 failed (ext4) |
+| `plugins/tests/test-hooks.sh` | All 34 passed |
+| `scripts/test-packaging.sh` | **Not complete.** It exits 2 after its last printed PASS. An untouched copy of `d02429f` also exits 2. The cause was not established. Owner: packaging (HF-111). |
+| `scripts/check-hf110-prior-program.py` | Exit 0 |
+
+Passed counts include the results that child processes print. The gate keeps temporary test files in memory, so passing runs say nothing about slow disks, which HF-910 owns.
+
+### Failures seen on the way
+
+- An all-features run at `fd5cdcc` failed 12 in-crate cases of this story with `deferred raw-open fd cap (64) reached while ledger handles are active`. The limit is older than this story and process-wide: `preflight.rs` keeps up to 64 descriptors while any handle is open. The new cases open many ledgers at once in one test program. Each now runs in a process of its own; none is serialized or retried, and no assertion changed. A host that keeps many ledgers open in one process can meet the same limit, which stays as it was.
+- A disk run of `audit_snapshot_stays_consistent_under_concurrent_writes` in `ledger_tests` failed once with `Storage("database is locked")` on ext4 and passed 8 of 8 times alone. Owner: HF-910.
+- The base's own disk failure, `mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons`, is recorded under T001. Client session timing is reported apart from ledger outcomes; its cause is not established.
+- Printed repair and transition commands had two spaces before the path. The new command-line cases found it and it was corrected.
+
+### Races
+
+| Case | Memory | Disk (ext4) |
+| --- | --- | --- |
+| `four_writer_races` | 48 trials, 96 permits, 96 denials, no storage refusal | The same |
+| `transition_writer_races` | 24 trials, one transition in each | The same |
+
+### Earlier programs
+
+`scripts/check-hf110-prior-program.py` built `a5c4eb9`, `77b81c18d` and `04f08b8` from `git archive` copies with their own lock and toolchain files.
+
+- `a5c4eb9` and `77b81c18d`, on a transitioned and on a new ledger: `check --require-existing-ledger`, `check`, `revoke`, `audit` and the start of `handfest-mcp` were refused, and every file digest stayed the same.
+- A `handfest-mcp` of each that had started and permitted a call before the transition gave no result for the next call, forwarded nothing to its upstream and changed no file.
+- Six trials for each raced four old `check` processes against the transition. The transition was done in all 12, 6 of 48 racing old writers were accepted, and every accepted one is in the audited totals.
+- `04f08b8`: `check` and `audit` were refused with every row and schema object unchanged. The journal header went from `0101` to `0202`. Each rollback-journal program was then refused on the same file with rows and schema unchanged; `check --require-existing-ledger` left `0202` and a plain `check` restored `0101`.
+- After each of these a current writer recorded the next decision and the audit gave the exact call total.
+
+### Integration commit `238033ed6` (T045)
+
+Its parents are `4e64623` (main) and `795e2bf` (HF-109). `git show --remerge-diff` shows one conflicted file, `crates/handfest-core/src/revocation.rs`. The merge takes the observed evaluator of HF-109 and drops main's two unobserved hop helpers. In that evaluator it replaces `now < valid_from` with `now < eligibility_cutoff(rev)`, main's rule. Against the first parent the file changes 178 lines in and 56 out; against the second 56 in and 8 out. No other line of either parent is resolved by hand. The oracle pairs of `revocation_evidence_tests` pass on the delivered revision, and passing no observer to the mandate check in a disposable copy fails `pairs_of_one_revocation_decide_by_the_winning_envelope`. The delivery panel has to confirm this reading.
+
+### Mutations
+
+Each mutation was applied to a disposable copy, its test was run and had to fail, and the copy was restored. All of them failed a named test. "Not a separate mutation" marks what one shared function decides for several entry points.
+
+```text
+KILLED | observation removed | ran 2 | pairs_of_one_revocation_decide_by_the_winning_envelope
+KILLED | one charge dropped | ran 10 | large_sum_after_a_carried_fraction, mixed_history_reconciles_and_denials_charge_nothing, every_alteration_is_refused, story_amounts_reconcile_in_another_process, track_record_counts_equal_those_of_v1, four_writer_races, totals_child, totals_child
+KILLED | tip-less checkpoint accepted | ran 12 | ledger_tip_is_required_after_the_boundary_and_refused_before_it
+KILLED | tombstone view omitted | ran 27 | old_statements_fail_on_a_transitioned_ledger, carried_committed_and_stored_amounts_after_the_transition, nothing_is_inferred_for_a_v1_record, a_log_without_a_directory_part_is_checked_where_it_is, revocations_go_on_after_the_transition, a_missing_v1_sum_row_is_not_a_zero, transition_accepts_trailing_denials, a_refused_writer_and_repair_keep_the_bytes_of_a_v1_ledger
+KILLED | no revocation authentication | ran 26 | a_failing_source_is_refused_unchanged, refused_transition_leaves_no_copy
+KILLED | journal mode before classify | ran 26 | pre_revocation_ledgers_keep_their_bytes
+KILLED | no witness verification | ran 26 | a_failing_source_is_refused_unchanged
+KILLED | no NO_CKPT_ON_CLOSE | ran 26 | a_refused_writer_and_repair_keep_the_bytes_of_a_v1_ledger, pre_revocation_ledgers_keep_their_bytes
+KILLED | entry hash not compared | ran 34 | every_alteration_is_refused
+KILLED | boundary hash not compared | ran 46 | every_alteration_is_refused
+KILLED | pre-check discards staged | ran 17 | batch_every_interrupted_write_refuses_all_writes_then_resumes, repair_offers_no_choice_for_a_restored_batched_revocation, opening_audit_and_next_write_do_not_recover, repair_refuses_older_ledger_after_unpublished_revocation, repair_refuses_older_ledger_after_unpublished_permit, witnessed_writes_refused_until_repair
+KILLED | no mode restore | ran 26 | transition_keeps_every_cell_and_hash
+KILLED | choice for every unmarked | ran 17 | repair_offers_no_choice_beside_a_v1_copy, repair_offers_no_choice_when_more_than_the_own_entry_is_lacking, repair_offers_no_choice_for_a_restored_batched_revocation
+KILLED | every lacking record set aside with option | ran 17 | repair_offers_no_choice_beside_a_v1_copy, repair_offers_no_choice_when_more_than_the_own_entry_is_lacking, repair_offers_no_choice_for_a_restored_batched_revocation, repair_publishes_revocation_recorded_again, repair_refuses_partly_appended_record_missing_from_ledger, repair_refuses_older_ledger_after_unpublished_permit, repair_refuses_older_ledger_after_unpublished_revocation
+KILLED | append before COMMIT | ran 23 | write::tests::abort_before_staged_removal_publishes_once, write::tests::failed_lock_release_closes_the_handle, write::tests::abort_after_mark_before_append, write::tests::abort_after_commit_before_mark, write::tests::abort_after_staging_needs_explicit_set_aside, write::tests::failed_mark_and_retention_is_not_plain_success, write::tests::failed_removal_after_publication_keeps_the_success, write::tests::commit_error_unreadable_keeps_record
+KILLED | lock released before publish | ran 23 | write::tests::reader_never_observes_commit_without_record
+KILLED | entries before ignored | ran 17 | repair_offers_no_choice_when_more_than_the_own_entry_is_lacking
+SURVIVED | covered position counts as own | ran 17 | 
+KILLED | choice refused for first cover | ran 17 | set_aside_is_offered_only_for_the_own_entry
+KILLED | no v1 condition | ran 17 | repair_offers_no_choice_beside_a_v1_copy
+KILLED | mark skipped | ran 142 | repair::tests::unpublished_write_is_repaired_from_its_own_files, write::tests::abort_after_commit_before_mark, write::tests::abort_after_mark_before_append, write::tests::failed_mark_and_append_returns_unmarked, write::tests::failed_publication_returns_checkpoint_unpublished, write::tests::failed_mark_and_retention_is_not_plain_success, write::tests::retry_after_unpublished_revocation, write::tests::failure_before_commit_leaves_the_prior_state
+KILLED | transition reads canonical log | ran 44 | revocation_published_before_transition_is_held, transition_checks_the_named_log
+KILLED | set aside without option | ran 17 | set_aside_is_offered_only_for_the_own_entry
+KILLED | record required at tip | ran 17 | repair_publishes_below_later_unwitnessed_records
+KILLED | repair without log sync | ran 11 | repair::tests::sync_failure_keeps_the_staged_record, repair::tests::killed_repair_ends_like_an_uninterrupted_one, repair::tests::fault_child
+KILLED | staged removed on commit error | ran 23 | write::tests::commit_error_unreadable_keeps_record, write::tests::commit_error_after_persist_keeps_record, write::tests::staged_file_replaced_after_a_failed_commit_is_left_alone
+KILLED | published record unlinked | ran 17 | repair_publishes_revocation_recorded_again
+KILLED | audit removes record | ran 17 | opening_audit_and_next_write_do_not_recover, repair_refuses_older_ledger_after_unpublished_revocation, repair_refuses_older_ledger_after_unpublished_permit, audit_reports_every_unpublished_state, witnessed_writes_refused_until_repair
+KILLED | repair without directory sync | ran 11 | repair::tests::sync_failure_keeps_the_staged_record, repair::tests::killed_repair_ends_like_an_uninterrupted_one, repair::tests::fault_child
+KILLED | retained check removed | ran 18 | lost_record_comes_before_unpublished_record, appending_the_copy_restores_the_record, damaged_copy_refuses, current_ledger_with_a_removed_line_refuses, lost_published_revocation_refuses_writes_and_witnessed_audit, missing_or_empty_log_refuses, batched_permit_record_that_first_covers_a_revocation_is_kept, repair_never_restores_a_lost_line
+KILLED | no check in the writers | ran 18 | damaged_copy_refuses, current_ledger_with_a_removed_line_refuses, lost_record_comes_before_unpublished_record, batched_permit_record_that_first_covers_a_revocation_is_kept, lost_published_revocation_refuses_writes_and_witnessed_audit, missing_or_empty_log_refuses, appending_the_copy_restores_the_record, older_log_with_older_ledger_refuses
+KILLED | no check in checkpoint_count | ran 18 | damaged_copy_refuses, lost_record_comes_before_unpublished_record, current_ledger_with_a_removed_line_refuses, batched_permit_record_that_first_covers_a_revocation_is_kept, lost_published_revocation_refuses_writes_and_witnessed_audit, missing_or_empty_log_refuses, appending_the_copy_restores_the_record, older_log_with_older_ledger_refuses
+KILLED | no check in the verifiers | ran 18 | damaged_copy_refuses, current_ledger_with_a_removed_line_refuses, lost_record_comes_before_unpublished_record, batched_permit_record_that_first_covers_a_revocation_is_kept, lost_published_revocation_refuses_writes_and_witnessed_audit, appending_the_copy_restores_the_record, missing_or_empty_log_refuses, revocation_published_before_transition_is_held
+KILLED | no new revoke for unmarked | ran 6 | repair::tests::revoke_says_when_a_new_revoke_is_needed
+KILLED | literal leading hyphen | ran 7 | json_names_that_are_not_utf8_are_marked
+KILLED | nl variable in JSON | ran 7 | json_names_that_are_not_utf8_are_marked
+KILLED | staged revocation record removed | ran 18 | current_ledger_with_a_removed_line_refuses, appending_the_copy_restores_the_record, damaged_copy_refuses, log_moved_with_its_copies_leaves_no_refusal, lost_record_comes_before_unpublished_record, missing_or_empty_log_refuses, batched_permit_record_that_first_covers_a_revocation_is_kept, moving_the_copy_gives_the_record_up_on_v1
+KILLED | no copy in the transition | ran 18 | revocation_published_before_transition_is_held
+KILLED | retained for revocation writers only | ran 18 | batched_permit_record_that_first_covers_a_revocation_is_kept
+KILLED | published record under set-aside name | ran 18 | current_ledger_with_a_removed_line_refuses, log_moved_with_its_copies_leaves_no_refusal, appending_the_copy_restores_the_record, damaged_copy_refuses, lost_record_comes_before_unpublished_record, batched_permit_record_that_first_covers_a_revocation_is_kept, missing_or_empty_log_refuses, moving_the_copy_gives_the_record_up_on_v1
+KILLED | JSON name lossy | ran 7 | json_names_that_are_not_utf8_are_marked
+KILLED | transition refusal path unquoted | ran 8 | every_writer_refuses_a_v1_ledger_with_a_command_that_runs
+KILLED | set-aside required in log | ran 18 | set_aside_record_is_not_required
+KILLED | non-regular copy skipped | ran 18 | damaged_copy_refuses
+KILLED | repair appends from the copy | ran 18 | lost_record_comes_before_unpublished_record, repair_never_restores_a_lost_line
+KILLED | unreadable copy skipped | ran 18 | damaged_copy_refuses
+KILLED | missing log compares nothing | ran 18 | missing_or_empty_log_refuses
+KILLED | copies checked after the log policy | ran 18 | lost_record_comes_before_unpublished_record, appending_the_copy_restores_the_record, missing_or_empty_log_refuses, many_copies_are_all_checked
+KILLED | ledger verifier accepts a staged file | ran 17 | audit_reports_every_unpublished_state
+KILLED | witnessed audit accepts a staged file | ran 17 | audit_reports_every_unpublished_state, repair_offers_no_choice_for_a_restored_batched_revocation, repair_refuses_older_ledger_after_unpublished_permit, repair_refuses_older_ledger_after_unpublished_revocation
+KILLED | anchored verifier accepts a staged file | ran 17 | audit_reports_every_unpublished_state
+KILLED | record published without a match | ran 17 | repair_offers_no_choice_beside_a_v1_copy, repair_offers_no_choice_when_more_than_the_own_entry_is_lacking, repair_publishes_revocation_recorded_again, repair_offers_no_choice_for_a_restored_batched_revocation, repair_refuses_partly_appended_record_missing_from_ledger, repair_refuses_older_ledger_after_unpublished_permit, repair_refuses_older_ledger_after_unpublished_revocation, set_aside_is_offered_only_for_the_own_entry
+KILLED | missing denial reason accepted | ran 8 | every_alteration_is_refused
+KILLED | permit reason accepted | ran 8 | every_alteration_is_refused
+KILLED | staged files allowed as --out | ran 2 | revoke_out_refuses_staged_checkpoint
+KILLED | JSON encoding left out | ran 7 | json_names_that_are_not_utf8_are_marked
+KILLED | sums without the carried amount | ran 8 | every_altered_record_is_refused, every_alteration_is_refused, track_record_counts_equal_those_of_v1, large_sum_after_a_carried_fraction
+KILLED | set-aside prefix allowed as --out | ran 2 | revoke_out_refuses_staged_checkpoint
+KILLED | transition refusal command unquoted | ran 8 | every_writer_refuses_a_v1_ledger_with_a_command_that_runs
+KILLED | copying file allowed as --out | ran 2 | revoke_out_refuses_staged_checkpoint
+KILLED | published prefix allowed as --out | ran 2 | revoke_out_refuses_staged_checkpoint
+KILLED | listing error ignored | ran 2 | revoke_out_refuses_a_log_directory_that_cannot_be_listed
+KILLED | no strict tail in the transition | ran 26 | refused_transition_leaves_no_copy, transition_batch_every_refuses_beyond_threshold, transition_refuses_empty_log, transition_refuses_uncovered_revocation, transition_refuses_uncovered_permit, transition_checks_the_named_log, transition_refuses_unverifying_policy
+KILLED | coverage on a mismatch refusal | ran 12 | audit_refuses_log_ahead_without_coverage, restored_older_copy_is_refused, ledger_tip_is_required_after_the_boundary_and_refused_before_it, retained_checkpoint_refuses_every_rehashed_alteration
+KILLED | coverage on an unpublished refusal | ran 17 | audit_reports_every_unpublished_state
+KILLED | no name check before commit | ran 8 | one_byte_longer_refuses_before_commit
+KILLED | name probe as long as .committed | ran 8 | transition_and_repair_refuse_unavailable_names, one_byte_longer_refuses_before_commit
+KILLED | new files always 0600 | ran 8 | beside_files_take_the_logs_mode
+KILLED | access list skipped | ran 8 | access_list_keeps_new_files_owner_only
+KILLED | Disabled accepted | ran 26 | transition_refuses_unverifying_policy
+KILLED | tip left out of a revocation record | ran 12 | every_staged_record_carries_the_ledger_tip, boundary_is_covered_only_by_a_checkpoint_after_the_transition
+KILLED | policy not validated | ran 26 | transition_refuses_unverifying_policy
+KILLED | unreadable heading removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | unreadable permission step removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | lost heading removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | name limit removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | empty log path accepted | ran 43 | empty_log_path_is_refused, transition_with_an_empty_log_path_is_refused
+KILLED | transition step removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | warning removed from README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning removed from plugins/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | unprotected statement removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | warning removed from plugins/codex/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning removed from packaging/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning removed from the package page | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning removed from docs/guides/folder.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | permission step removed | ran 1 | documentation_describes_lost_checkpoint
+KILLED | warning removed from plugins/dsh/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning removed from docs/guides/quickstart.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | signer loaded first | ran 8 | revoke_refuses_before_loading_signer
+KILLED | copy written at its retained name | ran 3 | transition::tests::refused_transition_leaves_no_copy, transition::tests::killed_transition_is_wholly_absent_and_completes
+KILLED | plain success after both failures | ran 23 | write::tests::failed_mark_and_retention_is_not_plain_success
+KILLED | covered position counts as own (unit) | ran 1 | repair::tests::a_covered_position_is_never_the_writes_own
+KILLED | group bits kept across groups | ran 7 | log_files::tests::mode_follows_the_log_only_where_it_means_the_same
+KILLED | NFSv4 value ruled out | ran 7 | log_files::tests::only_two_absent_answers_rule_a_list_out
+KILLED | file kept after a failed mode | ran 7 | log_files::tests::mode_that_cannot_be_set_removes_the_new_file
+KILLED | wider staged file moved | ran 1 | repair::tests::failed_mode_change_moves_only_a_narrow_file
+KILLED | copies of a failed transition left | ran 3 | transition::tests::refused_transition_leaves_no_copy
+KILLED | unexaminable path is absent | ran 7 | log_files::tests::unexaminable_staged_path_is_a_storage_error
+KILLED | ENOTSUP rules POSIX out | ran 7 | log_files::tests::only_two_absent_answers_rule_a_list_out
+KILLED | set-aside record deleted | ran 23 | write::tests::abort_after_staging_needs_explicit_set_aside, write::tests::failed_cleanup_leaves_the_staged_file_for_repair
+```
+
+Notes on the table:
+
+- The three witnessed verifiers read the copies through one function, `LogReading`, so skipping that check was one mutation, not a separate mutation for each.
+- "Covered position counts as own" survived `checkpoint_repair_tests`: repair verifies the log against the ledger first, so no file state reaches that rule. The unit case `a_covered_position_is_never_the_writes_own` was added for it and fails under the mutation.
+- Not applied: filling version 1 evidence or charges in the ledger reader. That reader hands out the core's `VerifiedReceipt`, which has no way to set them.
+- "Evaluate the reason separately from the frame" was applied earlier to `gate/evaluation.rs` and failed the reason cases of `receipt_v2_gate_tests`.
+
+### Criteria
+
+| Criterion | Evidence |
+| --- | --- |
+| SC-001 to SC-006 | `reconciliation_tests`, `write::tests`, `receipt_v2_gate_tests`, `transition_required_tests` of exec, HTTP and MCP |
+| SC-007 to SC-009 | `transition_boundary_tests`, `transition::tests`, `transition_cli_tests`, the prior-program script |
+| SC-010, SC-011 | `revocation_evidence_tests`, `revocation_pair_cli_tests`, the reading of `238033ed6` |
+| SC-012, SC-013 | `coverage_witness_tests`, `witness_cli_tests` |
+| SC-014 | `upgrade_warning_precedes_install_step` |
+| SC-015 to SC-021 | `write::tests`, `repair::tests`, `checkpoint_repair_tests`, `repair_cli_tests`, `revocation_cli_tests` |
+| SC-022, SC-023 | `lost_checkpoint_tests`, `documentation_describes_lost_checkpoint` |
+| SC-024, SC-025 | `log_file_tests`, `log_files::tests` |
+
+### Restated expectations
+
+No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. These expectations changed because the format did:
+
+- **Ledger unit tests.** The `list_receipts` cases read recorded decisions. The dropped-index cases drop a view, since version 2 has no `idx_receipts_actor_key`. The commit-guard case became `failed_commit_settles_guard_while_exclusive_lock_is_held_and_rolls_back`. The HF-107 count fault aims at `sqlite_autoindex_revocation_log_2`.
+- **`ledger_tests`.** The tampered verdict is a removed reason, the broken link reads "receipt predecessor mismatch", and step 8 of `verify_integrity_catches_quota_sums_structural_tampering` is refused, since sums are reconciled.
+- **`hardening_and_denial_tests`.** `integrity_check_catches_index_btree_desync_while_quota_table_stays_intact` was renamed and aims at the quota index. A malformed actor key and an empty permit chain are named by position. A pre-gate denial has the `PreGate` code.
+- **`revocation_tests`.** Tables are `revocation_log`. The pinned statements load into an empty v1 copy, are read, and are then transitioned.
+- **`receipt_version_compatibility_tests`.** The two `t017_current_v1` emission cases use the core's v1 producers and seeded copies.
+- **Witness suites.** Checkpoints carry `ledger_tip_hash`. Cases that remove a record that first covered a revocation expect `PublishedRecordLost`: `tampered_prev_record_hash…`, `detects_revocation_tip_hash_mismatch…`, `sync_strict_tail_truncation…`, `batch_every_policy_enforces_tail…` and `batch_every_sync_revocations_only…`.
+- **PEP, exec, HTTP, MCP and CLI.** Hash checks are decode round trips, and reasons and exact codes come from the recorded decision.
+
+### Published pages (T083)
+
+- The brief's document check with this revision prints `matrix: brief and README pass, 19 controls` and exits 0. Its section check exits 0, and exits 1 on a copy of the walkthrough without its prompt notes.
+- `git diff --exit-code` between the evidence revision and HEAD is empty for `crates`, the manifests, the lock file and `scripts`, and is not empty against `d02429f`.
+- No page header names `0be4a67`. Every line link of the brief was printed and read after the edit.
+- The six helper cases, each with its own line:
+
+```text
+test signer_resolution_fails_closed_on_bad_credentials_and_unsupported_hosts ... ok
+test daemon_fails_closed_when_the_biometric_bridge_refuses_or_skips_verification ... ok
+test daemon_signs_with_the_biometric_bridge_only_after_operator_approval ... ok
+test cli_touch_id_bridge_fails_closed_off_macos_before_running_any_helper ... ok
+test cli_refuses_touch_only_assertions_replays_and_helper_failures ... ok
+test cli_webauthn_p256_end_to_end_sign_delegate_check_revoke_and_audit ... ok
+```
+
+- **Unverified:** the inventory half of the document check, since this checkout does not hold the seven recorded index editions.
+
+### Coverage
+
+Lines from `cargo llvm-cov --workspace --all-features` on 1.98.0. Branches from `cargo llvm-cov --branch` on `nightly-2026-12-13` for the core, ledger, CLI and PEP crates. A child that aborts writes no profile, so lines that only such a child runs count as uncovered.
+
+| File | Lines | Branches | Uncovered lines |
+| --- | --- | --- | --- |
+| `handfest-cli/src/check.rs` | 93.55% | 100.00% | 89, 123, 295 |
+| `handfest-cli/src/main.rs` | 88.30% | 76.92% | 305-306, 460-463, 476, 490-491, 495-496, 514-519, 523-526 |
+| `handfest-cli/src/repair.rs` | 98.94% | 100.00% | none |
+| `handfest-cli/src/revoke.rs` | 88.33% | 74.19% | 95-97, 191-192, 194, 196, 198, 205-206, 208, 493-496, 509, 544, 558-559, 563-565, 567, 592, 594, 637, 739, 747-750, 757 |
+| `handfest-cli/src/transition.rs` | 98.35% | 100.00% | 128 |
+| `handfest-cli/src/witness.rs` | 97.05% | 95.45% | 112, 208, 271 |
+| `handfest-core/src/gate.rs` | 100.00% | 100.00% | none |
+| `handfest-core/src/gate/evaluation.rs` | 97.37% | 94.44% | 94-98 |
+| `handfest-core/src/gate/evaluation/predicate.rs` | 96.36% | 88.46% | 139-141 |
+| `handfest-core/src/gate/evaluation/quota.rs` | 96.52% | 80.77% | 78-80 |
+| `handfest-core/src/gate_errors.rs` | 98.98% | - | none |
+| `handfest-core/src/gate_format.rs` | 96.15% | 66.67% | 73 |
+| `handfest-exec/src/executor.rs` | 79.19% | not measured | 66-67, 117, 121-123, 125, 156, 160, 166-172, 174, 178-182, 184, 200-209, 229-231, 241-243, 339, 341 |
+| `handfest-http/src/proxy.rs` | 75.68% | not measured | 39-46, 48-49, 51, 55-62, 64, 74-76, 92-94, 112-120, 153-164, 167-175, 185-187, 191-193, 251, 291, 293-296, 298, 300, 349-352, 498 |
+| `handfest-ledger/src/anchored.rs` | 94.13% | 90.48% | 182, 493-494, 505, 511-514 |
+| `handfest-ledger/src/audit.rs` | 98.69% | 100.00% | none |
+| `handfest-ledger/src/checkpoint_store.rs` | 82.14% | 91.80% | 112-121, 133-136, 138, 147-151, 180-184, 216, 260-265, 279, 296-300, 319, 321-322, 409-412 |
+| `handfest-ledger/src/codec.rs` | 98.68% | 100.00% | none |
+| `handfest-ledger/src/history.rs` | 91.98% | 72.22% | 58-63, 153, 169, 186-188, 327-328, 330, 349-350, 408-410 |
+| `handfest-ledger/src/lib.rs` | 95.12% | - | 147-148, 150, 152-153, 172 |
+| `handfest-ledger/src/log_files.rs` | 96.88% | 88.46% | 85, 181-182, 359-361, 375 |
+| `handfest-ledger/src/ots.rs` | 79.93% | 68.75% | 89-91, 102-105, 180-181, 185-187, 264-269, 274-279, 283-285, 364-367, 386-390, 392-394 |
+| `handfest-ledger/src/preflight.rs` | 90.25% | 92.45% | 236, 250, 302-306, 469-473, 505-509, 513-517, 677, 683-687, 695, 721-725 |
+| `handfest-ledger/src/preflight_open.rs` | 89.74% | 100.00% | 155-162 |
+| `handfest-ledger/src/quotas.rs` | 98.44% | 100.00% | 234 |
+| `handfest-ledger/src/reconcile.rs` | 97.48% | 94.64% | 228-231, 603 |
+| `handfest-ledger/src/repair.rs` | 94.48% | 92.31% | 103-105, 107-108, 111-112, 114, 412, 455-456 |
+| `handfest-ledger/src/retained.rs` | 88.64% | 90.00% | 34-35, 56, 111-115, 144 |
+| `handfest-ledger/src/revocations.rs` | 99.68% | 100.00% | none |
+| `handfest-ledger/src/schema.rs` | 95.71% | 96.67% | 117-119, 121-123, 125-137 |
+| `handfest-ledger/src/sqlite.rs` | 97.99% | 100.00% | 116-120, 314, 330 |
+| `handfest-ledger/src/staged.rs` | 91.76% | 91.18% | 34-36, 38, 41, 44, 47, 238, 264, 266-268, 333 |
+| `handfest-ledger/src/transition.rs` | 96.06% | 90.00% | 287 |
+| `handfest-ledger/src/witness.rs` | 92.36% | 86.79% | 204, 206-208, 211-212, 217-218, 226-227, 237-238, 270-275, 464-465 |
+| `handfest-ledger/src/witness_audit.rs` | 97.16% | 88.46% | 129, 326, 375-377, 415 |
+| `handfest-ledger/src/write.rs` | 99.20% | 100.00% | 194 |
+| `handfest-mcp/src/proxy.rs` | 86.25% | not measured | 52-60, 262-265, 267-270, 272, 339-342, 344-347, 349, 390, 393, 416-419, 421-424, 426, 441 |
+| `handfest-pep/src/engine.rs` | 91.61% | 100.00% | 48-53, 129-131 |
+
+Reasons, by kind:
+
+- **Error text and `Debug` or `source` implementations that no case formats:** the ledger's `lib.rs`, `witness.rs`, `staged.rs` 34 to 47, `history.rs` 58 to 63, and the exec, HTTP, MCP and PEP hosts. Those host lines are older than this story.
+- **Failures of the operating system that no case injects:** `checkpoint_store.rs`, `log_files.rs`, `retained.rs` 111 to 115 and 144, `transition.rs` 287, `sqlite.rs` 116 to 120 and the file handling in the CLI's `main.rs` and `revoke.rs`.
+- **Refusals that an earlier check makes unreachable:** `gate/evaluation.rs` 94 to 98, `predicate.rs` 139 to 141, `quota.rs` 78 to 80, `history.rs` 186 to 188 and `anchored.rs` 511 to 514.
+- **Run only by a child that aborts, or at compile time:** `log_files.rs` 359 to 375 and `schema.rs` 117 to 137.
+- **Hooks that do nothing without a witness:** `sqlite.rs` 314 and 330 and `write.rs` 194.
+- **Not proven, a gap of T057:** `repair.rs` 103 to 114, the text of the refusals for two staged files and for a taken set-aside name, and `staged.rs` 264 to 268, the codes of the other staged states on the command line.
+- **Not examined line by line:** `ots.rs`, `preflight.rs` and `preflight_open.rs`, which this story does not change, and the remaining single lines.
+
+### Not covered
+
+A change of a file's owner between accounts, a real failure to set a file's mode, access lists on macOS, NFSv4 and other network or stacked filesystems, mandatory access control labels, behavior across power loss, a real OpenTimestamps confirmation, and Windows. The gate classes `InvalidMandate`, `InvalidSumLimit` and `PreGate` cannot be reached through the evaluator, and `CallCounterOverflow`, `NegativePriorSum` and `InvalidTime` were not reached through the ledger. Carried amounts are not shown to be correct by anything here.
+
+### Open tasks
+
+- **T030 (SC-003).** Counter overflow is proven only on the computation in `quotas.rs`, not as a forced failure of a whole write.
+- **T057 (SC-019, SC-020).** The command-line suite does not assert the exact text of each `invalid_staged_record` message, nor each staged state in the audit report.
+- **T071 (SC-022).** The lost-record line of `check` and `revoke` is asserted in unit tests. No witnessed run of the two commands against a lost record asserts it.
+- **T049.** Stays open with those three and with the packaging result above.
+
 ## Base test names
 
 Default features, one line for each test binary with tests. Outside the disk run above, every test passed.

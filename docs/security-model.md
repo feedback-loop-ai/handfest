@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`0be4a67`).
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`9adb0e1`).
 
 ---
 
@@ -100,7 +100,7 @@ The strength of the out-of-band approval boundary depends on how the agent, prom
 
 ## 3. Attack Families & Hardening Matrix
 
-Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
+Adapted from Table 1 of the paper and expanded for `main` (`9adb0e1`):
 
 | Attack Surface | Layer | Failure Mode Prevented | Implemented Defense | Regression Tests |
 | --- | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`0be4a67`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`9adb0e1`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
 * **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request. [HF-907](../backlog/stories/HF-907.md) tracks the correction.
@@ -152,4 +152,4 @@ The following boundaries remain **explicit non-goals or open assumptions**:
 * Earlier programs, which read neither the copies nor an unpublished record.
 * Storage that reports a flush it did not make, and platforms without directory sync.
 
-**Access.** The files beside the log take its mode. They are owner-only where an access list on the log or the new file is not ruled out, on macOS, on NFSv4 where the server keeps lists and on filesystems that cannot answer. No command widens access to get past a file that it cannot read. An access list that applies apart from the mode bits is not removed. Run witnessed writes, repair and the transition as [the account that owns the log](reference/cli.md#lost-saved-checkpoint-record).
+**Access.** The files beside the log take its mode. They are owner-only where an access list on the log or the new file is not ruled out, on macOS, on NFSv4 where the server keeps lists and on filesystems that cannot answer. No command widens access to get past a file that it cannot read. An access list that applies apart from the mode bits is neither limited nor removed, and can give access that the log does not give. macOS, NFSv4, CIFS, FUSE, ZFS, other network or stacked filesystems and mandatory access control labels were not exercised, and a filesystem that enforces a list without reporting it is not detected. Run witnessed writes, repair and the transition as [the account that owns the log](reference/cli.md#lost-saved-checkpoint-record).
