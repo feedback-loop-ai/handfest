@@ -27,6 +27,8 @@ use crate::{
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
 };
 
+#[path = "write_operation.rs"]
+mod operation;
 #[path = "write_select.rs"]
 mod select;
 

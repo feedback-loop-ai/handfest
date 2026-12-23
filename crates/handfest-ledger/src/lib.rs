@@ -12,6 +12,7 @@ mod history;
 #[cfg(all(test, unix))]
 mod lock_probe_test_util;
 mod log_files;
+mod operations;
 #[cfg(feature = "witness-ots")]
 mod ots;
 mod preflight;
@@ -62,6 +63,10 @@ pub use handfest_core::revocation_auth::{
 pub use handfest_core::Verdict;
 pub use history::RecordedDecision;
 pub use log_files::{checkpoint_staged_paths, CheckpointStagedPaths};
+pub use operations::{
+    Authorization, DispatchAuthority, OperationCall, OperationError, OperationLedger,
+    OperationRecord, TransactionalOperationLedger,
+};
 #[cfg(feature = "witness-ots")]
 pub use ots::{
     CommandOutput, CommandRunner, OtsWitness, SystemCommandRunner, MAX_OTS_PROOF_BYTES,
