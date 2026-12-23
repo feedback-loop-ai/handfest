@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use handfest_anchors::SignedMandate;
+use handfest_core::ast::MandateId;
 use handfest_core::gate::{ChainStructureError, DecisionReceipt};
 use handfest_core::Verdict;
 use handfest_ledger::SqliteLedger;
@@ -12,8 +13,11 @@ use serde_json::Value;
 
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
 mod profiled_chains;
+#[path = "../../handfest-pep/tests/common/profiled_rows.rs"]
+mod profiled_rows;
 #[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
 mod profiled_trust;
+use profiled_rows::Row;
 
 /// Whole diagnostic of `verify` and `sign` for a sound grant whose definition was not given.
 const NO_DEFINITION: &str = "{\"code\":\"profile_context_required\",\"message\":\"mandate pins a profile, but no --profile definition was supplied\"}\n";
@@ -82,11 +86,7 @@ fn check_denies_every_shape(witness: &str) {
         let output = bench.check(witness, &refused.signed, owner);
         assert_eq!(output.status.code(), Some(1), "{}", refused.shape);
         assert!(output.stderr.is_empty(), "{output:?}");
-        // Without context the reason is the bare code. A failed link is reported in full.
-        let reason = match &refused.error {
-            ChainStructureError::ProfileContextRequired { .. } => refused.error.code().to_string(),
-            broken => broken.to_string(),
-        };
+        let reason = reason(&refused.error);
         let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(shown["verdict"], "deny", "{shown}");
         assert_eq!(shown["reason"], reason);
@@ -180,4 +180,103 @@ fn sign_without_a_definition_writes_no_envelope_for_a_profiled_draft() {
         assert!(output.status.success(), "{output:?}");
         fs::remove_file(bench.path("out.json")).unwrap();
     }
+}
+
+/// Without context the reason is the bare code. A failed link is reported in full.
+fn reason(error: &ChainStructureError) -> String {
+    match error {
+        ChainStructureError::ProfileContextRequired { .. } => error.code().to_string(),
+        broken => broken.to_string(),
+    }
+}
+
+#[test]
+fn check_authenticates_stored_rows_before_it_judges_a_profiled_chain() {
+    let trials = profiled_trust::OWNERS.into_iter();
+    for (owner, refused) in
+        trials.flat_map(|owner| profiled_chains::refused().map(|refused| (owner, refused)))
+    {
+        let context = format!("{} {owner:?}", refused.shape);
+        for row in [Row::Unrelated, Row::Revoking, Row::Bad] {
+            let bench = Bench::new();
+            let id = profiled_rows::record(&bench.path("ledger.db"), &refused.signed, row);
+            let output = bench.check("none", &refused.signed, owner);
+            if row == Row::Bad {
+                let expected = format!(
+                    "error: ledger evaluation failed: {}\n",
+                    profiled_rows::failed(&id)
+                );
+                assert_eq!(refusal(&output), expected, "{context}");
+                assert_eq!(bench.receipts(), [], "{context}");
+                continue;
+            }
+            // A sound chain meets the revocation first, a broken one its broken link.
+            let revoked = row == Row::Revoking && refused.shape == "all hops";
+            let expected = if revoked {
+                let root = MandateId::sha256(refused.signed[0].canonical_words.as_bytes());
+                format!("hop 0: mandate {root} revoked by {id}")
+            } else {
+                reason(&refused.error)
+            };
+            let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(output.status.code(), Some(1), "{context}");
+            assert_eq!(shown["verdict"], "deny", "{context}");
+            assert_eq!(shown["reason"], expected, "{context}");
+            let [denial] = &bench.receipts()[..] else {
+                panic!("one denial receipt for {context}");
+            };
+            assert_eq!(denial.verdict, Verdict::Deny { reason: expected });
+        }
+    }
+}
+
+#[test]
+fn verify_without_a_definition_refuses_a_profiled_chain_before_it_reads_the_ledger() {
+    let bench = Bench::new();
+    let [pinned, ..] = profiled_chains::refused();
+    let id = profiled_rows::record(&bench.path("ledger.db"), &pinned.signed, Row::Bad);
+    let verify = ["verify", "--ledger", "ledger.db"];
+    let output = bench.run(&verify, &pinned.signed);
+    assert_eq!(refusal(&output), NO_DEFINITION);
+    // The same row stops a chain that needs no definition.
+    let output = bench.run(&verify, &profiled_chains::control(5));
+    let expected = format!("error: stored revocation {id} failed cryptographic verification: invalid anchor signature: signature error\n");
+    assert_eq!(refusal(&output), expected);
+}
+
+#[test]
+fn revoke_checks_a_profiled_grant_and_its_output_before_it_records() {
+    let bench = Bench::new();
+    let [pinned, ..] = profiled_chains::refused();
+    let root = &pinned.signed[0];
+    let key = profiled_chains::key(0).to_key_file();
+    fs::write(bench.path("key.json"), serde_json::to_string(&key).unwrap()).unwrap();
+    let mut altered = root.clone();
+    altered.canonical_words = altered.canonical_words.replace("LIMIT 5", "LIMIT 6");
+    assert_ne!(altered.canonical_words, root.canonical_words);
+    for (name, grant) in [("root.json", root), ("altered.json", &altered)] {
+        fs::write(bench.path(name), serde_json::to_string(grant).unwrap()).unwrap();
+    }
+    let revoke = |grant: &str, out: &str| {
+        #[rustfmt::skip]
+        let args = [
+            "revoke", "--mandate", grant, "--effective", profiled_chains::NOW,
+            "--key", "key.json", "--ledger", "ledger.db", "--out", out,
+        ];
+        bench.run(&args, &[])
+    };
+    let output = revoke("altered.json", "out.json");
+    let expected = "error: mandate signature verification failed for 'altered.json': ";
+    assert!(refusal(&output).starts_with(expected), "{output:?}");
+    let output = revoke("root.json", "absent/out.json");
+    let expected = "error: failed to open 'absent/out.json' for writing: ";
+    assert!(refusal(&output).starts_with(expected), "{output:?}");
+    for file in ["ledger.db", "out.json"] {
+        assert!(!bench.path(file).exists(), "{file}");
+    }
+    // No definition is needed to withdraw a profiled grant.
+    let output = revoke("root.json", "out.json");
+    assert!(output.status.success(), "{output:?}");
+    let ledger = SqliteLedger::open_read_only(bench.path("ledger.db")).unwrap();
+    assert_eq!(ledger.list_stored_revocations().unwrap().len(), 1);
 }

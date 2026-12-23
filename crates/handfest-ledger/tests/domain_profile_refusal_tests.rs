@@ -8,19 +8,26 @@ use std::rc::Rc;
 use handfest_core::ast::{Decimal, KeyId, MandateId, Scalar};
 use handfest_core::base64::encode_standard;
 use handfest_core::cnl::parse_mandate;
+use handfest_core::envelope::RawEnvelopeFields;
 use handfest_core::gate::{
     ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts,
-    VerifiedMandate,
+    VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::profile::{ProfileDigest, ProfileRef};
+use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{
-    AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, SqliteLedger,
-    TrustPolicyLedger, WitnessError, WitnessPolicy, WitnessProof,
+    AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, LedgerError,
+    RevocationAuthError, RevocationAuthenticator, SqliteLedger, TrustPolicyLedger, WitnessError,
+    WitnessPolicy, WitnessProof,
 };
 use rusqlite::Connection;
 use serde_json::json;
+
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
 
 const NOW: i64 = 1_764_000_000;
 const FALLBACK: &str = "tool is not mapped";
@@ -119,15 +126,57 @@ struct Observed<T> {
     anchors: usize,
 }
 
+/// Signature text of a genuine row. [`Marked`] refuses every other text.
+const GENUINE: &str = "00";
+
+/// Accepts exactly the rows whose signature text is [`GENUINE`]. It verifies no signature.
+struct Marked;
+
+impl RevocationAuthenticator for Marked {
+    fn authenticate_revocation(
+        &self,
+        fields: RawEnvelopeFields<'_>,
+        signature_hex: &str,
+    ) -> Result<VerifiedRevocation, RevocationAuthError> {
+        if signature_hex != GENUINE {
+            return Err(RevocationAuthError::Refused("not genuine".into()));
+        }
+        UnverifiedStandIn.authenticate_revocation(fields, signature_hex)
+    }
+}
+
 /// Runs `act` on a fresh plain ledger and on a fresh witnessed one and requires both to agree.
 fn observe<T: PartialEq + Debug>(act: impl Fn(&mut dyn TrustPolicyLedger) -> T) -> Observed<T> {
+    observe_beside(None, act)
+}
+
+/// [`observe`] on ledgers that already hold `row`, a revocation and its signature text.
+fn observe_beside<T: PartialEq + Debug>(
+    row: Option<(&VerifiedRevocation, &str)>,
+    act: impl Fn(&mut dyn TrustPolicyLedger) -> T,
+) -> Observed<T> {
     let dir = tempfile::TempDir::new().unwrap();
     let [plain, witnessed] = ["plain.sqlite", "witnessed.sqlite"].map(|name| dir.path().join(name));
-    let outcome = act(&mut SqliteLedger::open(&plain).unwrap());
+    let open = |path: &Path| {
+        let ledger = SqliteLedger::open(path).unwrap();
+        ledger.with_revocation_authenticator(Marked)
+    };
+    let store = |ledger: &mut dyn TrustPolicyLedger| {
+        if let Some((revocation, signature)) = row {
+            ledger.record_revocation(revocation, signature).unwrap();
+        }
+    };
+    let mut ledger = open(&plain);
+    store(&mut ledger);
+    let outcome = act(&mut ledger);
+    drop(ledger);
     let anchors = Rc::new(Cell::new(0));
     let witness = Counting(Rc::clone(&anchors));
-    let inner = SqliteLedger::open(&witnessed).unwrap();
-    let mut anchored = AnchoredLedger::new(inner, witness, WitnessPolicy::SyncStrict).unwrap();
+    let mut anchored =
+        AnchoredLedger::new(open(&witnessed), witness, WitnessPolicy::SyncStrict).unwrap();
+    store(&mut anchored);
+    // Recording the row anchors it. Only the anchors of `act` count.
+    anchors.set(0);
     assert_eq!(act(&mut anchored), outcome);
     drop(anchored);
     let (receipts, quotas) = stored(&plain);
@@ -265,6 +314,100 @@ fn an_early_denial_of_a_profiled_chain_keeps_the_existing_reason_precedence() {
         assert_eq!(receipt.verdict, Verdict::Deny { reason });
         assert_eq!(receipt.chain_ids.len(), 3);
         assert_eq!(seen.receipts, [receipt]);
+        assert_eq!((seen.quotas, seen.anchors), ([0, 0], 0));
+    }
+}
+
+/// A revocation of `target` by the issuer of every root, in force at [`NOW`].
+fn revocation(chain: &[VerifiedMandate], target: MandateId) -> VerifiedRevocation {
+    let root = &chain[0];
+    let by = root.ast.from().clone();
+    let ast = RevocationAst::new(by, RevocationTarget::Mandate(target), NOW - 5, None).unwrap();
+    VerifiedRevocation::legacy(ast, root.proof.clone())
+}
+
+/// The reason of each decision path in turn, or the error that stopped it.
+type Paths = [Result<String, String>; 3];
+
+/// An ordinary decision, one under a policy that trusts the root, and an early denial.
+fn decide(ledger: &mut dyn TrustPolicyLedger, chain: &[VerifiedMandate]) -> Paths {
+    let (request, facts, none) = (request(), VerifiedFacts::new(), RevocationSnapshot::new());
+    let amount = Scalar::Decimal(Decimal::parse("2.5").unwrap());
+    let facts = facts.with("resource.amount", amount);
+    let text = |verdict| match verdict {
+        Verdict::Permit => "permit".to_string(),
+        Verdict::Deny { reason } => reason,
+    };
+    let named = |err: LedgerError| {
+        let named = matches!(err, LedgerError::RevocationAuthentication { seq: 1, .. });
+        assert!(named, "{err:?}");
+        err.to_string()
+    };
+    let ordinary = ledger
+        .evaluate_and_record_with_revocations(chain, &request, &facts, &none, NOW)
+        .map(|(verdict, _)| text(verdict));
+    let eval = AtomicEvalRequest {
+        chain,
+        request: &request,
+        facts: &facts,
+        extra_revocations: &none,
+        now: NOW,
+    };
+    let pinned = ledger
+        .evaluate_and_record_with_trust(eval, &trust(&key(1)))
+        .map(|ruling| text(ruling.verdict));
+    let early = ledger
+        .record_denial_with_revocations(chain, &key(4), &request, &none, NOW, FALLBACK.to_string())
+        .map(|(reason, _)| reason);
+    [ordinary, pinned, early].map(|path| path.map_err(named))
+}
+
+#[test]
+fn stored_rows_are_authenticated_before_a_profiled_chain_is_judged() {
+    for (shape, (chain, reason)) in shapes().into_iter().enumerate() {
+        let root = chain[0].ast.mandate_id();
+        let unrelated = revocation(&chain, MandateId::sha256(b"another mandate"));
+        let revoking = revocation(&chain, root);
+
+        // A row that fails stops every path before any receipt, charge or anchor, and is named.
+        let seen = observe_beside(Some((&unrelated, "01")), |l| decide(l, &chain));
+        let id = unrelated.ast.revocation_id();
+        let failed = format!("ledger integrity error: stored revocation {id} at seq 1 failed authentication: not genuine");
+        assert_eq!(
+            seen.outcome,
+            [(); 3].map(|()| Err(failed.clone())),
+            "shape {shape}"
+        );
+        assert_eq!(
+            (seen.receipts, seen.quotas, seen.anchors),
+            (vec![], [0, 0], 0)
+        );
+
+        // A genuine row about another grant leaves the profile's refusal as it was.
+        let seen = observe_beside(Some((&unrelated, GENUINE)), |l| decide(l, &chain));
+        let gate = reason.clone().unwrap_or_else(|| "permit".to_string());
+        let early = reason.clone().filter(|_| shape > 1);
+        let early = early.unwrap_or_else(|| FALLBACK.to_string());
+        assert_eq!(
+            seen.outcome,
+            [Ok(gate.clone()), Ok(gate), Ok(early)],
+            "shape {shape}"
+        );
+        assert_eq!(seen.receipts.len(), 3);
+        let (rows, anchors) = if shape == 0 { (3, 2) } else { (0, 0) };
+        assert_eq!((seen.quotas, seen.anchors), ([rows, rows], anchors));
+
+        // One in force denies a sound chain first. A broken link still precedes it.
+        let seen = observe_beside(Some((&revoking, GENUINE)), |l| decide(l, &chain));
+        let id = revoking.ast.revocation_id();
+        let expected = reason
+            .filter(|_| shape > 1)
+            .unwrap_or_else(|| format!("hop 0: mandate {root} revoked by {id}"));
+        assert_eq!(
+            seen.outcome,
+            [(); 3].map(|()| Ok(expected.clone())),
+            "shape {shape}"
+        );
         assert_eq!((seen.quotas, seen.anchors), ([0, 0], 0));
     }
 }

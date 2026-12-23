@@ -2,8 +2,8 @@
 //! (HF-201). The expected values were captured from that revision's own binary.
 
 use handfest_anchors::{
-    sign_mandate_with, sign_revocation_with, verify_revocation, Ed25519Keypair, SignedMandate,
-    SignedRevocation,
+    sign_mandate_with, sign_revocation_with, verify_revocation, AnchorRevocationAuthenticator,
+    Ed25519Keypair, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{parse_rfc3339_utc, ActorDecl, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, render_canonical};
@@ -152,7 +152,9 @@ fn decide(path: &std::path::Path, extra: &VerifiedRevocation, now: &str) -> [Opt
     let mut transient = RevocationSnapshot::new();
     transient.insert(extra.clone()).unwrap();
     let request = request("mail.send", "mailbox/dispatch");
-    let mut ledger = SqliteLedger::open(path).unwrap();
+    let mut ledger = SqliteLedger::open(path)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let before = ledger.list_receipts().unwrap().len();
     let (verdict, _) = ledger
         .evaluate_and_record_with_revocations(&chain(), &request, &size(1), &transient, ts(now))

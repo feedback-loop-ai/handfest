@@ -9,14 +9,13 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use handfest_anchors::{
-    format_actor_kind, format_assurance, parse_actor_kind, sign_revocation_with, verify_chain,
-    verify_revocation, AnchorError, SignedMandate, SignedRevocation,
+    parse_actor_kind, sign_revocation_with, verify_chain, verify_revocation, AnchorError,
+    AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{is_valid_timestamp, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP};
 use handfest_core::gate::{RevocationProofError, RevocationSnapshot, VerifiedRevocation};
 use handfest_core::revocation::{
-    render_canonical_revocation, try_render_canonical_revocation, RevocationAst, RevocationId,
-    RevocationTarget,
+    try_render_canonical_revocation, RevocationAst, RevocationId, RevocationTarget,
 };
 use handfest_core::ActorKind;
 use handfest_ledger::{open_no_follow_write_no_trunc, LedgerError, SqliteLedger, StoredRevocation};
@@ -360,29 +359,26 @@ pub(crate) fn load_and_verify_revocations(paths: &[PathBuf]) -> Result<Revocatio
     admit_revocation_files(paths).map_err(|err| err.to_string())
 }
 
+/// Verifies the signature of every record of a structural read with the same adapter and default
+/// registry that enforcing operations use, naming the first record that fails.
 pub(crate) fn verify_stored_revocations_signatures(
     stored: &[StoredRevocation],
 ) -> Result<Vec<(RevocationId, VerifiedRevocation)>, RevocationError> {
-    let mut verified_all = Vec::with_capacity(stored.len());
-    for record in stored {
-        let signed = SignedRevocation {
-            canonical_words: render_canonical_revocation(&record.verified.ast),
-            anchor_id: record.verified.proof.anchor_id.clone(),
-            assurance: format_assurance(record.verified.proof.assurance).to_string(),
-            actor_kind: format_actor_kind(record.verified.proof.actor_kind).to_string(),
-            signer_key: record.verified.proof.signer_key.to_string(),
-            valid_from: record.verified.proof.valid_from,
-            valid_until: record.verified.proof.valid_until,
-            signature_hex: record.signature_hex.clone(),
-        };
-        let verified =
-            verify_revocation(&signed).map_err(|source| RevocationError::StoredSignature {
-                id: record.revocation_id,
-                source: Box::new(source),
-            })?;
-        verified_all.push((record.revocation_id, verified));
-    }
-    Ok(verified_all)
+    let authenticator = AnchorRevocationAuthenticator::default_registry();
+    stored
+        .iter()
+        .map(|record| {
+            record
+                .with_envelope_fields(|fields, signature_hex| {
+                    authenticator.verify_fields(fields, signature_hex)
+                })
+                .map(|verified| (record.revocation_id, verified))
+                .map_err(|source| RevocationError::StoredSignature {
+                    id: record.revocation_id,
+                    source: Box::new(source),
+                })
+        })
+        .collect()
 }
 
 #[derive(Debug, clap::Args)]

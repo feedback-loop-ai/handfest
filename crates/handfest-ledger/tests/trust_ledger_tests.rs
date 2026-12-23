@@ -35,6 +35,10 @@ use rusqlite::{types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
+
 const ALICE: u8 = 0xa1;
 const BOB: u8 = 0xb2;
 const AGENT: u8 = 0xdd;
@@ -229,11 +233,17 @@ impl Rig {
         }
     }
 
-    fn plain(&self) -> SqliteLedger {
-        SqliteLedger::open(&self.db).unwrap()
+    /// The stored revocations of this file carry placeholder signatures, which no test here is about.
+    fn plain(&self) -> SqliteLedger<UnverifiedStandIn> {
+        SqliteLedger::open(&self.db)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn)
     }
 
-    fn witnessed(&self, policy: WitnessPolicy) -> AnchoredLedger<SqliteLedger, RecordingWitness> {
+    fn witnessed(
+        &self,
+        policy: WitnessPolicy,
+    ) -> AnchoredLedger<SqliteLedger<UnverifiedStandIn>, RecordingWitness> {
         let witness = RecordingWitness(Rc::clone(&self.anchored));
         AnchoredLedger::with_checkpoint_file(self.plain(), witness, policy, &self.sidecar).unwrap()
     }
