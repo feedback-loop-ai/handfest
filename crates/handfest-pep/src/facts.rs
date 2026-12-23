@@ -29,6 +29,9 @@ pub struct FactQuery<'a> {
 
 /// The source as a whole could not answer. It carries no detail, so that nothing the source holds
 /// can reach a receipt or a message: log the cause on your own side.
+///
+/// Every field the grants need is then unknown, and the request is refused. Grants that need no field
+/// are decided as if the source had answered, so this alone does not stop their permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FactsUnavailable;
 
@@ -113,7 +116,7 @@ pub struct ProfiledEvaluation {
 /// The call reads the clock and applies every check that needs no fact. If one fails, it returns
 /// that refusal and asks the source nothing. Otherwise it asks the source once, reads the clock
 /// again and decides from the start at that second reading. If the source fails, every field the
-/// grants need is unknown.
+/// grants need is unknown; see [`FactsUnavailable`] for grants that need none.
 ///
 /// **A permit is not an enforced permit.** This call records no receipt, charges no quota and
 /// holds nothing still. Usage and revocations are those passed in, so it does not see a revocation

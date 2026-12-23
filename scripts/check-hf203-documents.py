@@ -73,7 +73,11 @@ REQUIRED = [
     Statement(GUIDE, "outcome: panic in the use", "| Your use panics | The permit |"),
     Statement(GUIDE, "outcome: panic before", "| Opening or observing panics | Nothing | Nothing | Did not run |"),
     Statement(GUIDE, "outcome: no view", "| `ViewUnavailable` | A denial with the reason `resource_unavailable`, or an earlier one that arose in between | Nothing | Did not run |"),
-    Statement(GUIDE, "outcome: no facts", "| `FactsUnavailable` | A denial: each needed field is unknown | Nothing | Did not run |"),
+    Statement(GUIDE, "source fails", "**Grants that need no field are decided as if the source had answered.**"),
+    Statement(GUIDE, "open within the tenant", "store.lock(tenant, &operation.resource_id).ok_or(ViewUnavailable)"),
+    Statement(GUIDE, "outcome: no facts", "| `FactsUnavailable`, and the grants need a field | A denial: each needed field is unknown, or an earlier reason that arose in between | Nothing | Did not run |"),
+    Statement(GUIDE, "outcome: no facts needed", "| `FactsUnavailable`, and the grants need no field | The decision, as if the source had answered. **It can be a permit** | As the receipt says | Runs once after a permit |"),
+    Statement(GUIDE, "need of a field", "Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum."),
     Statement(GUIDE, "outcome: ledger error", "An error during or after a commit does not say that nothing was recorded"),
     Statement(GUIDE, "ledger: shared", "A revocation that `handfest revoke` records refuses the next call, and `handfest audit` verifies the gate's receipts and charges."),
     Statement(GUIDE, "ledger: witnessed", "A permit of the gate is checkpointed under the same policy as every other permit."),
@@ -130,7 +134,7 @@ REQUIRED += [
     for story in ["HF-907", "HF-904", "HF-205", "HF-212", "HF-911", "HF-103"]
 ]
 
-# Sentences of the planning base that the resource gate makes false.
+# Sentences of the planning base that the resource gate makes false, and one that a review found false.
 FALSE = [
     Statement(f"{CORE}/receipt/mod.rs", "code 29 on a permit", "which a trust policy gives to its permit"),
     Statement(f"{CORE}/trust.rs", "trust cause", "refused a request that the grant chain permits"),
@@ -152,6 +156,7 @@ FALSE = [
     Statement(TRUST, "same reason everywhere", "A request that the grants refuse stays refused, for the same reason and with the same receipt."),
     Statement(TRUST, "one order", "## Order of refusals 1. The existing checks run first"),
     Statement(STATUS, "enforces nothing", "and enforce nothing"),
+    Statement(GUIDE, "every failed source refuses", "| `FactsUnavailable` | A denial"),
     Statement(GUIDE, "not supported", "**Enforcing a profiled grant is not supported yet.**"),
     Statement(GUIDE, "one replay", "They reproduce the receipt byte for byte"),
     Statement(GUIDE, "one replay function", "or wants to replay a decision, call `authorize_profiled_v2`"),

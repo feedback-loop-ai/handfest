@@ -725,6 +725,29 @@ fn every_observation_refusal_is_recorded_without_a_charge_or_a_use() {
     assert_eq!(server.receipts(), rows.len());
 }
 
+/// A failed source makes the needed fields unknown. Where the grants need none, it decides nothing.
+#[test]
+fn a_failed_source_neither_refuses_nor_exempts_grants_that_need_no_fact() {
+    let terms = "ALLOW mail.send\nON mailbox \"org/a\"\nLIMIT 1 call";
+    let server = Server::with(verify_mandate_envelopes(&grants(1, &[terms; 2])).unwrap());
+    let failed = |query: &FactQuery<'_>, _: &Message| {
+        assert!(query.fields.is_empty());
+        Err(FactsUnavailable)
+    };
+    let (used, record) = permitted(server.read(&mut server.gate(), &failed));
+    assert_eq!(used, Ok("hello"));
+    assert_eq!(server.logged(), PERMITTED);
+    assert_eq!(record.facts, ProfileFacts::new());
+    assert_eq!(record.receipt.charges().len(), 2);
+
+    // That permit was charged: it used up the only call.
+    let found = refused(server.read(&mut server.gate(), &failed));
+    let cause = profile(Code::CallsExhausted, Some(0), None);
+    assert_refused(&server, &found, 21, &cause);
+    assert_eq!(server.logged(), WITHOUT_USE);
+    assert_eq!(server.receipts(), 2);
+}
+
 /// The commit judges at its own clock reading, not at that of the first transaction.
 #[test]
 fn a_fact_that_becomes_stale_before_the_commit_is_refused() {
