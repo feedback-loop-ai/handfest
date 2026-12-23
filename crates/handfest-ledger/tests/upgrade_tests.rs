@@ -8,7 +8,7 @@ use handfest_core::ast::{encode_lower_hex, MandateId};
 use handfest_core::gate::VerifiedFacts;
 use handfest_ledger::{
     LedgerCoverage, LedgerError, LedgerFormat, NoRevocationAuthenticator, ReceiptLedger,
-    SqliteLedger, TransitionRequest, UpgradeError, WitnessPolicy,
+    SqliteLedger, TransitionRefusal, TransitionRequest, UpgradeError, WitnessPolicy,
 };
 use rusqlite::params;
 use sha2::{Digest, Sha256};
@@ -91,6 +91,18 @@ fn hf207_upgrade_keeps_every_row_and_checkpoint_of_a_transitioned_ledger() {
     SqliteLedger::transition(&request, &UnverifiedStandIn).unwrap();
     permit(&mut site.strict(), 20).unwrap();
     assert_only_the_table_is_new(&site.ledger);
+    let before = site.state();
+    let again = SqliteLedger::transition(&request, &UnverifiedStandIn);
+    assert!(
+        matches!(
+            again,
+            Err(LedgerError::TransitionRefused(
+                TransitionRefusal::AlreadyTransitioned
+            ))
+        ),
+        "{again:?}"
+    );
+    assert_eq!(site.state(), before);
     site.assert_goes_on();
 }
 
