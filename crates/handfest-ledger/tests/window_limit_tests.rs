@@ -204,11 +204,12 @@ fn site_off_the_disk() -> Site {
 /// One request over each of two chains at one moment, each on a connection of its own. Returns the
 /// number of permits.
 fn race(site: &Site, chains: [&Chain; 2]) -> usize {
-    let (path, start) = (&site.ledger, &Barrier::new(2));
+    let start = &Barrier::new(2);
+    // Opened before a thread can wait for the other.
+    let both = chains.map(|chain| (chain, site.plain()));
     thread::scope(|scope| {
-        let attempts = chains.map(|chain| {
+        let attempts = both.map(|(chain, mut ledger)| {
             scope.spawn(move || {
-                let mut ledger = SqliteLedger::open(path).unwrap();
                 let (request, facts) = (request(), amounts("0.0", "0.0"));
                 start.wait();
                 let ruled = ledger.evaluate_and_record(chain, &request, &facts, TEN);

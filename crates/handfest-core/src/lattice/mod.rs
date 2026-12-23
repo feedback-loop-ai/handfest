@@ -271,12 +271,18 @@ fn check_predicates(parent: &HandfestAst, child: &HandfestAst) -> Result<(), Nar
 
 fn check_quotas(parent: &HandfestAst, child: &HandfestAst) -> Result<(), NarrowError> {
     for q in parent.limits().iter().chain(child.limits().iter()) {
-        if let Quota::Sum { max, field, .. } = q {
-            if max.is_negative() {
+        match q {
+            Quota::Sum { max, field, .. } | Quota::WindowSum { max, field, .. }
+                if max.is_negative() =>
+            {
                 return Err(NarrowError::InvalidQuota {
                     detail: format!("negative sum limit on '{field}'"),
                 });
             }
+            Quota::Sum { .. }
+            | Quota::WindowSum { .. }
+            | Quota::Calls(_)
+            | Quota::WindowCalls { .. } => {}
         }
     }
 

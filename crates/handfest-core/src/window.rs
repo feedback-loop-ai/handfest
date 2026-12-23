@@ -134,7 +134,18 @@ impl WindowTally {
     }
 
     /// Counts the charges of one receipt. Receipts must come in the order they were recorded.
+    ///
+    /// After an error the tally tracks nothing and supplies nothing, so the gate refuses every limit
+    /// that depends on it.
     pub fn observe(&mut self, receipt: &ReceiptV2) -> Result<(), WindowError> {
+        let counted = self.count(receipt);
+        if counted.is_err() {
+            self.tracked.clear();
+        }
+        counted
+    }
+
+    fn count(&mut self, receipt: &ReceiptV2) -> Result<(), WindowError> {
         for group in receipt.charges() {
             let mandate_id = group.mandate_id();
             let Some(history) = self.tracked.get_mut(&mandate_id) else {

@@ -306,7 +306,7 @@ error: candidate 0: attenuation_failed hop=1 (first file 'team-root.json')
 **Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
-Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`.
+Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`. It compares the counters with the receipts and judges no limit, neither over a lifetime nor [over a period](windowed-limits.md).
 * `--ledger <PATH>` — SQLite ledger path.
 * `--actor-key <KEY_ID>` — also compute and include a `track_record` projection.
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).

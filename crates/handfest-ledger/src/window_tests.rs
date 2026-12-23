@@ -1,6 +1,7 @@
 //! Derivation of window usage: beside another writer, on contradicting history, for a chain that is
 //! not linked, and how much it reads.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use handfest_core::gate::{
@@ -11,6 +12,7 @@ use handfest_core::select::CandidateSet;
 use handfest_core::Verdict;
 
 use super::reads::{self, Reads};
+use super::track;
 use crate::log_files::faults::{self, Step};
 use crate::test_common::{
     amounts, edit_frame, forge_record, frame, key, permit, raw, request, verified, Site, LEAF,
@@ -66,6 +68,24 @@ fn hf206_reads_history_after_taking_the_lock() {
         ask(&mut ledger, &grant, NOW).unwrap(),
         Verdict::Deny { reason }
     );
+}
+
+/// Every permit that charges the child names its parent too, so one ID finds the history of both.
+#[test]
+fn hf206_a_linked_chain_is_found_by_one_id() {
+    let site = Site::new();
+    drop(site.plain());
+    let first = root("acme", MIDDLE, CALLS);
+    let linked = [first.clone(), child(&first, CALLS)];
+    let unlinked = [root("other", MIDDLE, CALLS), child(&first, CALLS)];
+    let mut raw = raw(&site.ledger);
+    let tx = raw.transaction().unwrap();
+    for (chain, ids) in [(&linked, 1), (&unlinked, 2)] {
+        let (mut tracked, mut heads) = (Vec::new(), BTreeSet::new());
+        track(&tx, chain, &mut tracked, &mut heads).unwrap();
+        assert_eq!((tracked.len(), heads.len()), (2, ids));
+        assert!(heads.contains(&chain[0].ast.mandate_id()));
+    }
 }
 
 /// Two permits of a grant with a windowed sum, then one permit of a chain without a window.

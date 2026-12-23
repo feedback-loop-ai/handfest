@@ -40,7 +40,7 @@ A draft may use any unit. `handfest fmt` and every signing command write the one
 
 ## What it does not limit
 
-**A limit over a period alone puts no bound on the total over an unlimited time.** Five calls in any hour are up to 120 calls in a day, day after day. Write a lifetime limit beside it when the total matters. The validity of the signature bounds the total too: a grant valid for V seconds with N calls in any W seconds gives at most N × (floor(V / (W + 1)) + 1) permits.
+**A limit over a period alone puts no bound on the total over an unlimited time.** Five calls in any hour are up to 120 calls in a day, day after day. Write a lifetime limit beside it when the total matters. The validity of the signature bounds the total too: one signature that is valid for V seconds, over N calls in any W seconds, gives at most N × (floor(V / (W + 1)) + 1) permits. Signing the same text again for another time adds to that.
 
 ## Clocks
 
@@ -138,6 +138,6 @@ Programs from before this feature refuse the text of such a grant. They can audi
 
 ## Library use
 
-The pure gate in `handfest-core` refuses a limit over a period unless the caller supplies its usage. Embedders who keep their own history feed their receipts in recorded order to `handfest_core::window::WindowTally` and call `supply` with the decision time they give to the gate. A tally that saw no receipt states that nothing was used. If you cannot say that, do not supply it.
+The pure gate in `handfest-core` refuses a limit over a period unless the caller supplies its usage. Embedders who keep their own history feed their receipts in recorded order to `handfest_core::window::WindowTally` and call `supply` with the decision time they give to the gate. A tally that saw no receipt states that nothing was used. If you cannot say that, do not supply it. A tally that met a receipt which contradicts a grant supplies nothing any more.
 
 A ledger backend derives this usage from its recorded charges inside its deciding transaction, or supplies none. `SqliteLedger` does the former.

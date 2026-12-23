@@ -156,6 +156,8 @@ A review found that a sum over a period could outgrow the stored total of its gr
 | The total of the grant must take the amount | `hf206_a_total_that_cannot_grow_refuses`, `hf206_a_total_that_cannot_grow_is_a_recorded_refusal` |
 | The evidence states the total that refused | `hf206_a_total_that_cannot_grow_refuses` |
 | Unknown usage refuses before the total is judged | The same |
+| A tally that met a contradiction supplies nothing | `hf206_tally_reports_contradicting_receipts` |
+| One ID finds the history of a linked chain | `hf206_a_linked_chain_is_found_by_one_id` |
 
 ## Stale documents
 
@@ -237,4 +239,4 @@ Each row removed one guard in a disposable copy of the named revision with its o
 | SC-014 | `4fc292a` | no derivation in write.rs | `write.rs`: remove `load_window_usage(tx, [eval.chain], eval.now, &mut usage)?;` (with 2 more to compile) | 9 | `hf206_http_enforces` | `window_limit_http_tests.rs:85` |
 | SC-014 | `4fc292a` | a call window rendered without its clause | `render.rs`: `"{max} {word} in any {window}"` becomes `"{max} {word} in any 0{window}"` | 10 | `hf206_approver_signs_the_canonical_window` | `window_limit_approver_tests.rs:72` |
 
-For SC-002, a copy of `4fc292a` rendered a call limit without its `in any` clause. `python3 -I scripts/check-hf206-prior-program.py` then exited 1 with `FAILED: not a denial by the window`. For SC-012, `scripts/check-hf206-documents.py --self-test` removes each of its 60 statements and puts back each of its 18 replaced sentences, one at a time, and each is noticed.
+For SC-002, a copy of `4fc292a` rendered a call limit without its `in any` clause. `python3 -I scripts/check-hf206-prior-program.py` then exited 1 with `FAILED: not a denial by the window`. For SC-012, `scripts/check-hf206-documents.py --self-test` removes each of its 64 statements and puts back each of its 18 replaced sentences, one at a time, and each is noticed.

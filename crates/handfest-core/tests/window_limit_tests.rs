@@ -512,6 +512,12 @@ fn hf206_tally_reports_contradicting_receipts() {
         format!("the recorded sums under {mandate_id} overflow")
     );
 
+    // A tally that failed states nothing, for no mandate.
+    let mut usage = QuotaSnapshot::new();
+    tally.supply(&mut usage);
+    assert_eq!(usage, QuotaSnapshot::new());
+    assert_eq!(tally.mandates().count(), 0);
+
     // Nothing seen is a statement that nothing was used, for tracked mandates only.
     let mut usage = QuotaSnapshot::new();
     new().supply(&mut usage);
