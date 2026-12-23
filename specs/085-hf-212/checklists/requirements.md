@@ -1,6 +1,6 @@
 # HF-212 requirements quality
 
-Checked in the tasks phase at `cba0491`, after the analysis corrections to the value forms and the record opening rule, by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a test result. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked in the tasks phase at `d76ccf6`, after the design was updated for the architecture pages and the limits of the trust choice, by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a result of building or testing this story. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
 ## Record what a decision read
 
@@ -15,16 +15,16 @@ Checked in the tasks phase at `cba0491`, after the analysis corrections to the v
 
 ## Reproduce recorded decisions offline
 
-- [X] FR-008 uses the existing reconciliation and authentication in one read transaction, and names listing before the snapshot. SC-006 holds it with a barrier; a capture made only after the directory is read cannot show a wrong order, so T040 captures on both sides of that read. [Work](../tasks/handfest.md#group-5--replay-over-a-ledger-and-the-command)
+- [X] FR-008 uses the existing reconciliation and authentication in one read transaction, and names listing before the snapshot, for one named receipt too. SC-006 holds the order with a barrier; a capture made only after the directory is read cannot show a wrong order, so T040 captures on both sides of that read. Each row of the trust refusal table has a code that `TrustConfigError` already returns, and it carries a path only for an unreadable file, so the loader of T028 keeps the path beside the error. [Trust refusals](../contracts/README.md#trust-refusals)
 - [X] FR-009 lists each comparison, and the verified receipt view exposes the version 2 receipt whose bytes are compared. [Causes](../contracts/README.md#causes)
 - [X] FR-010 can be met without editing reconciliation. Its coverage reports a known zero where no sum was carried, but a sum row is carried only for a mandate with a version 1 permit, so presence follows from coverage as T013 states. [Data](../data-model.md#replay-entry)
-- [X] FR-011 returns a success type of its own, so a library replay cannot be taken for a ledger replay. [Contracts](../contracts/README.md#library)
+- [X] FR-011 returns a success type of its own, so a library replay cannot be taken for a ledger replay. No receipt commits which policy or tenant refused, so the library call cannot tell two refusing choices apart; T017 shows that limit and T044 states it. [Contracts](../contracts/README.md#library)
 - [X] SC-005 and SC-007 name the histories, the expected exit and the retained receipts, and require no clock or source. [Success criteria](../spec.md#success-criteria)
-- [X] SC-006 can be run with no new dependency: only the ledger crate has SQLite as one, and existing command tests already edit and lock ledgers through python3. Each comparison has its own cause, so its removal changes the observed result. [Work](../tasks/handfest.md#group-7--proof-of-replay-through-the-command)
+- [X] SC-006 separates what must mismatch from what stays reproduced: the evaluator asks a trust policy only after the grants permit, so a permit moved between two accepted choices that admit it rebuilds, and the reported policy identity and tenant show the move. It can be run with no new dependency: only the ledger crate has SQLite as one, existing command tests already edit and lock ledgers through python3, and a record store double orders a capture against the listing. [Work](../tasks/handfest.md#group-7--proof-of-replay-through-the-command)
 
 ## Tell every shortfall apart
 
-- [X] FR-012 and SC-008 give a closed set with distinct codes and exit statuses, an entry precedence and a run severity order, both testable pair by pair. [Contracts](../contracts/README.md#handfest-replay)
+- [X] FR-012 and SC-008 give a closed set with distinct codes and exit statuses, an entry precedence and a run severity order, both testable pair by pair. A reproduced entry also states its trust choice and, under a multi-tenant policy, its tenant. [Contracts](../contracts/README.md#handfest-replay)
 - [X] FR-013 and SC-009 give each history its result and cause. Frozen version 1 ledgers exist in the ledger fixtures. No ledger write path seals codes 31 to 47, so T042 inserts such an entry itself. [Precedence](../data-model.md#precedence)
 - [X] FR-014 and SC-010 list the only places of the marker and fix one result for any marker. [Redaction](../data-model.md#redaction)
 - [X] FR-015 binds name, content and entry, and keeps other files from changing a result. [Failure cases](../spec.md#failure-cases)
@@ -32,8 +32,8 @@ Checked in the tasks phase at `cba0491`, after the analysis corrections to the v
 ## Keep records confidential and state the limits
 
 - [X] FR-016 and SC-011 name the outputs searched, leave each decision's own output as it is and give the directory and file modes. Capture is refused where they cannot be established. [Files](../data-model.md#files)
-- [X] FR-017 lists statements that a document check can hold one by one and names the documents. None of the manifest's paths is a file in the review packet's digest list, and the HF-202 document check passes on the planning tree. HF-904 as read changes the CLI entry file and reference, and HF-907 as read changes no code path of this story. [Work](../tasks/handfest.md#group-8--documents-and-closing-evidence)
-- [X] SC-012 and SC-013 name the document check, the feature sets, the counted code, the disposable copies and the rule for failures outside the story. [Proof](../quickstart.md)
+- [X] FR-017 lists statements that a document check can hold one by one and names eight documents and the new reference, each on a task. The five command lists and both proposal sentences are where the plan says, and the `write.rs` link of the architecture summary starts two lines before `evaluate_and_record_atomic` and ends at the commit of `write`, so T046 and T048 can hold it. None of the manifest's paths is a file in the review packet's digest list, and the HF-202 document check passes on this tree and requires no sentence that leaves replay to HF-212. Existing command tests and the packaging script read some of these pages, which T045 and T046 keep. HF-904 as read adds `preview-revocation` to three of the lists and changes the CLI entry file and reference; HF-907 as read changes no code path of this story. [Work](../tasks/handfest.md#group-8--documents-and-closing-evidence)
+- [X] SC-012 and SC-013 name the document check, with each command list, architecture sentence and link end that its self-test removes or moves, the feature sets, the counted code, the disposable copies and the rule for failures outside the story. [Proof](../quickstart.md)
 
 ## Scope and order
 
