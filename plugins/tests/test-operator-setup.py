@@ -377,13 +377,13 @@ def test_demo_steps(base: Path, real: str) -> None:
     bench.passes(guide_block('"$handfest_bin" audit \\\n  --ledger "$ledger_path"'))
     assert bench.acted("audit")[-1] == ["audit", "--ledger", str(bench.ledger), "--actor-key", AGENT]
     (bench.mandates / "live-fs.signed.json").write_text("{}\n")
-    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\")\n" + guide_block(
+    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\") private_files=(\"$5\") client_path=$PATH\n" + guide_block(
         "handfest_verified_chain 1 --chain live-fs")
-    operands = (IDS[0], bench.stand_ins / "handfest-mcp", "/srv/shared", bench.project)
+    operands = (IDS[0], bench.stand_ins / "handfest-mcp", "/srv/shared", bench.project, bench.home.signer)
     found = bench.passes(live + 'printf "%s\\n" "${expected_proxy[@]}"', operands, rules=(one,))
     assert found.out.decode().splitlines() == proxy_vector(bench.root, "live-fs.signed.json", "staging-fs-policy-map.json",
                                                            ("@modelcontextprotocol/server-filesystem", "/srv/shared"))
-    bench.stops("adoption.placement.exposed", live, (*operands[:3], bench.home.base), rules=(one,))
+    bench.stops("adoption.placement.exposed", live, (*operands[:3], bench.home.base, bench.home.signer), rules=(one,))
     bench.ledger.rename(bench.home.base / "kept ledger")
     bench.stops("reader.ledger.missing", live, operands, rules=(one,))
     assert not bench.ledger.exists() and not bench.acted("audit", "verify")

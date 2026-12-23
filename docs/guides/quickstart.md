@@ -122,6 +122,8 @@ principal_file="$handfest_file"
 
 Use the same steps with the kind `agent` for `--agent-key "$agent_key_file"`. Keep a private record of the agent key's actual location. The profile does not show it, and Section 5 needs it.
 
+Options A and F call functions of [Section 7](#7-checked-procedures). Before you use them, load both blocks from there: the [checked operator procedure](#checked-operator-procedure) and the [adoption checks](#adoption-checks).
+
 Choose one of the 6 trust-anchor interfaces below:
 
 ### Option A: Local Software Ed25519 Key (`ed25519:...`)
@@ -149,7 +151,7 @@ ssh-keygen -t ed25519-sk -f "$handfest_file"   # or -t ecdsa-sk; add -N "" for u
 Then check it with `handfest_anchor_file ssh` as above. A `.pub` suffix in your path is kept.
 
 ```bash
-"$handfest_bin" keyid --ssh-key "$principal_file"
+"$handfest_bin" keyid --ssh-key "$principal_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$principal_file"
 ```
 
@@ -157,7 +159,7 @@ Then check it with `handfest_anchor_file ssh` as above. A `.pub` suffix in your 
 Uses a JSON credential metadata file (`rp_id`, `credential_id_b64`, `key_id`) and `fido2-assert` (or `--fido2-device /dev/hidraw0` at sign/approver time).
 
 ```bash
-"$handfest_bin" keyid --fido2-cred "$principal_file"
+"$handfest_bin" keyid --fido2-cred "$principal_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --fido2-cred "$principal_file"
 ```
 
@@ -174,7 +176,7 @@ Supports **Ed25519** OpenPGP keys only. The fingerprint has 16 or 40 hex digits 
 Uses an exported RFC 8410 Ed25519 SPKI PEM public key (`--piv-id 02` for slot `9c`; pass `--piv-module <PATH>` on non-Debian-x86_64 hosts; use `HANDFEST_PIV_PIN` via `--pin env:HANDFEST_PIV_PIN` and `--touch-policy always` for unattended daemon login).
 
 ```bash
-"$handfest_bin" keyid --piv-pubkey "$principal_file"
+"$handfest_bin" keyid --piv-pubkey "$principal_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --piv-pubkey "$principal_file"
 ```
 
@@ -208,7 +210,7 @@ Finish with `handfest_load_audited`. It reads the new profile and audits the new
 > The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 
 ### Effective Physical Socket & Signer Selection (Shared Procedure)
-In a terminal on the daemon host load your two assignments, the reader and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
+In a terminal on the daemon host load your two assignments, the reader, the [checked operator procedure](#checked-operator-procedure) and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
 
 ```bash
 handfest_load_audited &&
@@ -432,7 +434,9 @@ Never run a bare `./plugins/install.sh` here. For a first installation use Secti
 
 Create one directory for the agent to share, outside every Handfest home. List in `private_files` every private key or handle file on this host that your signers use, including the stored signer hint, any other signer you chose and the actual location of `agent.key.json`. List them even when the principal uses hardware. On a public-only host list the agent file. If you do not know a location, stop.
 
-The check compares physical directories, not spellings. It refuses overlap with the selected home or an existing default home, links or mounts inside the shared directory, private files below it, and names that the approver cannot display safely. It reads no private file.
+Keep each listed file in a private directory of its own. An empty list, or a listed file that does not resolve to one single regular file, refuses. A key kept directly in a directory above the shared directory or above a writable root, such as `$HOME`, must move into such a private directory first. List its new place, and give a moved signer file explicitly from then on, as with `handfest_choose_signer --ssh-key "$moved_file"`. Do not edit the profile.
+
+[What Staging and Placement Refuse](#what-staging-and-placement-refuse) states what the staging check refuses, and that everything else is not checked.
 
 ```bash
 mkdir -m 700 -- "$STAGING_DIR" &&   # skip only for an existing directory you want to reuse
@@ -497,21 +501,67 @@ Adopt it with the client steps below, `--policy-map "$policy_map_path"` and `"$m
 
 ### Shared Pre-Adoption Checks (All Six Consumers)
 
-Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds in the client's `PATH`. The policy map, ledger, state directory, mandates, hook and executables must all lie outside those roots. If you do not know every root, stop.
+Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `private_files` is the list of the staging check. `client_path` is the search path of the client that will start the programs: `"$PATH"` when you start the client from this shell, otherwise the value from the client's own environment. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds there. The policy map, ledger, state directory, mandates, hook and executables, and every directory entry on the way to your home and to those executables, must all lie outside those roots. If you do not know every root or the search path, stop.
 
 ```bash
 unset live_chain expected_proxy
 handfest_verified_chain 1 --chain live-fs.signed.json --chain-id "$reviewed_live_id" &&
 live_chain=("${handfest_published[@]}") &&
-handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" &&
+handfest_check_placement "${writable_roots[@]}" -- mcp "$client_path" "$handfest_mcp_bin" -- "${private_files[@]}" &&
 
 expected_proxy=(handfest-mcp --chain "${live_chain[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" \
   --policy-map "$handfest_home/staging-fs-policy-map.json" -- npx -y @modelcontextprotocol/server-filesystem "$handfest_staging")
 ```
 
-A chain with more hops names each file and its reviewed ID in root-to-leaf order. The audit runs when you make this decision. A later automatic restart of the client does not repeat it.
+A chain with more hops names each file and its reviewed ID in root-to-leaf order. The audit runs when you make this decision. A later automatic restart of the client does not repeat it. An empty or relative entry of the search path ahead of a program refuses.
 
-**Saving a client configuration.** Prepare the complete new file in private, starting from the current one. Change only the reviewed server and replace the whole `ed25519:<agent-public-key-hex>` slot with `"$agent_key_id"`. Compare first, then publish, then compare the published file again. `before` is a private copy of the current file, or empty for a new one.
+### What Staging and Placement Refuse
+
+This section states what `handfest_check_staging` and `handfest_check_placement` refuse. Both compare the identity of directories and files, not spellings. They read metadata, links and, on Linux, the kernel's mount table, but no private file. Each refusal prints a fixed identifier: `adoption.staging.display`, `adoption.staging.shared`, `adoption.staging.private` or `adoption.staging.entry`, and `adoption.placement.exposed`.
+
+A *view* of a directory or file is the same one at another path, as a bind mount or another mount of its filesystem shows it. An overlay, FUSE or network mount and a second hard link are no views. The *protected directories* are the selected home and an existing default one, their `state`, `mandates`, `hooks`, `templates` and `public` directories, the user unit directory `~/.config/systemd/user` and the directory of each listed private file.
+
+The staging check refuses a shared directory that:
+
+1. is a protected directory, lies inside one or holds one, or is a directory above the place where an absent one would be created;
+2. is a view of a protected directory or of a directory above one, lies in a view of a protected directory, or is or lies in a view of a directory inside a home or the user unit directory;
+3. holds the `handfest` program that you confirmed, is its directory, or is a view of that directory or of one above it.
+
+Inside the shared directory it refuses a link, an entry on another device, on Linux every mount point that the kernel's table lists, and an entry that is a listed private file or the confirmed program, a directory above one of them or above a protected directory, a protected directory, or anything inside a home or the user unit directory, also as a view or a second hard link. The check also refuses a path of the shared directory, or a file name that you give it, that the approver cannot display safely. It does not test the names of the entries for that.
+
+Placement refuses a writable root that:
+
+4. is as in sentence 1 or 2;
+5. holds one of the programs it walks (the confirmed `handfest`, for the hook its script, `/bin/bash` and `python3`, and for MCP `handfest-mcp`), or a directory entry that the route to it or to your home as you spell it passes through, such as a link, a directory in the middle or a missing name earlier on the search path, or is a view of the directory that holds it or of one above that.
+
+On Linux placement also refuses, and names, these mount points:
+
+6. a mount point below a writable root that shows a protected directory, a listed private file, a directory above one of them, or anything inside a home or the user unit directory;
+7. a mount at or below a writable root, or above it where none of the compared paths passes through it, of a filesystem that holds a protected directory, a listed private file, a program or an entry on those routes, or that is mounted anywhere below the directory of a listed private file, of a program or of a link on those routes, the filesystem root excepted. It refuses such a mount also where it shows nothing protected, such as a project bind-mounted from the disk that holds your home.
+
+For each refused mount point it adds a line such as `Mount point "/srv/agent/work/bin" must be unmounted or placed outside the writable root.` Do that, or use the directory through its original path.
+
+Placement also refuses when no private file is listed and when one does not resolve, and, on Linux, when the mount table cannot be read. Both checks refuse a listed private file that has a second hard link when they run.
+
+**Everything else is not checked. Passing these checks is no proof that the agent is isolated. Keeping the Handfest homes, private files and programs out of the agent's reach is your responsibility alone.** These are examples of what is not checked:
+
+- **E1.** Without a mount table, as on macOS: a mount below a writable root, and a writable root that is a view holding something protected without matching it.
+- **E2.** A program other than the confirmed CLI, or the directory that holds it, as the shared directory or as an entry inside it that is no mount point and lies below none there.
+- **E3.** A view of a part of the directory of a listed private file that holds no listed file, as the shared directory, and without a mount table also inside it and as a writable root.
+- **E4.** A change made after the check, also by another account, and a mount that only another mount namespace sees, such as that of a container or sandbox that the client starts.
+- **E5.** A view that keeps neither identity nor device, such as an overlay, FUSE or network mount of a home, a private directory or a program.
+- **E6.** What lies behind a mount through which a home, private directory, link or program, or a part of one, is reached: a source, backing or upper directory or image file that the agent can write, on whatever filesystem.
+- **E7.** A writable root or mount that was not listed, and a mount that shows part of a listed root under another path.
+- **E8.** A second hard link that the agent can write to a file of a home, a listed file or a program, where no rule refuses it, and one to an unlisted file of a listed file's directory, such as a recovery key, in the shared directory or a writable root, with a mount table and without. Both checks refuse a listed file that has a second hard link when they run, so for a listed file only a link made after the check is not checked.
+- **E9.** A Handfest home other than the selected one and an existing default one, and a directory that the check is not told about: that of a saved client or settings file, of temporary working copies or of an unlisted key. Listing a private client configuration makes its directory protected.
+- **E10.** Every link, final or intermediate, on a route to something compared, other than the routes of the selected home as spelled and of the trusted executables: for example on the way to a default home, the user unit directory, a listed file or a managed directory of either home.
+- **E11.** Where the filesystem root holds a link on a route: a part of the root that is another filesystem, where no rule refuses it. The staging check refuses it as a mount point inside the shared directory on Linux and as an entry inside it on another device, and placement refuses a mount of it that sentence 7 covers, where that filesystem also holds something compared or is mounted below another directory named there.
+- **E12.** Saved client and settings files, the interpreter and shell that run the check, programs it is not given (the client, the MCP upstream command and system libraries and modules), a search path or environment changed after the client starts, and settings such as `BASH_ENV` or `LD_PRELOAD`.
+- **E13.** A view of the directory that holds a link on a route, or of a directory above it, in which the link cannot be seen, such as a second mount that shows a directory above a disk without what is mounted there, where no other named rule refuses it. The staging check accepts it as the shared directory, and without a mount table also as an entry inside it.
+
+### Saving a Client Configuration
+
+Prepare the complete new file in private, starting from the current one. Change only the reviewed server and replace the whole `ed25519:<agent-public-key-hex>` slot with `"$agent_key_id"`. Compare first, then publish, then compare the published file again. `before` is a private copy of the current file, or empty for a new one.
 
 ```bash
 handfest_check_client project "$edited" "$before" github-handfest "${expected_proxy[@]}" &&
@@ -519,7 +569,14 @@ handfest_publish_file "$config_base" "$config_relative" replace <"$edited" &&
 handfest_check_client project "$handfest_file" "$before" github-handfest "${expected_proxy[@]}"
 ```
 
-Use `private` instead of `project` only for a private config that carries a credential, and `new` instead of `replace` for an absent file. The templates keep your own spelling of the selected home and the checks use its physical path. Both name the bound installation, and the comparison accepts either. It requires the direct command, every argument in order, no other working directory and every other server and setting unchanged.
+Use `private` instead of `project` only for a private config that carries a credential, and `new` instead of `replace` for an absent file. The templates keep your own spelling of the selected home and the checks use its physical path. Both name the bound installation, and the comparison accepts either.
+
+`handfest_check_client` compares the following, and nothing else:
+
+- **`project` and `private`:** every other server and every other top-level setting must equal `before`. A new file has no earlier state, so it may hold only `mcpServers`. For the reviewed server the direct command, every argument in order, the type and no working directory are required, and no environment unless the kind is `private`, which may never set `PATH`. Other keys of that server's own entry are not compared.
+- **`codex`:** every other listed server must keep its transport record and its enabled state. For the reviewed server the command, every argument in order, the type, no working directory, no environment values and the enabled state are required. Other fields of any server entry, such as timeouts, tool filters and the reviewed server's `env_vars`, and every setting outside the server tables are not compared. Review them in the complete text that the publication shows.
+
+If the agent can write the project that holds a saved file, protect that file with the client's own permissions, or repeat the adoption before each use. The adoption compares the saved entry again.
 
 ### Antigravity (`agy`)
 Run `handfest_check_sources agy` and start from `"$handfest_home/templates/agy-mcp.json"`. Save it to your Antigravity MCP configuration with the steps above.
@@ -552,17 +609,30 @@ handfest_request claude-write-draft.hf claude-write.signed.json --by-kind human 
   --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
 ```
 
-Merge `"$handfest_home/templates/claude-settings.json"` into the project's `.claude/settings.json`. Keep every other setting and narrow `"matcher"` to exactly `"Write"`. MCP tools already have their own gate, so a wider matcher would charge them twice, and any other matcher leaves `Write` without this gate. Publish the edited file with `handfest_publish_file`, set `claude_settings="$handfest_file"` and start the client from the same shell:
+Merge `"$handfest_home/templates/claude-settings.json"` into the project's `.claude/settings.json`. Keep every other setting and narrow `"matcher"` to exactly `"Write"`. MCP tools already have their own gate, so a wider matcher would charge them twice, and any other matcher leaves `Write` without this gate. Check and publish the edited private copy `"$edited"` from the shell that will start the client:
 
 ```bash
+unset handfest_hook_env
 handfest_check_sources settings hook &&
 handfest_verified_chain 1 --chain claude-write.signed.json --chain-id "$reviewed_write_id" &&
-handfest_check_placement "${writable_roots[@]}" -- &&
+handfest_check_placement "${writable_roots[@]}" -- hook "$PATH" -- "${private_files[@]}" &&
+handfest_prepare_hook "$edited" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" &&
+handfest_publish_file "$config_base" .claude/settings.json replace <"$edited" &&   # new for an absent file
+claude_settings="$handfest_file"
+```
+
+Then start it. The same checks run again, now on the published file. Run this block also when you keep a saved file:
+
+```bash
+unset handfest_hook_env
+handfest_check_sources settings hook &&
+handfest_verified_chain 1 --chain claude-write.signed.json --chain-id "$reviewed_write_id" &&
+handfest_check_placement "${writable_roots[@]}" -- hook "$PATH" -- "${private_files[@]}" &&
 handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" &&
 handfest_start_client claude
 ```
 
-`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), settings that set any `HANDFEST_` variable or `disableAllHooks`, and every hook entry other than one unchanged command under the matcher `"Write"`. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
+`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), settings that set `PATH`, any `HANDFEST_` variable or `disableAllHooks`, and every hook entry other than one unchanged command under the matcher `"Write"`. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
 
 ### Codex
 Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
@@ -1285,19 +1355,21 @@ handfest_request draft.hf root.signed.json --by-kind human --socket "$handfest_s
 
 **Revocations.** Choose one real UTC second yourself and write it out. Relative times such as `now` are refused. A key may be revoked by itself or by an upstream principal of the affected chain. A mandate may be revoked by its issuer, an upstream principal or its grantee. An unrelated signer has no authority. State the actor explicitly. Use `--by-name-token` with the profile token that belongs to that key, or `--by-name=TEXT` for a separately reviewed name. `--reason=TEXT` and both validity options are optional.
 
+These commands are alternatives. Choose one revocation and run it with the two lines above it. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
+
 ```bash
 handfest_load_public &&
-revoke_at='2026-11-24T18:30:00Z'
+revoke_at='2026-11-24T18:30:00Z' &&
 
 # A signed mandate. Give the whole chain and the independently reviewed ID of each file, root first:
 handfest_revoke root.revoked.json --chain root.signed.json --chain-id "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='operator kill-switch' --record
+  --effective "$revoke_at" --reason='operator kill-switch' --record &&
 
 # A reviewed mandate ID, without its file:
 handfest_revoke root.revoked.json --target-mandate "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --record
+  --effective "$revoke_at" --record &&
 
 # The agent's complete key, by its upstream principal:
 handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
@@ -1332,6 +1404,8 @@ SOURCES = {"agy": "agy-mcp.json", "claude": "claude-mcp.json", "codex": "codex-c
            "settings": "claude-settings.json", "service": "handfest-approver.service", "policy": "policy-map.example.json"}
 HOME_FILES = ("staging-fs-policy-map.json", "claude-write-policy-map.json", "biometric.json")
 SSH_TYPES = ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
+MANAGED = ("state", "mandates", "hooks", "templates", "public")
+MOUNT_TABLE = "/proc/self/mountinfo"
 
 def physical(path):
     """Resolve one existing absolute path and return it with its identity."""
@@ -1339,14 +1413,20 @@ def physical(path):
     found = "/" + os.path.realpath(path, strict=True).lstrip("/")
     return found, ident(os.stat(found))
 
+def upward(path):
+    """Return a physical path and every directory above it."""
+    found = [path]
+    while path != "/":
+        path = os.path.dirname(path)
+        found.append(path)
+    return found
+
 def lineage(path):
     """Return the identity of a path and of every directory above it."""
-    found = []
-    while True:
-        found.append(ident(os.stat(path)))
-        if path == "/":
-            return found
-        path = os.path.dirname(path)
+    return [ident(os.stat(each)) for each in upward(path)]
+
+def below(top, path):
+    return path != top and path.startswith(top.rstrip("/") + "/")
 
 def require_disjoint(first, second):
     """Compare whole directory identities, so aliases and prefixes cannot mislead."""
@@ -1440,8 +1520,9 @@ def client(stack, args):
     with check("adoption.client.unreadable"):
         found = servers(kind, open(after, "rb").read())
         earlier = servers(kind, open(before, "rb").read()) if before else {}
-        if kind != "codex" and before:
-            rest = [{key: value for key, value in strict_json(open(path, "rb").read()).items() if key != "mcpServers"} for path in (after, before)]
+        if kind != "codex":
+            rest = [{key: value for key, value in strict_json(open(path, "rb").read()).items() if key != "mcpServers"} if path else {}
+                    for path in (after, before)]
             require(rest[0] == rest[1])
     with check("adoption.client.unrelated"):
         require({key: value for key, value in found.items() if key != name} == {key: value for key, value in earlier.items() if key != name})
@@ -1451,6 +1532,7 @@ def client(stack, args):
         require(saved[0] == vector[0] and [in_home(home, word) for word in saved] == [in_home(home, word) for word in vector])
         require(entry.get("cwd") is None and entry.get("type", "stdio") == "stdio")
         require(kind != "codex" or entry["enabled"] is True)
+        require(kind != "private" or "PATH" not in (entry.get("env") or {}))
     with check("adoption.client.credential"):
         require(kind == "private" or not entry.get("env"))
     return []
@@ -1480,9 +1562,63 @@ def unit(stack, args):
         require(active in ("active", "inactive"))
     return [active]
 
+def tree(top):
+    """Yield every entry below one directory with its metadata. No link is followed and none may be unreadable."""
+    def unreadable(error):
+        raise error
+
+    for folder, folders, files in os.walk(top, onerror=unreadable):
+        for name in folders + files:
+            yield os.lstat(os.path.join(folder, name))
+
+def existing(path):
+    """Return the longest part of a name that exists. Only a missing entry counts as absent."""
+    while leaf(None, path) is None:
+        path = os.path.dirname(path)
+    return path
+
+class Kept:
+    """What staging and placement keep from the agent: physical paths and two sets of identities."""
+
+    def __init__(self, home, user, private, programs=()):
+        plain(user)
+        require(private)
+        names = [user + "/.config/systemd/user"]
+        for base in (home.physical, user + "/.handfest"):
+            names += [base, *(base + "/" + name for name in MANAGED)]
+        self.areas = [physical(name)[0] for name in names if leaf(None, name) is not None]
+        self.absent = [physical(existing(name))[0] for name in names if leaf(None, name) is None]
+        for location in private:
+            single_file(os.stat(location))
+        self.files = [physical(location)[0] for location in private]
+        self.holders = [physical(os.path.dirname(location))[0] for location in (*private, *self.files)]
+        self.entries = {ident(st) for area in self.areas for st in tree(area)}
+        self.above = {each for path in (*self.areas, *self.absent, *self.holders, *self.files, *programs) for each in lineage(path)}
+        self.inside = self.entries | {ident(os.stat(path)) for path in (*self.areas, *self.holders)}
+
+    def apart(self, path):
+        """Require that a path is and holds nothing kept, and is not and lies not below a kept directory."""
+        chain = lineage(path)
+        require(chain[0] not in self.above)
+        require(not self.inside.intersection(chain))
+
+def mounts():
+    """Read the kernel's mount table once and return the filesystem and the mount point of every line."""
+    with open(MOUNT_TABLE, "rb") as stream:
+        *lines, rest = stream.read().split(b"\n")
+    found = []
+    for line in lines:
+        fields = line.split(b" ")
+        require(len(fields) >= 10 and b"-" in fields[6:] and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2]))
+        point = re.sub(rb"\\([0-7]{3})", lambda code: bytes([int(code[1], 8)]), fields[4])
+        require(point.startswith(b"/"))
+        found.append((fields[2], os.fsdecode(point)))
+    require(not rest and any(point == "/" for _, point in found))
+    return found
+
 def staging(stack, args):
     """Check one shared directory against every installation and private file."""
-    home, _, _, (path, name, default, *private) = bound(stack, args)
+    home, chosen, _, (path, name, user, *private) = bound(stack, args)
     with check("adoption.staging.display"):
         require(path.startswith("/") and "*" not in path and visible(path) and visible(name))
         require(name == "*" or name not in ("", ".", "..") and "/" not in name and "*" not in name)
@@ -1490,33 +1626,103 @@ def staging(stack, args):
         found, _ = physical(path)
         require(found != "/" and "*" not in found and visible(found))
         require_disjoint(found, home.physical)
-        if os.path.lexists(default):
-            require_disjoint(found, default)
-        device = os.lstat(found).st_dev
-        for folder, folders, files in os.walk(found, onerror=lambda error: require(False)):
-            for entry in folders + files:
-                st = os.lstat(os.path.join(folder, entry))
-                require(not stat.S_ISLNK(st.st_mode) and st.st_dev == device)
+        if os.path.lexists(user + "/.handfest"):
+            require_disjoint(found, user + "/.handfest")
     with check("adoption.staging.private"):
-        require(private)
-        for location in private:
-            real, _ = physical(location)
-            single_file(os.lstat(real))
-            require(ident(os.stat(found)) not in lineage(real))
+        kept = Kept(home, user, private, [physical(chosen)[0]])
+        kept.apart(found)
+    with check("adoption.staging.shared"):
+        if sys.platform == "linux":
+            require(not any(below(found, point) for _, point in mounts()))
+        device = ident(os.stat(found))[0]
+        for st in tree(found):
+            require(not stat.S_ISLNK(st.st_mode))
+            require(ident(st)[0] == device)
+            with check("adoption.staging.entry"):
+                require(ident(st) not in kept.above and ident(st) not in kept.inside)
     return [found, json.dumps(found + "/" + name, ensure_ascii=False)]
 
+def find_command(search, name):
+    """Walk a client's search path to the first directory that holds a command. Return its spelling and every step."""
+    steps = []
+    for folder in search.split(":"):
+        require(folder.startswith("/"))
+        spelled = folder + "/" + name
+        steps += route(spelled)
+        if os.path.isfile(spelled) and os.access(spelled, os.X_OK):
+            return spelled, steps
+    raise ValueError()
+
+def trusted(home, chosen, kind, search, stated):
+    """Return every step on the routes to the home and to each trusted program, and those programs resolved."""
+    require(len(stated) == {"hook": 0, "mcp": 1}[kind])
+    spelled = [chosen, *stated]
+    if kind == "hook":
+        spelled += [home.path + "/hooks/pre-tool-use.sh", "/bin/bash"]
+    found, steps = find_command(search, "python3" if kind == "hook" else "handfest-mcp")
+    require(all(os.path.samefile(found, program) for program in stated))
+    for spelling in (home.path, *spelled):
+        steps += route(spelling)
+    return steps, [physical(program)[0] for program in (found, *spelled)]
+
+def guarded(table, kept, steps, programs):
+    """Return the paths on the way to everything compared, and the device numbers and filesystems of it."""
+    compared = {*kept.areas, *kept.absent, *kept.holders, *kept.files}
+    numbers = {ident(os.stat(path))[0] for path in compared} | {number for number, _ in kept.entries}
+    holders = {*kept.holders, *(os.path.dirname(program) for program in programs)}
+    for folder, holder, _, path, st, _ in steps:
+        compared.add(folder)
+        numbers.add(ident(holder)[0])
+        if st is not None:
+            compared.add(path)
+            numbers.add(ident(st)[0])
+            if stat.S_ISLNK(st.st_mode):
+                holders.add(folder)
+    holders.discard("/")
+    passed = {each for path in compared for each in upward(path)}
+    systems = {system for system, point in table if point in passed or any(below(top, point) for top in (*kept.areas, *holders))}
+    return passed, numbers, systems
+
+def refused_mounts(roots, kept, steps, programs):
+    """Return every mount at, below or above a writable root that shows, or shares a filesystem with, something compared."""
+    table, refused = mounts(), set()
+    passed, numbers, systems = guarded(table, kept, steps, programs)
+    for system, point in table:
+        inside = any(below(root, point) for root in roots)
+        second = point not in passed and any(below(point, root) for root in roots)
+        if not (inside or point in roots or second):
+            continue
+        try:
+            require(system not in systems and ident(os.lstat(point))[0] not in numbers)
+            if inside:
+                kept.apart(point)
+        except (OSError, ValueError):
+            refused.add(point)
+    return sorted(refused, key=os.fsencode)
+
 def placement(stack, args):
-    """Keep the enforcement files and executables outside every agent-writable root."""
-    home, chosen, _, rest = bound(stack, args)
-    split = rest.index("--")
-    roots, programs = rest[:split], rest[split + 1:]
+    """Keep the enforcement files, every route to them and the private files outside every agent-writable root."""
+    home, chosen, _, (user, *rest) = bound(stack, args)
     with check("adoption.placement.exposed"):
+        cut = rest.index("--")
+        roots = [physical(root)[0] for root in rest[:cut]]
+        kind, search, *more = rest[cut + 1:]
+        cut = more.index("--")
+        steps, programs = trusted(home, chosen, kind, search, more[:cut])
+        kept = Kept(home, user, more[cut + 1:])
         require(roots)
+        if sys.platform == "linux":
+            for point in refused_mounts(roots, kept, steps, programs):
+                shown = json.dumps(point).replace("\x7f", "\\u007f")
+                REACHED.append(f"Mount point {shown} must be unmounted or placed outside the writable root.")
+            require(not REACHED)
+        holders = {ident(holder) for _, holder, *_ in steps}
         for root in roots:
             require(os.path.isdir(root))
             require_disjoint(root, home.physical)
-            for program in (chosen, *programs):
-                require(physical(root)[1] not in lineage(physical(program)[0]))
+            kept.apart(root)
+            require(ident(os.stat(root)) not in holders)
+            require(all(ident(os.stat(root)) not in lineage(program) for program in programs))
     return []
 
 def hook(stack, args):
@@ -1537,7 +1743,8 @@ def hook(stack, args):
         strict_json(read_file(home.fd, name, LIMIT))
     with check("adoption.hook.settings"):
         saved = strict_json(open(settings, "rb").read())
-        require(not any(name.startswith("HANDFEST_") for name in saved.get("env", {})) and saved.get("disableAllHooks", False) is False)
+        require(not any(name.startswith("HANDFEST_") or name == "PATH" for name in saved.get("env", {})))
+        require(saved.get("disableAllHooks", False) is False)
         script = "'" + (home.path + "/hooks/pre-tool-use.sh").replace("'", "'\\''") + "'"
         entries = [(group, item) for group in saved["hooks"]["PreToolUse"] for item in group["hooks"]]
         (group, item), = [entry for entry in entries if "pre-tool-use.sh" in json.dumps(entry[1])]
@@ -1729,11 +1936,12 @@ handfest_check_staging() {
   local -a _hf_lines=()
   unset handfest_staging handfest_resource_q
   [[ $# -ge 3 ]] || return 1
-  _hf_adopt_bound 2 staging "$1" "$2" "$HOME/.handfest" "${@:3}" || return 1
+  _hf_adopt_bound 2 staging "$1" "$2" "$HOME" "${@:3}" || return 1
   handfest_staging="${_hf_lines[0]}" handfest_resource_q="${_hf_lines[1]}"
 }
-# Every agent-writable root, then -- and each other trusted executable.
-handfest_check_placement() { local -a _hf_lines=(); _hf_adopt_bound 0 placement "$@"; }
+# Every agent-writable root, then --, the kind hook or mcp, the client's search path, for mcp the
+# trusted handfest-mcp, then -- and every private file. Names each refused mount point.
+handfest_check_placement() { local -a _hf_lines=(); _hf_adopt_bound 0 placement "$HOME" "$@"; }
 # Sets handfest_socket below the real private state directory.
 handfest_check_socket() {
   local -a _hf_lines=()

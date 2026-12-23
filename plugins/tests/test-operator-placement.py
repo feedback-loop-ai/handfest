@@ -81,10 +81,11 @@ def test_isolation(base: Path, real: str) -> None:
     alias.unlink()
     alias.symlink_to(bench.root)
     program = bench.stand_ins / "handfest-mcp"
-    bench.passes(placed, (other, shared, "--", program))
+    trusted = ("--", "mcp", f"{bench.stand_ins}:/usr/bin:/bin", program, "--", bench.home.signer)
+    bench.passes(placed, (other, shared, *trusted))
     for roots in ((bench.home.base,), (other, inside), (other, alias), (other, bench.root / "state"), (bench.stand_ins,), (other, bench.home.base / "none"),
                   ()):
-        bench.stops("adoption.placement.exposed", placed, (*roots, "--", program))
+        bench.stops("adoption.placement.exposed", placed, (*roots, *trusted))
     ok("SC-008 staging and enforcement placement: both homes, both directions, aliases, siblings, 14 display characters and private files")
 
 

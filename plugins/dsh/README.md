@@ -21,20 +21,22 @@ This plugin wraps upstream MCP servers in `dsh` behind the direct packaged `hand
    "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --agent-name "dsh" --ssh-key "$principal_file"
    ```
    The name `profile-reader.v1.confirmed` under the selected home is reserved for your public record. Never place a key or any other file there.
-3. **Later sessions** load the same two assignments and definitions again. Use `handfest_load_public` for a lookup and `handfest_load_audited` before every adoption. Stop on any refusal. The same onboarding section covers refresh and legacy upgrades.
+3. **Later sessions** load these again, before steps 4 and 5 and before the kill-switch block below: the two assignments, `plugins/profile-reader.bash` of the trusted checkout, the [checked operator procedure](../../docs/guides/quickstart.md#checked-operator-procedure) and the [adoption checks](../../docs/guides/quickstart.md#adoption-checks). Use `handfest_load_public` for a lookup and `handfest_load_audited` before every adoption. Stop on any refusal. The same onboarding section covers refresh and legacy upgrades.
 4. **Draft and sign outside the agent.** Follow [Section 5](../../docs/guides/quickstart.md#shared-live-setup-live-fssignedjson) for a live mandate. `handfest_draft` publishes the canonical draft for the complete `"$agent_key_id"`. `handfest_request` or `handfest_sign` shows the exact command, waits for your confirmation and publishes `"$mandates_dir/root.signed.json"` only when the complete signed file matches:
    ```bash
    handfest_sign root-draft.hf root.signed.json --by-kind human \
      --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
    ```
-5. **Adopt the configuration.** Start from `"$handfest_home/templates/dsh-mcp.json"` and choose your `dsh` MCP configuration. A user file and a project file are different destinations. Follow the [saving steps in Section 5](../../docs/guides/quickstart.md#shared-pre-adoption-checks-all-six-consumers) for the comparison before and after publication.
+5. **Adopt the configuration.** Start from `"$handfest_home/templates/dsh-mcp.json"` and choose your `dsh` MCP configuration. A user file and a project file are different destinations. Follow the [saving steps in Section 5](../../docs/guides/quickstart.md#saving-a-client-configuration) for the comparison before and after publication.
+
+   Set `writable_roots`, `private_files`, `client_path` and `handfest_mcp_bin` as in [Section 5](../../docs/guides/quickstart.md#shared-pre-adoption-checks-all-six-consumers). The guide states [what staging and placement refuse](../../docs/guides/quickstart.md#what-staging-and-placement-refuse), and that everything else is not checked.
 
    The reviewed vector for the root-only GitHub example, executable first, is:
    ```bash
    unset expected_proxy
    handfest_check_sources dsh &&
    handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" &&
-   handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" &&
+   handfest_check_placement "${writable_roots[@]}" -- mcp "$client_path" "$handfest_mcp_bin" -- "${private_files[@]}" &&
    expected_proxy=(handfest-mcp --chain "${handfest_published[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" --policy-map "$policy_map_path" -- npx -y @modelcontextprotocol/server-github)
    ```
    Replace the **entire** `"ed25519:<agent-public-key-hex>"` value with `"$agent_key_id"`. Another upstream or a longer chain needs its own reviewed vector, with the chain files in root-to-leaf order and every argument after `--`. The vector is for comparison only. Never run it to test the configuration. Keep credential values out of project files.
@@ -45,14 +47,16 @@ This plugin wraps upstream MCP servers in `dsh` behind the direct packaged `hand
 
 `handfest_revoke` previews the exact text for the UTC second you wrote out, audits the ledger, checks that you can write it, asks for your confirmation and repeats the preview. With `--record` it also records the revocation in the ledger. The signed file and that entry are separate outcomes. After a refusal inspect both before you retry.
 
+The two commands are alternatives. Choose one revocation and run it with the two lines above it. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
+
 ```bash
 handfest_load_public &&
-revoke_at='2026-11-28T12:00:00Z'   # write out your own UTC second
+revoke_at='2026-11-28T12:00:00Z' &&   # write out your own UTC second
 
 # Revoke one signed mandate:
 handfest_revoke root.revoked.json --chain root.signed.json --chain-id "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='operator kill-switch' --record
+  --effective "$revoke_at" --reason='operator kill-switch' --record &&
 
 # Revoke the selected agent's complete public KeyId:
 handfest_revoke agent.revoked.json --target-key "$agent_key_id" \

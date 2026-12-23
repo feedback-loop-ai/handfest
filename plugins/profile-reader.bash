@@ -186,42 +186,52 @@ class Home:
         self.recheck()
         return path, binding
 
-def walk_location(home, location, new):
-    """Follow a location by metadata alone and refuse every route to the reserved name."""
-    reserved = leaf(home.fd, RECORD)
-    target = os.stat(RECORD, dir_fd=home.fd) if reserved else None
-    require(location.startswith("/"))
-    root = os.fstat(home.fd)
-    current, parts, links = "/", location.split("/"), 0
-    st = os.lstat("/")
+def route(spelling):
+    """Walk one absolute spelling by metadata alone, as the kernel does.
+
+    Yield for every component its physical holding directory and that directory's status,
+    the name, the path, the entry's status or None, and the parts still to walk.
+    """
+    require(spelling.startswith("/"))
+    current, parts, links = "/", spelling.split("/"), 0
     while parts:
         name = parts.pop(0)
         if name in ("", "."):
             continue
-        if name == "..":
-            current = os.path.dirname(current)
-            st = os.lstat(current)
-            continue
-        require(ident(st) != ident(root) or name.casefold() != RECORD.casefold())
-        path = os.path.join(current, name)
-        try:
-            st = os.lstat(path)
-        except FileNotFoundError:
-            require(new and not parts)
+        path = os.path.dirname(current) if name == ".." else os.path.join(current, name)
+        st = leaf(None, path)
+        yield current, os.lstat(current), name, path, st, list(parts)
+        if st is None:
             return
-        require(reserved is None or ident(st) != ident(reserved))
         if stat.S_ISLNK(st.st_mode):
             links += 1
             require(links <= 40)
-            new = new and bool(parts)
             goal = os.readlink(path)
             parts = goal.split("/") + parts
             current = "/" if goal.startswith("/") else current
-            st = os.lstat(current)
-        elif parts:
-            require(stat.S_ISDIR(st.st_mode))
+        elif stat.S_ISDIR(st.st_mode):
             current = path
-    require(target is None or ident(st) != ident(target))
+        elif parts:
+            return
+
+def walk_location(home, location, new):
+    """Follow a location by metadata alone and refuse every route to the reserved name."""
+    reserved = leaf(home.fd, RECORD)
+    target = os.stat(RECORD, dir_fd=home.fd) if reserved else None
+    root = ident(os.fstat(home.fd))
+    for _, holder, name, _, st, rest in route(location):
+        if name == "..":
+            continue
+        require(ident(holder) != root or name.casefold() != RECORD.casefold())
+        if st is None:
+            require(new and not rest)
+            return
+        require(reserved is None or ident(st) != ident(reserved))
+        if stat.S_ISLNK(st.st_mode):
+            new = new and bool(rest)
+        else:
+            require(not rest or stat.S_ISDIR(st.st_mode))
+    require(target is None or ident(os.stat(location)) != ident(target))
 
 def terminal(stack):
     return held(stack, "/dev/tty", os.O_RDWR | os.O_CLOEXEC)

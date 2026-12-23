@@ -24,17 +24,17 @@ The installer, each installed skill and the printed handoff carry the same two a
 
 2. **Reader provisioning (human terminal, once).** Load the two assignments and the reader in a clean Bash. Loading performs no action. Follow [printable path transfer and provisioning](../docs/guides/quickstart.md#printable-path-transfer): `handfest_encode_path`, `handfest_receive_path binary`, `handfest_capture_identity`, your own comparison of all six fields, then `handfest_provision`. Keep readers stopped until it succeeds. The skills cannot read the profile before that.
 
-3. **First profile (human terminal, only for `reader.profile.missing`).** Run `handfest_prepare_init`, or `handfest_prepare_init --reuse-agent` to keep an existing agent key after a fresh confirmation. Only success gives you `handfest_init_dir`. Check each key file with `handfest_anchor_file` first. Then use the matching pair:
+3. **First profile (human terminal, only for `reader.profile.missing`).** Run `handfest_prepare_init`, or `handfest_prepare_init --reuse-agent` to keep an existing agent key after a fresh confirmation. Only success gives you `handfest_init_dir`. Check each key file with `handfest_anchor_file` first. Then read the public identity and initialize with the same option. For a security key through OpenSSH:
    ```bash
-   "$handfest_bin" keyid --ssh-key "$principal_file"
-   "$handfest_bin" keyid --fido2-cred "$principal_file"
-   "$handfest_bin" keyid --gpg-key "$gpg_fpr"
-   "$handfest_bin" keyid --piv-pubkey "$principal_file"
-   "$handfest_bin" keyid --webauthn-p256 "$principal_file"
-   "$handfest_bin" keyid --key "$principal_file"
-
+   "$handfest_bin" keyid --ssh-key "$principal_file" &&
    "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$principal_file"
    ```
+   For a software key:
+   ```bash
+   "$handfest_bin" keyid --key "$principal_file" &&
+   "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --key "$principal_file"
+   ```
+   Both commands take the same option and operand for the other signers too: `--fido2-cred`, `--piv-pubkey` or `--webauthn-p256` with `"$principal_file"`, or `--gpg-key "$gpg_fpr"`. A failed key ID read stops before `init`.
    Keep the actual location of `agent.key.json` in your private record. The profile does not show it.
 
 4. **Later shells.** Load the same assignments and definitions again and confirm that you have controlled the directory continuously. Then use exactly one of these. Each clears old values first and gives you the nine public fields only on success:
@@ -53,7 +53,7 @@ The installer, each installed skill and the printed handoff carry the same two a
    This runs `"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"` once, after your confirmation. It stops before the installer if the active policy is missing, and prints the handoff only if that policy is unchanged.
    The two printed assignments must equal your current ones. Your profile, edited policy, public record and ledger stay unchanged.
 
-6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Load the definitions from `plugins/profile-reader.bash` of the trusted checkout. Receive the previous directory with `handfest_receive_path home` and set `handfest_home="$handfest_path"`. Never guess it from the environment, the working directory or a default. Then run the three commands above and provision the reader.
+6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Load the definitions from `plugins/profile-reader.bash` of the trusted checkout, then the [checked operator procedure](../docs/guides/quickstart.md#checked-operator-procedure) and the [adoption checks](../docs/guides/quickstart.md#adoption-checks), which define `handfest_refresh`. Receive the previous directory with `handfest_receive_path home` and set `handfest_home="$handfest_path"`. Never guess it from the environment, the working directory or a default. Then run the three commands above and provision the reader.
    If the installer refuses with `installer.reader-name.occupied`, an older installation has a file of yours at the reserved name. It was not opened or changed. Move it to another private location yourself, update your own references to it and run the upgrade again. If it was your signer, give the new location explicitly from then on, as with `handfest_choose_signer --ssh-key "$moved_file"`. Do not edit the profile.
 
 `handfest_anchor_file` refuses every route to the reserved name before an agent or signer file is used. It checks at that moment only. If you move files or change links afterwards, check again.
@@ -120,15 +120,15 @@ One procedure covers all clients: [Shared Pre-Adoption Checks](../docs/guides/qu
 
 1. `handfest_check_sources` for the installed template and, for Claude Code hooks, the executable hook.
 2. `handfest_verified_chain` for a fresh ledger audit and every signed file of the chain with its reviewed ID. A missing ledger stops adoption. An automatic client restart does not repeat this check.
-3. `handfest_check_placement` with every agent-writable root and mount on this host. The policy map, ledger, `state` directory, mandates, hook and executables must all lie outside them.
+3. `handfest_check_placement` with every agent-writable root and mount on this host, the kind `hook` or `mcp`, the client's search path and the list of private files. The policy map, ledger, `state` directory, mandates, hook and executables, and every directory entry on the way to your home and to those executables, must all lie outside those roots. An empty list, or a listed file that does not resolve to one single regular file, refuses. The guide states [what staging and placement refuse](../docs/guides/quickstart.md#what-staging-and-placement-refuse), and that everything else is not checked.
 4. A private edited copy in which the **entire** `"ed25519:<agent-public-key-hex>"` slot is `"$agent_key_id"`. Never repeat the `ed25519:` prefix.
-5. `handfest_check_client`, `handfest_publish_file`, then `handfest_check_client` again on the published file. The direct command, every argument in order and the upstream tail must match, and every other server and setting must be unchanged.
+5. `handfest_check_client`, `handfest_publish_file`, then `handfest_check_client` again on the published file. The direct command, every argument in order and the upstream tail must match. In a JSON client file every other server and every other top-level setting must be unchanged, and a new file may hold only `mcpServers`. For Codex only the server records that `codex mcp list` shows are compared. The guide lists [what is compared and what is not](../docs/guides/quickstart.md#saving-a-client-configuration).
 
 Project files never contain a credential value.
 
 ### Claude Code ([`plugins/claude-code/`](claude-code/))
 
-- **Non-MCP Hook (`PreToolUse`):** Requires **Python 3.10+** (`python3 -I`) on `PATH`. Merge `"$handfest_home/templates/claude-settings.json"` into `.claude/settings.json` and keep `matcher` to explicit non-MCP tools such as `"Write"`, never `".*"`. Then follow the [quickstart sequence](../docs/guides/quickstart.md#claude-code). `handfest_prepare_hook` prepares the complete environment and `handfest_start_client claude` starts the client with it:
+- **Non-MCP Hook (`PreToolUse`):** Requires **Python 3.10+** (`python3 -I`) on `PATH`. Merge `"$handfest_home/templates/claude-settings.json"` into `.claude/settings.json` and keep `matcher` to explicit non-MCP tools such as `"Write"`, never `".*"`. Then follow the [quickstart sequence](../docs/guides/quickstart.md#claude-code). `handfest_prepare_hook` checks the edited private copy before it is published and the published file before the start. It prepares the complete environment and `handfest_start_client claude` starts the client with it:
   - `HANDFEST_BIN`, `HANDFEST_POLICY_MAP`, `HANDFEST_LEDGER`, `HANDFEST_CHAIN` and `HANDFEST_ACTOR_KEY` come from the checked installation, and `HANDFEST_ALLOW_CREATE_LEDGER` is `0`.
   - A practice clock (`HANDFEST_NOW`) is removed. If one remains, the client does not start.
   - A chain path with a colon is refused because the hook separates files by colons. MCP argument arrays keep such paths.

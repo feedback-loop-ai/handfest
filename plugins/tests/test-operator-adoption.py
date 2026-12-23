@@ -264,9 +264,9 @@ def test_hook_environment(base: Path, real: str) -> None:
     document = json.loads((root / "templates" / "claude-settings.json").read_text())
     document["hooks"]["PreToolUse"][0]["matcher"] = "Write"
     settings.write_text(json.dumps(document))
-    sequence = guide_block("handfest_prepare_hook ")
-    published = 'claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3")\nhandfest_load_public || exit 1\n' + sequence
-    operands, one = (settings, IDS[0], bench.project), rule("verify", None, ONE_HOP)
+    sequence = guide_block("handfest_start_client claude")
+    published = 'claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3") private_files=("$4")\nhandfest_load_public || exit 1\n' + sequence
+    operands, one = (settings, IDS[0], bench.project, bench.home.signer), rule("verify", None, ONE_HOP)
     stale = {"HANDFEST_NOW": "2020-01-01T00:00:00Z", "HANDFEST_ALLOW_CREATE_LEDGER": "1", "HANDFEST_BIN": "/decoy/handfest", "HANDFEST_LEDGER": "/decoy"}
     expected = {"HANDFEST_BIN": str(bench.home.adapter), "HANDFEST_ALLOW_CREATE_LEDGER": "0", "HANDFEST_POLICY_MAP": str(policy),
                 "HANDFEST_LEDGER": str(bench.ledger), "HANDFEST_CHAIN": str(chain), "HANDFEST_ACTOR_KEY": AGENT}
@@ -313,14 +313,14 @@ def test_hook_environment(base: Path, real: str) -> None:
                         (rule("verify", None, status=1), "operator.chain.refused")):
         bench.stops(code, published, operands, rules=(fault, one) if fault["key"] == "audit" else (fault,))
         assert not started()
-    bench.stops("adoption.placement.exposed", published, (settings, IDS[0], bench.home.base), rules=(one,))
+    bench.stops("adoption.placement.exposed", published, (settings, IDS[0], bench.home.base, bench.home.signer), rules=(one,))
     # The mandate sequence before adoption: a failed request leaves an old usable file and no start.
-    whole = "handfest_socket=$4 STAGING_DIR=$5 private_files=(\"$6\")\nhandfest_load_public || exit 1\n" + "VALID_FROM=%s VALID_UNTIL=%s\n" % (START, END)
+    whole = "handfest_socket=$5 STAGING_DIR=$6 private_files=(\"$4\")\nhandfest_load_public || exit 1\n" + "VALID_FROM=%s VALID_UNTIL=%s\n" % (START, END)
     shared = bench.home.base / "shared"
     shared.mkdir()
     policy.unlink()
     whole += guide_block("claude-write-draft.hf claude-write.signed.json <<") + published
-    found = bench.do(whole, (*operands, bench.socket, shared, bench.home.signer), rules=(one,))
+    found = bench.do(whole, (*operands, bench.socket, shared), rules=(one,))
     assert found.status == 1 and not started() and not bench.acted("request") and chain.read_bytes() == b"{}\n", "an old signed file is never reused silently"
     policy.write_bytes(kept[policy][0])
     check_hook_operands(bench, settings, policy, chain)
@@ -471,8 +471,9 @@ def test_other_spellings(base: Path, real: str) -> None:
         for path in (policy, chain):
             path.write_text("{}\n")
         settings.write_text((bench.root / "templates" / "claude-settings.json").read_text().replace("Bash|Write|Edit", "Write"))
-        published = 'claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3")\nhandfest_load_public || exit 1\n' + guide_block("handfest_prepare_hook ")
-        operands, one = (settings, IDS[0], bench.project), (rule("verify", None, ONE_HOP),)
+        published = ('claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3") private_files=("$4")\nhandfest_load_public || exit 1\n'
+                     + guide_block("handfest_start_client claude"))
+        operands, one = (settings, IDS[0], bench.project, bench.home.signer), (rule("verify", None, ONE_HOP),)
         document = json.loads(settings.read_text())
         entry, = document["hooks"]["PreToolUse"]
         command, = entry["hooks"]
