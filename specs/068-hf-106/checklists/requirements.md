@@ -7,7 +7,7 @@ These marks cover requirement wording, traceability to the design and tasks, and
 - [X] FR-003 lists the effects of adoption and requires unverified marks where they are not demonstrated. T015 rereads them against HF-107.
 - [X] FR-004 fixes the decision's text, attribution, date, scope and limits, and three outcomes for a recheck. T004, T012, T015 and T016 cover it.
 - [X] FR-005 defines the claim classes, a command or source for each unverified claim and the ban on calling internal work an audit. T018 covers both documents and T021 reads them.
-- [X] FR-006 states the packet's contents and a rule for the reviewed set. The 41 paths of the data model exist in this checkout and equal the base revision. T008 and T009 cover it.
+- [X] FR-006 states the packet's contents and a rule for the reviewed set. The design applies it to 42 paths, which exist in this checkout and equal the base revision, and reads its tests as those of the verifier, both adapters and the signer, naming the other tests and the called code left outside. No anchors source or test file that names P-256 is unlisted. T008 and T009 cover it.
 - [X] FR-007 has observable pass, fail, not-run and refusal outcomes. The tracked tree holds no symbolic link today. T001 to T003, T007 and T011 cover it.
 - [X] FR-008 lists the excluded content. T001 and T022 cover test identities and added lines.
 - [X] FR-009 names HF-107 and six absent stories and asserts no conflict. T017 covers it and T021 checks it.
