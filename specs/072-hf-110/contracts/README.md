@@ -58,7 +58,7 @@ Every form stays on one line and gives the same bytes under `dash` and `bash`. O
 | --- | --- |
 | `handfest check` | Exit 1. With `--require-existing-ledger`, code `ledger_transition_required` or `pre_revocation_ledger`. |
 | `handfest revoke --ledger` | Exit 1 with the message before the signing key or device is touched. No `--out` file, nothing stored. |
-| `handfest init` on an existing ledger | Exit 1 with the message, ledger unchanged, no profile written. It is not a decision path and keeps its order, so directories and the agent key may already have been created or read. |
+| `handfest init` on an existing ledger | Exit 1 with `error: ` and the message alone on one line, ledger unchanged, no profile written. It is not a decision path and keeps its order, so directories and the agent key may already have been created or read. |
 | `handfest-exec`, `handfest-http`, `handfest-mcp` | Startup error `ledger_open` with the message. No tool, listener, upstream or credential. |
 | `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2. A pre-revocation ledger is [refused on one line](#ledgers-that-do-not-open). |
 
@@ -81,7 +81,7 @@ The surfaces take HF-108's `--trust-policy <PATH> [--tenant <ID>]` or `--unpinne
 
 `repair-checkpoint`, `transition-ledger`, `revoke` and `audit` make no authorization decision and take no choice.
 
-**What the receipt shows.** A code-29 receipt names the previous hash, mandate IDs, actor, action, resource and time, and says that a trust policy refused. It does not name the policy, tenant, cause, hop or requirement, so two policies or tenants refusing the same request on the same history give the same bytes. The reason is read through `SqliteLedger::list_receipts`; no command prints it. It is protected by the ledger's local hashes and by a checkpoint retained after the record, and a refusal writes none. A v2 reader without code 29 rejects the receipt. `docs/reference/decision-receipts.md` states all of this and `docs/reference/trust-policy.md` points to it.
+**What the receipt shows.** A code-29 receipt names the previous hash, mandate IDs, actor, action, resource and time, and says that a trust policy refused. It does not name the policy, tenant, cause, hop or requirement, so two policies or tenants refusing the same request on the same history give the same bytes. The reason is read through `SqliteLedger::list_receipts`; no command prints it. It is protected by the ledger's local hashes and by a checkpoint retained after the record, and a refusal writes none. A v2 reader without code 29 rejects the receipt. `docs/reference/decision-receipts.md` states all of this. `docs/reference/trust-policy.md` points to it and says that the reason is recorded beside the stored receipt and not in it, both where it lists the places of a reason and in its limit on what a denial carries.
 
 ### Ledgers that do not open
 

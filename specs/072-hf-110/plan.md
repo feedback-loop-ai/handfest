@@ -47,7 +47,7 @@ No new product path, type or mechanism is planned, and no Rust product source is
 | The prior-program check also builds `6264fec` | `scripts/check-hf110-prior-program.py` | FR-011, SC-009 |
 | Proofs that the committed tests lack: two policies and two tenants with one receipt; a changed policy reason; a policy-bound call with each layout, unpublished-record and lost-record refusal | `trust_ledger_tests.rs` | SC-026 |
 | Proofs that the committed tests lack: the surfaces on an untransitioned and a pre-revocation ledger at a path with a line break, with a policy, with `--unpinned` and with neither or both; `audit` in both forms and `verify --ledger` as they report today; `transition-ledger` and `repair-checkpoint` on the pre-revocation ledger; the stated limits in the documents | `transition_cli_tests.rs` and the three `transition_required_tests.rs` | SC-028 |
-| What the receipt shows, its limits and that a v2 reader without code 29 rejects it | `docs/reference/decision-receipts.md`, `docs/reference/trust-policy.md` | FR-032 |
+| What the receipt shows, its limits and that a v2 reader without code 29 rejects it. The trust policy reference also says that the reason is recorded beside the stored receipt and not in it: under *Causes in a denial*, which now names the stored receipt among the places of a reason, and in the limit *A permit does not name its policy*, which says what denials carry | `docs/reference/decision-receipts.md`, `docs/reference/trust-policy.md` | FR-032, FR-036 |
 | The two limitations | `docs/reference/cli.md`, `docs/security-model.md` | FR-035 |
 | Every documented decision command that this change adds or edits keeps a policy or `--unpinned` | The edited pages | FR-033 |
 | The HF-108 corrections below | Six files of `specs/070-hf-108` | FR-036 |
@@ -64,12 +64,12 @@ These statements become false and are corrected. Every other requirement, ruling
 | --- | --- |
 | `spec.md` | US3: the ledger record identifies the policy and the cause, and the receipt shows code 29. SC-005: the programs reproduce verdicts, reasons and quota state, and the hashes through rebuilt v1 receipts; the two modes still give equal hashes. Assumptions: a policy ruling is recorded in a v2 receipt, and neither a permit nor the receipt of a refusal names the policy. Answered question on the v2 evaluators: code 29 names a trust policy and not its cause, and the v2 evaluators still take no policy. HF-110 row of the unmerged work: this delivery is the return to specification that it asked for; the cause is recorded beside the receipt, and the unchanged encodings, schema and rows of HF-108's FR-012 describe HF-108 alone |
 | `plan.md` | The rows for FR-009, SC-005 and HF-110: a refusal is a v2 receipt and the capture's hashes are compared through rebuilt v1 receipts |
-| `data-model.md` | Opening statement: with HF-110 a policy denial is a v2 `Deny` receipt with code 29. `TrustDenial` row: its `Display` is the recorded reason |
-| `contracts/README.md` | `TrustRuling::receipt` is a `ReceiptV2`; the v2 refusal table has code 29; schema and rows are those of HF-110. Old-ledger row and rollback: an earlier program refuses a transitioned or new ledger, and there is no downgrade |
+| `data-model.md` | Opening statement: with HF-110 a policy denial is a v2 `Deny` receipt with code 29. `TrustDenial` row: its `Display` is the recorded reason. Ruling, the sentence on building a new receipt: a refusal builds it through the gate's private builder, and the one evaluation seals one receipt, the refusal, with the gate's evidence, and builds no permit receipt first |
+| `contracts/README.md` | `TrustRuling::receipt` is a `ReceiptV2` and the v2 refusal table has code 29. Cause grammar, the sentence on escaped fields: a v2 receipt frames its action and resource as raw text, so whoever displays them escapes them, and the cause line still holds no caller text. Compatibility row on bytes: the v2 layout stands and its code table gains 29, and the schema, rows and checkpoint bytes of a v2 ledger are those of HF-110. Row on the v2 evaluators and builder: they still take no policy, and the ledger and every surface that records a decision use them. Old-ledger row and rollback: an earlier program refuses a transitioned or new ledger, and there is no downgrade |
 | `quickstart.md` | The capture section, the candidate commands and the expected results: run the script only with the parent's program; on this code it refuses, and `trust_compat_tests` makes the comparison |
 | `research.md` | Rule row: the rule runs the v2 evaluation once. Cause carriage: the entry hash covers the cause and the receipt hash does not. The chosen receipt stays on record, with its replacement by HF-110 noted |
 
-The other v1 mentions in those records report the source of HF-108's own delivery, bound what HF-108 itself changes, give rejected options or record done work. The specification [lists them](spec.md#clarifications) with their reason, and they stay. HF-108's FR-012 keeps its text: it bounds HF-108's own change.
+The other v1 mentions in those records report the source of HF-108's own delivery, bound what HF-108 itself changes, give rejected options or record done work. Its dated source lists are of the first kind: the recheck results and step 4 of the planning-time results in its specification, and DA-4, DA-5, the current-behavior table and the revocation forwarding list in its plan. Its statements that a required but missing or empty checkpoint log is an integrity error also stay: they concern neither v1 policy receipts nor SC-005, and where a retained copy or an unpublished record exists, this change's earlier refusal comes first, as its [contract](contracts/README.md#lost-saved-record) states. The specification [lists them all](spec.md#clarifications) with their reason. HF-108's FR-012 keeps its text: it bounds HF-108's own change.
 
 #### Recheck of the merged stories
 
@@ -86,6 +86,18 @@ One obligation is not this story's and stays visible: the HF-106 record asks tha
 
 None. The rest of this section records what earlier passes settled.
 
+#### The analysis of `0772fa9`
+
+The analysis returned two low and one informational finding, none a security gap. None is waived, no requirement changes, no operator ruling changes and no path joins or leaves [`repos.yaml`](repos.yaml). Specify (`265bae3`) and Clarify (`3f470ee`) corrected the specification first; this revision follows it.
+
+| Finding | Design | For the task list |
+| --- | --- | --- |
+| Low, `hf108-false-statement-list-incomplete`: the contract row that says no ledger or surface uses the v2 evaluators was not listed | The [HF-108 table](#the-hf-108-records) adds that row, the cause grammar sentence on escaped fields, the data model sentence on building a new receipt and checkpoint bytes beside schema and rows. The records that stay gain the dated source lists and the missing-log integrity error | T089 names the four added statements, and T090 reads each one as corrected |
+| Low, `init-refusal-prefix-stale`: the quickstart and T040 say that `init` keeps its own prefix with the raw path | Since `7ddce78`, `init` words a ledger that it cannot open through `open_message` and prints `error: ` and the library message alone. The [transition case](quickstart.md#command-line-transition-and-audit-cases) and the mutation table require that line. No product code changes | T040 drops the present prefix and requires `error: ` and the library message alone, as one whole line, for the quote, control-character and line-break folders, with the note on a directory that is not UTF-8 |
+| Info, `plan-task-correction-outstanding`: this plan still said that the task list carried the message edit | `0772fa9` had removed that edit, and the sentence is dropped | None |
+
+Specify's reading of the published pages for the same claims found one more. The [trust policy reference](../../docs/reference/trust-policy.md) names the stored receipt as a place where the reason appears, and a v2 receipt holds no reason. T091 takes up the two passages named [below](#what-is-left-to-do).
+
 #### The analysis of `26863dc`
 
 The analysis returned one medium, one low and one informational finding, none a security gap, and judged the attribution question and decisions (b) to (e) without a finding. None is waived. Specify (`f362125`) and Clarify (`807c3c0`) corrected the specification first; this revision follows it.
@@ -96,7 +108,7 @@ The analysis returned one medium, one low and one informational finding, none a 
 | Low, `hf108-false-statement-list-incomplete` | The [HF-108 table](#the-hf-108-records) holds the four missed statements and three more, and says why the other v1 mentions stay |
 | Info, `review-packet-test-failure-unstated` | Stated in the [HF-106 row](#recheck-of-the-merged-stories) and the quickstart |
 
-The task list still carries the message edit (T084 and its dependents) and must take up these three rows.
+The task list took up these three rows at `0772fa9`.
 
 #### Earlier passes
 
@@ -166,7 +178,7 @@ The third analysis returned one low and two informational points, none about sec
 
 | Point | Answer |
 | --- | --- |
-| The quickstart asked `init` for a whole one-line refusal, which its unchanged prefix cannot give | The [proof](quickstart.md#command-line-transition-and-audit-cases) now states the limit that T040 states |
+| The quickstart asked `init` for a whole one-line refusal, which its prefix of that time could not give | The proof then stated that limit. `7ddce78` has since removed the prefix, and the [proof](quickstart.md#command-line-transition-and-audit-cases) requires the whole line again |
 | The task corrections of the second analysis still read as outstanding | The table is replaced by the sentence above |
 | The encoding of a file name in a JSON field was not stated for a name that is not UTF-8 | The rule for [names in JSON fields](contracts/README.md#refusal-on-writable-opening), a named test and its control, carried by T053, T057, T069 and T071 |
 
