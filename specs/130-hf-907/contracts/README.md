@@ -62,7 +62,7 @@ After a failed restoration a second direct call returns `Err(PromptError::Io("in
 | Scoped `display-popup` without the selected binding | `AnchorError::CommandIo`, nothing launched |
 | Relative or `.` storage base, untrusted resolved base, or reserved path that is unresolved, relative or dotted | `PromptError::Io` before a private write |
 | Launch handle ready at or after D | `BoundedCommandOutcome::TimedOut` for the ordinary runner, timeout denial for the caller. The child is killed and reaped by its owner. |
-| Third prompt with two unproved charges, including two custom runner errors or timeouts | `Err(PromptError::Io("tmux server reservation capacity exhausted"))` |
+| Third prompt with two unproved charges, including two custom runner errors or timeouts | `Err(PromptError::Io("tmux server reservation capacity exhausted: two popups are open or could not be confirmed closed; if none is open, restart this process"))` |
 | Valid F with invalid evidence first observed at or after D | `Ok(ApprovalOutcome::Denied { reason: "tmux approval prompt timed out" })` |
 | Private attempt directory holding a foreign entry | Entry kept, disposal incomplete, charge kept |
 | Any tmux prompt on non-Unix | `PromptError::Io` with no launch or file work |

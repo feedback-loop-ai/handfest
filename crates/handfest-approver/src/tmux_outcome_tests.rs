@@ -510,7 +510,9 @@ fn tmux_lost_terminal_denial_publishes_without_credit() {
         assert_eq!(
             Route::Explicit.prompt(runner, AMPLE),
             Err(PromptError::Io(
-                "tmux server reservation capacity exhausted".to_string()
+                "tmux server reservation capacity exhausted: two popups are open or could not be \
+                confirmed closed; if none is open, restart this process"
+                    .to_string()
             ))
         );
         assert_eq!(calls.get(), 1, "only the discovery ran");

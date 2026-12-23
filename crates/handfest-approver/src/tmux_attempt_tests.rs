@@ -471,7 +471,8 @@ fn tmux_handed_off_attempt_stays_charged() {
             assert_eq!(
                 outcome,
                 Err(PromptError::Io(
-                    "tmux server reservation capacity exhausted".to_string()
+                    "tmux server reservation capacity exhausted: two popups are open or could not be \
+                    confirmed closed; if none is open, restart this process".to_string()
                 ))
             );
         });

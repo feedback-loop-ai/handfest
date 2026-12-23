@@ -1084,7 +1084,10 @@ fn tmux_wrapped_system_runner_keeps_its_possible_jobs() {
             assert_eq!(free_slots(pool), 0, "both possible jobs stay charged");
             let fake = Fake::new(fixture, HEALTHY);
             let refused = run(Route::Explicit, &fake, pool, 10_000, |_| {});
-            let exhausted = "tmux server reservation capacity exhausted".to_string();
+            let exhausted =
+                "tmux server reservation capacity exhausted: two popups are open or could not be \
+                confirmed closed; if none is open, restart this process"
+                    .to_string();
             assert_eq!(refused, Err(PromptError::Io(exhausted)));
             assert_eq!(fake.calls("submission"), 0);
         });
@@ -1233,7 +1236,8 @@ fn tmux_strict_prefix_epipe_preserves_command_error_and_quarantine() {
                 assert_eq!(charged(pool), "ServerPool(2)");
                 let fake = Fake::new(fixture.clone(), HEALTHY);
                 let third = run(routes[0], &fake, pool, 10_000, |_| {});
-                let exhausted = "tmux server reservation capacity exhausted".to_string();
+                let exhausted = "tmux server reservation capacity exhausted: two popups are open or could not be \
+                    confirmed closed; if none is open, restart this process".to_string();
                 assert_eq!(third, Err(PromptError::Io(exhausted)));
                 assert_eq!((fake.calls("discovery"), fake.calls("submission")), (1, 0));
                 assert!(fake.is_disposed());

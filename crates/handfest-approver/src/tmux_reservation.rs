@@ -36,7 +36,9 @@ impl ServerPool {
         match charged {
             Ok(_) => Ok(Charge { pool: self }),
             Err(_) => Err(PromptError::Io(
-                "tmux server reservation capacity exhausted".to_string(),
+                "tmux server reservation capacity exhausted: two popups are open or could not be \
+                confirmed closed; if none is open, restart this process"
+                    .to_string(),
             )),
         }
     }

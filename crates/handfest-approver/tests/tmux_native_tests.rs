@@ -587,7 +587,10 @@ fn tmux_native_dismissal_denies_and_keeps_its_slot() {
             // The terminal is gone, so nothing can prove its restoration.
             assert_eq!(server.retained(), vec!["B"; charged]);
         }
-        let exhausted = "tmux server reservation capacity exhausted".to_string();
+        let exhausted =
+            "tmux server reservation capacity exhausted: two popups are open or could not be \
+            confirmed closed; if none is open, restart this process"
+                .to_string();
         let third = route.prompt(AMPLE, || {});
         assert_eq!(third, Err(PromptError::Io(exhausted)));
         assert_eq!(server.launches(), (3, 2));

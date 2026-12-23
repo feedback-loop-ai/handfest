@@ -42,7 +42,7 @@ Non-goals include changing prompt routing, the standalone TTY or desktop prompts
 
 **Given** a terminal read that returns `no`, CR, `yes`, CR together, **when** the popup classifies it, **then** the reason is `ambiguous multi-line TTY input rejected` and the result is exactly `denied\n`.
 
-**Given** two prompts whose custom runner received the attempt, reported a timeout and left foreground completion unproved, **when** a third prompt starts on that server, **then** it returns `Err(PromptError::Io("tmux server reservation capacity exhausted"))`.
+**Given** two prompts whose custom runner received the attempt, reported a timeout and left foreground completion unproved, **when** a third prompt starts on that server, **then** it returns `Err(PromptError::Io("tmux server reservation capacity exhausted: two popups are open or could not be confirmed closed; if none is open, restart this process"))`. The operator accepted this limit for v0.1 on 2026-12-23 on the condition that the error names the restart.
 
 **Given** an affirmative proposal and a foreground probe that starts before D and reports conclusive invalidity at or after D, **when** the caller decides, **then** it reports `tmux approval prompt timed out`.
 

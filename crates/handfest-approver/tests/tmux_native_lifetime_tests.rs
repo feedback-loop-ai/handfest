@@ -107,7 +107,8 @@ fn state(ownership: &std::path::Path) -> String {
 }
 
 fn exhausted() -> Verdict {
-    let detail = "tmux server reservation capacity exhausted";
+    let detail = "tmux server reservation capacity exhausted: two popups are open or could not be \
+        confirmed closed; if none is open, restart this process";
     Err(PromptError::Io(detail.to_string()))
 }
 
