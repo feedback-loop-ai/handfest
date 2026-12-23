@@ -306,6 +306,32 @@ pub fn authorize_v2_with_revocations(
     now: i64,
     prev_receipt_hash: Option<MandateId>,
 ) -> ReceiptV2 {
+    authorize_v2_with_reason(
+        chain,
+        request,
+        facts,
+        usage,
+        revocations,
+        now,
+        prev_receipt_hash,
+    )
+    .1
+}
+
+/// Runs the evaluation of [`authorize_v2_with_revocations`] once and returns its receipt together
+/// with the verdict, whose denial reason the receipt itself does not carry.
+///
+/// The verdict and reason equal those of [`authorize_with_revocations`] for the same inputs.
+#[must_use]
+pub fn authorize_v2_with_reason(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> (Verdict, ReceiptV2) {
     let ctx = EvalContext {
         request,
         facts,
@@ -323,18 +349,24 @@ pub fn authorize_v2_with_revocations(
     let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
     let evidence_digest = evidence.seal();
 
-    let seal_outcome = match outcome {
-        Ok(()) => SealOutcome::EvaluatedPermit {
-            charges: charges.finalize_permit(&chain_ids),
-            evidence: evidence_digest,
-        },
-        Err(code) => SealOutcome::EvaluatedDenial {
-            code,
-            evidence: evidence_digest,
-        },
+    let (verdict, seal_outcome) = match outcome {
+        Ok(()) => (
+            Verdict::Permit,
+            SealOutcome::EvaluatedPermit {
+                charges: charges.finalize_permit(&chain_ids),
+                evidence: evidence_digest,
+            },
+        ),
+        Err((code, reason)) => (
+            Verdict::Deny { reason },
+            SealOutcome::EvaluatedDenial {
+                code,
+                evidence: evidence_digest,
+            },
+        ),
     };
 
-    seal_receipt_v2(SealInput {
+    let receipt = seal_receipt_v2(SealInput {
         prev_receipt_hash,
         chain_ids,
         actor_key: request.actor_key.clone(),
@@ -343,7 +375,18 @@ pub fn authorize_v2_with_revocations(
         resource_id: request.resource_id.clone(),
         timestamp: now,
         outcome: seal_outcome,
-    })
+    });
+    (verdict, receipt)
+}
+
+/// Refuses a receipt timestamp outside the RFC 3339 range, before any pre-gate receipt is built.
+pub fn check_receipt_timestamp(timestamp: i64) -> Result<(), AstError> {
+    if !is_valid_timestamp(timestamp) {
+        return Err(AstError::InvalidTimestamp(format!(
+            "timestamp {timestamp} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
+        )));
+    }
+    Ok(())
 }
 
 /// Builds a hash-chained denial [`DecisionReceipt`] for pre-gate refusals using the exact same
@@ -362,11 +405,7 @@ pub fn build_denial_receipt(
     reason: String,
     prev_receipt_hash: Option<MandateId>,
 ) -> Result<DecisionReceipt, AstError> {
-    if !is_valid_timestamp(timestamp) {
-        return Err(AstError::InvalidTimestamp(format!(
-            "timestamp {timestamp} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
-        )));
-    }
+    check_receipt_timestamp(timestamp)?;
     Ok(build_receipt(
         chain_ids,
         actor_key,
