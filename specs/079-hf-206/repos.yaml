@@ -32,6 +32,7 @@
         "crates/handfest-ledger/src/write.rs",
         "crates/handfest-ledger/src/write_select.rs",
         "crates/handfest-ledger/src/write_resource.rs",
+        "crates/handfest-ledger/src/resource.rs",
         "crates/handfest-ledger/src/replay_read.rs",
         "crates/handfest-ledger/tests/resource_ledger_tests.rs",
         "crates/handfest-ledger/tests/common/resource.rs",

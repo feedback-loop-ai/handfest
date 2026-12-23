@@ -13,8 +13,8 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
 use handfest_core::gate::{
-    authorize, authorize_profiled_v2, ActionRequest, ProfiledInputs, QuotaSnapshot,
-    RevocationSnapshot, VerifiedFacts,
+    authorize, authorize_profiled_v2, authorize_v2_with_reason, ActionRequest, ProfiledInputs,
+    QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileRef, ProfileRegistry,
@@ -1074,6 +1074,70 @@ fn hf206_decisions_under_limits_over_a_period_are_reproduced() {
         );
         fs::write(site.record_path(hash), &kept[at]).unwrap();
     }
+}
+
+/// An editor took the charge out of an earlier permit and sealed the ledger again. A refusal for
+/// unknown usage is then not what this history gives.
+#[test]
+fn hf206_a_history_that_contradicts_its_grant_is_not_reproduced() {
+    let site = Site::new();
+    let signed = grants_under("", PERIODS);
+    site.write_chain(&signed);
+    let first = site.check("1.0", &["--unpinned"]);
+    let second = site.check("1.0", &["--unpinned"]);
+    let recorded = fs::read(site.record_path(&second)).unwrap();
+    let mut record = DecisionRecord::decode(&recorded).unwrap();
+
+    let text = |text: &str| [&(text.len() as u64).to_be_bytes()[..], text.as_bytes()].concat();
+    let charge = [text("USD"), text("resource.amount"), text("1.0")].concat();
+    let charge = hex::encode([&1_u64.to_be_bytes()[..], &charge].concat());
+    let chain = verify_chain(&signed).unwrap();
+    reseal(&site, |rows| {
+        let body = hex::encode(&rows[0].1[..rows[0].1.len() - 32]);
+        assert_eq!(
+            body.matches(&charge).count(),
+            2,
+            "one charge for each grant"
+        );
+        let bare = hex::decode(body.replace(&charge, &hex::encode([0; 8]))).unwrap();
+        let hash = MandateId::sha256(&bare);
+        rows[0].0 = hash;
+        rows[0].1 = [&bare[..], hash.as_bytes()].concat();
+
+        record.usage = QuotaSnapshot::new();
+        for grant in &chain {
+            record.usage.set_calls(grant.ast.mandate_id(), 1);
+        }
+        let amount = Scalar::Decimal(Decimal::parse("1.0").unwrap());
+        let (verdict, receipt) = authorize_v2_with_reason(
+            &chain,
+            &request("pay.transfer"),
+            &VerifiedFacts::new().with("resource.amount", amount),
+            &record.usage,
+            &RevocationSnapshot::new(),
+            record.decided_at,
+            Some(hash),
+        );
+        let Verdict::Deny { reason } = verdict else {
+            panic!("the usage of the period is not supplied");
+        };
+        assert!(reason.ends_with("call quota usage in any 1 hour unknown"));
+        rows[1] = (receipt.receipt_hash(), receipt.encode(), Some(reason));
+        record.previous_receipt_hash = Some(hash);
+        record.receipt_hash = receipt.receipt_hash();
+    });
+    site.edit(
+        r#"c.execute("DELETE FROM quota_sums"); c.execute("UPDATE quota_calls SET calls = 1")"#,
+    );
+    for hash in [first, second] {
+        fs::remove_file(site.record_path(&hash)).unwrap();
+    }
+    let path = site.record_path(&record.receipt_hash.to_string());
+    site.write("forged.json", record.encode().unwrap());
+    fs::copy(site.dir.path().join("forged.json"), &path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let expected = ["no_record", "prior_usage_differs"];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
 }
 
 /// Such a decision was refused because no receipt states the earlier amounts. Its record says so,

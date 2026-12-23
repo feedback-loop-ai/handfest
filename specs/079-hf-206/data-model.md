@@ -30,7 +30,7 @@ WindowUsage
   sums:  (unit, field, WindowLength) -> Decimal
 ```
 
-For a window limit, an entry means "this is what still counts at the decision time", zero included. **No entry means unknown, and the gate refuses.** A lifetime limit never reads `windows`, and a window limit never reads `per_mandate`.
+For a window limit, an entry means "this is what still counts at the decision time", zero included. **No entry means unknown, and the gate refuses.** A lifetime limit never reads `windows`, and a window limit reads `per_mandate` for one thing only: a sum is refused with `SumOverflow` if the stored total of its grant cannot take the amount.
 
 The evidence entry that the gate already makes for a limit (scope 18 for calls, 20 for sums, keyed by hop and line number) holds the window value, or the absent tag when unknown. The mandate ID in the same digest fixes the kind of the limit.
 

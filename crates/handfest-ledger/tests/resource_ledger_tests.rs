@@ -270,6 +270,28 @@ fn hf206_the_gate_holds_a_limit_over_a_period() {
     }
 }
 
+/// A counter that does not agree with the receipts is an error and not a refusal, so nothing is
+/// recorded.
+#[test]
+fn hf206_the_gate_decides_nothing_on_a_contradicting_history() {
+    let mail = MailCall::limited("2 calls in any 1 hour");
+    let site = Site::new();
+    let call = Call::from(mail);
+    let first = call.decide(&mut site.plain()).unwrap();
+    assert!(matches!(first.outcome, ResourceRuling::Permit(_)));
+    let changed = raw(&site.ledger).execute("UPDATE quota_calls SET calls = 2", []);
+    assert_eq!(changed.unwrap(), 2);
+    let before = recorded(&site);
+    match call.decide(&mut site.plain()) {
+        Err(LedgerError::QuotaAccounting(text)) => {
+            assert!(text.ends_with("do not number its call counter"), "{text}");
+        }
+        Err(other) => panic!("another error: {other}"),
+        Ok(_) => panic!("a decision on a contradicting history"),
+    }
+    assert_eq!(recorded(&site), before);
+}
+
 #[test]
 fn every_appended_row_runs_the_check_before_the_write_and_a_clear_screen_runs_none() {
     let site = Site::with_permit();

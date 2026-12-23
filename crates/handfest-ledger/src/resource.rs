@@ -62,6 +62,8 @@ pub enum Screening<'a> {
 /// - Except for [`Self::record_resource_unverified`], it authenticates every stored revocation on the
 ///   rows it read before it judges, and fails with [`LedgerError::RevocationAuthentication`] if one
 ///   does not verify, also where the refusal would not depend on a revocation.
+/// - It derives the usage of each limit over a period from its recorded charges, at the time that it
+///   decides on, or supplies none, and the gate then refuses that limit.
 /// - It applies exactly the charges of the receipt. A refusal charges nothing.
 /// - `Ok` with a permit means that the commit is known to have succeeded. A commit that failed, or
 ///   whose outcome is unknown, is an error, and no error says that nothing was recorded.

@@ -5,7 +5,7 @@ HF-206 lets a signed grant limit calls or spending within any stretch of time of
 | Revision | SHA |
 | --- | --- |
 | Planning base | `7853add27e31511707a8bcc7044b64c310ae45e0` |
-| Last change to production code (comments apart) | `a87ceb9` |
+| Last change to production code on the story's own base (comments apart) | `a87ceb9` |
 | Documents, their check and the source comments | `11bb09a` |
 | Last change to tests, measured below unless a row says otherwise | `6b5e7f850817b02ba08c664a81ae882ac7232687` |
 
@@ -27,7 +27,7 @@ Every result was observed on 23 December 2026 by the implementer, with synthetic
 | SC-010 | Met | `hf206_selection_skips_full_and_unknown`, `hf206_order_ignores_usage`, `hf206_contradiction_refuses_the_set`, `hf206_candidates_share_an_ancestor_window` |
 | SC-011 | Met | `hf206_no_window_reads_no_history`, `hf206_one_pass_decodes_only_naming_receipts`, and the [measurement](#measurement) |
 | SC-012 | Met | `scripts/check-hf206-documents.py` with `--self-test`, and the [search](#search-for-false-sentences) |
-| SC-013 | Gates pass, review open | [Gates](#gates), [coverage](#coverage-of-changed-code) and [guard removals](#guard-removals). No independent review has been made yet |
+| SC-013 | Met | [Gates](#gates), [coverage](#coverage-of-changed-code) and [guard removals](#guard-removals), measured on the story's own base. What changed when it was joined with HF-203 and HF-212, and in the reviews, is under [Rechecks](#rechecks-for-other-stories) with a trial for each guard |
 | SC-014 | Met | `hf206_fmt_sign_verify_check_audit`, `hf206_approver_signs_the_canonical_window`, `hf206_mcp_enforces_and_lists_as_before`, `hf206_exec_enforces`, `hf206_http_enforces`, `hf206_profile_checks_windowed_sum_unit` |
 
 ## Measurement
@@ -158,6 +158,10 @@ A review found that a sum over a period could outgrow the stored total of its gr
 | Unknown usage refuses before the total is judged | The same |
 | A tally that met a contradiction supplies nothing | `hf206_tally_reports_contradicting_receipts` |
 | One ID finds the history of a linked chain | `hf206_a_linked_chain_is_found_by_one_id` |
+| Replay refuses a history that contradicts the grant | `hf206_a_history_that_contradicts_its_grant_is_not_reproduced` |
+| The gate decides nothing on a contradicting history | `hf206_the_gate_decides_nothing_on_a_contradicting_history` |
+
+The refusal of a negative bound of a sum over a period, in `lattice/mod.rs`, has no test. No mandate with one can be built. The arm is there because the match names every kind of limit.
 
 ## Stale documents
 
@@ -168,7 +172,7 @@ These stay unedited until the refresh before the release rehearsal.
 
 ## Guard removals
 
-Each row removed one guard in a disposable copy of the named revision with its own target directory, ran the numbered command and required the named test to fail. The copy was then deleted. The unchanged copy passed each command first. One guard needed a stronger test, and its two rows show both runs. The code under each guard has not changed since its revision.
+Each row removed one guard in a disposable copy of the named revision with its own target directory, ran the numbered command and required the named test to fail. The copy was then deleted. The unchanged copy passed each command first. One guard needed a stronger test, and its two rows show both runs. The code under each guard had not changed when the story left its own base. Later changes and their trials are under [Rechecks](#rechecks-for-other-stories).
 
 | Command | `cargo test --locked --offline` with |
 | ---: | --- |
