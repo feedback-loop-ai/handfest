@@ -421,7 +421,7 @@ handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
   --effective "$revoke_at" --reason='Agent key retired' --record
 ```
 
-**One bad stored record stops everything.** Every decision checks the signature of every revocation in the ledger. If one fails, whatever it concerns, nothing is decided, and the audit refuses too. `handfest_revoke --record` audits first, so it stops as well. Recording another revocation would not unblock the ledger. See [what an operator can do](../reference/cli.md#a-ledger-refused-because-of-a-stored-revocation).
+**One bad stored record stops everything.** Every decision on a mandate chain checks the signature of every revocation in the ledger. If one fails, whatever it concerns, nothing is decided, and the audit refuses too. `handfest_revoke --record` audits first, so it stops as well. Recording another revocation would not unblock the ledger. See [what an operator can do](../reference/cli.md#a-ledger-refused-because-of-a-stored-revocation).
 
 The signed file and the ledger entry are separate outcomes. If the function reports `operator.ledger.unreconciled` or `operator.publication.uncertain`, inspect both before any retry.
 

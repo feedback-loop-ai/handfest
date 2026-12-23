@@ -351,7 +351,7 @@ def test_setup_options(base: Path, real: str) -> None:
 
 
 def test_demo_steps(base: Path, real: str) -> None:
-    """The practice steps of Section 4 and the live vector of Section 5 use only the selected installation."""
+    """The practice steps of Section 4 and the live vectors of Section 5 and both READMEs use only the selected installation."""
     bench = Bench(base, real)
     start, end = "2026-11-28T08:00:00Z", "2026-11-28T16:00:00Z"
     seconds = [calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ")) for moment in (start, end)]
@@ -377,17 +377,22 @@ def test_demo_steps(base: Path, real: str) -> None:
     bench.passes(guide_block('"$handfest_bin" audit \\\n  --ledger "$ledger_path"'))
     assert bench.acted("audit")[-1] == ["audit", "--ledger", str(bench.ledger), "--actor-key", AGENT]
     (bench.mandates / "live-fs.signed.json").write_text("{}\n")
-    live = head + "reviewed_live_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\nwritable_roots=(\"$4\") private_files=(\"$5\") client_path=$PATH\n"
-    live += guide_block("handfest_verified_chain 1 --chain live-fs")
+    live_head = head + "reviewed_live_id=$1 reviewed_root_id=$1 handfest_mcp_bin=$2 handfest_staging=$3\n"
+    live_head += "writable_roots=(\"$4\") private_files=(\"$5\") client_path=$PATH\n"
+    live, shown = live_head + guide_block("handfest_verified_chain 1 --chain live-fs"), 'printf "%s\\n" "${expected_proxy[@]}"'
     operands = (IDS[0], bench.stand_ins / "handfest-mcp", "/srv/shared", bench.project, bench.home.signer)
-    found = bench.passes(live + 'printf "%s\\n" "${expected_proxy[@]}"', operands, rules=(one,))
+    found = bench.passes(live + shown, operands, rules=(one,))
     assert found.out.decode().splitlines() == proxy_vector(bench.root, "live-fs.signed.json", "staging-fs-policy-map.json",
                                                            ("@modelcontextprotocol/server-filesystem", "/srv/shared"))
+    (bench.mandates / "root.signed.json").write_text("{}\n")
+    for client in ("codex", "dsh"):
+        found = bench.passes(live_head + proof.readme_block(client) + shown, operands, rules=(one,))
+        assert found.out.decode().splitlines() == proxy_vector(bench.root), client
     bench.stops("adoption.placement.exposed", live, (*operands[:3], bench.home.base, bench.home.signer), rules=(one,))
     bench.ledger.rename(bench.home.base / "kept ledger")
     bench.stops("reader.ledger.missing", live, operands, rules=(one,))
     assert not bench.ledger.exists() and not bench.acted("audit", "verify")
-    ok("SC-005 published practice draft, request, signature, both revocations and audit, and the live vector of the selected home")
+    ok("SC-005 published practice draft, request, signature, both revocations and audit, and the guide, Codex and dsh live vectors of the selected home")
 
 
 def test_practice_order(base: Path, real: str) -> None:
