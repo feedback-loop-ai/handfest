@@ -34,6 +34,10 @@ use crate::{
     TrackRecord, TransactionalLedger,
 };
 
+#[path = "sqlite_eval.rs"]
+mod eval;
+use eval::evaluate_in_transaction;
+
 const BUSY_TIMEOUT_MS: u64 = 5_000;
 pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
     OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX);
@@ -235,52 +239,8 @@ impl SqliteLedger {
             &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
         ) -> Result<G, LedgerError>,
     {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-
-        verify_schema_integrity(&tx)?;
-        let load_hashes = || collect_verified_chain_hashes_in_conn(&tx);
-        let pre_state = before_insert(&load_hashes)?;
-
-        let prev_receipt_hash = load_latest_receipt_hash(&tx)?;
-        let chain_ids: Vec<MandateId> = eval.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
-        let usage = load_quota_snapshot(&tx, &chain_ids)?;
-        let (_, mut revocations) = verify_and_load_revocations(&tx)?;
-        revocations.extend_from(eval.extra_revocations);
-
-        let (verdict, receipt) = authorize_with_revocations(
-            eval.chain,
-            eval.request,
-            eval.facts,
-            &usage,
-            &revocations,
-            eval.now,
-            prev_receipt_hash,
-        );
-
-        let quota_updates = if verdict == Verdict::Permit {
-            Some(compute_quota_updates(
-                eval.chain, &chain_ids, eval.facts, &usage,
-            )?)
-        } else {
-            None
-        };
-
-        insert_receipt(
-            &tx,
-            &receipt,
-            &eval.request.resource_kind,
-            &eval.request.resource_id,
-        )?;
-
-        if let Some(updates) = quota_updates {
-            apply_quota_updates(&tx, &updates)?;
-        }
-
-        let guard = before_commit(pre_state, &verdict, &receipt, &load_hashes)?;
-        let guard = commit_tx_or_rollback_guard(tx, guard)?;
-        Ok(((verdict, receipt), guard))
+        evaluate_in_transaction(self, eval, None, before_insert, before_commit)
+            .map(|(ruling, guard)| ((ruling.verdict, ruling.receipt), guard))
     }
 
     /// Atomically persists a verified revocation into the tamper-evident `revocations` hash chain

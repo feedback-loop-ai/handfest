@@ -7,8 +7,11 @@ use handfest_core::gate::{
     check_chain_revocations, verify_chain_runtime, ActionRequest, DecisionReceipt,
     RevocationSnapshot, VerifiedFacts, VerifiedMandate,
 };
+use handfest_core::trust::{TrustBinding, TrustDenial, TrustRuling};
 use handfest_core::Verdict;
-use handfest_ledger::{ReceiptLedger, SqliteLedger};
+use handfest_ledger::{
+    AtomicEvalRequest, LedgerError, ReceiptLedger, SqliteLedger, TrustPolicyLedger,
+};
 
 use crate::chain::validate_verified_chain;
 use crate::clock::Clock;
@@ -35,6 +38,12 @@ pub struct PreGateDenial {
     pub receipt: DecisionReceipt,
 }
 
+/// A trust policy together with the policy entry point of the ledger that applies it.
+struct InstalledTrust<L> {
+    binding: TrustBinding,
+    evaluate: fn(&mut L, AtomicEvalRequest<'_>, &TrustBinding) -> Result<TrustRuling, LedgerError>,
+}
+
 /// Transport-agnostic fail-closed authorization engine over a verified mandate chain,
 /// tamper-evident [`ReceiptLedger`], and [`Clock`].
 pub struct GateEngine<C: Clock, L: ReceiptLedger = SqliteLedger> {
@@ -44,6 +53,7 @@ pub struct GateEngine<C: Clock, L: ReceiptLedger = SqliteLedger> {
     ledger: L,
     clock: C,
     extra_revocations: RevocationSnapshot,
+    trust: Option<InstalledTrust<L>>,
 }
 
 impl<C: Clock, L: ReceiptLedger> fmt::Debug for GateEngine<C, L> {
@@ -74,6 +84,7 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
             ledger,
             clock,
             extra_revocations: RevocationSnapshot::new(),
+            trust: None,
         })
     }
 
@@ -82,6 +93,37 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
     pub fn with_revocations(mut self, revocations: RevocationSnapshot) -> Self {
         self.extra_revocations = revocations;
         self
+    }
+
+    /// Installs an operator trust policy, which then also rules on every decision of this engine.
+    ///
+    /// It stays installed when [`Self::replace_verified_chain`] replaces the chain.
+    #[must_use]
+    pub fn with_trust_policy(mut self, binding: TrustBinding) -> Self
+    where
+        L: TrustPolicyLedger,
+    {
+        self.trust = Some(InstalledTrust {
+            binding,
+            evaluate: L::evaluate_and_record_with_trust,
+        });
+        self
+    }
+
+    /// Returns `true` when an installed trust policy is certain to refuse `action` on
+    /// `resource_kind`, or on `resource_id` when it is fixed. See [`TrustBinding::forecloses`].
+    #[must_use]
+    pub fn trust_forecloses(
+        &self,
+        action: &str,
+        resource_kind: &str,
+        resource_id: Option<&str>,
+    ) -> bool {
+        self.trust.as_ref().is_some_and(|trust| {
+            trust
+                .binding
+                .forecloses(&self.verified_chain, action, resource_kind, resource_id)
+        })
     }
 
     /// Returns the current UTC Unix timestamp from the configured [`Clock`].
@@ -159,6 +201,19 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
         facts: &VerifiedFacts,
         now: i64,
     ) -> Result<GateDecision, PepError> {
+        self.authorize_at_ruled(request, facts, now)
+            .map(|(decision, _)| decision)
+    }
+
+    /// [`Self::authorize_at`] together with the typed cause when the trust policy refused.
+    ///
+    /// An actor mismatch is recorded before the policy is consulted and so has no cause.
+    pub fn authorize_at_ruled(
+        &mut self,
+        request: &ActionRequest,
+        facts: &VerifiedFacts,
+        now: i64,
+    ) -> Result<(GateDecision, Option<TrustDenial>), PepError> {
         if request.actor_key != self.actor_key {
             let denial = self.record_pre_gate_denial(
                 request,
@@ -168,22 +223,40 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
                 ),
                 now,
             )?;
-            return Ok(GateDecision::Deny {
+            let decision = GateDecision::Deny {
                 reason: denial.reason,
                 receipt: denial.receipt,
-            });
+            };
+            return Ok((decision, None));
         }
-        let (verdict, receipt) = self.ledger.evaluate_and_record_with_revocations(
-            &self.verified_chain,
-            request,
-            facts,
-            &self.extra_revocations,
-            now,
-        )?;
-        Ok(match verdict {
+        let (verdict, receipt, denial) = match &self.trust {
+            Some(trust) => {
+                let eval = AtomicEvalRequest {
+                    chain: &self.verified_chain,
+                    request,
+                    facts,
+                    extra_revocations: &self.extra_revocations,
+                    now,
+                };
+                let ruling = (trust.evaluate)(&mut self.ledger, eval, &trust.binding)?;
+                (ruling.verdict, ruling.receipt, ruling.denial)
+            }
+            None => {
+                let (verdict, receipt) = self.ledger.evaluate_and_record_with_revocations(
+                    &self.verified_chain,
+                    request,
+                    facts,
+                    &self.extra_revocations,
+                    now,
+                )?;
+                (verdict, receipt, None)
+            }
+        };
+        let decision = match verdict {
             Verdict::Permit => GateDecision::Permit { receipt },
             Verdict::Deny { reason } => GateDecision::Deny { reason, receipt },
-        })
+        };
+        Ok((decision, denial))
     }
 
     /// Checks combined persisted + static revocations for the mandate chain at `evaluated_at`.
