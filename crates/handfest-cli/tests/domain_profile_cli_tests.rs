@@ -1543,7 +1543,7 @@ fn approval_requests_for_profiled_drafts_leave_no_envelope() {
     let mut daemon =
         ApproverDaemon::new(actor(0), prompt, "local-ed25519", Duration::from_secs(10)).unwrap();
     let server = std::thread::spawn(move || {
-        for _ in 0..3 {
+        for _ in 0..5 {
             daemon.serve_one(bound.listener()).unwrap();
         }
     });
@@ -1560,9 +1560,13 @@ fn approval_requests_for_profiled_drafts_leave_no_envelope() {
         args.extend(extra);
         bench.run(&args)
     };
-    let draft = words(&[mail(0, TERMS)]).remove(0);
-    bench.put("profiled.hf", &draft);
-    for extra in [&["--out", "signed.json"][..], &[]] {
+    // Without a PARENT, then with one.
+    let drafts = words(&[mail(1, TERMS), mail(0, TERMS)]);
+    for (draft, extra) in drafts
+        .iter()
+        .flat_map(|draft| [&["--out", "signed.json"][..], &[]].map(|extra| (draft, extra)))
+    {
+        bench.put("profiled.hf", draft);
         let refused = request("profiled.hf", extra);
         assert_eq!((refused.code, refused.stdout.as_str()), (Some(1), ""));
         assert!(

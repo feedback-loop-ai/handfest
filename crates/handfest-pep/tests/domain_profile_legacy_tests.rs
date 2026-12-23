@@ -227,6 +227,10 @@ fn both_sqlite_decisions_merge_transient_evidence_without_replacing_the_stored_r
                 let found = ledger.list_stored_revocations().unwrap();
                 assert_eq!(found.len(), 1);
                 assert_eq!(found[0].verified, *verified);
+                assert_eq!(
+                    found[0].verified.has_evidence_attachment(),
+                    verified.has_evidence_attachment()
+                );
                 assert_eq!(found[0].signature_hex, signed.signature_hex);
                 assert_eq!(ledger.verify_integrity().unwrap(), 6);
             }

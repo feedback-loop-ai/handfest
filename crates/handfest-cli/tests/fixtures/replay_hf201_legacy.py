@@ -19,7 +19,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-BASELINE = "fb754e0f003d5d3eb3245dfddefac0175f2a6125"
+# The only revisions a candidate may be compared with.
+BASES = {
+    "fb754e0f003d5d3eb3245dfddefac0175f2a6125": "compatibility baseline HF-905",
+    "dbc2824a124df42f990b80e2edd42c78339e1576": "delivery base main",
+}
 RECORD_FIELDS = {"role", "device", "inode", "mode", "checkout", "head", "path", "sha256"}
 KEYS = {
     "issuer": ("11", "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"),
@@ -120,8 +124,8 @@ class Build:
 
 def check_builds(base, candidate):
     """Checks both records before anything runs, and again before evidence is accepted."""
-    require(base.revision == BASELINE, "base revision is not HF-905")
-    require(candidate.revision != BASELINE, "candidate revision is the baseline")
+    require(base.revision in BASES, "base revision is not one of the two named bases")
+    require(candidate.revision not in BASES, "candidate revision is a base")
     base.check()
     candidate.check()
     require(not base.binary.samefile(candidate.binary), "both roles share one binary")
@@ -433,10 +437,12 @@ def main():
         compare_commands(replay, home, profile)
         compare_revocations(replay, home, ids, profile)
         check_builds(base, candidate)
-        result = {"base": base.record, "candidate": candidate.record, "comparisons": replay.rows}
+        result = {"compared_with": BASES[base.revision], "base": base.record,
+                  "candidate": candidate.record, "comparisons": replay.rows}
         (evidence / "replay.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-    print(json.dumps({"base": base.revision, "candidate": candidate.revision,
-                      "comparisons": len(replay.rows), "status": "equal"}))
+    print(json.dumps({"compared_with": BASES[base.revision], "base": base.revision,
+                      "candidate": candidate.revision, "comparisons": len(replay.rows),
+                      "status": "equal"}))
     return 0
 
 

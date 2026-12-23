@@ -1115,6 +1115,10 @@ mod duplicate_cutoffs {
                 let history = reopened.list_stored_revocations().unwrap();
                 assert_eq!(history.len(), 1);
                 assert_eq!(history[0].verified, *stored);
+                assert_eq!(
+                    history[0].verified.has_evidence_attachment(),
+                    stored.has_evidence_attachment()
+                );
                 assert_eq!(history[0].signature_hex, "aa".repeat(64));
                 assert_eq!(reopened.verify_integrity().unwrap(), 6);
             }

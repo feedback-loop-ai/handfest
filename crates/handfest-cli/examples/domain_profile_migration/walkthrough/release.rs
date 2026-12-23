@@ -42,8 +42,10 @@ impl Destination {
             handle: File::open(parent).map_err(failed)?,
         };
         let live = destination.handle.metadata().map_err(failed)?;
-        let private = live.uid() == work.owner() && live.mode() & 0o077 == 0;
-        if !private || !destination.is_named() || destination.holds(work).map_err(failed)? {
+        if !is_private(live.uid(), live.mode(), work.owner())
+            || !destination.is_named()
+            || destination.holds(work).map_err(failed)?
+        {
             return Err(Refusal::Release);
         }
         Ok(destination)
@@ -144,6 +146,25 @@ impl Stage {
     }
 }
 
+/// Returns `true` if `user` owns a directory of this `owner` and `mode` and no one else can use it.
+const fn is_private(owner: u32, mode: u32, user: u32) -> bool {
+    owner == user && mode & 0o077 == 0
+}
+
 fn output_name(hop: usize) -> String {
     format!("hop-{hop}.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_private_parent_belongs_to_this_user_alone() {
+        assert!(is_private(7, 0o040_700, 7));
+        assert!(!is_private(8, 0o040_700, 7));
+        for shared in [0o040_710, 0o040_701] {
+            assert!(!is_private(7, shared, 7));
+        }
+    }
 }

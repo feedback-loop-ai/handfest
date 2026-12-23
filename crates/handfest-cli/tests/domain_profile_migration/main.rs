@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use handfest_anchors::{sign_mandate_with, Ed25519Keypair, SignedMandate};
+use handfest_anchors::{sign_mandate_with, verify_chain, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{format_rfc3339_utc, parse_rfc3339_utc, MandateId};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::profile::ProfileDigest;
@@ -517,6 +517,8 @@ impl Bench {
             let bytes = fs::read(self.out().join(format!("hop-{n}.json"))).unwrap();
             let signed: SignedMandate = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(signed, sign(hop, &self.drafts[n]), "released hop {n}");
+            let grant = verify_chain(&[signed]).unwrap().remove(0);
+            assert!(!grant.has_evidence_attachment(), "evidence at hop {n}");
         }
     }
 }

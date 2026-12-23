@@ -48,6 +48,19 @@ impl Facts {
     }
 }
 
+/// Returns `true` if an open file and its name are one file with exactly the `expected` attributes.
+fn is_intact(live: &Metadata, named: &Metadata, expected: Facts) -> bool {
+    identity(live) == identity(named) && Facts::of(live) == expected && Facts::of(named) == expected
+}
+
+/// Requires `opened` to be the file whose name was examined before it was opened.
+fn confirm_opened(opened: &File, named: &Metadata) -> io::Result<()> {
+    if identity(&opened.metadata()?) != identity(named) {
+        return Err(mismatch("signer input changed"));
+    }
+    Ok(())
+}
+
 fn mismatch(what: &'static str) -> io::Error {
     io::Error::other(what)
 }
@@ -78,11 +91,7 @@ impl PrivateFile {
     /// Requires the open file and its name to be the same private regular file.
     pub(crate) fn check(&self) -> io::Result<()> {
         let (live, named) = (self.file.metadata()?, fs::symlink_metadata(&self.path)?);
-        let expected = Facts::private(self.owner);
-        if identity(&live) != identity(&named)
-            || Facts::of(&live) != expected
-            || Facts::of(&named) != expected
-        {
+        if !is_intact(&live, &named, Facts::private(self.owner)) {
             return Err(mismatch("private file attributes"));
         }
         Ok(())
@@ -195,9 +204,7 @@ impl PrivateDir {
             return Err(mismatch("aliased signer input"));
         }
         let mut source = File::open(input)?;
-        if identity(&source.metadata()?) != identity(&named) {
-            return Err(mismatch("signer input changed"));
-        }
+        confirm_opened(&source, &named)?;
         self.copy(&mut source, name).map(|(index, _)| index)
     }
 
@@ -343,6 +350,27 @@ mod tests {
         File::create(&path).unwrap();
         chmod(&path, 0o600);
         dir.file(index).check().unwrap_err();
+    }
+
+    #[test]
+    fn an_open_file_and_its_name_must_be_one_file_with_the_expected_attributes() {
+        let (_parent, mut dir) = private_dir();
+        let [one, two] = ["one", "two"].map(|name| dir.create_file(name).unwrap());
+        let [path, other] = [one, two].map(|index| dir.file(index).path().to_path_buf());
+        let read = |path: &Path| fs::symlink_metadata(path).unwrap();
+        let (good, stranger) = (read(&path), read(&other));
+        chmod(&path, 0o640);
+        let changed = read(&path);
+        let expected = Facts::private(dir.owner());
+        assert!(is_intact(&good, &good, expected));
+        assert!(!is_intact(&good, &stranger, expected));
+        assert!(!is_intact(&changed, &good, expected));
+        assert!(!is_intact(&good, &changed, expected));
+
+        let opened = File::open(&path).unwrap();
+        confirm_opened(&opened, &good).unwrap();
+        let error = confirm_opened(&opened, &stranger).unwrap_err();
+        assert_eq!(error.to_string(), "signer input changed");
     }
 
     #[test]

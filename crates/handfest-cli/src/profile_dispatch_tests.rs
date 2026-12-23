@@ -277,6 +277,12 @@ fn profiled_signing_and_preflight_resolve_no_signer_until_everything_fits() {
     let [root, child] = words([Some(&mail), Some(&mail)]);
     let draft = bench.put("root.hf", &root);
     let second = bench.put("child.hf", &child);
+    for unknown in [&draft, &second] {
+        let (result, trace) = bench.sign(unknown, &[]);
+        assert_eq!(code(result), "profile_context_required");
+        assert_eq!((trace.reads.len(), trace.signers), (0, 0));
+        assert!(!Path::new(&bench.path("out.json")).exists());
+    }
     for predicate in [
         "message.size <= \"64\"",
         "message.size IN {64, \"64\"}",
@@ -345,6 +351,16 @@ fn statement(
     (signed, verified)
 }
 
+/// Requires one scan of exactly one record. Equality ignores the evidence attachment.
+#[track_caller]
+fn assert_scanned(trace: &Trace, expected: &VerifiedRevocation) {
+    assert_eq!(trace.scans, [vec![expected.clone()]]);
+    assert_eq!(
+        trace.scans[0][0].has_evidence_attachment(),
+        expected.has_evidence_attachment()
+    );
+}
+
 /// Runs both file orders and both storage assignments of one tied pair of proofs.
 fn assert_first_proof_wins(
     bench: &Bench,
@@ -369,7 +385,7 @@ fn assert_first_proof_wins(
             args.extend(later);
             let (result, trace) = bench.run(&args);
             assert_eq!(result.unwrap_err().hop(), Some(0));
-            assert_eq!(trace.scans, [vec![records[first].1.clone()]]);
+            assert_scanned(&trace, &records[first].1);
         }
     }
 }
@@ -437,14 +453,18 @@ fn the_verify_scan_sees_the_earliest_cutoff_and_nothing_after_a_failed_occurrenc
     ] {
         let (result, trace) = run(&sources);
         assert_eq!(code(result), "revocation_verification_failed");
-        assert_eq!(trace.scans, [vec![early.1.clone()]]);
+        assert_scanned(&trace, &early.1);
     }
     let (result, trace) = run(&["--revocation", &names[2], "--revocation", &names[1]]);
     assert_eq!(result.unwrap(), ExitCode::SUCCESS);
     assert_eq!(trace.scans[0].len(), 2);
-    assert!([&stranger.1, &late.1]
-        .iter()
-        .all(|one| trace.scans[0].contains(one)));
+    for one in [&stranger.1, &late.1] {
+        let seen = trace.scans[0].iter().find(|seen| *seen == one).unwrap();
+        assert_eq!(
+            seen.has_evidence_attachment(),
+            one.has_evidence_attachment()
+        );
+    }
 
     // A stored duplicate is authenticated although the file already supplies the winner.
     let forged = store("forged.db", &early.1, &late.0.signature_hex);
@@ -462,14 +482,27 @@ fn the_verify_scan_sees_the_earliest_cutoff_and_nothing_after_a_failed_occurrenc
 
 #[test]
 fn typed_failures_choose_their_category_and_position_before_any_text() {
-    use handfest_core::gate::ChainStructureError;
+    use handfest_core::gate::{ChainStructureError, RevocationProofError};
     use handfest_core::profile::{ProfileChainError, ProfileGrantError};
+    use handfest_core::revocation::RevocationId;
 
     let empty = CommandError::Structure(ChainStructureError::EmptyChain);
     assert_eq!(
         (empty.code(), empty.hop()),
         (Some("attenuation_failed"), None)
     );
+    let id = RevocationId([7; 32]);
+    let source = RevocationProofError::SignerMismatch {
+        proof_key: key(1).key_id(),
+        by_key: key(2).key_id(),
+    };
+    let text = format!("invalid stored revocation {id}: {source}");
+    let stored = RevocationError::StoredProof {
+        id,
+        source: Box::new(source),
+    };
+    assert_eq!(stored.to_string(), text);
+    assert_eq!(stored.code(), "revocation_verification_failed");
     let mail = pin("mail.delivery.v1", MAIL);
     let duplicate = CommandError::Registry(ProfileRegistryError::DuplicateReference(mail));
     assert_eq!(duplicate.code(), Some("profile_duplicate_reference"));

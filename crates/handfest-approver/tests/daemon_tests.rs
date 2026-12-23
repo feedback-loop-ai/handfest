@@ -960,11 +960,14 @@ fn profiled_drafts_are_refused_before_the_prompt_and_unprofiled_ones_still_sign(
     let ast = parse_mandate(&profiled).unwrap();
     assert!(ast.profile().is_some() && !profiled.contains("LIMIT"));
     let canonical = try_render_canonical(&ast).unwrap();
+    let clause = format!("PROFILE ops.v1 sha256:{digest}\n");
+    let delegated = canonical.replacen(&clause, &format!("{clause}PARENT sha256:{digest}\n"), 1);
+    assert!(parse_mandate(&delegated).unwrap().parent().is_some());
     let prompt = RecordingPrompt::new(Ok(ApprovalOutcome::Approved));
     let mut daemon =
         ApproverDaemon::new(signer, prompt, "local-ed25519", Duration::from_secs(5)).unwrap();
     let server = thread::spawn(move || {
-        for _ in 0..3 {
+        for _ in 0..4 {
             daemon.serve_one(bound.listener()).unwrap();
         }
         daemon
@@ -979,7 +982,7 @@ fn profiled_drafts_are_refused_before_the_prompt_and_unprofiled_ones_still_sign(
         };
         request_signature(&sock_path, &request, Some(Duration::from_secs(5))).unwrap()
     };
-    for draft in [profiled, canonical] {
+    for draft in [profiled, canonical, delegated] {
         let SignResponse::Error { code, message } = send(draft) else {
             panic!("profiled draft was not refused");
         };

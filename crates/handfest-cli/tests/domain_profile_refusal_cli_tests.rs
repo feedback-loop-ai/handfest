@@ -1,0 +1,158 @@
+//! CLI `check`, `verify` and `sign` on profiled grants without a trusted definition (HF-201).
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use handfest_anchors::SignedMandate;
+use handfest_core::gate::{ChainStructureError, DecisionReceipt};
+use handfest_core::Verdict;
+use handfest_ledger::SqliteLedger;
+use serde_json::Value;
+
+#[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
+mod profiled_chains;
+
+/// Isolated working directory. Its `empty` directory is the whole `PATH` of every command.
+struct Bench(tempfile::TempDir);
+
+impl Bench {
+    fn new() -> Self {
+        let bench = Self(tempfile::TempDir::new().unwrap());
+        fs::create_dir(bench.path("empty")).unwrap();
+        bench
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn run(&self, args: &[&str], chain: &[SignedMandate]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_handfest"));
+        command.current_dir(self.0.path()).args(args);
+        for (hop, signed) in chain.iter().enumerate() {
+            let name = format!("hop{hop}.json");
+            fs::write(self.path(&name), serde_json::to_string(signed).unwrap()).unwrap();
+            command.arg(name);
+        }
+        command.env("PATH", self.path("empty")).output().unwrap()
+    }
+
+    fn check(&self, witness: &str, chain: &[SignedMandate]) -> Output {
+        let [action, kind, id] = profiled_chains::REQUEST;
+        let actor = profiled_chains::key(3).key_id().to_string();
+        #[rustfmt::skip]
+        let args = [
+            "check", "--ledger", "ledger.db", "--witness", witness, "--actor-key", &actor,
+            "--now", profiled_chains::NOW, "--action", action, "--resource-kind", kind,
+            "--resource-id", id, "--chain",
+        ];
+        self.run(&args, chain)
+    }
+
+    /// Persisted receipts. The listing refuses a quota row whose mandate has no permit.
+    fn receipts(&self) -> Vec<DecisionReceipt> {
+        let ledger = SqliteLedger::open(self.path("ledger.db")).unwrap();
+        ledger.list_receipts().unwrap()
+    }
+}
+
+/// Requires exit status 1 and an empty stdout, and returns the diagnostic.
+fn refusal(output: &Output) -> &str {
+    let [stdout, stderr] =
+        [&output.stdout, &output.stderr].map(|bytes| std::str::from_utf8(bytes).unwrap());
+    assert_eq!((output.status.code(), stdout), (Some(1), ""), "{stderr}");
+    stderr
+}
+
+/// Requires one uncharged denial for every shape under `witness`.
+fn check_denies_every_shape(witness: &str) {
+    for refused in profiled_chains::refused() {
+        let bench = Bench::new();
+        let output = bench.check(witness, &refused.signed);
+        assert_eq!(output.status.code(), Some(1), "{}", refused.shape);
+        assert!(output.stderr.is_empty(), "{output:?}");
+        // Without context the reason is the bare code. A failed link is reported in full.
+        let reason = match &refused.error {
+            ChainStructureError::ProfileContextRequired { .. } => refused.error.code().to_string(),
+            broken => broken.to_string(),
+        };
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(shown["verdict"], "deny", "{shown}");
+        assert_eq!(shown["reason"], reason);
+        let [denial] = &bench.receipts()[..] else {
+            panic!("one denial receipt for {}", refused.shape);
+        };
+        assert_eq!(denial.verdict, Verdict::Deny { reason });
+        assert_eq!(denial.chain_ids.len(), 3);
+    }
+}
+
+#[test]
+fn check_denies_every_chain_with_a_profiled_hop_and_charges_nothing() {
+    check_denies_every_shape("none");
+    let bench = Bench::new();
+    let output = bench.check("none", &profiled_chains::control(5));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(bench.receipts()[0].verdict, Verdict::Permit);
+}
+
+#[cfg(feature = "witness-ots")]
+#[test]
+fn witnessed_check_denies_every_chain_with_a_profiled_hop_and_anchors_nothing() {
+    check_denies_every_shape("ots");
+    // Only a permit reaches anchoring. It fails on the missing program and commits nothing.
+    let bench = Bench::new();
+    let output = bench.check("ots", &profiled_chains::control(5));
+    let shown = refusal(&output);
+    assert!(
+        shown.starts_with("error: ledger evaluation failed: "),
+        "{shown}"
+    );
+    assert!(shown.contains("'ots'"), "{shown}");
+    assert_eq!(bench.receipts(), []);
+}
+
+#[test]
+fn verify_without_a_definition_prints_no_verified_object_for_a_profiled_hop() {
+    for refused in profiled_chains::refused() {
+        let output = Bench::new().run(&["verify"], &refused.signed);
+        let shown = refusal(&output);
+        assert!(shown.contains(refused.error.code()), "{shown}");
+    }
+    let output = Bench::new().run(&["verify"], &profiled_chains::control(5));
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["status"], "verified", "{shown}");
+    assert_eq!(shown["hops"], 3);
+}
+
+#[test]
+fn sign_without_a_definition_writes_no_envelope_for_a_profiled_draft() {
+    let bench = Bench::new();
+    let [pinned, ..] = profiled_chains::refused();
+    // Hop 0 has no PARENT and hop 1 has one.
+    for hop in [0u8, 1] {
+        let key = profiled_chains::key(hop).to_key_file();
+        fs::write(bench.path("key.json"), serde_json::to_string(&key).unwrap()).unwrap();
+        let sign = |chain: &[SignedMandate], key: &str| {
+            let words = &chain[usize::from(hop)].canonical_words;
+            fs::write(bench.path("draft.hf"), words).unwrap();
+            #[rustfmt::skip]
+            let args = [
+                "sign", "--mandate", "draft.hf", "--out", "out.json", "--key", key,
+                "--valid-from", "2026-11-26T10:00:00Z", "--valid-until", "2026-11-26T20:00:00Z",
+            ];
+            bench.run(&args, &[])
+        };
+        // A missing key does not change the refusal, so the key was never needed.
+        for key in ["key.json", "absent.json"] {
+            let output = sign(&pinned.signed, key);
+            let shown = refusal(&output);
+            assert!(shown.contains(pinned.error.code()), "{shown}");
+            assert!(!bench.path("out.json").exists());
+        }
+        let output = sign(&profiled_chains::control(5), "key.json");
+        assert!(output.status.success(), "{output:?}");
+        fs::remove_file(bench.path("out.json")).unwrap();
+    }
+}

@@ -70,9 +70,15 @@ fn proof(ast_key: &KeyId, from: i64, until: i64) -> VerifiedAnchorProof {
 
 /// Links terms root first; actor `n` signs hop `n - 1` and actor `n + 1` receives it.
 fn chain(profile: Option<&ProfileRef>, terms: &[&str]) -> Vec<VerifiedMandate> {
+    let hops: Vec<_> = terms.iter().map(|terms| (profile, *terms)).collect();
+    pinned_chain(&hops)
+}
+
+/// As [`chain`], with a profile of its own for every hop.
+fn pinned_chain(hops: &[(Option<&ProfileRef>, &str)]) -> Vec<VerifiedMandate> {
     let mut parent: Option<MandateId> = None;
     let mut out = Vec::new();
-    for (i, terms) in terms.iter().enumerate() {
+    for (i, (profile, terms)) in hops.iter().enumerate() {
         let profile = profile.map_or(String::new(), |profile| format!("PROFILE {profile}\n"));
         let parent_line = parent.map_or(String::new(), |id| format!("PARENT {id}\n"));
         let text = format!(
@@ -1030,6 +1036,54 @@ fn the_versioned_receipt_gate_refuses_profiled_grants_and_charges_nothing() {
 }
 
 #[test]
+fn every_chain_shape_with_a_profiled_hop_is_refused_by_every_unprofiled_gate() {
+    let terms = format!("{SEND}\nLIMIT 3 calls\n  AND 9.00 USD sum(a.amount)");
+    let facts = VerifiedFacts::new().with("a.amount", usd("1.00"));
+    let pin = pin(OPS);
+    let (none, some) = ("no profile", format!("'{pin}'"));
+    let broken = |hop: usize, parent: &str, child: &str| {
+        let reason = format!("hop {hop} -> {}: attenuation check failed: profile mismatch: parent pins {parent}, child pins {child}", hop + 1);
+        Some((reason, RefusalCode::Attenuation))
+    };
+    let context = Some((
+        "profile_context_required".to_string(),
+        RefusalCode::InvalidMandate,
+    ));
+    let mut case = Case::new(&[terms.as_str(); 3]);
+    for (pinned, refusal) in [
+        ([false, false, false], None),
+        ([true, true, true], context),
+        ([true, false, false], broken(0, &some, none)),
+        ([false, true, false], broken(0, none, &some)),
+        ([false, false, true], broken(1, none, &some)),
+    ] {
+        case.chain = pinned_chain(&pinned.map(|on| (on.then_some(&pin), terms.as_str())));
+        case.usage = QuotaSnapshot::new();
+        case.usage.set_calls(case.id(0), 1);
+        let before = case.usage.clone();
+        let reason = legacy_reason(&case, &facts);
+        let (chain, request) = (&case.chain, &case.request);
+        let (verdict, _) = authorize(chain, request, &facts, &case.usage, case.now, None);
+        let receipt = v2_receipt(&case, &facts);
+        let expected = refusal.map_or(Verdict::Permit, |(text, code)| {
+            assert_eq!(receipt.verdict(), VerdictV2::Deny(code), "{pinned:?}");
+            assert!(receipt.charges().is_empty(), "{pinned:?}");
+            Verdict::Deny { reason: text }
+        });
+        if expected == Verdict::Permit {
+            assert_eq!(receipt.verdict(), VerdictV2::Permit);
+            assert_eq!(receipt.charges().len(), 3);
+        }
+        assert_eq!(verdict, expected, "{pinned:?}");
+        assert_eq!(
+            reason.map_or(Verdict::Permit, |reason| Verdict::Deny { reason }),
+            expected
+        );
+        assert_eq!(case.usage, before);
+    }
+}
+
+#[test]
 fn verified_evidence_on_a_profiled_grant_does_not_supply_profile_context() {
     let mut case = Case::new(&[SEND]);
     let grant = case.chain.remove(0);
@@ -1145,6 +1199,10 @@ fn profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge
             for revocations in [snapshot(&[first.clone(), second.clone()]), merged] {
                 let kept: Vec<_> = revocations.iter().collect();
                 assert_eq!(kept, [(&id, &expected)]);
+                assert_eq!(
+                    kept[0].1.has_evidence_attachment(),
+                    expected.has_evidence_attachment()
+                );
                 let mut case = case.clone();
                 case.revocations = revocations;
                 case.clone().at(cutoff - 1).permits();

@@ -1,7 +1,12 @@
 //! Reviews, records, comparisons and every refusal before the first signature.
 
+use handfest_anchors::{
+    format_fido2_ed25519_key_id, signing_payload, Fido2AssertionEnvelope, MandateSigner,
+    DEFAULT_FIDO2_RP_ID, FIDO2_FLAG_UP,
+};
 use handfest_core::gate::ChainStructureError;
 use handfest_core::lattice::NarrowError;
+use sha2::{Digest, Sha256};
 
 use super::walkthrough::review::{MappingFault, PolicyCause};
 use super::walkthrough::{authenticate, compare_outputs, software_key, source_hop};
@@ -1047,6 +1052,67 @@ fn a_profiled_source_is_refused_before_its_chain_is_judged() {
         bench.renew();
         bench.accepted();
     }
+}
+
+/// Signs a root's words as a security key does: the evidence is the authenticator's flags.
+fn sign_with_authenticator(hop: &Hop, words: &str) -> SignedMandate {
+    let key = actor(hop.from);
+    let mut signed = SignedMandate {
+        canonical_words: words.into(),
+        anchor_id: hop.anchor.clone(),
+        assurance: "passkey".into(),
+        actor_kind: hop.kind.into(),
+        signer_key: authenticator(hop.from),
+        valid_from: hop.start,
+        valid_until: hop.end,
+        signature_hex: String::new(),
+    };
+    let mut auth_data = Sha256::digest(DEFAULT_FIDO2_RP_ID).to_vec();
+    auth_data.extend([FIDO2_FLAG_UP, 0, 0, 0, 7]);
+    let mut message = auth_data.clone();
+    message.extend(Sha256::digest(signing_payload(&signed)));
+    let assertion = Fido2AssertionEnvelope {
+        rp_id: DEFAULT_FIDO2_RP_ID.into(),
+        auth_data,
+        signature: key.sign_payload(&message).unwrap().try_into().unwrap(),
+    };
+    signed.signature_hex = hex::encode(assertion.encode().unwrap());
+    signed
+}
+
+fn authenticator(index: u8) -> String {
+    let key = actor(index).public_key_bytes();
+    format_fido2_ed25519_key_id(&key).unwrap().to_string()
+}
+
+#[test]
+fn a_source_with_verified_evidence_is_refused_before_any_signature() {
+    let mut bench = Bench::new(chain(1));
+    let (local, passkey) = (actor(0).key_id().to_string(), authenticator(0));
+    for text in [&mut bench.sources[0], &mut bench.drafts[0]] {
+        *text = edit(text, &local, &passkey);
+    }
+    bench.redraft(0, &bench.drafts[0].clone());
+    bench.record(DEFINITION);
+    let source = sign_with_authenticator(&bench.hops[0], &bench.sources[0]);
+    bench.put_source(0, &source);
+    put(&mut bench.approved, "/hops/0/signer", passkey);
+    put(&mut bench.approved, "/hops/0/assurance", "passkey");
+
+    let grants = authenticate(&[fs::read(bench.source_path(0)).unwrap()]).unwrap();
+    assert!(grants[0].grant.has_evidence_attachment());
+    let review = bench.review();
+    assert_eq!((review.status, review.stderr.as_str()), (0, ""));
+    // The key file of the plan is usable, but it is not the authenticator that signed the source.
+    bench.refused(&bench.issue(), "signer mismatch at hop 0");
+    assert_eq!(bench.trace(), ["keyid 0"]);
+
+    bench.sources = words(&bench.hops, None, |hop| &hop.source);
+    bench.drafts = words(&bench.hops, Some(&pin(DEFINITION)), |hop| &hop.draft);
+    bench.renew();
+    let grants = authenticate(&[fs::read(bench.source_path(0)).unwrap()]).unwrap();
+    assert!(!grants[0].grant.has_evidence_attachment());
+    bench.accepted();
 }
 
 #[test]

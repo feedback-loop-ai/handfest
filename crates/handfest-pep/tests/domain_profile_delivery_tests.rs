@@ -20,8 +20,12 @@ use handfest_core::revocation::{render_canonical_revocation, RevocationAst, Revo
 use handfest_core::{ActorKind, Verdict};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    validate_verified_chain, verify_mandate_chain, FixedClock, GateDecision, GateEngine, PepError,
+    validate_verified_chain, verify_mandate_chain, verify_mandate_chain_with, FixedClock,
+    GateDecision, GateEngine, PepError,
 };
+
+#[path = "common/profiled_chains.rs"]
+mod profiled_chains;
 
 const START: &str = "2026-11-26T10:00:00Z";
 const END: &str = "2026-11-26T20:00:00Z";
@@ -460,6 +464,51 @@ fn enforcement_points_refuse_profiled_chains_and_keep_structural_precedence() {
         };
         assert!(source.to_string().contains("profile mismatch"), "{source}");
     }
+}
+
+#[test]
+fn every_chain_shape_with_a_profiled_hop_is_refused_by_every_enforcement_seam() {
+    let anchors = AnchorRegistry::default_registry();
+    let ledger = || SqliteLedger::open_in_memory().unwrap();
+    let clock = || FixedClock::new(ts(profiled_chains::NOW));
+    let actor = profiled_chains::key(3).key_id();
+    let signed = profiled_chains::control(5);
+    let control = verify_mandate_chain(&signed).unwrap();
+    assert_eq!(
+        verify_mandate_chain_with(&anchors, &signed).unwrap(),
+        control
+    );
+    assert_eq!(validate_verified_chain(&control).unwrap().len(), 3);
+    let mut engine = GateEngine::new(control.clone(), actor.clone(), ledger(), clock()).unwrap();
+    for refused in profiled_chains::refused() {
+        // Every signature is authentic, so only the clause can be the cause.
+        let verified = verify_chain(&refused.signed).unwrap();
+        let built = GateEngine::new(verified.clone(), actor.clone(), ledger(), clock());
+        let outcomes: [Result<(), PepError>; 5] = [
+            verify_mandate_chain(&refused.signed).map(drop),
+            verify_mandate_chain_with(&anchors, &refused.signed).map(drop),
+            validate_verified_chain(&verified).map(drop),
+            built.map(drop),
+            engine.replace_verified_chain(verified),
+        ];
+        for (seam, outcome) in outcomes.into_iter().enumerate() {
+            let error = outcome.unwrap_err();
+            let PepError::ChainStructure(error) = error else {
+                panic!("{} at seam {seam}: {error:?}", refused.shape);
+            };
+            assert_eq!(error, refused.error, "{} at seam {seam}", refused.shape);
+        }
+        assert_eq!(engine.verified_chain(), control, "{}", refused.shape);
+    }
+    let [action, resource_kind, resource_id] = profiled_chains::REQUEST.map(String::from);
+    let request = ActionRequest {
+        actor_key: actor,
+        action,
+        resource_kind,
+        resource_id,
+    };
+    let decision = engine.authorize(&request, &VerifiedFacts::new()).unwrap();
+    assert!(matches!(decision, GateDecision::Permit { .. }));
 }
 
 #[test]
