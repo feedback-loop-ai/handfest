@@ -17,6 +17,9 @@ Installs:
   - policy-map.json into ${HANDFEST_HOME}/policy-map.json (only if absent)
   - localized MCP & hook templates into ${HANDFEST_HOME}/templates/
 
+Never writes ${HANDFEST_HOME}/trust-policy.json, which the MCP templates name:
+the operator creates it, for instance from templates/trust-policy.example.json.
+
 Environment:
   HANDFEST_HOME   Target config directory (default: ${HOME}/.handfest)
 USAGE
@@ -154,6 +157,8 @@ if [[ ! -e "${HANDFEST_HOME}/policy-map.json" ]]; then
   install -m 0644 "${SCRIPT_DIR}/policy-map.example.json" "${HANDFEST_HOME}/policy-map.json"
 fi
 install -m 0644 "${SCRIPT_DIR}/policy-map.example.json" "${HANDFEST_HOME}/templates/policy-map.example.json"
+# The operator's trust-policy.json is never written here: only the operator names owners.
+install -m 0644 "${SCRIPT_DIR}/trust-policy.example.json" "${HANDFEST_HOME}/templates/trust-policy.example.json"
 
 # 3. Install localized MCP and hook configuration templates.
 install_localized_template "${SCRIPT_DIR}/agy/mcp.example.json" "${HANDFEST_HOME}/templates/agy-mcp.json"
@@ -179,10 +184,14 @@ Installed Handfest skills, hook, and localized templates:
     - ${HANDFEST_HOME}/templates/codex-config.toml
     - ${HANDFEST_HOME}/templates/dsh-mcp.json
     - ${HANDFEST_HOME}/templates/policy-map.example.json
+    - ${HANDFEST_HOME}/templates/trust-policy.example.json
     - ${HANDFEST_HOME}/templates/handfest-approver.service
 
 Next step (out-of-band in your human terminal):
   handfest init --dir "${HANDFEST_HOME}" --principal-name "<your-name>" --ssh-key ~/.ssh/id_ed25519_sk.pub
+
+Then name who owns each resource in ${HANDFEST_HOME}/trust-policy.json, starting from
+templates/trust-policy.example.json. Until that file exists the MCP servers refuse to start.
 
 Optional (background approver daemon via systemd --user):
   # Match --key / --ssh-key / --gpg-key / --fido2-cred / --piv-pubkey in handfest-approver.service

@@ -164,13 +164,13 @@ HF-202 owns a dedicated version 2 refusal code and a profile-aware version 2 eva
 
 ### Stories not merged
 
-Recheck each when it merges. The delivery record repeats this list.
+HF-108 and HF-902 have merged since, and their rows are done apart from the packet reissue. Recheck each other story when it merges. The delivery record repeats this list.
 
 | Story | Recheck |
 | --- | --- |
-| HF-108 | Every entry point still refuses without context, required evidence does not replace it, and the packet is reissued. |
+| **Done.** HF-108 | Every entry point still refuses without context, required evidence does not replace it, and the packet is reissued. |
 | HF-110 | A profiled refusal contributes no charge and the audit still refuses unexpected quota rows. |
-| HF-902 | Earliest-cutoff and incumbent selection and the SC-005 comparisons. |
+| **Done.** HF-902 | Earliest-cutoff and incumbent selection and the SC-005 comparisons. |
 | HF-904 | The guide and CLI reference name the right locations and commands. |
 | HF-907 | The approval daemon still refuses a profiled draft before any prompt. |
 | HF-910 | Workspace and replay results with temporary files on disk. |

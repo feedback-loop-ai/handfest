@@ -1172,6 +1172,7 @@ fn check(bench: &Bench, ledger: &str, chain: &[String], request: &[&str], now: &
     let agent = actor(chain.len()).key_id().to_string();
     let mut args = vec![
         "check",
+        "--unpinned",
         "--ledger",
         ledger,
         "--actor-key",
@@ -1504,6 +1505,7 @@ fn legacy_checks_reproduce_the_frozen_verdicts_and_receipts() {
         let ledger = format!("frozen{i}.db");
         let mut args = vec![
             "check",
+            "--unpinned",
             "--ledger",
             &ledger,
             "--actor-key",

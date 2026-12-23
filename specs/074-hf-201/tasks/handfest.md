@@ -125,7 +125,7 @@ Run hf-201-v0-2-bind-a-versioned-dom-163fbd2c kept change 074-hf-201 in specify.
 
 ## Integration rechecks
 
-HF-107, HF-109 and the other stories named in the commission are merged and present in this tree, so every row below is due now. A row is closed by an observation on this candidate with its command or source read, result and full revision, recorded by T051. Evidence from before the merges does not carry over. A change in meaning that a recheck requires needs independent review. HF-108, HF-110, HF-902, HF-904, HF-907, HF-910 and HF-911 are not merged and keep the recheck list of the plan. [Specification table](../spec.md#integration-rechecks) · [Plan table](../plan.md#rechecks-on-the-merged-tree) · [Stories not merged](../plan.md#stories-not-merged)
+HF-107, HF-109 and the other stories named in the commission are merged and present in this tree, so every row below is due now. A row is closed by an observation on this candidate with its command or source read, result and full revision, recorded by T051. Evidence from before the merges does not carry over. A change in meaning that a recheck requires needs independent review. HF-108 and HF-902 merged after delivery and their rechecks are done, apart from the packet reissue. HF-110, HF-904, HF-907, HF-910 and HF-911 are not merged and keep the recheck list of the plan. [Specification table](../spec.md#integration-rechecks) · [Plan table](../plan.md#rechecks-on-the-merged-tree) · [Stories not merged](../plan.md#stories-not-merged)
 
 | Depends on | Tasks to recheck | Recheck |
 | --- | --- | --- |

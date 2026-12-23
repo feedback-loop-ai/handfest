@@ -1,8 +1,19 @@
-//! Shared deterministic stdio test pipes and synchronization barriers for integration tests.
+//! Shared deterministic stdio test pipes, synchronization barriers and the two-hop pull request
+//! chain for integration tests.
 
+use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+use handfest_anchors::{Ed25519Keypair, SignedMandate};
+#[cfg(unix)]
+use handfest_core::ast::parse_rfc3339_utc;
+use handfest_core::cnl::{parse_mandate, try_render_canonical};
+use handfest_core::gate::VerifiedMandate;
+use handfest_mcp::{verify_mandate_chain, ToolPolicy, ToolPolicyMap};
 
 pub(crate) struct PipeWriter {
     pub(crate) tx: mpsc::Sender<Vec<u8>>,
@@ -188,4 +199,155 @@ impl<W: Write> Write for WaitOnNthWrite<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
+}
+
+// Counts as a use of the chain fixtures in the test targets that include this module only for its
+// pipes and expect no dead code.
+const _: () = {
+    let _ = pr_policy_map;
+    let _ = build_pr_chain;
+    #[cfg(unix)]
+    let _ = write_pr_chain_fixtures;
+};
+
+pub(crate) fn sign_text(
+    keypair: &Ed25519Keypair,
+    mandate_text: &str,
+    valid_from: i64,
+    valid_until: i64,
+) -> (SignedMandate, String) {
+    let ast = parse_mandate(mandate_text).expect("mandate parses");
+    let canonical = try_render_canonical(&ast).expect("mandate renders canonically");
+    let mandate_id = ast.try_mandate_id().expect("mandate id").to_string();
+    let signed = keypair
+        .sign_mandate(&canonical, "test-ed25519", valid_from, valid_until)
+        .expect("mandate signs");
+    (signed, mandate_id)
+}
+
+pub(crate) fn build_pr_chain(
+    root_kp: &Ed25519Keypair,
+    mid_kp: &Ed25519Keypair,
+    agent_kp: &Ed25519Keypair,
+    valid_from: i64,
+    valid_until: i64,
+) -> (Vec<SignedMandate>, Vec<VerifiedMandate>) {
+    let root_text = format!(
+        "HANDFEST v1\n\
+         FROM human \"Alice\" (key: {root})\n\
+         TO agent \"Orchestrator\" (key: {mid})\n\
+         DELEGATION max 2 hops\n\
+         ALLOW git.pr.*\n\
+         ON repo \"org/*\"\n\
+         LIMIT 5 calls\n",
+        root = root_kp.key_id(),
+        mid = mid_kp.key_id(),
+    );
+    let (root_signed, root_id) = sign_text(root_kp, &root_text, valid_from, valid_until);
+
+    let child_text = format!(
+        "HANDFEST v1\n\
+         PARENT {root_id}\n\
+         FROM agent \"Orchestrator\" (key: {mid})\n\
+         TO agent \"Worker\" (key: {agent})\n\
+         DELEGATION max 0 hops\n\
+         ALLOW git.pr.merge\n\
+         ON repo \"org/app\"\n\
+         LIMIT 2 calls\n",
+        mid = mid_kp.key_id(),
+        agent = agent_kp.key_id(),
+    );
+    let (child_signed, _) = sign_text(mid_kp, &child_text, valid_from, valid_until);
+    let signed = vec![root_signed, child_signed];
+    let verified = verify_mandate_chain(&signed).expect("chain verifies");
+    (signed, verified)
+}
+
+pub(crate) fn pr_policy_map() -> ToolPolicyMap {
+    let mut tools = BTreeMap::new();
+    tools.insert(
+        "merge_pr".to_string(),
+        ToolPolicy {
+            action: "git.pr.merge".to_string(),
+            resource_kind: "repo".to_string(),
+            resource_id_arg: Some("repo".to_string()),
+            static_resource_id: None,
+            arg_facts: BTreeMap::new(),
+            static_facts: BTreeMap::new(),
+        },
+    );
+    tools.insert(
+        "close_pr".to_string(),
+        ToolPolicy {
+            action: "git.pr.close".to_string(),
+            resource_kind: "repo".to_string(),
+            resource_id_arg: Some("repo".to_string()),
+            static_resource_id: None,
+            arg_facts: BTreeMap::new(),
+            static_facts: BTreeMap::new(),
+        },
+    );
+    tools.insert(
+        "delete_repo".to_string(),
+        ToolPolicy {
+            action: "git.repo.delete".to_string(),
+            resource_kind: "repo".to_string(),
+            resource_id_arg: Some("repo".to_string()),
+            static_resource_id: None,
+            arg_facts: BTreeMap::new(),
+            static_facts: BTreeMap::new(),
+        },
+    );
+    ToolPolicyMap { tools }
+}
+
+#[cfg(unix)]
+pub(crate) fn write_pr_chain_fixtures(
+    dir: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Ed25519Keypair,
+    Ed25519Keypair,
+    Vec<SignedMandate>,
+) {
+    let root_path = dir.join("root.signed.json");
+    let child_path = dir.join("child.signed.json");
+    let policy_path = dir.join("policy.json");
+    let ledger_path = dir.join("ledger.sqlite");
+
+    let root_kp = Ed25519Keypair::generate();
+    let mid_kp = Ed25519Keypair::generate();
+    let agent_kp = Ed25519Keypair::generate();
+    let valid_from = parse_rfc3339_utc("2026-01-01T00:00:00Z").unwrap();
+    let valid_until = parse_rfc3339_utc("2027-01-01T00:00:00Z").unwrap();
+
+    let (signed_chain, _) = build_pr_chain(&root_kp, &mid_kp, &agent_kp, valid_from, valid_until);
+    fs::write(
+        &root_path,
+        serde_json::to_string_pretty(&signed_chain[0]).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        &child_path,
+        serde_json::to_string_pretty(&signed_chain[1]).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        &policy_path,
+        serde_json::to_string_pretty(&pr_policy_map()).unwrap(),
+    )
+    .unwrap();
+
+    (
+        root_path,
+        child_path,
+        policy_path,
+        ledger_path,
+        mid_kp,
+        agent_kp,
+        signed_chain,
+    )
 }

@@ -265,8 +265,11 @@ def revocation_args(files):
     return [part for name in files for part in ("--revocation", f"{name}.json")]
 
 
-def check_args(files, clock):
-    return ["check", "--ledger", "ledger.db", "--chain", "root.json", "child.json",
+def check_args(build, files, clock):
+    # Both bases predate HF-108. A later candidate requires a trust choice, and only the unpinned
+    # one leaves the decision to the grants alone, as at the bases.
+    trust = ["--unpinned"] if build.role == "candidate" else []
+    return ["check", *trust, "--ledger", "ledger.db", "--chain", "root.json", "child.json",
             "--actor-key", key_id("agent"), "--action", "mail.send", "--resource-kind", "mailbox",
             "--resource-id", "mailbox/dispatch", "--now", at(clock), "--facts",
             '{"message.size":32,"message.cost":{"decimal":"7.5"}}', *revocation_args(files)]
@@ -303,7 +306,7 @@ def decide(replay, build, cwd, files, clock):
     """One real `check`, with every quota row read directly before and after it."""
     ledger = cwd / "ledger.db"
     *before, receipts = read_rows(ledger, CALL_ROWS, SUM_ROWS, RECEIPT_ROWS)
-    code, out, err = replay.run(build, check_args(files, clock), cwd)
+    code, out, err = replay.run(build, check_args(build, files, clock), cwd)
     *after, now = read_rows(ledger, CALL_ROWS, SUM_ROWS, RECEIPT_ROWS)
     require(not err and now[:-1] == receipts and len(now) == len(receipts) + 1,
             "check appends exactly one receipt")

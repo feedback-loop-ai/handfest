@@ -337,6 +337,7 @@ fn run_check_once(ledger_path: &Path, signed_path: &Path, agent_key_id: &str, no
     handfest_bin()
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             path_str(ledger_path),
             "--require-existing-ledger",

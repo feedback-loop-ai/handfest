@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
 mod profiled_chains;
+#[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
+mod profiled_trust;
 
 /// Answers every forwarded request and counts them.
 struct Counting(Rc<Cell<usize>>);
@@ -88,7 +90,7 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
 }
 
 /// Starts the binary and waits until it exits, with its diagnostic, or listens, which is `None`.
-fn start(dir: &Path, chain: &[SignedMandate]) -> Option<String> {
+fn start(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Option<String> {
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
@@ -105,6 +107,7 @@ fn start(dir: &Path, chain: &[SignedMandate]) -> Option<String> {
         .args(["--bind", &address.to_string(), "--actor-key", &actor])
         .args(["--ledger", "ledger.sqlite", "--policy-map", "policy.json"])
         .args(["--now", profiled_chains::NOW])
+        .args(profiled_trust::options(dir, owner))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -134,9 +137,12 @@ fn start(dir: &Path, chain: &[SignedMandate]) -> Option<String> {
 
 #[test]
 fn the_binary_never_listens_on_a_chain_with_a_profiled_hop() {
-    for refused in profiled_chains::refused() {
+    let trials = profiled_trust::OWNERS.into_iter();
+    for (owner, refused) in
+        trials.flat_map(|owner| profiled_chains::refused().map(|refused| (owner, refused)))
+    {
         let dir = tempfile::TempDir::new().unwrap();
-        let stderr = start(dir.path(), &refused.signed).expect(refused.shape);
+        let stderr = start(dir.path(), &refused.signed, owner).expect(refused.shape);
         let error: Value = serde_json::from_str(&stderr).unwrap();
         assert_eq!(error["code"], "chain_invalid", "{error}");
         let message = format!(
@@ -146,7 +152,9 @@ fn the_binary_never_listens_on_a_chain_with_a_profiled_hop() {
         assert_eq!(error["message"], message);
         assert!(!dir.path().join("ledger.sqlite").exists());
     }
-    let dir = tempfile::TempDir::new().unwrap();
-    assert_eq!(start(dir.path(), &profiled_chains::control(5)), None);
-    assert!(dir.path().join("ledger.sqlite").exists());
+    for owner in profiled_trust::OWNERS {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(start(dir.path(), &profiled_chains::control(5), owner), None);
+        assert!(dir.path().join("ledger.sqlite").exists());
+    }
 }

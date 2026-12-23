@@ -13,12 +13,14 @@ use handfest_core::gate::{
     VerifiedMandate,
 };
 use handfest_core::profile::{ProfileDigest, ProfileRef};
+use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{
-    AnchoredLedger, CheckpointWitness, LedgerCheckpoint, ReceiptLedger, SqliteLedger, WitnessError,
-    WitnessPolicy, WitnessProof,
+    AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, SqliteLedger,
+    TrustPolicyLedger, WitnessError, WitnessPolicy, WitnessProof,
 };
 use rusqlite::Connection;
+use serde_json::json;
 
 const NOW: i64 = 1_764_000_000;
 const FALLBACK: &str = "tool is not mapped";
@@ -118,7 +120,7 @@ struct Observed<T> {
 }
 
 /// Runs `act` on a fresh plain ledger and on a fresh witnessed one and requires both to agree.
-fn observe<T: PartialEq + Debug>(act: impl Fn(&mut dyn ReceiptLedger) -> T) -> Observed<T> {
+fn observe<T: PartialEq + Debug>(act: impl Fn(&mut dyn TrustPolicyLedger) -> T) -> Observed<T> {
     let dir = tempfile::TempDir::new().unwrap();
     let [plain, witnessed] = ["plain.sqlite", "witnessed.sqlite"].map(|name| dir.path().join(name));
     let outcome = act(&mut SqliteLedger::open(&plain).unwrap());
@@ -174,6 +176,65 @@ fn an_evaluated_chain_with_a_profiled_hop_is_denied_uncharged_and_unanchored() {
                 Some(reason) => (Verdict::Deny { reason }, 0, 0),
             };
             assert_eq!(verdict, expected);
+            assert_eq!((seen.quotas, seen.anchors), ([rows, rows], anchors));
+        }
+    }
+}
+
+/// A policy whose one rule covers the request and names only `owner`.
+fn trust(owner: &KeyId) -> TrustBinding {
+    let document = json!({
+        "schema": "handfest.trust-policy/v1",
+        "tenancy": "single",
+        "rules": [{
+            "resource_kind": "mailbox",
+            "resource_pattern": "dispatch",
+            "actions": ["mail.send"],
+            "owners": [owner.to_string()],
+            "require": [],
+        }],
+    });
+    let policy = TrustPolicy::from_json_bytes(document.to_string().as_bytes()).unwrap();
+    policy.bind(None).unwrap()
+}
+
+#[test]
+fn a_trust_policy_changes_nothing_about_the_refusal_of_a_profiled_hop() {
+    let amount = Scalar::Decimal(Decimal::parse("7.5").unwrap());
+    let facts = VerifiedFacts::new().with("resource.amount", amount);
+    let (request, none) = (request(), RevocationSnapshot::new());
+    // The signer of every root, and a key that signs nothing.
+    for (owner, trusted) in [(key(1), true), (key(9), false)] {
+        let binding = trust(&owner);
+        for (chain, reason) in shapes() {
+            let seen = observe(|ledger| {
+                let eval = AtomicEvalRequest {
+                    chain: &chain,
+                    request: &request,
+                    facts: &facts,
+                    extra_revocations: &none,
+                    now: NOW,
+                };
+                ledger
+                    .evaluate_and_record_with_trust(eval, &binding)
+                    .unwrap()
+            });
+            let ruling = seen.outcome;
+            assert_eq!(ruling.receipt.chain_ids.len(), 3);
+            assert_eq!(ruling.receipt.verdict, ruling.verdict);
+            assert_eq!(seen.receipts, [ruling.receipt]);
+            // Only the unprofiled chain reaches the policy.
+            assert_eq!(ruling.denial.is_some(), reason.is_none() && !trusted);
+            let (expected, rows, anchors) = match (reason, &ruling.denial) {
+                (Some(reason), _) => (Verdict::Deny { reason }, 0, 0),
+                (None, Some(denial)) => {
+                    let reason = denial.to_string();
+                    assert!(reason.ends_with(" cause=untrusted_owner_root"), "{reason}");
+                    (Verdict::Deny { reason }, 0, 0)
+                }
+                (None, None) => (Verdict::Permit, 3, 1),
+            };
+            assert_eq!(ruling.verdict, expected);
             assert_eq!((seen.quotas, seen.anchors), ([rows, rows], anchors));
         }
     }

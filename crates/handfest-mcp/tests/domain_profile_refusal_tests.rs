@@ -10,6 +10,7 @@ use std::thread;
 use handfest_anchors::{verify_chain, SignedMandate};
 use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::gate::DecisionReceipt;
+use handfest_core::trust::TrustPolicy;
 use handfest_core::Verdict;
 use handfest_ledger::SqliteLedger;
 use handfest_mcp::{FixedClock, McpProxy, ProxyError, ToolPolicyMap, HANDFEST_DENIED_ERROR_CODE};
@@ -22,6 +23,8 @@ use serde_json::{json, Value};
 mod common;
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
 mod profiled_chains;
+#[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
+mod profiled_trust;
 
 fn policy() -> Value {
     let [action, resource_kind, resource_id] = profiled_chains::REQUEST;
@@ -50,21 +53,28 @@ fn receipts(dir: &Path) -> Vec<DecisionReceipt> {
     ledger.list_receipts().unwrap()
 }
 
-/// Builds a proxy that watches chain files in `dir` when `files`, or one on the verified chain.
+/// Builds a proxy that watches chain files in `dir` when `files`, or one on the verified chain,
+/// under the trust policy of `owner`.
 fn build(
     dir: &Path,
     chain: &[SignedMandate],
     files: bool,
+    owner: Option<u8>,
 ) -> Result<McpProxy<FixedClock>, ProxyError> {
     let actor = profiled_chains::key(3).key_id();
     let policy: ToolPolicyMap = serde_json::from_value(policy()).unwrap();
     let ledger = SqliteLedger::open(dir.join("ledger.sqlite")).unwrap();
     let clock = FixedClock::new(parse_rfc3339_utc(profiled_chains::NOW).unwrap());
-    if files {
+    let proxy = if files {
         McpProxy::from_chain_files(write_chain(dir, chain), actor, policy, ledger, clock)
     } else {
         McpProxy::new(verify_chain(chain).unwrap(), actor, policy, ledger, clock)
-    }
+    }?;
+    let Some(owner) = owner else {
+        return Ok(proxy);
+    };
+    let trust = TrustPolicy::from_json_bytes(profiled_trust::document(owner).as_bytes());
+    Ok(proxy.with_trust_policy(trust.and_then(|trust| trust.bind(None)).unwrap()))
 }
 
 /// One client session with an upstream that answers and records every request it receives.
@@ -133,7 +143,7 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
     for files in [false, true] {
         for refused in profiled_chains::refused() {
             let dir = tempfile::TempDir::new().unwrap();
-            let built = build(dir.path(), &refused.signed, files);
+            let built = build(dir.path(), &refused.signed, files, None);
             let error = built.map(drop).unwrap_err();
             let ProxyError::ChainStructure(error) = error else {
                 panic!("{}: {error:?}", refused.shape);
@@ -142,7 +152,7 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
             assert_eq!(receipts(dir.path()), []);
         }
         let dir = tempfile::TempDir::new().unwrap();
-        let proxy = build(dir.path(), &profiled_chains::control(5), files).unwrap();
+        let proxy = build(dir.path(), &profiled_chains::control(5), files, None).unwrap();
         let mut session = Session::start(proxy);
         assert_eq!(session.send("tools/call")["error"], Value::Null);
         assert_eq!(session.forwarded(), ["tools/call"]);
@@ -153,10 +163,16 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
 
 #[test]
 fn a_reload_to_a_chain_with_a_profiled_hop_forwards_nothing() {
+    for owner in [None, Some(0)] {
+        reload_to_every_refused_shape(owner);
+    }
+}
+
+fn reload_to_every_refused_shape(owner: Option<u8>) {
     for order in [["tools/call", "tools/list"], ["tools/list", "tools/call"]] {
         for refused in profiled_chains::refused() {
             let dir = tempfile::TempDir::new().unwrap();
-            let proxy = build(dir.path(), &profiled_chains::control(5), true).unwrap();
+            let proxy = build(dir.path(), &profiled_chains::control(5), true, owner).unwrap();
             let mut session = Session::start(proxy);
             write_chain(dir.path(), &refused.signed);
             let reason = format!(
@@ -180,7 +196,10 @@ fn a_reload_to_a_chain_with_a_profiled_hop_forwards_nothing() {
             // Another unprofiled chain restores the session.
             write_chain(dir.path(), &profiled_chains::control(4));
             for method in order {
-                assert_eq!(session.send(method)["error"], Value::Null);
+                let reply = session.send(method);
+                assert_eq!(reply["error"], Value::Null);
+                let offered = json!([{ "name": "send" }]);
+                assert_eq!(reply["result"]["tools"], offered, "{reply}");
             }
             assert_eq!(session.forwarded(), order);
             session.finish();
@@ -190,7 +209,7 @@ fn a_reload_to_a_chain_with_a_profiled_hop_forwards_nothing() {
 }
 
 /// Runs the binary on `chain` with an upstream that leaves a marker and exits.
-fn run_binary(dir: &Path, chain: &[SignedMandate]) -> Output {
+fn run_binary(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Output {
     fs::write(dir.join("policy.json"), policy().to_string()).unwrap();
     let actor = profiled_chains::key(3).key_id().to_string();
     Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
@@ -199,6 +218,7 @@ fn run_binary(dir: &Path, chain: &[SignedMandate]) -> Output {
         .args(write_chain(dir, chain))
         .args(["--ledger", "ledger.sqlite", "--policy-map", "policy.json"])
         .args(["--actor-key", &actor, "--now", profiled_chains::NOW])
+        .args(profiled_trust::options(dir, owner))
         .args(["--", "sh", "-c", "touch marker; cat"])
         .stdin(Stdio::null())
         .output()
@@ -207,9 +227,12 @@ fn run_binary(dir: &Path, chain: &[SignedMandate]) -> Output {
 
 #[test]
 fn the_binary_never_spawns_the_upstream_on_a_chain_with_a_profiled_hop() {
-    for refused in profiled_chains::refused() {
+    let trials = profiled_trust::OWNERS.into_iter();
+    for (owner, refused) in
+        trials.flat_map(|owner| profiled_chains::refused().map(|refused| (owner, refused)))
+    {
         let dir = tempfile::TempDir::new().unwrap();
-        let output = run_binary(dir.path(), &refused.signed);
+        let output = run_binary(dir.path(), &refused.signed, owner);
         assert_eq!(output.status.code(), Some(1), "{}", refused.shape);
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -222,9 +245,11 @@ fn the_binary_never_spawns_the_upstream_on_a_chain_with_a_profiled_hop() {
         assert!(!dir.path().join("marker").exists(), "{}", refused.shape);
         assert_eq!(receipts(dir.path()), []);
     }
-    let dir = tempfile::TempDir::new().unwrap();
-    let output = run_binary(dir.path(), &profiled_chains::control(5));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!((output.status.code(), stderr.as_str()), (Some(0), ""));
-    assert!(dir.path().join("marker").exists());
+    for owner in profiled_trust::OWNERS {
+        let dir = tempfile::TempDir::new().unwrap();
+        let output = run_binary(dir.path(), &profiled_chains::control(5), owner);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!((output.status.code(), stderr.as_str()), (Some(0), ""));
+        assert!(dir.path().join("marker").exists());
+    }
 }

@@ -20,6 +20,7 @@ pub mod policy;
 pub mod profile;
 pub mod receipt;
 pub mod revocation;
+pub mod trust;
 
 use alloc::string::String;
 

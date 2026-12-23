@@ -183,6 +183,7 @@ fn end_to_end_keygen_fmt_sign_verify_check_and_audit() {
     let check_args = |now: &'static str| {
         vec![
             "check",
+            "--unpinned",
             "--ledger",
             path_str(&ledger_path),
             "--chain",
@@ -307,6 +308,7 @@ fn verify_rejects_widened_child_and_audit_without_actor_key_succeeds() {
     let ledger_path = dir.path().join("sum.sqlite");
     let check_out = run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&ledger_path),
         "--chain",
@@ -375,6 +377,7 @@ fn run_budget_check(
 ) -> Output {
     run_raw(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(ledger),
         "--chain",
@@ -627,6 +630,7 @@ fn audit_missing_ledger_does_not_create_file_and_reads_readonly_dir() {
     let ledger_path = ro_dir.join("ledger.sqlite");
     let _ = run_ok(&[
         "check",
+        "--unpinned",
         "--ledger",
         path_str(&ledger_path),
         "--chain",
@@ -806,6 +810,7 @@ fn run_check_on_ledger(
 ) -> Output {
     let mut args = vec![
         "check",
+        "--unpinned",
         "--ledger",
         path_str(ledger),
         "--chain",
@@ -1081,6 +1086,7 @@ fn run_policy_map_check(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_handfest"));
     cmd.args([
         "check",
+        "--unpinned",
         "--ledger",
         ledger.to_str().unwrap(),
         "--chain",
@@ -1266,6 +1272,7 @@ fn check_rejects_conflicting_policy_map_and_facts_flags() {
     let out = Command::new(env!("CARGO_BIN_EXE_handfest"))
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             ledger.to_str().unwrap(),
             "--chain",
@@ -1614,6 +1621,7 @@ fn check_ssh_sk_signed_fixture(dir: &Path, signed_path: &Path, agent_key_id: &st
     let check_stdout = run_handfest_ok(
         &[
             "check",
+            "--unpinned",
             "--ledger",
             ledger_path.to_str().unwrap(),
             "--chain",

@@ -349,6 +349,13 @@ fn hf107_file_refusals_and_ledger_classifiers() {
     }
 }
 
+fn unpinned() -> handfest_pep::TrustFlags {
+    handfest_pep::TrustFlags {
+        unpinned: true,
+        ..Default::default()
+    }
+}
+
 fn assert_cmd_check_refusal_paths(
     dir: &tempfile::TempDir,
     chain_p: &std::path::Path,
@@ -358,12 +365,12 @@ fn assert_cmd_check_refusal_paths(
                        now: &str,
                        chain: Vec<std::path::PathBuf>,
                        ledger: std::path::PathBuf|
-     -> crate::CheckArgs {
-        crate::CheckArgs {
+     -> crate::check::CheckArgs {
+        crate::check::CheckArgs {
             ledger,
             chain,
             actor_key: actor_key.into(),
-            source: crate::CheckSource::Direct {
+            source: crate::check::CheckSource::Direct {
                 action: "git.read".into(),
                 resource_kind: "repo".into(),
                 resource_id: "org/app".into(),
@@ -373,9 +380,10 @@ fn assert_cmd_check_refusal_paths(
             require_existing_ledger: false,
             revocations: Vec::new(),
             witness: crate::witness::WitnessMode::None,
+            trust: unpinned(),
         }
     };
-    let invalid_actor = crate::cmd_check(&direct_args(
+    let invalid_actor = crate::check::cmd_check(&direct_args(
         "NoColon",
         "2026-11-24T18:00:00Z",
         vec![chain_p.to_path_buf()],
@@ -386,7 +394,7 @@ fn assert_cmd_check_refusal_paths(
         invalid_actor,
         "invalid --actor-key 'NoColon': invalid key id: expected '<scheme>:<value>'"
     );
-    let invalid_now = crate::cmd_check(&direct_args(
+    let invalid_now = crate::check::cmd_check(&direct_args(
         valid_actor,
         "bad",
         vec![chain_p.to_path_buf()],
@@ -402,7 +410,7 @@ fn assert_cmd_check_refusal_paths(
         serde_json::from_slice(&fs::read(chain_p).unwrap()).unwrap();
     tampered.signature_hex = xor_last_byte(&tampered.signature_hex);
     fs::write(&tampered_p, serde_json::to_string(&tampered).unwrap()).unwrap();
-    let tampered_err = crate::cmd_check(&direct_args(
+    let tampered_err = crate::check::cmd_check(&direct_args(
         valid_actor,
         "2026-11-24T18:00:00Z",
         vec![tampered_p],
@@ -415,7 +423,7 @@ fn assert_cmd_check_refusal_paths(
     );
     let ledger_dir = dir.path().join("ledger-dir");
     fs::create_dir_all(&ledger_dir).unwrap();
-    let open_err = crate::cmd_check(&direct_args(
+    let open_err = crate::check::cmd_check(&direct_args(
         valid_actor,
         "2026-11-24T18:00:00Z",
         vec![chain_p.to_path_buf()],
@@ -511,11 +519,11 @@ fn hf107_cli_error_propagation() {
     fs::write(&chain_p, serde_json::to_string(&signed).unwrap()).unwrap();
     let missing_rev = dir.path().join("missing-revocation.json");
     assert_cmd_check_refusal_paths(&dir, &chain_p, &actor.key_id().to_string());
-    let args = crate::CheckArgs {
+    let args = crate::check::CheckArgs {
         ledger: dir.path().join("unused.sqlite"),
         chain: vec![chain_p],
         actor_key: actor.key_id().to_string(),
-        source: crate::CheckSource::Direct {
+        source: crate::check::CheckSource::Direct {
             action: "git.read".into(),
             resource_kind: "repo".into(),
             resource_id: "org/app".into(),
@@ -525,8 +533,9 @@ fn hf107_cli_error_propagation() {
         require_existing_ledger: false,
         revocations: vec![missing_rev.clone()],
         witness: crate::witness::WitnessMode::None,
+        trust: unpinned(),
     };
-    let check_err = crate::cmd_check(&args).unwrap_err();
+    let check_err = crate::check::cmd_check(&args).unwrap_err();
     assert_eq!(
         check_err,
         format!(
@@ -568,11 +577,11 @@ fn hf107_ledger_classifiers() {
     let mm = LedgerError::RevocationEvidenceBindingMismatch;
     let ig = LedgerError::Integrity("corrupt".into());
     assert_eq!(
-        crate::classify_existing_ledger_open_error(&mm),
+        crate::check::classify_existing_ledger_open_error(&mm),
         "invalid_ledger"
     );
     assert_eq!(
-        crate::classify_existing_ledger_open_error(&ig),
+        crate::check::classify_existing_ledger_open_error(&ig),
         "invalid_ledger"
     );
     assert_eq!(

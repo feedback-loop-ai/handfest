@@ -238,13 +238,27 @@ The review of `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e` found no security gap. 
 | `validate_profiled_grant` checks terms and cannot notice another pinned revision | info | Unchanged and documented. Its three production callers resolve the exact pin first |
 | The HF-109 contract calls `InvalidMandate` a code that an honest gate never emits | info | That record stays as delivered. The [receipt reference](decision-receipts.md) states the current behavior, and HF-202 owns a dedicated code |
 
+## Rechecks after HF-108 and HF-902
+
+Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, with the trust policy of HF-108 and the encoding tests of HF-902. The sections above describe the tree before that merge.
+
+| Story | Recheck | Result |
+| --- | --- | --- |
+| HF-108 | Every entry point refuses a profiled chain, whatever the trust choice | `check`, the ledger and the binaries of the three proxies refuse all four chain shapes with the same text when unpinned, under a policy that names the root's signer and under one that names another key. A chain reload in `handfest-mcp` does so without a policy and under the first one. Nothing is charged, anchored, forwarded or run, and the unprofiled controls show that each policy applies |
+| HF-108 | Required evidence does not replace profile context | `hf201_a_policy_never_replaces_profile_context`: a root with verified user presence meets the policy's requirement and is still refused with `profile_context_required`, with no policy cause |
+| HF-108 | Tool discovery | No proxy holds a profiled chain, so none is ever filtered. `TrustBinding::forecloses` also reports every tool of such a chain as refused, for callers that bring their own chain |
+| HF-108 | Meaning of policy patterns, HF-108's own recheck of this story | `ActionRequest` is unchanged. A profile gives an action or resource another meaning only on grants that the gate refuses before a policy is read, so a policy pattern never meets one. HF-202 has to settle this before it lets a profiled grant through |
+| HF-108 | Commands and tests | The profile tests and the replay driver now make the trust choice. The walkthrough and the guide call neither `check` nor a proxy |
+| HF-108 | Review packet | Open. HF-108 changed files that the packet names, so its check fails until the one reissue planned before the rehearsal |
+| HF-902 | One owner for each field spelling | Core `envelope.rs`. A search of `crates/*/src` and the walkthrough finds no second table. The walkthrough reads its records through the `handfest-anchors` functions that call it |
+| HF-902 | Refusal text of `verify` | HF-902's test expected the refused value in every message. `verify` does not show a text with a line feed and prints its code instead, as [contracted](../../specs/074-hf-201/contracts/README.md). The test now requires that exact line for these values |
+| HF-902 | Earliest cutoff and incumbent | HF-902 changed no product source. HF-108 moved the merge of ordinary decisions to the ledger's `sqlite_eval.rs`, still after the stored snapshot is loaded and in the same transaction. The `duplicate_cutoffs` tests and `profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge` pass |
+
 ## Rechecks when other stories merge
 
 | Story | Recheck |
 | --- | --- |
-| HF-108 | Every entry point still refuses without context, required evidence does not replace it, and the packet is reissued |
 | HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows |
-| HF-902 | Earliest-cutoff and incumbent selection, and the SC-005 comparisons |
 | HF-904 | The guide and CLI reference name the right locations and commands |
 | HF-907 | The approval daemon still refuses a profiled draft before any prompt |
 | HF-910 | Workspace and replay results with temporary files on disk |

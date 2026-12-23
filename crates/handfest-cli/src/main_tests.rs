@@ -1,37 +1,10 @@
 use super::*;
 use crate::verify::{collect_revocations, verify_with_clock};
+use handfest_core::ast::KeyId;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
-
-#[test]
-fn classify_existing_ledger_open_error_maps_all_variants() {
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::NotFound("missing".into())),
-        "missing_ledger"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Integrity("bad".into())),
-        "invalid_ledger"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Storage("cantopen".into())),
-        "storage_error"
-    );
-    let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Json(json_err)),
-        "storage_error"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::QuotaAccounting("overflow".into())),
-        "storage_error"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Witness(
-            handfest_ledger::WitnessError::Backend("offline".into())
-        )),
-        "witness_error"
-    );
-}
+use handfest_core::gate::ActionRequest;
+use handfest_core::Verdict;
+use handfest_ledger::{LedgerError, SqliteLedger};
 
 #[test]
 fn cmd_audit_with_registry_verifies_witness_and_detects_rollback() {

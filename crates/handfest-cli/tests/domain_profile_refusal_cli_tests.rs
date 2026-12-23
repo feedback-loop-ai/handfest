@@ -12,6 +12,8 @@ use serde_json::Value;
 
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
 mod profiled_chains;
+#[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
+mod profiled_trust;
 
 /// Isolated working directory. Its `empty` directory is the whole `PATH` of every command.
 struct Bench(tempfile::TempDir);
@@ -38,15 +40,17 @@ impl Bench {
         command.env("PATH", self.path("empty")).output().unwrap()
     }
 
-    fn check(&self, witness: &str, chain: &[SignedMandate]) -> Output {
+    fn check(&self, witness: &str, chain: &[SignedMandate], owner: Option<u8>) -> Output {
         let [action, kind, id] = profiled_chains::REQUEST;
         let actor = profiled_chains::key(3).key_id().to_string();
         #[rustfmt::skip]
-        let args = [
+        let mut args = vec![
             "check", "--ledger", "ledger.db", "--witness", witness, "--actor-key", &actor,
             "--now", profiled_chains::NOW, "--action", action, "--resource-kind", kind,
-            "--resource-id", id, "--chain",
+            "--resource-id", id,
         ];
+        args.extend(profiled_trust::options(self.0.path(), owner));
+        args.push("--chain");
         self.run(&args, chain)
     }
 
@@ -65,11 +69,14 @@ fn refusal(output: &Output) -> &str {
     stderr
 }
 
-/// Requires one uncharged denial for every shape under `witness`.
+/// Requires one uncharged denial for every shape under `witness`, whatever the trust choice.
 fn check_denies_every_shape(witness: &str) {
-    for refused in profiled_chains::refused() {
+    let trials = profiled_trust::OWNERS.into_iter();
+    for (owner, refused) in
+        trials.flat_map(|owner| profiled_chains::refused().map(|refused| (owner, refused)))
+    {
         let bench = Bench::new();
-        let output = bench.check(witness, &refused.signed);
+        let output = bench.check(witness, &refused.signed, owner);
         assert_eq!(output.status.code(), Some(1), "{}", refused.shape);
         assert!(output.stderr.is_empty(), "{output:?}");
         // Without context the reason is the bare code. A failed link is reported in full.
@@ -91,10 +98,20 @@ fn check_denies_every_shape(witness: &str) {
 #[test]
 fn check_denies_every_chain_with_a_profiled_hop_and_charges_nothing() {
     check_denies_every_shape("none");
-    let bench = Bench::new();
-    let output = bench.check("none", &profiled_chains::control(5));
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(bench.receipts()[0].verdict, Verdict::Permit);
+    for owner in profiled_trust::OWNERS {
+        let bench = Bench::new();
+        let output = bench.check("none", &profiled_chains::control(5), owner);
+        let receipts = bench.receipts();
+        if owner == Some(9) {
+            // The policy does apply: it alone refuses the unprofiled chain.
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(matches!(&receipts[0].verdict, Verdict::Deny { reason }
+                if reason.ends_with(" cause=untrusted_owner_root")));
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(receipts[0].verdict, Verdict::Permit);
+        }
+    }
 }
 
 #[cfg(feature = "witness-ots")]
@@ -103,7 +120,7 @@ fn witnessed_check_denies_every_chain_with_a_profiled_hop_and_anchors_nothing() 
     check_denies_every_shape("ots");
     // Only a permit reaches anchoring. It fails on the missing program and commits nothing.
     let bench = Bench::new();
-    let output = bench.check("ots", &profiled_chains::control(5));
+    let output = bench.check("ots", &profiled_chains::control(5), None);
     let shown = refusal(&output);
     assert!(
         shown.starts_with("error: ledger evaluation failed: "),

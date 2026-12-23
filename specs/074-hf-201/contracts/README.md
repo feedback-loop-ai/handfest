@@ -34,7 +34,7 @@ CLI profile errors exit 1 with a JSON diagnostic on stderr containing a stable `
 
 ## Entry points without profile context
 
-Every row is proven on its own with the [chain shapes](../data-model.md#chain-shapes-for-entry-point-trials). A mixed chain may be refused as a delegation mismatch before the context check. That is a refusal too, and the trial requires the exact one. "Control" is the unprofiled chain with the same terms.
+Every row is proven on its own with the [chain shapes](../data-model.md#chain-shapes-for-entry-point-trials). A [trust policy](../../../docs/reference/trust-policy.md) or `--unpinned` (HF-108) changes no row: the grants are judged first, and a policy is asked only about a permit. Tool discovery offers no tool on such a chain. A mixed chain may be refused as a delegation mismatch before the context check. That is a refusal too, and the trial requires the exact one. "Control" is the unprofiled chain with the same terms.
 
 | Entry point | All hops pinned | Mixed chain | No effect to observe | Control | Trial file |
 | --- | --- | --- | --- | --- | --- |

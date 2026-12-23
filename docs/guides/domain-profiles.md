@@ -17,7 +17,7 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse with `profile_context_required`; they have no trusted definition yet |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
-So a profiled chain can be reviewed, signed, verified and decided offline today. It cannot yet be enforced by the policy enforcement points.
+So a profiled chain can be reviewed, signed, verified and decided offline today. It cannot yet be enforced by the policy enforcement points. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
 
 ## 2. Write a definition
 

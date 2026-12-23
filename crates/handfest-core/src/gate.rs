@@ -24,6 +24,7 @@ pub use crate::revocation::{
 };
 use crate::{ActorKind, AssuranceLevel, Verdict};
 
+pub(crate) use evaluation::first_profiled_hop;
 use evaluation::{evaluate_decision, evaluate_profiled, EvalContext, LegacySink, V2Sink};
 
 /// Intrinsic field whose only value is the explicit trusted evaluation time.
@@ -216,6 +217,9 @@ impl DecisionReceipt {
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, and explicit UTC timestamp `now` (with an empty revocation snapshot).
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize(
     chain: &[VerifiedMandate],
@@ -238,6 +242,9 @@ pub fn authorize(
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, verified revocations, and explicit UTC timestamp `now`.
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_with_revocations(
     chain: &[VerifiedMandate],
@@ -278,6 +285,9 @@ pub fn authorize_with_revocations(
 
 /// Deterministically evaluates a full delegation chain and returns a sealed v2 decision receipt
 /// with exact quota charge and evaluated-evidence commitments (using an empty revocation snapshot).
+///
+/// No v2 evaluator takes a trust policy: this call establishes no owner binding and no evidence
+/// requirement.
 #[must_use]
 pub fn authorize_v2(
     chain: &[VerifiedMandate],
@@ -300,6 +310,9 @@ pub fn authorize_v2(
 
 /// Deterministically evaluates a full delegation chain with verified revocations and returns a
 /// sealed v2 decision receipt committing exact quota deltas and one aggregate evidence digest.
+///
+/// No v2 evaluator takes a trust policy: this call establishes no owner binding and no evidence
+/// requirement.
 #[must_use]
 pub fn authorize_v2_with_revocations(
     chain: &[VerifiedMandate],
@@ -462,7 +475,7 @@ pub fn build_denial_receipt_v2(
     }))
 }
 
-fn build_receipt(
+pub(crate) fn build_receipt(
     chain_ids: Vec<MandateId>,
     actor_key: KeyId,
     action: &str,
@@ -509,7 +522,7 @@ pub fn verify_legacy_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
     let chain_ids = verify_chain_structure(chain)?;
-    match evaluation::first_profiled_hop(chain) {
+    match first_profiled_hop(chain) {
         Some(hop) => Err(ChainStructureError::ProfileContextRequired { hop }),
         None => Ok(chain_ids),
     }
