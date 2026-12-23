@@ -6,10 +6,13 @@ HF-902 shows that signed envelopes and stored revocations use one definition for
 | --- | --- | --- |
 | P | Prepared revision, before any HF-902 test | `b836cce398c67d5d2e2fc6b8633655aa356f9b6e` |
 | T | First test commit | `c677b2a35d77a649e68ca2c73392c9519efe8aec` |
-| R | Repair test commit after review, the last change to any test file | `ad5e3f901442a5b2baa258012fc88ee735a7b2fe` |
+| R | Repair test commit after the first review | `ad5e3f901442a5b2baa258012fc88ee735a7b2fe` |
+| L | Label repair test commit after the second review, the last change to any test file | `8dc3fa3e752282d26c08daa9a3487519978e0ce0` |
 | H | Historical control, before HF-107 | `f49a673035cf1cc217d08e74ba1a41781357225f` |
 
-Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), and then the [review repair](#review-repair). After R only this file changes. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. Independent review had not run on R when this was written.
+Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), then the [review repair](#review-repair) and the [label repair](#label-repair). After L only this file and the mark of T019 change. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. The second review read R. No independent review had run on L when this was written.
+
+**Open:** a third existing test, outside this story, fails under load, so SC-009 is not reliably met and T019 is open again. See [gate failures](#gate-failures-outside-this-story).
 
 The work was done on `planning/125-hf-902`. The brief names `delivery/125-hf-902`, which this checkout does not have.
 
@@ -86,8 +89,8 @@ The two entries come from review `04a41978` at decision 164: A31 is adversarial 
 | Definitions | The same five functions in core `envelope.rs`, and the scheme rules `validate_lower_hex_exact` and `validate_lower_hex_bounded` beside them |
 | Ledger use | As for A31. Refused text gives one integrity message on write and on reload. |
 | Anchor use | As for A31. Each scheme decoder reports the core rule's refusal as `InvalidSignature` with its own message. |
-| Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. |
-| Revision | T |
+| Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. The refusal of misspelled labels after verification is in `hf902_postcondition_check_order`, `hf902_binding_check_order` and `hf902_attachment_check_order`. |
+| Revision | T, and L for the last three tests |
 | Disposition | As for A31 |
 | Limitation | As for A31. A row that loads is well formed, not authenticated. |
 
@@ -95,7 +98,7 @@ Both entries reproduce with the first three commands under [Reproduce](#reproduc
 
 ## Prepared revision
 
-P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P. Two tests that P already has failed later under load, as [recorded below](#gate-failures-outside-this-story).
+P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P. Three tests that P already has failed later under load, as [recorded below](#gate-failures-outside-this-story).
 
 | Gate on P | Result |
 | --- | --- |
@@ -159,11 +162,24 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 | anchors `verified_evidence_tests` | 50 |
 | ledger `revocation_tests` | 16 |
 
-The new test files have 125 to 585 lines at R.
+The new test files have 125 to 623 lines at L.
 
 ### Gate failures outside this story
 
-Two tests that P already has could fail when the host was loaded, so SC-009 was not reliably met before main corrected both. The [integration record](#integration-with-main) closes this section. The account below is that of the implementation.
+Three tests that P already has could fail when the host was loaded. Main corrected the first two, as the [integration record](#integration-with-main) shows. The third is open.
+
+#### Open: popup with a missing display file
+
+`tmux_internal_popup_binary_rejects_nul_and_missing_display`, in the approver [prompt tests](../../crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs), failed in the second review's gates on `cdd78bb196aab9b7042451bd48ec74c3efe53bcb`. Its default-feature gate gave 1,130 passed and 1 failed. Two of its three all-feature runs under load gave 1,142 passed and 1 failed, and the third passed 1,143.
+
+* **Observed.** Each failure is `write stdin: Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }` at line 461, then the failed assertion at line 526. Repeated alone at L, 0 of 200 runs failed with no load added and 178 of 200 with 64 busy loops on 8 cores. All 178 gave these two messages.
+* **Cause, by reading.** In its last case the test removes the display file, starts the popup and then writes `yes` to it. The popup exits as soon as it finds no file. If it exits before the write, the write fails and the test stops before it checks the refusal. A failed run therefore shows nothing about that refusal.
+* **Not caused by HF-902.** `crates/handfest-approver` is identical at main `a5c4eb9` and at L. The test is outside the approved paths, so it is unedited here.
+* **Disposition.** Open and not waived. The gates at L passed, but that does not close it. It needs a correction on main or a ruling by the operator.
+
+#### Corrected on main
+
+The account below is that of the implementation, before main corrected both tests.
 
 | Test | Gate failure | Repeated alone, 200 runs each |
 | --- | --- | --- |
@@ -202,7 +218,7 @@ The scope block ended in `scope check passed` at T. After the merges it must com
 
 ## Coverage
 
-Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. The measurement was repeated at R with the same tools: 1,139 passed, and every count below is the same. A dash means the function has no branch.
+Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. The measurement was repeated at R and at L with the same tools: 1,139 passed each time, and every count below is the same. A dash means the function has no branch.
 
 | File | Function | Lines | Branches |
 | --- | --- | --- | --- |
@@ -260,7 +276,7 @@ The uncovered parts of the listed functions are the arms the plan names as unrea
 
 The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` into this story on 23 December 2026, at `09af3ef`, and wrote this section. The first independent review ran on the next commit, `faaddf9`. The implementer then corrected the statements marked in the [review repair](#review-repair).
 
-Main corrected both tests named under [gate failures](#gate-failures-outside-this-story), each without changing an assertion:
+Main corrected the first two tests that failed, described under [gate failures](#corrected-on-main), each without changing an assertion:
 
 | Test | Correction on main | Observed there |
 | --- | --- | --- |
@@ -309,9 +325,32 @@ The review of `faaddf983c17df6b595e4b77bc7973ff0e8a532a` found no fault in shipp
 
 The repair adds rows to existing HF-902 tests and no new test, so the counts match T. No assertion was removed or relaxed.
 
+## Label repair
+
+The review of `cdd78bb196aab9b7042451bd48ec74c3efe53bcb` found no fault in shipping code and reported three findings.
+
+| Finding | Severity | Disposition |
+| --- | --- | --- |
+| `hf902-label-refusal-unbound-at-postconditions-and-attachment` | Medium | Closed by tests. The postcondition and attachment functions read both labels again after a verifier has, and the tests gave them only `robot` and `LOCAL_KEY`. With all six reads trimming their input, the review saw every all-feature test pass. For both acts the tests now give the two postcondition, two authentication and two attachment functions each label empty, in upper case, with a leading and a trailing space, with a NUL, truncated, with a Cyrillic lookalike, and with the label of the other field. Each refusal is asserted with its exact variant and text. |
+| `hf902-third-load-dependent-gate-failure` | Medium | Open. Recorded under [gate failures](#gate-failures-outside-this-story). |
+| `hf902-anchors-test-harness-duplicated` | Low | Open, as in the [review repair](#review-repair). The new inputs are derived from the valid label, so the refusal tables of the other file are not copied. |
+
+| Check at L | Result |
+| --- | --- |
+| Format and Clippy | Exit 0 |
+| Default-feature tests | 1,131 passed, 0 failed, 0 ignored |
+| All-feature tests | 1,143 passed, 0 failed, 0 ignored |
+| Inventory | 1,141 tests, all 1,117 from P among them |
+| [Cross-revision runs](#cross-revision-runs) | 12 invocations, each `1 passed` |
+| Scope against main `a5c4eb9` | `scope check passed` |
+
+The repair adds rows to three existing HF-902 tests and no new test. No assertion was removed or relaxed.
+
+The first run of the new rows failed on unedited source. The review had built its trimming copy into this checkout's `target` directory, and Cargo took that library for current. After `cargo clean` of the workspace crates the same tests passed. Give every edited copy its own `CARGO_TARGET_DIR`, as the quickstart says.
+
 ## Mutation controls
 
-Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. The tables give the values at R. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. For all 87, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
+Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. At L the 41 whose test is in the changed file ran again, each with the same observation, and the 16 of the [label repair](#label-repair-controls) joined them. The tables give the values at R, and at L for the last 16. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. For all 103, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
 
 * The signature-first control of each scheme verifier failed on both label rows and on the `00` key row, for that scheme and act alone. The Ed25519 functions also serve `piv-ed25519`, so they list six rows.
 * Moving the actor-kind read between the two signer matches failed on the input whose proof matches the envelope key alone, on each act.
@@ -429,6 +468,29 @@ Each control is one edit in a disposable copy. The 79 of the plan ran at T and a
 | `CheckedRevocationEnvelopeView::new` trims the signature text | anchors `hf902_binding_check_order` | `Ok(())` for `Err(EvidenceBinding(InvalidSignatureHex(InvalidDigit { offset: 0 })))` |
 | `AnchorRegistry::verify` lowercases the assurance | anchors `hf902_envelope_check_order` | A verified mandate where a refusal is expected |
 | `AnchorRegistry::verify_revocation` lowercases the assurance | anchors `hf902_envelope_check_order` | A verified revocation where a refusal is expected |
+
+### Label repair controls
+
+`parse_signed_header_fields` serves both attachment functions. The three controls that lowercase the assurance fail on the older `LOCAL_KEY` row, which comes first. The other 13 fail on the added rows.
+
+| Edit | Failing tests | Observed |
+| --- | --- | --- |
+| `enforce_proof_identity_postconditions` trims the actor kind | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidActorKind(" human"))` |
+| `enforce_proof_identity_postconditions` lowercases the actor kind | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidActorKind("HUMAN"))` |
+| `enforce_proof_identity_postconditions` trims the assurance | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidAssurance(" local_key"))` |
+| `enforce_proof_identity_postconditions` lowercases the assurance | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `enforce_revocation_identity_postconditions` trims the actor kind | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidActorKind(" human"))` |
+| `enforce_revocation_identity_postconditions` lowercases the actor kind | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidActorKind("HUMAN"))` |
+| `enforce_revocation_identity_postconditions` trims the assurance | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidAssurance(" local_key"))` |
+| `enforce_revocation_identity_postconditions` lowercases the assurance | anchors `hf902_postcondition_check_order` | `Ok(())` for `Err(InvalidAssurance("LOCAL_KEY"))` |
+| `parse_signed_header_fields` trims the actor kind | anchors `hf902_attachment_check_order` | `Ok(true)` for `Err(InvalidActorKind(" human"))` |
+| `parse_signed_header_fields` lowercases the actor kind | anchors `hf902_attachment_check_order` | `Ok(true)` for `Err(InvalidActorKind("HUMAN"))` |
+| `parse_signed_header_fields` trims the assurance | anchors `hf902_attachment_check_order` | `Ok(true)` for `Err(InvalidAssurance(" local_key"))` |
+| `parse_signed_header_fields` lowercases the assurance | anchors `hf902_attachment_check_order` | A verified mandate where a refusal is expected |
+| `authenticate_mandate_evidence` trims the actor kind before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidActorKind(" human"))` |
+| `authenticate_mandate_evidence` trims the assurance before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidAssurance(" local_key"))` |
+| `authenticate_revocation_evidence` trims the actor kind before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidActorKind(" human"))` |
+| `authenticate_revocation_evidence` trims the assurance before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidAssurance(" local_key"))` |
 
 ## Limits
 
