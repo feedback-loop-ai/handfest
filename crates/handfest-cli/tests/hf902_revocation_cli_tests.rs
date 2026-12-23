@@ -173,6 +173,62 @@ fn hf902_stored_records_verify_through_binary() {
     assert_verified(&verify_with_ledger(&grant, &together));
 }
 
+/// `handfest verify` hands the text of both files to the verifiers as it stands.
+#[test]
+fn hf902_verify_refuses_noncanonical_text_in_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let grant = write_grant(dir.path());
+    let signer = Ed25519Keypair::from_secret_bytes([0x74; 32]);
+    let words = format!(
+        "HANDFEST REVOKE v1\nBY human \"Signer\" (key: {})\nTARGET key {}\nEFFECTIVE 2026-11-26T12:00:00Z\n",
+        signer.key_id(),
+        unrelated_key()
+    );
+    let signed = signer
+        .sign_revocation(&words, "hf902", VALID_FROM, VALID_UNTIL)
+        .unwrap();
+    let revocation = dir.path().join("revocation.json");
+    fs::write(&revocation, serde_json::to_vec(&signed).unwrap()).unwrap();
+    let verify = |grant: &Path, revocation: &Path| {
+        let mut command = handfest_bin();
+        command.arg("verify").arg(grant).args(["--now", NOW]);
+        command.arg("--revocation").arg(revocation);
+        command.output().unwrap()
+    };
+    assert_verified(&verify(&grant, &revocation));
+
+    let edited = dir.path().join("edited.json");
+    for source in [&grant, &revocation] {
+        let valid: serde_json::Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+        for field in ["actor_kind", "assurance", "signature_hex"] {
+            let text = valid[field].as_str().unwrap();
+            let length = text.len() + 1;
+            for value in [format!(" {text}"), format!("{text}\n"), text.to_uppercase()] {
+                let mut envelope = valid.clone();
+                envelope[field] = value.clone().into();
+                fs::write(&edited, serde_json::to_vec(&envelope).unwrap()).unwrap();
+                let out = if source == &grant {
+                    verify(&edited, &revocation)
+                } else {
+                    verify(&grant, &edited)
+                };
+                assert_eq!(out.status.code(), Some(1), "{value:?} {out:?}");
+                assert!(out.stdout.is_empty(), "{value:?} {out:?}");
+                let refusal = match field {
+                    "actor_kind" => format!("unknown actor kind '{value}'"),
+                    "assurance" => format!("unknown assurance level '{value}'"),
+                    _ if value.len() == length => {
+                        format!("expected 128 lowercase hex chars, got {length}")
+                    }
+                    _ => "expected lowercase hexadecimal digits only".to_string(),
+                };
+                let stderr = String::from_utf8(out.stderr).unwrap();
+                assert!(stderr.ends_with(&format!("{refusal}\n")), "{stderr:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn hf902_inauthentic_row_loads_but_never_verifies() {
     const REVOCATION_ID: &str =

@@ -397,6 +397,24 @@ To find what was open, each reader in shipping code was edited to trim or to low
 
 The repair adds rows to existing HF-902 tests and no new test. No assertion was removed or relaxed. `hf902_envelope_labels_refused` now lists all its mismatches in one assertion, so that one scheme does not hide another.
 
+## Final additions
+
+The fourth review read `4a72b95b320c6f5fa56710c81757a77f09dc0245` and found no fault in shipping code. It reported three low and three informational findings. A separate run by the operator made 432 single edits that trim or lowercase one field in one reader, and found that no test called two verifier types on their own.
+
+| Finding | Severity | Disposition |
+| --- | --- | --- |
+| `hf902-cli-envelope-files-refusal-unbound` | Low | Closed by `hf902_verify_refuses_noncanonical_text_in_files`. `handfest verify` refuses a grant file and a revocation file with a padded or uppercase label or signature text. |
+| `hf902-duplicate-write-stored-text-unbound` | Low | Closed by `hf902_repeated_write_refuses_noncanonical_stored_text`. A record whose stored text was altered is a conflict when it is recorded again. |
+| `hf902-anchors-test-harness-duplicated` | Low | Open, as in the [review repair](#review-repair). The owner decides. |
+| `hf902-hyphen-label-missing-at-evidence-readers` | Info | Closed by a hyphenated row in `hf902_check_order_tests.rs` |
+| `hf902-unnamed-leniencies-unbound` | Info | Closed by rows with a trailing newline in labels and a trailing NUL in signature text |
+| `hf902-third-review-record-incomplete` | Info | The third review reported `hf902-signature-refusal-unbound-attach-binding` and `hf902-scheme-label-refusal-only-two-spellings`, both medium, and one informational finding. The [reader repair](#reader-repair) answers all three. |
+| Labels at `Ed25519Verifier` and `PivEd25519Verifier` used without the registry | Operator run | Closed. Every label and signature row of the seven schemes now also goes to the scheme's verifier type. |
+
+Each addition was checked with an edit it must notice, in a copy with its own target directory. All 21 edits passed the HF-902 tests of `4a72b95` and fail the extended ones, and the unedited source passes. The edits trim or lowercase a label at the two verifier types, the text of the two CLI files and the three stored columns, drop a trailing newline or NUL in the ledger, the signature decoders and the evidence views, and read a hyphen as an underscore in the evidence header.
+
+The additions are two new tests and rows in existing ones. No assertion was removed or relaxed, and no shipping source changed. They were made on the merge of main `096e08746ea79b0a279100f48628b1ef6c7570bf`, which joined without conflict.
+
 ## Mutation controls
 
 Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. At L the 41 whose test is in the changed file ran again, each with the same observation, and the 16 of the [label repair](#label-repair-controls) joined them. The tables give the values at R, and at L for the last 16. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. At S all 103 ran again and failed as intended, and the 105 of the [reader repair](#reader-repair-controls) joined them. Because each envelope is now read along three or four paths, the anchor controls list more rows at S than the tables show, and four report another row first: the two that let core also accept `Human` or `LOCAL_KEY`, and the two that trim in the checked envelope views. For all 208, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.

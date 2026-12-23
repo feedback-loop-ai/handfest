@@ -31,37 +31,39 @@ const ASSURANCES: [(AssuranceLevel, &str); 5] = [
     (AssuranceLevel::QualifiedQes, "qualified_qes"),
 ];
 
-const BAD_ACTOR_KINDS: [&str; 10] = [
+const BAD_ACTOR_KINDS: [&str; 11] = [
     "",
     "Human",
     "HUMAN",
     " human",
     "human ",
     "human\0",
+    "human\n",
     "hu-man",
     "huma",
     "hum\u{0430}n",
     "local_key",
 ];
 
-const BAD_ASSURANCES: [&str; 10] = [
+const BAD_ASSURANCES: [&str; 11] = [
     "",
     "LOCAL_KEY",
     "Local_Key",
     " local_key",
     "local_key ",
     "local_key\0",
+    "local_key\n",
     "local-key",
     "local_ke",
     "loc\u{0430}l_key",
     "human",
 ];
 
-/// Empty, odd, uppercase, non-hex, surrounding whitespace and multibyte text. The last three rows
-/// would be accepted if the whitespace were trimmed.
-const BAD_SIGNATURES: [&str; 15] = [
+/// Empty, odd, uppercase, non-hex, surrounding whitespace, multibyte text and a NUL. The last four
+/// rows would be accepted if the whitespace were trimmed or the NUL dropped.
+const BAD_SIGNATURES: [&str; 16] = [
     "", "0", "000", "0A", "AB", "0g", "0G", " 0a0", "0a0 ", "0a0\n", "0\u{e9}0", "\u{e9}0", " 00 ",
-    "  00", "00\n\n",
+    "  00", "00\n\n", "00\0",
 ];
 
 const SIGNATURE_REFUSAL: &str =
@@ -296,6 +298,39 @@ fn hf902_row_reloads_refuse_signature_text() {
     // The same evaluation over the restored row does leave a receipt.
     rows.evaluate().unwrap();
     assert_eq!(rows.receipts(), 1);
+}
+
+/// Recording a stored revocation again compares the stored text as it stands: text that only
+/// resembles the canonical spelling is a conflict, never the same record.
+#[test]
+fn hf902_repeated_write_refuses_noncanonical_stored_text() {
+    let mut rows = Rows::with_one_row();
+    let before = rows.chain();
+    let signature = "ab".repeat(64);
+    let id = rows.text("revocation_id", 1);
+    let conflict = format!("revocation {id} already recorded with conflicting envelope metadata");
+    let edits = [
+        ("assurance", " local_key".to_string()),
+        ("assurance", "local_key\n".to_string()),
+        ("assurance", "LOCAL_KEY".to_string()),
+        ("actor_kind", "human ".to_string()),
+        ("actor_kind", "Human".to_string()),
+        ("signature_hex", format!(" {signature}")),
+        ("signature_hex", format!("{signature}\n")),
+        ("signature_hex", signature.to_uppercase()),
+    ];
+    for (column, value) in edits {
+        let original = rows.text(column, 1);
+        rows.set(column, &value);
+        let message = integrity_message(rows.record("first", &signature));
+        assert_eq!(message, conflict, "{column} {value:?}");
+        assert_eq!(rows.text(column, 1), value);
+        assert_eq!(rows.chain(), before, "{column} {value:?}");
+        rows.set(column, &original);
+    }
+    // The restored row is the same record again, and nothing is added.
+    rows.record("first", &signature).unwrap();
+    assert_eq!(rows.chain(), before);
 }
 
 /// Load order: assurance, actor kind, signer key, signature text, entry hash. Each pair holds two

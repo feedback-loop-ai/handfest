@@ -135,7 +135,8 @@ impl Envelope {
     }
 
     /// This valid envelope with its signature text malformed in turn, and the refusal each must
-    /// get from an evidence view. Trimmed or lowercased, six of the texts are the valid one.
+    /// get from an evidence view. Trimmed, cut at the NUL or lowercased, seven of the texts are the valid
+    /// one.
     fn malformed(&self) -> Vec<(Self, AnchorError)> {
         let valid = &self.fields.signature_hex;
         let (bytes, tail) = (valid.len(), &valid[1..]);
@@ -147,6 +148,7 @@ impl Envelope {
             (tail.to_string(), odd(bytes - 1)),
             (format!(" {valid}"), odd(bytes + 1)),
             (format!("{valid}\n"), odd(bytes + 1)),
+            (format!("{valid}\0"), odd(bytes + 1)),
             (format!(" {valid} "), digit(0)),
             (format!("  {valid}"), digit(0)),
             (format!("{valid}\n\n"), digit(bytes)),
@@ -251,15 +253,22 @@ impl Envelope {
     }
 }
 
-/// Empty, other case, padded, with a NUL, truncated, with a Cyrillic lookalike, and the label of
-/// the other field.
-fn misspellings(label: &str, other: &str) -> [String; 8] {
+/// Empty, other case, padded, with a NUL, hyphenated, truncated, with a Cyrillic lookalike, and
+/// the label of the other field.
+fn misspellings(label: &str, other: &str) -> [String; 10] {
+    let hyphenated = if label.contains('_') {
+        label.replace('_', "-")
+    } else {
+        format!("{}-{}", &label[..2], &label[2..])
+    };
     [
         String::new(),
         label.to_uppercase(),
         format!(" {label}"),
         format!("{label} "),
+        format!("{label}\n"),
         format!("{label}\0"),
+        hyphenated,
         label[..label.len() - 1].to_string(),
         label.replace('a', "\u{0430}"),
         other.to_string(),

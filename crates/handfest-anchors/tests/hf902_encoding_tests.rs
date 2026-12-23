@@ -12,7 +12,9 @@ use handfest_anchors::{
     verify_revocation_piv_ed25519, verify_revocation_ssh_sk_ed25519, verify_revocation_ssh_sk_p256,
     verify_revocation_webauthn_p256, verify_revocations, verify_ssh_sk_ed25519, verify_ssh_sk_p256,
     verify_webauthn_p256, AnchorError, AnchorRegistry, AnchorVerifier, Ed25519Keypair,
-    MandateSigner, SignedMandate, SignedRevocation,
+    Ed25519Verifier, Fido2Ed25519Verifier, MandateSigner, OpenPgpEd25519Verifier,
+    PivEd25519Verifier, SignedMandate, SignedRevocation, SshSkEd25519Verifier, SshSkP256Verifier,
+    WebauthnP256Verifier,
 };
 use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, KeyId, MandateId, ResourceSel};
 use handfest_core::cnl::render_canonical;
@@ -48,26 +50,28 @@ const ASSURANCES: [(AssuranceLevel, &str); 5] = [
     (AssuranceLevel::QualifiedQes, "qualified_qes"),
 ];
 
-const BAD_ACTOR_KINDS: [&str; 10] = [
+const BAD_ACTOR_KINDS: [&str; 11] = [
     "",
     "Human",
     "HUMAN",
     " human",
     "human ",
     "human\0",
+    "human\n",
     "hu-man",
     "huma",
     "hum\u{0430}n",
     "local_key",
 ];
 
-const BAD_ASSURANCES: [&str; 12] = [
+const BAD_ASSURANCES: [&str; 13] = [
     "",
     "LOCAL_KEY",
     "Local_Key",
     " local_key",
     "local_key ",
     "local_key\0",
+    "local_key\n",
     "local-key",
     "local_ke",
     "loc\u{0430}l_key",
@@ -170,6 +174,22 @@ const VARIABLE_SCHEMES: [(Scheme, Option<(usize, &str)>); 5] = [
     ),
 ];
 
+impl Scheme {
+    /// The verifier type a caller can use or register on its own, without the default registry.
+    fn verifier(&self) -> Box<dyn AnchorVerifier> {
+        match self.name {
+            "ed25519" => Box::new(Ed25519Verifier),
+            "piv-ed25519" => Box::new(PivEd25519Verifier),
+            "ssh-sk-ed25519" => Box::new(SshSkEd25519Verifier),
+            "ssh-sk-p256" => Box::new(SshSkP256Verifier),
+            "openpgp-ed25519" => Box::new(OpenPgpEd25519Verifier),
+            "fido2-ed25519" => Box::new(Fido2Ed25519Verifier),
+            "webauthn-p256" => Box::new(WebauthnP256Verifier::default()),
+            other => panic!("no verifier type for {other}"),
+        }
+    }
+}
+
 impl Envelope {
     fn with(&self, edit: impl FnOnce(&mut SignedMandate)) -> Self {
         let mut edited = self.clone();
@@ -195,10 +215,11 @@ impl Envelope {
         }
     }
 
-    /// Reads the envelope along every path to one scheme's verifier: the verifier itself, the
-    /// default registry, and the functions over that registry.
+    /// Reads the envelope along every path to one scheme's verifier: the verifying function, the
+    /// verifier type, the default registry, and the functions over that registry.
     fn read_by(&self, scheme: &Scheme) -> Vec<(&'static str, Read)> {
         let registry = AnchorRegistry::default_registry();
+        let verifier = scheme.verifier();
         match self.act {
             Act::Grant => {
                 let signed = &self.fields;
@@ -211,6 +232,7 @@ impl Envelope {
                     });
                 vec![
                     ("direct", (scheme.grant)(signed).map(|v| v.proof)),
+                    ("type", verifier.verify(signed).map(|v| v.proof)),
                     ("registry", registry.verify(signed).map(|v| v.proof)),
                     ("verify_chain", only_hop.map(|v| v.proof)),
                 ]
@@ -222,6 +244,7 @@ impl Envelope {
                 let only_entry = snapshot.map(|all| all.iter().next().unwrap().1.proof.clone());
                 vec![
                     ("direct", (scheme.revocation)(signed).map(|v| v.proof)),
+                    ("type", verifier.verify_revocation(signed).map(|v| v.proof)),
                     ("registry", registered.map(|v| v.proof)),
                     (
                         "verify_revocation",
@@ -442,6 +465,7 @@ fn hf902_exact_length_signature_schemes() {
                 format!(" {valid} "),
                 format!("  {valid}"),
                 format!("{valid}\n\n"),
+                format!("{valid}\0"),
                 // 128 characters in 129 bytes: the length counts bytes.
                 format!("\u{e9}{}", &valid[1..]),
             ] {
@@ -489,6 +513,8 @@ fn hf902_variable_length_signature_schemes() {
             // Length counts bytes: the letter is two bytes long.
             refused("0\u{e9}0", invalid_signature(DIGITS_ONLY));
             refused("\u{e9}0", odd_length(3));
+            // Canonical text if the NUL were dropped.
+            refused("00\0", odd_length(3));
             // Canonical text if the whitespace were trimmed.
             for padded in [" 00 ", "  00", "00\n\n"] {
                 refused(padded, invalid_signature(DIGITS_ONLY));
