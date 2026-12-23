@@ -557,7 +557,7 @@ Feed the exact captured vectors, including the program name, into the real `Cli:
 
 ## Residual correction proof
 
-These trials supply SC-011 to SC-019 against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
+These trials supply SC-011 to SC-019, with the four findings of the plan check at `df7b22a`, against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
 
 A removed guard means one change in a disposable copy of the published block or script, asserted to apply exactly once. The trial must then fail on the named observation, and pass again with the copy restored.
 
@@ -599,13 +599,13 @@ for key in sorted(before.keys() | after.keys()):
 sys.exit(changed)
 ```
 
-The script takes two directories. Fill one new directory with `test-installed-guidance.py`, `test-operator-handoffs.py` and `test-hooks.sh` from `b42b2d8089d321c8fb56b37241e249bedb988eee`, and another with every `plugins/tests/*.py` file and `test-hooks.sh` of the move commit. Keep the script in a third. Run it with `python3 -I`, with the same interpreter for every run, and keep its output as `split-differences.txt`.
+The script takes two directories. Fill one new directory with `test-installed-guidance.py`, `test-operator-handoffs.py` and `test-hooks.sh` from the starting commit `186f17c57a0f4ae107eb074f54ddc610d47794bb`, and another with every `plugins/tests/*.py` file and `test-hooks.sh` of the move commit. Keep the script in a third. Run it with `python3 -I`, with the same interpreter for every run, and keep its output as `split-differences.txt`.
 
 A move keeps function bodies and tables unchanged by binding the loaded names at the top of each module. Every printed difference is listed with its reason. The only reasons are module loading, one entry point per module, copies of small helpers that two modules need, and a statement that must change its text to reach a moved name, listed old beside new with the same checked values. A removed or changed trial, control or case row is not an allowed reason. `git diff` of `test-hooks.sh` at the move must only remove the embedded block and add the module starts.
 
 Prove that the comparison sees a loss. In three disposable copies of the moved tree remove one `refuses` call, one `staging` call and one row of a case table. Each run must print a difference that the reviewed listing does not hold, so `cmp` of its output with `split-differences.txt` fails. Restore and require equal bytes.
 
-Run the hook suite at the starting revision and after the move and compare the multisets of its passed and not-run lines, with digits normalized. Run the same script again from the move commit to the delivered revision, and list each difference with its reason, such as a new trial or the new placement operands. No assertion, control or row of the move commit may be missing there. Run `wc -l` and `awk 'length > 160'` over every module.
+Run the hook suite at the starting revision and after the move and compare the multisets of its passed and not-run lines, with digits normalized. Run the same script again from the move commit to the delivered revision, and list each difference with its reason, such as a new trial, the new placement operands or a [moved fixture file](#fixture-layout-for-the-protected-directories). No assertion, control or row of the move commit may be missing there. Run `wc -l` and `awk 'length > 160'` over every module.
 
 ### Placement matrix
 
@@ -638,6 +638,8 @@ Removed guards, each breaking its own rows:
 - the absolute-entry requirement: the empty and relative rows are accepted;
 - the walk of `/bin/bash`: its row is accepted.
 
+The [protected directory trials](#protected-directory-trials) add the rows for writable roots that show a protected directory.
+
 The reader's reserved record trials and the key setup location trials must still pass unchanged, which binds the shared walk for its other users.
 
 #### Search path settings
@@ -653,24 +655,69 @@ Run the published blocks with `env` holding `PATH` in the edited copy, for a new
 
 Removing the `PATH` condition of either step accepts its rows. Removing `handfest_prepare_hook` from the publication block changes the live settings file in the first row, which must fail the trial.
 
+### Protected directory trials
+
+These bind the [protected directories](contracts/README.md#protected-directories) for staging and placement, with both a selected home elsewhere and an existing default home. Build each fixture home with all five managed directories, a subdirectory of `mandates`, a ledger, the user unit directory, a key directory of mode 0700 and a shared directory at `outer/shared`, so that `outer` belongs to nothing else.
+
+Supply identities by giving one chosen inode the identity of one member in a disposable copy of the block, by overriding `ident`. For each member run four positions:
+
+| Position of the supplied identity | Observation |
+| --- | --- |
+| The shared directory | `adoption.staging.private`, no outputs. For a home, `adoption.staging.shared` from the earlier home rule. |
+| `outer`, above the shared directory | `adoption.staging.private`. For a home, `adoption.staging.shared`. |
+| A directory walked inside the shared directory | `adoption.staging.private` |
+| A writable root, in `handfest_check_placement` | `adoption.placement.exposed`, with no client start, export or changed destination |
+
+The members are:
+
+- for the selected home and again for the default home: the home, `state`, `mandates`, `hooks`, `templates`, `public` and the subdirectory of `mandates`;
+- the user unit directory;
+- the directory of a listed private file, and the directory of a listed name that links to a file elsewhere.
+
+A listed file itself and a directory higher above it are run inside the shared directory and as the shared directory. A writable root also gets the identity of the directory above a listed file.
+
+Further rows, without a supplied identity:
+
+| Case | Observation |
+| --- | --- |
+| Ordinary shared directory with a subdirectory and a file, and an ordinary writable root | Accepted |
+| A second hard link to the ledger of each home, inside the shared directory | `adoption.staging.private` |
+| `hooks` of a fixture home replaced by a link, with the shared directory or the writable root at its target | Refused |
+| The shared directory holds the confirmed executable | `adoption.staging.private` |
+| Default home, unit directory and `public` all absent | Ordinary directories accepted |
+| The metadata of a home or area cannot be read, or a subdirectory of an area cannot be listed | Refused |
+| Placement with an empty private file list, a missing listed file or a call without the second `--` | `adoption.placement.exposed` |
+| A supplied mount table lists a point below a writable root whose supplied identity is a protected one, as a directory and as a file | `adoption.placement.exposed` |
+| A supplied table lists an ordinary point below a writable root | Accepted |
+| The table is missing, empty or has a short line in placement | `adoption.placement.exposed` |
+
+Removed guards, each breaking its own rows: the areas walk (the mandates subdirectory and hard link rows are accepted), the managed names (the linked `hooks` row), the user unit directory, the default home, the holders, the holder of the listed name alone, the confirmed executable, the Above comparison of the shared directory or root, the Inside comparison of the directories above it, the walked entry comparison, the empty list refusal and the mount points below roots. Removing the areas walk and the managed names together must accept the `state`, `mandates`, `hooks`, `templates` and `public` rows of a fixture without links. That one paired change is recorded because either of the two alone already refuses an unlinked managed directory.
+
+Run the sandbox's own bind mount as an extra observation where one exists: require two different paths with one identity, list the one as protected and require the other refused. Report it as not run where the host has none.
+
+#### Fixture layout for the protected directories
+
+The fixtures at the starting commit keep the signer file and the agent file directly in the directory above the shared directory and the writable roots. The new rule refuses that layout. Move those files into a private directory of their own below the fixture base and pass the list to placement. No assertion, control or case row changes its meaning, and each moved file is listed with the [split differences](#split-inventory).
+
 ### Staging trials
 
 | Case | Expected |
 | --- | --- |
-| The shared directory or one walked entry has, by supplied identity, that of a private file, its parent, a higher directory, the selected home or the default home | `adoption.staging.private`, no outputs, then success restored |
+| Every row of the [protected directory trials](#protected-directory-trials) | As listed there, then success restored |
 | A supplied mount table lists a point inside, including an escaped name with a space | `adoption.staging.shared`, then success restored |
-| The table lists the shared directory itself or a sibling sharing its text prefix | Accepted |
+| The table lists the shared directory itself or a sibling sharing its text prefix | Accepted when its identities are ordinary |
 | The table is missing, empty or has a short line | `adoption.staging.shared` |
 | The platform is substituted | The table is not read and the identity cases still refuse |
-| A real `mount --bind` of a private directory inside, under `unshare --map-root-user --mount` | Refused by the unmodified block, or not run where the host forbids the namespace |
+| A real `mount --bind` under `unshare --map-root-user --mount`: a private directory inside the shared directory, and the `state` and `mandates` directory of a fixture home as the shared directory itself | Refused by the unmodified block, or not run where the host forbids the namespace |
 
-Supply identities by overriding `ident` for one inode in a disposable copy, and the table by substituting its path there. Removing the identity comparison of walked entries, that of the shared directory, or the mount check must each fail its row. Compare the guide's staging sentence with these observations. The design sandbox refused `unshare`, so the real mount is expected to be not run there.
+Supply the table by substituting its path in a disposable copy. Removing the mount check inside the shared directory must fail its row. Compare the guide's staging sentence and its [list of unseen mounts](contracts/README.md#mounts-and-paths-that-stay-unseen) with these observations. For each unseen row that a fixture can build, record that the check accepts it, so the list is proven and not overstated. The design sandbox refused `unshare`, so the real mounts are expected to be not run there.
 
 ### Revocation, comparison and loading trials
 
 - SC-013: run the procedure block and both README blocks with a stub that refuses the first revocation. Require no later handoff and no prompt for the agent key. In the successful control the README blocks reach both, and the procedure block reaches its second command, which the occupied name refuses before the retirement. Remove each `&&` in turn and require failure. Require the choice rule and warning text in all three places.
 - SC-015: for `project` and `private`, change one other top-level setting for a new and an existing file and require refusal. For `codex`, change a field outside the compared records, require acceptance and require the guide to name it. Changed command, argument and unrelated server refuse for each. Remove the new-file comparison and require failure.
-- SC-016: run `plugins/README.md` step 6 in a clean shell that loads only what the step names and require every function it calls to be defined. Fail the key ID read in guide Options B, C and E and in README step 3, require zero `init` calls, then succeed. Remove one `&&` and require failure.
+- SC-016, definitions: run `plugins/README.md` step 6, and setup steps 4 and 5 and the kill-switch block of each of the Codex and dsh READMEs, each in a clean shell. The trial derives what to load from the names and links in the text itself, step 3 for the two consumer READMEs, and requires every `handfest_*` function the block calls to be defined. Remove each named source from a disposable copy of the text in turn and require failure.
+- SC-016, key ID reads: for Options A, B, C, D, E and F of the guide and for each command block of `plugins/README.md` step 3, run the published block with a stub whose `keyid` fails. Require a nonzero status and zero `init` calls. Then run the control, which calls `init` once with the expected vector. For each of them remove the `&&` before `init` in a disposable copy and require failure. Options A and F keep their earlier gates before the key ID read, which the control passes.
 
 ### Link, section and line checks
 
@@ -712,18 +759,18 @@ PY_LINKS
 wc -l crates/handfest-cli/src/main.rs
 ```
 
-Require no output from the link check and at most 800 lines. Line fragments are checked by opening the symbol named beside them. Then run the section check of [the HF-101 quickstart](../063-hf-101/quickstart.md#setup) with its `python3` block: it must report exactly the Adoption checks, Checked operator procedure and First provisioning or deliberate upgrade sections of the guide, for the HF-911 note. Count the note sentences and compare their bytes with `b42b2d8`, and read every changed line against the [note rule](../063-hf-101/contracts/README.md#prompt-defect-notes).
+Require no output from the link check and at most 800 lines. Line fragments are checked by opening the symbol named beside them. Then run the section check of [the HF-101 quickstart](../063-hf-101/quickstart.md#setup) with its `python3` block: it must report exactly the Adoption checks, Checked operator procedure and First provisioning or deliberate upgrade sections of the guide, for the HF-911 note. Count the note sentences and compare their bytes with `186f17c`, and read every changed line against the [note rule](../063-hf-101/contracts/README.md#prompt-defect-notes).
 
 ### Residual evidence record
 
 Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with the outputs beside it and their digests in `SHA256SUMS`. It names the delivered revision, the tools and their versions, and each command with its status. It holds:
 
-- one entry for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what stays unseen;
+- one entry for each of the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a) and for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what stays unseen. The stale manifest count is a text correction and names the changed sentence;
 - one entry for each of the twelve [findings of the review at `df3a162`](spec.md#findings-of-the-review-at-df3a162), naming its confirming trial and that trial's module after the split, and the earlier entries listed under [delivery evidence](#delivery-evidence);
 - the split comparison, its reviewed listing and its three removal proofs;
 - the [trial 10](#trials) run on the delivered revision;
 - both historical trials on `git archive f49a673035cf1cc217d08e74ba1a41781357225f plugins`, extracted into a new empty directory, with every line passed and none skipped;
 - formatting, Clippy, the whole workspace, the hook and packaging suites and the recipe's workflow run with `python3 scripts/test-spec-delivery.py`, reported as not run when the `brokkr` tool is missing;
-- the [integration rechecks](plan.md#integration-rechecks), each with its observation, and the list of unmerged stories.
+- the [integration rechecks](plan.md#integration-rechecks), each with its observation, and the list of unmerged stories. The review packet checks of HF-106 are recorded as not required unless a changed file is one that the packet lists.
 
 A test outside this story that fails is recorded with its output and owning story, and is not edited, skipped or retried. The gate keeps temporary files in memory, so the record makes no claim about slow disks.

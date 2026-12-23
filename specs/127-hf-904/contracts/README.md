@@ -45,9 +45,10 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 
 ### Residual correction compatibility
 
-- `handfest_check_placement` takes the consumer kind and the client search path. A saved command in the earlier form refuses.
-- Placement refuses setups it accepted before: an entry of a spelled home or program, or a searched directory, inside a writable root, and an empty or relative search entry ahead of a command. The operator chooses a physical location, moves the link or removes the search entry. Links wholly outside every writable root stay accepted.
-- Staging refuses a shared directory holding a private file's directory or a home under another name, and on Linux any mount point inside. A new JSON client file with other top-level settings refuses.
+- `handfest_check_placement` takes the consumer kind, the client search path and the private file list. A saved command in an earlier form refuses.
+- Placement refuses setups it accepted before: an entry of a spelled home or program, or a searched directory, inside a writable root; an empty or relative search entry ahead of a command; and a writable root that is, lies below or holds a [protected directory](#protected-directories), also one of the default home when the selected home is elsewhere. The operator chooses a physical location, moves the link, removes the search entry or narrows the root. Links wholly outside every writable root stay accepted.
+- Staging refuses a shared directory that is, lies below, holds or shows a protected directory, and on Linux any mount point inside. A new JSON client file with other top-level settings refuses.
+- A private key or handle kept directly in a directory above the shared directory or a writable root, such as `$HOME`, is refused until it moves to a private directory of its own. Update the operator's own references and select the signer's new location explicitly. The profile is not edited.
 - An earlier adoption is not rechecked by itself. Repeat the published adoption.
 - The procedure digest changes, so an installed copy of the procedure is renewed by the ordinary upgrade. No profile, mandate, envelope, ledger, template or CLI format changes, and no migration is needed.
 
@@ -137,7 +138,7 @@ Before filesystem staging writes, grant preparation or adoption in Section 5, re
 
 Use disposable directories containing only harmless test markers. Apply the full matrix to the selected home and then independently to the existing default with the custom home still disjoint. Check equality, both nesting directions, a symlink alias in each direction and a missing path under a linked ancestor. Check for no staging writes, unchanged markers and no profile reads from the default decoy. Test an absent default separately, then an explicitly selected default. Disabling only the default overlap check must fail. Require no staged grant, profile access from staging or server adoption on overlap. Use physically disjoint sibling directories with a common text prefix for a passing control. Omitting either ancestor check or doing only a lexical comparison must fail. Inspect the selected policy, mandate and server path as one consistent chain. Run no server.
 
-The delivered check also follows [staging identity and mounts](#staging-identity-and-mounts).
+The delivered check also follows [protected directories](#protected-directories) and [staging identity and mounts](#staging-identity-and-mounts).
 
 ## Effective service socket and dependent commands
 
@@ -639,11 +640,11 @@ Placement refuses a yielded entry when the identity of its holding directory, or
 ### Placement interface
 
 ```text
-handfest_check_placement ROOT... -- hook CLIENT_PATH
-handfest_check_placement ROOT... -- mcp CLIENT_PATH HANDFEST_MCP_PROGRAM
+handfest_check_placement ROOT... -- hook CLIENT_PATH -- PRIVATE_FILE...
+handfest_check_placement ROOT... -- mcp CLIENT_PATH HANDFEST_MCP_PROGRAM -- PRIVATE_FILE...
 ```
 
-The kind is one of `hook` and `mcp`. Any other form, including the earlier `-- PROGRAM`, refuses. At least one root is required and each must be a directory. `CLIENT_PATH` is the search path of the client that will start the programs. It is `"$PATH"` when the client is started from this shell. Otherwise the operator states it from the client's own environment. An operator who does not know it stops.
+The kind is one of `hook` and `mcp`. Any other form, including the earlier `-- PROGRAM` and a call without the second `--`, refuses. At least one root is required and each must be a directory. The private files are the same list as the staging check's `private_files`, and the published blocks of the guide and of the Codex and dsh READMEs pass `"${private_files[@]}"`. An empty list, or a listed file that does not resolve to one single regular file, refuses. The guide and `plugins/README.md` say so where they describe the check. `CLIENT_PATH` is the search path of the client that will start the programs. It is `"$PATH"` when the client is started from this shell. Otherwise the operator states it from the client's own environment. An operator who does not know it stops.
 
 | Walked spelling | `hook` | `mcp` |
 | --- | --- | --- |
@@ -657,7 +658,7 @@ The kind is one of `hook` and `mcp`. Any other form, including the earlier `-- P
 
 To find a command, split `CLIENT_PATH` on `:` and take the directories in order. Every one up to the one that holds the command must be absolute, so an empty or relative entry ahead refuses. Walk the directory and command name together by the [traversed entry rule](#traversed-entry-rule), which refuses a missing directory or command that could be created in a writable root. The first directory holding a regular file with execute permission ends the search. Finding none refuses.
 
-The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Every refusal is `adoption.placement.exposed`. The check reads metadata and link targets, writes nothing and starts nothing.
+The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Each root must also be [kept apart](#protected-directories) from every protected directory. On Linux every mount point that the mount table lists below a root must be kept apart in the same way, and an unreadable, empty or malformed table refuses. Every refusal is `adoption.placement.exposed`. The check reads metadata, link targets and the mount table, writes nothing and starts nothing.
 
 The adopted text is unchanged: the hook command and template paths use the selected spelling.
 
@@ -685,23 +686,66 @@ The guidance keeps `PATH` and the `HANDFEST_` settings out of `settings.local.js
 - A writable root or mount that was not listed, and a mount that shows part of a listed root under another path.
 - A second hard link to a listed program placed inside a writable root.
 - The interpreter and shell that run the check.
+- What [stays unseen](#mounts-and-paths-that-stay-unseen) of mounts and private trees.
 - Programs it is not given: the client, the MCP upstream command, and system libraries and modules.
 - A search path or environment that the client changes after it starts, including from other settings files.
 - Other environment settings that make the shell or a program load further files, such as `BASH_ENV` or `LD_PRELOAD`. The hook starts `python3 -I`, which ignores Python's own variables.
 
 The rule that every trusted executable lies outside every writable root still applies to all of these.
 
+### Protected directories
+
+One function in the adoption block computes what staging and placement keep away from the agent. Its inputs are the physical selected home, the user's `HOME`, the listed private files and, for staging, the confirmed executable. It reads metadata only.
+
+| Set | Members |
+| --- | --- |
+| Areas | The selected home and `$HOME/.handfest`. The `state`, `mandates`, `hooks`, `templates` and `public` entries of each of those homes. `$HOME/.config/systemd/user`. Each that exists is resolved physically, so a linked child stands for its target. |
+| Holders | For each listed private file, the physical directory of the name as listed and the directory of the file it resolves to. |
+| Files | Each listed private file, resolved. It must be one single regular file. |
+| Programs | The confirmed executable, resolved. Staging only. Placement has its own program rules. |
+
+A name is absent only when its metadata says that it, or a directory on the way, does not exist. Any other failure refuses, and so does a dangling link.
+
+Two identity sets follow.
+
+- **Above:** every area, holder, file and program, and every directory above each of them.
+- **Inside:** every area and holder, and every entry below an area. Areas are walked without following links. Holders are not walked. An area that cannot be walked completely, including an entry that vanishes during the walk, refuses.
+
+A directory is **kept apart** when its own identity is not in Above, and neither it nor any directory above it is in Inside. The first part refuses a directory that is, or holds, something protected. The second refuses a directory that is, or lies below, a home, a protected directory, anything in an area or the directory of a listed file. Staging applies this to the shared directory. Placement applies it to every writable root and, on Linux, to every mount point below one, directory or file. Higher directories above a listed file are not part of Inside, since they include the filesystem root.
+
+Identity, not the path, decides. A directory that a mount shows elsewhere therefore refuses with the identity of its source. No product setting names, adds or removes a protected directory.
+
 ### Staging identity and mounts
 
-`handfest_check_staging` keeps its operands and outputs. After the display checks and the shared directory's resolution and disjointness, the order is:
+`handfest_check_staging` keeps its operands and outputs. The wrapper passes `$HOME` where it passed `$HOME/.handfest`. The order is:
 
-1. `adoption.staging.private`: require at least one private file. Each resolves and is a single regular file. The forbidden identities are those of each file and every directory above it, the selected home, and the default home where it exists. Refuse a shared directory that has one.
-2. `adoption.staging.shared`: on Linux read `/proc/self/mountinfo` as bytes. An unreadable, empty or malformed table refuses. Take the fifth field of each line, decode its three-digit octal escapes, and refuse a point that begins with the shared directory's bytes and `/`.
-3. Walk the directory. Each entry must not be a link and must be on the shared directory's device (`adoption.staging.shared`), and must not have a forbidden identity (`adoption.staging.private`). Refuse before descending into it.
+1. `adoption.staging.display`: the existing display rules.
+2. `adoption.staging.shared`: the shared directory resolves, is not `/` and is disjoint from the selected home and an existing default home, as today.
+3. `adoption.staging.private`: require at least one private file, build the two sets and require the shared directory to be kept apart.
+4. `adoption.staging.shared`: on Linux read `/proc/self/mountinfo` as bytes. An unreadable, empty or malformed table refuses. Take the fifth field of each line, decode its three-digit octal escapes, and refuse a point that begins with the shared directory's bytes and `/`.
+5. Walk the directory. Each entry must not be a link and must be on the shared directory's device (`adoption.staging.shared`), and its identity must be in neither Above nor Inside (`adoption.staging.private`). Refuse before descending into it. A second hard link to a file of a home is refused here, because that file is Inside.
 
-The guide states that the check refuses overlap with the selected home and an existing default home, a link or an entry on another device inside, a shared directory or walked entry that is by identity a listed private file, a directory above one or either home, on Linux every mount point the kernel's table lists inside, and names the approver cannot display safely. On other systems a mount from the same filesystem that shows none of the listed files, their directories or a home cannot be detected, so the guide says to mount nothing inside. The check sees this shell's mounts at this moment only and reads no private file.
+One reader of the mount table serves this check and placement.
+
+The guide states that the check refuses: a shared directory that is, lies in, holds or shows a Handfest home, a `state`, `mandates`, `hooks`, `templates` or `public` directory of the selected or default home, the user unit directory or the directory of a listed private file; a directory inside an area shown as the shared directory or above it; a link or an entry on another device inside; an entry inside that is by identity something protected, anything in an area, or a listed file or a directory above one; on Linux every mount point the kernel's table lists inside; and names the approver cannot display safely. It states what [stays unseen](#mounts-and-paths-that-stay-unseen). The check sees this shell's mounts at this moment only and reads no private file. The guide asks the operator to keep each listed file in a private directory of its own.
 
 The product has no setting for the table path, the platform or an identity. Trials supply them by editing a disposable copy of the published block, and a real bind mount runs inside `unshare` where the host permits it.
+
+### Mounts and paths that stay unseen
+
+The guide lists these beside both checks and claims nothing about them.
+
+| Unseen | Staging | Placement |
+| --- | --- | --- |
+| A mount or directory made after the check, and a mount that only another mount namespace sees, such as a container or sandbox that the client starts. | Yes | Yes |
+| A Handfest home other than the selected one and an existing default one. | Yes | Yes |
+| A part of a private tree that the list does not reach: a directory or file that is no listed file, no directory holding one and no directory above one. A mount of another subdirectory of a key directory is accepted. | Yes | Yes |
+| Directories the check is not told about: that of a saved client or settings file, of temporary working copies and of a key that was not listed. Listing a private client configuration makes its directory a holder. | Yes | Yes |
+| A filesystem that shows the same files under other identities, such as a FUSE or network mount of a home, when the shared directory, a writable root or a directory above one is that mount. | Yes | Yes |
+| Without a mount table, as on macOS: a mount inside that shows nothing of the two identity sets. | Inside the shared directory | Any mount inside a writable root, since placement does not walk roots |
+| A writable root that holds the source of a mount which a home or private directory shows, without being that source or lying below it. | No, the walk meets the source | Yes |
+| A second hard link, inside a writable root, to a file of a home or to a listed program. | Only for a program other than the confirmed executable | Yes |
+| A writable root or mount that was not listed. Mount points below a listed root are compared on Linux only. | Not applicable | Yes |
 
 ### Joined revocation blocks
 
@@ -724,7 +768,8 @@ A new JSON file has no state before, so it must hold no top-level setting outsid
 
 - The guide's Section 2 says that Options A and F call functions of Section 7, to be loaded first: the checked operator procedure and the adoption checks. The Section 3 loading sentence names both.
 - `plugins/README.md` step 6 loads `plugins/profile-reader.bash` and both Section 7 blocks before `handfest_refresh`.
-- Every setup step that reads a key ID joins it to `init` with `&&`: guide Options B, C and E and `plugins/README.md` step 3, which shows the software key and SSH form joined and names the other options in prose.
+- Step 3 of the Codex and dsh READMEs says what to load before steps 4 and 5 and the kill-switch block: the two assignments, `plugins/profile-reader.bash` of the trusted checkout and both Section 7 blocks, linked by name as the [checked operator procedure](../../../docs/guides/quickstart.md#checked-operator-procedure) and the [adoption checks](../../../docs/guides/quickstart.md#adoption-checks). Step 5 names `private_files` beside `writable_roots` and `handfest_mcp_bin`, set as in Section 5.
+- Each of the six signer options and step 3 of `plugins/README.md` stops before `init` when the key ID read fails. Options A, D and F are joined already. Options B, C and E and README step 3 get the `&&`. README step 3 shows the software key and SSH forms joined and names the other options in prose.
 
 ### Proof modules
 

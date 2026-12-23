@@ -98,7 +98,7 @@ A further probe on the planning host made a home with a marker at the reserved n
 
 ## Residual correction decisions
 
-These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d). The important tradeoff is in placement and staging: both now refuse setups they accepted before, and placement asks the operator for one more input, the client's search path. In return an adopted command cannot be redirected through an entry that the agent can write, whatever spelling the operator kept, and the published statements claim no more than the check establishes. [Contracts](contracts/README.md#residual-correction-interfaces) · [Proof](quickstart.md#residual-correction-proof)
+These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d) and the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a). The important tradeoff is in placement and staging: both now refuse setups they accepted before, and placement asks the operator for two more inputs, the client's search path and the private file list. A key kept directly in `$HOME` now has to move. In return an adopted command cannot be redirected through an entry that the agent can write, whatever spelling the operator kept, a mount of part of a home cannot pass as a shared directory or writable root, and the published statements claim no more than the check establishes. [Contracts](contracts/README.md#residual-correction-interfaces) · [Proof](quickstart.md#residual-correction-proof)
 
 **Placement.** Walk every traversed entry of the spelled home and programs with the reader's existing metadata walk, made into one generator, and refuse by the identity of each entry's holding directory.
 
@@ -110,13 +110,37 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 | Read the search path inside the check instead of taking it as an operand | One operand fewer. A client started by another process has another search path, and the check would report on the wrong one without saying so. |
 | Write a second walk inside the adoption block | Leaves the reader source untouched. Two path walks would have to agree on links, `..` and limits, which the house rules forbid for a security invariant. |
 
-**Staging.** Compare identities and, on Linux, the kernel's mount table.
+**Protected directories.** Compute one set for staging and placement: both homes with their managed and `public` directories, the user unit directory, the directories of listed private files and every entry below the homes and the unit directory. Refuse by identity.
 
 | Alternative | Tradeoff |
 | --- | --- |
-| Identity comparison only | Portable. It misses a mount of a directory that holds no listed file, such as another part of a private directory tree. |
+| Name only `state`, `mandates`, `hooks` and `templates` | The ruling's minimum and the smallest change. A mount of a subdirectory of `mandates`, or a hard link to the ledger inside the shared directory, would still pass. |
+| Walk the homes but name no directory | Shorter. A managed directory that is a link, as a legacy default home may have, would not be followed to its target. |
+| Walk the key directories as well | Catches a mount of any part of a key directory. A key listed directly in `$HOME` would walk the whole home directory and refuse on any unreadable entry, so these directories are compared by identity only and the rest is named as unseen. |
+| Refuse every file with a second link inside the shared directory | No walk of the homes is needed for links. It refuses ordinary projects, such as a local Git clone, and catches no mount. |
+| Read which part of a filesystem each mount shows from the fourth mount table field | The ruling allows it in addition. It would reach a mount of an unlisted part of a key directory, on Linux only, and needs path mapping inside each filesystem, which differs for subvolumes. Identity comparison is required in any case, so this is not adopted and the case is listed as unseen. |
+| Give placement the list through a Bash array it reads by name | One operand fewer. A forgotten or misspelled array would silently narrow the check. The list is an operand after a second `--`, and an empty one refuses. |
+
+**Mounts.** On Linux keep the kernel's mount table.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Identity comparison only | Portable. It misses a mount inside the shared directory of a directory that matches nothing. |
 | Mount table only | Misses a private file or home that is the shared directory's own entry under another name, and does nothing outside Linux. |
 | Refuse staging on systems without a mount table | Closes the gap outright and removes a supported platform. The requirement asks for refusal where mounts can be detected and a plain statement where they cannot. |
+| Leave mounts below a writable root to the operator's list alone | The guide already asks for every mount. The table is at hand for staging, so placement compares those points too, at the cost of one more row of trials. It refuses a point it cannot inspect. |
+
+**Other directories the guide protects.** Design read the guide, the plugin READMEs and the adoption block for further ones.
+
+| Directory or file | Treatment |
+| --- | --- |
+| `public` below a home (Section 6.3) and `~/.config/systemd/user` (Section 3) | Protected areas |
+| The private key directory of Option A, SSH, PIV and OpenPGP handle directories and the agent file's directory | Holders of listed files |
+| The ledger, socket, reader record, publication evidence, policy maps, biometric descriptor and profile | Inside a home, found by the walk |
+| A private client configuration with a credential (Section 5) | The guide protects the file, not a directory. Listed as unseen unless the operator lists the file |
+| Temporary working copies for client, unit and settings edits | No fixed location. Their complete text is shown before publication. Listed as unseen |
+| Trusted executables | Placement already compares each walked program. Staging adds the confirmed executable |
+| Installed skill directories and the trusted checkout | The guide asks no protection for them and they are not private. The agent often works in the checkout |
 
 **Codex comparison.** Name exactly what is compared. `tomllib` would compare the whole file and would raise the Python floor from 3.10 to 3.11 for every adoption. A hand-written TOML reader would be a second parser for a format the project does not own. The operator already reviews the complete text before publication.
 
@@ -137,4 +161,9 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 
 ### Observations behind these decisions
 
-The observations on the merged tree are recorded with each [integration recheck](plan.md#integration-rechecks). `unshare --map-root-user --mount` fails in the design sandbox, so design made no real bind mount. The staging comparison of device numbers was read from the guide's adoption block, and the reviews' reproduction of the placement gap was read from their records. Design ran no new reproduction of either finding and no new trial.
+The observations on the merged tree are recorded with each [integration recheck](plan.md#integration-rechecks). For this design:
+
+- `git diff b42b2d8 186f17c` outside `specs/` shows one approver test and the four HF-106 files, so no plugin, guide or product source changed. The review packet names none of the twenty-seven manifest paths, the tree holds no committed symbolic link and the pinned procedure digest equals the guide's block. There is no Rust toolchain here, and design built nothing.
+- A scratch prototype of the two identity sets, not product code, refused supplied identities of each managed and `public` directory, both homes, the unit directory, a key directory and a deeper `mandates` directory in the shared directory, above it, inside it and as a writable root. It also refused a hard link to a ledger, a linked `hooks` target and a shared directory holding the program. It accepted an ordinary directory and root. The prototype and its output are untracked under `.brokkr/state/hf904/design-8759012e/`.
+- This sandbox has a real bind mount of `/usr/bin` at `/bin` with one identity for both. With `/usr` taken as the home, the home overlap rule alone accepted `/bin`, and the protected directory rule with `/usr/bin` protected refused it. No Handfest home was mounted.
+- `unshare --map-root-user --mount` fails here, so design made no mount of its own. Design ran no new reproduction of the placement or revocation findings and no trial of a product block.
