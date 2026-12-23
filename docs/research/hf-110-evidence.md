@@ -631,6 +631,12 @@ KILLED | staged file kept after a commit that persisted nothing | ran 2 | write:
 
 The 140 mutations of the earlier delivery, [listed below](#mutations), were applied again at `427be33`, whose production code is that of the evidence revision. 139 failed their test. "Covered position counts as own" survived `checkpoint_repair_tests` again, for the reason given there, and its unit case fails under it. Removing the capture script's refusal is under [HF-108 capture](#hf-108-capture-sc-027).
 
+### Acceptance criteria and changed paths
+
+The [mapping to the acceptance criteria](#acceptance-criteria-of-the-brief) and to [SC-001 to SC-025](#criteria) holds, and every test that it names passed at the evidence revision. SC-026 to SC-028 are above, SC-028 with the layout refusals: `layout_refusals_are_one_line_in_every_command`, `trust_choice_comes_before_the_layout_refusal`, the three `transition_required_tests` and `documentation_states_open_limits`.
+
+Every path that this run changed is in `repos.yaml`. Against `6264fec` one path is not: `crates/handfest-ledger/src/sqlite_eval.rs`, which HF-108 had added and the merge `01288f3` removed when it joined the two evaluation transactions in `write.rs`. That removal was in the starting commit.
+
 ### Restated expectations against `6264fec`
 
 A comparison of every `#[test]` name with `6264fec` finds five that are gone. Each was renamed or restated, none was dropped, and no test, assertion or timeout was relaxed, ignored, serialized or retried. The [earlier list](#restated-expectations) holds for the rest.
