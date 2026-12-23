@@ -8,6 +8,7 @@ use handfest_core::gate::{
     VerifiedFacts, VerifiedMandate,
 };
 use handfest_core::receipt::ReceiptV2;
+use handfest_core::select::actor_mismatch_reason;
 use handfest_core::trust::{TrustBinding, TrustDenial, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{
@@ -227,10 +228,7 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
         if request.actor_key != self.actor_key {
             let denial = self.record_pre_gate_denial(
                 request,
-                format!(
-                    "request actor_key '{}' does not match engine actor_key '{}'",
-                    request.actor_key, self.actor_key
-                ),
+                actor_mismatch_reason(&request.actor_key, &self.actor_key),
                 now,
             )?;
             let decision = GateDecision::Deny {
