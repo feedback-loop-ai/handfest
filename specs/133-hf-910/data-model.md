@@ -138,7 +138,7 @@ Invariants:
 3. The registry's numbers equal the lengths of the slot's lists. Both change only while the slot is held and under the registry mutex.
 4. A thread holds at most one slot, and never waits for a slot while holding the registry mutex.
 5. Slot references are cloned only under the registry mutex. A slot is removed only when its lists are empty and no other reference exists, so one inode has at most one slot in use.
-6. The capacity check counts retained descriptors plus reserved places. The pool is at most 64 plus the raw accesses in flight, which a path swapped during an access, or a writer becoming pending between check and decision, can reach.
+6. The capacity check counts retained descriptors plus reserved places. The pool is at most 64 plus the raw accesses in flight, not counting files handed to the closing thread, which a path swapped during an access, or a writer becoming pending between check and decision, can reach.
 
 Which descriptor is retained is unchanged: whenever `active_writers > 0`, the inode is counted or already retained. An open reader's journal descriptor goes to the second list instead.
 
@@ -147,9 +147,20 @@ Which descriptor is retained is unchanged: whenever `active_writers > 0`, the in
 | Journal, `Reader` | reuse a descriptor of that inode from either list; else open without a capacity check |
 | Journal, `Open`, and every ledger header | reuse from the capped list; else the capacity check; else reuse from the other list; else reserve, if it will retain, and open |
 
-Release: before a journal raw open, for each inode on that journal's device that retains a descriptor and is not counted, one at a time and skipping a busy slot: if none of its descriptors has a link and it is still uncounted, they are closed.
+Release: before a journal raw open, for each inode on that journal's device that retains a descriptor and is not counted, one at a time and skipping a busy slot: if none of its descriptors has a link and it is still uncounted, they leave the registry and go to the closing thread.
 
-Drain: when a dropped handle or a failed pending writer leaves no writer and no count, each slot is taken in turn, skipping a busy one. Under the slot the drain rechecks that there is still no writer and no count, stops if either exists, and closes that slot's descriptors.
+Closing thread, one per process (`ledger-close`), behind a queue of 64 files. It takes the slot of each file's inode, retains the descriptors again in `deferred_fds` if a handle counts the inode by then, and otherwise closes them. Without a thread, or with a full queue, the releasing call closes them under the slot it holds. The cap does not count a file from the hand-over on: at most 64 wait and one is being closed.
+
+| Descriptor | Closed by |
+| --- | --- |
+| opened by an access and not retained | that access, under the slot |
+| retained, file deleted, found by a journal probe | the closing thread; the probing call without a thread or with a full queue |
+| retained when the last handle or a failed pending writer goes, deleted or not | the dropping thread, before the drop returns |
+| inode unknown because its `fstat` failed | nobody while the process runs |
+
+The closing thread was added to this model by the operator's amendment of 2026-12-23 ([plan](plan.md#descriptor-registry-without-disk-calls)).
+
+Drain: when a dropped handle or a failed pending writer leaves no writer and no count, each slot is taken in turn, skipping a busy one. Under the slot the drain rechecks that there is still no writer and no count, stops if either exists, and closes that slot's descriptors itself.
 
 A descriptor is used by one thread at a time, so it is rewound and read as before. Platforms without retained descriptors have no slots.
 

@@ -626,6 +626,44 @@ fn open_readers_probe_in_flight_reserves_no_place() {
     assert_eq!(deferred(reg), MAX_DEFERRED_FDS);
 }
 
+/// A new open that reads a journal through an open reader's descriptor opens nothing, so while it is in
+/// flight the last place stays free for another open.
+#[test]
+fn new_open_that_reuses_an_open_readers_journal_reserves_no_place() {
+    let dir = TempDir::new().unwrap();
+    let (reg, _writer) = one_place_left(&dir);
+    let journal = &plant_clean_journal(&dir.path().join("a.sqlite"));
+    let other = &database(&dir, "b.sqlite");
+    probe_rollback_journal_once(reg, journal, ReadCaller::Reader).unwrap();
+    assert_eq!(
+        reg.lock().unwrap().reader_journal_fds.get(&inode(journal)),
+        Some(&1),
+        "the reader's descriptor is kept outside the cap"
+    );
+    thread::scope(|scope| {
+        let (door, held) = held_call();
+        let probe = start(scope, move || {
+            let open = |_: &Path| panic!("the kept descriptor must be used");
+            let fstat = |file: &File| {
+                door.hold();
+                file.metadata()
+            };
+            probe_rollback_journal_open_with(reg, journal, false, ReadCaller::Open, open, fstat)
+        });
+        held.wait_until_entered();
+        let opened = start(scope, move || {
+            open_read_only_guarded_in(reg, other, |_| Ok(()))
+        });
+        finished(&opened, "a new open beside the probe").unwrap();
+        assert!(probe.try_recv().is_err(), "the probe must still be held");
+        drop(held);
+        let probe = finished(&probe, "the released probe").unwrap();
+        assert_eq!(probe, JournalProbe::Clean);
+    });
+    assert_eq!(deferred(reg), MAX_DEFERRED_FDS);
+    assert_eq!(reg.lock().unwrap().reserved, 0);
+}
+
 #[test]
 fn release_closes_unlinked_descriptors_of_the_probed_device_only() {
     let reg = registry();

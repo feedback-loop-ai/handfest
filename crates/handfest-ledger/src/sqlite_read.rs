@@ -38,7 +38,9 @@ impl SqliteLedger {
     /// handle (see [`SqliteLedger`]). The 5 s includes the time writers spend syncing, so where one
     /// sync takes about 100 ms or more, healthy contention can exceed it. A ledger still blocked then
     /// is [`LedgerError::Storage`] starting `ledger busy:`. A journal that stays abandoned for 500 ms
-    /// is [`LedgerError::Integrity`] and requires recovery.
+    /// is [`LedgerError::Integrity`] and requires recovery. Closing deleted files is not counted, and a
+    /// refused open that was the process's last handle does it before it returns (see
+    /// [`SqliteLedger`]).
     ///
     /// If a journal's writer is not established (no lock table, a PID namespace other than the
     /// initial one, or a table without this reader's own lock), the open waits for that journal to

@@ -59,6 +59,11 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// The 5 s includes the time other writers spend syncing to disk. Where one sync takes about 100 ms
 /// or more, healthy contention can exceed the limit and is then reported as `ledger busy:`.
 ///
+/// A call can also return late because it closes a file that has been deleted, which a busy disk can
+/// hold up. That happens in a refused open that was the process's last handle, since it closes every
+/// descriptor still kept, and in a process with no writable handle when a writer deletes its journal
+/// while the call reads it.
+///
 /// | A read-only call meets | Result |
 /// | --- | --- |
 /// | a writer that does not block readers, or releases within 5 s | the committed snapshot |

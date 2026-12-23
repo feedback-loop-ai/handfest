@@ -630,7 +630,7 @@ fn two_waits_that_follow_one_another_share_one_bound() {
 }
 
 /// Without a free descriptor SQLite requires a rollback of journals that it reads through otherwise.
-/// The reader still holds a descriptor of the journal, so only the gate's own check can notice.
+/// The process still holds a descriptor of the journal, so only the gate's own check can notice.
 #[cfg(unix)]
 mod shortage {
     use std::process::Command;
@@ -662,7 +662,7 @@ mod shortage {
         true
     }
 
-    fn assert_shortage_is_reported(journal: &[u8]) {
+    fn assert_shortage_is_reported(caller: ReadCaller, journal: &[u8]) {
         let fx = Fixture::new();
         // An idle writable handle holds no lock, and makes the probe retain its descriptor.
         let _idle = SqliteLedger::open(fx.dir.path().join("idle.sqlite")).unwrap();
@@ -673,7 +673,7 @@ mod shortage {
         let taken: Vec<_> = std::iter::from_fn(|| fs::File::open("/dev/null").ok()).collect();
         assert!(!taken.is_empty());
         let started = Instant::now();
-        let refused = read();
+        let refused = fx.rows(caller, |_| Ok(WriterLock::Unprovable));
         let elapsed = started.elapsed();
         drop(taken);
         let expected = format!(
@@ -693,7 +693,7 @@ mod shortage {
     fn zeroed_magic_journal_is_not_reported_as_recovery_when_no_descriptor_is_free() {
         let name = "zeroed_magic_journal_is_not_reported_as_recovery_when_no_descriptor_is_free";
         if !ran_in_a_child_with_few_descriptors(name) {
-            assert_shortage_is_reported(&unsynced_journal(7));
+            assert_shortage_is_reported(ReadCaller::Reader, &unsynced_journal(7));
         }
     }
 
@@ -701,7 +701,23 @@ mod shortage {
     fn zero_bytes_journal_is_not_reported_as_busy_when_no_descriptor_is_free() {
         let name = "zero_bytes_journal_is_not_reported_as_busy_when_no_descriptor_is_free";
         if !ran_in_a_child_with_few_descriptors(name) {
-            assert_shortage_is_reported(&[0; 28]);
+            assert_shortage_is_reported(ReadCaller::Reader, &[0; 28]);
+        }
+    }
+
+    #[test]
+    fn new_open_reports_the_shortage_beside_a_zeroed_magic_journal() {
+        let name = "new_open_reports_the_shortage_beside_a_zeroed_magic_journal";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Open, &unsynced_journal(7));
+        }
+    }
+
+    #[test]
+    fn new_open_reports_the_shortage_beside_a_zero_bytes_journal() {
+        let name = "new_open_reports_the_shortage_beside_a_zero_bytes_journal";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Open, &[0; 28]);
         }
     }
 }
