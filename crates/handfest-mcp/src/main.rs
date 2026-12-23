@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::AnchorRegistry;
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_ledger::SqliteLedger;
@@ -224,7 +224,11 @@ fn parse_upstream_command(upstream: &[String]) -> Result<(&str, &[String]), Star
     Ok((cmd.as_str(), args))
 }
 
-fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, SqliteLedger>, StartupError> {
+/// The ledger this program decides on. It authenticates every stored revocation with the default
+/// registry, the same selection that verifies the startup files; there is no flag to change it.
+type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
+
+fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, HostLedger>, StartupError> {
     let actor_key = KeyId::parse(&cli.actor_key).map_err(|err| {
         StartupError::CliArgs(format!("invalid --actor-key '{}': {err}", cli.actor_key))
     })?;
@@ -248,12 +252,14 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, SqliteLedger>, Startu
             }
             other => StartupError::PolicyInvalid(format!("failed to load --policy-map: {other}")),
         })?;
-    let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        StartupError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
-    })?;
+    let ledger = SqliteLedger::open(&cli.ledger)
+        .map_err(|err| {
+            StartupError::LedgerOpen(format!(
+                "failed to open ledger '{}': {err}",
+                cli.ledger.display()
+            ))
+        })?
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
     McpProxy::from_chain_files(cli.chain.clone(), actor_key, policy_map, ledger, clock)
         .map(|proxy| proxy.with_revocations(verified_revocations))

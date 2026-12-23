@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::ValueEnum;
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
     ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
@@ -144,8 +145,11 @@ pub(crate) struct WitnessedEvalContext<'a> {
 
 /// Evaluates `ctx.request` against `ctx.verified` and records the receipt, optionally anchoring
 /// `Permit` checkpoints via `ctx.witness_mode`.
+///
+/// `ledger` carries the adapter that authenticates its stored revocations, so the decision and an
+/// enclosing witness ledger both refuse a record that fails.
 pub(crate) fn evaluate_with_witness(
-    mut ledger: SqliteLedger,
+    mut ledger: SqliteLedger<AnchorRevocationAuthenticator>,
     ctx: &WitnessedEvalContext<'_>,
 ) -> Result<(Verdict, DecisionReceipt), String> {
     match ctx.witness_mode {

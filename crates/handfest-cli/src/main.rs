@@ -16,10 +16,12 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use clap::{Parser, Subcommand};
-use handfest_anchors::{verify_chain, Ed25519Keypair, SignedMandate};
+use handfest_anchors::{
+    verify_chain, AnchorRevocationAuthenticator, Ed25519Keypair, SignedMandate,
+};
 use handfest_core::ast::{is_valid_timestamp, parse_rfc3339_utc, KeyId};
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
-use handfest_core::gate::{check_chain_revocations, ActionRequest, RevocationSnapshot};
+use handfest_core::gate::{check_chain_revocations, ActionRequest};
 use handfest_core::lattice::subsumes;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger};
@@ -31,8 +33,8 @@ use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
 use crate::policy_check::resolve_policy_map_request;
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{
-    load_and_verify_revocations, run_revoke_cli, utc_unix_seconds,
-    verify_stored_revocations_signatures, RevokeCliArgs,
+    load_and_verify_revocations, load_verify_revocations, run_revoke_cli, utc_unix_seconds,
+    RevokeCliArgs,
 };
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
 use crate::witness::{
@@ -601,7 +603,8 @@ fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
     } else {
         SqliteLedger::open(&args.ledger)
             .map_err(|err| format!("failed to open ledger '{}': {err}", args.ledger.display()))?
-    };
+    }
+    .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let eval_ctx = WitnessedEvalContext {
         ledger_path: &args.ledger,
         witness_mode: args.witness,
@@ -638,29 +641,6 @@ fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
             Ok(ExitCode::FAILURE)
         }
     }
-}
-
-fn load_verify_revocations(
-    revocation_paths: &[PathBuf],
-    ledger_path: Option<&Path>,
-) -> Result<RevocationSnapshot, String> {
-    let mut revocations =
-        load_and_verify_revocations(revocation_paths).map_err(|err| err.to_string())?;
-    if let Some(lp) = ledger_path {
-        let ledger = SqliteLedger::open_read_only(lp)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
-        let stored = ledger
-            .list_stored_revocations()
-            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
-        let freshly_verified =
-            verify_stored_revocations_signatures(&stored).map_err(|err| err.to_string())?;
-        for (revocation_id, verified) in freshly_verified {
-            revocations
-                .insert(verified)
-                .map_err(|err| format!("invalid stored revocation {revocation_id}: {err}"))?;
-        }
-    }
-    Ok(revocations)
 }
 
 fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {

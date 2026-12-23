@@ -39,6 +39,11 @@ pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 pub const HANDFEST_DENIED_ERROR_CODE: i32 = -32001;
 
 /// Fail-closed MCP stdio JSON-RPC 2.0 proxy enforcing a verified `HANDFEST v1` mandate chain.
+///
+/// The proxy adds no verifier of its own for stored revocations. A verifier given to
+/// [`Self::from_chain_files_with_verifier`] verifies the chain files; the caller must also bind it
+/// to the ledger passed here (`SqliteLedger::with_revocation_authenticator`). An unbound
+/// [`SqliteLedger`] that holds a stored revocation refuses calls and `tools/list`.
 pub struct McpProxy<C: Clock, L: ReceiptLedger = SqliteLedger> {
     pub(crate) engine: GateEngine<C, L>,
     pub(crate) policy_map: CompiledPolicyMap,

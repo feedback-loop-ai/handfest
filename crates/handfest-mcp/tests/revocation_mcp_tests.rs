@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use handfest_anchors::{verify_revocation, Ed25519Keypair};
+use handfest_anchors::{verify_revocation, AnchorRevocationAuthenticator, Ed25519Keypair};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
@@ -102,7 +102,9 @@ fn mcp_proxy_enforces_live_ledger_revocation_and_hides_tools() {
     let verified_rev = verify_revocation(&signed_rev).unwrap();
     let rev_id_str = verified_rev.ast.revocation_id().to_string();
 
-    let ledger = SqliteLedger::open(&db_path).unwrap();
+    let ledger = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let mut proxy = McpProxy::new(
         verified_chain,
         agent.key_id(),
@@ -386,7 +388,9 @@ mod duplicate_cutoffs {
         );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("proxy.sqlite");
-        let mut ledger = SqliteLedger::open(&path).unwrap();
+        let mut ledger = SqliteLedger::open(&path)
+            .unwrap()
+            .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
         ledger
             .record_revocation(&stored, &signed.signature_hex)
             .unwrap();

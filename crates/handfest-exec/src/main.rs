@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::AnchorRegistry;
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_exec::{
@@ -177,9 +177,13 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
     }
 }
 
+/// The ledger this program decides on. It authenticates every stored revocation with the default
+/// registry, the same selection that verifies the startup files; there is no flag to change it.
+type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
+
 fn build_proxy(
     cli: &Cli,
-) -> Result<ExecProxy<RuntimeClock, SqliteLedger, OsCommandExecutor>, CliError> {
+) -> Result<ExecProxy<RuntimeClock, HostLedger, OsCommandExecutor>, CliError> {
     let signed_chain = load_signed_mandates_files(&cli.chain).map_err(map_envelope_load_error)?;
     let verifier = AnchorRegistry::default_registry();
     let verified_chain = verify_mandate_chain_with(&verifier, &signed_chain).map_err(|err| {
@@ -212,12 +216,14 @@ fn build_proxy(
         ))
     })?;
 
-    let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        CliError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
-    })?;
+    let ledger = SqliteLedger::open(&cli.ledger)
+        .map_err(|err| {
+            CliError::LedgerOpen(format!(
+                "failed to open ledger '{}': {err}",
+                cli.ledger.display()
+            ))
+        })?
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
     let engine = GateEngine::new(verified_chain, actor_key, ledger, clock)
         .map(|engine| engine.with_revocations(verified_revocations))

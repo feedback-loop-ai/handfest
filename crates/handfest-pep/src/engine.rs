@@ -37,6 +37,12 @@ pub struct PreGateDenial {
 
 /// Transport-agnostic fail-closed authorization engine over a verified mandate chain,
 /// tamper-evident [`ReceiptLedger`], and [`Clock`].
+///
+/// The engine reads stored revocations only through the ledger it is given, both for decisions and
+/// for discovery ([`Self::check_revocation_status`], [`Self::is_chain_active`]). A
+/// [`SqliteLedger`] authenticates every stored revocation inside the deciding transaction with the
+/// authenticator the caller attached to it. Without one it refuses a ledger that holds any stored
+/// revocation, and the engine returns that refusal as `PepError::Ledger`.
 pub struct GateEngine<C: Clock, L: ReceiptLedger = SqliteLedger> {
     verified_chain: Vec<VerifiedMandate>,
     chain_ids: Vec<MandateId>,
