@@ -33,6 +33,60 @@ fn protected_refusal_variants_retain_their_wire_codes() {
     }
 }
 
+/// Every reason of a profile-aware refusal with its byte, those no built mandate can reach included.
+#[test]
+fn every_profiled_reason_has_the_code_of_the_same_failure() {
+    use crate::gate::ChainStructureError;
+    use crate::profile::ProfileRefusalCode as Reason;
+
+    let table = super::support::codes::REFUSAL_TABLE;
+    let named = |byte: u8| table.iter().find(|row| row.0 == byte).unwrap();
+    for (reason, byte) in [
+        (Reason::UndeclaredAction, 31),
+        (Reason::UndeclaredResourceKind, 32),
+        (Reason::IncompatibleActionResource, 33),
+        (Reason::ResourceOutOfScope, 34),
+        (Reason::FactMissing, 35),
+        (Reason::DuplicateObservation, 36),
+        (Reason::FactUnverified, 37),
+        (Reason::FactUnknown, 38),
+        (Reason::FactProducer, 39),
+        (Reason::FactProfile, 40),
+        (Reason::FactResource, 41),
+        (Reason::FactValue, 42),
+        (Reason::FactType, 43),
+        (Reason::FactUnit, 44),
+        (Reason::FactFuture, 45),
+        (Reason::FactStale, 46),
+        (Reason::FactConflict, 47),
+        (Reason::ActionNotAllowed, 14),
+        (Reason::ResourceNotMatched, 15),
+        (Reason::PredicateFailed, 19),
+        (Reason::CallsOverflow, 20),
+        (Reason::CallsExhausted, 21),
+        (Reason::SumNegativeLimit, 22),
+        (Reason::SumNegativeDelta, 25),
+        (Reason::SumNegativeUsage, 26),
+        (Reason::SumOverflow, 27),
+        (Reason::SumExceeded, 28),
+    ] {
+        let evaluated = reason.to_v2_refusal_code();
+        assert_eq!(evaluated as u8, byte, "{reason:?}");
+        assert_eq!(evaluated.into_refusal_code(), named(byte).1, "{reason:?}");
+        // A code of its own spells the version 1 reason in its name.
+        if byte >= 30 {
+            let words = reason.as_str().split('_').map(|word| {
+                let (first, rest) = word.split_at(1);
+                first.to_uppercase() + rest
+            });
+            assert_eq!(words.collect::<String>(), named(byte).2, "{reason:?}");
+        }
+    }
+    let context = ChainStructureError::ProfileContextRequired { hop: 0 }.to_v2_refusal_code();
+    assert_eq!(context as u8, 30);
+    assert_eq!(context.into_refusal_code(), named(30).1);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     CountConv(CountSite, u64, Option<usize>),

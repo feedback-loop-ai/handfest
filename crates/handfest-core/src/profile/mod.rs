@@ -5,6 +5,7 @@
 //! and [`resolve_profiled_chain`] binds a verified chain to the one definition it pins.
 
 mod decode;
+mod observation;
 mod validation;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -13,11 +14,12 @@ use core::fmt;
 
 use crate::ast::{
     fmt_sha256_digest, is_valid_field_path, parse_sha256_digest, sha256_bytes, AstError,
-    ResourceSel, Scalar, ScalarKind,
+    ResourceSel, ScalarKind,
 };
 
 pub use decode::DefinitionError;
-pub(crate) use validation::check_request;
+pub use observation::{DuplicateObservation, ProfileFacts, ProfileObservation, Supplied};
+pub(crate) use validation::{check_request_vocabulary, check_required_facts};
 pub use validation::{
     preflight_profiled_drafts, resolve_profiled_chain, validate_profiled_grant, ProfileChainError,
     ProfileGrantError, ResolvedProfiledChain,
@@ -87,6 +89,10 @@ impl ProfileDigest {
         parse_sha256_digest(input)
             .map(Self)
             .map_err(|detail| ProfileDigestError { detail })
+    }
+
+    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 
@@ -173,6 +179,9 @@ pub struct FactDefinition {
     pub kind: ScalarKind,
     pub unit: Option<String>,
     pub producers: BTreeSet<String>,
+    /// Age in seconds from which an observation of this fact is refused, or `None` for no limit of
+    /// the definition. The limit of the host applies too, and the smaller one decides.
+    pub max_age_seconds: Option<u64>,
 }
 
 /// Validated vocabulary decoded from the exact bytes a [`ProfileRef`] pins.
@@ -310,84 +319,6 @@ impl ProfileRegistry {
     }
 }
 
-/// One observation whose producer the embedding host has authenticated.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileObservation {
-    pub value: Scalar,
-    pub unit: Option<String>,
-    pub producer: String,
-}
-
-/// Error returned when a host supplies the same field twice.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DuplicateObservation {
-    pub field: String,
-}
-
-impl DuplicateObservation {
-    /// Returns the stable machine-readable code of this failure.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        "profile_duplicate_observation"
-    }
-}
-
-impl fmt::Display for DuplicateObservation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.code())
-    }
-}
-
-impl core::error::Error for DuplicateObservation {}
-
-/// Per-request observations supplied by trusted embedding code.
-///
-/// Untrusted request data has no path to the verified form: a claim without authenticated
-/// provenance is recorded as unverified, whatever producer it names.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProfileFacts {
-    entries: BTreeMap<String, Option<ProfileObservation>>,
-}
-
-impl ProfileFacts {
-    /// Creates an empty observation map.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-        }
-    }
-
-    /// Records an observation from an authenticated producer.
-    pub fn insert_verified(
-        &mut self,
-        field: impl Into<String>,
-        observation: ProfileObservation,
-    ) -> Result<(), DuplicateObservation> {
-        self.insert(field.into(), Some(observation))
-    }
-
-    /// Records that a claim for `field` was present without authenticated provenance.
-    pub fn insert_unverified(
-        &mut self,
-        field: impl Into<String>,
-    ) -> Result<(), DuplicateObservation> {
-        self.insert(field.into(), None)
-    }
-
-    fn insert(
-        &mut self,
-        field: String,
-        observation: Option<ProfileObservation>,
-    ) -> Result<(), DuplicateObservation> {
-        if self.entries.contains_key(&field) {
-            return Err(DuplicateObservation { field });
-        }
-        self.entries.insert(field, observation);
-        Ok(())
-    }
-}
-
 /// Closed set of reasons a profile-aware decision refuses a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileRefusalCode {
@@ -396,11 +327,18 @@ pub enum ProfileRefusalCode {
     IncompatibleActionResource,
     ResourceOutOfScope,
     FactMissing,
+    DuplicateObservation,
     FactUnverified,
+    FactUnknown,
     FactProducer,
-    FactType,
+    FactProfile,
+    FactResource,
     FactValue,
+    FactType,
     FactUnit,
+    FactFuture,
+    FactStale,
+    FactConflict,
     ActionNotAllowed,
     ResourceNotMatched,
     PredicateFailed,
@@ -423,11 +361,18 @@ impl ProfileRefusalCode {
             Self::IncompatibleActionResource => "profile_incompatible_action_resource",
             Self::ResourceOutOfScope => "profile_resource_out_of_scope",
             Self::FactMissing => "profile_fact_missing",
+            Self::DuplicateObservation => "profile_duplicate_observation",
             Self::FactUnverified => "profile_fact_unverified",
+            Self::FactUnknown => "profile_fact_unknown",
             Self::FactProducer => "profile_fact_producer",
-            Self::FactType => "profile_fact_type",
+            Self::FactProfile => "profile_fact_profile",
+            Self::FactResource => "profile_fact_resource",
             Self::FactValue => "profile_fact_value",
+            Self::FactType => "profile_fact_type",
             Self::FactUnit => "profile_fact_unit",
+            Self::FactFuture => "profile_fact_future",
+            Self::FactStale => "profile_fact_stale",
+            Self::FactConflict => "profile_fact_conflict",
             Self::ActionNotAllowed => "profile_action_not_allowed",
             Self::ResourceNotMatched => "profile_resource_not_matched",
             Self::PredicateFailed => "profile_predicate_failed",

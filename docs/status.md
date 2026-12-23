@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201) and decisions from a server's own facts (HF-202) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -11,7 +11,7 @@ This inventory covers the nine-crate workspace at `ef40b08`, with domain profile
 | `handfest-core` (`#![no_std]`) | **Working today** | Mandate & revocation AST, 1:1 CNL bijection, `ExactJson`, 28-decimal `Decimal`, $O((n_P + n_C)^2)$ `subsumes`, pure `authorize()`, `ToolPolicyMap`, operator [trust policy](reference/trust-policy.md) (owner keys, tenants and evidence requirements) |
 | `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
 | `handfest-ledger` | **Working today** | `SqliteLedger` (atomic quotas in an exclusive transaction + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
-| `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
+| `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString`. For embedding servers, `FactProvider` and `decide_profiled` [decide on profiled grants](guides/embedding-facts.md) and enforce nothing |
 | `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`. [Domain profiles](guides/domain-profiles.md) work in `fmt`, `sign`, `verify` and `profile-preflight`; `check`, the approver and all PEPs refuse profiled grants. `check` and the three proxies need `--trust-policy` or `--unpinned`, which establishes no owner binding and no evidence requirement |
 | `handfest-approver` | **Working today** | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`, `desktop`, `tmux`, `tty`) |
 | `handfest-mcp` | **Working today** | MCP stdio JSON-RPC 2.0 proxy, `tools/list` filtering, wire hardening, fail-closed fd-bound `ChainReloader` hot-reload |
@@ -66,6 +66,7 @@ This inventory covers the nine-crate workspace at `ef40b08`, with domain profile
 | Writable JSONL ledger | Undecided (HF-306) | The checkpoint sidecar is JSONL and stores no decisions |
 | Verified evidence for each signed act (HF-107) | **Working today** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. A gate requires evidence only where the operator's [trust policy](reference/trust-policy.md) asks for it ([HF-108](../backlog/stories/HF-108.md)). Reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
 | Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. The SQLite writers record version 2, and audit reads both. [Reference](reference/decision-receipts.md) |
+| Decisions on profiled grants from a server's own facts (HF-202) | **Working today (library only)** | An embedder can decide on a profiled grant and gets a version 2 receipt whose digest covers the observations. No shipped command enforces a profiled grant. The call records and charges nothing. [Guide](guides/embedding-facts.md) |
 | Persisted sum-charge commitments (HF-110) | **Working today** | Audit reconciles every call and sum charged since the ledger's version 2 start. Amounts carried over a transition are bound to its boundary but not proven, and denials and the transition write no checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 
 ---

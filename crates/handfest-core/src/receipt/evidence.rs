@@ -10,6 +10,7 @@ use core::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{fmt_sha256_digest, Decimal, KeyId, MandateId, Scalar};
+use crate::profile::{ProfileDigest, ProfileObservation, Supplied};
 use crate::revocation::RevocationId;
 use crate::ActorKind;
 
@@ -59,6 +60,29 @@ pub enum EvidenceKnowledge {
     Evaluated(EvidenceDigest),
 }
 
+/// Secret 32-byte value the host adds to the evidence of one profile-aware decision.
+///
+/// The evidence digest is unkeyed, so without this value anyone could confirm a guess at a fact
+/// that takes few values. Handfest cannot check that it is random: the host must draw a fresh
+/// unpredictable value for each decision, and keep and protect it with the recorded inputs.
+/// There is no default and no accessor, and `Debug` does not print it.
+#[derive(Clone, Copy)]
+pub struct EvidenceBlinding([u8; 32]);
+
+impl EvidenceBlinding {
+    /// Wraps a value the host drew for this one decision.
+    #[must_use]
+    pub const fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl fmt::Debug for EvidenceBlinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EvidenceBlinding { .. }")
+    }
+}
+
 const EVIDENCE_DOMAIN: &[u8] = b"HANDFEST-RECEIPT-EVIDENCE-v1\0";
 
 const SCOPE_CHAIN_PRESENCE: u8 = 0;
@@ -82,6 +106,9 @@ const SCOPE_PREDICATE_CLOCK: u8 = 17;
 const SCOPE_CALL_PRIOR: u8 = 18;
 const SCOPE_SUM_FACT: u8 = 19;
 const SCOPE_SUM_PRIOR: u8 = 20;
+const SCOPE_PROFILE: u8 = 21;
+const SCOPE_BLINDING: u8 = 22;
+const SCOPE_SUPPLIED: u8 = 23;
 
 const TAG_ABSENT: u8 = 0;
 const TAG_STR: u8 = 1;
@@ -93,6 +120,9 @@ const TAG_U64: u8 = 6;
 const TAG_DIGEST: u8 = 7;
 const TAG_KEY: u8 = 8;
 const TAG_ACTOR_KIND: u8 = 9;
+const TAG_OBSERVED: u8 = 10;
+const TAG_UNVERIFIED: u8 = 11;
+const TAG_UNKNOWN: u8 = 12;
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -331,6 +361,39 @@ impl EvidenceRecorder {
         self.record(key, encoded);
     }
 
+    pub(crate) fn observe_profile(&mut self, digest: ProfileDigest) {
+        self.record(alloc::vec![SCOPE_PROFILE], encode_digest(digest.as_bytes()));
+    }
+
+    pub(crate) fn observe_blinding(&mut self, blinding: EvidenceBlinding) {
+        self.record(alloc::vec![SCOPE_BLINDING], encode_digest(&blinding.0));
+    }
+
+    /// Records everything supplied for one required field, or that nothing was. Items are numbered
+    /// in the order of their bytes, so supply order leaves no trace.
+    pub(crate) fn observe_supplied(
+        &mut self,
+        field: &str,
+        items: &[Supplied],
+        definition_limit: Option<u64>,
+    ) {
+        let mut encoded: Vec<_> = items
+            .iter()
+            .map(|item| encode_supplied(item, definition_limit))
+            .collect();
+        if encoded.is_empty() {
+            encoded.push(encode_absent());
+        }
+        encoded.sort_unstable();
+        for (index, item) in encoded.into_iter().enumerate() {
+            let mut key = Vec::with_capacity(1 + 8 + field.len() + 8);
+            key.push(SCOPE_SUPPLIED);
+            write_str(&mut key, field);
+            write_u64(&mut key, index as u64);
+            self.record(key, item);
+        }
+    }
+
     /// Consumes all transient observations and seals one domain-separated SHA-256 digest.
     pub(crate) fn seal(self) -> EvidenceDigest {
         let mut hasher = Sha256::new();
@@ -464,4 +527,29 @@ fn encode_scalar(scalar: &Scalar) -> Vec<u8> {
         Scalar::Decimal(d) => encode_decimal(*d),
         Scalar::Bool(b) => encode_bool(*b),
     }
+}
+
+fn encode_supplied(item: &Supplied, definition_limit: Option<u64>) -> Vec<u8> {
+    match item {
+        Supplied::Unverified => alloc::vec![TAG_UNVERIFIED],
+        Supplied::Unknown => alloc::vec![TAG_UNKNOWN],
+        Supplied::Observed(observation) => encode_observation(observation, definition_limit),
+    }
+}
+
+/// Every bound part in a fixed order, each with its own tag and length.
+fn encode_observation(seen: &ProfileObservation, definition_limit: Option<u64>) -> Vec<u8> {
+    let parts = [
+        alloc::vec![TAG_OBSERVED],
+        encode_scalar(&seen.value),
+        seen.unit.as_deref().map_or_else(encode_absent, encode_str),
+        encode_str(&seen.producer),
+        encode_str(&seen.resource_kind),
+        encode_str(&seen.resource_id),
+        encode_timestamp(seen.observed_at),
+        encode_u64(seen.max_age_seconds),
+        encode_digest(seen.profile.as_bytes()),
+        definition_limit.map_or_else(encode_absent, encode_u64),
+    ];
+    parts.concat()
 }

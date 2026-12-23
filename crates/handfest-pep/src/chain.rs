@@ -9,13 +9,48 @@ use handfest_anchors::{
     AnchorError, AnchorRegistry, AnchorVerifier, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::MandateId;
-use handfest_core::gate::{verify_legacy_chain_structure, RevocationSnapshot, VerifiedMandate};
+use handfest_core::gate::{
+    verify_chain_structure, verify_legacy_chain_structure, RevocationSnapshot, VerifiedMandate,
+};
 
 use crate::error::PepError;
 
 /// Verifies every mandate in `signed` using a pluggable [`AnchorVerifier`] AND checks root parent
 /// absence plus monotonic lattice narrowing (`subsumes`) across every hop.
 pub fn verify_mandate_chain_with<V: AnchorVerifier + ?Sized>(
+    verifier: &V,
+    signed: &[SignedMandate],
+) -> Result<Vec<VerifiedMandate>, PepError> {
+    let verified = verify_envelopes(verifier, signed)?;
+    let _ = validate_verified_chain(&verified)?;
+    Ok(verified)
+}
+
+/// Verifies every mandate in `signed` and the chain structure as [`verify_mandate_chain_with`] does,
+/// but also accepts a chain whose every grant pins one domain profile.
+///
+/// The result authorizes nothing yet. Resolve it with
+/// [`resolve_profiled_chain`](handfest_core::profile::resolve_profiled_chain) and your trusted
+/// registry, which also refuses a chain that pins no profile. This call does not judge who may
+/// own the resource: pass only chains whose root signers you trust.
+pub fn verify_profiled_mandate_chain_with<V: AnchorVerifier + ?Sized>(
+    verifier: &V,
+    signed: &[SignedMandate],
+) -> Result<Vec<VerifiedMandate>, PepError> {
+    let verified = verify_envelopes(verifier, signed)?;
+    let _ = verify_chain_structure(&verified).map_err(PepError::ChainStructure)?;
+    Ok(verified)
+}
+
+/// Convenience wrapper verifying a profiled chain via [`AnchorRegistry::default_registry`].
+pub fn verify_profiled_mandate_chain(
+    signed: &[SignedMandate],
+) -> Result<Vec<VerifiedMandate>, PepError> {
+    verify_profiled_mandate_chain_with(&AnchorRegistry::default_registry(), signed)
+}
+
+/// Verifies each envelope of a non-empty chain and what its verifier returned for it.
+fn verify_envelopes<V: AnchorVerifier + ?Sized>(
     verifier: &V,
     signed: &[SignedMandate],
 ) -> Result<Vec<VerifiedMandate>, PepError> {
@@ -38,7 +73,6 @@ pub fn verify_mandate_chain_with<V: AnchorVerifier + ?Sized>(
             })?;
         verified.push(vm);
     }
-    let _ = validate_verified_chain(&verified)?;
     Ok(verified)
 }
 

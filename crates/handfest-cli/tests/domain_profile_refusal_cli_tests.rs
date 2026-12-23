@@ -84,7 +84,7 @@ fn assert_ruled(record: &RecordedDecision, denied: Option<(RefusalCode, &str)>) 
 /// The code that the refusal `reason` of a chain with a profiled hop has in a receipt.
 fn code(reason: &str) -> RefusalCode {
     if reason == "profile_context_required" {
-        return RefusalCode::InvalidMandate;
+        return RefusalCode::ProfileContextRequired;
     }
     assert!(reason.contains(": attenuation check failed: "), "{reason}");
     RefusalCode::Attenuation

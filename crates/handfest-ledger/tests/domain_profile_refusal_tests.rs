@@ -203,7 +203,7 @@ fn stored(path: &Path) -> (Vec<RecordedDecision>, [i64; 2]) {
 /// The code that `reason` has in a version 2 receipt.
 fn code(reason: &str) -> RefusalCode {
     if reason == "profile_context_required" {
-        return RefusalCode::InvalidMandate;
+        return RefusalCode::ProfileContextRequired;
     }
     assert!(reason.contains(": attenuation check failed: "), "{reason}");
     RefusalCode::Attenuation
