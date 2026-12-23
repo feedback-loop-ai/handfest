@@ -161,15 +161,15 @@ Project files never contain a credential value.
 Run the self-contained, zero-network deterministic suites from the repository root:
 
 ```bash
-./plugins/tests/test-hooks.sh
-python3 -I ./plugins/tests/test-installed-guidance.py
-python3 -I ./plugins/tests/test-installed-reader.py
-python3 -I ./plugins/tests/test-installer-refusals.py
-python3 -I ./plugins/tests/test-reserved-record.py
-python3 -I ./plugins/tests/test-operator-reader.py
-python3 -I ./plugins/tests/test-operator-handoffs.py
-python3 -I ./plugins/tests/test-operator-setup.py
-python3 -I ./plugins/tests/test-operator-adoption.py
+./plugins/tests/test-hooks.sh &&
+python3 -I ./plugins/tests/test-installed-guidance.py &&
+python3 -I ./plugins/tests/test-installed-reader.py &&
+python3 -I ./plugins/tests/test-installer-refusals.py &&
+python3 -I ./plugins/tests/test-reserved-record.py &&
+python3 -I ./plugins/tests/test-operator-reader.py &&
+python3 -I ./plugins/tests/test-operator-handoffs.py &&
+python3 -I ./plugins/tests/test-operator-setup.py &&
+python3 -I ./plugins/tests/test-operator-adoption.py &&
 python3 -I ./plugins/tests/test-operator-placement.py
 ```
 

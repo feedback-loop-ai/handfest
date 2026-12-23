@@ -10,10 +10,10 @@ Building from source works today on Linux and macOS (and inside Windows WSL2). P
 
 ```bash
 # Install all 5 binaries into ~/.cargo/bin (omit --features witness-ots if you do not need OpenTimestamps)
-cargo install --path crates/handfest-cli --locked --features witness-ots
-cargo install --path crates/handfest-approver --locked
-cargo install --path crates/handfest-mcp --locked
-cargo install --path crates/handfest-exec --locked
+cargo install --path crates/handfest-cli --locked --features witness-ots &&
+cargo install --path crates/handfest-approver --locked &&
+cargo install --path crates/handfest-mcp --locked &&
+cargo install --path crates/handfest-exec --locked &&
 cargo install --path crates/handfest-http --locked
 ```
 
@@ -495,7 +495,7 @@ handfest_publish_file "$handfest_home" trust-policy.json new <<HANDFEST_POLICY
 HANDFEST_POLICY
 ```
 
-An action or resource that no rule covers is denied. If your key is a security key, you can also require `{ "evidence": "user_presence", "hop": "root" }`. To change the policy later, publish the complete new text with `replace` in place of `new`, then restart a running `handfest-mcp`. These steps use a single-tenant policy. A multi-tenant one needs its own reviewed vectors with `--tenant`.
+An action or resource that no rule covers is denied. If your key ID starts with `fido2-ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256` or `webauthn-p256`, you can also require `{ "evidence": "user_presence", "hop": "root" }`. No other key can [meet that requirement](../reference/trust-policy.md#evidence-and-the-shipping-schemes), an OpenPGP or PIV key on a YubiKey included, so every call would be denied. To change the policy later, publish the complete new text with `replace` in place of `new`, then restart a running `handfest-mcp`. These steps use a single-tenant policy. A multi-tenant one needs its own reviewed vectors with `--tenant`.
 
 #### Optional: Dedicated Live GitHub `merge_pull_request` Mandate
 
@@ -809,8 +809,8 @@ The `tmux` popup confirmation has an open defect: ambiguous input can approve a 
 
 1. **Build inside WSL2** (from the Handfest repository root):
    ```bash
-   cargo build --release --workspace --locked --all-features --bins
-   mkdir -p ~/.local/bin
+   cargo build --release --workspace --locked --all-features --bins &&
+   mkdir -p ~/.local/bin &&
    install -m 0755 \
      target/release/handfest \
      target/release/handfest-approver \

@@ -180,6 +180,6 @@ curl -fsSLO "https://github.com/feedback-loop-ai/handfest/releases/download/${VE
 Run the self-contained packaging test suite (zero network, temp-dir isolated) and the 60-second end-to-end bootstrap benchmark:
 
 ```bash
-./scripts/test-packaging.sh
+./scripts/test-packaging.sh &&
 ./scripts/bootstrap-bench.sh
 ```
