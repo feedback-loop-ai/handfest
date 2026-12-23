@@ -82,7 +82,7 @@ STATEMENTS = [
     Statement(OVERVIEW, "ledger row", "`DecisionReadsLedger` (a ruling with what it read) and the audited replay snapshot |"),
     Statement(OVERVIEW, "enforcement row", "decision records, `Capture` and offline replay"),
     Statement(SUMMARY, "keeps inputs", KEEPS + "(../docs/reference/decision-replay.md)."),
-    Statement(RECORD, "rechecks", "## Rechecks with unmerged stories"),
+    Statement(RECORD, "rechecks", "## Rechecks with other stories"),
     Statement(RECORD, "stale documents", "## Stale documents, left unchanged"),
     Statement(RECORD, "source break", "## Source break"),
     Statement(RECORD, "guard trials", "## Guard trials"),
