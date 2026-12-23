@@ -216,6 +216,22 @@ fn hf207_upgrade_refuses_a_revocation_that_does_not_authenticate() {
     assert_eq!(site.state(), before);
 }
 
+/// A reader that stays open past the wait of the upgrade makes it fail as busy, before any change.
+#[test]
+fn hf207_upgrade_beside_an_open_reader_is_busy() {
+    let site = Site::with_permit();
+    let reader = raw(&site.ledger);
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM receipts_v2")
+        .unwrap();
+    assert_refused(&site, |err| match err {
+        LedgerError::Storage(message) => message.contains("database is locked"),
+        _ => false,
+    });
+    drop(reader);
+    upgrade(&site.ledger).unwrap();
+}
+
 /// Gives the last decision of an upgraded ledger an identity, with an encoding of its own.
 fn identify_last_entry(path: &Path) {
     let conn = raw(path);

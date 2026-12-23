@@ -7,6 +7,7 @@
 )]
 mod common;
 
+use std::error::Error;
 use std::fs;
 use std::path::Path;
 
@@ -348,6 +349,8 @@ fn hf207_read_needs_the_upgraded_layout() {
         ),
         "{refused:?}"
     );
+    let source = refused.source().expect("the ledger's error");
+    assert_eq!(source.to_string(), refused.to_string());
     let earlier = transition(&site.ledger);
     let refused = find(&site).unwrap_err();
     assert!(
