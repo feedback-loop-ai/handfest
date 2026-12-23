@@ -39,6 +39,7 @@
         "crates/handfest-cli/src/witness.rs",
         "crates/handfest-cli/src/revoke.rs",
         "crates/handfest-cli/src/init.rs",
+        "crates/handfest-cli/src/hf903_classifier_tests.rs",
         "crates/handfest-cli/tests/hf903_revocation_cli_tests.rs",
         "crates/handfest-cli/examples/paper2_bench.rs",
         "crates/handfest-cli/examples/hf903_revocation_cost.rs",

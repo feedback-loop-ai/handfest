@@ -37,6 +37,9 @@ No measurement exists yet; this seat has no Rust toolchain. For orientation only
 | Contract home | `handfest-ledger` depends on `handfest-anchors` | Inverts the dependency rule and fixes the registry |
 | Contract home | Contract in `handfest-ledger` with the adapter in each host | Three or four copies of one adapter |
 | Contract home | Move `AnchorVerifier` into core | Public move with no need; the ledger needs one operation |
+| Other backends | Leave the trait documentation as it is, since every shipped path uses `SqliteLedger` | An embedding backend could meet the written contract and decide on structural rows |
+| Other backends | Add an authenticator parameter or marker to `ReceiptLedger` so the compiler holds implementers to it | Breaks every implementation, and a marker proves nothing about what a method does. The duty is written instead, and stays unenforced outside `SqliteLedger` |
+| Host after a refusal | Answer each request with the error and keep MCP and HTTP running | Changes the handling of every ledger error; the current exit is fail-closed and already documented on `serve_connection` |
 | Missed merge sites | Keep the loader returning `(rows, snapshot)` and authenticate afterwards | Merged code could go on using the unauthenticated snapshot and compile |
 | Failure | Drop the failing row | Fail open; the brief forbids it |
 | Snapshot content | Admit the stored unattached value after authentication | Byte-identical to today, but discards the evidence the verifier just established; no ruling or receipt differs either way |

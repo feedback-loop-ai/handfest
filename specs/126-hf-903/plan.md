@@ -17,10 +17,11 @@ This story closes the forged and altered cases: a row that the verifier does not
 2. **Adapter** in `handfest-anchors` (new `revocation_authenticator.rs`): `AnchorRevocationAuthenticator<V: AnchorVerifier = AnchorRegistry>`, the one place that turns stored fields into a `SignedRevocation` and calls `verify_revocation_with`.
 3. **Ledger type**: `SqliteLedger<A = NoRevocationAuthenticator>`. `open*` and `init` return the default. `with_revocation_authenticator` consumes the ledger and returns `SqliteLedger<B>`. Recording and structural reads exist for every `A`; enforcing operations exist for `A: RevocationAuthenticator`. A host's declared return type says which it has.
 4. **One producer of snapshots**: the structural loader returns rows only. The only ledger function that returns a `RevocationSnapshot` built from rows takes the deciding `&Transaction` and an authenticator, finishes all structural checks first, authenticates every row in sequence, and admits the verifier's result only if its statement and proof equal the row's (and any attached evidence binds the stored envelope). `extend_from(extra)` then applies HF-102 as before. Code that expects a snapshot from the structural loader stops compiling.
-5. **Error**: `LedgerError::RevocationAuthentication { revocation_id, seq, source }`, raised for the first failing row. Nothing is skipped; the transaction rolls back.
+5. **Error**: `LedgerError::RevocationAuthentication { revocation_id, seq, source }`, raised for the first failing row. Nothing is skipped; the transaction rolls back. Every `RevocationAuthError` variant has a fixed text and source rule in the [contracts](contracts/README.md). The three CLI classifiers give it their integrity code. No shipped command reaches those arms (opening a ledger and the witness audit never authenticate), so a small unit module declared from `witness.rs` asserts all three codes exactly.
 6. **CLI**: `check` attaches the default adapter. `verify`, `audit` and `init` call the same adapter and keep their codes, messages and `AnchorError` source.
 7. **Hosts** (MCP, HTTP, exec) attach an adapter over the registry they already use for startup files.
-8. **No cache** and no schema change.
+8. **Trait contract**: the authentication duty is written on `ReceiptLedger`, `TransactionalLedger` and `load_revocations`, with the structural methods named, so that another backend cannot satisfy the written contract and decide on structural rows (house rule 1, substitution). The exact clauses are in the [contracts](contracts/README.md).
+9. **No cache** and no schema change.
 
 Signatures, state rules and errors are in [contracts](contracts/README.md) and [data model](data-model.md); choices and rejected alternatives in [research](research.md).
 
@@ -29,7 +30,7 @@ Signatures, state rules and errors are in [contracts](contracts/README.md) and [
 The exact list is [repos.yaml](repos.yaml).
 
 - **Existing, changed**: core, anchors and ledger `lib.rs`; ledger `revocations.rs`, `sqlite.rs`, `audit.rs` (new loader shape) and `anchored.rs` (bounds); pep `engine.rs` and MCP `proxy.rs` (documentation); CLI `main.rs`, `witness.rs`, `revoke.rs`, `init.rs`; the three host `main.rs` files; `paper2_bench.rs`; the existing tests named below; `docs/security-model.md`, `docs/status.md` and the CLI, verified-evidence and field-encoding references.
-- **Proposed, new**: `handfest-core/src/revocation_auth.rs`, `handfest-anchors/src/revocation_authenticator.rs`, `handfest-ledger/src/sqlite_rows.rs`, `handfest-ledger/tests/support/unverified_stand_in.rs`, one `hf903_*` test file per affected crate, `handfest-cli/examples/hf903_revocation_cost.rs` and `docs/reference/revocation-authentication.md`.
+- **Proposed, new**: `handfest-core/src/revocation_auth.rs`, `handfest-anchors/src/revocation_authenticator.rs`, `handfest-ledger/src/sqlite_rows.rs`, `handfest-ledger/tests/support/unverified_stand_in.rs`, `handfest-cli/src/hf903_classifier_tests.rs`, one `hf903_*` test file per affected crate, `handfest-cli/examples/hf903_revocation_cost.rs` and `docs/reference/revocation-authentication.md`.
 
 The two statements in `revocation-field-encoding.md` that leave verifier selection open for HF-903 (lines 81 and 619) and its consumer map are updated.
 
@@ -48,9 +49,9 @@ The two statements in `revocation-field-encoding.md` that leave verifier selecti
 | FR-001 ordinary decisions | Both decision methods are bounded on `A: RevocationAuthenticator`; `AnchoredLedger` delegates to them, so witnessed decisions are covered | Ledger, engine, CLI `check`, MCP, HTTP, exec refusal cases, with and without witness |
 | FR-002 early denial and discovery | Early denial uses the same loader; discovery reaches `load_revocations` through `GateEngine::is_chain_active` | Early-denial and discovery cases |
 | FR-003 same transaction, atomic | Loader takes `&Transaction`; evaluation, quota and receipt follow in it | Three competing-writer tests |
-| FR-004 typed error, no effects | New variant; existing host boundaries surface it | Receipt, quota, tool-list, upstream and credential assertions |
+| FR-004 typed error, no effects | New variant; existing host boundaries surface it, MCP and HTTP then ending as they do for any ledger error | Exact host texts and exit; receipt, quota, tool-list, upstream and credential assertions; classifier codes |
 | FR-005 no verifier | Default type parameter and `NoRevocationAuthenticator` | Refusal on all three kinds; recording and audit still succeed |
-| FR-006 one contract, no fallback | One trait and adapter; the ledger never constructs a verifier; result must match the row | Refusing and mismatching custom authenticators, file and stored input |
+| FR-006 one contract, no fallback | One trait and adapter; the ledger never constructs a verifier; result must match the row; the ledger traits state the duty for other backends | Refusing and mismatching custom authenticators, file and stored input |
 | FR-007 structural operations | Unbounded impl block, documented as structural | Structural audit succeeds on a ledger enforcement refuses |
 | FR-008 HF-102 and HF-107 | Admission order and `extend_from` direction unchanged; authenticated rows may now carry their evidence in memory, an intended and recorded difference that no ruling or receipt reads | Existing `duplicate_cutoffs`, `hf107_cli_cutoffs*`, plus the same outcomes on authenticated rows and the decision path's combined snapshot |
 | FR-009 operator options | CLI reference section | Text checked against "Refused ledger" |
@@ -81,6 +82,8 @@ Both-order cutoff, tie and HF-107 flag tests; migrated legacy fixture literals; 
 ### Refused ledger
 
 Documented for operators: (1) keep the database and signed revocation files as evidence; `audit` also refuses and names the record; (2) if the verifier was wrong, run with the right one; (3) restore a copy that verifies, compare with a retained checkpoint and re-record revocations made since; (4) start a new ledger, which resets quota counters and loses every revocation not re-recorded, so consider revoking and reissuing grants. There is no repair or delete command. Recording stays available and does not authenticate.
+
+The text also says what an operator sees from a running host: MCP and HTTP answer the first request that meets the row with the error naming it and then exit; a restart starts, because startup reads no stored rows, and exits again at the next enforcing request until the ledger or the verifier is changed. One bad row therefore stops the whole host, not only the chain it names. Keeping the host alive would change how every ledger error is handled and is not done here.
 
 One narrow exception: a chain-unavailable denial (`record_denial`) reads no stored rows, so it still appends a denial receipt to such a ledger.
 

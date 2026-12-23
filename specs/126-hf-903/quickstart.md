@@ -23,6 +23,7 @@ Focused runs and measurement (file and example names are proposed by this design
 cargo test -p handfest-ledger --locked --test hf903_authentication_tests
 cargo test -p handfest-ledger --locked --lib -- sqlite::tests
 cargo test -p handfest-cli --locked --test hf903_revocation_cli_tests
+cargo test -p handfest-cli --locked --bin handfest -- hf903_classifier
 cargo run --release --locked -p handfest-cli --example hf903_revocation_cost
 for i in $(seq 1 50); do cargo test -q -p handfest-ledger --locked --lib -- sqlite::tests || break; done
 ```
