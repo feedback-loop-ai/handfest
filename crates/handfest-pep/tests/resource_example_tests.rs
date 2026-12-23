@@ -252,7 +252,7 @@ fn late_cases() -> Vec<Row> {
         refused("no such message", 1, 0, Case::code("9")),
         refused("another sender", 19, 1, Case::code("3")),
         refused("too large", 19, 1, Case::code("4")),
-        refused("fourth call", 21, 1, Case::changed(|case| case.earlier = 3)),
+        refused("second call", 21, 1, Case::changed(|case| case.earlier = 1)),
     ]
 }
 

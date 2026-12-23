@@ -196,7 +196,7 @@ fn reader() -> Ed25519Keypair {
 }
 
 /// The session of the reading agent. The owner lets its assistant read the codes and headers of one
-/// mailbox. The assistant hands on `actions` for the inbox alone, for three calls.
+/// mailbox. The assistant hands on `actions` for the inbox alone, for one call.
 pub(crate) fn reader_session(actions: &str) -> Setup<Session> {
     let head = format!("HANDFEST v1\nPROFILE {}\n", definition()?);
     let terms = "WHERE message.sender PREFIX \"login@\"\n  AND message.size <= 4096";
@@ -207,7 +207,7 @@ pub(crate) fn reader_session(actions: &str) -> Setup<Session> {
         assistant.key_id(),
     );
     let child = format!(
-        "{head}PARENT {}\nFROM agent \"assistant\" (key: {})\nTO agent \"reader\" (key: {})\nDELEGATION max 0 hops\nALLOW {actions}\nON message \"mailbox/pilot/inbox/*\"\n{terms}\nLIMIT 3 calls\n",
+        "{head}PARENT {}\nFROM agent \"assistant\" (key: {})\nTO agent \"reader\" (key: {})\nDELEGATION max 0 hops\nALLOW {actions}\nON message \"mailbox/pilot/inbox/*\"\n{terms}\nLIMIT 1 call\n",
         MandateId::sha256(root.as_bytes()),
         assistant.key_id(),
         reader.key_id(),
