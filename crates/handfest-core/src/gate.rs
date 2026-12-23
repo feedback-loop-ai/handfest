@@ -102,14 +102,14 @@ impl From<BTreeMap<String, Scalar>> for VerifiedFacts {
     }
 }
 
-/// Prior quota consumption recorded for a single mandate.
+/// Prior consumption of the lifetime limits of a single mandate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MandateUsage {
     pub calls: u64,
     pub sums: BTreeMap<(String, String), Decimal>,
 }
 
-/// Chain-wide snapshot of prior quota consumption indexed by `MandateId`.
+/// Chain-wide snapshot of prior consumption, over a lifetime and over periods, by `MandateId`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuotaSnapshot {
     pub per_mandate: BTreeMap<MandateId, MandateUsage>,
@@ -128,12 +128,12 @@ impl QuotaSnapshot {
         }
     }
 
-    /// Records prior call count for `mandate_id`.
+    /// Records the prior lifetime call count for `mandate_id`.
     pub fn set_calls(&mut self, mandate_id: MandateId, calls: u64) {
         self.per_mandate.entry(mandate_id).or_default().calls = calls;
     }
 
-    /// Records prior sum consumption for `(mandate_id, unit, field)`.
+    /// Records the prior lifetime sum for `(mandate_id, unit, field)`.
     pub fn set_sum(
         &mut self,
         mandate_id: MandateId,
@@ -148,7 +148,7 @@ impl QuotaSnapshot {
             .insert((unit.into(), field.into()), amount);
     }
 
-    /// Returns prior calls consumed under `mandate_id`.
+    /// Returns the prior lifetime calls under `mandate_id`.
     #[must_use]
     pub fn calls_for(&self, mandate_id: &MandateId) -> u64 {
         self.per_mandate
@@ -156,7 +156,7 @@ impl QuotaSnapshot {
             .map_or(0, |usage| usage.calls)
     }
 
-    /// Returns prior sum consumed under `(mandate_id, unit, field)`.
+    /// Returns the prior lifetime sum under `(mandate_id, unit, field)`.
     #[must_use]
     pub fn sum_for(&self, mandate_id: &MandateId, unit: &str, field: &str) -> Decimal {
         self.per_mandate

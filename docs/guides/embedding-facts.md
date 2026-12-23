@@ -83,7 +83,7 @@ Types keep other values out. A `VerifiedFacts` map, a bare value, a request fiel
 * **Ask every source you rely on,** not only the one whose answer you prefer.
 * **Treat identifiers in the request as untrusted** when you look them up.
 * **Let a lookup change nothing and reveal nothing to the caller.** The signed `ALLOW` and `ON` terms are judged after the observations, so your source can be asked about a request that the grant does not allow.
-* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen.
+* **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen. A grant with a [limit over a period](../reference/windowed-limits.md#library-use) also needs the usage of that period, or the call refuses it. Build it for a time no later than the decision, such as your clock's reading before the call.
 * **Accept only chains whose root signers you trust.** The loader and the decision do not check who may own the resource.
 * **Do not treat a permit as enforced.** Two decisions on the same prior usage can both permit.
 * **Check what a value depends on.** An observation names only the resource. If its value depends on the actor or the action, read it for the actor and the action of this request.

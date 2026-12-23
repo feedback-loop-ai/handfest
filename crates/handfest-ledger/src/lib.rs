@@ -336,7 +336,8 @@ pub struct TrackRecord {
 /// accounting, and offline integrity replay.
 ///
 /// Every implementation must uphold the same fail-closed contract:
-/// - `evaluate_and_record` atomically loads prior quotas, evaluates via
+/// - `evaluate_and_record` atomically loads the quota counters, derives the usage of each limit over
+///   a period from its recorded charges or supplies none (the gate then refuses), evaluates via
 ///   `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained receipt, and updates quotas
 ///   across every `MandateId` in `chain` only on `Verdict::Permit`.
 /// - `record_denial` atomically persists a hash-chained pre-gate denial receipt constructed via
@@ -378,8 +379,8 @@ pub trait ReceiptLedger {
         )
     }
 
-    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges
-    /// `extra_revocations`, evaluates `chain` via
+    /// Atomically loads and authenticates persisted revocations, loads the quota counters
+    /// and the usage of limits over a period, merges `extra_revocations`, evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, records the resulting hash-chained
     /// [`ReceiptV2`], and on `Verdict::Permit` increments quotas across every `MandateId` in
     /// `chain`.

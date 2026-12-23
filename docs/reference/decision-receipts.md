@@ -234,7 +234,7 @@ Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` tim
 - An evaluated `EmptyChain` denial records only the scope 0 key and the absent tag. A `PreGate` denial skips evaluation and carries `NotEvaluated`.
 - A `TrustPolicy` denial carries the digest of the complete gate evaluation, as the permit would have. What the policy itself read (its rules, the tenant and the evidence attached to the grants) is not in the digest. See [what a `TrustPolicy` receipt shows](#what-a-trustpolicy-receipt-shows).
 - A missing fact or prior row also uses the absent tag. An explicit zero retains its type (`u64(0)` or `Decimal("0.0")`). A skipped check contributes no entry.
-- For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation.
+- For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. For a lifetime limit, both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation. For a [limit over a period](windowed-limits.md), the entry of scope 18 or 20 holds what still counts in that period, zero included. There the absent tag means that the usage is unknown, and the gate refuses.
 - Empty revocation snapshots and snapshots containing only disjoint targets produce identical scope-12 absent observations when revocation evaluation is reached, and zero revocation observations if evaluation fails earlier.
 
 ### Entries of a Profiled Decision
@@ -254,7 +254,7 @@ Keep all of these to reproduce a receipt byte for byte with `authorize_profiled_
 - the four members of the request: actor key, action, resource kind and resource ID;
 - every item from `ProfileFacts::iter`, with all its members and exact decimals and times. A refusal that `decide_profiled` returned without asking the source has none and replays with none;
 - the signed revocations **in the order in which they were added**. Of two proofs of one revocation with the same cutoff the first one stays, and the digest covers the start of its proof window;
-- the prior usage, with absent rows and sums kept absent;
+- the prior usage, with absent rows and sums kept absent, and for each [limit over a period](windowed-limits.md) what still counted, or that it was unknown;
 - the decision time, the previous receipt hash and the blinding value.
 
 Verify the envelopes with the same anchor verification policy as at decision time. For WebAuthn that is the relying party and the origins. The recorded inputs hold confidential values and the blinding value, so protect them. Storing them is HF-212.
