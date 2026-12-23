@@ -4,11 +4,18 @@ HF-106 compares Handfest's own P-256 verifier with RustCrypto `p256`, for the pr
 
 ## Status
 
-Owner decision: **not made**
+Owner decision for v0.1: **keep the current verifier**, made on 2026-12-23 by the project owner.
 
-* Compared revision: `552f6662922a54398e3e20124a4b0cbf60648f4e`, written on 22 December 2026. No dependency, manifest, lockfile, policy, toolchain or production file has changed since.
-* Compared libraries: `p256` 0.14.0 and `p256` 0.13.2, the last release of line 0.13 in the index copy named below.
-* No library was built, run or tested. No independent review of the current verifier exists.
+> Keep Handfest's own P-256 verifier for v0.1. Do not describe it as independently reviewed. An independent review and an evaluation of p256 in a disposable copy stay open before the choice is treated as final.
+
+The decision is for one release, v0.1. It closes no gap, accepts no library and is no evidence that the verifier is correct.
+
+* **Compared revision:** `0be4a6717802d36d081f94afcf433a07ac9ec063`, compared on 23 December 2026. This story changes no dependency, manifest, lockfile, policy, toolchain or production file since then (`checked` with `git diff`).
+* **Earlier basis:** `552f6662922a54398e3e20124a4b0cbf60648f4e`. A result from there appears only as dated history.
+* **Compared libraries:** `p256` 0.14.0 and `p256` 0.13.2, the last release of line 0.13 in the index copy named below (`checked`).
+* **Library results:** none. No library was built, run or tested here, so how either one behaves is `unverified U1`.
+* **Independent review:** open. No report on the current verifier was located in this repository (`checked`). Whether one exists elsewhere is `unverified U16`.
+* **Evaluation of `p256` in a disposable copy:** open. None of its [items](#library-evaluation) has been run (`unverified U1`, `unverified U2`, `unverified U13` and `unverified U14`).
 
 Every claim has one class:
 
