@@ -1,6 +1,6 @@
 # HF-207 requirements quality
 
-Checked in the tasks phase at `ecf6fee` by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a test result. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked in the tasks phase at `ecf6fee` and again at `cc58148`, by reading the specification, the design artifacts and the named sources. The design change between the two is one row of the plan's recheck list, which now names three test-only fault steps as T011 counts them. The task list needs no change for it. No Cargo toolchain was available, so nothing here is a test result. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
 ## A retry returns the same operation
 
