@@ -93,7 +93,7 @@ Measured with `cargo +nightly-2026-10-22 llvm-cov --branch` in a disposable copy
 
 ## Search for false sentences
 
-The command of the [quickstart](../../specs/079-hf-206/quickstart.md#search-again) ran on the delivered text. It printed 918 blocks in 282 files, 399 of them source comments. The 322 blocks outside the new files that name a quota, usage, a budget, a counter, a lifetime, a decision time, a sum or exhaustion were read. The other blocks matched only on words such as `count`, `total`, `prior` or `clock` and were not read one by one.
+The command of the [quickstart](../../specs/079-hf-206/quickstart.md#search-again) ran on the delivered text. It printed 918 blocks in 282 files, 399 of them source comments. The 322 blocks outside the new files that name a quota, usage, a budget, a counter, a lifetime, a decision time, a sum or exhaustion were read. The other blocks matched only on words such as `count`, `total`, `prior` or `clock`. For 280 of them the text around the match was read, and none is about the usage of a limit in a way that this story makes false. The rest lie in the anchor and approver crates, the P-256 documents and test files. They were judged by their place and not read one by one.
 
 All 18 rows of the [plan's table](../../specs/079-hf-206/plan.md#sentences-and-comments-that-become-false) are corrected. The search and the reading added these:
 
@@ -101,6 +101,7 @@ All 18 rows of the [plan's table](../../specs/079-hf-206/plan.md#sentences-and-c
 | --- | --- |
 | `docs/guides/embedding-facts.md` | The duty to pass true prior usage now says that a limit over a period needs its own usage |
 | Core `gate.rs`, `QuotaSnapshot` | The summary now names both kinds of usage |
+| `docs/reference/cli.md`, `fmt` | A draft may state a period in any unit |
 | `specs/architecture.md` | The line link into ledger `write.rs` moved by two lines |
 
 ## Choices
