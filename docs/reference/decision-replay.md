@@ -55,7 +55,7 @@ handfest replay --ledger <PATH> --records <DIR> \
 
 It audits the whole ledger in one read transaction, then rebuilds each decision with the ordinary evaluator and compares it. It uses no network and no clock, and changes neither the ledger nor a record. Beside a running program, a decision that is committed but not yet recorded is `no_record`, so the run can be `incomplete`. Run it again.
 
-**You state which trust choices you accept.** At least one `--accept-trust-policy` or `--accept-unpinned` is required. A multi-tenant policy is accepted under each `--tenant` and needs one. A single-tenant policy takes none. A record made under any other choice is `trust_not_accepted`, so a record cannot choose its own policy. A profiled record counts as unpinned.
+**You state which trust choices you accept.** At least one `--accept-trust-policy` or `--accept-unpinned` is required. A multi-tenant policy is accepted under each `--tenant` and needs one. A single-tenant policy takes none. A record made under any other choice is `trust_not_accepted`, so a record cannot choose its own policy. A profiled record counts as unpinned, also when a host built it from a decision that the resource gate made under a trust policy.
 
 A trust file that cannot be used ends the run with exit 1 and `{"error":"replay_config_failed","code":"...","path":"..."}` on `stderr`, with the codes of [`--trust-policy`](trust-policy.md). `path` is absent where no one file is at fault.
 
