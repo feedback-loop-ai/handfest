@@ -97,7 +97,7 @@ The same command for the whole workspace stopped at `tmux_internal_popup_binary_
 
 Each trial removed one guard on a copy of the tree outside the checkout, with a target directory of its own. The copy still compiled, the named test failed, and the copy was deleted. The revision is the last commit below the working tree that was copied. Trials that can block ran under an outer `timeout`, and the hang is their failure.
 
-The table lists 108 trials, all at `af68bfa`. Each ran as `cargo test --offline --locked` on the named target. A location is that of the first panic in the output, which can be one that the test itself provokes.
+The table lists 111 trials, all at `af68bfa` except the last three of `wait_compat_tests`, which ran at `496f5c1` with the same code and tests. Each ran as `cargo test --offline --locked` on the named target. A location is that of the first panic in the output, which can be one that the test itself provokes.
 
 | Guard removed | Test target | Failing tests | First failing assertion |
 | --- | --- | --- | --- |
@@ -106,6 +106,9 @@ The table lists 108 trials, all at `af68bfa`. Each ran as `cargo test --offline 
 | Clock before authentication | `revocation_read_tests` | `a_screen_and_a_decision_read_the_clock_after_they_authenticated_every_row` | `tests/revocation_read_tests.rs:140` |
 | Compat: blinding of the shared path | `wait_compat_tests` | `a_call_of_the_resource_gate_keeps_its_verdict_record_and_counters` | `tests/wait_compat_tests.rs:130` |
 | Compat: reason of a refusal | `wait_compat_tests` | `a_call_of_the_resource_gate_keeps_its_verdict_record_and_counters` | `tests/wait_compat_tests.rs:130` |
+| Compat: reason of a refused action | `wait_compat_tests` | `a_decision_of_the_engine_keeps_its_verdict_record_and_counters` | `tests/wait_compat_tests.rs:168` |
+| Compat: reason outside the validity window | `wait_compat_tests` | `a_recorded_evaluation_keeps_its_verdict_record_and_counters` | `tests/wait_compat_tests.rs:181` |
+| Compat: typed refusal of a profiled decision | `wait_compat_tests` | `a_profiled_decision_without_a_ledger_keeps_its_verdict_and_bytes` | `tests/wait_compat_tests.rs:210` |
 | Use before the commit | `wait_gate_delivery_tests` | `a_use_that_fails_or_panics_keeps_its_charge_and_the_registration`, `an_event_that_the_grants_do_not_allow_is_recorded_and_the_wait_goes_on` and 2 more | `tests/wait_gate_delivery_tests.rs:75` |
 | First event serves the second | `wait_gate_delivery_tests` | `an_event_that_the_grants_do_not_allow_is_recorded_and_the_wait_goes_on`, `each_event_has_its_own_receipt_and_charge_before_its_use` | `tests/common/wait_gate.rs:408` |
 | No screen at registration | `wait_gate_delivery_tests` | `a_refused_watched_resource_is_recorded_and_opens_no_registration`, `each_event_has_its_own_receipt_and_charge_before_its_use` | `tests/wait_gate_delivery_tests.rs:62` |
