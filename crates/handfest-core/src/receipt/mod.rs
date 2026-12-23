@@ -26,7 +26,7 @@ pub enum ReceiptVersion {
     V2,
 }
 
-/// Closed wire table of v2 refusal codes (`1..=28`).
+/// Closed wire table of v2 refusal codes (`1..=29`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum RefusalCode {
@@ -58,6 +58,7 @@ pub enum RefusalCode {
     NegativePriorSum = 26,
     SumOverflow = 27,
     SumQuotaExceeded = 28,
+    TrustPolicy = 29,
 }
 
 impl RefusalCode {
@@ -99,6 +100,7 @@ impl RefusalCode {
             26 => Some(Self::NegativePriorSum),
             27 => Some(Self::SumOverflow),
             28 => Some(Self::SumQuotaExceeded),
+            29 => Some(Self::TrustPolicy),
             _ => None,
         }
     }
@@ -135,6 +137,7 @@ impl RefusalCode {
             Self::NegativePriorSum => "NegativePriorSum",
             Self::SumOverflow => "SumOverflow",
             Self::SumQuotaExceeded => "SumQuotaExceeded",
+            Self::TrustPolicy => "TrustPolicy",
         }
     }
 }
@@ -145,7 +148,9 @@ impl fmt::Display for RefusalCode {
     }
 }
 
-/// Closed subset of refusal codes reachable during gate evaluation (statically excludes `PreGate`).
+/// Closed subset of refusal codes that seal an evaluated ruling (statically excludes `PreGate`).
+///
+/// The gate itself reaches every code but `TrustPolicy`, which a trust policy gives to its permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum EvaluatedRefusalCode {
@@ -176,6 +181,7 @@ pub(crate) enum EvaluatedRefusalCode {
     NegativePriorSum = 26,
     SumOverflow = 27,
     SumQuotaExceeded = 28,
+    TrustPolicy = 29,
 }
 
 impl EvaluatedRefusalCode {
@@ -208,6 +214,7 @@ impl EvaluatedRefusalCode {
             Self::NegativePriorSum => RefusalCode::NegativePriorSum,
             Self::SumOverflow => RefusalCode::SumOverflow,
             Self::SumQuotaExceeded => RefusalCode::SumQuotaExceeded,
+            Self::TrustPolicy => RefusalCode::TrustPolicy,
         }
     }
 }

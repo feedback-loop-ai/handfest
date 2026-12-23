@@ -20,15 +20,15 @@ use handfest_core::ast::{
 use handfest_core::cnl::render_canonical;
 use handfest_core::evidence::{EvidenceBindingError, EvidenceRequirement};
 use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, DenyReason, QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
-    VerifiedMandate,
+    ActionRequest, DenyReason, QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
 };
+use handfest_core::receipt::{EvidenceState, RefusalCode, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::{
     GateInputs, TenantId, TrustBinding, TrustCause, TrustDenial, TrustPolicy,
 };
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -529,7 +529,7 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    fn receipts(&self) -> Vec<DecisionReceipt> {
+    fn receipts(&self) -> Vec<RecordedDecision> {
         let ledger = SqliteLedger::open_existing(&self.ledger).unwrap();
         let receipts = ledger.list_receipts().unwrap();
         // The audit also requires each counter to equal the recorded permits.
@@ -719,8 +719,26 @@ impl Case {
         let after = files.receipts();
         let (last, earlier) = after.split_last().unwrap();
         assert_eq!(earlier, before, "{}: one new receipt", self.name);
-        assert_eq!(last.verdict, self.verdict(), "{}: receipt", self.name);
-        assert_eq!(last.action, self.request.action);
+        self.assert_recorded(last);
+    }
+
+    /// Requires a v2 record of the expected verdict and reason, in which the policy's refusal has
+    /// its own code.
+    fn assert_recorded(&self, decision: &RecordedDecision) {
+        let name = self.name;
+        assert_eq!(decision.reason(), self.reason().as_deref(), "{name}");
+        let receipt = decision.receipt().as_v2().expect("a v2 record");
+        assert!(matches!(receipt.evidence(), EvidenceState::Evaluated(_)));
+        match receipt.verdict() {
+            VerdictV2::Permit => assert_eq!(self.reason(), None, "{name}"),
+            VerdictV2::Deny(code) => {
+                assert!(self.reason().is_some(), "{name}");
+                let by_policy = code == RefusalCode::TrustPolicy;
+                assert_eq!(by_policy, self.cause().is_some(), "{name}: {code}");
+                assert_eq!(receipt.charges(), [], "{name}");
+            }
+        }
+        assert_eq!(receipt.action(), self.request.action);
     }
 }
 

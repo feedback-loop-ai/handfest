@@ -847,7 +847,7 @@ fn inconclusive_pass_keeps_a_record_only_after_a_proof_and_never_reports_it() {
 /// Writers in separate processes, with lock evidence supplied or withheld through [`LockSource`].
 /// Supplying the initial namespace is sound here: every writer is a child of the test or dead.
 #[cfg(target_os = "linux")]
-mod linux {
+pub(super) mod linux {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::fs::{symlink, MetadataExt};
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -959,7 +959,7 @@ mod linux {
     /// The system's table as it was while this process held SQLite's SHARED lock on `db` and no
     /// writer existed. A copy is used because the kernel can omit any entry from one read of a table
     /// that is longer than a page and changes meanwhile, which other tests' locks cause.
-    fn proven(dir: &TempDir, db: &Path) -> LockSource {
+    pub(in crate::read_gate) fn proven(dir: &TempDir, db: &Path) -> LockSource {
         let reader = SqliteLedger::open_read_only(db).unwrap();
         let own_lock = format!(":{} 1073741826 1073742335", fs::metadata(db).unwrap().ino());
         let table = reader

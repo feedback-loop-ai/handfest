@@ -1,5 +1,6 @@
-//! Public-API controls for read-only audits beside a writer. Only the public API is used. The file
-//! needs the revocation authenticators of HF-903, so it does not compile on earlier revisions.
+//! Public-API controls for read-only audits of a v2 ledger beside a writer. Only the public API is
+//! used. The file needs the revocation authenticators of HF-903 and the v2 tables of HF-110, so it
+//! does not compile on earlier revisions.
 #![cfg(target_os = "linux")]
 
 use std::cell::Cell;
@@ -21,8 +22,9 @@ use handfest_core::gate::{
 use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{
-    verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints, LedgerError,
-    RevocationAuthError, RevocationAuthenticator, SqliteLedger, WitnessRegistry,
+    audit_snapshot_with_checkpoint_path, verify_audit_snapshot_with_witness,
+    verify_ledger_witness_checkpoints, LedgerError, RevocationAuthError, RevocationAuthenticator,
+    SqliteLedger, WitnessRegistry,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -272,7 +274,7 @@ fn writer_process_helper() {
 fn start_second_reader(db: &Path) -> WriterProcess {
     let (journal, aside) = (journal_of(db), db.with_extension("aside"));
     fs::rename(&journal, &aside).unwrap();
-    let reader = WriterProcess::start(db, "BEGIN; SELECT count(*) FROM receipts;");
+    let reader = WriterProcess::start(db, "BEGIN; SELECT count(*) FROM receipts_v2;");
     fs::rename(&aside, &journal).unwrap();
     reader
 }
@@ -287,29 +289,18 @@ fn next_receipt_sql(dir: &TempDir, db: &Path) -> String {
         .unwrap()
         .record_denial(Vec::new(), &req, now, "next".to_string())
         .unwrap();
-    let columns = [
-        "prev_receipt_hash",
-        "receipt_hash",
-        "chain_ids_json",
-        "actor_key",
-        "action",
-        "resource_kind",
-        "resource_id",
-        "timestamp",
-        "verdict",
-        "deny_reason",
-    ];
+    let columns = ["frame", "detail", "entry_hash"];
     let quoted = columns.map(|c| format!("quote({c})")).join(" || ',' || ");
     let values: String = Connection::open(&copy)
         .unwrap()
         .query_row(
-            &format!("SELECT {quoted} FROM receipts WHERE seq = 2"),
+            &format!("SELECT {quoted} FROM receipts_v2 WHERE seq = 2"),
             [],
             |row| row.get(0),
         )
         .unwrap();
     format!(
-        "INSERT INTO receipts ({}) VALUES ({values});",
+        "INSERT INTO receipts_v2 ({}) VALUES ({values});",
         columns.join(", ")
     )
 }
@@ -348,7 +339,7 @@ fn absence_oracle(db: &Path) -> AbsenceOracle {
 /// gives, while a separate connection holds a read transaction.
 fn own_read_lock_is_listed(db: &Path) -> bool {
     let conn = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    conn.execute_batch("BEGIN; SELECT count(*) FROM receipts;")
+    conn.execute_batch("BEGIN; SELECT count(*) FROM receipts_v2;")
         .unwrap();
     let meta = fs::metadata(db).unwrap();
     let dev = meta.dev();
@@ -825,7 +816,12 @@ fn every_read_operation_of_a_read_only_handle_checks_the_journal() {
         (
             "verify_audit_snapshot_with_witness",
             verify_audit_snapshot_with_witness(&reader, None, &sidecar, &registry, false, None)
-                .err(),
+                .err()
+                .map(|failure| failure.error),
+        ),
+        (
+            "audit_snapshot_with_checkpoint_path",
+            audit_snapshot_with_checkpoint_path(&reader, None, &sidecar).err(),
         ),
     ];
     for (operation, err) in results {
@@ -888,14 +884,14 @@ fn revocation_sql(copy: &Path, seq: i64) -> String {
     let conn = Connection::open(copy).unwrap();
     let list = |column: &str| -> String {
         let sql = format!(
-            "SELECT group_concat({column}, ' || '','' || ') FROM pragma_table_info('revocations')"
+            "SELECT group_concat({column}, ' || '','' || ') FROM pragma_table_info('revocation_log')"
         );
         conn.query_row(&sql, [], |row| row.get(0)).unwrap()
     };
     let quoted = list("'quote(' || name || ')'");
-    let sql = format!("SELECT {quoted} FROM revocations WHERE seq = ?1");
+    let sql = format!("SELECT {quoted} FROM revocation_log WHERE seq = ?1");
     let values: String = conn.query_row(&sql, [seq], |row| row.get(0)).unwrap();
-    format!("INSERT INTO revocations VALUES ({values});")
+    format!("INSERT INTO revocation_log VALUES ({values});")
 }
 
 fn assert_unauthenticated<T: Debug>(observed: &Observed<T>, id: RevocationId, position: u64) {

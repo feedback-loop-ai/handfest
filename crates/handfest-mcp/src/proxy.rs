@@ -306,7 +306,7 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
                 ctx.client_out,
                 &req_id,
                 &reason,
-                &receipt.receipt_hash.to_string(),
+                &receipt.receipt_hash().to_string(),
             ),
         }
     }
@@ -422,7 +422,7 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
             client_out,
             req_id,
             &denial.reason,
-            &denial.receipt.receipt_hash.to_string(),
+            &denial.receipt.receipt_hash().to_string(),
         )
     }
 
@@ -455,7 +455,7 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
             client_out,
             req_id,
             reason,
-            &receipt.receipt_hash.to_string(),
+            &receipt.receipt_hash().to_string(),
         )
     }
 

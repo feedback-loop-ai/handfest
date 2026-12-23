@@ -90,7 +90,7 @@ pub(crate) struct V2Sink<'a> {
 }
 
 impl EvalSink for V2Sink<'_> {
-    type Failure = EvaluatedRefusalCode;
+    type Failure = (EvaluatedRefusalCode, String);
 
     fn evidence(&mut self) -> Option<&mut EvidenceRecorder> {
         Some(self.evidence)
@@ -100,8 +100,8 @@ impl EvalSink for V2Sink<'_> {
         Some(self.charges)
     }
 
-    fn fail(&self, code: EvaluatedRefusalCode, _reason: impl FnOnce() -> String) -> Self::Failure {
-        code
+    fn fail(&self, code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure {
+        (code, reason())
     }
 }
 

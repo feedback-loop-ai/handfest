@@ -2,7 +2,7 @@
 
 ## Scope and disposition
 
-The [approved plan](../../specs/124-hf-901/plan.md) at `c1507e989eda08d805408f826fe90b2bda3c7270` covers three fixture files and this record. The test revision was `b61c0b7b8e536a6da301aba9dadfb446f92bc156`. The historical source is Brokkr run `implement-yubikey-slice-1-ssh-sk-f4dd625f`, ruling 194, archived in `.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json` (SHA-256 `7d06fdb6bb7ef9ed06342139e3aa74e8274d0e4d056807653c65c115dd9ff38b`). Each heading gives a member and its note line. The historical file location belongs to that review. The linked implementation and test lines refer to the tested tree.
+The [approved plan](../../specs/124-hf-901/plan.md) at `c1507e989eda08d805408f826fe90b2bda3c7270` covers three fixture files and this record. The test revision was `b61c0b7b8e536a6da301aba9dadfb446f92bc156`. The historical source is Brokkr run `implement-yubikey-slice-1-ssh-sk-f4dd625f`, ruling 194, archived in `.brokkr/state/tasks/handfest-roadmap/HF-105-review-evidence.json` (SHA-256 `7d06fdb6bb7ef9ed06342139e3aa74e8274d0e4d056807653c65c115dd9ff38b`). Each heading gives a member and its note line. The historical file location belongs to that review. The linked implementation and test lines refer to the tested tree. The links open the tree at the HF-110 evidence revision `ef40b08`, where each was read again.
 
 All five adversarial and eight correctness items have passing local evidence. Each retains its historical severity below. The local replay identified no remaining discrepancy in this scope. Independent review and the final Brokkr decision are outstanding. HF-105 must wait for that shipment. A missed control, unavailable required test or failed independent replay reopens its item at the original severity. Closure requires zero residuals.
 
@@ -113,7 +113,7 @@ The public lines in all three suites, the two armor builders and malformed ancho
 
 Correctness line 8 · medium · original `crates/handfest-cli/src/main_tests.rs:225`
 
-Implementation [main.rs L87](../../crates/handfest-cli/src/main.rs#L85), [keyid.rs L65](../../crates/handfest-cli/src/keyid.rs#L65). Tests [main_tests.rs L365](../../crates/handfest-cli/src/main_tests.rs#L339), [main_tests.rs L438](../../crates/handfest-cli/src/main_tests.rs#L412). Passed `options`.
+Implementation [main.rs L87](../../crates/handfest-cli/src/main.rs#L89), [keyid.rs L65](../../crates/handfest-cli/src/keyid.rs#L65). Tests [main_tests.rs L365](../../crates/handfest-cli/src/main_tests.rs#L339), [main_tests.rs L438](../../crates/handfest-cli/src/main_tests.rs#L412). Passed `options`.
 
 Both CLI filters passed together. Valid single-source parsing and keyid selection passed. Conflicting and absent sources returned ArgumentConflict and MissingRequiredArgument respectively. An arbitrary parse error cannot satisfy the typed checks. This covers argument parsing, independent of file loading.
 

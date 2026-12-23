@@ -381,8 +381,10 @@ version = "0.1.0"
 dependencies = [
  "handfest-core",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

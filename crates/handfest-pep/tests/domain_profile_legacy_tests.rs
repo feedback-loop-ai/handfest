@@ -1,5 +1,6 @@
 //! Continuity of unprofiled grants, frozen at HF-905 `fb754e0f003d5d3eb3245dfddefac0175f2a6125`
 //! (HF-201). The expected values were captured from that revision's own binary.
+//! The version 2 receipt hashes were captured from HF-110 `96cd317`, which lacks HF-201.
 
 use handfest_anchors::{
     sign_mandate_with, sign_revocation_with, verify_revocation, AnchorRevocationAuthenticator,
@@ -8,13 +9,15 @@ use handfest_anchors::{
 use handfest_core::ast::{parse_rfc3339_utc, ActorDecl, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    authorize_with_revocations, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
+    VerifiedMandate,
 };
+use handfest_core::receipt::VerdictV2;
 use handfest_core::revocation::{
     render_canonical_revocation, RevocationAst, RevocationTarget, VerifiedRevocation,
 };
 use handfest_core::{ActorKind, Verdict};
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use handfest_pep::{verify_mandate_chain, FixedClock, GateDecision, GateEngine};
 
 const ROOT: &str = include_str!("fixtures/hf201-legacy-root.json");
@@ -90,14 +93,14 @@ fn frozen_grants_keep_their_bytes_ids_and_signatures() {
 fn frozen_requests_keep_their_reasons_and_receipt_hashes() {
     let send = || request("mail.send", "mailbox/dispatch");
     let trials = [
-        (send(), size(32), NOON, None, "361c998c19b41f9fa1e22ad956ce911aa299c37e7994f8f3312ecb4d09a4aff8"),
-        (request("mail.archive", "mailbox/dispatch"), size(32), NOON, Some("hop 0: action 'mail.archive' not allowed"), "00af97515def19db0e4c3438286fd5e8acb158dad73a427af6d29438537ced6f"),
-        (request("mail.send", "mailbox/support"), size(32), NOON, Some("hop 1: resource 'mailbox \"mailbox/support\"' not matched"), "dc2915bea64db5fa60b30d83d579b722e5963f9304a86183a6964ae51e2b7e73"),
-        (send(), size(65), NOON, Some("hop 0: predicate on 'message.size' failed for value 65"), "bf34e15d0c6607a80685a0e95be3adcead926e64b007cef86a9e0311e4dd553d"),
-        (send(), VerifiedFacts::new(), NOON, Some("hop 0: missing required verified fact 'message.size'"), "e7654de61a22d6cb8f9d8da490b32d29dce6e4acd59baa76d87e9d139a2f0e52"),
-        (send(), size(32), END, Some("hop 0: timestamp 1795723200 outside anchor proof validity window [1795687200..1795723200)"), "74efa7ca508fe7d084a6e965fe0c97fb00b2d8e94bbbfe4f3529803f77c9095d"),
+        (send(), size(32), NOON, None, "361c998c19b41f9fa1e22ad956ce911aa299c37e7994f8f3312ecb4d09a4aff8", "c100574736c78947e8bbfb4f0e2eb56f1fa341f90b5380fc87ff963acb0348f4"),
+        (request("mail.archive", "mailbox/dispatch"), size(32), NOON, Some("hop 0: action 'mail.archive' not allowed"), "00af97515def19db0e4c3438286fd5e8acb158dad73a427af6d29438537ced6f", "d97731acb76a9c78b088582f116b317fc95e2404c83bb5e232e178b550044890"),
+        (request("mail.send", "mailbox/support"), size(32), NOON, Some("hop 1: resource 'mailbox \"mailbox/support\"' not matched"), "dc2915bea64db5fa60b30d83d579b722e5963f9304a86183a6964ae51e2b7e73", "5ddf32f718e72e5009d0fc9f8a53080c7ae967dcccb3c79d80a52091a5681c30"),
+        (send(), size(65), NOON, Some("hop 0: predicate on 'message.size' failed for value 65"), "bf34e15d0c6607a80685a0e95be3adcead926e64b007cef86a9e0311e4dd553d", "9f53c765d315c77386c7fb64a741a36414cbf7d2ec60a19119f830f473da02d5"),
+        (send(), VerifiedFacts::new(), NOON, Some("hop 0: missing required verified fact 'message.size'"), "e7654de61a22d6cb8f9d8da490b32d29dce6e4acd59baa76d87e9d139a2f0e52", "a225db6a5f0b9519828622997f9148098084a9ed3fcfe17eaafbe60cad1f1fdb"),
+        (send(), size(32), END, Some("hop 0: timestamp 1795723200 outside anchor proof validity window [1795687200..1795723200)"), "74efa7ca508fe7d084a6e965fe0c97fb00b2d8e94bbbfe4f3529803f77c9095d", "e511604b88b472744431f5a8bb4710faf88b1b9b480d02a986cc556daebe696d"),
     ];
-    for (request, facts, now, reason, hash) in trials {
+    for (request, facts, now, reason, legacy_hash, hash) in trials {
         let ledger = SqliteLedger::open_in_memory().unwrap();
         let clock = FixedClock::new(ts(now));
         let mut engine = GateEngine::new(chain(), key(0x33).key_id(), ledger, clock).unwrap();
@@ -106,8 +109,21 @@ fn frozen_requests_keep_their_reasons_and_receipt_hashes() {
             GateDecision::Deny { reason, receipt } => (Some(reason), receipt),
         };
         assert_eq!(found.as_deref(), reason);
-        assert_eq!(receipt.receipt_hash.to_string(), format!("sha256:{hash}"));
-        assert_eq!(engine.ledger().list_receipts().unwrap(), [receipt]);
+        assert_eq!(receipt.receipt_hash().to_string(), format!("sha256:{hash}"));
+        let stored = engine.ledger().list_receipts().unwrap();
+        let [stored] = &stored[..] else {
+            panic!("one record, got {stored:?}");
+        };
+        assert_eq!(stored.receipt().as_v2(), Some(&receipt));
+        assert_eq!(stored.reason(), reason);
+        // The version 1 receipt of the same decision keeps the bytes that older ledgers hold.
+        let (usage, none) = (QuotaSnapshot::new(), RevocationSnapshot::new());
+        let (_, legacy) =
+            authorize_with_revocations(&chain(), &request, &facts, &usage, &none, ts(now), None);
+        assert_eq!(
+            legacy.receipt_hash.to_string(),
+            format!("sha256:{legacy_hash}")
+        );
     }
 }
 
@@ -126,12 +142,34 @@ fn the_frozen_child_quota_is_charged_once_per_permit() {
             let expected = format!("hop 1 ({CHILD_ID}): call quota exhausted (3/3)");
             assert_eq!(verdict, Verdict::Deny { reason: expected });
             assert_eq!(
-                receipt.receipt_hash.to_string(),
-                "sha256:bf2f38d481d2300af3a8ce4734659810392cb3ea59d38f883d12d62d596d1236"
+                receipt.receipt_hash().to_string(),
+                "sha256:fe6d8cba03c8bb4f356ee82a7bfa600e76f8611041c3f6fdfaf2b3c780c1d33b"
             );
         }
     }
     assert_eq!(ledger.verify_integrity().unwrap(), 4);
+}
+
+/// The version 1 chain of the same four calls ends in the hash that older ledgers hold.
+#[test]
+fn the_frozen_child_quota_keeps_its_version_1_receipts() {
+    let request = request("mail.send", "mailbox/dispatch");
+    let (chain, none) = (chain(), RevocationSnapshot::new());
+    let (mut usage, mut previous) = (QuotaSnapshot::new(), None);
+    for used in 0..4 {
+        for grant in &chain {
+            usage.set_calls(grant.ast.mandate_id(), used);
+        }
+        let now = ts(NOON);
+        let (verdict, receipt) =
+            authorize_with_revocations(&chain, &request, &size(1), &usage, &none, now, previous);
+        assert_eq!(verdict == Verdict::Permit, used < 3);
+        previous = Some(receipt.receipt_hash);
+    }
+    assert_eq!(
+        previous.unwrap().to_string(),
+        "sha256:bf2f38d481d2300af3a8ce4734659810392cb3ea59d38f883d12d62d596d1236"
+    );
 }
 
 type Record = (SignedRevocation, VerifiedRevocation);
@@ -171,9 +209,10 @@ fn decide(path: &std::path::Path, extra: &VerifiedRevocation, now: &str) -> [Opt
         .unwrap();
     let receipts = ledger.list_receipts().unwrap();
     assert_eq!(receipts.len(), before + 2);
-    let reason = |receipt: &DecisionReceipt| match &receipt.verdict {
-        Verdict::Permit => None,
-        Verdict::Deny { reason } => Some(reason.clone()),
+    let reason = |record: &RecordedDecision| {
+        let permitted = record.receipt().as_v2().unwrap().verdict() == VerdictV2::Permit;
+        assert_eq!(permitted, record.reason().is_none());
+        record.reason().map(str::to_string)
     };
     let ordinary = reason(&receipts[before]);
     assert_eq!(verdict == Verdict::Permit, ordinary.is_none());

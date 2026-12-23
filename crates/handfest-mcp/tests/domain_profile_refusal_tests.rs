@@ -9,10 +9,9 @@ use std::thread;
 
 use handfest_anchors::{verify_chain, AnchorRevocationAuthenticator, SignedMandate};
 use handfest_core::ast::{parse_rfc3339_utc, MandateId};
-use handfest_core::gate::DecisionReceipt;
+use handfest_core::receipt::{RefusalCode, VerdictV2};
 use handfest_core::trust::TrustPolicy;
-use handfest_core::Verdict;
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use handfest_mcp::{FixedClock, McpProxy, ProxyError, ToolPolicyMap, HANDFEST_DENIED_ERROR_CODE};
 use serde_json::{json, Value};
 
@@ -51,9 +50,22 @@ fn write_chain(dir: &Path, chain: &[SignedMandate]) -> Vec<PathBuf> {
 }
 
 /// Persisted receipts. The listing refuses a quota row whose mandate has no permit.
-fn receipts(dir: &Path) -> Vec<DecisionReceipt> {
+fn receipts(dir: &Path) -> Vec<RecordedDecision> {
     let ledger = SqliteLedger::open(dir.join("ledger.sqlite")).unwrap();
     ledger.list_receipts().unwrap()
+}
+
+/// Requires `record` to hold a version 2 receipt of the ruling that `denied` describes: a permit
+/// without a reason, or a refusal with its code and its reason and no charge.
+fn assert_ruled(record: &RecordedDecision, denied: Option<(RefusalCode, &str)>) {
+    let receipt = record.receipt().as_v2().expect("a version 2 receipt");
+    assert_eq!(record.reason(), denied.map(|(_, reason)| reason));
+    let Some((code, _)) = denied else {
+        assert_eq!(receipt.verdict(), VerdictV2::Permit);
+        return;
+    };
+    assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+    assert_eq!(receipt.charges(), []);
 }
 
 type Proxy = McpProxy<FixedClock, SqliteLedger<AnchorRevocationAuthenticator>>;
@@ -164,7 +176,7 @@ fn no_proxy_is_built_on_a_chain_with_a_profiled_hop() {
         assert_eq!(session.send("tools/call")["error"], Value::Null);
         assert_eq!(session.forwarded(), ["tools/call"]);
         session.finish();
-        assert_eq!(receipts(dir.path())[0].verdict, Verdict::Permit);
+        assert_ruled(&receipts(dir.path())[0], None);
     }
 }
 
@@ -197,8 +209,8 @@ fn reload_to_every_refused_shape(owner: Option<u8>) {
             let [denial] = &receipts(dir.path())[..] else {
                 panic!("tools/call alone records its reload denial");
             };
-            assert_eq!(denial.verdict, Verdict::Deny { reason });
-            assert!(denial.chain_ids.is_empty(), "{}", refused.shape);
+            assert_ruled(denial, Some((RefusalCode::PreGate, &reason)));
+            assert!(denial.receipt().chain_ids().is_empty(), "{}", refused.shape);
 
             // Another unprofiled chain restores the session.
             write_chain(dir.path(), &profiled_chains::control(4));
@@ -210,7 +222,7 @@ fn reload_to_every_refused_shape(owner: Option<u8>) {
             }
             assert_eq!(session.forwarded(), order);
             session.finish();
-            assert_eq!(receipts(dir.path())[1].verdict, Verdict::Permit);
+            assert_ruled(&receipts(dir.path())[1], None);
         }
     }
 }
@@ -313,7 +325,7 @@ fn a_stored_row_neither_admits_a_profiled_reload_nor_is_forgotten_after_it() {
             let [denial] = &receipts(dir.path())[..] else {
                 panic!("tools/call alone records its reload denial");
             };
-            assert_eq!(denial.verdict, Verdict::Deny { reason });
+            assert_ruled(denial, Some((RefusalCode::PreGate, &reason)));
 
             // The unprofiled chain comes back, and the row decides again.
             write_chain(dir.path(), &chain);

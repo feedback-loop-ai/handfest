@@ -134,6 +134,7 @@ fn sample_checkpoint() -> LedgerCheckpoint {
     LedgerCheckpoint {
         receipt_seq: 3,
         receipt_hash: [0xab; 32],
+        ledger_tip_hash: None,
         revocation_seq: 1,
         revocation_tip_hash: Some([0xcd; 32]),
         timestamp: NOW,

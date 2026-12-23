@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 /// Domain-separation prefix for canonical [`LedgerCheckpoint::checkpoint_digest`] hashing.
 pub const CHECKPOINT_DIGEST_DOMAIN_PREFIX: &[u8] = b"handfest-v1-checkpoint\0";
 
+/// Domain-separation prefix of the digest of a checkpoint that binds a ledger tip.
+const V2_CHECKPOINT_DIGEST_DOMAIN_PREFIX: &[u8] = b"handfest-v2-checkpoint\0";
+
 /// Domain-separation prefix for append-only [`StoredCheckpoint`] hash-chain records.
 const CHECKPOINT_RECORD_HASH_PREFIX: &[u8] = b"handfest-v1-checkpoint-record\0";
 
@@ -39,6 +42,14 @@ pub struct LedgerCheckpoint {
     #[serde(with = "opt_hex_32_serde")]
     pub revocation_tip_hash: Option<[u8; 32]>,
     pub timestamp: i64,
+    /// The ledger entry hash at `receipt_seq`, or the boundary hash where that is the last v1
+    /// record. Absent on a v1 ledger, whose records it is not written to.
+    #[serde(
+        default,
+        with = "opt_hex_32_serde",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ledger_tip_hash: Option<[u8; 32]>,
 }
 
 impl LedgerCheckpoint {
@@ -77,11 +88,16 @@ impl LedgerCheckpoint {
     /// Computes the canonical 32-byte SHA-256 digest of this checkpoint:
     /// `SHA-256("handfest-v1-checkpoint\0" || receipt_seq || receipt_hash || revocation_seq ||
     ///  revocation_tip_tag || [revocation_tip_hash] || timestamp)`.
+    ///
+    /// With a ledger tip the prefix is `handfest-v2-checkpoint\0` and the tip follows the rest.
     #[must_use]
     pub fn checkpoint_digest(&self) -> [u8; 32] {
-        let mut buf =
-            Vec::with_capacity(CHECKPOINT_DIGEST_DOMAIN_PREFIX.len() + 8 + 32 + 8 + 33 + 8);
-        buf.extend_from_slice(CHECKPOINT_DIGEST_DOMAIN_PREFIX);
+        let prefix = match self.ledger_tip_hash {
+            None => CHECKPOINT_DIGEST_DOMAIN_PREFIX,
+            Some(_) => V2_CHECKPOINT_DIGEST_DOMAIN_PREFIX,
+        };
+        let mut buf = Vec::with_capacity(prefix.len() + 8 + 32 + 8 + 33 + 8 + 32);
+        buf.extend_from_slice(prefix);
         buf.extend_from_slice(&self.receipt_seq.to_be_bytes());
         buf.extend_from_slice(&self.receipt_hash);
         buf.extend_from_slice(&self.revocation_seq.to_be_bytes());
@@ -93,6 +109,9 @@ impl LedgerCheckpoint {
             }
         }
         buf.extend_from_slice(&self.timestamp.to_be_bytes());
+        if let Some(tip) = self.ledger_tip_hash {
+            buf.extend_from_slice(&tip);
+        }
         *MandateId::sha256(&buf).as_bytes()
     }
 

@@ -287,10 +287,7 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, HostLedger>, StartupE
         })?;
     let ledger = SqliteLedger::open(&cli.ledger)
         .map_err(|err| {
-            StartupError::LedgerOpen(format!(
-                "failed to open ledger '{}': {err}",
-                cli.ledger.display()
-            ))
+            StartupError::LedgerOpen(err.open_message("failed to open ledger", &cli.ledger))
         })?
         .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 

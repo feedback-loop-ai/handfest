@@ -631,7 +631,7 @@ pub(crate) mod fixtures {
     use handfest_core::{ActorKind, AssuranceLevel};
 
     // The test inputs specify the wire assignment. Never derive it from a receipt.
-    pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 28] = [
+    pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 29] = [
         (1, RefusalCode::PreGate, "PreGate"),
         (2, RefusalCode::InvalidMandate, "InvalidMandate"),
         (3, RefusalCode::EmptyChain, "EmptyChain"),
@@ -680,6 +680,7 @@ pub(crate) mod fixtures {
         (26, RefusalCode::NegativePriorSum, "NegativePriorSum"),
         (27, RefusalCode::SumOverflow, "SumOverflow"),
         (28, RefusalCode::SumQuotaExceeded, "SumQuotaExceeded"),
+        (29, RefusalCode::TrustPolicy, "TrustPolicy"),
     ];
 
     pub(crate) fn expected_code(code: RefusalCode) -> u8 {

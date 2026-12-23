@@ -17,9 +17,10 @@ use crate::ast::{fmt_sha256_digest, sha256_bytes, ActionPat, KeyId, MandateId, R
 use crate::evidence::{EvidenceBindingError, EvidenceDecision, EvidenceRequirement};
 use crate::exact_json::{JsonError, UnknownKeyError};
 use crate::gate::{
-    authorize_with_revocations, build_receipt, first_profiled_hop, ActionRequest, DecisionReceipt,
-    QuotaSnapshot, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    authorize_v2_admitting, first_profiled_hop, ActionRequest, QuotaSnapshot, RevocationSnapshot,
+    VerifiedFacts, VerifiedMandate,
 };
+use crate::receipt::ReceiptV2;
 use crate::Verdict;
 
 /// Format version accepted by [`TrustPolicy::from_json_bytes`].
@@ -189,7 +190,7 @@ impl fmt::Display for TrustCause {
     }
 }
 
-/// Attributable policy refusal. Its [`fmt::Display`] text is the receipt's denial reason.
+/// Attributable policy refusal. Its [`fmt::Display`] text is the denial reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustDenial {
     pub policy: TrustPolicyId,
@@ -211,7 +212,7 @@ impl fmt::Display for TrustDenial {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustRuling {
     pub verdict: Verdict,
-    pub receipt: DecisionReceipt,
+    pub receipt: ReceiptV2,
     pub denial: Option<TrustDenial>,
 }
 
@@ -225,66 +226,29 @@ pub struct TrustBinding {
 impl TrustBinding {
     /// Rules on one request: the existing gate first, then this policy on a permit.
     ///
-    /// A denial of the existing gate is returned unchanged. A refusal by the policy is an ordinary
-    /// v1 denial receipt whose reason is the [`TrustDenial`] text.
+    /// A denial of the existing gate is returned unchanged. A refusal by the policy is a denial
+    /// receipt with the code [`RefusalCode::TrustPolicy`](crate::receipt::RefusalCode::TrustPolicy),
+    /// no charges and the evidence of the gate's own evaluation. Its reason in the verdict is the
+    /// [`TrustDenial`] text.
     #[must_use]
     pub fn authorize(&self, inputs: GateInputs<'_>) -> TrustRuling {
-        let (verdict, receipt) = authorize_with_revocations(
-            inputs.chain,
-            inputs.request,
-            inputs.facts,
-            inputs.usage,
-            inputs.revocations,
-            inputs.now,
-            inputs.prev_receipt_hash,
-        );
-        let ruled = match verdict {
-            Verdict::Permit => self.admit_resource(
+        let (verdict, receipt, denial) = authorize_v2_admitting(inputs, || {
+            self.admit_resource(
                 inputs.chain,
                 &inputs.request.action,
                 &inputs.request.resource_kind,
                 &inputs.request.resource_id,
-            ),
-            Verdict::Deny { .. } => Ok(()),
-        };
-        match ruled {
-            Ok(()) => TrustRuling {
-                verdict,
-                receipt,
-                denial: None,
-            },
-            Err(cause) => self.refuse(&inputs, receipt.chain_ids, cause),
-        }
-    }
-
-    fn refuse(
-        &self,
-        inputs: &GateInputs<'_>,
-        chain_ids: Vec<MandateId>,
-        cause: TrustCause,
-    ) -> TrustRuling {
-        let denial = TrustDenial {
-            policy: self.policy.id,
-            tenant: self.tenant.clone(),
-            cause,
-        };
-        let verdict = Verdict::Deny {
-            reason: denial.to_string(),
-        };
-        let request = inputs.request;
-        let receipt = build_receipt(
-            chain_ids,
-            request.actor_key.clone(),
-            &request.action,
-            (&request.resource_kind, &request.resource_id),
-            inputs.now,
-            verdict.clone(),
-            inputs.prev_receipt_hash,
-        );
+            )
+            .map_err(|cause| TrustDenial {
+                policy: self.policy.id,
+                tenant: self.tenant.clone(),
+                cause,
+            })
+        });
         TrustRuling {
             verdict,
             receipt,
-            denial: Some(denial),
+            denial,
         }
     }
 

@@ -8,7 +8,7 @@ Put the rule in core as a wrapper around the existing gate, and add ledger exten
 
 | Piece | Choice |
 | --- | --- |
-| Rule | `TrustBinding::authorize` runs `authorize_with_revocations`, then may turn a permit into a denial |
+| Rule | `TrustBinding::authorize` runs the v2 evaluation once and may turn its permit into a denial |
 | Atomicity | New `TrustPolicyLedger` and `TransactionalTrustPolicyLedger`, mirroring the existing `ReceiptLedger` and `TransactionalLedger` pair |
 | Engine | `GateEngine::with_trust_policy`, available only where the ledger implements the trait |
 | Format | A separate strict JSON document, `handfest.trust-policy/v1` |
@@ -55,7 +55,7 @@ The requirement speaks of identity derived from content alone. This design reads
 
 ### Cause carriage
 
-A separate structured object in each surface's output would need four serializers and a second source of truth beside the reason that the receipt already stores. One grammar string is identical everywhere and is hashed into the receipt. Rust callers use the typed value and do not parse the string.
+A separate structured object in each surface's output would need four serializers and a second source of truth beside the reason that the ledger already stores. One grammar string is identical everywhere. Since HF-110 the ledger entry hash covers it and the receipt hash does not. Rust callers use the typed value and do not parse the string.
 
 ### Shipped templates and examples
 
@@ -67,7 +67,7 @@ HF-109 added `ReceiptV2`, so there are now two formats.
 
 | Option | Consequence |
 | --- | --- |
-| **Chosen: the v1 receipt that the ledger already writes** | No new format, schema or migration. The cause is the hashed reason text. The v2 evaluators stay policy-free, and their documentation says so |
+| **Chosen: the v1 receipt that the ledger already writes** | No new format, schema or migration. The cause is the hashed reason text. The v2 evaluators stay policy-free, and their documentation says so. **Replaced by [HF-110](../072-hf-110/research.md#the-combination-with-hf-108):** the ledger writes v2 receipts, and a refusal has the new code 29 with its cause recorded beside the receipt |
 | A policy variant of the v2 evaluators with a new refusal code | A new receipt format, which the specification excludes. No ledger or surface writes v2, so nothing would record it, and a closed code cannot carry the policy identity |
 
 ### Rejected additions

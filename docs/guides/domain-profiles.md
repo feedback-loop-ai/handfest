@@ -14,7 +14,7 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `handfest profile-preflight` | Checks unsigned drafts against the definition, without a signer |
 | `handfest sign`, `handfest verify` | Require the exact pinned definition with `--profile` |
 | `resolve_profiled_chain`, `authorize_profiled` (Rust, offline) | Decide a request with typed observations |
-| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason |
+| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason. The version 2 receipt of a judged chain has the code `InvalidMandate` for the first reason and `Attenuation` for the second |
 | `authorize_v2` and its variants (Rust) | Refuse with `InvalidMandate` when every grant pins the same definition and no such earlier refusal applies; version 2 receipts have no code of their own for this yet. A chain with missing or different pins fails the structure check first and gives `Attenuation` |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
@@ -249,7 +249,7 @@ Unprofiled grants keep their behavior, but code that builds against the crates m
 * `ChainStructureError::ProfileContextRequired { hop }` is new. Exhaustive matches need an arm; it is returned by `verify_legacy_chain_structure`.
 * `handfest_anchors::map_proof_shape_error` is now public, so that a caller can report a bad proof window before it opens a signer.
 
-These are source-breaking changes for the next release notes. Signed files and the ledger format do not change.
+These are source-breaking changes for the next release notes. Domain profiles change neither signed files nor the ledger format. The move to the version 2 ledger is a separate change and needs [`handfest transition-ledger`](../reference/cli.md#handfest-transition-ledger---ledger-path).
 
 ## 7. Reproduce the proof
 

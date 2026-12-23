@@ -6,7 +6,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
 
-use handfest_core::gate::{ActionRequest, DecisionReceipt};
+use handfest_core::gate::ActionRequest;
+use handfest_core::receipt::ReceiptV2;
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use handfest_pep::{Clock, GateDecision, GateEngine, PepError, SecretError};
 
@@ -129,15 +130,12 @@ fn status_exit_code(status: &std::process::ExitStatus) -> i32 {
 pub enum ExecOutcome {
     /// Request permitted, secrets injected, and child process executed.
     Permitted {
-        receipt: DecisionReceipt,
+        receipt: ReceiptV2,
         output: ExecOutput,
     },
     /// Request denied (pre-gate mapping refusal or mandate/quota/revocation denial).
     /// Neither secrets nor the target executable were touched.
-    Denied {
-        reason: String,
-        receipt: DecisionReceipt,
-    },
+    Denied { reason: String, receipt: ReceiptV2 },
 }
 
 /// Runtime errors returned by [`ExecProxy::execute`].

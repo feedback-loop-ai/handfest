@@ -7,7 +7,8 @@ use std::fs;
 
 use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::ast::{ActorDecl, Scalar};
-use handfest_core::gate::{ActionRequest, DecisionReceipt, VerifiedFacts, VerifiedMandate};
+use handfest_core::gate::{ActionRequest, VerifiedFacts, VerifiedMandate};
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::trust::{TrustBinding, TrustCause};
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
@@ -68,7 +69,7 @@ fn binding(case: &Case, files: &Files) -> TrustBinding {
     binding
 }
 
-fn split(decision: GateDecision) -> (Option<String>, DecisionReceipt) {
+fn split(decision: GateDecision) -> (Option<String>, ReceiptV2) {
     match decision {
         GateDecision::Permit { receipt } => (None, receipt),
         GateDecision::Deny { reason, receipt } => (Some(reason), receipt),

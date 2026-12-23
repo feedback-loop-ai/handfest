@@ -1,3 +1,10 @@
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
+use std::cell::Cell;
 use std::fs;
 
 use handfest_core::ast::{ActorDecl, KeyId, MandateId};
@@ -6,16 +13,20 @@ use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{
     ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
     default_checkpoint_sidecar_path, verify_audit_snapshot_with_witness,
     verify_ledger_witness_checkpoints, AnchoredLedger, AtomicDenialWithRevocations,
-    AtomicEvalRequest, CheckpointWitness, LedgerChainHashes, LedgerCheckpoint, LedgerError,
-    ReadSnapshotLedger, ReceiptLedger, SqliteLedger, StoredCheckpoint, TransactionalLedger,
-    WitnessError, WitnessPolicy, WitnessProof, WitnessRegistry, EMPTY_RECEIPT_TIP_HASH,
+    AtomicEvalRequest, CheckpointWitness, CommitOutcome, LedgerChainHashes, LedgerCheckpoint,
+    LedgerError, LoadChainHashes, ReadSnapshotLedger, ReceiptLedger, SqliteLedger,
+    StoredCheckpoint, TransactionalLedger, WitnessError, WitnessPolicy, WitnessProof,
+    WitnessRegistry, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+
+use common::{listing, published_copies, unprotected_refusal};
 
 const NOW: i64 = 1_764_000_000;
 
@@ -109,6 +120,36 @@ struct CommitFailingLedger {
     fail_next_commit: bool,
 }
 
+/// Whether the next commit fails, as a backend with a refused COMMIT reports it.
+struct CommitFailure(bool);
+
+impl CommitFailure {
+    fn stop<G>(self, guard: Option<G>, staged: &mut Option<G>) -> Result<Option<G>, LedgerError> {
+        if self.0 {
+            *staged = guard;
+            return Err(LedgerError::Storage("simulated tx.commit() failure".into()));
+        }
+        Ok(guard)
+    }
+}
+
+/// Reports the absent rows of a failed commit, as [`TransactionalLedger`] demands of a backend.
+fn settle_absent<G, F>(staged: Option<G>, after_commit: &Cell<Option<F>>) -> Result<(), LedgerError>
+where
+    F: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
+{
+    match (staged, after_commit.take()) {
+        (Some(guard), Some(settle)) => settle(guard, CommitOutcome::Absent),
+        _ => Ok(()),
+    }
+}
+
+impl CommitFailingLedger {
+    fn take_failure(&mut self) -> CommitFailure {
+        CommitFailure(std::mem::take(&mut self.fail_next_commit))
+    }
+}
+
 impl ReceiptLedger for CommitFailingLedger {
     fn evaluate_and_record_with_revocations(
         &mut self,
@@ -117,7 +158,7 @@ impl ReceiptLedger for CommitFailingLedger {
         _: &VerifiedFacts,
         _: &handfest_core::gate::RevocationSnapshot,
         _: i64,
-    ) -> Result<(Verdict, handfest_core::gate::DecisionReceipt), LedgerError> {
+    ) -> Result<(Verdict, ReceiptV2), LedgerError> {
         unimplemented!()
     }
     fn record_revocation(
@@ -141,7 +182,7 @@ impl ReceiptLedger for CommitFailingLedger {
         _: &ActionRequest,
         _: i64,
         _: String,
-    ) -> Result<handfest_core::gate::DecisionReceipt, LedgerError> {
+    ) -> Result<ReceiptV2, LedgerError> {
         unimplemented!()
     }
     fn record_denial_with_revocations(
@@ -152,7 +193,7 @@ impl ReceiptLedger for CommitFailingLedger {
         _: &handfest_core::gate::RevocationSnapshot,
         _: i64,
         _: String,
-    ) -> Result<(String, handfest_core::gate::DecisionReceipt), LedgerError> {
+    ) -> Result<(String, ReceiptV2), LedgerError> {
         unimplemented!()
     }
     fn track_record(&self, _: &KeyId) -> Result<handfest_ledger::TrackRecord, LedgerError> {
@@ -179,66 +220,68 @@ impl ReadSnapshotLedger for CommitFailingLedger {
 }
 
 impl TransactionalLedger for CommitFailingLedger {
-    fn evaluate_and_record_atomic<P, G, FPre, FPost>(
+    fn evaluate_and_record_atomic<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
         before_insert: FPre,
         before_commit: FPost,
-    ) -> Result<((Verdict, handfest_core::gate::DecisionReceipt), G), LedgerError>
+        after_commit: FAfter,
+    ) -> Result<(Verdict, ReceiptV2), LedgerError>
     where
-        FPre: FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<P, LedgerError>,
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
         FPost: FnOnce(
             P,
             &Verdict,
-            &handfest_core::gate::DecisionReceipt,
-            &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
-        ) -> Result<G, LedgerError>,
+            &ReceiptV2,
+            [u8; 32],
+            LoadChainHashes<'_>,
+        ) -> Result<Option<G>, LedgerError>,
+        FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     {
-        let fail = self.fail_next_commit;
-        self.fail_next_commit = false;
-        self.inner
-            .evaluate_and_record_atomic(eval, before_insert, |pre, v, r, load| {
-                let guard = before_commit(pre, v, r, load)?;
-                if fail {
-                    drop(guard);
-                    return Err(LedgerError::Storage("simulated tx.commit() failure".into()));
-                }
-                Ok(guard)
-            })
+        let failure = self.take_failure();
+        let after_commit = Cell::new(Some(after_commit));
+        let mut staged = None;
+        let result = self.inner.evaluate_and_record_atomic(
+            eval,
+            before_insert,
+            |pre, verdict, receipt, entry_hash, load| {
+                let guard = before_commit(pre, verdict, receipt, entry_hash, load)?;
+                failure.stop(guard, &mut staged)
+            },
+            |guard, outcome| after_commit.take().unwrap()(guard, outcome),
+        );
+        settle_absent(staged, &after_commit)?;
+        result
     }
 
-    fn record_revocation_atomic<P, G, FPre, FPost>(
+    fn record_revocation_atomic<P, G, FPre, FPost, FAfter>(
         &mut self,
         revocation: &VerifiedRevocation,
         signature_hex: &str,
         before_insert: FPre,
         before_commit: FPost,
-    ) -> Result<(handfest_core::revocation::RevocationId, G), LedgerError>
+        after_commit: FAfter,
+    ) -> Result<handfest_core::revocation::RevocationId, LedgerError>
     where
-        FPre: FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<P, LedgerError>,
-        FPost: FnOnce(
-            P,
-            Option<[u8; 32]>,
-            &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
-        ) -> Result<G, LedgerError>,
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
+        FPost: FnOnce(P, Option<[u8; 32]>, LoadChainHashes<'_>) -> Result<Option<G>, LedgerError>,
+        FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     {
-        let fail = self.fail_next_commit;
-        self.fail_next_commit = false;
-        self.inner.record_revocation_atomic(
+        let failure = self.take_failure();
+        let after_commit = Cell::new(Some(after_commit));
+        let mut staged = None;
+        let result = self.inner.record_revocation_atomic(
             revocation,
             signature_hex,
             before_insert,
-            |pre, ins, load| {
-                let guard = before_commit(pre, ins, load)?;
-                if fail {
-                    drop(guard);
-                    return Err(LedgerError::Storage(
-                        "simulated rev tx.commit() failure".into(),
-                    ));
-                }
-                Ok(guard)
+            |pre, inserted, load| {
+                let guard = before_commit(pre, inserted, load)?;
+                failure.stop(guard, &mut staged)
             },
-        )
+            |guard, outcome| after_commit.take().unwrap()(guard, outcome),
+        );
+        settle_absent(staged, &after_commit)?;
+        result
     }
 
     fn record_denial_atomic<FPre>(
@@ -248,10 +291,9 @@ impl TransactionalLedger for CommitFailingLedger {
         now: i64,
         reason: String,
         before_insert: FPre,
-    ) -> Result<handfest_core::gate::DecisionReceipt, LedgerError>
+    ) -> Result<ReceiptV2, LedgerError>
     where
-        FPre:
-            FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<(), LedgerError>,
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<(), LedgerError>,
     {
         self.inner
             .record_denial_atomic(chain_ids, request, now, reason, before_insert)
@@ -261,14 +303,19 @@ impl TransactionalLedger for CommitFailingLedger {
         &mut self,
         denial: AtomicDenialWithRevocations<'_>,
         before_insert: FPre,
-    ) -> Result<(String, handfest_core::gate::DecisionReceipt), LedgerError>
+    ) -> Result<(String, ReceiptV2), LedgerError>
     where
-        FPre:
-            FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<(), LedgerError>,
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<(), LedgerError>,
     {
         self.inner
             .record_denial_with_revocations_atomic(denial, before_insert)
     }
+}
+
+/// A refused commit leaves neither a log nor a staged checkpoint beside the ledger.
+fn assert_only_ledger(dir: &std::path::Path, ledger: &std::path::Path) {
+    let name = format!("{:?}", ledger.file_name().unwrap());
+    assert_eq!(listing(dir).into_keys().collect::<Vec<_>>(), [name]);
 }
 
 #[test]
@@ -294,7 +341,7 @@ fn sidecar_rolls_back_cleanly_when_tx_commit_fails_leaving_no_orphan_record() {
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), NOW)
         .unwrap_err();
     assert!(matches!(err, LedgerError::Storage(_)));
-    assert!(!sidecar.exists());
+    assert_only_ledger(dir.path(), &db_path);
 
     // 2. Healthy write succeeds and creates checkpoint #1.
     let (v, _) = ledger1
@@ -338,6 +385,7 @@ fn sidecar_rolls_back_cleanly_when_tx_commit_fails_leaving_no_orphan_record() {
         Err(LedgerError::Storage(_))
     ));
     assert_eq!(fs::read(&sidecar).unwrap(), orig_bytes);
+    assert_eq!(listing(dir.path()).len(), 2, "no staged file remains");
     assert_eq!(ledger3.verify_witness_checkpoints().unwrap(), 1);
 }
 
@@ -362,7 +410,7 @@ fn atomic_write_acquires_begin_exclusive_before_running_before_commit_hook() {
     // Hold a SHARED read lock on a separate SQLite connection.
     let reader = rusqlite::Connection::open(&db_path).unwrap();
     reader
-        .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM receipts;")
+        .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM receipts_v2;")
         .unwrap();
 
     let hook_entered = Arc::new(AtomicBool::new(false));
@@ -381,10 +429,11 @@ fn atomic_write_acquires_begin_exclusive_before_running_before_commit_hook() {
                 now: NOW + 1,
             },
             |_| Ok(()),
-            |(), _, _, _| {
+            |(), _, _, _, _| {
                 hook_entered_bg.store(true, Ordering::SeqCst);
-                Ok(())
+                Ok(None)
             },
+            |(), _| Ok(()),
         );
         done_tx.send(()).unwrap();
         res.unwrap().0
@@ -404,7 +453,7 @@ fn atomic_write_acquires_begin_exclusive_before_running_before_commit_hook() {
 
     // Release SHARED lock; writer now acquires EXCLUSIVE, runs before_commit, and commits cleanly.
     reader.execute_batch("COMMIT;").unwrap();
-    let (verdict, _) = writer_handle.join().unwrap();
+    let verdict = writer_handle.join().unwrap();
     assert_eq!(verdict, Verdict::Permit);
     assert!(hook_entered.load(Ordering::SeqCst));
 }
@@ -449,10 +498,10 @@ fn batch_every_10_pre_insert_rejects_single_row_rollback_and_identical_10th_repl
     // Roll back EXACTLY 1 row (10 -> 9) and repair sqlite_sequence & quota_calls = 9.
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute("DELETE FROM receipts WHERE seq > 9", [])
+        conn.execute("DELETE FROM receipts_v2 WHERE seq > 9", [])
             .unwrap();
         conn.execute(
-            "UPDATE sqlite_sequence SET seq = 9 WHERE name = 'receipts'",
+            "UPDATE sqlite_sequence SET seq = 9 WHERE name = 'receipts_v2'",
             [],
         )
         .unwrap();
@@ -512,9 +561,12 @@ fn record_revocation_pre_insert_rejects_single_row_rollback_and_identical_replay
     // Roll back the 1 revocation row in SQLite (1 -> 0).
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute("DELETE FROM revocations", []).unwrap();
-        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'revocations'", [])
-            .unwrap();
+        conn.execute("DELETE FROM revocation_log", []).unwrap();
+        conn.execute(
+            "DELETE FROM sqlite_sequence WHERE name = 'revocation_log'",
+            [],
+        )
+        .unwrap();
     }
 
     // Replaying the EXACT same revocation must be rejected BEFORE inserting!
@@ -826,7 +878,7 @@ fn shared_read_lock_synchronizes_sidecar_read_with_concurrent_exclusive_writer()
 
     let (snap, cps) =
         verify_audit_snapshot_with_witness(&ro, None, &sidecar, &reg, true, None).unwrap();
-    assert_eq!((snap.verified_receipts, cps), (3, 3));
+    assert_eq!((snap.verified_receipts, cps.checkpoints), (3, 3));
 }
 
 #[test]
@@ -868,7 +920,7 @@ fn empty_zero_byte_sidecar_on_deny_only_ledger_allows_first_witnessed_permit() {
     let ro = SqliteLedger::open_read_only(&db_path).unwrap();
     let (snap, cps) =
         verify_audit_snapshot_with_witness(&ro, None, &sidecar, &reg, true, None).unwrap();
-    assert_eq!((snap.verified_receipts, cps), (2, 1));
+    assert_eq!((snap.verified_receipts, cps.checkpoints), (2, 1));
 }
 
 struct BatchTamperFixture<'a> {
@@ -959,9 +1011,18 @@ fn batch_every_policy_enforces_tail_coverage_and_sidecar_presence_on_reads_and_w
         deny_req: &deny_req,
         actor_key: &actor_key,
     };
+    let copies = published_copies(dir.path());
+    assert_eq!(copies.len(), 1);
+    // Every damaged log loses the record that first covered the revocation. The older guards
+    // refuse as before once the retained copy of that record is gone.
+    let lose_protection = |ledger: &AnchoredLedger<SqliteLedger, SimpleMockWitness>| {
+        fs::write(&copies[0].0, &copies[0].1).unwrap();
+        unprotected_refusal(dir.path(), || ledger.verify_witness_checkpoints());
+    };
 
     // 1. Truncate sidecar to 2 lines (missing sync_revocations checkpoint (4,1)) -> fails closed.
     fs::write(&sidecar, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+    lose_protection(&ledger);
     assert_batch_every_tampered_reads_and_writes_fail_closed(
         &mut ledger,
         &fx,
@@ -972,6 +1033,7 @@ fn batch_every_policy_enforces_tail_coverage_and_sidecar_presence_on_reads_and_w
 
     // 2. Truncate sidecar to line 1 ((2,0)) -> fails closed on reads, denials, and Permit #5.
     fs::write(&sidecar, format!("{}\n", lines[0])).unwrap();
+    lose_protection(&ledger);
     assert_batch_every_tampered_reads_and_writes_fail_closed(
         &mut ledger,
         &fx,
@@ -982,6 +1044,7 @@ fn batch_every_policy_enforces_tail_coverage_and_sidecar_presence_on_reads_and_w
 
     // 3. Delete sidecar completely -> fails closed on reads, denials, and Permit #5.
     fs::remove_file(&sidecar).unwrap();
+    lose_protection(&ledger);
     assert_batch_every_tampered_reads_and_writes_fail_closed(
         &mut ledger,
         &fx,
@@ -1081,6 +1144,7 @@ fn rejects_empty_zero_zero_and_stationary_duplicate_checkpoints() {
     let zero_cp = LedgerCheckpoint {
         receipt_seq: 0,
         receipt_hash: EMPTY_RECEIPT_TIP_HASH,
+        ledger_tip_hash: None,
         revocation_seq: 0,
         revocation_tip_hash: None,
         timestamp: NOW,
@@ -1246,6 +1310,8 @@ fn batch_every_sync_revocations_only_fails_closed_for_missing_and_empty_sidecar(
     assert_eq!(ledger.checkpoint_count().unwrap(), 1);
 
     fs::remove_file(&sc).unwrap();
+    // The lost record is refused first. The older guards follow once its copy is gone too.
+    unprotected_refusal(dir.path(), || ledger.verify_witness_checkpoints());
     assert_batch_every_tampered_reads_and_writes_fail_closed(
         &mut ledger,
         &fx,
