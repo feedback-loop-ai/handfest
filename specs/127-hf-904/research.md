@@ -188,7 +188,7 @@ The important tradeoff is refusing harmless mounts to close the class. A project
 
 No comparison of mount points with program or link holders is added beside the rule. An equal identity is an equal device number, so such a comparison could not refuse anything the rule accepts.
 
-**The closed table.** It lives in the contract, once. The trials hold its refusing cells as cases, so a cell without a trial is visible. Writing it out found one more fact and no new guard: staging already refuses a shared directory that is or holds the directory of a link on a route, because its walk refuses every link.
+**The closed table.** It lives in the contract, once. The trials hold its refusing cells as cases, so a cell without a trial is visible. Writing it out found one more fact and no new guard: staging already refuses a shared directory in which a link of a route is visible, because its walk refuses every link it meets. A view of its holder or of a directory above it that does not show the link is [not refused by that walk](#decisions-on-the-findings-at-30e66aa).
 
 Design observed the rule with a scratch prototype, not product code, in `.brokkr/state/hf904/design-fbe75216/`, against this sandbox's real mount table of 43 lines and supplied lines appended to it. It accepted an ordinary root, refused the reported `work/bin` case by each comparison alone, refused a listed point that does not exist, refused the real second mount of `/usr/bin` at `/bin` and the real mount point `/tmp` as roots, and refused a root inside the worktree mount only while no compared path passed through that mount. `/bin` and `/tmp` being mounts here is why trials of other rules substitute the table. No mount was made and no published block was run.
 
@@ -220,3 +220,33 @@ These serve the five [findings of the plan check at `30c1722`](spec.md#findings-
 
 **Observation.** A scratch prototype, not product code, in `.brokkr/state/hf904/design-15247fa8/` ran both refusals on supplied tables and disposable directories. A filesystem below each of the three kinds of holder refused a second mount below a root and as the root, and each was accepted with the holder source removed. A link held by `/` left an unrelated mount accepted. With the unit directory absent, the existing directories above its name were refused with the addition and accepted without it, and a sibling stayed accepted. No mount was made and no published block was run.
 
+## Decisions on the findings at `30e66aa`
+
+These serve the four [findings of the plan check at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa). No refusal is added or removed. [Interfaces](contracts/README.md#closed-table) · [Proof](quickstart.md#closed-table-trials)
+
+**Link holder views.** The operator ruled that the claim narrows. L claims a shared directory or walked entry in which the link is visible, its cases use a real link, and the view without the link is example E13 with an accepted case.
+
+The important tradeoff is a smaller claim against a further mechanism. A second mount that shows a directory above a disk without the disk passes staging, although the home is reached through a link there. Nothing below it can be changed through that view, but the check does not say so and does not refuse.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Put link holders and the directories above them in Above for staging | Refuses the view. It also refuses every directory above the home's link as a shared directory, adds a second walk of the home and programs to staging and is a mechanism the ruling excludes. |
+| Claim the view and read the mount table for it | Linux only, needs the fourth field of the table and is the more precise rule that the mount decision did not adopt. |
+
+**Views above a writable root.** The table says what the mount rule already refuses. Exempting link and program holders from the rule to keep the old cells would remove refusals that the guide states.
+
+**One guard per removal.** A case gives an ordinary directory or entry the identity of what it stands for, so the walk, the path comparison and the other identity guards stay silent. Where that cannot isolate, the pair is recorded and run three times.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Remove every guard that refuses a physical placement | Short. A case then counts for guards whose removal alone changes nothing, which is the finding. |
+| Keep one identifier for K and W and tell them apart by a line of output | Adds output and a new format for the same purpose that an identifier serves. |
+| A distinct identifier for every guard of placement as well | Clearer removals. `adoption.placement.exposed` is the released refusal of FR-013 and the guide documents it, so B, A, R and G keep it and are proven as pairs. |
+
+K keeps `adoption.staging.private` and the walked entry comparison prints `adoption.staging.entry`. Neither is released, since no protected directory refusal is coded yet.
+
+**Ancestor comparison.** Placement compared each holder and every directory above it with the writable roots. The walk starts at `/` and descends one component at a time, so each of those directories is already a holder of an earlier step. The rule compares the holder alone. Keeping the comparison would leave a guard that no trial can fail, which the [house rules](../../docs/house-rules.md) do not allow.
+
+**Sentences without a cell.** Each gets a named trial. Dropping the sentences would hide real refusals from the operator. Adding table rows for devices, names and tables would change the rows that the operator fixed.
+
+**Observation.** The model in `.brokkr/state/hf904/design-0691a16b/`, not product code, holds the designed rules with supplied identities, device numbers and tables on disposable directories, and makes no mount. `cases.py` reads both tables from the contract and evaluated 3170 placements in the 76 cells that have any, with no difference, and verified the recorded pairs. `trials.py`, `mounts.py` and `sentences.py` run the listed removals of the protected directory, mount device, placement matrix and sentence trials, with no difference. Run against the table of the starting revision, `cases.py` reports the link holder views of L and the missing D cells that the plan check found. The model encodes the design and not an implementation, so a fault shared by its rules and the table would not show.

@@ -557,7 +557,7 @@ Feed the exact captured vectors, including the program name, into the real `Cli:
 
 ## Residual correction proof
 
-These trials supply SC-011 to SC-022, with the four findings of the plan check at `df7b22a`, the one of the check at `678c726` and the five of the check at `30c1722`, against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
+These trials supply SC-011 to SC-022, with the four findings of the plan check at `df7b22a`, the one of the check at `678c726`, the five of the check at `30c1722` and the four of the check at `30e66aa`, against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
 
 A removed guard means one change in a disposable copy of the published block or script, asserted to apply exactly once. The trial must then fail on the named observation, and pass again with the copy restored.
 
@@ -633,10 +633,11 @@ Removed guards, each breaking its own rows:
 
 - the exposure test on yielded entries: every linked row is accepted;
 - every yield but the last: the middle and chain rows are accepted;
-- the ancestors of the holder in that test: the subdirectory row is accepted;
 - the walk of search directories before the holder: the writable directory ahead is accepted;
 - the absolute-entry requirement: the empty and relative rows are accepted;
 - the walk of `/bin/bash`: its row is accepted.
+
+No removal compares the ancestors of a holder, because the rule makes no such comparison: every directory above a holder is the holder of an earlier step of the same walk. The subdirectory row is bound by the exposure test, and a root that is a view of a directory above a holder by the [closed table cases](#closed-table-trials) of guard R.
 
 The [protected directory trials](#protected-directory-trials) add the rows for writable roots that show a protected directory.
 
@@ -665,7 +666,7 @@ Supply identities by giving one chosen inode the identity of one member in a dis
 | --- | --- |
 | The shared directory | `adoption.staging.private`, no outputs. For a home, `adoption.staging.shared` from the earlier home rule. |
 | `outer`, above the shared directory | `adoption.staging.private`. For a home, `adoption.staging.shared`. |
-| A directory walked inside the shared directory | `adoption.staging.private` |
+| A directory walked inside the shared directory | `adoption.staging.entry` |
 | A writable root, in `handfest_check_placement` | `adoption.placement.exposed`, with no client start, export or changed destination |
 
 The members are:
@@ -681,7 +682,7 @@ Further rows, without a supplied identity:
 | Case | Observation |
 | --- | --- |
 | Ordinary shared directory with a subdirectory and a file, and an ordinary writable root | Accepted |
-| A second hard link to the ledger of each home, inside the shared directory | `adoption.staging.private` |
+| A second hard link to the ledger of each home, inside the shared directory | `adoption.staging.entry` |
 | `hooks` of a fixture home replaced by a link, with the shared directory or the writable root at its target | Refused |
 | The shared directory holds the confirmed executable | `adoption.staging.private` |
 | Default home, unit directory and `public` all absent | Ordinary directories accepted |
@@ -700,7 +701,7 @@ Further rows, without a supplied identity:
 
 Require `adoption.placement.exposed` and `adoption.staging.private` with zero writes, client starts and exports. Remove the addition of the directories above absent areas and require acceptance of all four. Accept a sibling of the tried directory's content, such as `$HOME/.config/other`, with the addition in place. A supplied mount point below a writable root with the identity of `$HOME/.config` is refused by the identity comparison, with the mount device rule removed from the copy.
 
-Removed guards, each breaking its own rows: the areas walk (the mandates subdirectory and hard link rows are accepted), the managed names (the linked `hooks` row), the user unit directory, the default home, the holders, the holder of the listed name alone, the confirmed executable, the Above comparison of the shared directory or root, the Inside comparison of the directories above it, the walked entry comparison, the empty list refusal and the identity comparison of mount points below roots, which runs with the mount device rule removed from the copy. Removing the areas walk and the managed names together must accept the `state`, `mandates`, `hooks`, `templates` and `public` rows of a fixture without links. That one paired change is recorded because either of the two alone already refuses an unlinked managed directory.
+For a writable root that gets the identity of the selected home, run the placement kind `mcp`. Removed guards, each breaking its own rows: the areas walk (the mandates subdirectory and hard link rows are accepted), the managed names (the linked `hooks` row), the user unit directory, the default home, the holders, the holder of the listed name alone, the confirmed executable, the Above comparison of the shared directory or root, the Inside comparison of the directories above it, the walked entry comparison, the empty list refusal and the identity comparison of mount points below roots, which runs with the mount device rule removed from the copy. Removing the areas walk and the managed names together must accept the `state`, `mandates`, `hooks`, `templates` and `public` rows of a fixture without links. That one paired change is recorded because either of the two alone already refuses an unlinked managed directory.
 
 Run the sandbox's own bind mount as an extra observation where one exists: require two different paths with one identity, list the one as protected and require the other refused. Report it as not run where the host has none.
 
@@ -732,7 +733,7 @@ Every refusal prints `adoption.placement.exposed` and one line that names exactl
 | Reported case: the directory of `HANDFEST_BIN` at `work/bin` | A line for `work/bin` on the fixture's filesystem, and the identity of that directory | The rule |
 | The same for the directory of `handfest-mcp`, of `python3` and of a link on the home's route, and a program file as the mount point | As above | The rule |
 | One per member: the selected home, the default home, a protected directory, a traversed entry, the holder of a traversed entry, a trusted executable and its holder | The member gets a device number and a filesystem of its own, by override and by a line at its path. The mount point gets both and an identity that matches nothing | The rule |
-| One per source of the compared things: an area with the entries below it, a listed file's directory and the file, a walk step, and a line below an area that no entry shows | A member that only this source holds, as above | That source |
+| One per source of the compared things: an area with the entries below it, a listed file's directory and the file, a walk step, and a line below an area that no entry shows | A member that only this source holds, as above. The area entry gets a device number only and no line, since a line below an area is itself a source | That source |
 | Device number only | A line with a filesystem that nothing compared has, and the mount point's own guarded number | The number comparison |
 | Filesystem only, as for another subvolume | A guarded filesystem in the line, and a device number for the mount point that nothing compared has | The filesystem comparison |
 | Root that is a mount point | A line for `work` with a guarded filesystem | The clause for mounts at a root |
@@ -758,29 +759,68 @@ Run the reported case, and a root that is a bind mount of an ordinary directory,
 
 ### Closed table trials
 
-These bind the [closed table](contracts/README.md#closed-table) (SC-021). `plugins/tests/test-operator-placement.py` holds one case for every form that a `refused by` names, keyed by platform, row, column and form, and one for each member of a row where the guards differ: the selected and the default home, and the user unit directory and a listed file's directory. The fixture builders are in `plugins/tests/proof-operator.py`. A case is data: the column says where to put the thing, the form says how, and the row says which thing.
+These bind the [closed table](contracts/README.md#closed-table) (SC-021). `plugins/tests/test-operator-placement.py` holds at least one case for every form that a `refused by` names, keyed by platform, row, column and form, and one for each member of a row: the selected and the default home, each managed directory of both, the user unit directory and the two kinds of listed file directory, both listed files, the link holders of the home, the CLI, `python3` and `handfest-mcp`, and each program and its holder. The fixture builders are in `plugins/tests/proof-operator.py`. A case is data: the column says where to put the thing, the form says how, and the row says which thing.
+
+A case is built by supplied identity on an otherwise ordinary directory or entry, so that as few guards as possible refuse it:
 
 | Form | How a case builds it |
 | --- | --- |
-| `t` | The thing itself at the column's place |
-| `p` | A directory or file made inside it |
-| `a` | A directory above it, or above the name of an absent protected directory |
-| `v` | A directory or file elsewhere given the identity of the thing, or for S1 and P1 of a directory above it, through the identity helper. For D, a supplied table line with a guarded filesystem and an identity that matches nothing |
-| `w` | The same for a directory or file made inside the thing |
+| `t` | The ordinary directory or entry at the column's place is given the identity of the thing |
+| `p` | A directory is made inside the thing and its identity supplied in the same way. The thing is placed physically for the home, another protected directory and a link holder, where identity does not show what the guard reads |
+| `a` | The identity of a directory above the thing, or above the name of an absent protected directory |
+| `v` | The identity of the thing, and in S1 and P1 also of a directory above it, on a directory elsewhere. For D, a supplied table line with a guarded filesystem and a device number and identity that match nothing |
+| `w` | The same for a directory made inside the thing |
 
-A mount point cell (S3 by T, P3) takes a supplied table line. A form that a cell gives to two guards on different grounds, as `v` to A and D, has a case for each ground. A case without a mount table substitutes the platform.
+The cases of L are built with a real link and no supplied identity for the physical forms: the link holder itself and a directory physically above it, holding nothing else protected. Its view forms use a directory that holds a real link for `that shows the link`, and one without any link for `that does not show the link`, each with the holder's identity or that of a directory above it. A mount point cell (S3 by T, P3) takes a supplied table line. A case without a mount table substitutes the platform. A writable root case runs the `mcp` kind unless its member exists only for the hook, because the hook's script makes directories of the selected home holders.
 
-For each case require the identifier of the refusing guard, then remove every guard that the cell names for that form in a disposable copy and require acceptance. Each guard H, K, W, T, L, B, G, R, A, M and D is bound by at least one trial that fails without it. K, W, T, L, R, A and D each have a trial that only that guard refuses. K refuses whatever H refuses under another identifier, so removing H fails its trial on the identifier. B is removed together with A, G with R, and the M trial runs with D removed. Each such pair is recorded.
+For each case require the identifier and the named points of the guards that refuse it. A case counts for a guard only if removing that guard alone, in a disposable copy, changes what the case observes: acceptance, another identifier or other named points. K, W, T, L, H, R, A and D each have a case that counts for it. Every case is accepted once all the guards that refuse it are removed.
 
-Print the case keys and compare them with the contract's cells by a script that reads the two tables, expands the forms of every `refused by` and reports each form without a case and each case without a cell. No difference is allowed.
+#### Recorded pairs
+
+Where no case isolates a guard, or two guards really refuse one physical placement, both are recorded and proven by three runs: with the first side removed the case still refuses, with the second removed it still refuses, and with both removed it is accepted.
+
+| Pair | Case | Removing the first side | Removing the second side |
+| --- | --- | --- | --- |
+| H with K | An empty directory physically inside the selected home as the shared directory | `adoption.staging.private` | `adoption.staging.shared` |
+| K with W | The directory physically above the confirmed CLI's holder as the shared directory | `adoption.staging.entry` | `adoption.staging.private` |
+| B with A | An empty directory physically inside the selected home as a writable root | still refused | still refused |
+| B and A with R | A writable root given the identity of the directory above the selected home | still refused, by R | still refused, by B and A |
+| G with R | The confirmed CLI's holder as a writable root | still refused | still refused |
+| L with T | A mount point inside the shared directory that shows a link holder with its link | `adoption.staging.shared` | `adoption.staging.shared` |
+| T with W | A mount point inside the shared directory that shows the selected home | `adoption.staging.entry` | `adoption.staging.shared` |
+| M with D | A mount point below a writable root that shows the selected home | still refused, naming the point | still refused, naming the point |
+| N with W | A second hard link to a listed private file inside the shared directory | `adoption.staging.entry` | `adoption.staging.private` |
+
+B refuses nothing that A does not, and G no directory root that R does not, so B and G are proven through their pairs only. M is proven through its pair and through the protected directory trials that run with D removed. H counts through its identifier, which differs from K's. A guard set that a case meets and this table does not hold is a failure of the trial.
+
+Print the case keys and compare them with the contract's cells by a script that reads the two tables, expands the forms of every `refused by` with the words that narrow them and reports each form without a case, each case without a cell and each case whose refusing guards the cell and this pair table do not name. No difference is allowed.
+
+The planning model of these rules in `.brokkr/state/hf904/design-0691a16b/` evaluates every cell and every listed removal and pair on disposable directories with supplied identities and tables. It is no product code and no evidence for the implementation.
 
 ### Guide statement trials
 
 These bind the [guide statements and examples](contracts/README.md#guide-statements-and-examples) (SC-022).
 
-- Read every sentence about what staging and placement establish in `docs/guides/quickstart.md`, the installed and printed copies, `plugins/README.md`, the Codex and dsh READMEs and the planning artifacts. Record each with the cells that bind it, or as one of the two statements. A sentence with no cell, one that says or implies that the examples are complete or that passing proves isolation, and one that refuses a form without a trial, each fail.
+- Read every sentence about what staging and placement establish in `docs/guides/quickstart.md`, the installed and printed copies, `plugins/README.md`, the Codex and dsh READMEs and the planning artifacts. Record each with the cells that bind it or, where no cell applies, with its named trial below. A sentence with neither, one that says or implies that the examples are complete or that passing proves isolation, and one that refuses a form without a trial, each fail.
 - Each numbered sentence of the first statement lists its guards. Every refusing cell is covered by one of those sentences, and every sentence by cells with trials, in both directions.
-- Require both statements and the word examples beside the checks, and every example E1 to E12 in the guide. Compare them with the [known limits](spec.md#known-limits-that-stay-examples), none dropped.
+
+| Named trial | Sentence it binds | Observation | Removal that must change it |
+| --- | --- | --- | --- |
+| `sentence.statements` | The second statement, every example, and what is no view | Both statements and the word examples beside the checks, and every example E1 to E13 in the guide, compared with the [known limits](spec.md#known-limits-that-stay-examples), none dropped, with the accepted cases below | Removing one example or one statement from a disposable copy of the guide |
+| `sentence.protected-list` | The list of protected directories | The member rows of the [protected directory trials](#protected-directory-trials) | The removals listed there |
+| `sentence.staging-device` | An entry on another device | An entry inside the shared directory given another device number: `adoption.staging.shared` | The device comparison of the walk |
+| `sentence.staging-display` | Names that the approver cannot display safely | A shared directory name and a file name that the display rules reject: `adoption.staging.display` | The display rule |
+| `sentence.private-list` | No private file listed, or one that does not resolve | Staging with an empty list returns nonzero with no output set, staging with a missing file prints `adoption.staging.private`, placement with either prints `adoption.placement.exposed` | The empty list refusal and the resolution refusal, each for both checks, with the staging wrapper's operand count as below |
+| `sentence.mount-table` | A mount table that cannot be read | Both checks refuse a missing, empty and short table | The table check |
+| `sentence.unrelated-mount` | A mount that shows nothing protected | A supplied mount below a root on the home's filesystem, showing an ordinary directory: refused and named | D |
+| `sentence.route-entry` | A directory in the middle of a route, or a missing name earlier on the search path | The [placement matrix](#placement-matrix) rows of the middle link, the chain, `python3` behind a directory and the missing writable directory ahead | The exposure test and the walk of search directories |
+| `sentence.program-hard-link` | A second hard link to the confirmed program | The link inside the shared directory: `adoption.staging.entry` | W |
+| `sentence.listed-hard-link` | A second hard link to a listed private file | The link inside the shared directory: `adoption.staging.private`, the pair N with W. The link inside a writable root: `adoption.placement.exposed` | In staging the three runs of the pair, in placement the single-link rule alone |
+
+The single-link rule of the published blocks already refuses a listed file with a second hard link. These cases bind it for the claim.
+
+An empty list meets two guards in staging: the wrapper's operand count, which returns with no identifier, and the empty list refusal behind it. Without the count the check prints `adoption.staging.private`, without the refusal the count still returns, and without both the check accepts.
+
 - Accepted cases, each with a control that the same fixture refuses when the thing is put where a cell covers it:
 
 | Case | With a mount table | Table taken away |
@@ -789,6 +829,10 @@ These bind the [guide statements and examples](contracts/README.md#guide-stateme
 | E8: the same link inside a writable root | Accepted | Accepted |
 | E10: a link in the middle of the route of a listed file, held in a writable root, such as `work/k` from `names/key` to `keys/agent.key.json` | Accepted by placement | Accepted by placement |
 | E6: a writable root that holds the source of a mount below a listed file's directory, on the filesystem of a compared path | Accepted | Not applicable |
+| E13: the shared directory given the identity of a directory above a link holder, holding no link, and on Linux listed in the table as a mount point | Accepted | Accepted |
+| E13: a directory inside the shared directory given that identity | Not applicable: T refuses the mount point | Accepted |
+
+The control of each E13 case puts a real link into that directory and requires `adoption.staging.shared`, which fails without L.
 
 - Also accept, where a fixture can build it, E1, E2, E3 and E11. E4, E7, E9 and E12 need no case, and E5 is stated without one. A part of a link holder or program holder that holds neither is accepted as a writable root.
 
@@ -845,6 +889,7 @@ Require no output from the link check and at most 800 lines. Line fragments are 
 
 Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with the outputs beside it and their digests in `SHA256SUMS`. It names the delivered revision, the tools and their versions, and each command with its status. It holds:
 
+- one entry for each of the four [findings of the plan check at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa): the link holder cases with a real link and the accepted view without it, the views above a writable root, the removals and recorded pairs with the identifier of the walked entry comparison, and the named sentence trials with both hard link cases;
 - one entry for each of the five [findings of the plan check at `30c1722`](spec.md#findings-of-the-plan-check-at-30c1722): the filesystem mounted below a holder and the absent directory with their trials and removed guards, and the three stated limits with their accepted cases and the guide's sentence;
 - one entry for the [finding of the plan check at `678c726`](spec.md#findings-of-the-plan-check-at-678c726), with the mount device trials, the closed table trials, their removed guards, the real mount or its not-run reason, the comparison of the case keys with the table and the record of the guide statement trials;
 - one entry for each of the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a) and for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what is not checked. The stale manifest count is a text correction and names the changed sentence;
