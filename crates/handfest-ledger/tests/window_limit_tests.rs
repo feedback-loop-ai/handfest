@@ -79,9 +79,10 @@ fn ask(site: &Site, chain: &[VerifiedMandate], now: i64, amount: &str) -> Verdic
     ruled.unwrap().0
 }
 
-/// Asks at `now` until the first denial and returns the number of permits before it.
+/// Asks at `now` until the first denial and returns the number of permits before it. No bound of
+/// these tests reaches 20, so a limit that is not enforced ends the count too.
 fn permits_at(site: &Site, chain: &[VerifiedMandate], now: i64) -> usize {
-    (0..)
+    (0..20)
         .take_while(|_| ask(site, chain, now, "0.0") == Verdict::Permit)
         .count()
 }
