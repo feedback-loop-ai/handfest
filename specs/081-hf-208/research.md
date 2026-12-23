@@ -41,13 +41,20 @@ The design keeps what the simple form does well: the order and the judgment are 
 | Later events | A cheaper check of revocations only | A second judgment that misses expiry, facts and limits. |
 | Latency | Default zero, or finer than a second on the monotonic clock | No delivery meets zero; a monotonic clock alone can stand still across a suspend. |
 | Source answers | Use only the latest answer | A source that loses an entry would restore a revoked grant. Remembering costs memory in proportion to real revocations. |
+| A refused answer (too old, or a later stated time) | Forget its revocations, as it counts as unreadable | A later answer that omits one could then restore a revoked grant. Keeping them can only refuse. |
+| Clock on which an answer is judged | The reading taken before asking | An honest source that states the time of its answer would be refused when the second turns, and a slow answer would pass as young. |
+| Step 6 causes | Stop at the first one, as a chain of early returns | An expired grant behind an old reading would keep its registration. |
+| Reporting endings | Build the list inside each call only | A panic in server code after an ending would lose it, and the server could not wake that caller. |
+| Check with two failures | One `failure` field | A failed source and a failed record can occur together, and one would be hidden. |
+| Check without its source | Judge nothing | A revocation that the ledger holds would wait for another system to return. |
+| Panic in a handoff before the gate is asked | Keep the registration, as nothing was asked | The specification closes a handoff on a panic. |
 | Failed record in a check | Try every other refused entry too | Keeps more evidence, and a locked ledger then costs one bounded wait for each waiter before the server can wake anyone. |
 | A clock that went back | Withhold until it has caught up | Keeps waits over a small correction and trusts the later readings. |
 | Refused handoff | Keep the registration | "At most once" would then depend on knowing that no use ran. |
 
 ### Choices that embedders see
 
-The safer side was taken in each. A trust refusal ends a registration and an event refusal keeps it. A wall clock that jumps forward and is then corrected leaves the wait gate refusing until real time passes the mark; the server can build a new one. The revocation source cannot withdraw a revocation. An exhausted call counter ends a registration, which would also hold for a window of HF-206. A check that cannot record still ends.
+The safer side was taken in each. A trust refusal ends a registration and an event refusal keeps it, also at step 6, where the ledger then holds no denial for the ending. A check judges on the ledger while the revocation source is away. The revocations of a refused answer count. A wall clock that jumps forward and is then corrected leaves the wait gate refusing until real time passes the mark; the server can build a new one. The revocation source cannot withdraw a revocation. An exhausted call counter ends a registration, which would also hold for a window of HF-206. A check that cannot record still ends.
 
 ### What needs an operator decision
 

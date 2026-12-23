@@ -30,11 +30,11 @@ git diff --exit-code 0c6879fb957f544b66edcb10811ffd7184ab5341 -- Cargo.toml Carg
 cargo +nightly-2026-10-22 llvm-cov --branch --workspace --all-targets
 ```
 
-For each row of the [verification table](plan.md#verification), run a guard trial: copy the tree outside this checkout, give the copy its own `CARGO_TARGET_DIR`, remove one guard so that the copy still compiles, run the named test, require a failure, and delete both. A trial that can block runs under `timeout`. Notes and logs go to `.brokkr/state/hf208`.
+For each row of the [verification table](plan.md#verification), run a guard trial: copy the tree outside this checkout, give the copy its own `CARGO_TARGET_DIR`, remove one guard so that the copy still compiles, run the named test, require a failure, and delete both. A trial that can block runs under `timeout`. For the `compile_fail` pair of SC-002, give `deliver` a shared receiver and an `unimplemented!()` body on the copy and run the doc tests; the rejected program must then compile. Notes and logs go to `.brokkr/state/hf208`.
 
 ```bash
 trial=$(mktemp -d) && git clone -q . "$trial/copy"
-# Remove one guard in "$trial/copy", then:
+# Remove one guard in "$trial/copy", then run its named target, for example:
 (cd "$trial/copy" && CARGO_TARGET_DIR="$trial/target" timeout 900 cargo test --offline --locked -p handfest-pep --test wait_gate_revocation_tests)
 rm -rf "$trial"
 ```

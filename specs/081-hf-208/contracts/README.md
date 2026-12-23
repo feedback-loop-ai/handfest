@@ -69,11 +69,14 @@ pub enum Withholding { Cancelled, ClockWentBack, Lapsed, StaleSourceReading, Sta
 pub struct Ended { pub id: RegistrationId, pub cause: EndCause }
 pub enum EndCause { Refused(ResourceRefusal), Unrecorded(ResourceRefusal), Lapsed, ClockWentBack, HandedOff }
 pub struct CheckReport { pub ended: Vec<Ended>, pub records: Vec<(RegistrationId, GateRecord)>,
-                         pub failure: Option<CheckFailure>, pub next_due: Duration }  // monotonic
-pub enum CheckFailure { Ledger(LedgerError), Revocations(SourceFault) }
+                         pub source_failure: Option<SourceFault>,
+                         pub ledger_failure: Option<LedgerError>,
+                         pub next_due: Duration }  // monotonic
 ```
 
-`Withholding` is listed in the order in which step 6 reports when several causes hold. `Judgment(None)` is a judgment that could not be computed. The debug form of `Outcome` and `Attempt` shows whether the use succeeded and neither its value nor its error. Results are `#[must_use]`.
+`Withholding` is listed in the order in which step 6 reports when several causes hold; all are evaluated, whichever is reported. `Judgment(None)` is a judgment that could not be computed, and ends nothing.
+
+`ended` in `Registering`, `Attempt` and `CheckReport` lists every ending not yet reported, cancellations excepted, so the server can wake those callers. A call that panics returns nothing; the next one reports its endings. `Unrecorded` is a standing refusal for which the ledger holds no denial: one of step 6, or one that a check could not record. The debug form of `Outcome` and `Attempt` shows whether the use succeeded and neither its value nor its error. Results are `#[must_use]`.
 
 ### Refusals and endings
 
@@ -83,7 +86,7 @@ pub enum CheckFailure { Ledger(LedgerError), Revocations(SourceFault) }
 | `Profile` with `CallsExhausted` or `CallsOverflow` | Standing | Ends |
 | `Operation`, `ResourceUnavailable`, every other `Profile` code | Event | Stays |
 
-A handoff ends once the resource gate has been asked: with `Refused(..)` for a standing refusal, else `HandedOff`. A cancelled entry is not listed again.
+The same classification applies to the judgment of step 6. A handoff ends once the resource gate has been asked, or on a panic: with `Refused(..)` or `Unrecorded(..)` for a standing refusal, `Lapsed` or `ClockWentBack` where one of those holds, else `HandedOff`. A cancelled entry is not listed.
 
 | Situation | Result | Recorded | Charged | Registration |
 | --- | --- | --- | --- | --- |
@@ -91,13 +94,22 @@ A handoff ends once the resource gate has been asked: with `Refused(..)` for a s
 | Lifetime reached | `Lapsed` | No | No | Ends |
 | A clock went back | `ClockWentBack` | No | No | All end |
 | Event outside the watched resource | `Unwatched` | No | No | Stays |
-| Source failed, too old or from the future | `Revocations` | No | No | Stays |
+| Source failed, too old or from the future, judged after it answered | `Revocations` | No | No | Stays; the revocations of a refused answer are kept |
 | Gate refusal | `Refused` | Denial | No | By the table above |
 | Ledger error | `LedgerUnknown` | Unknown | Unknown | Delivery stays, handoff ends |
-| Step 6 | `Withheld` | Permit | Yes | Ends on cancellation, lifetime, clock; a handoff ends in any case |
+| Step 6 | `Withheld` | Permit | Yes | Ends on cancellation, lifetime, clock and a standing refusal of the judgment; a handoff ends in any case |
 | Use fails or panics | `Used` with the error, or the panic | Permit | Yes | Delivery stays, handoff ends |
 
 A permit, `Used` included, does not show that anything was delivered or sent.
+
+| Check finds | Result |
+| --- | --- |
+| Clock went back | All end, no record, nothing more is read or written |
+| Stored revocations unreadable | `ledger_failure`; no entry is judged; lapsed entries still end |
+| Source failed or its answer refused | `source_failure`; entries are judged on the stored and remembered revocations |
+| A record fails | `ledger_failure`; every refused entry ends `Unrecorded`, and nothing more is written |
+
+An unverified envelope never reaches the wait gate. The server records it with `refuse_unverified` of a resource gate on its own ledger handle.
 
 ### Server duties
 
