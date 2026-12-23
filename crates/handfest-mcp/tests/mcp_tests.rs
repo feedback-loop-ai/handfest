@@ -10,10 +10,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, AnchorVerifier, Ed25519Keypair, SignedMandate};
-use handfest_core::ast::{parse_rfc3339_utc, MandateId};
+use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
-use handfest_core::gate::{DecisionReceipt, VerifiedMandate};
-use handfest_core::{ActorKind, Verdict};
+use handfest_core::gate::{build_denial_receipt_v2, ActionRequest, VerifiedMandate};
+use handfest_core::receipt::{RefusalCode, VerdictV2};
+use handfest_core::ActorKind;
 use handfest_ledger::{ReceiptLedger, SqliteLedger};
 use handfest_mcp::{
     verify_mandate_chain, verify_mandate_chain_with, FactSpec, FactType, FixedClock, McpProxy,
@@ -1287,23 +1288,21 @@ fn mapping_failure_receipt_records_mapped_action_and_invalid_empty_object_return
         "tool 'merge_pr': missing required resource_id argument 'repo'"
     );
 
-    let expected_receipt = DecisionReceipt {
-        chain_ids,
+    let expected_request = ActionRequest {
         actor_key: agent_kp.key_id(),
         action: "git.pr.merge".to_string(),
-        resource: "repo \"\"".to_string(),
-        timestamp: now,
-        verdict: Verdict::Deny {
-            reason: reason.to_string(),
-        },
-        receipt_hash: MandateId([0u8; 32]),
-        prev_receipt_hash: None,
+        resource_kind: "repo".to_string(),
+        resource_id: String::new(),
     };
+    let expected_receipt =
+        build_denial_receipt_v2(chain_ids, &expected_request, now, None).unwrap();
     assert_eq!(
         deny["error"]["data"]["receipt_hash"].as_str().unwrap(),
-        expected_receipt.compute_hash().to_string(),
-        "recorded SQLite receipt must commit to mapped action 'git.pr.merge', resource, and exact reason"
+        expected_receipt.receipt_hash().to_string(),
+        "recorded SQLite receipt must commit to mapped action 'git.pr.merge' and resource"
     );
+    let rows = proxy.ledger().list_receipts().unwrap();
+    assert_eq!(rows[0].reason(), Some(reason), "exact reason is recorded");
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 1);
     let tr = proxy.ledger().track_record(&agent_kp.key_id()).unwrap();
     assert_eq!(tr.total_decisions, 1);
@@ -1803,23 +1802,26 @@ fn custom_receipt_ledger_and_anchor_verifier_work_without_sqlite_or_ed25519() {
 
     assert_eq!(state.calls(), 1);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 3);
-    assert_eq!(proxy.ledger().receipts[0].verdict, Verdict::Permit);
+    assert_eq!(proxy.ledger().receipts[0].verdict(), VerdictV2::Permit);
     assert!(matches!(
-        proxy.ledger().receipts[1].verdict,
-        Verdict::Deny { .. }
+        proxy.ledger().receipts[1].verdict(),
+        VerdictV2::Deny(_)
     ));
     let mapping_receipt = &proxy.ledger().receipts[2];
-    assert_eq!(mapping_receipt.action, "git.pr.merge");
-    assert_eq!(mapping_receipt.resource, "repo \"\"");
+    assert_eq!(mapping_receipt.action(), "git.pr.merge");
+    assert_eq!(mapping_receipt.resource_kind(), "repo");
+    assert_eq!(mapping_receipt.resource_id(), "");
     assert_eq!(
-        mapping_receipt.verdict,
-        Verdict::Deny {
-            reason: "tool 'merge_pr': missing required resource_id argument 'repo'".to_string()
-        }
+        mapping_receipt.verdict(),
+        VerdictV2::Deny(RefusalCode::PreGate)
     );
     assert_eq!(
-        mapping_receipt.prev_receipt_hash,
-        Some(proxy.ledger().receipts[1].receipt_hash)
+        proxy.ledger().reasons[2].as_deref(),
+        Some("tool 'merge_pr': missing required resource_id argument 'repo'")
+    );
+    assert_eq!(
+        mapping_receipt.prev_receipt_hash(),
+        Some(proxy.ledger().receipts[1].receipt_hash())
     );
 }
 

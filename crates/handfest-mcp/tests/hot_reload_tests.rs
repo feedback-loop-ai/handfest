@@ -16,7 +16,7 @@ use handfest_anchors::{
 };
 use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::gate::VerifiedMandate;
-use handfest_core::Verdict;
+use handfest_core::receipt::{ReceiptResource, RefusalCode, VerdictV2};
 use handfest_ledger::{SqliteLedger, TrackRecord};
 use handfest_mcp::{
     ChainReloader, Clock, FixedClock, McpProxy, ProxyError, ToolPolicy, ToolPolicyMap,
@@ -387,21 +387,34 @@ fn hot_reload_fails_closed_records_audited_denials_and_recovers() {
     for hash in &expected_denial_hashes {
         let receipt = receipts
             .iter()
-            .find(|r| r.receipt_hash.to_string() == *hash)
+            .find(|r| r.receipt().receipt_hash().to_string() == *hash)
             .unwrap_or_else(|| panic!("denial receipt_hash {hash} missing from SqliteLedger"));
-        assert!(matches!(receipt.verdict, Verdict::Deny { .. }));
+        assert!(matches!(
+            receipt.receipt().as_v2().unwrap().verdict(),
+            VerdictV2::Deny(_)
+        ));
         assert!(
-            receipt.chain_ids.is_empty(),
+            receipt.receipt().chain_ids().is_empty(),
             "reload denial receipt {hash} must have empty chain_ids, got {:?}",
-            receipt.chain_ids
+            receipt.receipt().chain_ids()
         );
     }
     assert!(receipts
         .iter()
-        .any(|r| r.action == "mcp.tools.call" && r.resource == "mcp_tool \"unknown_tool\""));
+        .any(|r| r.receipt().action() == "mcp.tools.call"
+            && r.receipt().resource()
+                == ReceiptResource::Structured {
+                    kind: "mcp_tool",
+                    id: "unknown_tool"
+                }));
     assert!(receipts
         .iter()
-        .any(|r| r.action == "mcp.tools.call" && r.resource == "mcp_tool \"invalid_params\""));
+        .any(|r| r.receipt().action() == "mcp.tools.call"
+            && r.receipt().resource()
+                == ReceiptResource::Structured {
+                    kind: "mcp_tool",
+                    id: "invalid_params"
+                }));
 
     h.shutdown();
 }
@@ -994,21 +1007,20 @@ fn hot_reload_expired_initial_chain_overwritten_with_tampered_records_empty_chai
     let receipts = ledger.list_receipts().unwrap();
     assert_eq!(receipts.len(), 1);
     let receipt = &receipts[0];
-    assert_eq!(receipt.receipt_hash.to_string(), receipt_hash);
-    assert_eq!(receipt.actor_key, agent.key_id());
-    assert_eq!(receipt.timestamp, now);
-    assert_eq!(receipt.action, "git.pr.merge");
+    assert_eq!(receipt.receipt().receipt_hash().to_string(), receipt_hash);
+    assert_eq!(receipt.receipt().actor_key(), &agent.key_id());
+    assert_eq!(receipt.receipt().timestamp(), now);
+    assert_eq!(receipt.receipt().action(), "git.pr.merge");
     assert!(
-        receipt.chain_ids.is_empty(),
+        receipt.receipt().chain_ids().is_empty(),
         "reload failure denial must persist empty chain_ids [], got {:?}",
-        receipt.chain_ids
+        receipt.receipt().chain_ids()
     );
     assert_eq!(
-        receipt.verdict,
-        Verdict::Deny {
-            reason: data_reason.to_string(),
-        }
+        receipt.receipt().as_v2().unwrap().verdict(),
+        VerdictV2::Deny(RefusalCode::PreGate)
     );
+    assert_eq!(receipt.reason(), Some(data_reason));
     let audit = ledger
         .audit_full_snapshot(Some(&agent.key_id()), true)
         .expect("audit_full_snapshot must verify tampered-renewal denial ledger cleanly");
@@ -1034,7 +1046,7 @@ fn hot_reload_expired_initial_chain_overwritten_with_tampered_records_empty_chai
     let chain_hashes = audit.chain_hashes.expect("chain_hashes must be present");
     assert_eq!(
         chain_hashes.receipt_hashes,
-        vec![*receipt.receipt_hash.as_bytes()]
+        vec![*receipt.receipt().receipt_hash().as_bytes()]
     );
     assert_eq!(chain_hashes.last_permit_seq, None);
 

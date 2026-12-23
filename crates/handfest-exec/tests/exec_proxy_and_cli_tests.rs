@@ -11,6 +11,7 @@ use handfest_core::ast::{ActorDecl, KeyId, MandateId};
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::exact_json::{parse_exact_json, ExactJson};
 use handfest_core::policy::{FactType, TypedScalar};
+use handfest_core::receipt::VerdictV2;
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::ActorKind;
 use handfest_exec::{
@@ -873,11 +874,13 @@ fn assert_persisted_deny(
         .list_receipts()
         .expect("list receipts");
     assert_eq!(receipts.len(), expected_len);
-    assert_eq!(receipts[idx].receipt_hash.to_string(), expected_hash);
     assert_eq!(
-        receipts[idx].verdict,
-        handfest_core::Verdict::Deny {
-            reason: expected_reason.to_string()
-        }
+        receipts[idx].receipt().receipt_hash().to_string(),
+        expected_hash
     );
+    assert!(matches!(
+        receipts[idx].receipt().as_v2().unwrap().verdict(),
+        VerdictV2::Deny(_)
+    ));
+    assert_eq!(receipts[idx].reason(), Some(expected_reason));
 }

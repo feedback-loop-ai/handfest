@@ -234,6 +234,16 @@ fn classify_ledger_error(err: &handfest_ledger::LedgerError) -> &'static str {
         }
         handfest_ledger::LedgerError::QuotaAccounting(_) => "quota_accounting",
         handfest_ledger::LedgerError::Witness(_) => "witness",
+        handfest_ledger::LedgerError::TransitionRequired { .. } => "transition_required",
+        handfest_ledger::LedgerError::PreRevocation { .. } => "pre_revocation",
+        handfest_ledger::LedgerError::RepairRequired { .. } => "repair_required",
+        handfest_ledger::LedgerError::CheckpointUnpublished { .. } => "checkpoint_unpublished",
+        handfest_ledger::LedgerError::PublishedRecordLost { .. } => "published_record_lost",
+        handfest_ledger::LedgerError::CheckpointNameUnavailable { .. } => {
+            "checkpoint_name_unavailable"
+        }
+        handfest_ledger::LedgerError::RepairRefused { .. } => "repair_refused",
+        handfest_ledger::LedgerError::TransitionRefused { .. } => "transition_refused",
     }
 }
 ```

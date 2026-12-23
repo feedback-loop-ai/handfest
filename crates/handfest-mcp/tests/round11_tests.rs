@@ -1062,8 +1062,9 @@ mod hf107_mcp {
         EvidenceStatus, VerifiedProperties,
     };
     use handfest_core::gate::{
-        ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedRevocation,
+        ActionRequest, RevocationSnapshot, VerifiedFacts, VerifiedRevocation,
     };
+    use handfest_core::receipt::{ReceiptV2, VerdictV2};
     use handfest_core::revocation::{
         render_canonical_revocation, RevocationAst, RevocationId, RevocationTarget,
     };
@@ -1090,7 +1091,7 @@ mod hf107_mcp {
     struct Observation {
         chain: Vec<VerifiedMandate>,
         request: Option<ActionRequest>,
-        receipt: Option<DecisionReceipt>,
+        receipt: Option<ReceiptV2>,
         traffic: Vec<Value>,
         order: Vec<&'static str>,
     }
@@ -1108,7 +1109,7 @@ mod hf107_mcp {
             facts: &VerifiedFacts,
             extra_revocations: &RevocationSnapshot,
             now: i64,
-        ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+        ) -> Result<(Verdict, ReceiptV2), LedgerError> {
             {
                 let mut obs = self.recorded.lock().unwrap();
                 obs.order.push("callback");
@@ -1123,8 +1124,8 @@ mod hf107_mcp {
                 now,
             )?;
             assert_eq!(verdict, Verdict::Permit);
-            assert_eq!(receipt.verdict, verdict);
-            assert_eq!(receipt.receipt_hash, receipt.compute_hash());
+            assert_eq!(receipt.verdict(), VerdictV2::Permit);
+            assert_eq!(ReceiptV2::decode(&receipt.encode()).unwrap(), receipt);
             let mut obs = self.recorded.lock().unwrap();
             obs.order.push("recorded");
             obs.receipt = Some(receipt.clone());
@@ -1149,7 +1150,7 @@ mod hf107_mcp {
             request: &ActionRequest,
             now: i64,
             reason: String,
-        ) -> Result<DecisionReceipt, LedgerError> {
+        ) -> Result<ReceiptV2, LedgerError> {
             self.recorded.lock().unwrap().order.push("denied");
             self.inner.record_denial(chain_ids, request, now, reason)
         }
@@ -1161,7 +1162,7 @@ mod hf107_mcp {
             extra_revocations: &RevocationSnapshot,
             now: i64,
             fallback_reason: String,
-        ) -> Result<(String, DecisionReceipt), LedgerError> {
+        ) -> Result<(String, ReceiptV2), LedgerError> {
             self.recorded.lock().unwrap().order.push("denied");
             self.inner.record_denial_with_revocations(
                 chain,
@@ -1514,13 +1515,14 @@ mod hf107_mcp {
             })
         );
         let receipt = obs.receipt.as_ref().unwrap();
-        assert_eq!(receipt.actor_key, *agent);
-        assert_eq!(receipt.action, "git.read");
-        assert_eq!(receipt.resource, "repo \"org/app\"");
-        assert_eq!(receipt.timestamp, NOW_TS);
-        assert_eq!(receipt.chain_ids, [obs.chain[0].ast.mandate_id()]);
-        assert_eq!(receipt.prev_receipt_hash, None);
-        assert_eq!(hashes.receipt_hashes, [*receipt.receipt_hash.as_bytes()]);
+        assert_eq!(receipt.actor_key(), agent);
+        assert_eq!(receipt.action(), "git.read");
+        assert_eq!(receipt.resource_kind(), "repo");
+        assert_eq!(receipt.resource_id(), "org/app");
+        assert_eq!(receipt.timestamp(), NOW_TS);
+        assert_eq!(receipt.chain_ids(), [obs.chain[0].ast.mandate_id()]);
+        assert_eq!(receipt.prev_receipt_hash(), None);
+        assert_eq!(hashes.receipt_hashes, [*receipt.receipt_hash().as_bytes()]);
         Ok(obs)
     }
 

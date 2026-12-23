@@ -13,6 +13,7 @@ use handfest_core::ast::ActorDecl;
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::exact_json::{parse_exact_json, ExactJson};
 use handfest_core::gate::VerifiedMandate;
+use handfest_core::receipt::{ReceiptResource, ReceiptV2, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::ActorKind;
 use handfest_http::{
@@ -20,6 +21,7 @@ use handfest_http::{
     write_http_response_wire, FixedClock, Http1TcpTransport, HttpMethod, HttpPolicyMap, HttpProxy,
     HttpRequest, HttpResponse, DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_HEADER_BYTES,
 };
+use handfest_ledger::RecordedDecision;
 use handfest_ledger::SqliteLedger;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -379,13 +381,11 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
     .into_iter()
     .enumerate()
     {
-        assert_eq!(receipts[idx].receipt_hash.to_string(), *expected_hash);
         assert_eq!(
-            receipts[idx].verdict,
-            handfest_core::Verdict::Deny {
-                reason: expected_reason.clone()
-            }
+            receipts[idx].receipt().receipt_hash().to_string(),
+            *expected_hash
         );
+        assert_row_denied(&receipts[idx], &expected_reason);
     }
 }
 
@@ -443,13 +443,11 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
     assert_eq!(upstream.hit_count(), 2);
     let q_receipts = proxy.ledger().list_receipts().unwrap();
     assert_eq!(q_receipts.len(), 3);
-    assert_eq!(q_receipts[2].receipt_hash.to_string(), quota_hash);
     assert_eq!(
-        q_receipts[2].verdict,
-        handfest_core::Verdict::Deny {
-            reason: quota_reason
-        }
+        q_receipts[2].receipt().receipt_hash().to_string(),
+        quota_hash
     );
+    assert_row_denied(&q_receipts[2], &quota_reason);
 
     // Now test revocation on a fresh ledger with static verified revocation.
     let by = ActorDecl::new(ActorKind::Human, "Owner", root_kp.key_id(), BTreeMap::new()).unwrap();
@@ -486,11 +484,11 @@ fn quota_exhaustion_and_revocation_block_upstream_calls() {
     assert_eq!(upstream.hit_count(), 2);
     let rev_receipts = revoked_proxy.ledger().list_receipts().unwrap();
     assert_eq!(rev_receipts.len(), 1);
-    assert_eq!(rev_receipts[0].receipt_hash.to_string(), rev_hash);
     assert_eq!(
-        rev_receipts[0].verdict,
-        handfest_core::Verdict::Deny { reason: rev_reason }
+        rev_receipts[0].receipt().receipt_hash().to_string(),
+        rev_hash
     );
+    assert_row_denied(&rev_receipts[0], &rev_reason);
 }
 
 #[test]
@@ -900,6 +898,15 @@ impl handfest_http::UpstreamTransport for CountingTransport {
     }
 }
 
+/// Asserts one recorded denial: its reason and its canonical v2 encoding.
+#[track_caller]
+fn assert_row_denied(row: &RecordedDecision, reason: &str) {
+    let receipt = row.receipt().as_v2().expect("a v2 record");
+    assert!(matches!(receipt.verdict(), VerdictV2::Deny(_)));
+    assert_eq!(row.reason(), Some(reason));
+    assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
+}
+
 struct FailingLedger;
 
 impl handfest_ledger::ReceiptLedger for FailingLedger {
@@ -910,10 +917,7 @@ impl handfest_ledger::ReceiptLedger for FailingLedger {
         _facts: &handfest_core::gate::VerifiedFacts,
         _extra_revocations: &handfest_core::gate::RevocationSnapshot,
         _now: i64,
-    ) -> Result<
-        (handfest_core::Verdict, handfest_core::gate::DecisionReceipt),
-        handfest_ledger::LedgerError,
-    > {
+    ) -> Result<(handfest_core::Verdict, ReceiptV2), handfest_ledger::LedgerError> {
         Err(handfest_ledger::LedgerError::Storage("disk full".into()))
     }
 
@@ -943,7 +947,7 @@ impl handfest_ledger::ReceiptLedger for FailingLedger {
         _request: &handfest_core::gate::ActionRequest,
         _now: i64,
         _reason: String,
-    ) -> Result<handfest_core::gate::DecisionReceipt, handfest_ledger::LedgerError> {
+    ) -> Result<ReceiptV2, handfest_ledger::LedgerError> {
         Err(handfest_ledger::LedgerError::Storage("disk full".into()))
     }
 
@@ -955,7 +959,7 @@ impl handfest_ledger::ReceiptLedger for FailingLedger {
         _extra_revocations: &handfest_core::gate::RevocationSnapshot,
         _now: i64,
         _fallback_reason: String,
-    ) -> Result<(String, handfest_core::gate::DecisionReceipt), handfest_ledger::LedgerError> {
+    ) -> Result<(String, ReceiptV2), handfest_ledger::LedgerError> {
         Err(handfest_ledger::LedgerError::Storage("disk full".into()))
     }
 
@@ -1058,16 +1062,10 @@ fn handle_request_validates_headers_and_injected_secret_before_transport() {
 
     let receipts = proxy.ledger().list_receipts().unwrap();
     assert_eq!(receipts.len(), 3);
-    assert_eq!(receipts[0].receipt_hash.to_string(), hash1);
-    assert_eq!(
-        receipts[0].verdict,
-        handfest_core::Verdict::Deny { reason: reason1 }
-    );
-    assert_eq!(receipts[1].receipt_hash.to_string(), hash2);
-    assert_eq!(
-        receipts[1].verdict,
-        handfest_core::Verdict::Deny { reason: reason2 }
-    );
+    assert_eq!(receipts[0].receipt().receipt_hash().to_string(), hash1);
+    assert_row_denied(&receipts[0], &reason1);
+    assert_eq!(receipts[1].receipt().receipt_hash().to_string(), hash2);
+    assert_row_denied(&receipts[1], &reason2);
 }
 
 #[test]
@@ -1777,8 +1775,12 @@ fn round5_proxy_does_not_parse_rejected_json_body_into_denial_resource_id() {
     assert_eq!(resp.status, 403);
     let receipts = denial_proxy.ledger().list_receipts().unwrap();
     assert_eq!(receipts.len(), 1);
-    assert_eq!(
-        receipts[0].resource, r#"account """#,
+    assert!(
+        receipts[0].receipt().resource()
+            == ReceiptResource::Structured {
+                kind: "account",
+                id: ""
+            },
         "rejected Content-Type body must never be parsed for resource_id"
     );
 }

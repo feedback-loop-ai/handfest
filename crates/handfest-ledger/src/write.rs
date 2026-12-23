@@ -27,7 +27,7 @@ use crate::{
 
 /// The row that a write inserted, by which a failed commit is looked up again.
 #[derive(Clone, Copy)]
-struct InsertedEntry {
+pub(crate) struct InsertedEntry {
     table: &'static str,
     seq: i64,
     entry_hash: MandateId,
@@ -310,7 +310,7 @@ fn append_denial(
 }
 
 /// Appends a frame with the reason of its own evaluation, linked to the entry before it.
-fn append_decision(
+pub(crate) fn append_decision(
     tx: &Transaction<'_>,
     receipt: &ReceiptV2,
     detail: Option<&str>,

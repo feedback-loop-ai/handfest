@@ -351,7 +351,8 @@ fn mcp_binary_fails_closed_at_startup_on_tampered_revocation_file() {
 }
 mod duplicate_cutoffs {
     use super::*;
-    use handfest_core::Verdict;
+    use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
+    use handfest_ledger::RecordedDecision;
 
     const BEFORE: i64 = 299;
     const GAP: i64 = 600;
@@ -359,7 +360,7 @@ mod duplicate_cutoffs {
     struct Exchange {
         responses: Vec<Value>,
         calls: Vec<Value>,
-        receipts: Vec<handfest_core::gate::DecisionReceipt>,
+        receipts: Vec<RecordedDecision>,
         reason: String,
     }
 
@@ -458,22 +459,25 @@ mod duplicate_cutoffs {
         }
     }
 
-    fn assert_denial(wire: &Exchange, index: usize, reason: &str) {
+    /// Asserts one recorded denial: its exact class, its reason and its canonical v2 encoding.
+    #[track_caller]
+    fn assert_row_denied(row: &RecordedDecision, code: RefusalCode, reason: &str) {
+        let receipt = row.receipt().as_v2().expect("a v2 record");
+        assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+        assert_eq!(row.reason(), Some(reason));
+        assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
+    }
+
+    fn assert_denial(wire: &Exchange, index: usize, code: RefusalCode, reason: &str) {
         let error = &wire.responses[index]["error"];
         let receipt = &wire.receipts[index];
         assert_eq!(error["code"], HANDFEST_DENIED_ERROR_CODE);
         assert_eq!(error["data"]["reason"], reason);
         assert_eq!(error["message"], format!("handfest denied: {reason}"));
-        assert_eq!(
-            receipt.verdict,
-            Verdict::Deny {
-                reason: reason.into()
-            }
-        );
-        assert!(receipt.verify_hash());
+        assert_row_denied(receipt, code, reason);
         assert_eq!(
             error["data"]["receipt_hash"],
-            receipt.receipt_hash.to_string()
+            receipt.receipt().receipt_hash().to_string()
         );
     }
 
@@ -489,17 +493,25 @@ mod duplicate_cutoffs {
             let denied = exchange(first, GAP, &calls);
             assert!(denied.calls.is_empty());
             assert_eq!(denied.receipts.len(), 2);
-            assert_denial(&denied, 0, &denied.reason);
-            assert_denial(&denied, 1, &denied.reason);
+            assert_denial(&denied, 0, RefusalCode::RevokedMandate, &denied.reason);
+            assert_denial(&denied, 1, RefusalCode::PreGate, &denied.reason);
             let before = exchange(first, BEFORE, &calls);
             assert_eq!(before.calls, vec![json!(1)]);
             assert_eq!(before.receipts.len(), 2);
-            assert_eq!(before.receipts[0].verdict, Verdict::Permit);
+            assert_eq!(
+                before.receipts[0].receipt().as_v2().unwrap().verdict(),
+                VerdictV2::Permit
+            );
             assert_eq!(
                 before.responses[0]["result"]["content"][0]["text"],
                 "merged"
             );
-            assert_denial(&before, 1, "unmapped MCP tool 'other'");
+            assert_denial(
+                &before,
+                1,
+                RefusalCode::PreGate,
+                "unmapped MCP tool 'other'",
+            );
         }
     }
 }

@@ -1,3 +1,9 @@
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,10 +23,12 @@ use handfest_ledger::{
     canonical_checkpoint_sidecar_path, default_checkpoint_sidecar_path, validate_witness_kind,
     validate_witness_proof, verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints,
     AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ReceiptLedger, SqliteLedger,
-    StoredCheckpoint, WitnessError, WitnessPolicy, WitnessProof, WitnessRegistry,
-    CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
+    StoredCheckpoint, WitnessAuditFailure, WitnessError, WitnessPolicy, WitnessProof,
+    WitnessRegistry, CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+
+use common::{forge_record, unprotected_refusal, v1_checkpoint};
 
 const NOW: i64 = 1_764_000_000;
 
@@ -173,13 +181,7 @@ fn make_revocation(
 }
 #[test]
 fn checkpoint_digest_is_canonical_domain_separated_and_sensitive_to_every_field() {
-    let base = LedgerCheckpoint {
-        receipt_seq: 1,
-        receipt_hash: [0x11; 32],
-        revocation_seq: 0,
-        revocation_tip_hash: None,
-        timestamp: NOW,
-    };
+    let base = v1_checkpoint();
     base.validate().unwrap();
 
     // Verify exact canonical framing: SHA-256("handfest-v1-checkpoint\0" || ...).
@@ -360,7 +362,7 @@ fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_error
     assert_eq!(witness.anchor_count(), 2);
     let cp1 = &witness.anchored_checkpoints()[1];
     assert_eq!(cp1.receipt_seq, 2);
-    assert_eq!(cp1.receipt_hash, *r_permit.receipt_hash.as_bytes());
+    assert_eq!(cp1.receipt_hash, *r_permit.receipt_hash().as_bytes());
     assert_eq!(cp1.revocation_seq, 1);
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 2);
     assert_eq!(witness.verified_count(), 2);
@@ -535,10 +537,10 @@ fn detects_sqlite_truncation_rewrite_and_revocation_rollback() {
     // Attack 1: Host-level DB truncation where plain SqliteLedger::verify_integrity() PASSES!
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute("DELETE FROM receipts WHERE seq = 2", [])
+        conn.execute("DELETE FROM receipts_v2 WHERE seq = 2", [])
             .unwrap();
         conn.execute(
-            "UPDATE sqlite_sequence SET seq = 1 WHERE name = 'receipts'",
+            "UPDATE sqlite_sequence SET seq = 1 WHERE name = 'receipts_v2'",
             [],
         )
         .unwrap();
@@ -568,25 +570,17 @@ fn detects_sqlite_truncation_rewrite_and_revocation_rollback() {
             resource_id: "org/forged".to_string(),
             ..req.clone()
         };
-        let (_, forged_r2) = handfest_core::gate::authorize(
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let forged_r2 = handfest_core::gate::authorize_v2(
             &chain,
             &forged_req,
             &VerifiedFacts::new(),
             &handfest_core::gate::QuotaSnapshot::new(),
             NOW + 99,
-            Some(r1.receipt_hash),
+            Some(r1.receipt_hash()),
         );
-        assert_ne!(forged_r2.receipt_hash, r2.receipt_hash);
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute(
-            "UPDATE receipts SET receipt_hash = ?1, resource_id = ?2, timestamp = ?3 WHERE seq = 2",
-            rusqlite::params![
-                forged_r2.receipt_hash.to_string(),
-                forged_req.resource_id,
-                forged_r2.timestamp,
-            ],
-        )
-        .unwrap();
+        assert_ne!(forged_r2.receipt_hash(), r2.receipt_hash());
+        forge_record(&conn, 2, &forged_r2.encode());
     }
     let rewritten_sql = SqliteLedger::open_read_only(&db_path).unwrap();
     assert_eq!(rewritten_sql.verify_integrity().unwrap(), 2);
@@ -609,9 +603,12 @@ fn assert_revocation_rollback_detected(
 ) {
     fs::write(db_path, backup_db).unwrap();
     let conn = rusqlite::Connection::open(db_path).unwrap();
-    conn.execute("DELETE FROM revocations", []).unwrap();
-    conn.execute("DELETE FROM sqlite_sequence WHERE name = 'revocations'", [])
-        .unwrap();
+    conn.execute("DELETE FROM revocation_log", []).unwrap();
+    conn.execute(
+        "DELETE FROM sqlite_sequence WHERE name = 'revocation_log'",
+        [],
+    )
+    .unwrap();
     drop(conn);
     let rev_trunc_sql = SqliteLedger::open_read_only(db_path).unwrap();
     assert_eq!(rev_trunc_sql.verify_integrity().unwrap(), 2);
@@ -802,13 +799,7 @@ fn zero_private_receipt_or_revocation_fields_leak_to_witness_or_sidecar() {
 
 #[test]
 fn witness_kind_and_proof_validation_rejects_malformed_inputs() {
-    let cp = LedgerCheckpoint {
-        receipt_seq: 1,
-        receipt_hash: [0x11; 32],
-        revocation_seq: 0,
-        revocation_tip_hash: None,
-        timestamp: NOW,
-    };
+    let cp = v1_checkpoint();
     assert!(validate_witness_kind("ots").is_ok());
     assert!(validate_witness_kind("http-log").is_ok());
     assert!(validate_witness_kind("").is_err());
@@ -1228,7 +1219,7 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
             )
             .expect("concurrent reader must never see false rollback or torn snapshot");
             assert_eq!(
-                snap.verified_receipts, cps,
+                snap.verified_receipts, cps.checkpoints,
                 "SHARED-lock SyncStrict must match"
             );
             let tr = snap.track_record.unwrap();
@@ -1245,17 +1236,14 @@ fn concurrent_writers_preserve_contiguous_checkpoint_chain_and_consistent_reader
     let (snap, cps) =
         verify_audit_snapshot_with_witness(&ro, Some(&actor_key), &sidecar, &reg, true, None)
             .unwrap();
-    assert_eq!((snap.verified_receipts, cps), (10, 10));
+    assert_eq!((snap.verified_receipts, cps.checkpoints), (10, 10));
 }
 
 #[test]
 fn tampered_prev_record_hash_record_hash_non_monotonic_and_zero_receipt_hash_fail_closed() {
     let zero_hash_cp = LedgerCheckpoint {
-        receipt_seq: 1,
         receipt_hash: EMPTY_RECEIPT_TIP_HASH,
-        revocation_seq: 0,
-        revocation_tip_hash: None,
-        timestamp: NOW,
+        ..v1_checkpoint()
     };
     assert!(matches!(
         zero_hash_cp.validate(),
@@ -1310,7 +1298,9 @@ fn tampered_prev_record_hash_record_hash_non_monotonic_and_zero_receipt_hash_fai
         ),
     )
     .unwrap();
-    let err = verify_ledger_witness_checkpoints(&ro, &sidecar, &reg, true, true, None).unwrap_err();
+    let err = unprotected_refusal(dir.path(), || {
+        verify_ledger_witness_checkpoints(&ro, &sidecar, &reg, true, true, None)
+    });
     assert!(
         matches!(err, LedgerError::Integrity(ref msg) if msg.contains("broken prev_record_hash")),
         "expected broken prev_record_hash, got: {err}"
@@ -1389,10 +1379,10 @@ fn assert_batch_truncation_attack(
     // Attack A: Truncate SQLite back to 7 receipts (repaired sqlite_sequence + quota_calls = 7).
     {
         let conn = rusqlite::Connection::open(db_path).unwrap();
-        conn.execute("DELETE FROM receipts WHERE seq > 7", [])
+        conn.execute("DELETE FROM receipts_v2 WHERE seq > 7", [])
             .unwrap();
         conn.execute(
-            "UPDATE sqlite_sequence SET seq = 7 WHERE name = 'receipts'",
+            "UPDATE sqlite_sequence SET seq = 7 WHERE name = 'receipts_v2'",
             [],
         )
         .unwrap();
@@ -1563,7 +1553,7 @@ fn deny_only_ledger_accepts_absent_or_empty_sidecar_unless_pinned() {
     let (snap_deny, cps_deny) =
         verify_audit_snapshot_with_witness(&ro_deny, None, &sidecar, &reg, true, None).unwrap();
     assert_eq!(snap_deny.verified_receipts, 1);
-    assert_eq!(cps_deny, 0);
+    assert_eq!(cps_deny.checkpoints, 0);
 
     // 0-byte empty sidecar on Deny-only ledger also returns Ok(0) when unpinned,
     // but fails closed if expected_checkpoint_head is pinned.
@@ -1644,7 +1634,7 @@ fn sync_strict_tail_truncation_and_expected_checkpoint_head() {
         ));
         assert!(matches!(
             verify_audit_snapshot_with_witness(&ro_p, None, &sidecar, &reg, true, None),
-            Err(LedgerError::Integrity(ref msg)) if msg.contains("tail-truncation")
+            Err(WitnessAuditFailure { error: LedgerError::Integrity(ref msg), .. }) if msg.contains("tail-truncation")
         ));
     }
     fs::write(&sidecar, &full_2).unwrap();
@@ -1655,7 +1645,7 @@ fn sync_strict_tail_truncation_and_expected_checkpoint_head() {
     assert_eq!(ledger.verify_witness_checkpoints().unwrap(), 3);
     let full_3 = fs::read_to_string(&sidecar).unwrap();
     fs::write(&sidecar, &full_2).unwrap();
-    let rev_tail_err = ledger.verify_witness_checkpoints().unwrap_err();
+    let rev_tail_err = unprotected_refusal(dir.path(), || ledger.verify_witness_checkpoints());
     assert!(
         matches!(rev_tail_err, LedgerError::Integrity(ref msg) if msg.contains("tail-truncation")),
         "expected SyncStrict revocation tail-truncation error, got: {rev_tail_err}"
@@ -1688,7 +1678,7 @@ fn assert_offline_strict_tail_and_pinned_head(
     ));
     assert!(matches!(
         verify_audit_snapshot_with_witness(&ro_full, None, sidecar, reg, true, None),
-        Err(LedgerError::Integrity(ref msg)) if msg.contains("tail-truncation")
+        Err(WitnessAuditFailure { error: LedgerError::Integrity(ref msg), .. }) if msg.contains("tail-truncation")
     ));
     let head2_record_id = MandateId::parse(&head2.record_hash).unwrap();
     assert_eq!(
@@ -1789,8 +1779,9 @@ fn assert_duplicate_seq_refused(
     )
     .unwrap();
     let ro = SqliteLedger::open_read_only(db_path).unwrap();
-    let dup_err =
-        verify_ledger_witness_checkpoints(&ro, sidecar, reg, true, true, None).unwrap_err();
+    let dup_err = unprotected_refusal(sidecar.parent().unwrap(), || {
+        verify_ledger_witness_checkpoints(&ro, sidecar, reg, true, true, None)
+    });
     assert!(
         matches!(dup_err, LedgerError::Integrity(ref msg) if msg.contains("non-contiguous checkpoint seq")),
         "expected non-contiguous seq error on duplicate seq, got: {dup_err}"
@@ -1940,13 +1931,7 @@ fn ots_witness_anchor_rejects_truncated_31_byte_magic_only_proof() {
     let witness = OtsWitness::with_runner(TruncatedMagicOtsRunner)
         .with_anchored_at(NOW)
         .unwrap();
-    let cp = LedgerCheckpoint {
-        receipt_seq: 1,
-        receipt_hash: [0x11; 32],
-        revocation_seq: 0,
-        revocation_tip_hash: None,
-        timestamp: NOW,
-    };
+    let cp = v1_checkpoint();
     let err = witness.anchor(&cp).unwrap_err();
     assert!(
         matches!(err, WitnessError::InvalidProof(ref msg) if msg.contains("truncated")),

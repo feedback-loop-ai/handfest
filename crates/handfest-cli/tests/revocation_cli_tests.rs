@@ -640,6 +640,7 @@ mod hf107_cli_int {
     ) -> (Result<Option<[u8; 32]>, LedgerError>, usize, usize) {
         let pre = AtomicUsize::new(0);
         let post = AtomicUsize::new(0);
+        let recorded = std::cell::Cell::new(None);
         let res = ledger.record_revocation_atomic(
             vr,
             sig_hex,
@@ -649,11 +650,13 @@ mod hf107_cli_int {
             },
             |(), inserted, _| {
                 post.fetch_add(1, Ordering::SeqCst);
-                Ok(inserted)
+                recorded.set(inserted);
+                Ok(None)
             },
+            |(), _| Ok(()),
         );
         (
-            res.map(|(_, h)| h),
+            res.map(|_| recorded.get()),
             pre.load(Ordering::SeqCst),
             post.load(Ordering::SeqCst),
         )
@@ -1359,7 +1362,7 @@ mod duplicate_cutoffs {
     use handfest_anchors::{revocation_signing_payload, verify_revocation, AnchorError};
     use handfest_core::ast::parse_rfc3339_utc;
     use handfest_core::gate::{ProofShapeError, RevocationProofError, RevocationSnapshot};
-    use handfest_core::Verdict;
+    use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
     use handfest_ledger::SqliteLedger;
     use std::process::Output;
 
@@ -1485,7 +1488,10 @@ mod duplicate_cutoffs {
 
     #[test]
     fn verify_and_check_agree_for_each_target_file_order_and_storage_assignment() {
-        for case in [Inputs::new(false), Inputs::new(true)] {
+        for (case, code) in [
+            (Inputs::new(false), RefusalCode::RevokedMandate),
+            (Inputs::new(true), RefusalCode::RevokedKey),
+        ] {
             for (first, persist) in [(0, false), (1, false), (0, true), (1, true)] {
                 let mut files = vec![case.paths[1 - first].as_path()];
                 if !persist {
@@ -1503,13 +1509,10 @@ mod duplicate_cutoffs {
                     .list_receipts()
                     .unwrap();
                 assert_eq!(receipts.len(), 1);
-                assert_eq!(
-                    receipts[0].verdict,
-                    Verdict::Deny {
-                        reason: case.reason.clone(),
-                    }
-                );
-                assert!(receipts[0].verify_hash());
+                let receipt = receipts[0].receipt().as_v2().expect("a v2 record");
+                assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+                assert_eq!(receipts[0].reason(), Some(case.reason.as_str()));
+                assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
                 case.assert_ruling(&rewind_db, BEFORE, &files, false);
                 assert_eq!(
                     SqliteLedger::open_read_only(&rewind_db)
