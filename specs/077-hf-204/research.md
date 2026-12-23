@@ -30,6 +30,11 @@ Read at planning base `0c6879fb957f544b66edcb10811ffd7184ab5341`.
 - `observe_required` in `crates/handfest-pep/src/facts.rs` takes a request and asks its provider
   once, and marks every needed field unknown when the provider fails. It can be called once for each
   action. The shipped example definitions have no fact that differs by action.
+- A signed condition reads `context.time` from the time given to `evaluate_predicate`
+  (`gate/evaluation/predicate.rs`) and every other name from the values that `check_required_facts`
+  projected from accepted observations (`profile/validation.rs`). The required fields are those of
+  the conditions and of the sum limits alike, so a row count is one fact for both, and
+  `ResourceGate` judges the source's answer for it in each.
 - The workspace has `sha2` and no keyed-tag dependency.
 - `cargo` is not installed where this design was written, so nothing was built or run. All
   statements about behavior come from reading the sources.
@@ -74,6 +79,16 @@ only when every set states it alike. The gate asks the same fields in every ques
 a single read's, so a server cannot tell a row question for a field action from a single read and
 needs no second code path for it.
 
+**The row count.** A list must count returned rows, and the gate can do that itself. An earlier
+design therefore replaced every supplied row count with one before it judged a set, the signed
+conditions included. `WHERE message.count == 1.0` then held for a row whose source answered five or
+nothing, and the list released a field that a single read through `ResourceGate` refuses. The
+operator ruled that the gate states the count only where no signed condition of the chain reads the
+field. Where one does, the source's answer is judged and must be one for every judged action. The
+one value the gate still states is read by the sum limits alone. A chain whose only use of the field
+is a sum limit keeps the gate's count, so a server that cannot state a count can still list under a
+row limit; the price is that a wrong description goes unnoticed there.
+
 **Clock.** The commit reads the clock after the server has observed every candidate. More hidden
 rows make that later, which can change what is fresh, what time conditions hold and whether a
 proof still holds. The design keeps one commit-time judgment and states the effect as a limit.
@@ -104,6 +119,10 @@ be proven.
 | Refuse an over-limit page | Cut the page to the remaining budget | The cut would reveal the budget and depend on order |
 | Derived blinding | New receipt field for a result digest | A frame change, which the operator would have to decide |
 | Derived blinding | Digest in the permit reason | Audit refuses a reason on a permit |
+| State one for the row count only where no condition reads it, and require the source's one where a condition does | State one always, and judge conditions on it | Unsafe. A condition on the count passes on the gate's value, and a list releases what a single read refuses. Ruled out by the operator |
+| The same | Judge conditions on the source's answers and accept any count that they accept | A row whose source states another count would be returned and charged one, or charged that other count, which changes the unit per row |
+| The same | Refuse at the screen every grant with a condition on the field | Simpler, and it refuses a grant that a delegator narrowed this way, which single reads accept |
+| The same | Ask for the count and require one also where only a sum reads it | It would catch a description that names the wrong field. It costs up to 18 questions a row for grants that need no other fact, and the ruling does not ask for it |
 | Blinding value recorded where HF-203 records it | Record it before the runtime checks, so rows 3 and 4 bind the query | It changes the evidence bytes of existing decisions, which only the operator may decide |
 | Judge each row at the commit reading | Judge all at the first reading of the call | It removes the time effect of hidden rows and releases rows on lapsed facts, grants and proofs |
 | One question for each judged action, all of which must hold | One question for each row, for the list action | Unsafe. A fact true for the search releases a field that a single read of its action refuses. Ruled out by the operator |
@@ -137,6 +156,8 @@ be proven.
 - An observation names no action, so the gate cannot check that an answer was made for the action
   asked. It stays a server duty.
 - Page totals of summed fields are public in the receipt, a row count included.
+- Where only a sum limit reads the row count, a list takes the gate's count: it can return and
+  charge one for a row that a single read refuses or charges otherwise.
 - Server code can read its own store whatever it is handed. The duty is documented.
 - Facts have no size bound, so their size is a server duty.
 - The transaction judges up to 1,000 candidates with up to 18 sets each while holding the ledger

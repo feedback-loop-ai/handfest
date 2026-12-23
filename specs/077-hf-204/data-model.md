@@ -10,18 +10,21 @@ below are in memory or returned to the server.
 | `ListDescription` | core | List action, collection kind, row kind, fields (name, action, searchable), order field, optional row-count field | Configuration names |
 | `ListScope` | core | Term, asked fields, page limit, cursor | Redacted |
 | `ListQuestion` | core | Grants, registry, policy, caller, collection ID, description, scope, call secret, cursor key | Redacted |
-| `ListClear` | core | The resolved chain, the starting position and the judged actions of one clear screen. **Not** a permit | Redacted |
+| `ListClear` | core | The resolved chain, the starting position, the judged actions and the `RowCount` of one clear screen. **Not** a permit | Redacted |
+| `RowCount` | core, crate-private | What the chain reads of the row-count field: `Judged`, `Stated` or `Unread` | Configuration names |
 | `Candidate` | core | Row ID, supplied facts as a map from action to set, prepared values (one per field read, order value, match) or a preparation fault | Redacted |
 | `ListPage` | core | Returned rows (ID, asked fields in asked order), next cursor | Redacted |
 | `LeftOut` | core | Row ID and `RowCause` | Cause only |
-| `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `Condition` and `NegativeSum` name the judged action; `SumDisagrees` names the field and two judged actions | Field and action names and hops only |
+| `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `CountNotOne`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `CountNotOne`, `Condition` and `NegativeSum` name the judged action; `SumDisagrees` names the field and two judged actions | Field and action names and hops only |
 | `ListSourceFault` | core | Which fault of the source occurred: `Unavailable` (the collection could not be opened or its candidates produced, row 11) or `TooManyCandidates` (more than 1,000 candidates, row 12) | The variant only |
 | `ListCause` | core | `Gate(RefusalCause)`, `InvalidRequest`, `CursorMismatch`, `TooManyCandidates` | No caller values |
 | `CursorKey` | core | 32 secret bytes | Never printed |
 | `ListRecord` | pep | Receipt, candidates with their sets by action, which source fault occurred if one did, left-out rows, revocations, usage | Receipt only |
 
 `OutsideGrant` and `Policy` are denials. `MissingSet`, `Fact`, `SumDisagrees`, `Unreadable`,
-`ValueTooLong`, `OrderTooLong`, `NegativeSum`, `InvalidId` and `DuplicateId` are defects.
+`ValueTooLong`, `OrderTooLong`, `NegativeSum`, `CountNotOne`, `InvalidId` and `DuplicateId` are
+defects. `CountNotOne` is an accepted answer other than one for a row count that a condition reads;
+a missing or unknown answer is `Fact`.
 `SumDisagrees` names no value: the first summed field, in ascending order, that differs between
 sets, the first judged action and the first in judged order whose value differs from it.
 `Condition` is a signed term that is false. `VisibleOnlyLater` marks a row that became visible after match and order had run.
@@ -32,6 +35,19 @@ query, call secret, cursor key) is what replay needs. The cursor key is needed t
 position; it grants nothing by itself. For rows 11 and 12 the record keeps which of the two source
 faults occurred, and `refuse_list_source` gives that row's reason from it.
 
+## The row count
+
+One closed value on the clear screen, decided from the description and every grant of the chain:
+
+| Value | When | Effect on a row |
+|---|---|---|
+| `Judged` | A signed condition reads the field | The source's answer in each judged set, which must be one; else the row is left out |
+| `Stated` | No condition reads it and a sum limit does | Core supplies one on its copy of each set and drops what the source supplied for the field |
+| `Unread` | No signed term reads it, or the description names none | Nothing |
+
+`Candidate` and the call record keep the source's answers in all three cases, and the statement
+binds them as supplied. Core's one is never stored: replay derives it from the chain again.
+
 ## Fact sets and actions
 
 The judged actions of a call are the distinct actions of the fields it reads, the order field's
@@ -41,8 +57,9 @@ included, and the list action when a grant of the chain has a condition on a fie
 No set, verdict or freshness is stored or passed for a row without its action. The facts of a
 candidate are a `BTreeMap` from action to `ProfileFacts`; a set under an action that is not judged
 is read by no check. The only value used across sets is a summed one, which must be equal in all of
-them. When no fact but the row count is needed, the gate asks nothing and supplies one empty set for
-each judged action. The gate keeps no set from one call to the next.
+them. When no fact is needed, or only a row count that is `Stated`, the gate asks nothing and
+supplies one empty set for each judged action. A `Judged` row count is asked for also when it is the
+only fact. The gate keeps no set from one call to the next.
 
 ## Canonical statement
 

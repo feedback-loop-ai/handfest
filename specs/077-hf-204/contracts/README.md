@@ -20,12 +20,14 @@ pub fn judge_row(clear: &ListClear<'_>, question: &ListQuestion<'_>, row_id: &st
 impl<'a> ListClear<'a> {
     pub fn resolved(&self) -> &ResolvedProfiledChain<'a>;
     pub fn judged_actions(&self) -> &[String];   // each once, in the order they are judged
-    pub fn asks_facts(&self) -> bool;            // a fact other than the row count is needed
+    pub fn asks_facts(&self) -> bool;            // a fact is needed that the gate does not state
 }
 ```
 
 `judge_row` requires one set under each judged action and judges each for that action alone. A
-`Candidate` carries the same map. A set under an action that is not judged is read by no check.
+`Candidate` carries the same map. A set under an action that is not judged is read by no check. Both
+take the sets as the source answered them: whether core states the row count in place of an answer
+follows from the chain ([below](#the-row-count)).
 
 `ListSourceFault` is `Unavailable` (row 11) or `TooManyCandidates` (row 12). The call record keeps
 which one occurred.
@@ -81,7 +83,8 @@ policy admit for every field read, and at no other time.
 The judged actions are the actions of the asked fields, of the order field and, when a grant has a
 condition on a field other than `context.time`, the list action. A row is at most 18 questions and a
 call at most 18,000. All of a row's questions are put, also after one answer will not hold. No
-question is put when the grants need no fact but the row count. `FactsUnavailable` leaves every
+question is put when the grants need no fact, or only a row count that the gate states. Each
+question names every needed field, the row count included. `FactsUnavailable` leaves every
 needed field unknown for that question alone, and the row is left out. A value that a signed sum
 reads must be the same in every answer. Where it differs the row is left out, and the call record
 names the field and two judged actions whose answers differ, never a value.
@@ -90,6 +93,21 @@ Each answer is for the action and caller named, also where the list action is na
 which the definition need not declare it. An observation names no action, so the gate cannot check
 this. A question is no access and no use of the row, and its answer does not depend on how many
 questions came before it.
+
+### The row count
+
+The description may name one field as the row count: a fact that is one for every row.
+
+| The chain | What a list does |
+|---|---|
+| A signed condition of any grant reads the field | The source is asked for it for every judged action, also when no other fact is needed. Each answer is judged by the conditions and the required-fact rules and must be exactly one. A row with a missing, unknown or other answer for any judged action is left out and charged nothing. So no returned row holds a field that a single read through `ResourceGate` refuses on the same answers, also where the condition would accept another count |
+| No condition reads it and a sum limit does | **The gate's count is taken.** No answer for the field is read, and each returned row counts one. A list can return, and charge one for, a row that a single read under the same grant refuses for want of a count, or charges another amount for. Nothing catches a description that names the wrong field |
+| Neither | The field plays no part |
+
+The gate states no value of any other fact. A signed condition reads nothing else that the gate or
+core supplies, except `context.time`, which is the gate's clock in a single read too. The
+[plan's table](../plan.md#values-that-the-gate-and-core-supply-fr-018-fr-019-fr-020) lists each
+supplied value.
 
 ### Inputs
 
@@ -125,8 +143,8 @@ call record. The ledger gets one receipt and its charges.
 | 13 | signed limit | 20 to 22, 25 to 28 | binds scope and projection | yes |
 
 Every refusal charges nothing. The first failing row wins. A field action outside `ALLOW` gives the
-existing reason `profile_action_not_allowed` with code 14. A row that one judged action's facts or
-conditions do not admit is no refusal: it is left out, and the call record names the action. A ledger error returns `LedgerError`
+existing reason `profile_action_not_allowed` with code 14. A row that one judged action's facts, row
+count or conditions do not admit is no refusal: it is left out, and the call record names the action. A ledger error returns `LedgerError`
 and no row. A version 1 ledger is refused with `TransitionRequired` before the view is opened. A
 panic in server code records, charges and returns nothing.
 
@@ -141,7 +159,8 @@ order value depend on another row, nor on how many questions were asked before. 
 for the action and the caller it names, also where it asks about a row for the list action. Give a
 value that a signed sum reads the same for every judged action, or expect the row to be left out.
 Take a question for no access and no use of the row. Report an unreadable row as unknown. Use row IDs that reveal no
-sequence. Decide lists only through `ListGate` and control every other path to the data.
+sequence. Name as the row count only a fact that is one for every row. Decide lists only through
+`ListGate` and control every other path to the data.
 Authenticate the caller and verify the envelopes. Give the gate a clock, revocation authenticator
 and witness that finish in bounded time and wait for neither the view nor the ledger. Supply the
 definition you implement, and policy rules for the list action and each field action. Keep and
@@ -158,7 +177,9 @@ protect the call record, call secret and cursor key. Send the caller the page an
 - List receipts are ordinary version 2 frames with existing codes. A reader that handles HF-203
   receipts reads them; audit and reconcile need no change and are proven on them.
 - A grant that sums a row count needs the value one per message on a single read through
-  `ResourceGate`, supplied by the server's facts.
+  `ResourceGate`, supplied by the server's facts. A list takes the gate's count where only the sum
+  reads the field, and the server's answer, which must be one, where a condition reads it
+  ([the row count](#the-row-count)).
 - A wildcard action such as `mail.*` in `ALLOW` covers a list action once a definition declares
   one. Definitions that declare none change nothing.
 - The existing example definitions keep their digests.

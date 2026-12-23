@@ -60,7 +60,8 @@
         "docs/reference/trust-policy.md",
         "docs/reference/list-gate-delivery.md",
         "docs/security-model.md",
-        "docs/status.md"
+        "docs/status.md",
+        "specs/architecture.md"
       ]
     }
   ]

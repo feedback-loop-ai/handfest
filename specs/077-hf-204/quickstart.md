@@ -37,6 +37,9 @@ cargo test --workspace --all-features --locked
 - With a view whose fact differs by action, no list or search returns a field that a single read of
   its action through `ResourceGate` refuses, and the view is asked once for each judged action of
   each admitted row.
+- Under a condition on the row count, a row whose source does not answer one for every judged action
+  is absent and charges nothing. Where only a sum limit reads the count, each returned row charges
+  one, whatever the source states.
 - All tests and checks pass and no existing test changed. The document check's self-test reports
   that each removed or restored statement was noticed.
 - Coverage of added and changed production lines and branches is 100 percent, measured as the
