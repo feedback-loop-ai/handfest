@@ -1975,8 +1975,7 @@ fn authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits
                 Scalar::Decimal(Decimal::new(i128::MAX, 0).unwrap()),
             ),
             R::SumQuotaExceeded => c.usage(0, "9.5", one.clone()),
-            // No constructor yields an invalid mandate or sum limit, no evaluation is pre-gate, and
-            // only a trust policy, which this evaluator takes none of, gives its own code.
+            // These need a pinned profile, an invalid sum limit, a pre-gate denial or a trust policy.
             R::PreGate | R::InvalidMandate | R::InvalidSumLimit | R::TrustPolicy => continue,
         }
         assert_eq!(c.agreed_code(), Some(class), "class {code}");

@@ -582,7 +582,7 @@ Delivery also needs the ignored C5 folder and builds of `6264fec`, `a5c4eb9`, `7
 
 ### Other unmerged stories
 
-HF-201, HF-904, HF-907 and HF-911 are not merged. HF-902 and HF-903 are, and are [rechecked above](#recheck-of-hf-902-and-hf-903). HF-910 is merged into this branch and [rechecked above](#recheck-of-hf-910). HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
+HF-904, HF-907 and HF-911 are not merged. HF-201 is, and its combination is [recorded](../../docs/research/hf-110-evidence.md#combination-with-hf-201-and-landing-review). HF-902 and HF-903 are, and are [rechecked above](#recheck-of-hf-902-and-hf-903). HF-910 is merged into this branch and [rechecked above](#recheck-of-hf-910). HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
 
 | Story | Design points |
 | --- | --- |

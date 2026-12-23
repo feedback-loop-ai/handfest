@@ -19,7 +19,7 @@ use handfest_core::gate::{check_chain_revocations, RevocationSnapshot, VerifiedR
 use handfest_ledger::{
     AnchoredLedger, LedgerError, LedgerFormat, NoRevocationAuthenticator, RepairStatus,
     RevocationAuthError, RevocationAuthenticator, SqliteLedger, StoredRevocation,
-    TransitionRequest, TrustPolicyLedger, WitnessPolicy,
+    TransitionRefusal, TransitionRequest, TrustPolicyLedger, WitnessPolicy,
 };
 
 use common::{
@@ -321,8 +321,11 @@ fn the_upgrade_authenticates_every_row_before_it_reads_the_log() {
     let genuine = Only::new(&rows);
     let refused = transition(&site, &genuine).unwrap_err();
     assert_eq!(genuine.asked.take(), signatures(&rows));
-    let named = matches!(refused, LedgerError::RevocationAuthentication { .. });
-    assert!(!named, "{refused:?}");
+    let uncovered = matches!(
+        refused,
+        LedgerError::TransitionRefused(TransitionRefusal::UncoveredCheckpointTail { .. })
+    );
+    assert!(uncovered, "{refused:?}");
     assert_eq!(site.state(), before);
 }
 
