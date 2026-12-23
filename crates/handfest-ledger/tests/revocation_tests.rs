@@ -7,10 +7,12 @@ use handfest_core::ast::{
     MandateId, Quota, ResourceSel,
 };
 use handfest_core::gate::{
-    ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
-    VerifiedRevocation,
+    ActionRequest, ProofShapeError, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts,
+    VerifiedMandate, VerifiedRevocation,
 };
-use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
+use handfest_core::revocation::{
+    RevocationAst, RevocationId, RevocationProofError, RevocationTarget,
+};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
@@ -1259,5 +1261,99 @@ mod duplicate_cutoffs {
 
         let ledger = SqliteLedger::open_read_only(&path).unwrap();
         case.assert_denial_only_receipts(&ledger);
+    }
+}
+
+/// Recomputes a revocation row's entry hash from the documented encoding, not the product's code.
+fn row_entry_hash(conn: &Connection, seq: i64) -> MandateId {
+    conn.query_row(
+        "SELECT revocation_id, canonical_words, anchor_id, assurance, actor_kind, signer_key,
+                valid_from, valid_until, signature_hex
+         FROM revocations WHERE seq = ?1 AND prev_entry_hash IS NULL",
+        [seq],
+        |row| {
+            let text = |idx: usize| row.get::<_, String>(idx);
+            let mut buf = b"HANDFEST-REVOCATION-ENTRY-v1\0\0".to_vec();
+            buf.extend_from_slice(RevocationId::parse(&text(0)?).unwrap().as_bytes());
+            let mut push = |value: String| {
+                buf.extend_from_slice(&(value.len() as u64).to_be_bytes());
+                buf.extend_from_slice(value.as_bytes());
+            };
+            for idx in 1..=5 {
+                push(text(idx)?);
+            }
+            buf.extend_from_slice(&row.get::<_, i64>(6)?.to_be_bytes());
+            buf.extend_from_slice(&row.get::<_, i64>(7)?.to_be_bytes());
+            let signature = text(8)?;
+            buf.extend_from_slice(&(signature.len() as u64).to_be_bytes());
+            buf.extend_from_slice(signature.as_bytes());
+            Ok(MandateId::sha256(&buf))
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let (alice, _agent, chain, _req) = build_chain_with_quota();
+    let eff = ts("2026-11-26T13:00:00Z");
+    let target = RevocationTarget::Mandate(chain[0].ast.mandate_id());
+    let revocation = build_verified_revocation(alice.clone(), target, eff, None);
+    let other = key('c');
+
+    for (name, sql, refusal) in [
+        (
+            "zero_width",
+            "UPDATE revocations SET valid_until = valid_from".to_string(),
+            RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow {
+                valid_from: eff,
+                valid_until: eff,
+            }),
+        ),
+        (
+            "signer",
+            format!("UPDATE revocations SET signer_key = '{other}'"),
+            RevocationProofError::SignerMismatch {
+                proof_key: other.clone(),
+                by_key: alice.key().clone(),
+            },
+        ),
+        (
+            "kind",
+            "UPDATE revocations SET actor_kind = 'agent'".to_string(),
+            RevocationProofError::ActorKindMismatch {
+                proof_kind: ActorKind::Agent,
+                by_kind: ActorKind::Human,
+            },
+        ),
+    ] {
+        let db = dir.path().join(format!("binding_{name}.sqlite"));
+        let mut ledger = SqliteLedger::open(&db).unwrap();
+        ledger
+            .record_revocation(&revocation, &"aa".repeat(64))
+            .unwrap();
+        drop(ledger);
+
+        let raw = Connection::open(&db).unwrap();
+        let stored: String = raw
+            .query_row("SELECT entry_hash FROM revocations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(row_entry_hash(&raw, 1).to_string(), stored);
+        assert_eq!(raw.execute(&sql, []).unwrap(), 1);
+        // With a matching hash the row is consistent, so only the proof binding can refuse it.
+        let rehashed = row_entry_hash(&raw, 1).to_string();
+        assert_ne!(rehashed, stored);
+        raw.execute("UPDATE revocations SET entry_hash = ?1", [&rehashed])
+            .unwrap();
+        drop(raw);
+
+        let expected = format!("revocation seq 1: invalid proof binding: {refusal}");
+        assert_eq!(audit_refusal(&db), expected, "{name}");
+        let reopened = SqliteLedger::open_read_only(&db).unwrap();
+        match reopened.load_revocations() {
+            Err(LedgerError::Integrity(message)) => assert_eq!(message, expected, "{name}"),
+            other => panic!("{name}: the row was not refused: {other:?}"),
+        }
     }
 }
