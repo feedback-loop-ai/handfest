@@ -22,7 +22,7 @@ The example claims twice, is refused a third claim, appends to a run it claimed,
 
 The last column holds for every grant, and no grant can leave it out. Everything else, for example enqueue, reindex or migrate, is refused before any grant is looked at. The ledger then holds `unmapped_operation` with fixed words and none of the request's text.
 
-A claim takes the entry that the broker picks. The broker does not read the grant to pick it.
+A claim takes the entry that the broker picks. The broker does not read the grant to pick it. **So a grant whose condition the front entry does not meet is refused on every claim from that queue,** until another host takes the entry.
 
 A grant can add one condition, `WHERE work.platform == "linux"`. It is judged on the label that the broker's own store holds for the run or for the entry a claim would take. A label in the request changes nothing. Where the store has no label, a grant with the condition is refused.
 
@@ -65,6 +65,9 @@ What the host is then refused:
 
 Each refusal is recorded, charges nothing and leaves the store as it was. A revocation that `handfest revoke` records refuses the next call. It does not take back a run that the host already claimed.
 
+> [!WARNING]
+> **To stop a host, revoke both of its grants.** If you revoke only the claim grant, the host still appends to the runs that are assigned to it. You can instead revoke the host's key, or your own grant, which stops every host below it.
+
 ## 3. Names, and what a star covers
 
 A realm, queue or run name is an ASCII letter or digit, then at most 127 letters, digits, `.`, `_` or `-`. No name holds `/` or `*`.
@@ -98,6 +101,7 @@ The broker decides through the [resource gate](embedding-facts.md#9-enforce-on-y
 | The broker's change fails, or is interrupted, after the commit | The permit and its charge stand. **There is no refund** | Unchanged, or unknown to the caller. Nothing reconciles the two |
 
 * **A failed read refuses every grant, with or without a condition.** The label is read while the view is opened. The gate alone would permit a grant that needs no fact, so a broker that reported the failure later could act after it.
+* **A caller whose realm the broker does not serve is turned away with nothing recorded,** like one that it cannot authenticate. Every other refusal is recorded.
 * `resource_unavailable` also covers the broker's own preconditions: an unknown name, an empty queue, a cancelled run, a run of another host, a stale head or a queue or run that another call holds. The cause is in the broker's own log, and the caller learns only that it was refused.
 * A repeated request is a new decision with a new charge.
 * **A receipt shows that an operation was permitted.** It does not show that it took effect, which entry was claimed or what was appended.

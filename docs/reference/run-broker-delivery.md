@@ -7,9 +7,9 @@ HF-211 adds a synthetic run broker that decides each operation of a worker host 
 | Revision | Full SHA |
 | --- | --- |
 | Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
-| Last change to code and tests, gates, coverage and guard removals measured here | `78bea20b16242fb4eb93030d2b22749661df5815` |
+| Last change to code and tests, gates, coverage and guard removals measured here | `e80e215ea79726a720b422e64d254ffd5d9a1fda` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change documents, task marks and the document check only.
+Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change documents, task marks and the document check only.
 
 ## What ran here, against the synthetic fixture
 
@@ -25,12 +25,12 @@ The tests are in `run_broker_mapping_tests` and `run_broker_tests` of `handfest-
 | SC-006 | Met | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation`, `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain`, `a_revoked_child_or_parent_refuses_the_next_call`, `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` |
 | SC-007 | Met | `a_pattern_without_a_star_before_its_realm_ends_covers_no_other_realm_name_or_kind`, `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another`, `a_caller_without_a_realm_that_is_served_is_turned_away_unrecorded` |
 | SC-008 | Met | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it`, `what_a_client_states_changes_neither_the_reply_nor_the_receipt`, `a_condition_on_the_platform_is_judged_on_the_stored_label`, `a_label_that_is_30_seconds_old_at_the_commit_is_refused` |
-| SC-009 | Met | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge`, `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing`, `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged`, `two_claims_at_once_take_the_one_entry_once`, `a_run_is_held_from_before_its_observation_until_after_its_change` |
+| SC-009 | Met | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge`, `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing`, `a_call_that_is_interrupted_in_its_change_keeps_its_charge_and_closes_what_it_held`, `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged`, `an_error_of_the_ledger_at_an_early_denial_is_not_answered_as_a_refusal`, `two_claims_at_once_take_the_one_entry_once`, `a_run_is_held_from_before_its_observation_until_after_its_change` |
 | SC-010 | Met | `scripts/check-hf211-documents.py`, also with `--self-test` |
 | SC-011 | Met | `the_example_names_no_socket`, and the sections on gates and coverage below |
 | SC-012 | Met for the copies and for failures outside the story. The review comes after this record | The guard removals below. Every disposable copy is deleted |
 
-The broker tells a caller only that it was refused, so the tests compare the code and the reason in the ledger and the cause in the broker's own log. They do not read the gate's typed cause, which HF-203's tests cover.
+The broker tells a caller only that it was refused. So the tests compare the code and the reason in the ledger with the causes in the broker's own log. For the cases of SC-006 and for a used-up limit that is the typed cause of the gate. It tells the three ways to widen a child apart, which the recorded reason does not.
 
 ## What a real integration still has to show
 
@@ -62,24 +62,35 @@ Where more than one answer was defensible, the safer one was taken. The [specifi
 | A second revision has its own endpoint | One entry that picks the table by the definition that the grants pin |
 | A failed read of the label refuses every grant | Permit a grant that needs no label, as the gate alone does |
 | Assignment, head and cancellation are preconditions | Facts, which a grant could leave out |
+| A claim takes the front entry without reading the grant, so a grant whose platform condition that entry does not meet is refused until another host takes it | Search the queue for an entry that the grant allows, which tells the host what is waiting (HF-204) |
 | A held queue or run refuses at once | Wait, for a bounded time |
 | Claims and appends take two grants | One grant with a sum over a claim count that the broker reports |
 | The charge comes before the change, with no refund | Reserve, act and confirm, which needs operation identities (HF-207) |
 
 ## Gates
 
-Run on a copy of the measured revision with its own target directory, on eight cores with a load average between 60 and 130.
+Run on a copy of the measured revision with its own target directory, on eight cores with a load average between 18 and 81.
 
 | Command | Exit | Tests passed |
 | --- | ---: | ---: |
 | `cargo fmt --all -- --check` | 0 | |
 | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
 | The same with `--all-features` | 0 | |
-| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 2195 |
-| The same with `--all-features` | 0 | 2219 |
+| `cargo test --workspace --locked --offline --no-fail-fast`, first run | 101 | 2195, and 2 failed |
+| The same, second run | 0 | 2197 |
+| The same with `--all-features` | 0 | 2221 |
 | `cargo run --locked --offline -p handfest-pep --example run_broker` | 0 | |
 
-No test failed or was ignored, `hf903_http_tests` included, so there is no failure outside the story to record. The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`.
+No test was ignored, and no test of this story and none in `hf903_http_tests` failed.
+
+**Two tests outside this story failed in the first default run,** both in `mcp_tests` of `handfest-mcp`, at a load average between 55 and 72:
+
+* `pending_request_observes_cancellation_and_client_eof_on_silent_upstream`: `pending request hung shutdown on silent child: 11.74777159s`, where the test allows 5 seconds.
+* `tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt`: 2 responses where it expects 3.
+
+Both passed in the second default run and with all features. This story changes nothing in `handfest-mcp`. They date from the first version of that proxy (`344df89`). Whether their waits hold under load is for HF-103 to judge.
+
+The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`.
 
 These ran in the checkout with the documents of the story in place, each with exit 0:
 
@@ -88,7 +99,7 @@ These ran in the checkout with the documents of the story in place, each with ex
 
 The added lines outside `specs` that name Brokkr were read. None says or implies that Brokkr supports the mapping, the contract or any Handfest check.
 
-Every file is below the limits of the house rules. The largest example file is `broker.rs` with 279 lines and the largest test file `run_broker_tests.rs` with 590.
+Every file is below the limits of the house rules. The largest example file is `broker.rs` with 290 lines and the largest test file `run_broker_tests.rs` with 694.
 
 ## Coverage of the added code
 
@@ -96,58 +107,66 @@ Measured with `cargo +nightly-2026-10-22 llvm-cov --branch` over the three test 
 
 | | Added | Reached, default | Reached, all features |
 | --- | ---: | ---: | ---: |
-| Lines of the example | 391 | 391 | 391 |
+| Lines of the example | 400 | 400 | 400 |
 | Branch arms of the example | 12 | 12 | 12 |
 
-In the test files 6 lines and 7 branch arms are unreached. Each is the failure message of an assertion that holds, for example the count of rows when it is not one.
+In the test files 7 lines and 9 branch arms are unreached. Each is the failing side of an assertion that holds, for example the count of rows when it is not one.
 
 ## Guard removals
 
-Each row changed one thing in its own copy of the measured revision, with its own target directory, and ran `cargo test --locked --offline` for the named target. Each copy compiled and the named test failed. All 41 copies are deleted. The rows that begin with "Case" remove the one difference between a refused case and its permitted control, and two rows change the core library. The last column is the failing assertion of the named test.
+Each row changed one thing in its own copy of the measured revision, with its own target directory, and ran `cargo test --locked --offline` for the named target. Each copy compiled and the named test failed. All 47 copies are deleted. The rows that begin with "Case" remove the one difference between a refused case and its permitted control, and two rows change the core library. The last column is the failing assertion of the named test.
 
 | Criterion | Change | Target | Failed | At |
 | --- | --- | --- | --- | --- |
-| SC-001 | Perform the effect while the view is opened | `run_broker_tests` | `each_operation_takes_effect_only_after_its_permit_is_recorded_and_charged` and 4 more | `run_broker_tests.rs:91:25` |
-| SC-002 | Map an unknown operation to the first row | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:225:27` |
-| SC-002 | Drop the check of the name | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:225:27` |
-| SC-002 | Record the operation that the client named | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` | `run_broker_mapping_tests.rs:229:9` |
+| SC-001 | Perform the effect while the view is opened | `run_broker_tests` | `each_operation_takes_effect_only_after_its_permit_is_recorded_and_charged` and 5 more | `run_broker_tests.rs:96:25` |
+| SC-002 | Map an unknown operation to the first row | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:226:27` |
+| SC-002 | Drop the check of the name | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` and 1 more | `run_broker_mapping_tests.rs:226:27` |
+| SC-002 | Record the operation that the client named | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` | `run_broker_mapping_tests.rs:231:9` |
+| SC-002 | Record an unmapped call at time 0 | `run_broker_mapping_tests` | `what_does_not_map_is_refused_before_the_gate_and_recorded_in_fixed_words` | `run_broker_mapping_tests.rs:230:9` |
 | SC-003 | Change the summary of a row and not the definition | `run_broker_mapping_tests` | `the_definition_declares_exactly_what_the_table_maps` | `run_broker_mapping_tests.rs:104:5` |
 | SC-003 | Drop a precondition from a row and not from the definition | `run_broker_mapping_tests` | `each_operation_maps_to_its_own_row` and 1 more | `run_broker_mapping_tests.rs:173:9` |
 | SC-003 | Change a meaning and keep the digest | `run_broker_mapping_tests` | `the_table_belongs_to_one_frozen_revision` and 7 more | `run_broker_mapping_tests.rs:131:5` |
 | SC-003 | Declare an action that the table lacks, with both digests renewed | `run_broker_mapping_tests` | `the_definition_declares_exactly_what_the_table_maps` and 1 more | `run_broker_mapping_tests.rs:104:5` |
-| SC-003 | Resolve a pin to any revision of the same ID (core) | `run_broker_mapping_tests` | `a_grant_of_one_revision_permits_nothing_under_another` | `run_broker_mapping_tests.rs:261:23` |
+| SC-003 | Resolve a pin to any revision of the same ID (core) | `run_broker_mapping_tests` | `a_grant_of_one_revision_permits_nothing_under_another` | `run_broker_mapping_tests.rs:263:23` |
 | SC-004 | Open the ledger without the authenticator | `run_broker_ledger_tests` | `the_shipped_command_revokes_and_audits_what_the_broker_records` | `run_broker_ledger_tests.rs:93:28` |
-| SC-005 | One grant for claims and appends with one limit | `run_broker_tests` | `a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them` and 3 more | `run_broker_tests.rs:162:22` |
-| SC-006 | Perform the effect without reading the outcome | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` and 9 more | `run_broker_tests.rs:223:9` |
-| SC-006 | Case: name alpha instead of beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:186:5` |
-| SC-006 | Case: the caller of beta has the grant for beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:189:5` |
-| SC-006 | Case: the grant allows the cancel | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:197:9` |
-| SC-006 | Case: the child keeps to the realms of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
-| SC-006 | Case: the child keeps to the actions of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
-| SC-006 | Case: the child keeps to the limit of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:223:9` |
-| SC-006 | Case: the child is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:251:49` |
-| SC-006 | Case: the parent is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:251:49` |
-| SC-006 | Case: the signature is the genuine one | `run_broker_tests` | `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` | `run_broker_tests.rs:262:5` |
-| SC-007 | A realm's rules name every realm | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:386:35` |
-| SC-007 | Drop the comparison of the realms in the lookup | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:390:35` |
-| SC-007 | Choose the gate by the realm that the request names | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` and 2 more | `run_broker_mapping_tests.rs:386:35` |
-| SC-007 | Ignore the signed ALLOW and ON terms before the view (core) | `run_broker_mapping_tests` | `a_pattern_without_a_star_before_its_realm_ends_covers_no_other_realm_name_or_kind` | `run_broker_mapping_tests.rs:307:9` |
-| SC-008 | Drop WaitingEntry | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:307:31` |
-| SC-008 | Drop NotCancelled | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
-| SC-008 | Drop Assigned | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
-| SC-008 | Drop HeadStored | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:307:31` |
-| SC-008 | Drop Exists: take any queue or run where the name is unknown | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
-| SC-008 | Take the label from the claims | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:348:11` |
-| SC-008 | Take the head from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
-| SC-008 | Take the assignment from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:307:31` |
-| SC-008 | Give a missing label a value | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:353:11` |
-| SC-008 | Accept a label for 60 seconds | `run_broker_tests` | `a_label_that_is_30_seconds_old_at_the_commit_is_refused` | `run_broker_tests.rs:383:14` |
-| SC-009 | Perform the effect after an error of the ledger | `run_broker_tests` | `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged` | `run_broker_tests.rs:495:9` |
-| SC-009 | Change the store before the fault is read | `run_broker_tests` | `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing` | `run_broker_tests.rs:449:9` |
-| SC-009 | Turn a failed read into an unknown field | `run_broker_tests` | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge` | `run_broker_tests.rs:426:31` |
-| SC-009 | Release the queue after its front entry was read | `run_broker_tests` | `two_claims_at_once_take_the_one_entry_once` | `run_broker_tests.rs:537:31` |
-| SC-009 | Release the run before its change | `run_broker_tests` | `a_run_is_held_from_before_its_observation_until_after_its_change` | `run_broker_tests.rs:562:35` |
-| SC-011 | Name a socket type | `run_broker_tests` | `the_example_names_no_socket` | `run_broker_tests.rs:587:13` |
+| SC-005 | One grant for claims and appends with one limit | `run_broker_tests` | `a_limit_of_two_calls_gives_two_claims_and_appends_use_none_of_them` and 3 more | `run_broker_tests.rs:168:22` |
+| SC-006 | Perform the effect without reading the outcome | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` and 10 more | `run_broker_tests.rs:267:9` |
+| SC-006 | Case: name alpha instead of beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:209:5` |
+| SC-006 | Case: the caller of beta has the grant for beta | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:212:5` |
+| SC-006 | Case: the grant allows the cancel | `run_broker_tests` | `a_narrowed_grant_covers_no_other_realm_and_no_administrative_operation` | `run_broker_tests.rs:221:9` |
+| SC-006 | Case: the child keeps to the realms of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:267:9` |
+| SC-006 | Case: the child keeps to the actions of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:267:9` |
+| SC-006 | Case: the child keeps to the limit of its parent | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` | `run_broker_tests.rs:267:9` |
+| SC-006 | Case: the child is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:295:9` |
+| SC-006 | Case: the parent is not revoked | `run_broker_tests` | `a_revoked_child_or_parent_refuses_the_next_call` | `run_broker_tests.rs:295:9` |
+| SC-006 | Case: the signature is the genuine one | `run_broker_tests` | `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` | `run_broker_tests.rs:306:5` |
+| SC-006 | Log another cause than that of the gate | `run_broker_tests` | `a_child_that_is_wider_than_the_operators_grant_is_refused_as_a_chain` and 3 more | `run_broker_tests.rs:267:9` |
+| SC-006 | Log another cause for an unverified call | `run_broker_tests` | `an_envelope_that_does_not_verify_is_refused_and_names_no_grant` | `run_broker_tests.rs:306:5` |
+| SC-007 | A realm's rules name every realm | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:388:35` |
+| SC-007 | Drop the comparison of the realms in the lookup | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` | `run_broker_mapping_tests.rs:392:35` |
+| SC-007 | Choose the gate by the realm that the request names | `run_broker_mapping_tests` | `a_broad_grant_gives_a_caller_of_one_realm_nothing_in_another` and 2 more | `run_broker_mapping_tests.rs:388:35` |
+| SC-007 | Ignore the signed ALLOW and ON terms before the view (core) | `run_broker_mapping_tests` | `a_pattern_without_a_star_before_its_realm_ends_covers_no_other_realm_name_or_kind` | `run_broker_mapping_tests.rs:309:9` |
+| SC-008 | Drop WaitingEntry | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:357:31` |
+| SC-008 | Drop NotCancelled | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:357:31` |
+| SC-008 | Drop Assigned | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:357:31` |
+| SC-008 | Drop HeadStored | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` and 1 more | `run_broker_tests.rs:357:31` |
+| SC-008 | Drop Exists: take any queue or run where the name is unknown | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:357:31` |
+| SC-008 | Take the label from the claims | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:398:11` |
+| SC-008 | Take the head from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:357:31` |
+| SC-008 | Take the assignment from the claims | `run_broker_tests` | `a_precondition_refuses_every_grant_and_no_statement_of_the_client_meets_it` | `run_broker_tests.rs:357:31` |
+| SC-008 | Give a missing label a value | `run_broker_tests` | `a_condition_on_the_platform_is_judged_on_the_stored_label` | `run_broker_tests.rs:403:11` |
+| SC-008 | Accept a label for 60 seconds | `run_broker_tests` | `a_label_that_is_30_seconds_old_at_the_commit_is_refused` | `run_broker_tests.rs:433:14` |
+| SC-009 | Perform the effect after an error of the ledger | `run_broker_tests` | `an_error_of_the_ledger_at_the_decision_leaves_the_store_unchanged` | `run_broker_tests.rs:545:9` |
+| SC-009 | Change the store before the fault is read | `run_broker_tests` | `a_change_that_fails_after_the_permit_keeps_its_charge_and_changes_nothing` | `run_broker_tests.rs:499:9` |
+| SC-009 | Turn a failed read into an unknown field | `run_broker_tests` | `a_store_that_fails_before_the_decision_refuses_every_grant_without_a_charge` | `run_broker_tests.rs:476:31` |
+| SC-009 | Release the queue after its front entry was read | `run_broker_tests` | `two_claims_at_once_take_the_one_entry_once` and 1 more | `run_broker_tests.rs:641:31` |
+| SC-009 | Release the run before its change | `run_broker_tests` | `a_run_is_held_from_before_its_observation_until_after_its_change` and 1 more | `run_broker_tests.rs:666:35` |
+| SC-009 | Answer a refusal although the denial of an unmapped call was not recorded | `run_broker_tests` | `an_error_of_the_ledger_at_an_early_denial_is_not_answered_as_a_refusal` | `run_broker_tests.rs:568:40` |
+| SC-009 | Answer a refusal although the denial of an unverified call was not recorded | `run_broker_tests` | `an_error_of_the_ledger_at_an_early_denial_is_not_answered_as_a_refusal` | `run_broker_tests.rs:568:40` |
+| SC-009 | Take a lock that a panic has poisoned | `run_broker_tests` | `a_call_that_is_interrupted_in_its_change_keeps_its_charge_and_closes_what_it_held` | `run_broker_tests.rs:588:13` |
+| SC-011 | Name a socket type | `run_broker_tests` | `the_example_names_no_socket` | `run_broker_tests.rs:691:13` |
+
+**A held queue or run refuses at once** has no row. A broker that waits for the lock makes `two_claims_at_once_take_the_one_entry_once` and `a_run_is_held_from_before_its_observation_until_after_its_change` wait for ever instead of failing. This was seen on a copy, which was stopped after 240 seconds with every other test of the target passed. Only a time limit could turn that into a failure, and the tests have none on purpose.
 
 For SC-010 the guard removals are the `--self-test` of the document check. For SC-012 they are the deletion of the copies.
 

@@ -29,6 +29,7 @@ A **realm** is the server's unit of isolation and the tenant of its [trust polic
 * **Use a table with a gate of another definition, or pick the pair from anything in a request, its grants included.**
 * **Act after a read of its own state has failed,** whether or not a grant needs that value.
 * Change or disclose anything before a permit is committed, or keep a permit for a later call.
+* **Act where a precondition of the table's row does not hold under the hold,** whatever the grant allows. In the proposed table: append to a run that is not assigned to the caller's key, or where the head that the caller states is not the stored head, and claim from a queue with no waiting entry.
 * Append to or cancel a run that has ended.
 * Change a table without a new definition revision that issuers sign into new grants.
 
