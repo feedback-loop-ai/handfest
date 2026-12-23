@@ -73,6 +73,7 @@ fn following_cursors_visits_every_row_once_with_ties_in_the_order_value() {
     let mut case = paged();
     let mut seen = Vec::new();
     loop {
+        assert!(seen.len() < 5, "a page was returned again");
         let (_, page, _) = case.permit();
         seen.push(case.names());
         match page.next {

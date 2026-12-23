@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::ast::{is_valid_quoted_str, Decimal, Scalar};
+use crate::ast::{Decimal, Scalar};
 use crate::gate::evaluation::{check_profiled_scope, evaluate_predicate, ProfiledSink};
 use crate::gate::{ActionRequest, VerifiedFacts};
 use crate::profile::{
@@ -188,13 +188,13 @@ pub fn admit_row(
     question: &ListQuestion<'_>,
     row_id: &str,
 ) -> Result<(), RowCause> {
-    if row_id.len() > MAX_LIST_ORDER_BYTES || !is_valid_quoted_str(row_id) {
+    if row_id.len() > MAX_LIST_ORDER_BYTES {
         return Err(RowCause::InvalidId);
     }
     let resolved = clear.resolved();
     for action in clear.field_actions() {
         let request = row_request(question, action, row_id);
-        // The description was checked against the definition, so only the scope of the ID can fail.
+        // The description was checked against the definition, so only the ID can fail.
         check_request_vocabulary(resolved, &request).map_err(|_| RowCause::InvalidId)?;
         check_profiled_scope(resolved, &request, &ProfiledSink(None))
             .map_err(|_| RowCause::OutsideGrant)?;

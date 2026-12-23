@@ -93,6 +93,16 @@ fn take_part(bytes: &[u8]) -> Option<(String, &[u8])> {
 }
 
 fn tag(question: &ListQuestion<'_>, chain_ids: &[MandateId], position: &Position) -> [u8; TAG] {
+    let bound = bound(question, chain_ids, position);
+    hmac_sha256(&question.cursor_key.0, &bound)
+}
+
+/// Everything that a cursor serves for: the caller, the grants, the query and the position.
+pub(super) fn bound(
+    question: &ListQuestion<'_>,
+    chain_ids: &[MandateId],
+    position: &Position,
+) -> Vec<u8> {
     let (terms, scope) = (question.description.terms(), question.scope);
     let tenant = question.caller_tenant.map(ToString::to_string);
     let mut bound = Vec::new();
@@ -111,5 +121,5 @@ fn tag(question: &ListQuestion<'_>, chain_ids: &[MandateId], position: &Position
     write_str(&mut bound, &terms.order_field);
     write_str(&mut bound, &position.order);
     write_str(&mut bound, &position.row_id);
-    hmac_sha256(&question.cursor_key.0, &bound)
+    bound
 }

@@ -16,8 +16,8 @@ use cases::{key, proof, END, NOW};
 use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, Scalar};
 use handfest_core::gate::{
     admit_row, judge_row, DenyReason, ListCause, ListDescription, ListDescriptionError as Shape,
-    ListRequestError as Request, ListRuling, ListSourceFault, ListTerms, Preparation, RefusalCause,
-    RowCause, RowValues, RuntimeChainError, VerifiedRevocation, MAX_LIST_ORDER_BYTES,
+    ListPage, ListRequestError as Request, ListRuling, ListSourceFault, ListTerms, Preparation,
+    RefusalCause, RowCause, RowValues, RuntimeChainError, VerifiedRevocation, MAX_LIST_ORDER_BYTES,
     MAX_LIST_ROW_BYTES,
 };
 use handfest_core::profile::{
@@ -1233,4 +1233,33 @@ fn ids_values_facts_and_terms_reach_no_receipt_reason_or_debug_text() {
         hides("denial", &refused.receipt.encode());
     }
     hides("ruling", format!("{:?}", over.rule()).as_bytes());
+}
+
+#[test]
+fn a_search_returns_only_visible_rows_that_match() {
+    let hidden = Mail::new("aa", "0").with(CODE, LABEL, text("news"));
+    let mails = vec![Mail::new("a", "2"), Mail::new("b", "1"), hidden];
+    let case = Listing::new(&[&conditioned(SIGNIN)], mails);
+    let search = |term: &str| {
+        let case = case.changed(|case| {
+            case.scope.term = Some(term.into());
+            case.scope.limit = 1;
+        });
+        case.permit().1
+    };
+    let names = |page: &ListPage| -> Vec<_> {
+        let rows = page.rows.iter();
+        rows.map(|row| list_cases::name(&row.id)).collect()
+    };
+    // Neither the other visible row nor the hidden match makes a further page.
+    assert_eq!(
+        (names(&search("code-a")), search("code-a").next),
+        (vec!["a".into()], None)
+    );
+    assert_eq!(
+        (names(&search("code-aa")), search("code-aa").next),
+        (vec![], None)
+    );
+    assert_eq!(names(&search("code-")), ["b"]);
+    assert!(search("code-").next.is_some());
 }

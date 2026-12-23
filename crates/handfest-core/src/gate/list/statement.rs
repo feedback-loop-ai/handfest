@@ -178,6 +178,7 @@ const fn tag(cause: &RowCause) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cursor::bound;
     use super::super::page::{drop_duplicates, select, ListRow};
     use super::super::row::{judge_candidate, Candidate, Preparation, RowValues};
     use super::super::{CursorKey, ListDescription, ListField, ListScope, ListTerms};
@@ -187,7 +188,9 @@ mod tests {
     use crate::gate::{VerifiedAnchorProof, VerifiedMandate};
     use crate::profile::{
         resolve_profiled_chain, ProfileDigest, ProfileObservation, ProfileRef, ProfileRegistry,
+        Supplied,
     };
+    use crate::receipt::codec::write_key;
     use crate::trust::TrustPolicy;
     use crate::{ActorKind, AssuranceLevel};
     use alloc::format;
@@ -297,8 +300,8 @@ mod tests {
         KeyId::new("ed25519", digit.repeat(64)).unwrap()
     }
 
-    /// The query statement and the full one of `inputs`, after `change` altered what was made.
-    fn statements(inputs: &Inputs, change: impl FnOnce(&mut Made<'_, '_>)) -> [Vec<u8>; 2] {
+    /// Runs `check` on the call of `inputs` and on what judging makes of it.
+    fn judged<T>(inputs: &Inputs, check: impl FnOnce(&ListQuestion<'_>, Made<'_, '_>) -> T) -> T {
         let body = inputs.definition.as_bytes();
         let pin = ProfileRef::new("box.v1", ProfileDigest::sha256(body)).unwrap();
         let registry = ProfileRegistry::build(&[(pin.clone(), body)]).unwrap();
@@ -355,17 +358,24 @@ mod tests {
             let selection = select(&clear, &question, &judged);
             (selection.rows, selection.next)
         };
-        let mut made = Made {
+        let made = Made {
             clear,
             judged,
             rows,
             next,
         };
-        change(&mut made);
-        let mut selection = select(&made.clear, &question, &made.judged);
-        (selection.rows, selection.next) = (made.rows, made.next);
-        let whole = full(&question, &made.clear, &made.judged, &selection);
-        [query(&question, STAGE_QUERY), whole]
+        check(&question, made)
+    }
+
+    /// The query statement and the full one of `inputs`, after `change` altered what was made.
+    fn statements(inputs: &Inputs, change: impl FnOnce(&mut Made<'_, '_>)) -> [Vec<u8>; 2] {
+        judged(inputs, |question, mut made| {
+            change(&mut made);
+            let mut selection = select(&made.clear, question, &made.judged);
+            (selection.rows, selection.next) = (made.rows, made.next);
+            let whole = full(question, &made.clear, &made.judged, &selection);
+            [query(question, STAGE_QUERY), whole]
+        })
     }
 
     fn changed(change: impl FnOnce(&mut Inputs)) -> [Vec<u8>; 2] {
@@ -383,31 +393,88 @@ mod tests {
         }
     }
 
+    /// The encoding written out by hand: a length before each text and list, a tag before each
+    /// optional text.
+    #[derive(Default)]
+    struct Expected(Vec<u8>);
+
+    impl Expected {
+        fn number(mut self, number: u64) -> Self {
+            self.0.extend_from_slice(&number.to_be_bytes());
+            self
+        }
+
+        fn byte(mut self, byte: u8) -> Self {
+            self.0.push(byte);
+            self
+        }
+
+        fn bytes(self, bytes: &[u8]) -> Self {
+            let mut out = self.number(bytes.len() as u64);
+            out.0.extend_from_slice(bytes);
+            out
+        }
+
+        fn texts(self, texts: &[&str]) -> Self {
+            let texts = texts.iter();
+            texts.fold(self, |out, text| out.bytes(text.as_bytes()))
+        }
+
+        fn some(self, texts: &[&str]) -> Self {
+            let texts = texts.iter();
+            texts.fold(self, |out, text| out.byte(1).bytes(text.as_bytes()))
+        }
+    }
+
+    fn expected_query(stage: u8) -> Expected {
+        let out = Expected::default().texts(&["HANDFEST-LIST-STATEMENT-v1"]);
+        let out = out.byte(stage).texts(&["folder", "box/in", "mail.search"]);
+        let out = out.byte(0).number(2).texts(&["code", "date", "date"]);
+        out.number(2).byte(0)
+    }
+
     #[test]
-    fn the_query_statement_holds_each_member_once_in_the_stated_order() {
-        let mut expected = Vec::new();
-        let text = |out: &mut Vec<u8>, text: &str| {
-            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
-            out.extend_from_slice(text.as_bytes());
-        };
-        text(&mut expected, "HANDFEST-LIST-STATEMENT-v1");
-        expected.push(1);
-        for part in ["folder", "box/in", "mail.search"] {
-            text(&mut expected, part);
+    fn both_statements_hold_each_member_once_in_the_stated_order() {
+        let mut out = expected_query(2).texts(&["message"]).number(2);
+        out = out.texts(&["mail.code.read", "mail.date.read"]);
+        // The row-count field, no starting position, three candidates.
+        out = out.some(&["message.count"]).byte(0).byte(0).number(3);
+        let pin = ProfileDigest::sha256(DEFINITION.as_bytes());
+        for (id, date) in [("box/a", "1"), ("box/b", "2"), ("box/c", "3")] {
+            out = out.texts(&[id]).number(2);
+            for action in ["mail.code.read", "mail.date.read"] {
+                let seen = Supplied::Observed(label(id, pin));
+                out = out.texts(&[action]).number(2).texts(&["message.count"]);
+                out = out.bytes(&encode_supplied(&Supplied::Unknown, None));
+                out = out.texts(&["message.label"]);
+                out = out.bytes(&encode_supplied(&seen, Some(300)));
+            }
+            out = out.byte(0).texts(&[date]).byte(1);
         }
-        expected.push(0);
-        expected.extend_from_slice(&2_u64.to_be_bytes());
-        for part in ["code", "date", "date"] {
-            text(&mut expected, part);
+        out = out.number(2);
+        for (id, date) in [("box/a", "1"), ("box/b", "2")] {
+            let code = format!("code {id}");
+            out = out.texts(&[id]).number(2);
+            out = out.texts(&["code", &code, "date", date]);
         }
-        expected.extend_from_slice(&2_u64.to_be_bytes());
-        expected.push(0);
-        let [query, full] = changed(|_| ());
-        assert_eq!(query, expected);
-        // The full statement starts with the same members under its own stage.
-        let stage = 8 + DOMAIN.len();
-        assert_eq!((query[stage], full[stage]), (STAGE_QUERY, STAGE_FULL));
-        assert_eq!(full[stage + 1..query.len()], query[stage + 1..]);
+        out = out.some(&["2", "box/b"]);
+        assert_eq!(changed(|_| ()), [expected_query(1).0, out.0]);
+    }
+
+    #[test]
+    fn a_cursor_is_bound_to_the_caller_the_grants_the_query_and_its_position() {
+        judged(&inputs(), |question, made| {
+            let position = made.next.unwrap();
+            let ids = made.clear.resolved().chain_ids();
+            let mut out = Expected::default().texts(&["HANDFEST-LIST-CURSOR-v1"]);
+            write_key(&mut out.0, question.actor_key);
+            out = out.byte(0).number(1);
+            out.0.extend_from_slice(ids[0].as_bytes());
+            out = out.texts(&["mail.search", "folder", "box/in"]).byte(0);
+            out = out.number(2).texts(&["code", "date", "date"]);
+            out = out.texts(&["2", "box/b"]);
+            assert_eq!(bound(question, ids, &position), out.0);
+        });
     }
 
     #[test]
