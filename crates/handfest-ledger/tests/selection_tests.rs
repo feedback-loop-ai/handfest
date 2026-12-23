@@ -296,9 +296,24 @@ fn hf205_shared_ancestor_charged_once() {
     assert_eq!(calls_of(&site.ledger, ids(longer)[1]), None);
 }
 
+/// A site in shared memory where the system has it. A writer waits 5 seconds for the lock, which a
+/// stalled disk can exceed.
+fn site_off_the_disk() -> Site {
+    let Ok(dir) = tempfile::tempdir_in("/dev/shm") else {
+        return Site::new();
+    };
+    let ledger = dir.path().join("ledger.sqlite");
+    Site {
+        log: handfest_ledger::default_checkpoint_sidecar_path(&ledger),
+        ledger,
+        dir,
+        witness: common::MockWitness::default(),
+    }
+}
+
 /// Two requests over `chains` at one moment, each on a connection of its own.
 fn race(chains: &[Chain]) -> (Site, Vec<Selection>) {
-    let site = Site::new();
+    let site = site_off_the_disk();
     drop(site.plain());
     let (path, start) = (&site.ledger, &Barrier::new(2));
     let selections = thread::scope(|scope| {

@@ -17,6 +17,7 @@ Independent correctness and security reviews of the delivery found nothing above
 
 * `2cf862d` spells the refusal codes of a no match with `RefusalCode::name()` in `select.rs` and `check_candidates.rs`. The text is the same as before. The test of request faults now reaches a request that the grants allow and no policy rule covers. With that denial removed on a disposable copy, the test failed.
 * A later commit binds the unwitnessed path of `anchored_select.rs` in `hf205_witnesses_a_permit_and_not_a_no_match`. With that branch removed on a disposable copy, the test failed.
+* A later commit keeps the ledger of `hf205_concurrent_last_calls` in shared memory where the system has it. On a stalled disk a writer had waited longer than the 5 seconds of SQLite, was refused, and the test failed. Its assertions are unchanged. Other systems use the temporary directory as before.
 * The other changes correct documents.
 
 On `2cf862d`, merged with main, formatting, Clippy and the workspace tests passed with both feature sets (2095 and 2119 tests), as did the core checks and the hook and packaging suites. Coverage and the 68 guard removals were not repeated after `e8441f1`.
@@ -59,7 +60,7 @@ The two workspace test runs used `--no-fail-fast`. They include the focused comm
 
 `git diff --exit-code` from the planning base is empty for every Cargo file, the fixture directories of core, ledger and `handfest-pep`, the crates `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-approver` and `handfest-anchors`, the command files `main.rs`, `request.rs` and `verify.rs`, `plugins/`, the product brief and the review packet.
 
-The largest production file that this story changed is `crates/handfest-ledger/src/lib.rs` with 767 lines, and the largest test file is `crates/handfest-ledger/tests/selection_tests.rs` with 988.
+The largest production file that this story changed is `crates/handfest-ledger/src/lib.rs` with 767 lines, and the largest test file is `crates/handfest-ledger/tests/selection_tests.rs` with 1003.
 
 **Failures that the planning base has too.** Each was run on both trees with the same result.
 
