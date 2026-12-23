@@ -127,7 +127,9 @@ A process that dies between creation and link leaves a `.partial` file. It is co
 
 ### Replay entry
 
-For each ledger entry the snapshot returns its position, the verified receipt, the stored reason, and the prior usage of the receipt's mandates built from the carried totals and earlier receipts. A call row is present where calls were carried or a permit preceded; a sum is present where it was carried or charged. A carried call count is present only above zero. A carried sum is present only where the mandate has a version 1 permit and coverage gives a carried amount: for a sum that no row carried under any other mandate, coverage reports a known zero, which is not a row. Beside the entries it returns the mandates with a version 1 permit and the number of stored sums that receipts cannot reconstruct.
+For each ledger entry the snapshot returns its position, the verified receipt, the stored reason, and the prior usage of the receipt's mandates built from the carried totals and earlier receipts. A call row is present where calls were carried or a permit preceded; a sum is present where it was carried or charged. A carried call count is present only above zero. A carried sum is present only where the mandate has a version 1 permit and coverage gives a carried amount: for a sum that no row carried under any other mandate, coverage reports a known zero, which is not a row. Beside the entries it returns the mandates with a version 1 permit and, for each mandate that has any, the number of its stored sums that receipts cannot reconstruct (`HistoryState::Partial` in the coverage of sums). The report adds them up over [its scope](contracts/README.md#handfest-replay).
+
+The snapshot's error has two forms, each holding the `LedgerError`: *not read*, for a failure to start the read transaction, and *failed*, for everything after it. A failure to open the ledger is *not read* too. The [run causes](contracts/README.md#causes) follow from the form first and the variant second.
 
 ### Precedence
 

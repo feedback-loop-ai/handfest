@@ -56,7 +56,7 @@ The specification records the safer choice and the alternative for each user-vis
 | `crates/handfest-pep/src/replay/ledger.rs` | `replay_ledger`, comparisons, carried-sum probe |
 | `crates/handfest-ledger/src/reads.rs` | `DecisionReads`, `DecisionReadsLedger`, `TransactionalDecisionReadsLedger`, the `SqliteLedger` implementations |
 | `crates/handfest-ledger/src/anchored_reads.rs` | The `AnchoredLedger` implementation, a child module of `anchored.rs` |
-| `crates/handfest-ledger/src/replay_read.rs` | Entries with prior usage in one read transaction, a child module of `sqlite.rs` |
+| `crates/handfest-ledger/src/replay_read.rs` | Entries with prior usage in one read transaction, its error that tells not read from failed, a child module of `sqlite.rs` |
 | `crates/handfest-cli/src/replay.rs` | The `replay` subcommand |
 | `docs/reference/decision-replay.md`, `decision-replay-delivery.md` | Reference; delivery record |
 | `scripts/check-hf212-documents.py` | [Document check](#documents) with `--self-test` |
@@ -203,8 +203,8 @@ Each guard is removed on a disposable copy, its test must fail, and the copy and
 | SC-005 | Command run over the two-hop history with exact decimals, a revocation and codes 29 and 30; a single receipt beside unreplayable entries | The named-receipt selection |
 | SC-006 | One change at a time to inputs and name; a trust choice moved to one not accepted; a policy refusal moved to each other accepted choice; a permit moved between two accepted policies and between two tenants, which stays reproduced and reports the new one; altered counter; rewritten reason or frame with recomputed hashes; removed last entry; unauthentic stored revocation; a named receipt with a record and no entry; a `RecordStore` that waits at a barrier before and again after it reads the directory, with a decision captured at each; for one receipt, a store that makes the decision when asked to read a name that its listing did not hold. The library test shows that two refusing policies both reproduce one code 29 receipt | Each comparison in turn; listing before the snapshot, which only the capture at the first barrier can show; the listing rule for one receipt; the tenant member |
 | SC-007 | Embedding call, `profiled_record`, `replay_receipt`; changed item, definition and blinding | The receipt comparison; the self-check |
-| SC-008 | Each result with code, cause and exit; each adjacent pair of both orders that can occur together | Each precedence step |
-| SC-009 | Each history kind and an empty ledger | Each classification |
+| SC-008 | Each result with code, cause and exit; each adjacent pair of both orders that can occur together; a ledger with a journal that needs recovery, one in WAL mode and a file that is no database, each unreadable | Each precedence step; the stage rule for ledger errors |
+| SC-009 | Each history kind and an empty ledger; one named entry with and one without carried sums in the same ledger | Each classification; the entry scope of the carried-sum count |
 | SC-010 | Each redactable input replaced and restored | The redaction check for that input |
 | SC-011 | Canaries in values, blinding, key file and credential; raw and hex search of reports, `stderr` and records; `sh -c 'umask 000; ...'` then a mode check | Redacted `Debug`; code-only errors; explicit mode |
 | SC-012 | The [check script](#documents) and its `--self-test`; added lines read for HF-907 and HF-911 | Each required statement, `replay` in each command list, each architecture sentence and each end of the link range |
