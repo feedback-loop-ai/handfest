@@ -8,7 +8,7 @@ HF-105 checks Handfest's P-256 verification against two public corpora, ten SSH-
 | Final test revision | `4d0b71cd79eced0d70e5256952f6fef7c4510166` |
 | Previous test revision, replaced | `6980b41db96dfe5aa81710e27bf50723758ecc56` |
 
-Every result below was observed at the final test revision unless a row says otherwise. Later commits may change only this file and the task marks. All dispositions are the implementer's. When this was written, verification and independent review of this revision had not run. The review of the previous delivery and the changes it led to are under [review of `afb7e51`](#review-of-afb7e51).
+Every result below was observed at the final test revision unless a row says otherwise. The line links open the tree at the HF-110 evidence revision `65d1e29`, where each was read again. Later commits may change only this file and the task marks. All dispositions are the implementer's. When this was written, verification and independent review of this revision had not run. The review of the previous delivery and the changes it led to are under [review of `afb7e51`](#review-of-afb7e51).
 
 ## Result
 
