@@ -1,23 +1,13 @@
 //! Failures injected at each step of a resource gate's write, and the version 1 layout.
 
-use handfest_core::ast::Scalar;
-use handfest_core::gate::{ActionRequest, ResourceQuestion, RevocationSnapshot, VerifiedMandate};
-use handfest_core::profile::{
-    ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef, ProfileRegistry,
-};
+use handfest_core::gate::{ResourceQuestion, RevocationSnapshot};
 use handfest_core::receipt::EvidenceBlinding;
-use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy};
+use handfest_core::trust::TenantId;
 
 use super::*;
-use crate::test_common::{
-    copy_fixture, file_digest, key, passed_in_own_process, rows, verified, Site, LEAF, MIDDLE, NOW,
-    ROOT,
-};
+use crate::test_common::resource::MailCall;
+use crate::test_common::{copy_fixture, file_digest, passed_in_own_process, rows, Site, NOW};
 use crate::{ReceiptLedger, UnpublishedState};
-
-const MAIL: &str = include_str!("../../../docs/examples/domain-profiles/mail-v1.json");
-const TERMS: &str =
-    "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 10 calls";
 
 /// The four methods. A denial of each is reached by a caller of another tenant.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,61 +27,7 @@ const WRITES: [Write; 5] = [
     Write::Unverified,
 ];
 
-struct Server {
-    chain: Vec<VerifiedMandate>,
-    registry: ProfileRegistry,
-    pin: ProfileRef,
-    policy: TrustBinding,
-    request: ActionRequest,
-}
-
-impl Server {
-    fn new() -> Self {
-        let pin =
-            ProfileRef::new("mail.delivery.v1", ProfileDigest::sha256(MAIL.as_bytes())).unwrap();
-        let root = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nFROM org \"acme\" (key: {ROOT})\nTO agent \"mail\" (key: {MIDDLE})\nDELEGATION max 1 hop\n{TERMS}\n"
-        ));
-        let child = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nPARENT {}\nFROM agent \"mail\" (key: {MIDDLE})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\n{TERMS}\n",
-            root.ast.mandate_id()
-        ));
-        let policy = format!(
-            r#"{{"schema":"handfest.trust-policy/v1","tenancy":"single","rules":[{{"resource_kind":"mailbox","resource_pattern":"mailbox/*","actions":["mail.send"],"owners":["{ROOT}"],"require":[]}}]}}"#
-        );
-        Self {
-            chain: vec![root, child],
-            registry: ProfileRegistry::build(&[(pin.clone(), MAIL.as_bytes())]).unwrap(),
-            policy: TrustPolicy::from_json_bytes(policy.as_bytes())
-                .unwrap()
-                .bind(None)
-                .unwrap(),
-            request: ActionRequest {
-                actor_key: key(LEAF),
-                action: "mail.send".into(),
-                resource_kind: "mailbox".into(),
-                resource_id: "mailbox/dispatch".into(),
-            },
-            pin,
-        }
-    }
-
-    fn facts(&self, now: i64) -> ProfileFacts {
-        let mut facts = ProfileFacts::new();
-        let seen = ProfileObservation {
-            value: Scalar::Int(32),
-            unit: Some("bytes".into()),
-            producer: "mail.gateway".into(),
-            resource_kind: "mailbox".into(),
-            resource_id: "mailbox/dispatch".into(),
-            observed_at: now,
-            max_age_seconds: 60,
-            profile: self.pin.digest(),
-        };
-        facts.insert_verified("message.size", seen).unwrap();
-        facts
-    }
-
+impl MailCall {
     /// Runs one method of `ledger` and tells whether it permitted.
     fn run(
         &self,
@@ -175,7 +111,7 @@ fn a_failure_before_the_commit_leaves_neither_receipt_nor_charge() {
     ) {
         return;
     }
-    let server = Server::new();
+    let server = MailCall::permitted();
     for witnessed in [false, true] {
         let site = Site::new();
         assert!(server.run(&mut site.strict(), Write::Permit, 0).unwrap());
@@ -228,7 +164,7 @@ fn a_commit_that_reports_an_error_after_it_persisted_gives_no_permit_and_keeps_b
     ) {
         return;
     }
-    let server = Server::new();
+    let server = MailCall::permitted();
     let plain = Site::new();
     let result = server.with_faults(&mut plain.plain(), Write::Permit, &[Step::CommitReport]);
     assert_injected(result, Step::CommitReport);
@@ -264,7 +200,7 @@ fn a_commit_that_reports_an_error_after_it_persisted_gives_no_permit_and_keeps_b
 /// refusal inside each transaction.
 #[test]
 fn a_version_1_ledger_is_refused_by_every_method_and_keeps_its_bytes() {
-    let server = Server::new();
+    let server = MailCall::permitted();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture("v1_calls.sqlite", dir.path().join("ledger.sqlite"));
     let before = file_digest(&path);
