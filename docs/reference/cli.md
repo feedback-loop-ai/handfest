@@ -381,7 +381,7 @@ Lets a v2 ledger record operation identities, so that a Rust host can make [iden
 The command audits the whole ledger before and after the change and authenticates every stored revocation with the default registry. It reads no checkpoint log and writes no checkpoint.
 
 * **Success:** exit `0` and `{"status":"upgraded","coverage":{...}}` on `stdout`. `coverage` has the fields that `handfest audit` prints.
-* **Failure:** exit `1` and `{"error":"ledger_upgrade_failed","code":"...","message":"..."}` on `stderr`. The ledger is unchanged.
+* **Failure:** exit `1` and `{"error":"ledger_upgrade_failed","code":"...","message":"..."}` on `stderr`. Every record, counter and checkpoint is unchanged. A ledger that was in write-ahead-log mode can stay in rollback mode after a refusal.
 
 | `code` | Cause |
 | --- | --- |

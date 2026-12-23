@@ -43,7 +43,8 @@ The first call stores a keyed commitment to the request beside the identity. A l
 
 | Bound | Not bound |
 | --- | --- |
-| Actor key | Decision time |
+| Version of the encoding | Decision time |
+| Actor key | |
 | Tenant of the trust policy, or that there is none | Rules of the trust policy, and whether one without a tenant is used at all |
 | Action, resource kind and resource ID | Stored and extra revocations |
 | Every fact: name, type and canonical value | Usage and counters |
@@ -52,7 +53,7 @@ The first call stores a keyed commitment to the request beside the identity. A l
 
 **If a bound value differs, the call gives a conflict.** It records and charges nothing, judges no chain and says nothing about the recorded operation. All facts are bound, so a fact that the host reads again and finds changed gives a conflict: keep the facts of the first call.
 
-**The commitment key is a 32-byte secret of the host.** The ledger never stores it, and no result or error shows it. Without it, a reader of the ledger cannot confirm a guess at a bound value. Keep it secret and unchanged for as long as anyone can retry: another key turns every retry into a conflict. Handfest does not wipe it from memory. Use one key for one ledger. Under one key, the same identity and request give equal commitments in two ledgers.
+**The commitment key is a 32-byte secret of the host.** The ledger never stores it, and no result or error shows it. Without it, a reader of the ledger cannot confirm a guess at a bound value. Keep it secret and unchanged for as long as anyone can retry: another key turns every retry into a conflict. A release that changes the version of the encoding has the same effect. Handfest does not wipe the key from memory. Use one key for one ledger. Under one key, the same identity and request give equal commitments in two ledgers.
 
 Handfest sees only the digest of the payload. **Compute it from the bytes that you will send**, and compare it with `authority.payload()` again before you send them.
 
@@ -140,7 +141,7 @@ A call without an identity does not verify the ledger in this way. A ledger that
 
 ## Upgrade a ledger
 
-A ledger takes identified calls only after an explicit upgrade. A new ledger is not upgraded, and an identified call on it is refused with `NotUpgraded` and never falls back to a call without an identity.
+A ledger takes identified calls only after an explicit upgrade. A new ledger is not upgraded, and an identified call on it is refused with `NotUpgraded` and never falls back to a call without an identity. **A ledger in memory cannot be upgraded**, so it takes no identified call.
 
 ```bash
 handfest upgrade-ledger --ledger <PATH>

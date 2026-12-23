@@ -1,6 +1,6 @@
 # HF-207 tasks · Idempotent authorization and durable operation receipts
 
-Work and proof are both open. Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Data](../data-model.md) · [Contracts](../contracts/README.md) · [Proof](../quickstart.md)
+Work and proof are complete. Order and prerequisites are under [Dependencies](#dependencies). [Specification](../spec.md) · [Plan](../plan.md) · [Data](../data-model.md) · [Contracts](../contracts/README.md) · [Proof](../quickstart.md)
 
 ## Group 1 · Values of the planning base
 
