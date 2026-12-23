@@ -29,6 +29,7 @@
   "crates/handfest-cli/src/check.rs",
   "crates/handfest-cli/src/check_candidates.rs",
   "crates/handfest-cli/src/revoke.rs",
+  "crates/handfest-cli/src/revoke_out.rs",
   "crates/handfest-cli/src/witness.rs",
   "crates/handfest-cli/src/replay.rs",
   "crates/handfest-cli/tests/hf212_capture_cli_tests.rs",

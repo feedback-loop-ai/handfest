@@ -10,6 +10,7 @@ mod repair;
 mod replay;
 mod request;
 mod revoke;
+mod revoke_out;
 mod revoke_preview;
 mod secret_file;
 mod sign;

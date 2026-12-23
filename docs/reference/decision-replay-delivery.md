@@ -47,7 +47,7 @@ The gates ran at `c803e2c`, which holds the corrections after the second review.
 The story was written without HF-203, HF-205, HF-904 and HF-907. It was then merged with all four, and these rows were checked on that tree:
 
 - **HF-205.** `handfest check` refuses `--capture` with `--candidate` before it opens a ledger, and `hf212_check_refuses_capture_of_a_choice_among_candidates` shows it. `authorize_candidates` has no capture.
-- **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured, and replay reports them without a record. **This part of the row stays open.** Version 1 of the record cannot hold the trust policy and the caller's tenant beside profiled inputs, and replay does not call the functions of the gate. It needs a new record version. No story has it yet, and the guide states the limit.
+- **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured. Replay reports them without a record, or as `pre_gate_denial` where the gate refused before it judged the grants. **This part of the row stays open.** Version 1 of the record cannot hold the trust policy and the caller's tenant beside profiled inputs, and replay does not call the functions of the gate. It needs a new record version. No story has it yet, and the guide states the limit.
 - **HF-904.** Both commands are named in each list. The two owner-only writers stay apart: the one of HF-904 replaces a file, and a record must never be replaced.
 - **HF-907.** Both sets of statements are kept.
 - **All.** Every decision is stored by one function, and a single chain returns what it read to the capture.
