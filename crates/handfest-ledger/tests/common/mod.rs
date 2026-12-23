@@ -1,5 +1,7 @@
 //! Shared fixtures, builders and file observations of the ledger suites.
 
+pub(crate) mod resource;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt::Debug;

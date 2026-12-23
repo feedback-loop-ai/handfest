@@ -5,19 +5,16 @@ use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
 
-use handfest_core::ast::Scalar;
 use handfest_core::envelope::RawEnvelopeFields;
 use handfest_core::gate::{
     ActionRequest, RefusalCause, RefusedResource, ResourceQuestion, ResourceRuling,
     RevocationSnapshot, RuntimeChainError, VerifiedMandate, VerifiedRevocation,
 };
-use handfest_core::profile::{
-    ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef, ProfileRegistry,
-};
+use handfest_core::profile::{ProfileFacts, ProfileRegistry};
 use handfest_core::receipt::{EvidenceBlinding, EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{DenyReason, RevocationTarget};
 use handfest_core::revocation_auth::{RevocationAuthError, RevocationAuthenticator};
-use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy};
+use handfest_core::trust::{TenantId, TrustBinding};
 use handfest_ledger::{
     AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ReceiptLedger, Recorded,
     ResourceCall, ResourceLedger, Screening, SqliteLedger, UnverifiedCall, WitnessError,
@@ -30,14 +27,11 @@ use handfest_ledger::{
 )]
 mod common;
 
+use common::resource::MailCall;
 use common::{
-    assert_denied, assert_intact, every_second, key, permit, raw, revocation_of, verified,
-    MockWitness, Site, UnverifiedStandIn, LEAF, MIDDLE, NOW, ROOT,
+    assert_denied, assert_intact, every_second, permit, raw, revocation_of, MockWitness, Site,
+    UnverifiedStandIn, NOW,
 };
-
-const MAIL: &str = include_str!("../../../docs/examples/domain-profiles/mail-v1.json");
-const TERMS: &str =
-    "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 10 calls";
 
 /// A call that differs from the permitted one in at most one respect.
 struct Call {
@@ -55,43 +49,14 @@ struct Call {
 
 impl Call {
     fn permitted() -> Self {
-        let digest = ProfileDigest::sha256(MAIL.as_bytes());
-        let pin = ProfileRef::new("mail.delivery.v1", digest).unwrap();
-        let root = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nFROM org \"acme\" (key: {ROOT})\nTO agent \"mail\" (key: {MIDDLE})\nDELEGATION max 1 hop\n{TERMS}\n"
-        ));
-        let child = verified(&format!(
-            "HANDFEST v1\nPROFILE {pin}\nPARENT {}\nFROM agent \"mail\" (key: {MIDDLE})\nTO agent \"worker\" (key: {LEAF})\nDELEGATION max 0 hops\n{TERMS}\n",
-            root.ast.mandate_id()
-        ));
-        let mut facts = ProfileFacts::new();
-        let seen = ProfileObservation {
-            value: Scalar::Int(32),
-            unit: Some("bytes".into()),
-            producer: "mail.gateway".into(),
-            resource_kind: "mailbox".into(),
-            resource_id: "mailbox/dispatch".into(),
-            observed_at: NOW,
-            max_age_seconds: 60,
-            profile: digest,
-        };
-        facts.insert_verified("message.size", seen).unwrap();
-        let policy = format!(
-            r#"{{"schema":"handfest.trust-policy/v1","tenancy":"single","rules":[{{"resource_kind":"mailbox","resource_pattern":"mailbox/*","actions":["mail.send"],"owners":["{ROOT}"],"require":[]}}]}}"#
-        );
-        let policy = TrustPolicy::from_json_bytes(policy.as_bytes()).unwrap();
+        let mail = MailCall::permitted();
         Self {
-            chain: vec![root, child],
-            registry: ProfileRegistry::build(&[(pin, MAIL.as_bytes())]).unwrap(),
-            facts,
-            policy: policy.bind(None).unwrap(),
+            facts: mail.facts(NOW),
+            chain: mail.chain,
+            registry: mail.registry,
+            policy: mail.policy,
             tenant: None,
-            request: ActionRequest {
-                actor_key: key(LEAF),
-                action: "mail.send".into(),
-                resource_kind: "mailbox".into(),
-                resource_id: "mailbox/dispatch".into(),
-            },
+            request: mail.request,
             extra: RevocationSnapshot::new(),
             now: NOW,
             readings: Cell::new(0),

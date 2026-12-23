@@ -24,6 +24,8 @@
         "crates/handfest-ledger/src/anchored.rs",
         "crates/handfest-ledger/src/anchored_resource.rs",
         "crates/handfest-ledger/tests/resource_ledger_tests.rs",
+        "crates/handfest-ledger/tests/common/mod.rs",
+        "crates/handfest-ledger/tests/common/resource.rs",
         "crates/handfest-pep/src/lib.rs",
         "crates/handfest-pep/src/chain.rs",
         "crates/handfest-pep/src/facts.rs",
