@@ -144,6 +144,7 @@ Each control changed one thing in a disposable copy with its own target director
 | Authentication skipped in the loader | 19 | cli `check_refuses_each_bad_row_by_name_without_receipt_or_charge` |
 | A failing row dropped, loading continued | 22 | ledger `the_first_bad_row_is_named_and_recording_a_genuine_one_does_not_unblock` |
 | Statement and proof comparison removed | 1 | ledger `a_result_that_differs_from_the_row_in_any_field_is_a_mismatch` |
+| Authenticated rows not returned to the decision | 20 | ledger `genuine_rows_rule_and_charge_alike_before_and_after_reopening_with_and_without_a_witness` |
 | Attached-evidence binding check removed | 1 | engine `value_of_another_envelope_with_the_same_statement_and_proof_is_a_mismatch` |
 | `check` without the authenticator | 7 | cli `genuine_unrelated_rows_permit_and_charge_check` |
 | MCP without it | 4 | mcp `genuine_unrelated_rows_let_calls_through_and_charge_them` |
