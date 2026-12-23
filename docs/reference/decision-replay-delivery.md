@@ -50,6 +50,18 @@ Check each row on the tree that holds both changes. The story was written withou
 - **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured, and replay reports them without a record.
 - **Both.** Every decision is stored by one function, and a single chain returns what it read to the capture.
 
+The third review found no wrong ruling. Its findings were corrected on the combined tree: the tests below, one loop for the admission of revocation files in `revoke.rs`, the library table of the contract, and one sentence of the guide. Each guard was broken alone on a disposable copy, and the named test failed:
+
+| Guard | Test |
+| --- | --- |
+| Debug form of `ProfiledDecisionSources` | `hf212_items_without_an_observation_are_recorded_as_they_were_supplied` and two more |
+| A duplicate item is supplied and judged | `hf212_a_decision_on_a_duplicate_is_reproduced` |
+| A version 1 denial charges nothing | `hf212_a_version_1_denial_is_not_taken_for_a_charge` |
+| The reading writer keeps its checkpoint | `hf212_a_reading_writer_keeps_its_checkpoints_in_memory` |
+| Text of `RecordWriteError`, source of `AcceptedTrustError` | `hf212_write_and_trust_errors_name_their_cause` |
+| Source of `CaptureFailure` | `hf212_a_failed_write_withholds_a_permit_and_only_reports_a_denial` |
+| Text of `ReplayReadError` | `hf212_content_that_fails_is_told_from_a_ledger_that_was_not_read` |
+
 The rows as they were written:
 
 | Story | What to check |
