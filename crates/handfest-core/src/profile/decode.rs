@@ -14,7 +14,7 @@ use super::{
     ResourceDefinition, CLOCK_PRODUCER, PROFILE_SCHEMA,
 };
 
-/// Optional member of a fact: its longest age in whole seconds.
+/// Optional member of a fact: the age in whole seconds from which it is refused.
 const MAX_AGE: &str = "max_age_seconds";
 
 /// Constraint a definition violates. Carries no definition text, which may be unsafe to show.

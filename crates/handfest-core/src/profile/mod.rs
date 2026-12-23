@@ -179,8 +179,8 @@ pub struct FactDefinition {
     pub kind: ScalarKind,
     pub unit: Option<String>,
     pub producers: BTreeSet<String>,
-    /// Longest age in whole seconds at which an observation still counts, if the definition sets
-    /// one. The host's own limit applies as well, so the smaller of the two decides.
+    /// Age in seconds from which an observation of this fact is refused, or `None` for no limit of
+    /// the definition. The limit of the host applies too, and the smaller one decides.
     pub max_age_seconds: Option<u64>,
 }
 

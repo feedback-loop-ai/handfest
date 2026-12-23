@@ -784,7 +784,7 @@ fn a_facts_age_limit_is_shown_only_when_the_definition_sets_one() {
         "  change.region: Region of the change (type str, unit none, produced by review.host";
     for (definition, limit) in [
         (DEFINITION, ")\n"),
-        (limited.as_str(), ", at most 90 seconds old)\n"),
+        (limited.as_str(), ", younger than 90 seconds)\n"),
     ] {
         let review = Bench::with(hops.clone(), definition).accepted();
         let expected = format!("{total}{region}{limit}");

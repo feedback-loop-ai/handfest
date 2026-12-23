@@ -197,7 +197,8 @@ impl fmt::Debug for ProfileObservation {
     }
 }
 
-/// Error returned when a supplied item makes its field duplicated.
+/// Error returned for every item supplied to a field that it duplicates or that was already
+/// duplicated.
 ///
 /// The item is kept, so ignoring this error does not hide it: a decision that needs the field
 /// refuses.
