@@ -15,6 +15,9 @@ mod profiled_chains;
 #[path = "../../handfest-pep/tests/common/profiled_trust.rs"]
 mod profiled_trust;
 
+/// Whole diagnostic of `verify` and `sign` for a sound grant whose definition was not given.
+const NO_DEFINITION: &str = "{\"code\":\"profile_context_required\",\"message\":\"mandate pins a profile, but no --profile definition was supplied\"}\n";
+
 /// Isolated working directory. Its `empty` directory is the whole `PATH` of every command.
 struct Bench(tempfile::TempDir);
 
@@ -134,8 +137,14 @@ fn witnessed_check_denies_every_chain_with_a_profiled_hop_and_anchors_nothing() 
 fn verify_without_a_definition_prints_no_verified_object_for_a_profiled_hop() {
     for refused in profiled_chains::refused() {
         let output = Bench::new().run(&["verify"], &refused.signed);
-        let shown = refusal(&output);
-        assert!(shown.contains(refused.error.code()), "{shown}");
+        let expected = match &refused.error {
+            ChainStructureError::AttenuationFailed { hop, source } => format!(
+                "{{\"code\":\"profile_mismatch\",\"message\":\"attenuation check failed at hop {hop} -> {}: {source}\",\"hop\":{hop}}}\n",
+                hop + 1
+            ),
+            _ => NO_DEFINITION.to_string(),
+        };
+        assert_eq!(refusal(&output), expected, "{}", refused.shape);
     }
     let output = Bench::new().run(&["verify"], &profiled_chains::control(5));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -164,8 +173,7 @@ fn sign_without_a_definition_writes_no_envelope_for_a_profiled_draft() {
         // A missing key does not change the refusal, so the key was never needed.
         for key in ["key.json", "absent.json"] {
             let output = sign(&pinned.signed, key);
-            let shown = refusal(&output);
-            assert!(shown.contains(pinned.error.code()), "{shown}");
+            assert_eq!(refusal(&output), NO_DEFINITION);
             assert!(!bench.path("out.json").exists());
         }
         let output = sign(&profiled_chains::control(5), "key.json");

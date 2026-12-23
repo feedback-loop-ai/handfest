@@ -6,9 +6,10 @@ use handfest_anchors::{
 };
 use handfest_core::gate::ChainStructureError;
 use handfest_core::lattice::NarrowError;
+use handfest_core::profile::{ProfileChainError, ProfileGrantError, ProfileRegistry};
 use sha2::{Digest, Sha256};
 
-use super::walkthrough::review::{MappingFault, PolicyCause};
+use super::walkthrough::review::{render_review, Draft, MappingFault, PolicyCause, ReviewedHop};
 use super::walkthrough::{authenticate, compare_outputs, software_key, source_hop};
 use super::*;
 
@@ -1013,6 +1014,98 @@ fn a_term_outside_the_vocabulary_fails_the_unsigned_check() {
     bench.review_refused("end mismatch at hop 1");
     cut(&mut bench.plan, "/hops/1/proposed_mapping", 4);
     bench.both_refused("missing clause mapping at hop 1");
+}
+
+/// The executable is the operator's choice. One that approves every draft with the right IDs
+/// changes no refusal, and nothing is shown, signed or left behind.
+#[test]
+fn a_preflight_that_approves_everything_decides_nothing() {
+    let faults: [(&str, &str, &str); 4] = [
+        (
+            "change.region",
+            "change.owner",
+            "field 'change.owner' is not declared",
+        ),
+        (
+            "ON repository",
+            "ON printer",
+            "resource kind 'printer' is not declared",
+        ),
+        (
+            "\"feedback-loop-ai/*\"",
+            "\"*\"",
+            "resource 'repository \"*\"' exceeds the declared ID scope of its kind",
+        ),
+        (
+            "ALLOW review.write",
+            "ALLOW review.erase",
+            "action 'review.erase' matches no declared action",
+        ),
+    ];
+    for (from, to, cause) in faults {
+        let mut bench = Bench::new(chain(2));
+        // The root changes too where the child would otherwise be broader than its parent.
+        for hop in 0..2 {
+            if bench.drafts[hop].contains(from) {
+                reword(&mut bench, hop, from, to, true);
+            }
+            let (old, new) = (bench.draft_parent(1), id(&bench.drafts[0]).to_string());
+            if old != new {
+                reword(&mut bench, 1, &old, &new, true);
+                put(&mut bench.approved, "/hops/1/parent", new);
+            }
+        }
+        let ids = [0, 1].map(|hop| format!("\"{}\"", id(&bench.drafts[hop])));
+        let approve = format!(
+            "printf '{{\"draft_ids\":[%s]}}\\n' '{}' > \"$log.out\"\n: > \"$log.err\"\nstatus=0",
+            ids.join(",")
+        );
+        bench.after = at("profile-preflight 0", &approve);
+        bench.refused(&bench.review(), "preflight failed");
+        assert_eq!(bench.trace(), ["profile-preflight 0"]);
+        bench.refused(&bench.issue(), "preflight failed");
+        assert_eq!(bench.count("sign"), 0, "{to}");
+        let Refusal::Vocabulary(ProfileChainError::Grant { source, .. }) = bench.cause() else {
+            panic!("{to}");
+        };
+        assert_eq!(source.to_string(), cause);
+    }
+}
+
+#[test]
+fn a_draft_outside_the_definition_is_never_rendered() {
+    let bench = Bench::new(chain(1));
+    let source = verify_chain(&[sign(&bench.hops[0], &bench.sources[0])]).unwrap();
+    let pinned = parse_mandate(&bench.drafts[0]).unwrap();
+    let reference = pinned.profile().unwrap();
+    let entries = [(reference.clone(), DEFINITION.as_bytes())];
+    let registry = ProfileRegistry::build(&entries).unwrap();
+    let definition = registry.resolve(reference).unwrap();
+    let render = |words: String| {
+        let ast = parse_mandate(&words).unwrap();
+        let hop = ReviewedHop {
+            source: &source[0],
+            source_words: &bench.sources[0],
+            draft: &Draft { words, ast },
+            mapping: &[],
+        };
+        render_review(reference, definition, &[hop])
+    };
+    assert!(render(bench.drafts[0].clone()).is_ok());
+    for (from, to) in [
+        ("ON repository", "ON printer"),
+        ("billing.total", "billing.other"),
+    ] {
+        let error = render(bench.drafts[0].replace(from, to)).unwrap_err();
+        let ProfileChainError::Grant { hop: 0, source } = error else {
+            panic!("{error:?}");
+        };
+        match source {
+            ProfileGrantError::UndeclaredResourceKind(kind) => assert_eq!(kind.kind(), "printer"),
+            ProfileGrantError::UndeclaredField(field) => assert_eq!(field, "billing.other"),
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 #[test]

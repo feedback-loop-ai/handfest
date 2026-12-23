@@ -8,7 +8,8 @@ use handfest_anchors::{format_actor_kind, parse_actor_kind, parse_assurance};
 use handfest_core::ast::{parse_rfc3339_utc, HandfestAst, KeyId, MandateId, Quota, ScalarKind};
 use handfest_core::gate::VerifiedMandate;
 use handfest_core::profile::{
-    is_reviewable_line, is_reviewable_text, ProfileDefinition, ProfileDigest, ProfileRef,
+    is_reviewable_line, is_reviewable_text, ProfileChainError, ProfileDefinition, ProfileDigest,
+    ProfileGrantError, ProfileRef,
 };
 use handfest_core::{ActorKind, AssuranceLevel};
 use serde::de::Error as _;
@@ -424,12 +425,13 @@ fn listed(names: &BTreeSet<String>) -> String {
         .join(", ")
 }
 
-/// Writes the complete review of a chain whose every check has passed.
+/// Writes the complete review of a chain whose every check has passed. A draft term that the
+/// definition does not declare gives an error and no text.
 pub(crate) fn render_review(
     reference: &ProfileRef,
     definition: &ProfileDefinition,
     hops: &[ReviewedHop<'_>],
-) -> String {
+) -> Result<String, ProfileChainError> {
     let mut out = format!(
         "selected definition: {} {}\nhops: {}\n",
         reference.id(),
@@ -439,10 +441,11 @@ pub(crate) fn render_review(
     for (index, hop) in hops.iter().enumerate() {
         let _ = write!(out, "\n=== hop {index} ===\n");
         write_hop(&mut out, hop);
-        write_definition(&mut out, definition, &hop.draft.ast);
+        write_definition(&mut out, definition, &hop.draft.ast)
+            .map_err(|source| ProfileChainError::Grant { hop: index, source })?;
     }
     out.push_str("\nThis is a proposal. Only the issuer's own record can approve it.\n");
-    out
+    Ok(out)
 }
 
 fn write_hop(out: &mut String, hop: &ReviewedHop<'_>) {
@@ -480,7 +483,11 @@ fn write_hop(out: &mut String, hop: &ReviewedHop<'_>) {
 }
 
 /// Writes what the pinned definition itself says about every term of one replacement.
-fn write_definition(out: &mut String, definition: &ProfileDefinition, ast: &HandfestAst) {
+fn write_definition(
+    out: &mut String,
+    definition: &ProfileDefinition,
+    ast: &HandfestAst,
+) -> Result<(), ProfileGrantError> {
     out.push_str("selected definition says:\n");
     for (index, pattern) in ast.allow().iter().enumerate() {
         let _ = writeln!(out, "  [1.{index}] ALLOW {pattern} covers:");
@@ -491,7 +498,10 @@ fn write_definition(out: &mut String, definition: &ProfileDefinition, ast: &Hand
         }
     }
     for (index, resource) in ast.on().iter().enumerate() {
-        let declared = &definition.resources()[resource.kind()];
+        let declared = definition
+            .resources()
+            .get(resource.kind())
+            .ok_or_else(|| ProfileGrantError::UndeclaredResourceKind(resource.clone()))?;
         let _ = write!(
             out,
             "  [2.{index}] ON {resource}\n    {}: {} (scope {})\n",
@@ -507,7 +517,10 @@ fn write_definition(out: &mut String, definition: &ProfileDefinition, ast: &Hand
     let predicates = ast.where_clauses().iter();
     let fields: BTreeSet<_> = predicates.map(|one| one.field_path()).chain(sums).collect();
     for field in fields {
-        let fact = &definition.facts()[field];
+        let fact = definition
+            .facts()
+            .get(field)
+            .ok_or_else(|| ProfileGrantError::UndeclaredField(field.to_string()))?;
         let _ = writeln!(
             out,
             "  {field}: {} (type {}, unit {}, produced by {})",
@@ -517,6 +530,7 @@ fn write_definition(out: &mut String, definition: &ProfileDefinition, ast: &Hand
             listed(&fact.producers)
         );
     }
+    Ok(())
 }
 
 const fn scalar_name(kind: ScalarKind) -> &'static str {

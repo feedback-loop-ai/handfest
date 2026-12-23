@@ -729,6 +729,17 @@ fn every_grant_term_must_fit_the_pinned_vocabulary() {
             "resource 'object \"org/team/item\"' exceeds the declared ID scope of its kind",
             "ALLOW object.read\nON object \"objects/team/item\"".into(),
         ),
+        // The selector is shown as the signed text spells it.
+        (
+            r#"ALLOW object.read
+ON object "org/\"team\\item""#
+                .into(),
+            "profile_selector_out_of_scope",
+            r#"resource 'object "org/\"team\\item"' exceeds the declared ID scope of its kind"#,
+            r#"ALLOW object.read
+ON object "objects/team/\"team\\item""#
+                .into(),
+        ),
         (
             "ALLOW mail.archive\nON queue \"org/team/*\"".into(),
             "profile_incompatible_action_resource",

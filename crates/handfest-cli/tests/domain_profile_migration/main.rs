@@ -288,6 +288,12 @@ impl Bench {
         fs::write(self.draft_path(hop), words).unwrap();
     }
 
+    /// ID that the present draft of one hop names as its parent.
+    fn draft_parent(&self, hop: usize) -> String {
+        let draft = parse_mandate(&self.drafts[hop]).unwrap();
+        draft.parent().unwrap().to_string()
+    }
+
     /// Approves the present draft of one hop.
     fn approve_draft(&mut self, hop: usize) {
         self.approved["hops"][hop]["draft_words"] = json!(self.drafts[hop]);

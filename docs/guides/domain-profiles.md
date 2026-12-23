@@ -14,7 +14,8 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `handfest profile-preflight` | Checks unsigned drafts against the definition, without a signer |
 | `handfest sign`, `handfest verify` | Require the exact pinned definition with `--profile` |
 | `resolve_profiled_chain`, `authorize_profiled` (Rust, offline) | Decide a request with typed observations |
-| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse with `profile_context_required`; they have no trusted definition yet |
+| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant is pinned, and an attenuation mismatch when only some are. A ledger caller that records a denial before the grants are judged keeps its own reason |
+| `authorize_v2` and its variants (Rust) | Refuse with `InvalidMandate`; version 2 receipts have no code of their own for this yet |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
 So a profiled chain can be reviewed, signed, verified and decided offline today. It cannot yet be enforced by the policy enforcement points. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
@@ -214,7 +215,7 @@ What happens in between:
 
 1. The old chain is authenticated. A source that already has a profile is refused with `legacy source required at hop N`, before any key is opened.
 2. Texts, IDs, profile, parents and both mappings are compared with the approval.
-3. Each key is copied into a private directory and identified from that copy. A failed or malformed reply gives `key identification failed at hop N`; another valid key gives `signer mismatch at hop N`. Then anchor and times are compared, and `profile-preflight` checks the drafts.
+3. Each key is copied into a private directory and identified from that copy. A failed or malformed reply gives `key identification failed at hop N`; another valid key gives `signer mismatch at hop N`. Then anchor and times are compared, and `profile-preflight` checks the drafts. The tool checks them again itself, here and in `review`, so another program given as `--handfest` cannot approve a draft that the definition does not allow.
 4. The retained drafts are signed in order. A failed signature stops the run there.
 5. The whole new chain is authenticated and only then compared with the approval and checked against the definition.
 6. The private copies are removed, and the complete chain is published by one rename.

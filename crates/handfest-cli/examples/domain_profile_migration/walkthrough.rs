@@ -15,7 +15,10 @@ use handfest_core::exact_json::{
     parse_exact_json, reject_unknown_keys, ExactJson, JsonError, UnknownKeyError,
 };
 use handfest_core::gate::{verify_legacy_chain_structure, ChainStructureError, VerifiedMandate};
-use handfest_core::profile::{resolve_profiled_chain, ProfileRegistry, ProfileRegistryError};
+use handfest_core::profile::{
+    preflight_profiled_drafts, resolve_profiled_chain, ProfileChainError, ProfileRegistry,
+    ProfileRegistryError,
+};
 use handfest_core::AssuranceLevel;
 
 #[path = "walkthrough/capture.rs"]
@@ -153,6 +156,8 @@ pub(crate) enum Refusal {
     KeyIdentification(usize),
     Operand(usize, OperandFault),
     Preflight,
+    /// The drafts do not fit the definition, whatever the preflight command answered.
+    Vocabulary(ProfileChainError),
     PreflightResponse(ResponseFault),
     DraftId(usize),
     Signing(usize),
@@ -181,7 +186,7 @@ impl fmt::Display for Refusal {
             Self::SignerCapture(hop) => ("signer capture failed", Some(hop)),
             Self::KeyIdentification(hop) => ("key identification failed", Some(hop)),
             Self::Operand(hop, fault) => (operand_text(*fault), Some(hop)),
-            Self::Preflight => ("preflight failed", None),
+            Self::Preflight | Self::Vocabulary(_) => ("preflight failed", None),
             Self::PreflightResponse(_) => ("invalid preflight response", None),
             Self::DraftId(hop) => ("draft ID mismatch", Some(hop)),
             Self::Signing(hop) => ("signing failed", Some(hop)),
@@ -409,7 +414,9 @@ fn profile_operand(plan: &Plan, work: &PrivateDir, inputs: &Inputs) -> OsString 
     operand
 }
 
-/// Checks the retained drafts with the product's own signer-free preflight.
+/// Checks the retained drafts with the product's own signer-free preflight and then here.
+///
+/// The operator chooses the executable, so its answer alone accepts no draft.
 fn preflight(
     work: &mut PrivateDir,
     handfest: &Path,
@@ -436,7 +443,12 @@ fn preflight(
         return Err(Refusal::PreflightResponse(ResponseFault::Form));
     }
     let differs = found.iter().zip(&expected).position(|(a, b)| a != b);
-    differs.map_or(Ok(()), |hop| Err(Refusal::DraftId(hop)))
+    if let Some(hop) = differs {
+        return Err(Refusal::DraftId(hop));
+    }
+    let drafts: Vec<_> = inputs.drafts.iter().map(|one| one.ast.clone()).collect();
+    let checked = preflight_profiled_drafts(&drafts, &inputs.registry);
+    checked.map(drop).map_err(Refusal::Vocabulary)
 }
 
 /// Decodes the single closed member first and then requires its compact bytes and one final LF.
@@ -499,7 +511,7 @@ fn prepare_review(work: &mut PrivateDir, handfest: &Path, plan: &Path) -> Result
     let hops = hops.collect::<Vec<_>>();
     let reference = &plan.profile.reference;
     let definition = inputs.registry.resolve(reference).map_err(release_failed)?;
-    Ok(render_review(reference, definition, &hops))
+    render_review(reference, definition, &hops).map_err(Refusal::Vocabulary)
 }
 
 pub(crate) fn issue(paths: [&Path; 4], temp: &Path) -> Result<String, Refusal> {

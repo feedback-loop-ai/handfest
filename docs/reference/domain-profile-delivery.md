@@ -9,7 +9,7 @@ HF-201 lets a mandate pin a versioned domain vocabulary. The [guide](../guides/d
 | Review packet content | `a5fadd82627fe6b41a3dfe00aec59f7898008591` |
 | Production code and measured revision | `0316ea5ef5f6e274129bce3d65ba3ac6dd06f372` |
 
-Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Source reads were made at `8f6458452b28ba2489f82da699db14a112f415a0`, and the files they name have not changed since. None of the 42 files in the packet changed after its content revision. Later commits may change only this file and the task marks. The results are the implementer's. A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. No review of the present version had run when this was written.
+Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Source reads were made at `8f6458452b28ba2489f82da699db14a112f415a0`, and the files they name have not changed since. None of the 42 files in the packet changed after its content revision. Later commits may change only this file and the task marks. The results are the implementer's. A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. A second one judged `5fa17447`, and its findings are [answered too](#findings-of-the-second-review). No review of the present version had run when this was written.
 
 ## Result
 
@@ -19,7 +19,7 @@ Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observe
 | SC-002 | Met | `registry_resolves_only_the_exact_pinned_revision`, `every_stale_property_fails_its_pin_and_the_original_bytes_still_resolve`, `registry_checks_duplicates_then_digests_then_bodies_and_publishes_nothing_on_failure`, `a_catalog_is_accepted_or_refused_as_a_whole` |
 | SC-003 | Met | `concrete_requests_must_use_the_declared_vocabulary`, `required_observations_need_trust_producer_value_type_and_unit`, `every_grant_term_must_fit_the_pinned_vocabulary` |
 | SC-004 | Met | `links_require_the_same_pin_id_digest_and_presence`, `each_link_checks_budget_then_pin_then_terms_and_links_run_root_first`, `authentic_delegation_keeps_one_pin_and_narrows_every_term` |
-| SC-005 | Met | [Both replays](#replays), the five filters on both revisions, the write and winner observations, and the workspace gates |
+| SC-005 | Met | [Both replays](#replays), the five filters on both revisions, the [write and winner observations](#write-and-winner-observations), and the workspace gates |
 | SC-006 | Met | The 64 tests of the `domain_profile_migration` target, and the system-call observation of a three-hop release |
 | SC-007 | Met | [Entry points](#entry-points) |
 | SC-008 | Met | [Coverage](#coverage-of-changed-code) and [mutations](#mutations) |
@@ -166,8 +166,37 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 | `fb754e0` | 0.32.1 | 0.30.1 | 1.0.154 |
 | `dbc2824` | 0.41.1 | 0.39.1 | 1.0.157 |
 | `0316ea5` | 0.41.1 | 0.39.1 | 1.0.157 |
+| `7741867` | 0.41.1 | 0.39.1 | 1.0.157 |
+
+The merge of main with HF-108 and HF-902, `774186729d87a7f733b6bb227bf7ea21dc95a8b6`, was replayed against both bases again, with the same compiler. Both runs compared 255 results and reported `equal`. The candidate ran `check` with `--unpinned`, which the older binaries do not know.
 
 Before running any binary, the driver refused each altered build record, a stale candidate and a base other than the two named ones.
+
+## Write and winner observations
+
+These counts come from the logs of 23 December 2026, for HF-905 at `fb754e0` and the candidate at `0316ea5`. The observer was a disposable patch of both and is not in the repository. It recorded each SQLite write on the decision connection and each revocation that was the winner for a time and then replaced. Every check in the log passed.
+
+Decisions made directly on the ledger. The numbers are the same for the unprofiled chain on HF-905, the unprofiled chain on the candidate and the profiled chain on the candidate:
+
+| Trial | Decisions | Replaced winners | Writes per denial |
+| --- | --- | --- | --- |
+| Unchanged | 32 | 0 | One insert into `receipts` |
+| Control: revocations offered in reverse, for ordinary and for early denials | 32 each | 16 each | One insert into `receipts` |
+| Control: revocations sorted by start, for ordinary and for early denials | 32 each | 4 each | One insert into `receipts` |
+| Control: a call row rewritten with its own value | 16 | 0 | Also one update of `quota_calls` |
+| Control: a sum row rewritten with its own value | 16 | 0 | Also one update of `quota_sums` |
+
+The real `check` command on an unprofiled chain. The numbers are the same for both revisions:
+
+| Trial | Denials | With the expected winner | Writes per denial |
+| --- | --- | --- | --- |
+| Empty ledger | 16 | 16 | One insert into `receipts` |
+| Ledger with an earlier permit | 16 | 16 | One insert into `receipts` |
+| Control: a call row or a sum row rewritten | 16 each | 16 each | Also one update of that table |
+| Control: file operands reversed | 8 | 0 | One insert into `receipts` |
+| Control: file operands sorted by start | 4 | 2 | One insert into `receipts` |
+
+The unchanged trials passed again after the controls. `verify` kept the first file in every arrangement and left the ledger unchanged. The controls show that the observer sees a rewrite of the same value and a changed order.
 
 ## Coverage of changed code
 
@@ -238,9 +267,24 @@ The review of `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e` found no security gap. 
 | `validate_profiled_grant` checks terms and cannot notice another pinned revision | info | Unchanged and documented. Its three production callers resolve the exact pin first |
 | The HF-109 contract calls `InvalidMandate` a code that an honest gate never emits | info | That record stays as delivered. The [receipt reference](decision-receipts.md) states the current behavior, and HF-202 owns a dedicated code |
 
+### Findings of the second review
+
+The review of `5fa17447` found no security gap either. None of its findings is waived.
+
+| Finding | Severity | Answer |
+| --- | --- | --- |
+| The walkthrough's review trusted the answer of the program given as `--handfest`. A false one could end it in a panic that left the private directory, or show a draft outside the definition as reviewed | low | Review and issue now also check the drafts in process, and the rendering returns an error for an undeclared term. `a_preflight_that_approves_everything_decides_nothing` gives four such drafts a false approval and requires one line, no review, no signature and no private file. `a_draft_outside_the_definition_is_never_rendered` covers the rendering alone |
+| `SelectorOutOfScope` spelled the selector itself, without escaping | low | It uses the `Display` of `ResourceSel`. `every_grant_term_must_fit_the_pinned_vocabulary` has a pattern with a quote and a backslash |
+| A line link in the specification was four lines off | info | Corrected, with the links that the merge of main moved |
+| The SC-005 observations had no counts | info | Added [above](#write-and-winner-observations) from the logs |
+| The guide gave one refusal reason for all enforcement points | info | It names the mismatch of a mixed chain, the reason of an early denial and the version 2 code |
+| Two CLI refusal tests compared only the code | info | Both compare the whole line, with message and hop |
+| The HTTP refusal test releases its port before the proxy binds it | info | Open follow-up. Another listener could take the port and fail the test. `proxy_e2e_tests.rs` does the same, so both should change together |
+| The HF-109 contract calls `InvalidMandate` a code that an honest gate never emits | info | Open follow-up for HF-109 or HF-202, as [above](#review-findings) |
+
 ## Rechecks after HF-108 and HF-902
 
-Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, with the trust policy of HF-108 and the encoding tests of HF-902. The sections above describe the tree before that merge.
+Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, with the trust policy of HF-108 and the encoding tests of HF-902. The entry points, gates, observations, coverage and mutations above describe the tree before that merge. The write observer, coverage and mutation runs were not repeated after it.
 
 | Story | Recheck | Result |
 | --- | --- | --- |
@@ -252,6 +296,7 @@ Main `05014363f89208a31531108101d0687e7321a652` was merged after the review, wit
 | HF-108 | Review packet | Open. HF-108 changed files that the packet names, so its check fails until the one reissue planned before the rehearsal |
 | HF-902 | One owner for each field spelling | Core `envelope.rs`. A search of `crates/*/src` and the walkthrough finds no second table. The walkthrough reads its records through the `handfest-anchors` functions that call it |
 | HF-902 | Refusal text of `verify` | HF-902's test expected the refused value in every message. `verify` does not show a text with a line feed and prints its code instead, as [contracted](../../specs/074-hf-201/contracts/README.md). The test now requires that exact line for these values |
+| HF-902 | SC-005 comparisons | [Both replays](#replays) were repeated on the merge and are equal |
 | HF-902 | Earliest cutoff and incumbent | HF-902 changed no product source. HF-108 moved the merge of ordinary decisions to the ledger's `sqlite_eval.rs`, still after the stored snapshot is loaded and in the same transaction. The `duplicate_cutoffs` tests and `profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge` pass |
 
 ## Rechecks when other stories merge

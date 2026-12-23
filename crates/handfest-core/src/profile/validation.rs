@@ -70,9 +70,7 @@ impl fmt::Display for ProfileGrantError {
             }
             Self::SelectorOutOfScope(resource) => write!(
                 f,
-                "resource '{} \"{}\"' exceeds the declared ID scope of its kind",
-                resource.kind(),
-                resource.pattern()
+                "resource '{resource}' exceeds the declared ID scope of its kind"
             ),
             Self::ActionWithoutResource(action) => write!(
                 f,
