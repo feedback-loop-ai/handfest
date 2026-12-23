@@ -1,0 +1,13 @@
+{
+  "schema": "handfest.trust-policy/v1",
+  "tenancy": "single",
+  "rules": [
+    {
+      "resource_kind": "repo",
+      "resource_pattern": "example-repo",
+      "actions": ["git.pr.merge"],
+      "owners": ["ed25519:0000000000000000000000000000000000000000000000000000000000000000"],
+      "require": []
+    }
+  ]
+}
