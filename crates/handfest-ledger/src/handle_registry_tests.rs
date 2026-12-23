@@ -272,6 +272,17 @@ fn first_registration_waits_for_a_raw_access_of_its_own_inode_only() {
         drop(held);
         let _own_guard = finished(&own, "the registration after the access");
         finished(&access, "the released access").unwrap();
+
+        // A counted inode has no close pending, so a further handle does not wait.
+        let (door, held) = held_call();
+        let access = start(scope, move || {
+            inspect_sqlite_header_with_opener(reg, db, |path| door.open(path))
+        });
+        held.wait_until_entered();
+        let further = start(scope, move || register(db));
+        let _further_guard = finished(&further, "a further registration");
+        drop(held);
+        finished(&access, "the access of a counted ledger").unwrap();
     });
 }
 
