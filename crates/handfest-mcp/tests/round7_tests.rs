@@ -763,7 +763,7 @@ fn round8_writer_error_with_unsaturated_channel_preserves_io_error_over_upstream
 fn round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_quota() {
     struct FloodThenEofReader {
         release_rx: Option<mpsc::Receiver<()>>,
-        eof_reached_tx: Option<mpsc::SyncSender<()>>,
+        eof_published_tx: mpsc::SyncSender<()>,
         emitted: usize,
         buf: Vec<u8>,
         pos: usize,
@@ -785,7 +785,6 @@ fn round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_qu
                     )
                     .into_bytes();
                 } else {
-                    let _ = self.eof_reached_tx.take().map(|tx| tx.send(()));
                     return Ok(0);
                 }
                 self.pos = 0;
@@ -794,6 +793,14 @@ fn round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_qu
             out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
             self.pos += n;
             Ok(n)
+        }
+    }
+
+    // The transport drops the reader once it has published the end of input. A signal from inside
+    // `read` would come before that and let the proxy answer request 1 too early.
+    impl Drop for FloodThenEofReader {
+        fn drop(&mut self) {
+            let _ = self.eof_published_tx.send(());
         }
     }
 
@@ -807,7 +814,7 @@ fn round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_qu
 
     let up_out_r = BufReader::new(FloodThenEofReader {
         release_rx: Some(release_rx),
-        eof_reached_tx: Some(eof_tx),
+        eof_published_tx: eof_tx,
         emitted: 0,
         buf: Vec::new(),
         pos: 0,
