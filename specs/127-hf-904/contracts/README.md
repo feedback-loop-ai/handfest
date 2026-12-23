@@ -746,7 +746,7 @@ This carries FR-019, with the [ruling at `30c1722`](../spec.md#findings-of-the-p
 - the holding directory of each link step in the walks of the selected home as spelled and of each trusted executable;
 - the directory of each resolved program file.
 
-For the hook the installed script is one of those executables and program files. Where it is a link out of the home, the holding directory of each of its link steps and the directory of the linked file are holders, as for every other program.
+For the hook the installed script is one of those executables and program files. Where it is a link out of the home, the holding directory of each of its link steps and the directory of the linked file are holders, as for every other program. A published hook block never reaches placement with such a link: its source check refuses the linked script first with `adoption.source.invalid`. The holders guard a direct call of the placement function.
 
 A holder that is `/` is left out. Every mount but the root mount lies below `/`, which holds a link wherever `/usr` is merged, so taking it would guard every mounted filesystem. A directory that only holds a parent component of a route is no holder.
 
@@ -792,7 +792,7 @@ This carries FR-020. A row is a thing to keep from the agent and a column is the
 | Other protected directory | The user unit directory, which is walked, and the directory of a listed private file, which is not. An absent unit directory has only the form `a`. |
 | Listed private file | A listed private key or handle file. |
 | Link holder | The directory that holds a link on a route: that of the selected home as spelled or of a trusted executable. |
-| Program file | The confirmed CLI, `/bin/bash`, `python3`, `handfest-mcp` or the stated program, resolved. The hook script lies in `HOME/hooks`, so the home and managed rows cover it too. |
+| Program file | The confirmed CLI, `/bin/bash`, `python3`, `handfest-mcp` or the stated program, resolved. While the hook script is a file in `HOME/hooks`, the home and managed rows cover it. A script linked out of the home is a member of this row and of the program holder row for the kind `hook`, reached only by a direct call of the check. |
 | Program holder | The directory that holds a program file. |
 
 | Form | Meaning |

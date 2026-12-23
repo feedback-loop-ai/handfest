@@ -623,7 +623,7 @@ Each case starts from a passing adoption with every link and search directory ou
 | Writable directory ahead in the search path, present and missing | Run | Run | Run |
 | Empty entry and relative entry ahead | Run | Run | Run |
 | `python3` behind a link, and behind a directory, in a writable root | Run | Not applicable: templates start no `python3` | Not applicable |
-| Installed hook script linked into a writable root | Run | Not applicable: templates use no hook | Not applicable |
+| Installed hook script linked into a writable root | Run by a direct call of `handfest_check_placement` with the kind `hook`, acceptance included. The published block refuses the linked script earlier with `adoption.source.invalid`, which the same trial records | Not applicable: templates use no hook | Not applicable |
 | `/bin/bash` under a declared root | Run | Not applicable | Not applicable |
 | Control: link whose entry and whole route lie outside every root | Accepted | Accepted | Accepted |
 
@@ -745,7 +745,7 @@ Every refusal prints `adoption.placement.exposed` and one line that names exactl
 | --- | --- | --- |
 | The directory of a listed private file | `keys/backup` | Listed file holders in the holder source |
 | The directory of a link on the home's route | A directory beside the link | Link holders |
-| The directory of a program file: in turn that of the confirmed CLI and, for the hook, that of an installed hook script linked out of the home | A directory beside the program or the linked file | Program holders |
+| The directory of a program file: in turn that of the confirmed CLI and, for the hook, that of an installed hook script linked out of the home, this one by a direct call of `handfest_check_placement` with the kind `hook`, acceptance included, because the published block refuses it earlier with `adoption.source.invalid` | A directory beside the program or the linked file | Program holders |
 
 Each refuses and names `work/usb`, with zero edits, exports and client starts. The control for the excluded filesystem root wraps the walk generator in a disposable copy, so that it first yields a link step held by `/`, and adds an accepted line for a filesystem mounted below no other holder. It stays accepted. Removing the exception for `/` must refuse it. This supplied step stands for merged `/usr`, so the control does not depend on the host's `/bin`.
 
@@ -759,7 +759,7 @@ Run the reported case, and a root that is a bind mount of an ordinary directory,
 
 ### Closed table trials
 
-These bind the [closed table](contracts/README.md#closed-table) (SC-021). `plugins/tests/test-operator-placement.py` holds at least one case for every form that a `refused by` names, keyed by platform, row, column and form, and one for each member of a row: the selected and the default home, each managed directory of both, the user unit directory and the two kinds of listed file directory, both listed files, the link holders of the home, the CLI, `python3` and `handfest-mcp`, and each program and its holder. The fixture builders are in `plugins/tests/proof-operator.py`. A case is data: the column says where to put the thing, the form says how, and the row says which thing.
+These bind the [closed table](contracts/README.md#closed-table) (SC-021). `plugins/tests/test-operator-placement.py` holds at least one case for every form that a `refused by` names, keyed by platform, row, column and form, and one for each member of a row: the selected and the default home, each managed directory of both, the user unit directory and the two kinds of listed file directory, both listed files, the link holders of the home, the CLI, `python3` and `handfest-mcp`, and each program and its holder. The hook script linked out of the home is one such program for the kind `hook`, and its cases call the staging and placement checks directly. The fixture builders are in `plugins/tests/proof-operator.py`. A case is data: the column says where to put the thing, the form says how, and the row says which thing.
 
 A case is built by supplied identity on an otherwise ordinary directory or entry, so that as few guards as possible refuse it:
 
