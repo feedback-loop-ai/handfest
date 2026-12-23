@@ -94,7 +94,7 @@ Both entries reproduce with the first three commands under [Reproduce](#reproduc
 
 ## Prepared revision
 
-P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P. Two tests that P already has failed later under load, as [recorded below](#open-gate-failures-outside-this-story).
+P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P. Two tests that P already has failed later under load, as [recorded below](#gate-failures-outside-this-story).
 
 | Gate on P | Result |
 | --- | --- |
@@ -160,9 +160,9 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 
 The new test files have 125 to 570 lines.
 
-### Open gate failures outside this story
+### Gate failures outside this story
 
-Two tests that P already has can fail when the host is loaded. SC-009 is therefore not reliably met, and T019 is open.
+Two tests that P already has could fail when the host was loaded, so SC-009 was not reliably met before main corrected both. The [integration record](#integration-with-main) closes this section. The account below is that of the implementation.
 
 | Test | Gate failure | Repeated alone, 200 runs each |
 | --- | --- | --- |
@@ -254,6 +254,36 @@ The uncovered parts of the listed functions are the arms the plan names as unrea
 | `LengthNotRepresentable` in `decode_lower_hex_fixed` | Callers pass small constant sizes, so doubling cannot overflow. |
 | The `hex` crate error closure in each of the three decoders | The core rule has already required an even number of lowercase digits, and the fixed decoder the exact length. |
 | The error closure on `CheckedRevocationEnvelopeView::new` in `record_revocation_tx` | The constructor fails only on signature text, and the same rule has just accepted it. |
+
+## Integration with main
+
+The operator merged main `a5c4eb9fea6bb54c58dc34999d622922454ceba4` into this story on 23 December 2026, at `09af3ef`, and wrote this section. Independent review had not run on the merged revision.
+
+Main corrected both tests named under [gate failures](#gate-failures-outside-this-story), each without changing an assertion:
+
+| Test | Correction on main | Observed there |
+| --- | --- | --- |
+| Popup deadline | `874c7a7`. The reply and the end of input wait in the pipe before the popup starts. | Under load 0 of 400 runs failed, the old test 21 of 100. |
+| End of input behind 64 notifications | `a5c4eb9`. The MCP transport drops its finished reader after it records the end of input, and the test waits for that. | With the gap held open for 20 ms 0 of 40 runs failed, the old test 40 of 40. Under load 0 of 600, the old test 4 of 600. |
+
+The first merged gate, at `73513e9` with main `874c7a7`, still failed the second test once with all features: the ledger held one receipt where the test expects none. The other gates passed. That result stands, and the gate was not repeated until main had the correction.
+
+| Gate at `09af3ef` | Result |
+| --- | --- |
+| Format, Clippy with default and all features | Exit 0 |
+| Default-feature tests | 1,131 passed, 0 failed |
+| All-feature tests | 1,143 passed, 0 failed |
+| Core without default features: tests, Clippy, `thumbv7em-none-eabihf` check | 229 passed, exit 0, exit 0 |
+| Hook suite | Exit 0 |
+
+Temporary test files were in memory, so these runs say nothing about slow disks.
+
+* **Scope.** Against main `a5c4eb9`, `crates/` differs in the seven added HF-902 test files alone. Manifests, the lockfile and `deny.toml` are those of main. Every default-feature test of main `874c7a7` is present at `73513e9`, plus the 24 HF-902 tests.
+* **Other changes from main.** HF-908 brought tests only. rusqlite 0.41.1 with SQLite 3.54.1, serde_json 1.0.157 and minimum Rust 1.89 also came with main. In shipping source main changed the read-only check in `sqlite.rs`, so DA-03 no longer holds to the letter for that line, and the end-of-input handling in the MCP `transport.rs`. No function in the consumer map changed.
+* **Cross-revision runs.** All 12 invocations passed at `73513e9`, whose crates differ from `09af3ef` only in `handfest-mcp`. P and H used SQLite from rusqlite 0.32 and the merged revision SQLite 3.54.1, so both directions also hold between those versions.
+* **Not repeated.** Coverage and the 79 mutation controls stand at T. No listed function and no HF-902 test has changed since.
+
+HF-908 is now merged and its row is done: the line counts of RD-08 are unchanged. HF-110, HF-910, HF-907 and HF-904 are not, and their rows stay open.
 
 ## Mutation controls
 
