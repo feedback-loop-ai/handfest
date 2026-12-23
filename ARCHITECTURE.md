@@ -53,7 +53,7 @@ flowchart LR
 | [`crates/handfest-exec`](crates/handfest-exec) | lib + bin | `handfest-exec` | Shell-free CLI wrapper (spawns executable directly with `.env_clear()`, buffers output until exit) with allowlisted `--flag` parsing (`CliPolicyMap`) and `Permit`-only credential injection |
 | [`crates/handfest-http`](crates/handfest-http) | lib + bin | `handfest-http` | Loopback-only HTTP/1.1 REST proxy (`HttpPolicyMap`), lossless fact extraction, `UpstreamAuth` injection, and TCP/`curl` TLS transport |
 | [`crates/handfest-approver`](crates/handfest-approver) | lib + bin | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`), `WysiwysPromptView`, and verifying client |
-| [`crates/handfest-cli`](crates/handfest-cli) | bin | `handfest` | Reference CLI (`fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`) |
+| [`crates/handfest-cli`](crates/handfest-cli) | bin | `handfest` | Reference CLI (`fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`) |
 
 Workspace invariants enforced by [`Cargo.toml`](Cargo.toml), [`clippy.toml`](clippy.toml), and [`deny.toml`](deny.toml): `#![forbid(unsafe_code)]`, function length `<= 100` lines, nesting `<= 5`, parameters `<= 7`, permissive-only dependencies, and `[bans]` wrappers in `deny.toml` on the 3 core internal crates (`handfest-core`, `handfest-anchors`, `handfest-ledger`).
 
