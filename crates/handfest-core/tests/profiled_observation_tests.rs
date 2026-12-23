@@ -8,8 +8,8 @@
 #[path = "common/profiled_cases.rs"]
 mod cases;
 
-use cases::{edit, fact_defects, pin, refused, size, usd, vocabulary_defects, Case, NOW, OPS};
-use handfest_core::ast::Scalar;
+use cases::{edit, fact_defects, pin, refused, size, vocabulary_defects, Case, NOW, OPS};
+use handfest_core::ast::{Decimal, Scalar};
 use handfest_core::profile::{
     DefinitionError, ProfileDigest, ProfileRef, ProfileRefusal, ProfileRefusalCode as Code,
     ProfileRegistry, ProfileRegistryError, Supplied,
@@ -234,15 +234,17 @@ fn several_items_of_one_field_are_judged_together_in_every_order() {
 
 #[test]
 fn equal_decimals_agree_whatever_their_scale() {
-    let priced = |second: Scalar| {
-        let case = Case::control().seen("a.amount", second, "bank");
+    let priced = |mantissa, scale| {
+        let second = Decimal::new(mantissa, scale).unwrap();
+        assert_eq!(second.scale(), scale);
+        let case = Case::control().seen("a.amount", Scalar::Decimal(second), "bank");
         case.decide_v1()
     };
-    for same in ["1.5", "1.50", "1.500"] {
-        assert_eq!(priced(usd(same)), PERMIT, "{same}");
+    for (mantissa, scale) in [(15, 1), (150, 2), (1500, 3)] {
+        assert_eq!(priced(mantissa, scale), PERMIT, "{mantissa} at {scale}");
     }
     let conflict = refused(Code::FactConflict, Some(1), Some("a.amount"));
-    assert_eq!(priced(usd("1.501")), conflict);
+    assert_eq!(priced(1501, 3), conflict);
 }
 
 #[test]
