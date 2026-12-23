@@ -198,16 +198,23 @@ checkpoint file '<path>' cannot be created (<reason>), so no witnessed record ca
 `docs/reference/cli.md` gains that heading. It states:
 
 - the limits where a file name may have 255 bytes: 162 bytes for the file name of a witnessed ledger, 180 for the log file name of a host with its own path; a smaller filesystem limit lowers them, since 93 and 75 bytes are added, and the whole path has its own limit;
-- that a ledger named with 163 to 227 bytes witnessed before this change and is now refused until it is renamed;
+- that, where a file name may have 255 bytes, a ledger named with 163 to 237 bytes and a host's own log named with 181 to 255 bytes witnessed before this change and are now refused until renamed;
 - the rename: stop every program that uses the ledger and copy its files; in the same directory rename the ledger file that `--ledger` resolves to, its `-journal`, `-wal` and `-shm` files where present, the log and every file and folder whose name starts with the log's name followed by a dot, each keeping what follows the old name; a host with its own log path renames that log and the same set beside it. Then point every caller at the new path, run `handfest audit --verify-witness` and restart. No unpublished record, retained copy or set-aside record may stay under the old name: an unpublished record left behind would no longer stop writes.
 
 Writes without a witness policy are not refused for a long name.
 
 ### Access of the files beside the log
 
-Every unpublished record, retained copy, set-aside record and copy in the making takes the log's mode and, where the writing account can set them, its owner and group ([rule](../data-model.md#access-of-the-files-beside-the-log)). None gets a permission the log lacks. No refusal and no repair widens access to get past a file that cannot be read.
+Every unpublished record, retained copy, set-aside record and copy in the making takes the log's mode and, where the writing account can set them, its owner and group ([rule](../data-model.md#access-of-the-files-beside-the-log)). Where an access list on the log or the new file is not [ruled out](../data-model.md#ruling-out-an-access-list), the new file has no group or other access, whatever mode the log has. None gets a permission bit the log lacks. No refusal and no repair widens access to get past a file that cannot be read. The one exception to access no wider than the log's is a list that applies apart from the mode bits, which the program does not remove.
 
-`docs/reference/cli.md` states the account requirement: run witnessed writes, `repair-checkpoint` and `transition-ledger` as the account that owns the log, or as one that may set its owner and group. A file written by another account that may not do so keeps that account as owner, and loses the group bits where it cannot take the log's group, so the log's usual readers may be refused `unreadable` until the owner or mode is corrected. Where a log carries a POSIX access list, the new files are owner-only and a reader listed there must be given access to them. The first witnessed write of a ledger decides the log's owner.
+`docs/reference/cli.md` states the account requirement: run witnessed writes, `repair-checkpoint` and `transition-ledger` as the account that owns the log, or as one that may set its owner and group. A file written by another account that may not do so keeps that account as owner, and loses the group bits where it cannot take the log's group, so the log's usual readers may be refused `unreadable` until the owner or mode is corrected. The first witnessed write of a ledger decides the log's owner.
+
+It also states, under the same heading:
+
+- where the new files are owner-only whatever the log's mode: a log or new file with an access list, a directory's default list included; macOS, both released builds; NFSv4 where the server keeps lists; and a filesystem that cannot say whether a file has one;
+- that a reader of the log other than the owner of these files may then need access to them granted, again for each new one, and is refused `unreadable` until it is;
+- the exception: a list that applies apart from the mode bits, such as an entry that a directory passes to new files on macOS or one that an NFSv4 server keeps, is not limited by owner-only mode bits and is not removed, so such a file can get access that the log does not give;
+- what was not exercised: macOS, NFSv4, CIFS, FUSE, ZFS and other network or stacked filesystems, mandatory access control labels, and a filesystem that reports no list while it enforces one of its own, which is not detected.
 
 ### Commit errors without a checkpoint
 
@@ -346,10 +353,11 @@ Writing the ledger file and its directory is the authority to transition and to 
 | Retained copies | Earlier programs | Not read. A restored v1 ledger that an earlier program runs on is not protected by them. |
 | Existing logs, with no retained copy | New programs | No change on a ledger until a record is retained. A v1 ledger's transition retains the records of the log it is given that first cover a revocation. |
 | A log that the transition is not given, such as one moved aside before it, or a host's own log when the command is run | Transition | Its records get no copy. |
-| A ledger whose file name has 163 to 227 bytes, where names may have 255 | Hosts that witness | Witnesses today; each write that would publish is refused until the ledger is [renamed with its files](#checkpoint-file-names). Writes without a witness are unchanged. |
+| A ledger whose file name has 163 to 237 bytes, or a host's own log name of 181 to 255, where names may have 255 | Hosts that witness | Witnesses today; each write that would publish is refused until the ledger or log is [renamed with its files](#checkpoint-file-names). Writes without a witness are unchanged. |
+| A log read by a group or by other accounts, on macOS, with an access list or on a filesystem that cannot rule one out | Hosts and auditors that witness | The log keeps its access, but new files beside it are [owner-only](#access-of-the-files-beside-the-log). A reader that is not their owner is refused `unreadable` from the first retained copy until access is granted. |
 | Witnessed writes by several accounts on one log | Hosts | The [account requirement](#access-of-the-files-beside-the-log) applies, also to a log shared through an access list. |
 | A filesystem that cannot set a file's mode | Hosts that witness | A witnessed write that would publish is refused with a storage error. |
-| Library build on Linux | New library | The ledger crate gains the `rustix` crate, already in the lock file, to read access lists. |
+| Library build on Linux | New library | The ledger crate gains the `rustix` crate, already in the lock file, to ask whether a file has an access list. |
 | The log's directory cannot be listed | New programs | Witnessed operations and `revoke --out` refuse with a storage error. Writes without a witness policy, and plain audit, go on as today. |
 | Rust code that matches `LedgerError` exhaustively | New library | Does not compile until it adds the [new arms](#exhaustive-matches). |
 | Restoring an older ledger or log on purpose | Hosts that witness | Refused while a retained copy is not in the log; the [way out](#way-out) is deliberate. |

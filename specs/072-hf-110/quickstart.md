@@ -17,7 +17,7 @@ Before any product edit, observe each row on the bundled SQLite 3.54.1, with a d
 
 A way to fail one sync is `strace -f -e inject=fsync,fdatasync:error=EIO:when=N`; where that is unavailable, a VFS shim in the probe, outside the workspace. If neither can be had, S3 and S4 are not met: report it and do not build on them.
 
-Two calls outside SQLite are confirmed in the same step, and a failure changes only the one function that uses them: that `io::ErrorKind::InvalidFilename` is stable on Rust 1.89 and reported for a 256-byte name and an over-long path (otherwise match the raw `ENAMETOOLONG` code there), and that `rustix` 1.1.6 reads `system.posix_acl_access` and tells an absent list from a present one.
+Two calls outside SQLite are confirmed in the same step, and a failure changes only the one function that uses them: that `io::ErrorKind::InvalidFilename` is stable on Rust 1.89 and reported for a 256-byte name and an over-long path (otherwise match the raw `ENAMETOOLONG` code there), and that `rustix` 1.1.6 `fgetxattr` gives the answers the [access rule](data-model.md#ruling-out-an-access-list) reads: for `system.posix_acl_access` a value on a listed file, `ENODATA` on a plain one and `ENOTSUP` on `/proc/self/status`, and for `system.nfs4_acl` `ENOTSUP` on the test filesystem. A different answer on the test filesystem returns to design.
 
 ## Setup
 
@@ -210,22 +210,23 @@ These cases remove or rewrite a log line that first covered a revocation, so wit
 
 | Test | Proves |
 | --- | --- |
-| `longest_ledger_name_completes_every_step` | With a ledger name of 162 bytes: a witnessed permit and revocation, a repair that publishes and one that sets aside |
+| `longest_ledger_name_completes_every_step` | With a ledger name of 162 bytes: a witnessed permit and revocation, a repair that publishes and one that sets aside. With a host's own log name of 180 bytes: a witnessed write |
 | `one_byte_longer_refuses_before_commit` | With 163 bytes, and with a host's log name of 181: each witnessed write that would publish, under `SyncStrict` and `BatchEvery`, returns `CheckpointNameUnavailable`; rows, log and directory listing are unchanged, the witness is not called, and writes without a witness work |
 | `transition_and_repair_refuse_unavailable_names` | A v1 ledger and log under a long name, whose log needs a copy, refuse the transition with nothing changed; a staged file renamed with its ledger to a long name refuses repair; under a short name both run |
 | `documented_rename_moves_every_file` | The documented rename of a ledger with its log, unpublished record, retained copy and set-aside record: nothing is left under the old name, writes stay refused for the unpublished record, and after repair writes and audit pass |
-| `beside_files_take_the_logs_mode` | For a log at 0600 and at 0644, after a write, a repair and a transition: the unpublished record, retained copy and set-aside record have the log's mode and no bit it lacks. The same after the log's mode was narrowed before the repair |
-| `access_list_keeps_new_files_owner_only` | Linux: a log with an access list whose group entry denies read gives copies with no group or other bit |
+| `beside_files_take_the_logs_mode` | For a log at 0600 and at 0644, after a write, a repair and a transition: the unpublished record, retained copy and set-aside record have no bit the log lacks and have its mode. The same after the log's mode was narrowed before the repair. It first requires that the test filesystem rules a list out for the log; off Linux it expects the owner bits |
+| `first_revocation_without_a_log_keeps_an_owner_only_copy` | With no log yet, the retained copy has no group or other bit |
+| `access_list_keeps_new_files_owner_only` | Linux: a log with an access list whose group entry denies read, and separately a log without one in a directory with a default list, give copies with no group or other bit. The test sets both lists with `rustix` and fails where the filesystem refuses them |
 | `unreadable_copy_and_staged_file_refuse_until_mode_restored` | Mode 000: each refuses with every file unchanged; restoring the mode restores writes and audit with nothing moved. Run as a user that the mode binds |
 
-`log_files::tests::` covers the mode table, the group that cannot be set included, and each result of the name check. A change of owner needs a second account and is reported as not exercised.
+`log_files::tests::` covers the mode table, the group that cannot be set and a list not ruled out included, every row of the [answers](data-model.md#ruling-out-an-access-list) that rule a list out or not, as a pure rule over the two results, and each result of the name check. A change of owner needs a second account, and macOS, NFSv4 and other filesystems that cannot rule a list out were not run; report each as not exercised.
 
 Further cases:
 
 - `every_staged_record_carries_the_ledger_tip` in `coverage_witness_tests`: after a permit, after a revocation alone on a transitioned ledger with no v2 receipt and after repair, each staged and published record holds the field (SC-012).
 - `audit_reports_every_unpublished_state` also asserts coverage: with the unpublished record as the only fault each verifier returns `RepairRequired` and no coverage; with a partial log line it returns the log error and none; with an uncovered permit, the truncation with its covered position (SC-020).
 - `moving_the_copy_gives_the_record_up_on_v1` in `lost_checkpoint_tests`: an older v1 ledger and log beside a copy made after the transition. Recording before the transition is refused with nothing changed; moving the copy, transitioning and recording again enforces the revocation (SC-023).
-- `documentation_describes_lost_checkpoint` also requires, in both manual procedures, the permission step bounded by the log's access before the move step; the transition step in the way out; the `Checkpoint file name limit` heading with both limits and the rename; and the account requirement (SC-024, SC-025).
+- `documentation_describes_lost_checkpoint` also requires, in both manual procedures, the permission step bounded by the log's access before the move step; the transition step in the way out; the `Checkpoint file name limit` heading with both limits, both refused ranges and the rename; the account requirement; and the statement of where new files are owner-only with the access-list exception (SC-024, SC-025).
 
 ### Commit errors without a checkpoint
 
@@ -329,6 +330,7 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Run the name check after `COMMIT`, or probe only a name as long as `.committed` | `one_byte_longer_refuses_before_commit` |
 | Create the files beside the log with mode 0600 whatever the log has | `beside_files_take_the_logs_mode` |
 | Skip the access-list row | `access_list_keeps_new_files_owner_only` |
+| Read `ENOTSUP` for the POSIX name, or a value for the NFSv4 name, as ruled out | the answer rule in `log_files::tests::` |
 | Keep the group bits where the group differs | the mode table in `log_files::tests::` |
 | Leave `ledger_tip_hash` out of a revocation-only record | `every_staged_record_carries_the_ledger_tip` |
 | Remove the permission step or the transition step from the procedures | `documentation_describes_lost_checkpoint` |
@@ -366,9 +368,9 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Every record that repair published or found published, and every record that first covered a revocation, those of a v1 log at its transition included, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
 - `hf107_downstream_ledger_error_example` compiles the page's example with the new arms, and its control still fails.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
-- A ledger name of 162 bytes completes every witnessed step; 163 refuses before commit with rows, log and directory listing unchanged.
-- No file beside the log has a permission bit that the log lacks, and an unreadable one refuses until its mode is restored.
+- A ledger name of 162 bytes completes every witnessed step and a host's log name of 180 a witnessed write; 163 and 181 refuse before commit with rows, log and directory listing unchanged.
+- No file beside the log has a permission bit that the log lacks, one with a list not ruled out has no group or other bit, and an unreadable one refuses until its mode is restored.
 - No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried; every restated expectation is listed with its reason.
 - All gates pass. A failure is reported with its output. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
-Not covered: a change of a file's owner between accounts; programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
+Not covered: a change of a file's owner between accounts; access lists on macOS, NFSv4 and other network or stacked filesystems, and mandatory access control labels; programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.

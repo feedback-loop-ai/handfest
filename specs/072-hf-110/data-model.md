@@ -127,6 +127,8 @@ One module, `log_files.rs`, names, probes and creates them.
 
 The longest derived names, `.published-` and `.set-aside-` with 64 hex digits, add 75 bytes to the log's file name. The staged and copying names add at most 10. The canonical log adds 18 bytes to the ledger's file name. Where a file name may have 255 bytes, the longest log name is therefore 180 bytes and the longest ledger name of a witnessed ledger 162. A filesystem with a smaller limit lowers both, and the limit on a whole path applies too.
 
+The log itself adds 18 bytes, so the present limit is 237 bytes for a ledger and 255 for a host's log. Where a file name may have 255 bytes, ledgers named with 163 to 237 bytes and host logs named with 181 to 255 bytes witness today and are refused from this change on.
+
 The check asks the filesystem instead of counting: it creates `<log>.set-aside-` followed by 64 zeros exclusively, with mode 0600 and no link following, and removes it.
 
 | Result | Meaning |
@@ -155,17 +157,31 @@ A write that publishes nothing, a write without a witness policy and in-memory c
 
 | Case | Mode |
 | --- | --- |
-| Linux, and the log or the new file carries a POSIX access list | The log's owner bits only |
+| An access list on the log or on the new file is not [ruled out](#ruling-out-an-access-list) | The log's owner bits only |
 | The file's group is not the log's | The log's owner bits; no group bits; an `other` bit only where the log's group has it too |
 | Otherwise | The log's permission bits (`mode & 0o777`) |
 
 5. A mode that cannot be set refuses with a storage error, and the file that the operation created is removed.
 
-A list is read with `fgetxattr` on the open file. An absent attribute, or a filesystem that does not support it, means no list; any other error refuses with a storage error.
+Repair applies steps 3 to 5 again to a staged file before it moves it, since the log's access may have changed since the write. There a mode that cannot be set refuses only if the file has a bit that the rule does not allow; a file that is only narrower is moved as it is. A log that repair creates to publish a first record takes the staged record's owner and group where the repairing account can set them. Nothing else changes the access of an existing file. An operator who changes the log's mode or owner applies the change to every `<log>.*` file. On a platform without Unix permissions, no mode or owner is set and a new file gets what its directory gives, under the same exception. No release targets such a platform.
 
-With an access list, the group bits of a file's mode are the list's mask and not the owning group's access, so copying them could give that group more than the log gives. A directory with a default list puts one on every new file, which the same row covers. No list is copied: a reader who has access by list only must be given it on these files.
+##### Ruling out an access list
 
-Repair applies steps 3 to 5 again to a staged file before it moves it, since the log's access may have changed since the write. There a mode that cannot be set refuses only if the file has a bit that the rule does not allow; a file that is only narrower is moved as it is. A log that repair creates to publish a first record takes the staged record's owner and group where the repairing account can set them. Nothing else changes the access of an existing file. An operator who changes the log's mode or owner applies the change to every `<log>.*` file. On a platform without Unix permissions, no mode or owner is set.
+The writer rules a list out for a file only where it has asked and been told that there is none. On Linux it reads two attributes of the open file with `fgetxattr`: `system.posix_acl_access` and `system.nfs4_acl`.
+
+| Answer | Reading of the file |
+| --- | --- |
+| POSIX: `ENODATA`; NFSv4: `ENODATA` or `ENOTSUP` | Ruled out |
+| Either returns a value | The file carries a list: not ruled out |
+| POSIX: `ENOTSUP`, the filesystem cannot say | Not ruled out |
+| Any other error on either | Storage error; the write, repair or transition refuses |
+| A platform other than Linux, which is not asked | Not ruled out |
+
+The NFSv4 name is asked because a filesystem can answer `ENODATA` for the POSIX name while its list applies through the other. So the new files are owner-only on macOS, on NFSv4 where the server keeps lists, and on a filesystem that cannot answer. A filesystem that gives both ruling-out answers while it enforces a list under neither name is not detected.
+
+With a POSIX access list, the group bits of a file's mode are the list's mask and not the owning group's access, so copying them could give that group more than the log gives. A directory with a default list puts one on every new file, also at mode 0600, which the same row covers. No list is copied or removed: a reader of the log may then need access to these files granted by hand, and granted again for each new one.
+
+Owner-only bits do not limit a list that applies apart from them, such as an entry that a directory passes to new files on macOS, or an inherited entry that an NFSv4 server keeps. The program does not remove one, so such a file can get access that the log no longer gives. This is the one exception that FR-030 states, and the documentation states it.
 
 ### Saved records and retained copies
 

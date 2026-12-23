@@ -267,7 +267,7 @@ A retained copy and a set-aside record add 75 bytes to the log's name, and the c
 - **Look the longest name up before commit.** No side effect, but a filesystem may report a name absent and still refuse to create it. Rejected.
 - **Create and remove it.** Chosen. It asks the question that matters, covers the path limit and costs two directory operations on a write that already makes several synced ones. The probe uses a set-aside name, so a leftover needs no new rule.
 
-The cost is a compatibility change: ledgers named with 163 to 227 bytes witness today and are refused until renamed.
+The cost is a compatibility change. The present write opens only the log, whose name adds 18 bytes, so where names may have 255 bytes, ledgers named with 163 to 237 bytes and a host's own logs named with 181 to 255 witness today and are refused until renamed. The range ending at 227 in the earlier review was that of the reviewed design, which could not have staged a longer one.
 
 ### Access of the files beside the log
 
@@ -275,12 +275,16 @@ Today one file, the log, keeps its mode and owner across appends. A staged file 
 
 Observed during design: on a log with mode 0600 and an access list that names one user, the mode reads 0640 although the list's group entry denies everything. A copy of that mode without the list gives the owning group read. A directory with a default list puts a list on each new file.
 
-- **Copy the mode bits and ignore lists (simplest).** It widens access in the observed case, against FR-030. Rejected.
-- **Never give group bits.** Safe, but a log that a service group reads would lose its readers. Rejected.
-- **Read the list with a direct system call.** Needs `unsafe`, which the workspace forbids. Rejected.
-- **Read it with `rustix`.** Chosen. It is a safe wrapper, `tempfile` already brings version 1.1.6 into `Cargo.lock`, and it is used on Linux only for one question: does the file carry a POSIX access list. With one, the new file is owner-only. The call was not compiled here; T002 confirms it. The dependency is a new runtime edge, which the house rules require to be justified: std cannot read an extended attribute.
+Also observed here: a new file in a directory with a default list carries a list although it is created with mode 0600. `system.posix_acl_access` answers `ENODATA` for a plain file on the ext4 worktree and temporary filesystem and `ENOTSUP` for a file under `/proc`; `system.nfs4_acl` answers `ENOTSUP` on both.
 
-Copying the list itself would preserve listed readers, at the price of writing access lists from parsed data. They are told to grant access instead. Other list schemes are not read and not exercised.
+- **Copy the mode bits and ignore lists.** It widens access in the observed case, against FR-030. Rejected.
+- **Always give owner bits only (simplest).** No list is read and no dependency is added. FR-030 requires the log's mode where a list can be ruled out, and a log that a service group reads would lose that reader on Linux. Rejected.
+- **Read the lists with a direct system call.** Needs `unsafe`, which the workspace forbids. Rejected.
+- **Read them with `rustix`.** Chosen. It is a safe wrapper, `tempfile` already brings version 1.1.6 into `Cargo.lock`, and it is used on Linux only to ask whether a file carries a list. The mode is copied only on a plain answer that it does not; every other answer and every other platform give owner bits. The call was not compiled here; T002 confirms it. The dependency is a new runtime edge, which the house rules require to be justified: std cannot read an extended attribute.
+
+**Which answer rules a list out.** Treating a filesystem that does not support the POSIX attribute as having no list, as the earlier design did, gives group bits where FR-030 requires owner-only, so it is rejected. The POSIX name alone may not be enough either: recalled from the kernel and not run here, an NFSv4 mount can answer `ENODATA` for it while the server's list applies. Asking `system.nfs4_acl` too costs one call. An allow list of filesystem types would be a second source of truth that goes stale and was rejected, with the stated limit that a filesystem which reports neither name while enforcing its own list is not detected.
+
+**macOS.** Removing an inherited entry, or reading whether one is there, needs `unsafe` or a further dependency, and refusing witnessed writes would stop witnessing on both released macOS builds. The design gives owner-only mode bits and documents the exception that FR-030 allows. Copying a list itself would preserve listed readers, at the price of writing access lists from parsed data; they are told to grant access instead.
 
 ### Batched witnessing
 
