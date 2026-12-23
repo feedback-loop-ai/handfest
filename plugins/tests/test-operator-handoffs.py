@@ -39,18 +39,14 @@ invoke, make_profile, write_profile = guidance.invoke, guidance.make_profile, gu
 run_installer, run_provision_block = guidance.run_installer, guidance.run_provision_block
 run_profile_py_direct, snapshot_tree, proxy_vector = guidance.run_profile_py_direct, guidance.snapshot_tree, guidance.proxy_vector
 
-PRINCIPAL = "ed25519:" + "11" * 32
-AGENT = "ed25519:" + "22" * 32
-OTHER = "ed25519:" + "33" * 32
+PRINCIPAL, AGENT, OTHER = ("ed25519:" + pair * 32 for pair in ("11", "22", "33"))
 IDS = ["sha256:" + digit * 64 for digit in "abc"]
 HARD_NAME = "-Va\"l\\ \u200cé $(x) `y` \\u0041"
-AT = "2028-02-29T23:59:59Z"
-AT_SECOND = 1835481599
-LAST_SECOND = 253402300799
+AT, AT_SECOND, LAST_SECOND = "2028-02-29T23:59:59Z", 1835481599, 253402300799
 
 ADAPTER = r'''#!/usr/bin/python3 -I
 """Inert recording adapter. Writers only receive synthetic fixture output."""
-import json, os, subprocess, sys
+import json, os, signal, sys
 REAL, BASE = @REAL@, @BASE@
 args = sys.argv[1:]
 key = args[0] if args else ""
@@ -58,10 +54,15 @@ if key == "preview-revocation":
     key = "timestamp" if args[1].startswith("--timestamp-only") else "render"
 with open(BASE + "/log", "a+", encoding="utf-8") as log:
     log.seek(0)
-    nth = 1 + sum(json.loads(line).get("key") == key for line in log)
+    past = [json.loads(line) for line in log]
+    nth = 1 + sum(entry.get("key") == key for entry in past)
     log.write(json.dumps({"key": key, "argv": args, "nth": nth}) + "\n")
 with open(BASE + "/control", encoding="utf-8") as stream:
     control = json.load(stream)
+for source, target in control.get("moves", {}).get(key, []):
+    os.rename(source, target)
+if key == "verify" and any(entry["key"] == "revoke" and "--ledger" in entry["argv"] for entry in past):
+    sys.exit("a recorded revocation applies")
 for rule in control["rules"]:
     if rule["key"] == key and rule.get("nth", nth) == nth and rule.get("arg", "") in " ".join(args):
         sys.stdout.buffer.write(bytes.fromhex(rule.get("stdout", "")))
@@ -73,6 +74,8 @@ if key in ("sign", "request", "revoke"):
         os.unlink(path)
     with open(path, "r+b" if not control.get("swap") else "xb") as out:
         out.write(bytes.fromhex(control["output"]))
+    if control.get("interrupt"):
+        os.kill(os.getppid(), signal.SIGINT)
     sys.exit(control["status"])
 if key == "keygen":
     with open(os.open(args[args.index("--out") + 1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
@@ -112,11 +115,11 @@ def block(text: str, name: str) -> str:
 class Home:
     """One real installation, provisioned for the adapter, with ordinary inputs."""
 
-    def __init__(self, base: Path, real: str, name: str = HARD_NAME, prefix: str = "sel ünt") -> None:
-        self.base, self.name = base, name
-        self.user, self.root = base / "user", base / prefix
+    def __init__(self, base: Path, real: str, name: str = HARD_NAME, selection: str = "sel ünt") -> None:
+        self.base, self.name, self.acts = base, name, {}
+        self.user, self.root = base / "user", Path(os.path.realpath(base / selection))
         self.user.mkdir()
-        done = run_installer(str(self.user), ["--handfest-home", str(self.root)])
+        done = run_installer(str(self.user), ["--handfest-home", f"{base}/{selection}"])
         assert done.returncode == 0, done.stderr
         self.skills = guidance.skill_paths(str(self.user))
         self.handoff = done.stdout.decode("utf-8")
@@ -136,7 +139,7 @@ class Home:
 
     def control(self, output: object = b"", status: int = 0, rules: list[dict[str, object]] | None = None, swap: bool = False) -> None:
         raw = output if isinstance(output, bytes) else json.dumps(output, ensure_ascii=False).encode("utf-8")
-        (self.base / "control").write_text(json.dumps({"output": raw.hex(), "status": status, "rules": rules or [], "swap": swap}))
+        (self.base / "control").write_text(json.dumps({"output": raw.hex(), "status": status, "rules": rules or [], "swap": swap, **self.acts}))
         (self.base / "log").write_text("")
 
     def log(self) -> list[dict[str, object]]:
@@ -162,9 +165,10 @@ import json, os, sys
 with open(@LOG@, "a", encoding="utf-8") as log:
     log.write(json.dumps(sys.argv) + "\n")
 if os.path.exists(@LOG@ + ".move"):
-    link, target = json.load(open(@LOG@ + ".move"))
-    os.unlink(link)
-    os.symlink(target, link)
+    command, source, target = json.load(open(@LOG@ + ".move"))
+    if sys.argv[1] == command:
+        os.unlink(@LOG@ + ".move")
+        os.rename(source, target)
 if sys.argv[1:2] in (["fmt"], ["audit"], ["keyid"], ["verify"]):
     os.execv(@REAL@, [@REAL@, *sys.argv[1:]])
 '''
@@ -224,6 +228,10 @@ class Model:
         done = self.bash(f"{seed}if {call}; then rc=0; else rc=$?; fi\n{report}exit $rc", strict=strict, before=before)
         words = done.stdout.decode("utf-8").split("\0")[:-1]
         return done.stderr.decode("utf-8").strip(), str(done.returncode), dict(zip(words[::2], words[1::2]))
+
+    def exchange(self, command: str, source: Path, target: Path) -> None:
+        """Move one prepared entry into place while the next such call runs."""
+        Path(f"{self.log}.move").write_text(json.dumps([command, str(source), str(target)]))
 
     def calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -409,7 +417,8 @@ def test_root_aliases(base: Path, real: str) -> None:
     way.symlink_to(target)
     bound = Model(base, real, root=target, spelling=way)
     assert bound.probe("handfest_load_public")[1] == "0"
-    Path(f"{bound.log}.move").write_text(json.dumps([str(way), str(other.root)]))
+    (selected.base / "next way").symlink_to(other.root)
+    bound.exchange("fmt", selected.base / "next way", way)
     for calls in (1, 0):  # moved during the first parser call, then already moved
         assert bound.probe("handfest_load_public") == ("reader.root.identity", "1", {}) and (len(bound.calls()) > 0) == bool(calls)
     ok("SC-007 retargeted profile aliases keep the selected bytes and a moved trusted traversal stops lookup")
@@ -498,15 +507,6 @@ def test_anchored_operands(base: Path, real: str) -> None:
     ok("SC-003 physical parent operands with dash, tab, alias, companion and agent controls")
 
 
-def test_reader_operations(handfest_bin: str) -> None:
-    parts = (test_operation_matrix, test_operation_arguments, test_first_use_companions, test_restricted_framing, test_anchored_operands, test_physical_bytes, test_root_aliases, test_diagnostics)
-    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=4) as pool:
-        for number, part in enumerate(parts):
-            (Path(td) / str(number)).mkdir()
-        for future in [pool.submit(part, Path(td) / str(number), handfest_bin) for number, part in enumerate(parts)]:
-            future.result()
-
-
 CAPTURED: list[dict[str, object]] = []
 START, END = "2026-11-24T17:00:00Z", "2026-11-25T01:00:00Z"
 START_SECOND, END_SECOND = 1795539600, 1795568400
@@ -518,8 +518,11 @@ REVOKERS = {"key": (OTHER, ["--target-key", OTHER]), "digest": (IDS[0], ["--targ
 class Desk:
     """One provisioned home with a draft, a three-file chain and a socket for writer trials."""
 
-    def __init__(self, base: Path, real: str, name: str = HARD_NAME) -> None:
-        self.home = Home(Path(tempfile.mkdtemp(prefix="d", dir=base)), real, name)
+    def __init__(self, base: Path, real: str, name: str = HARD_NAME, selection: str = "sel ünt") -> None:
+        place = Path(tempfile.mkdtemp(prefix="d", dir=base))
+        (place / "real" / "deep").mkdir(parents=True)
+        (place / "way").symlink_to(place / "real" / "deep")
+        self.home = Home(place, real, name, selection)
         self.mandates, self.words = self.home.mandates, draft_text(name)
         (self.mandates / "draft.hf").write_text(self.words, encoding="utf-8")
         for leaf_file in ("root", "mid", "leaf"):
@@ -809,14 +812,12 @@ def test_races(base: Path, real: str) -> None:
     """Late occupants, a substituted sibling and uncertain publication are preserved and never retried."""
     desk = Desk(base, real)
     target = desk.mandates / "out.json"
-    late = '        pending.uncertain = True\n        if prior is None:\n            try:\n'
-    occupy = ((late, late + '                os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent))\n'),)
     broken = (("        require(snapshot(parent, name) == (ident(pending.st)", "        require(False and snapshot(parent, name) == (ident(pending.st)"),)
     for route, record in KINDS:
         case = desk.case(route, record=record)
         ledger = ["operator.ledger.unreconciled"] * record
         writer = "revoke" if record else "sign"
-        for code, options, left in (("operator.destination.occupied", {"changes": occupy}, b""), ("operator.publication.uncertain", {"changes": broken}, None),
+        for code, options, left in (("operator.destination.occupied", {"changes": (OCCUPY,)}, b""), ("operator.publication.uncertain", {"changes": broken}, None),
                                     ("operator.destination.changed", {"on_prompt": lambda _: target.write_bytes(b"late")}, b"late")):
             target.unlink(missing_ok=True)
             found = desk.run(case, **options)
@@ -833,6 +834,10 @@ def test_races(base: Path, real: str) -> None:
         (desk.mandates / kept).unlink()
         desk.succeeds(case)
     ok("SC-005 late occupants, substituted siblings and uncertain readback keep every file and report the ledger separately")
+
+
+LATE = "        REACHED.append(UNCERTAIN)\n        if prior is None:\n            try:\n"
+OCCUPY = (LATE, LATE + "                os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent))\n")
 
 
 def test_changed_inputs(base: Path, real: str) -> None:
@@ -966,6 +971,8 @@ def test_procedure_arguments(base: Path, real: str) -> None:
     refusals += [("operator.target.invalid", (key[0], [*key[1], "--target-mandate", IDS[0]], key[2])),
                  ("operator.target.invalid", (key[0], [word for word in key[1] if word not in ("--target-key", OTHER)], key[2])),
                  ("operator.target.invalid", (key[0], [*key[1], "--by-name=" + desk.home.name], key[2]))]
+    chain = desk.case("file")
+    refusals.append(("operator.target.invalid", (chain[0], ["leaf.signed.json" if word == "out.json" else word for word in chain[1]] + ["--replace"], chain[2])))
     for code, extra in (("setup.reader-name.reserved", ["--key", str(record)]), ("setup.reader-name.reserved", ["--key", str(desk.home.base / "route")]),
                         ("setup.reader-name.reserved", ["--key", "relative.json"]), ("operator.signer.invalid", ["--ssh-key", "/k"]),
                         ("operator.signer.invalid", ["--key", "/k", "--key", "/k"]), ("operator.signer.invalid", ["--key"]),
@@ -1022,11 +1029,10 @@ def test_drafts(base: Path, real: str) -> None:
     target.unlink()
     refused("operator.destination.refused", None, draft(words, "--replace"))
     garbage = words.replace(b"LIMIT 5 calls", b"LIMIT many calls")
-    refused("operator.format.refused", garbage, draft(garbage), 1)
+    refused("operator.format.refused\noperator.publication.uncertain", garbage, draft(garbage), 1)
+    assert draft(words, "--replace").status == 0 and target.read_bytes() == words, "the documented repeat corrects the draft"
     target.unlink()
-    late = '        pending.uncertain = True\n        if prior is None:\n            try:\n'
-    occupy = ((late, late + '                os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent))\n'),)
-    refused("operator.destination.occupied", b"", draft(changes=occupy))
+    refused("operator.destination.occupied", b"", draft(changes=(OCCUPY,)))
     target.unlink()
     for old, new in (("                count = os.write(self.fd, rest)\n", "                count = os.write(self.fd, rest) if len(rest) == len(data) and not os.write(self.fd, b'') else 0\n                count = 0\n"),
                      ("            require(self.read() == data)\n", "            require(self.read() == data + b'x')\n")):
@@ -1061,18 +1067,21 @@ for words, status, text in answers.get(name, []):
 '''
 
 
+GO_ON = "[[ $? == 0 ]] || exit 1\n"  # the harness goes on only after a block that succeeded
+
+
 def guide_block(snippet: str) -> str:
     """Return the one published shell block that holds a snippet."""
     found = [text for text in re.findall(r"^ *```bash\n(.*?)^ *```$", QUICKSTART_DOC.read_text(encoding="utf-8"), re.M | re.S) if snippet in text]
     assert len(found) == 1, f"expected one published block with {snippet!r}, got {len(found)}"
-    return found[0]
+    return found[0] + GO_ON
 
 
 class Bench(Desk):
     """A desk that also loads the published adoption checks and uses recorded stand-ins."""
 
-    def __init__(self, base: Path, real: str, name: str = "Valentin \"V\" ü") -> None:
-        super().__init__(base, real, name)
+    def __init__(self, base: Path, real: str, name: str = "Valentin \"V\" ü", selection: str = "sel ünt") -> None:
+        super().__init__(base, real, name, selection)
         self.adoption = block(QUICKSTART_DOC.read_text(encoding="utf-8"), "HANDFEST_ADOPT_PY")
         self.stand_ins = self.home.base / "bin"
         self.stand_ins.mkdir()
@@ -1176,7 +1185,7 @@ def test_witnessed_first_use(base: Path, real: str) -> None:
     """The published witnessed example creates one distinct ledger after its own consent, or nothing."""
     bench = Bench(base, real)
     (bench.mandates / "demo-root.signed.json").write_text("{}\n")
-    published = "reviewed_root_id=$1\nhandfest_load_public || exit 1\n" + guide_block("handfest_first_evaluation witness").split("witnessed_ledger=")[0]
+    published = "reviewed_root_id=$1\nhandfest_load_public || exit 1\n" + guide_block("handfest_first_evaluation witness").split(" &&\n\nwitnessed_ledger=")[0]
     one, target = rule("verify", None, ONE_HOP), bench.root / "state" / "witnessed-ledger.sqlite"
     before = snapshot_tree(bench.root)
     found = bench.passes(published, (IDS[0],), rules=(one,))
@@ -1478,7 +1487,7 @@ def test_sources_and_sockets(base: Path, real: str) -> None:
             assert bench.do(pick).refusal in ("setup.reader-name.reserved", "setup.file.invalid"), kind
         else:
             bench.stops("adoption.signer.invalid", pick, (flag, "12345"))
-        run = guide_block("handfest_check_socket || exit 1\nhandfest_choose_signer || exit 1") + guide_block("approver_command=(")
+        run = guide_block("handfest_check_socket &&\nhandfest_choose_signer") + guide_block("approver_command=(")
         write_profile(str(bench.root), {**bench.home.profile, "signer_kind": kind, "signer_hint": str(hint)})
         prepare = 'handfest_approver_bin=$1\n'
         program = bench.stand_ins / "handfest-approver"
@@ -1496,9 +1505,9 @@ def test_live_mandates(base: Path, real: str) -> None:
     shared.mkdir()
     agent.write_text("inert\n")
     head = 'private_files=("$2" "$3")\nSTAGING_DIR=$1\nhandfest_socket=$4\nhandfest_load_public || exit 1\n'
-    clock = "\nVALID_FROM=" + START + " VALID_UNTIL=" + END + "\n"
+    clock = "\nVALID_FROM=" + START + " VALID_UNTIL=" + END + " &&\n"
     filesystem = re.sub(r"^mkdir .*\n", "", guide_block("live-fs-draft.hf live-fs.signed.json <<"), flags=re.M)
-    assert filesystem.count("VALID_FROM=\"$(date") == 1 and filesystem.count("|| exit 1") >= 6
+    assert filesystem.count("VALID_FROM=\"$(date") == 1 and filesystem.count("&&\n") >= 6
     routes = {"live-fs": filesystem.replace("handfest_draft live-fs", clock + "handfest_draft live-fs"),
               "github": clock + guide_block("github-draft.hf github-merge.signed.json <<"), "claude": clock + guide_block("claude-write-draft.hf claude-write.signed.json <<")}
     names = {"live-fs": ("fs.file.read", "path", f"{shared}/*"), "github": ("git.pr.merge", "repo", "handfest-staging"), "claude": ("fs.file.write", "path", f"{shared}/notes.txt")}
@@ -1523,7 +1532,7 @@ def test_live_mandates(base: Path, real: str) -> None:
         broken = published.replace("LIMIT 5 calls", "LIMIT five calls")
         for clean in (bench.root / "staging-fs-policy-map.json", bench.root / "claude-write-policy-map.json"):
             clean.unlink(missing_ok=True)
-        bench.stops("operator.format.refused", head + broken, operands)
+        bench.stops("operator.format.refused\noperator.publication.uncertain", head + broken, operands)
         assert not bench.acted("request"), "a draft that does not format is never requested"
         if name != "github":
             (shared / "link").symlink_to(agent)
@@ -1541,8 +1550,13 @@ def check_hook_operands(bench: Bench, settings: Path, policy: Path, chain: Path)
         path.write_text("{}\n")
     direct = 'handfest_prepare_hook "$@" && printf "%s\\n" "${handfest_hook_env[@]}"'
     assert f"HANDFEST_CHAIN={chains[0]}:{chain}" in bench.passes(direct, (settings, policy, chains[0], chain)).out.decode()
-    for order in ((chains[1],), (chains[0], chains[1]), (chain, chain.parent.parent / "policy-map.json"), ()):
-        assert not bench.do(direct, (settings, policy, *order)).out
+    for path in (chains[0], policy):
+        shutil.copy2(path, bench.home.base / path.name)
+    for order in ((chains[1],), (chains[0], chains[1]), (bench.home.base / chains[0].name,), (chain, bench.home.base / chains[0].name)):
+        bench.stops("adoption.hook.chain", direct, (settings, policy, *order))
+    for wrong in (bench.home.base / policy.name, bench.root / "profile.json", f"{bench.root}/mandates/../{policy.name}"):
+        bench.stops("adoption.hook.policy", direct, (settings, wrong, chain))
+    assert bench.do(direct, (settings, policy)).status == 1
     trimmed = Path(f"{bench.home.adapter} ")
     shutil.copy2(bench.home.adapter, trimmed)
     (bench.root / "profile-reader.v1.confirmed").unlink()
@@ -1623,6 +1637,9 @@ def test_hook_environment(base: Path, real: str) -> None:
     ok("SC-005 published hook environment, current clock, stale clock controls, every upstream failure and colon or trimmed paths")
 
 
+OTHER_COMMANDS = ("ExecCondition", "ExecStartPre", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost")
+
+
 def test_service_adoption(base: Path, real: str) -> None:
     """Only a published, reloaded and exactly matching unit reaches one activation."""
     bench = Bench(base, real)
@@ -1632,15 +1649,15 @@ def test_service_adoption(base: Path, real: str) -> None:
     edited = bench.home.base / "edited unit"
     vector = [str(approver), "--socket", str(bench.root / "state/approver.sock"), "--key", str(bench.home.signer), "--prompt", "auto"]
     edited.write_text("[Service]\nExecStart=" + " ".join(f'"{word}"' for word in vector) + "\n")
-    procedure = "handfest_approver_bin=$1 unit_edited=$2\n" + guide_block("handfest_check_socket || exit 1\nhandfest_choose_signer || exit 1")
+    procedure = "handfest_approver_bin=$1 unit_edited=$2\n" + guide_block("handfest_check_socket &&\nhandfest_choose_signer")
     procedure += guide_block('unit_source="') + guide_block("unit_expected=(") + guide_block("handfest_publish_file \"$HOME\" .config/systemd/user")
-    procedure += guide_block("systemctl --user daemon-reload") + guide_block("handfest_check_unit \"$handfest_file\" \"${unit_expected[@]}\" || exit 1\nhandfest_consent")
+    procedure += guide_block("systemctl --user daemon-reload") + guide_block("handfest_check_unit \"$handfest_file\" \"${unit_expected[@]}\" &&\nhandfest_consent")
 
     def loaded(active: str, start: object = None, **change: object) -> None:
         facts = {"LoadState": "loaded", "FragmentPath": str(unit), "NeedDaemonReload": False, "Names": [unit.name], "DropInPaths": [], "ActiveState": active, **change}
         command = [[vector[0], vector, False, 0, 0, 0, 0, 0, 0, 0]] if start is None else start
         lines = lambda values: "".join(json.dumps({"type": "x", "data": value}) + "\n" for value in values)
-        extra = [facts.pop(name, []) for name in ("ExecCondition", "ExecStartPre", "ExecStartPost")]
+        extra = [facts.pop(name, []) for name in OTHER_COMMANDS]
         bench.answers = {"busctl": [("LoadUnit", 0, lines([["/org/unit"]])), ("Unit LoadState", 0, lines(facts.values())), ("Service ExecStart", 0, lines([command, *extra]))]}
 
     def activations() -> list[str]:
@@ -1655,7 +1672,7 @@ def test_service_adoption(base: Path, real: str) -> None:
     changed = [vector[:place] + ["/decoy"] + vector[place + 1:] for place in range(len(vector))] + [vector[:-1], [*vector, "--ready"]]
     wrong = [dict(start=[[words[0], words, False]]) for words in changed]
     wrong += [dict(start=[]), dict(start=[[vector[0], vector, False]] * 2), dict(start=[[vector[0], vector, True]]), dict(DropInPaths=["/run/override.conf"]),
-              dict(FragmentPath="/decoy"), dict(NeedDaemonReload=True), dict(Names=[unit.name, "alias.service"]), dict(LoadState="not-found"), dict(ExecStartPre=[["/x", ["/x"], False]])]
+              *({name: [["/x", ["/x"], False]]} for name in OTHER_COMMANDS), dict(FragmentPath="/decoy"), dict(NeedDaemonReload=True), dict(Names=[unit.name, "alias.service"]), dict(LoadState="not-found")]
     for change in wrong:
         for active in ("inactive", "active"):
             loaded(active, **change)
@@ -1794,6 +1811,9 @@ def test_two_hosts(base: Path, real: str) -> None:
     inode = installed.stat().st_ino
     remote.passes(receive, (digest, key, line))
     assert installed.stat().st_ino == inode, "identical bytes are reused"
+    installed.parent.chmod(0o755)
+    remote.stops("adoption.public.invalid", receive, (digest, key, line))
+    installed.parent.chmod(0o700)
     installed.write_bytes(twin)
     remote.stops("adoption.public.invalid", receive, (digest, key, line))
     assert installed.read_bytes() == twin and not remote.acted("init"), "a different record is never replaced"
@@ -1832,27 +1852,6 @@ def typed_path(path: object) -> bytes:
     return b"%d\n%s.\n" % (len(data), b"".join(data[at:at + 64].hex().encode() + b"\n" for at in range(0, len(data), 64)))
 
 
-def test_transfer_roles(base: Path, real: str) -> None:
-    """Every role shows one decoded path and needs an answer typed after its prompt."""
-    skill = Home(base, real).skills["codex"].read_text(encoding="utf-8")
-    odd = base / "odd \x15 'dir'\t"
-    odd.mkdir()
-    (odd / "-file\t.pub").write_text("inert\n")
-    plain = base / "plain 'dir' ü"
-    plain.mkdir()
-    for role, path in (("home", plain), ("checkout", plain), ("binary", Path(real)), *((role, odd / "-file\t.pub") for role in ("principal", "agent", "draft", "destination"))):
-        record = invoke(skill, 'handfest_encode_path "$1"', base, str(path)).stdout
-        assert record == typed_path(path)
-        after = 'handfest_capture_identity "$handfest_path" && printf %s "$handfest_captured_id"' if role == "binary" else 'printf %s "$handfest_path"'
-        command = f"unset handfest_home handfest_root_id\nhandfest_receive_path {role} && {after}"
-        for typed_ahead in (b"CONFIRM\n", b"CON"):
-            status, data, _ = guidance.terminal_invocation(skill, command, record + typed_ahead, b"\x04")
-            assert status and not data, (role, typed_ahead)
-        status, data, shown = guidance.terminal_invocation(skill, command, record)
-        assert status == 0 and data.decode() == (capture_bin_id(real) if role == "binary" else str(path)) and json.dumps(str(path)).encode() in shown, role
-    ok("SC-002 seven transfer roles with typed-ahead answers discarded and one fresh confirmation each")
-
-
 def test_refresh(base: Path, real: str) -> None:
     """A guided refresh or legacy upgrade needs the active policy, runs the confirmed installer once and keeps that policy."""
     bench = Bench(base, real)
@@ -1863,7 +1862,7 @@ def test_refresh(base: Path, real: str) -> None:
     (decoy / "way").symlink_to(trusted / "docs")
     checkout, policy = f"{decoy}/way/..", bench.root / "policy-map.json"
     policy.write_bytes(b'{"tools":{"kept":{"action":"a.b","resource_kind":"k"}}}\n')
-    kept, block_ = policy.read_bytes(), guide_block("handfest_refresh || exit 1")
+    kept, block_ = policy.read_bytes(), guide_block("&&\nhandfest_refresh")
     legacy = guide_block("unset handfest_root_id") + block_
     assigned, bound = "\n".join(bench.program.split("\n")[:2]) + "\n", bench.program
     environment = {"HANDFEST_HOME": "/decoy", "CDPATH": str(base)}
@@ -1911,7 +1910,7 @@ def test_setup_options(base: Path, real: str) -> None:
     keys.mkdir(mode=0o700)
     for name in ("card.pub", "cred.json", "only-handle"):
         (keys / name).write_text("inert\n")
-    receive = guide_block("handfest_receive_path principal || exit 1")
+    receive = guide_block("handfest_receive_path principal &&")
     other = receive.replace("anchor_file ssh", "anchor_file principal")
     known = (rule("keyid", None, b"ssh-sk-ed25519:00\n"),)
 
@@ -1982,10 +1981,10 @@ def test_demo_steps(base: Path, real: str) -> None:
 
 def main() -> int:
     handfest_bin = guidance.locate_handfest_bin()
-    test_reader_operations(handfest_bin)
-    first = (test_writer_routes, test_validity_vectors, test_writer_outputs, test_output_controls, test_previews, test_replacements, test_races, test_changed_inputs,
+    first = (test_operation_matrix, test_operation_arguments, test_first_use_companions, test_restricted_framing, test_anchored_operands, test_physical_bytes, test_root_aliases,
+             test_diagnostics, test_writer_routes, test_validity_vectors, test_writer_outputs, test_output_controls, test_previews, test_replacements, test_races, test_changed_inputs,
              test_chain_results, test_procedure_arguments, test_drafts, test_gate_sequence, test_witnessed_first_use, test_first_writes, test_client_configurations,
-             test_refresh, test_transfer_roles, test_setup_options, test_demo_steps, test_destinations, test_isolation, test_sources_and_sockets, test_live_mandates,
+             test_refresh, test_setup_options, test_demo_steps, test_destinations, test_isolation, test_sources_and_sockets, test_live_mandates,
              test_hook_environment, test_service_adoption, test_codex_configurations, test_two_hosts, test_installed_copies)
     with tempfile.TemporaryDirectory(prefix="h") as td, ThreadPoolExecutor(max_workers=4) as pool:
         folders = [Path(tempfile.mkdtemp(dir=td)) for _ in first]

@@ -29,14 +29,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${HOME:-}" ]] || { echo "error: HOME must be set" >&2; exit 1; }
-[[ "$HOME" == /* ]] || { echo "error: HOME must be absolute" >&2; exit 1; }
-[[ -n "$HANDFEST_HOME" ]] || HANDFEST_HOME="${HOME}/.handfest"
-
-if [[ "$HANDFEST_HOME" != /* ]]; then
+# A relative HOME or selection starts at the invocation directory.
+if [[ "$HOME" != /* || "${HANDFEST_HOME:-/}" != /* ]]; then
   _hf_cwd_s="$(pwd && printf '.')"
   _hf_cwd="${_hf_cwd_s%$'\n.'}"
-  HANDFEST_HOME="${_hf_cwd%/}/${HANDFEST_HOME}"
 fi
+[[ "$HOME" == /* ]] || HOME="${_hf_cwd%/}/${HOME}"
+[[ -n "$HANDFEST_HOME" ]] || HANDFEST_HOME="${HOME}/.handfest"
+[[ "$HANDFEST_HOME" == /* ]] || HANDFEST_HOME="${_hf_cwd%/}/${HANDFEST_HOME}"
 
 while [[ "$HANDFEST_HOME" != / && "$HANDFEST_HOME" == */ ]]; do HANDFEST_HOME="${HANDFEST_HOME%/}"; done
 case "$HOME" in
@@ -322,9 +322,9 @@ evidence_state() {
   [[ -d "$HANDFEST_HOME" ]] || { echo absent; return 0; }
   CDPATH= cd -P -- "$HANDFEST_HOME" 2>/dev/null || { echo other; return 0; }
   if [[ ! -L "$1" && ! -e "$1" ]]; then echo absent; return 0; fi
-  if [[ ! -L "$1" && -f "$1" && -O "$1" ]]; then
-    meta="$(stat -c '%a:%h:%s' -- "$1" 2>/dev/null || stat -f '%Mp%Lp:%l:%z' -- "$1" 2>/dev/null)" || meta=""
-    case "$meta" in 644:1:0|0644:1:0) echo valid; return 0 ;; esac
+  if [[ ! -L "$1" && -f "$1" ]]; then
+    meta="$(stat -c '%a:%h:%s:%u' -- "$1" 2>/dev/null || stat -f '%Mp%Lp:%l:%z:%u' -- "$1" 2>/dev/null)" || meta=""
+    case "$meta" in "644:1:0:$EUID"|"0644:1:0:$EUID") echo valid; return 0 ;; esac
   fi
   echo other
 }
@@ -360,7 +360,7 @@ GUIDE_SRC="${SCRIPT_DIR%/*}/docs/guides/quickstart.md"
 PROCEDURE_BEGIN='<!-- HANDFEST_OPERATOR_PROCEDURE_BEGIN -->'
 PROCEDURE_END='<!-- HANDFEST_OPERATOR_PROCEDURE_END -->'
 # SHA-256 of the reviewed procedure between those two lines. Change it only with a reviewed text.
-PROCEDURE_SHA256='dde8797de1e1bb387c1d20a9c6cea311142c02870202491e44caa198a4bdb71a'
+PROCEDURE_SHA256='32e1282da46f775e2297d1ca4552c8e4c560820c1a2fc9f514a0167ef5abbeb7'
 capture_source() {
   local src="$1" copy="$2"
   [[ ! -L "$src" && -f "$src" && -r "$src" && "$(stat_nlink "$src")" == 1 ]] || refuse_installation installer.source.invalid

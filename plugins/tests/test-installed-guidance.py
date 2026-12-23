@@ -34,14 +34,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INSTALLER = REPO_ROOT / "plugins" / "install.sh"
-READER_SOURCE = REPO_ROOT / "plugins" / "profile-reader.bash"
-HOOK_SCRIPT = REPO_ROOT / "plugins" / "claude-code" / "hooks" / "pre-tool-use.sh"
-AGY_SKILL_SRC = REPO_ROOT / "plugins" / "agy" / "SKILL.md"
-CLAUDE_SKILL_SRC = REPO_ROOT / "plugins" / "claude-code" / "SKILL.md"
-PLUGINS_README = REPO_ROOT / "plugins" / "README.md"
-CODEX_README = REPO_ROOT / "plugins" / "codex" / "README.md"
-DSH_README = REPO_ROOT / "plugins" / "dsh" / "README.md"
+INSTALLER, READER_SOURCE, AGY_SKILL_SRC, CLAUDE_SKILL_SRC, PLUGINS_README, CODEX_README, DSH_README = (REPO_ROOT / "plugins" / name for name in (
+    "install.sh", "profile-reader.bash", "agy/SKILL.md", "claude-code/SKILL.md", "README.md", "codex/README.md", "dsh/README.md"))
 QUICKSTART_DOC = REPO_ROOT / "docs" / "guides" / "quickstart.md"
 
 FORBIDDEN_DISPLAY_CHARS = [0x061C, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2066, 0x206A)]
@@ -128,11 +122,8 @@ def decode_systemd_quoted(raw: str) -> str:
 
 
 def assert_no_raw_terminal_controls(text: str, label: str) -> None:
-    for ch in text:
-        cp = ord(ch)
-        if cp in (0x09, 0x0A):
-            continue
-        assert not (cp < 0x20 or cp == 0x7F or 0x80 <= cp <= 0x9F), (f"raw control U+{cp:04X} found in {label}")
+    found = re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", text)
+    assert not found, f"raw control U+{ord(found[0]):04X} found in {label}"
 
 
 def extract_common_reader_from_installer() -> str:
@@ -166,27 +157,12 @@ def cli_absolutize_lexical(path_str: str, cwd: str) -> str:
     return "/" + os.path.normpath(os.path.join(cwd, path_str)).lstrip("/")
 
 
-def make_profile(
-    root: str,
-    principal_name: str = "Valentin",
-    principal_key_id: str = "ssh-sk-ed25519:" + "11" * 32,
-    signer_kind: str = "ssh-sk",
-    signer_hint: str | None = None,
-    agent_name: str = "agent-custom",
-    agent_key_id: str = "ed25519:" + "22" * 32,
-) -> dict[str, str]:
-    return {
-        "schema": "handfest.profile/v1",
-        "principal_name": principal_name,
-        "principal_key_id": principal_key_id,
-        "signer_kind": signer_kind,
-        "signer_hint": signer_hint if signer_hint is not None else os.path.join(root, "id_ed25519_sk.pub"),
-        "agent_name": agent_name,
-        "agent_key_id": agent_key_id,
-        "mandates_dir": os.path.join(root, "mandates"),
-        "ledger_path": os.path.join(root, "state", "handfest-ledger.sqlite"),
-        "policy_map_path": os.path.join(root, "policy-map.json"),
-    }
+def make_profile(root: str, principal_name: str = "Valentin", principal_key_id: str = "ssh-sk-ed25519:" + "11" * 32, signer_kind: str = "ssh-sk",
+                 signer_hint: str | None = None, agent_name: str = "agent-custom", agent_key_id: str = "ed25519:" + "22" * 32) -> dict[str, str]:
+    paths = {"mandates_dir": "mandates", "ledger_path": "state/handfest-ledger.sqlite", "policy_map_path": "policy-map.json"}
+    return {"schema": "handfest.profile/v1", "principal_name": principal_name, "principal_key_id": principal_key_id, "signer_kind": signer_kind,
+            "signer_hint": signer_hint if signer_hint is not None else os.path.join(root, "id_ed25519_sk.pub"), "agent_name": agent_name,
+            "agent_key_id": agent_key_id, **{field: os.path.join(root, relative) for field, relative in paths.items()}}
 
 
 def write_profile(root: str, prof: dict[str, str]) -> Path:
@@ -196,25 +172,15 @@ def write_profile(root: str, prof: dict[str, str]) -> Path:
     return p
 
 
-def run_installer(
-    fake_home: str,
-    args: list[str] | None = None,
-    env_override: dict[str, str | None] | None = None,
-    cwd: str | None = None,
-    installer_path: Path = INSTALLER,
-) -> subprocess.CompletedProcess[bytes]:
+def run_installer(fake_home: str, args: list[str] | None = None, env_override: dict[str, str | None] | None = None, cwd: str | None = None,
+                  installer_path: Path = INSTALLER) -> subprocess.CompletedProcess[bytes]:
     env = {k: v for k, v in os.environ.items() if k not in ("HANDFEST_HOME", "CDPATH")}
     env = {k: v for k, v in {**env, "HOME": fake_home, **(env_override or {})}.items() if v is not None}
     return subprocess.run(["bash", str(installer_path), *(args or [])], cwd=cwd or str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def skill_paths(fake_home: str) -> dict[str, Path]:
-    h = Path(fake_home)
-    return {
-        "agy": h / ".gemini" / "config" / "skills" / "handfest" / "SKILL.md",
-        "claude": h / ".claude" / "skills" / "handfest" / "SKILL.md",
-        "codex": h / ".codex" / "skills" / "handfest" / "SKILL.md",
-    }
+    return {tool: Path(fake_home, folder, "skills/handfest/SKILL.md") for tool, folder in (("agy", ".gemini/config"), ("claude", ".claude"), ("codex", ".codex"))}
 
 
 def proxy_operands(entry: dict[str, object]) -> dict[str, object]:
@@ -238,28 +204,20 @@ def decode_templates(hf_home: str) -> dict[str, object]:
 
 def check_skill_semantics(skill_text: str, expected_home: str, expected_root_id: str | None = None) -> list[str]:
     """Compare a skill's front matter, prose, and prelude binding against expected_home."""
-    errors: list[str] = []
     fm = re.match(r"^---\n(.*?)\n---\n", skill_text, re.S)
     if not fm:
         return ["missing YAML front matter"]
-    desc_m = re.search(r"^description:\s*(.+)$", fm.group(1), re.M)
-    if not desc_m:
-        errors.append("missing front matter description")
-    elif "~/.handfest/profile.json" in desc_m.group(1):
-        errors.append("front matter description hardcodes ~/.handfest/profile.json")
-    body = skill_text[fm.end() :]
-    if "handfest_home=" not in body:
-        errors.append("missing handfest_home assignment in skill body")
-    else:
-        got_home, got_id = extract_rendered_assignments(body)
-        if got_home != expected_home:
-            errors.append(f"handfest_home mismatch: {got_home!r} != {expected_home!r}")
-        if expected_root_id is not None and got_id != expected_root_id:
-            errors.append(f"handfest_root_id mismatch: {got_id!r} != {expected_root_id!r}")
-    for name in ("mandates", "state"):
-        if re.search(rf"(?<!or )(?<!consult )~/.handfest/{name}/", body):
-            errors.append(f"skill body hardcodes ~/.handfest/{name}/")
-    return errors
+    desc_m, body = re.search(r"^description:\s*(.+)$", fm.group(1), re.M), skill_text[fm.end() :]
+    got_home, got_id = extract_rendered_assignments(body) if "handfest_home=" in body else (None, expected_root_id)
+    checks = {
+        "missing front matter description": not desc_m,
+        "front matter description hardcodes ~/.handfest/profile.json": bool(desc_m) and "~/.handfest/profile.json" in desc_m.group(1),
+        "missing handfest_home assignment in skill body": got_home is None,
+        f"handfest_home mismatch: {got_home!r} != {expected_home!r}": got_home not in (None, expected_home),
+        f"handfest_root_id mismatch: {got_id!r} != {expected_root_id!r}": expected_root_id not in (None, got_id),
+        **{f"skill body hardcodes ~/.handfest/{name}/": bool(re.search(rf"(?<!or )(?<!consult )~/.handfest/{name}/", body)) for name in ("mandates", "state")},
+    }
+    return [error for error, found in checks.items() if found]
 
 
 def snapshot_tree(root: Path) -> dict[str, tuple[int, bytes | str]]:
@@ -631,15 +589,8 @@ def reader_program(name: str = "READER") -> str:
     return library[0] + program[0]
 
 
-def run_profile_py_direct(
-    profile_path: str,
-    handfest_bin: str,
-    root_id: str,
-    bin_id: str,
-    cwd: str,
-    extra_env: dict[str, str] | None = None,
-    operation: tuple[str, ...] = ("ordinary",),
-) -> subprocess.CompletedProcess[bytes]:
+def run_profile_py_direct(profile_path: str, handfest_bin: str, root_id: str, bin_id: str, cwd: str, extra_env: dict[str, str] | None = None,
+                          operation: tuple[str, ...] = ("ordinary",)) -> subprocess.CompletedProcess[bytes]:
     cmd = [sys.executable, "-I", "-", profile_path, handfest_bin, root_id, bin_id, *operation]
     return subprocess.run(cmd, input=reader_program().encode("utf-8"), cwd=cwd, env={**os.environ, **(extra_env or {})}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
 
@@ -1390,7 +1341,7 @@ def test_source_refusals(base: Path) -> None:
     begin, end = PROCEDURE_BEGIN.encode() + b"\n", PROCEDURE_END.encode() + b"\n"
     cases = [("installer.source.invalid", guide, Path.unlink), ("installer.source.invalid", reader, Path.unlink),
              ("installer.source.invalid", guide, relink), ("installer.source.invalid", reader, lambda p: os.link(p, p.with_suffix(".twin"))),
-             ("installer.source.invalid", "docs/guides", relink), ("installer.source.framing", guide, edit(begin, b"")),
+             *(("installer.source.invalid", folder, relink) for folder in ("docs", "docs/guides")), ("installer.source.framing", guide, edit(begin, b"")),
              ("installer.source.framing", guide, edit(end, begin)), ("installer.source.framing", guide, edit(end, end + begin + end)),
              ("installer.source.framing", agy, edit(PROCEDURE_SLOT.encode() + b"\n", b"")),
              ("installer.source.framing", agy, edit(b"# HANDFEST_COMMON_PROFILE_READER\n", b"# HANDFEST_COMMON_PROFILE_READER\n" * 2)),
@@ -1459,6 +1410,58 @@ def test_installer_inputs() -> None:
             for tools, status in ((kept, 127), ((*kept, removed), 0)):
                 done = run_installer(td, ["--handfest-home", f"{td}/partial {removed}"], {"PATH": toolbox(Path(td), *tools)})
                 assert done.returncode == status and bool(done.stdout) == (status == 0), (removed, done)
+
+
+def stand_in(base: Path, tool: str, body: str) -> dict[str, str]:
+    """Return a PATH whose one tool runs this Bash body, with the host tool in $real."""
+    box = Path(toolbox(base, *(name for name in (*TOOLS, "sha256sum") if name != tool)))
+    (box / tool).write_text(f'#!/bin/bash\nreal={shutil.which(tool, path="/usr/bin:/bin")}\n{body}\nexec "$real" "$@"\n')
+    (box / tool).chmod(0o755)
+    return {"PATH": str(box)}
+
+
+def test_installer_races() -> None:
+    """Each late change stops at its own guard, and the documented recovery of an unfinished evidence file works."""
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        user, home, script, aside = base / "user", base / "home", copy_sources(base), base / "aside"
+        for start in ("made/before", "not/yet"):  # a relative HOME starts at the invocation directory
+            (base / "made/before").mkdir(parents=True, exist_ok=True)
+            assert run_installer(start, cwd=td).returncode == 0
+            assert (base / start / ".handfest").is_dir() and all(path.is_file() for path in skill_paths(str(base / start)).values())
+        user.mkdir()
+
+        def install(env: dict[str, str] | None = None, stop: str = "") -> None:
+            done = run_installer(str(user), ["--handfest-home", str(home)], env, installer_path=script)
+            line = done.stderr.decode().split("\n")[0]
+            assert (done.returncode, bool(done.stdout)) == ((1, False) if stop else (0, True)) and (line == stop or line.startswith(f"{stop}: ")), (stop, done)
+
+        def after(tool: str, words: str, act: str) -> dict[str, str]:
+            return stand_in(base, tool, f'if [[ " $* " == *{shlex.quote(words)}* && ! -e "$0.done" ]]; then : >"$0.done"; "$real" "$@" && {act}; exit; fi')
+
+        install()
+        evidence, = home.glob("profile-reader.v1.published.*")
+        swap = f'"$(type -P mv)" -- {shlex.quote(str(home))} {shlex.quote(str(aside))} && mkdir -m 700 -- {shlex.quote(str(home))}'
+        for tool, words, when in (("mkdir", f" -p -- {home} ", ""), ("mkdir", "/templates ", ""), ("mv", "/templates/handfest-approver.service ", " before skill publication"), ("cmp", "/.codex/", " before the handoff")):
+            install(after(tool, words, swap), f"error: HANDFEST_HOME identity changed{when}")
+            assert (aside / evidence.name).exists() and not (home / evidence.name).exists()
+            shutil.rmtree(home)
+            aside.rename(home)
+        skill, moved = skill_paths(str(user))["claude"], base / "moved"
+        install(after("mv", f"{skill} ", f"echo x >>{shlex.quote(str(skill))}"), "error: installed skill does not match its rendering")
+        install(after("mv", f"{skill} ", f'"$real" -- {skill} {moved} && /bin/ln -s -- {moved} {skill}'), "error: destination must not be a symbolic link")
+        skill.unlink()
+        before = snapshot_tree(base)
+        for exposed in (home, home / "state", script.parent, script.parents[1] / "docs", *(path.parent for path in skill_paths(str(user)).values())):
+            install({"TMPDIR": str(exposed)}, "installer.source.bytes")
+        assert snapshot_tree(base) == before
+        install(stand_in(base, "stat", '[[ "$*" != *%u* ]] || { echo "644:1:0:$((EUID + 1))"; exit; }'), "installer.reader-name.evidence")
+        evidence.unlink()
+        install(stand_in(base, "chmod", '[[ "$*" != *.published.* ]] || exit 1'), "error: the installer evidence file could not be created")
+        install(stop="installer.reader-name.evidence")
+        evidence.unlink()
+        install()
+    ok("SC-004 exchanged homes, altered skills, exposed private directories, foreign evidence and the recovery of an unfinished evidence file")
 
 
 RESERVED = "profile-reader.v1.confirmed"
@@ -1865,9 +1868,9 @@ def check_topologies_and_sources(guide: str, texts: dict[Path, str]) -> None:
         part = guide.split(section + " ", 1)[1].split("\n###", 1)[0].split("\n---", 1)[0]
         assert needs in part, section
     for consumer, name in (("agy", "agy-mcp.json"), ("claude", "claude-mcp.json"), ("settings hook", "claude-settings.json"), ("codex", "codex-config.toml"), ("dsh", "dsh-mcp.json")):
-        assert f"handfest_check_sources {consumer} || exit 1" in guide and f'"$handfest_home/templates/{name}"' in guide, consumer
+        assert f"handfest_check_sources {consumer}" in guide and f'"$handfest_home/templates/{name}"' in guide, consumer
     for path, tool in ((CODEX_README, "codex"), (DSH_README, "dsh")):
-        assert texts[path].count("expected_proxy=(") == 1 and f"handfest_check_sources {tool} || exit 1" in texts[path] and "Replace the **entire**" in texts[path]
+        assert texts[path].count("expected_proxy=(") == 1 and f"handfest_check_sources {tool} &&\n" in texts[path] and "Replace the **entire**" in texts[path]
 
 
 def test_published_texts() -> None:
@@ -1879,7 +1882,7 @@ def test_published_texts() -> None:
         assert "profile-reader.v1.confirmed" in text and ("handfest_revoke" in text or path == PLUGINS_README), path
     later = guide[guide.index("## 3. Start"):]
     assert not re.search(r"^\s*\./plugins/install\.sh\s*$", later, re.M), "no bare reinstall after setup"
-    drafts = re.findall(r"^handfest_draft \S+\.hf \S+\.json <<HANDFEST_DRAFT \|\| exit 1\n(HANDFEST v1\n.*?)^HANDFEST_DRAFT$", guide, re.M | re.S)
+    drafts = re.findall(r"^handfest_draft \S+\.hf \S+\.json <<HANDFEST_DRAFT(?: &&)?\n(HANDFEST v1\n.*?)^HANDFEST_DRAFT$", guide, re.M | re.S)
     assert len(drafts) == 5
     for body in drafts:
         assert all(body.count(name) == 1 for name in ("$principal_name_q", "$principal_key_id", "$agent_name_q", "$agent_key_id")) and "`" not in body and "$(" not in body
@@ -1977,16 +1980,13 @@ def main() -> int:
     handfest_bin = locate_handfest_bin()
     print(f"Using handfest binary: {handfest_bin}")
     tasks = [
-        test_published_texts,
-        test_distribution_and_parent_guards,
-        lambda: test_published_handoff(handfest_bin),
+        test_published_texts, test_distribution_and_parent_guards, lambda: test_published_handoff(handfest_bin),
         lambda: test_t006_selection_escaping_and_provisioning(handfest_bin),
         lambda: test_t007_legacy_bootstrap_worktree_and_pty(handfest_bin, legacy_tree),
         test_t008_compatibility_modes_and_refusals,
         lambda: test_t009_profile_validation_transfer_hints_and_revocation(handfest_bin),
         lambda: test_t009_t010_deep_controls(handfest_bin),
-        test_installer_inputs,
-        lambda: test_reservation(handfest_bin, legacy_tree),
+        test_installer_inputs, test_installer_races, lambda: test_reservation(handfest_bin, legacy_tree),
     ]
     with ThreadPoolExecutor(max_workers=4) as pool:
         for future in [pool.submit(task) for task in tasks]:

@@ -24,7 +24,7 @@ handfest_root_id='INSTALL_ROOT_ID'
 # HANDFEST_COMMON_PROFILE_READER
 ```
 
-Load them in clean Bash. They perform no action until called. Then run `handfest_load_public || exit 1` and use the nine fields only on success. It needs no terminal and asks nothing.
+Load them in clean Bash. They perform no action until called. Then run `handfest_load_public` and use the nine fields only on success. It needs no terminal and asks nothing. The blocks below are joined with `&&`: the first failure skips the rest of its block and keeps the shell. Stop there.
 
 On any failure stop, show the human the one-line identifier and use no value from an earlier lookup. `reader.confirmation.missing` means that the human has not finished provisioning. `reader.profile.missing` means that this installation has no profile yet, and [setup](#0-one-time-out-of-band-setup-human-terminal-only) is a human step. Any other identifier needs the human to inspect the selected installation. Never provision, set up, repair or select another installation yourself.
 
@@ -38,13 +38,13 @@ Only when the lookup reports `reader.profile.missing` for the verified installat
 
 ```bash
 # Check the home, worktrees, managed directories, agent file, ledger and access. Add --reuse-agent only to keep an existing default agent on purpose.
-handfest_prepare_init || exit 1
+handfest_prepare_init &&
 
 # Check the public principal file. Use the kind ssh for --ssh-key and principal for the other file options.
-handfest_receive_path principal || exit 1
-handfest_anchor_file ssh "$handfest_path" || exit 1
+handfest_receive_path principal &&
+handfest_anchor_file ssh "$handfest_path" &&
 
-"$handfest_bin" keyid --ssh-key "$handfest_file"
+"$handfest_bin" keyid --ssh-key "$handfest_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "<principal>" --ssh-key "$handfest_file"
 ```
 
@@ -103,8 +103,8 @@ Name the affected chain, the complete target, the authorized signer, one literal
 Name every file of the chain from root to leaf. Check that each is a regular file with one link directly under `"$mandates_dir"`, then run these read-only commands and stop at the first failure:
 
 ```bash
-handfest_load_audited || exit 1
-"$handfest_bin" verify "$mandates_dir/root.signed.json" --ledger "$ledger_path" || exit 1
+handfest_load_audited &&
+"$handfest_bin" verify "$mandates_dir/root.signed.json" --ledger "$ledger_path" &&
 "$handfest_bin" audit --ledger "$ledger_path" --actor-key "$agent_key_id"
 ```
 

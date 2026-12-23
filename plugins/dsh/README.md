@@ -25,15 +25,16 @@ This plugin wraps upstream MCP servers in `dsh` behind the direct packaged `hand
 4. **Draft and sign outside the agent.** Follow [Section 5](../../docs/guides/quickstart.md#shared-live-setup-live-fssignedjson) for a live mandate. `handfest_draft` publishes the canonical draft for the complete `"$agent_key_id"`. `handfest_request` or `handfest_sign` shows the exact command, waits for your confirmation and publishes `"$mandates_dir/root.signed.json"` only when the complete signed file matches:
    ```bash
    handfest_sign root-draft.hf root.signed.json --by-kind human \
-     --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
+     --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
    ```
 5. **Adopt the configuration.** Start from `"$handfest_home/templates/dsh-mcp.json"` and choose your `dsh` MCP configuration. A user file and a project file are different destinations. Follow the [saving steps in Section 5](../../docs/guides/quickstart.md#shared-pre-adoption-checks-all-six-consumers) for the comparison before and after publication.
 
    The reviewed vector for the root-only GitHub example, executable first, is:
    ```bash
-   handfest_check_sources dsh || exit 1
-   handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" || exit 1
-   handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" || exit 1
+   unset expected_proxy
+   handfest_check_sources dsh &&
+   handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" &&
+   handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" &&
    expected_proxy=(handfest-mcp --chain "${handfest_published[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" --policy-map "$policy_map_path" -- npx -y @modelcontextprotocol/server-github)
    ```
    Replace the **entire** `"ed25519:<agent-public-key-hex>"` value with `"$agent_key_id"`. Another upstream or a longer chain needs its own reviewed vector, with the chain files in root-to-leaf order and every argument after `--`. The vector is for comparison only. Never run it to test the configuration. Keep credential values out of project files.
@@ -45,23 +46,24 @@ This plugin wraps upstream MCP servers in `dsh` behind the direct packaged `hand
 `handfest_revoke` previews the exact text for the UTC second you wrote out, audits the ledger, checks that you can write it, asks for your confirmation and repeats the preview. With `--record` it also records the revocation in the ledger. The signed file and that entry are separate outcomes. After a refusal inspect both before you retry.
 
 ```bash
+handfest_load_public &&
 revoke_at='2026-11-28T12:00:00Z'   # write out your own UTC second
 
 # Revoke one signed mandate:
 handfest_revoke root.revoked.json --chain root.signed.json --chain-id "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='operator kill-switch' --record || exit 1
+  --effective "$revoke_at" --reason='operator kill-switch' --record
 
 # Revoke the selected agent's complete public KeyId:
 handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='agent key retired' --record || exit 1
+  --effective "$revoke_at" --reason='agent key retired' --record
 ```
 
 Inspect the agent's record at any time (read-only):
 
 ```bash
-handfest_load_audited || exit 1
+handfest_load_audited &&
 "$handfest_bin" audit \
   --ledger "$ledger_path" \
   --actor-key "$agent_key_id"

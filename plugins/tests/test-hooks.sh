@@ -1784,6 +1784,200 @@ fi
 assert_strict_rfc8259_json_line "handfest-mcp rejects empty tool name stderr" "$TMP_DIR/mcp_stderr.txt" "d['error'] == 'startup_failed' and d['code'] == 'policy_invalid'"
 pass "Policy map tool-name validation shares one codec and passes live parity against handfest-mcp (unused \\n/\\t accepted; empty rejected)"
 
+# Test: HF-904 outcomes after a started writer, exchanged inputs, other spellings and the published blocks in order and in an interactive shell
+HANDFEST_BIN="$HANDFEST_BIN" python3 -I - "$REPO_ROOT/plugins/tests/test-operator-handoffs.py" <<'PY_ADOPTION'
+import calendar, importlib.util, json, re, os, shlex, shutil, subprocess, sys, tempfile, time, tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("handoffs", sys.argv[1])
+sys.modules["handoffs"] = module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+from handoffs import (AGENT, GO_ON, IDS, KINDS, LAST_SECOND, ONE_HOP, QUICKSTART_DOC, Bench, Desk, Home, Model, capture_bin_id,
+                      client_files, envelope, guidance, guide_block, invoke, ok, proxy_vector, revocation_text, rule, snapshot_tree, typed_path)
+
+
+def test_late_changes(base: Path, real: str) -> None:
+    """A ledger or profile exchanged during the audit, and each odd route to the record, meet the one guard that sees them."""
+    model = Model(base, real)
+    ledger, profile, record, side = model.root / "state/handfest-ledger.sqlite", model.root / "profile.json", model.root / "profile-reader.v1.confirmed", model.base / "side"
+    shutil.copy2(ledger, model.base / "twin")
+    model.exchange("audit", model.base / "twin", ledger)
+    assert model.probe("handfest_load_audited") == ("reader.audit.failed", "1", {}) and model.probe("handfest_load_audited")[1] == "0"
+    profile.rename(model.base / "late profile")
+    model.exchange("audit", model.base / "late profile", profile)
+    assert model.probe("handfest_prepare_init") == ("setup.directory.refused", "1", {}) and profile.exists()
+    (side / "folder").mkdir(parents=True)
+    for path in (side / "0", side / "folder" / "key"):
+        path.write_text("inert\n")
+    for number in range(1, 42):
+        (side / str(number)).symlink_to(side / str(number - 1))
+
+    def located(path: Path) -> tuple[str, str]:
+        return model.probe(f"handfest_check_location existing {shlex.quote(str(path))}")[:2]
+
+    refused = ("setup.reader-name.reserved", "1")
+    assert (located(side / "40"), located(side / "41")) == (("", "0"), refused), "forty links are the limit"
+    record.unlink()
+    record.symlink_to(side / "folder")
+    os.link(record, side / "twin", follow_symlinks=False)
+    assert (located(side / "folder" / "key"), located(side / "twin" / "key")) == (("", "0"), refused), "a second name of the entry is refused on the way"
+    record.unlink()
+    record.symlink_to(side / "0")
+    assert (located(side / "folder" / "key"), located(side / "0")) == (("", "0"), refused), "the file behind the entry is refused at the end"
+    ok("SC-006 ledger and profile exchanged during the audit, the forty-link limit and both record identities each refuse alone")
+
+
+def test_transfer_roles(base: Path, real: str) -> None:
+    """Every role shows one decoded path and needs an answer typed after its prompt."""
+    skill = Home(base, real).skills["codex"].read_text(encoding="utf-8")
+    odd = base / "odd \x15 'dir'\t"
+    odd.mkdir()
+    (odd / "-file\t.pub").write_text("inert\n")
+    plain = base / "plain 'dir' ü"
+    plain.mkdir()
+    for role, path in (("home", plain), ("checkout", plain), ("binary", Path(real)), *((role, odd / "-file\t.pub") for role in ("principal", "agent", "draft", "destination"))):
+        record = invoke(skill, 'handfest_encode_path "$1"', base, str(path)).stdout
+        assert record == typed_path(path)
+        after = 'handfest_capture_identity "$handfest_path" && printf %s "$handfest_captured_id"' if role == "binary" else 'printf %s "$handfest_path"'
+        command = f"unset handfest_home handfest_root_id\nhandfest_receive_path {role} && {after}"
+        for typed_ahead in (b"CONFIRM\n", b"CON"):
+            status, data, _ = guidance.terminal_invocation(skill, command, record + typed_ahead, b"\x04")
+            assert status and not data, (role, typed_ahead)
+        status, data, shown = guidance.terminal_invocation(skill, command, record)
+        assert status == 0 and data.decode() == (capture_bin_id(real) if role == "binary" else str(path)) and json.dumps(str(path)).encode() in shown, role
+    ok("SC-002 seven transfer roles with typed-ahead answers discarded and one fresh confirmation each")
+
+
+BETWEEN_NAMES = ("            for entry in (pending.name, name):\n", "            raise KeyboardInterrupt\n            for entry in (pending.name, name):\n")
+
+
+def test_outcomes(base: Path, real: str) -> None:
+    """After the writer starts, every fault and interrupt still names the ledger, and after the first new name also the file."""
+    desk = Desk(base, real)
+    target, state, spare = desk.mandates / "out.json", desk.home.root / "state", desk.home.base / "spare"
+    ledger, away, uncertain = state / "handfest-ledger.sqlite", desk.home.base / "away", ["operator.publication.uncertain"]
+    published = "        publish(pending, final, prior, raw)\n"
+    for route, record in KINDS:
+        case, writer = desk.case(route, record=record), "revoke" if record else "sign"
+        shutil.copy2(ledger, spare)
+        for code, acts, changes, named in (("operator.internal", {"interrupt": True}, (), []), ("operator.internal", {}, (BETWEEN_NAMES,), uncertain),
+                                           ("operator.internal", {}, ((published, published + "        raise KeyboardInterrupt\n"),), uncertain),
+                                           ("reader.ledger.missing", {"moves": {writer: [[str(spare), str(ledger)]]}}, (), []),
+                                           ("reader.directory.invalid", {"moves": {writer: [[str(state), str(away)]]}}, (), [])):
+            target.unlink(missing_ok=True)
+            desk.home.acts = acts
+            found = desk.run(case, changes=changes)
+            desk.home.acts = {}
+            assert found.status == 1 and found.out == b"UNSET\n" and len(desk.home.calls(writer)) == 1
+            assert found.refusal.split("\n") == [code, *["operator.ledger.unreconciled"] * record, *named], (route, acts, found.refusal)
+            assert target.exists() == bool(named) and len(desk.home.pending()) == (changes == (BETWEEN_NAMES,)), (route, acts)
+            for name in desk.home.pending():
+                (desk.mandates / name).unlink()
+            if away.exists():
+                away.rename(state)
+        target.unlink(missing_ok=True)
+        found = desk.run(case, on_prompt=lambda _: state.rename(away))
+        assert found.refusal == "reader.directory.invalid" and not desk.home.calls(writer), "before the writer nothing can have been recorded"
+        away.rename(state)
+        desk.succeeds(case)
+    bench, command = Bench(base, real), 'handfest_publish_file "$1" x.json new'
+    bench.stops("adoption.internal\noperator.publication.uncertain", command, (bench.project,), stdin=b"{}", changes=(BETWEEN_NAMES,))
+    assert (bench.project / "x.json").stat().st_nlink == 2, "both names stay for the operator"
+    ok("SC-005 interrupts and moved state after the writer started report ledger and file separately, and nothing before it")
+
+
+def test_other_spellings(base: Path, real: str) -> None:
+    """A selection through links, dots and parents adopts its own templates and hook, and no other route does."""
+    for selection in ("way/../chosen", "./real/.//deep/../chosen"):
+        bench = Bench(base, real, selection=selection)
+        spelled, vector = f"{bench.home.base}/{selection}", proxy_vector(bench.root)
+        edited, before = bench.home.base / "edited", bench.home.base / "before"
+        servers = tomllib.loads((bench.root / "templates" / "codex-config.toml").read_text().replace("ed25519:<agent-public-key-hex>", AGENT))["mcp_servers"]
+        listed = json.dumps([{"name": name, "enabled": True, "transport": {"type": "stdio", **entry}} for name, entry in servers.items()])
+        for kind, after, earlier, server in [("project", *pair, "github-handfest") for pair in client_files(bench).values()] + [("codex", listed, "[]", "github_handfest")]:
+            assert after.count(f"{spelled}/") == 3 and spelled != str(bench.root)
+            before.write_text(earlier)
+            for text, code in ((after, ""), (after.replace(spelled, str(bench.root)), ""), (after.replace(spelled, f"{bench.home.base}/other"), "adoption.client.command"),
+                               (after.replace(f"{spelled}/state", f"{spelled}/mandates/../state"), "adoption.client.command")):
+                edited.write_text(text)
+                assert bench.do('handfest_check_client "$@"', (kind, edited, before, server, *vector)).refusal == code, (selection, kind, text)
+        policy, settings, chain = bench.root / "claude-write-policy-map.json", bench.project / "settings.json", bench.mandates / "claude-write.signed.json"
+        for path in (policy, chain):
+            path.write_text("{}\n")
+        settings.write_text((bench.root / "templates" / "claude-settings.json").read_text().replace("Bash|Write|Edit", "Write"))
+        published = 'claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3")\nhandfest_load_public || exit 1\n' + guide_block("handfest_prepare_hook ")
+        operands, one = (settings, IDS[0], bench.project), (rule("verify", None, ONE_HOP),)
+        document = json.loads(settings.read_text())
+        entry, = document["hooks"]["PreToolUse"]
+        command, = entry["hooks"]
+        groups = [[{**entry, "matcher": other}] for other in ("Read", "Bash|Write|Edit", "", "write", ".*")] + [[{"hooks": [command]}], [], [entry, entry], [entry, {**entry, "matcher": "Bash"}]]
+        groups += [[{**entry, "hooks": [{**command, **change}]}] for change in ({"type": "prompt"}, {"async": True}, {"timeout": 1}, {"command": command["command"] + " || true"})]
+        groups.append([entry, {"matcher": "Bash", "hooks": [{**command, "command": "bash " + command["command"]}]}])
+        for wrong in [{**document, "hooks": {"PreToolUse": group}} for group in groups] + [{**document, "disableAllHooks": True}]:
+            settings.write_text(json.dumps(wrong))
+            bench.stops("adoption.hook.settings", published, operands, rules=one)
+            assert not bench.acted("claude"), wrong
+        own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "own-check"}]}
+        settings.write_text(json.dumps({**document, "disableAllHooks": False, "hooks": {"PreToolUse": [own, entry]}}))
+        bench.passes(published, operands, rules=one)
+        started, = [entry["env"] for entry in bench.home.log() if entry["key"] == "claude"]
+        assert (started["HANDFEST_POLICY_MAP"], started["HANDFEST_CHAIN"], started["HANDFEST_LEDGER"]) == (str(policy), str(chain), str(bench.ledger))
+    ok("SC-008 linked, dotted and parent selections: four client templates and one exact Write hook adopt, other roots, routes and 15 hook settings refuse")
+
+
+def test_practice_order(base: Path, real: str) -> None:
+    """The blocks of Section 4 work in their printed order, although a recorded revocation ends the chain."""
+    bench = Bench(base, real)
+    text = QUICKSTART_DOC.read_text(encoding="utf-8")
+    (bench.mandates / "demo-root.signed.json").write_text("{}\n")
+    found = re.findall(r"^```bash\n(.*?)^```$", text[text.index("### 4.3 ") : text.index("## 5. ")], re.M | re.S)
+    gate, audit, witness, revoke, retire = [body.split(" &&\n\nwitnessed_ledger=")[0] + "\n" + GO_ON for body in found if "handfest_inspect_policy" not in body]
+    head, one = "reviewed_root_id=$1\nhandfest_load_public || exit 1\n", (rule("verify", None, ONE_HOP),)
+    moment = calendar.timegm(time.strptime("2026-11-28T12:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+    signed = envelope(revocation_text(bench.home.name, IDS[0], "Session completed", at="2026-11-28T12:00:00Z"), moment, LAST_SECOND)
+    bench.passes(head + gate + audit + witness + revoke, (IDS[0],), rules=one, output=signed)
+    assert [entry["key"] for entry in bench.home.log() if entry["key"] in ("check", "revoke")] == ["check", "check", "revoke"] and "--target-key" in retire
+    (bench.mandates / "demo-root.revoked.json").unlink()
+    found = bench.do(head + gate + audit + revoke + witness, (IDS[0],), rules=one, output=signed)
+    assert found.refusal == "operator.chain.refused" and len(bench.acted("check")) == 1, "after the recorded revocation the witnessed example must refuse"
+    ok("SC-006 gate, audit, witnessed example and recorded revocation in printed order, and the reversed order refuses")
+
+
+def test_interactive_blocks(base: Path, real: str) -> None:
+    """After a refusal every published block keeps an interactive shell with its definitions and acts on nothing."""
+    bench = Bench(base, real)
+    (bench.root / "profile-reader.v1.confirmed").unlink()
+    bench.home.control()
+    (bench.home.base / "answers").write_text("{}")
+    found = [body for path in (QUICKSTART_DOC, guidance.PLUGINS_README, guidance.CODEX_README, guidance.DSH_README, guidance.AGY_SKILL_SRC, guidance.CLAUDE_SKILL_SRC)
+             for body in re.findall(r"^ *```bash\n(.*?)^ *```$", path.read_text(encoding="utf-8"), re.M | re.S) if "_PY' || :" not in body]
+    blocks = [body for body in found if "handfest_" in body and "/path/to/handfest-config" not in body]
+    assert len(blocks) > 40 and not [body for body in found if re.search(r"\bexit\b", body)]
+
+    def typed(bodies: list[str]) -> int:
+        report = 'printf "ALIVE %s %s\\n" "$handfest_root_id" "$(type -t handfest_start_client)"\n'
+        script, environment = bench.program + bench.adoption + "".join(body + report for body in bodies), {"PATH": f"{bench.stand_ins}:/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": str(bench.home.user)}
+        done = subprocess.run(["bash", "--noprofile", "--norc", "-i"], input=script.encode(), cwd=bench.home.base, env=environment, capture_output=True, timeout=300, start_new_session=True)
+        assert not re.search(rb"event not found|syntax error|unbound", done.stderr), done.stderr.decode()[-3000:]
+        return done.stdout.decode().splitlines().count(f"ALIVE {bench.root.stat().st_dev}:{bench.root.stat().st_ino} function")
+
+    before = snapshot_tree(bench.root)
+    assert typed(blocks) == len(blocks) and snapshot_tree(bench.root) == before
+    assert not bench.acted("systemctl", "claude", "handfest-approver", "ssh-keygen", "init", "check", "sign", "request", "revoke"), bench.home.log()
+    assert typed([blocks[0], "handfest_load_public || exit 1\n", blocks[0]]) == 1, "an exit guard ends the shell"
+    ok(f"SC-005 {len(blocks)} published blocks in one interactive Bash: a refusal skips its block, starts nothing and keeps the shell")
+
+
+parts = (test_late_changes, test_transfer_roles, test_outcomes, test_other_spellings, test_practice_order, test_interactive_blocks)
+with tempfile.TemporaryDirectory(prefix="h") as place, ThreadPoolExecutor(max_workers=5) as pool:
+    folders = [Path(tempfile.mkdtemp(dir=place)) for _ in parts]
+    for done in [pool.submit(part, folder, guidance.locate_handfest_bin()) for part, folder in zip(parts, folders)]:
+        done.result()
+PY_ADOPTION
+pass "HF-904 writer outcomes, exchanged inputs, non-physical selections and published blocks hold in order and in an interactive shell"
+
 # Test: Installed guidance, installer localization, reader validation, and compatibility proof
 HANDFEST_BIN="$HANDFEST_BIN" python3 -I "$REPO_ROOT/plugins/tests/test-installed-guidance.py"
 pass "plugins/tests/test-installed-guidance.py passed all installed-guidance, installer, and compatibility checks"

@@ -10,9 +10,9 @@ Thin, declarative, configuration-over-code integrations for vesting bounded `HAN
 
 ## Selected-Home Onboarding, Refresh & Upgrade
 
-The installer, each installed skill and the printed handoff carry the same two assignments (`handfest_home` and `handfest_root_id`), the same profile reader and the same checked operator procedure. The [quickstart](../docs/guides/quickstart.md#2-select-an-installation-provision-the-reader--run-handfest-init) shows every step. This section gives the order.
+The installer, each installed skill and the printed handoff carry the same two assignments (`handfest_home` and `handfest_root_id`), the same profile reader and the same checked operator procedure. The [quickstart](../docs/guides/quickstart.md#2-select-an-installation-provision-the-reader--run-handfest-init) shows every step. This section gives the order. Each command block is joined with `&&`, so a refusal skips the rest and keeps your terminal open. Stop there and do not start the next block.
 
-**Reserved name.** `profile-reader.v1.confirmed` directly under the selected home belongs to your public record. Never place a key or any other file there. The empty file `profile-reader.v1.published.<device>.<inode>` beside it shows that this installer published a reader which does not open unrelated files at that name. Leave both alone.
+**Reserved name.** `profile-reader.v1.confirmed` directly under the selected home belongs to your public record. Never place a key or any other file there. The empty file `profile-reader.v1.published.<device>.<inode>` beside it shows that this installer published a reader which does not open unrelated files at that name. Leave both alone. An installation that was killed while it created that second file can leave it unfinished, and the next run refuses with `installer.reader-name.evidence`. If the file carries your home's own device and inode, is empty and belongs to you, delete that one file and run the installer again.
 
 1. **First installation (from the trusted Handfest checkout root).** Choose a directory outside all Git worktrees. The order of precedence is `--handfest-home <dir>`, a nonempty `HANDFEST_HOME`, then `$HOME/.handfest`. Relative paths start at the invocation directory.
    ```bash
@@ -24,7 +24,7 @@ The installer, each installed skill and the printed handoff carry the same two a
 
 2. **Reader provisioning (human terminal, once).** Load the two assignments and the reader in a clean Bash. Loading performs no action. Follow [printable path transfer and provisioning](../docs/guides/quickstart.md#printable-path-transfer): `handfest_encode_path`, `handfest_receive_path binary`, `handfest_capture_identity`, your own comparison of all six fields, then `handfest_provision`. Keep readers stopped until it succeeds. The skills cannot read the profile before that.
 
-3. **First profile (human terminal, only for `reader.profile.missing`).** Run `handfest_prepare_init || exit 1`, or `handfest_prepare_init --reuse-agent || exit 1` to keep an existing agent key after a fresh confirmation. Only success gives you `handfest_init_dir`. Check each key file with `handfest_anchor_file` first. Then use the matching pair:
+3. **First profile (human terminal, only for `reader.profile.missing`).** Run `handfest_prepare_init`, or `handfest_prepare_init --reuse-agent` to keep an existing agent key after a fresh confirmation. Only success gives you `handfest_init_dir`. Check each key file with `handfest_anchor_file` first. Then use the matching pair:
    ```bash
    "$handfest_bin" keyid --ssh-key "$principal_file"
    "$handfest_bin" keyid --fido2-cred "$principal_file"
@@ -38,17 +38,17 @@ The installer, each installed skill and the printed handoff carry the same two a
    Keep the actual location of `agent.key.json` in your private record. The profile does not show it.
 
 4. **Later shells.** Load the same assignments and definitions again and confirm that you have controlled the directory continuously. Then use exactly one of these. Each clears old values first and gives you the nine public fields only on success:
-   - `handfest_load_public || exit 1` for a public lookup.
-   - `handfest_load_audited || exit 1` before every adoption. It audits the existing ledger and never creates one.
-   - `handfest_load_writable || exit 1` before a recording revocation. It also checks that you can write the ledger and its directory.
+   - `handfest_load_public` for a public lookup.
+   - `handfest_load_audited` before every adoption. It audits the existing ledger and never creates one.
+   - `handfest_load_writable` before a recording revocation. It also checks that you can write the ledger and its directory.
 
    Stop on any refusal. A missing ledger or policy in an installation you have used is lost data to recover.
 
-5. **Refresh of a bound installation.** Never run a bare `./plugins/install.sh` over an existing selection. Load the [checked procedures](../docs/guides/quickstart.md#7-checked-procedures) and run `handfest_load_audited || exit 1`. Then:
+5. **Refresh of a bound installation.** Never run a bare `./plugins/install.sh` over an existing selection. Load the [checked procedures](../docs/guides/quickstart.md#7-checked-procedures) and run `handfest_load_audited`. Then:
    ```bash
-   handfest_receive_path checkout || exit 1
-   handfest_checkout="$handfest_path"
-   handfest_refresh || exit 1
+   handfest_receive_path checkout &&
+   handfest_checkout="$handfest_path" &&
+   handfest_refresh
    ```
    This runs `"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"` once, after your confirmation. It stops before the installer if the active policy is missing, and prints the handoff only if that policy is unchanged.
    The two printed assignments must equal your current ones. Your profile, edited policy, public record and ledger stay unchanged.

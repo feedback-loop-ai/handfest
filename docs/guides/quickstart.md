@@ -39,20 +39,22 @@ The name `profile-reader.v1.confirmed` directly under the selected home is reser
 
 ### Printable path transfer
 
+**How to read the blocks.** Each shell block is one sequence joined with `&&`. The first failure skips the rest of that block and keeps your terminal and everything you loaded. A refusal prints a fixed identifier. A plain comparison fails silently, so check `echo "$?"` when a block prints nothing. Go on to the next block only after `0`. Where a block has separate commands under their own comments, choose one.
+
 The installer prints two assignments and the profile reader. Open a clean operator Bash and load exactly that text, either from the installer output or from an installed skill. Loading performs no action. These functions and the ones in [Section 7](#7-checked-procedures) are the only ones this guide uses.
 
 A path never travels as pasted shell text. In the trusted source shell encode it, for example the executable you chose:
 
 ```bash
-handfest_encode_path "$trusted_program" || exit 1
+handfest_encode_path "$trusted_program"
 ```
 
 Start the receiver in the target shell and enter that record: a decimal length, lines of hex and a dot. Check the preview, then type `CONFIRM` when prompted. An answer sent together with the record is discarded. Repeat this for every path with its own role: `home`, `checkout`, `binary`, `principal`, `agent`, `draft` or `destination`.
 
 ```bash
-handfest_receive_path binary || exit 1
-chosen_program="$handfest_path"
-handfest_capture_identity "$chosen_program" || exit 1
+handfest_receive_path binary &&
+chosen_program="$handfest_path" &&
+handfest_capture_identity "$chosen_program" &&
 printf '%s\n' "$handfest_captured_id"
 ```
 
@@ -63,9 +65,10 @@ The record has six fields: the chosen path and its resolved path as hex, device,
 Stop readers first. Enter the approved record yourself. The function creates `profile-reader.v1.confirmed` exclusively with mode 0600 and reads it back. It never replaces an existing entry.
 
 ```bash
-IFS= read -r confirmed_id </dev/tty || exit 1
-[[ "$confirmed_id" == "$handfest_captured_id" ]] || exit 1
-handfest_provision "$chosen_program" "$confirmed_id" || exit 1
+IFS= read -r confirmed_id </dev/tty &&
+[[ "$confirmed_id" == "$handfest_captured_id" ]] &&
+handfest_provision "$chosen_program" "$confirmed_id" &&
+echo 'Record confirmed'
 ```
 
 Retire this record yourself before you replace the executable or move, restore or delete the directory. Then select, install and confirm again. The same device and inode after a lost directory prove nothing.
@@ -75,17 +78,17 @@ Retire this record yourself before you replace the executable or move, restore o
 In every later shell load the same two assignments and definitions again. Before each human setup, adoption, signing or refresh, confirm that you have controlled this directory continuously since selection. Then look up the profile:
 
 ```bash
-handfest_load_public || exit 1
+handfest_load_public
 ```
 
 Continue only on success. `reader.profile.missing` means that this installation has no profile yet. Any other identifier is a stop. A missing ledger or policy in an installation you have used is lost data. Recover it from your own records. Never create a replacement.
 
-**Refresh or upgrade.** Load both blocks of [Section 7](#7-checked-procedures) as well. For a bound installation run `handfest_load_audited || exit 1` first. Receive the trusted checkout and run the refresh:
+**Refresh or upgrade.** Load both blocks of [Section 7](#7-checked-procedures) as well. For a bound installation run `handfest_load_audited` first. Receive the trusted checkout and run the refresh:
 
 ```bash
-handfest_receive_path checkout || exit 1
-handfest_checkout="$handfest_path"
-handfest_refresh || exit 1
+handfest_receive_path checkout &&
+handfest_checkout="$handfest_path" &&
+handfest_refresh
 ```
 
 It needs the active policy of this installation, shows the exact installer command and waits for your confirmation. Then it checks both again, runs the installer once and prints the new handoff only if the policy is still the same file with the same bytes. A missing policy stops before the installer, because the installer would put the packaged example in its place. The two printed assignments must equal your current ones. Load the new definitions and look up the profile again.
@@ -93,8 +96,8 @@ It needs the active policy of this installation, shows the exact installer comma
 For skills older than this binding there are no assignments yet. Load the definitions from `plugins/profile-reader.bash` of the trusted checkout and both blocks of Section 7. Receive the previous directory and never guess it, then run the block above:
 
 ```bash
-handfest_receive_path home || exit 1
-handfest_home="$handfest_path"
+handfest_receive_path home &&
+handfest_home="$handfest_path" &&
 unset handfest_root_id
 ```
 
@@ -103,16 +106,17 @@ A legacy installation then needs the provisioning above. See [`plugins/README.md
 **First initialization.** Only for `reader.profile.missing`, run this in your own terminal:
 
 ```bash
-handfest_prepare_init || exit 1
+handfest_prepare_init
 ```
 
-It checks the physical home, all Git worktree markers, the managed directories, the default agent file, the ledger with its companion files, and your access. Only then does it set `handfest_init_dir`. To keep an existing `agent.key.json` on purpose, use `handfest_prepare_init --reuse-agent || exit 1` and confirm. After a refusal there is no init directory. Keep the installed files and select another installation explicitly.
+It checks the physical home, all Git worktree markers, the managed directories, the default agent file, the ledger with its companion files, and your access. Only then does it set `handfest_init_dir`. To keep an existing `agent.key.json` on purpose, use `handfest_prepare_init --reuse-agent` and confirm. After a refusal there is no init directory. Keep the installed files and select another installation explicitly.
 
 Next check the file you will give to `init`. The kinds are `ssh` for `--ssh-key`, `principal` for the other public or key files, `agent` for an explicit `--agent-key`, and `new` for a name you are about to create. The function resolves the parent directory physically, keeps the final name, finds the SSH `.pub` companion and refuses any route to the reserved name.
 
 ```bash
-handfest_receive_path principal || exit 1
-handfest_anchor_file ssh "$handfest_path" || exit 1
+unset principal_file
+handfest_receive_path principal &&
+handfest_anchor_file ssh "$handfest_path" &&
 principal_file="$handfest_file"
 ```
 
@@ -124,11 +128,11 @@ Choose one of the 6 trust-anchor interfaces below:
 Keep this key in a private directory of mode 0700, outside the workspace and every shared tree. If the key exists and you want to reuse it, skip the first command. That command works only on an absent absolute name. It lets the CLI write into a fresh private directory and links the result into place without ever replacing a file.
 
 ```bash
-handfest_new_key "$new_key_path" || exit 1
-handfest_anchor_file principal "$new_key_path" || exit 1
-principal_file="$handfest_file"
+handfest_new_key "$new_key_path" &&
+handfest_anchor_file principal "$new_key_path" &&
+principal_file="$handfest_file" &&
 
-"$handfest_bin" keyid --key "$principal_file"
+"$handfest_bin" keyid --key "$principal_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --key "$principal_file"
 ```
 
@@ -138,8 +142,8 @@ Supports both `sk-ssh-ed25519@openssh.com` (`ssh-keygen -t ed25519-sk`) and `sk-
 If the public `.pub` file already exists, reuse it and do not enroll, even when the private handle is elsewhere. A handle without its `.pub` file is a stop. Enroll only when both names are absent and you want a new credential:
 
 ```bash
-handfest_anchor_file new "$new_handle.pub" && handfest_anchor_file new "$new_handle" || exit 1
-ssh-keygen -t ed25519-sk -f "$handfest_file" || exit 1   # or -t ecdsa-sk; add -N "" for unattended use under systemd
+handfest_anchor_file new "$new_handle.pub" && handfest_anchor_file new "$new_handle" &&
+ssh-keygen -t ed25519-sk -f "$handfest_file"   # or -t ecdsa-sk; add -N "" for unattended use under systemd
 ```
 
 Then check it with `handfest_anchor_file ssh` as above. A `.pub` suffix in your path is kept.
@@ -161,8 +165,8 @@ Uses a JSON credential metadata file (`rp_id`, `credential_id_b64`, `key_id`) an
 Supports **Ed25519** OpenPGP keys only. The fingerprint has 16 or 40 hex digits and an optional final `!`:
 
 ```bash
-[[ "$gpg_fpr" =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?$ ]] || exit 1
-"$handfest_bin" keyid --gpg-key "$gpg_fpr"
+[[ ${gpg_fpr%'!'} =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$ ]] &&
+"$handfest_bin" keyid --gpg-key "$gpg_fpr" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --gpg-key "$gpg_fpr"
 ```
 
@@ -180,13 +184,13 @@ Touch ID / Secure Enclave on macOS, or Windows Hello on Windows and WSL2, throug
 Put the reviewed public descriptor (`bridge`, `rp_id`, `credential_id_b64`, `key_id`, plus `helper` on Windows/WSL2) in `biometric_json`. If `biometric.json` already exists in this installation and you want it, skip the first command and reuse it unchanged.
 
 ```bash
-handfest_publish_file "$handfest_init_dir" biometric.json new <<<"$biometric_json" || exit 1
-handfest_anchor_file principal "$handfest_init_dir/biometric.json" || exit 1
-"$handfest_bin" keyid --webauthn-p256 "$handfest_file"
+handfest_publish_file "$handfest_init_dir" biometric.json new <<<"$biometric_json" &&
+handfest_anchor_file principal "$handfest_init_dir/biometric.json" &&
+"$handfest_bin" keyid --webauthn-p256 "$handfest_file" &&
 "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --webauthn-p256 "$handfest_file"
 ```
 
-Finish with `handfest_load_audited || exit 1`. It reads the new profile and audits the new ledger.
+Finish with `handfest_load_audited`. It reads the new profile and audits the new ledger.
 
 ---
 
@@ -204,9 +208,9 @@ Finish with `handfest_load_audited || exit 1`. It reads the new profile and audi
 In a terminal on the daemon host load your two assignments, the reader and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
 
 ```bash
-handfest_load_audited || exit 1
-handfest_check_socket || exit 1
-handfest_choose_signer || exit 1
+handfest_load_audited &&
+handfest_check_socket &&
+handfest_choose_signer
 ```
 
 `handfest_choose_signer` uses the stored signer kind and hint. For another file of the same kind, name it: `handfest_choose_signer --ssh-key "$other_file"`. A relative path starts at this terminal's directory. The flag must fit the stored signer kind, because the approver must sign as this profile's principal.
@@ -216,8 +220,8 @@ For SSH confirm separately that this exact identity can sign for the daemon on t
 ### Run in the Foreground
 
 ```bash
-approver_command=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto)
-handfest_consent "This signer is available to the approver here. Start it" "${approver_command[@]}" || exit 1
+approver_command=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto) &&
+handfest_consent "This signer is available to the approver here. Start it" "${approver_command[@]}" &&
 "${approver_command[@]}"
 ```
 
@@ -226,9 +230,9 @@ handfest_consent "This signer is available to the approver here. Start it" "${ap
 Installation alone does no service work. Use this procedure on the daemon host for each Linux example, including a change to an active service. Plan any interruption.
 
 ```bash
-unit_source="$handfest_home/templates/handfest-approver.service"
-unit_destination="$HOME/.config/systemd/user/handfest-approver.service"
-handfest_check_sources service || exit 1
+unit_source="$handfest_home/templates/handfest-approver.service" &&
+unit_destination="$HOME/.config/systemd/user/handfest-approver.service" &&
+handfest_check_sources service
 ```
 
 1. **Prepare.** Copy `"$unit_source"` to a private file and edit only that copy, `"$unit_edited"`. Keep one `ExecStart` with the absolute approver, the physical socket, the signer pair and the prompt mode. In a unit file `\\` and `\"` are escapes inside quotes, `%%` is a percent sign and `$$` is a dollar sign. Keep the decoded command separately:
@@ -240,28 +244,29 @@ unit_expected=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_
 2. **Publish.** Create each missing directory of `~/.config/systemd/user` yourself with mode 0700. The function refuses linked directories and files, shows the whole text and replaces exactly the version it showed. Use `replace` for an existing unit.
 
 ```bash
-handfest_publish_file "$HOME" .config/systemd/user/handfest-approver.service new <"$unit_edited" || exit 1
-[[ "$handfest_file" -ef "$unit_destination" ]] || exit 1
+handfest_publish_file "$HOME" .config/systemd/user/handfest-approver.service new <"$unit_edited" &&
+[[ "$handfest_file" -ef "$unit_destination" ]] &&
+echo 'Unit published'
 ```
 
 3. **Reload.** Import the variables that this host needs. Skip the display import on a headless host.
 
 ```bash
-systemctl --user daemon-reload || exit 1
-systemctl --user import-environment DISPLAY WAYLAND_DISPLAY || exit 1
-systemctl --user import-environment SSH_AUTH_SOCK || exit 1   # only when the daemon uses this SSH agent
+systemctl --user daemon-reload &&
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY &&
+systemctl --user import-environment SSH_AUTH_SOCK   # only when the daemon uses this SSH agent
 ```
 
-4. **Compare and act once.** The loaded unit must come from your file, without drop-ins, aliases, extra commands or a pending reload, and its command must equal the reviewed one word for word. Exactly one action follows. Every other state is a stop.
+4. **Compare and act once.** The loaded unit must come from your file, without drop-ins, aliases, start, reload or stop commands of its own or a pending reload, and its command must equal the reviewed one word for word. Exactly one action follows. Every other state is a stop.
 
 ```bash
-handfest_check_unit "$handfest_file" "${unit_expected[@]}" || exit 1
-handfest_consent "This signer is available to the service. Apply it while $handfest_unit_state" "${unit_expected[@]}" || exit 1
-handfest_check_unit "$handfest_file" "${unit_expected[@]}" || exit 1
+handfest_check_unit "$handfest_file" "${unit_expected[@]}" &&
+handfest_consent "This signer is available to the service. Apply it while $handfest_unit_state" "${unit_expected[@]}" &&
+handfest_check_unit "$handfest_file" "${unit_expected[@]}" &&
 case "$handfest_unit_state" in
-  inactive) systemctl --user enable --now handfest-approver.service || exit 1 ;;
-  active) systemctl --user restart handfest-approver.service || exit 1 ;;
-  *) exit 1 ;;
+  inactive) systemctl --user enable --now handfest-approver.service ;;
+  active) systemctl --user restart handfest-approver.service ;;
+  *) false ;;
 esac
 ```
 
@@ -274,8 +279,8 @@ A restart keeps the enabled state. Afterwards run `handfest_check_unit` again an
 Continue in a fresh shell on this host. Load the two assignments, the reader and both blocks of [Section 7](#7-checked-procedures). Then:
 
 ```bash
-handfest_load_public || exit 1
-handfest_check_socket || exit 1
+handfest_load_public &&
+handfest_check_socket
 ```
 
 ### 4.1 Draft & Canonicalize (`handfest fmt`)
@@ -284,7 +289,7 @@ This section walks through signing, checking, and revoking a deterministic pract
 The name tokens are already quoted and the keys are complete. The function publishes the draft under `"$mandates_dir"` and stops if it does not format.
 
 ```bash
-handfest_draft demo-draft.hf demo-root.signed.json <<HANDFEST_DRAFT || exit 1
+handfest_draft demo-draft.hf demo-root.signed.json <<HANDFEST_DRAFT
 HANDFEST v1
 FROM human $principal_name_q (key: $principal_key_id)
 TO agent $agent_name_q (key: $agent_key_id)
@@ -303,19 +308,19 @@ Use one of these. Both show the canonical text and the exact command, wait for y
 
 ```bash
 handfest_request demo-draft.hf demo-root.signed.json --by-kind human --socket "$handfest_socket" \
-  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z || exit 1
+  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z
 ```
 
 ```bash
 handfest_sign demo-draft.hf demo-root.signed.json --by-kind human \
-  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z || exit 1
+  --valid-from=2026-11-28T08:00:00Z --valid-until=2026-11-28T16:00:00Z
 ```
 
 ### 4.3 Verify & Run a Deterministic Gate Check
 Set `reviewed_root_id` from your own review of the mandate ID. The function audits the ledger, checks the file and verifies the chain. The check runs only after that, and never creates a ledger:
 
 ```bash
-handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" || exit 1
+handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" &&
 
 "$handfest_bin" check \
   --require-existing-ledger \
@@ -329,33 +334,23 @@ handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_ro
   --now 2026-11-28T09:00:00Z
 ```
 
-### 4.4 Revoke Immediately (`handfest revoke`)
-**Who may revoke at the affected hop:** A mandate may be revoked by its **issuer**, an **upstream principal**, or its **grantee renouncing it**. A key may be revoked by **itself** or by an **upstream principal (`FROM`)** within the affected chain. An unrelated signer has no authority.
+### 4.4 First Ledger or Policy Outside `init`
 
-Write out one UTC second yourself. The function previews the exact text, requires an audited ledger that you can write and repeats the preview after your confirmation:
+Normal setup never needs this. `handfest init` creates the ledger and the installer places the first policy. If either is missing in an installation that has been used, or if you are not sure, recover it. A history you cannot show is a stop, even when the file is absent and an example is at hand.
 
-```bash
-revoke_at='2026-11-28T12:00:00Z'
-handfest_revoke demo-root.revoked.json --chain demo-root.signed.json --chain-id "$reviewed_root_id" \
-  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='Session completed' --record || exit 1
-```
-
-Or revoke the agent's complete public key:
+Only for an installation that you have supervised without a gap and that never had the file:
 
 ```bash
-handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
-  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='Agent key retired' --record || exit 1
+handfest_inspect_policy && handfest_publish_first_policy
 ```
 
-The signed file and the ledger entry are separate outcomes. If the function reports `operator.ledger.unreconciled` or `operator.publication.uncertain`, inspect both before any retry.
+For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_evaluation ledger "$reviewed_agent_key_id"` then takes the remaining operands of one ordinary `check`: the chain you checked with `"$handfest_bin" verify`, `--actor-key` with the same reviewed key, `--policy-map "$handfest_home/policy-map.json"`, `--tool-name`, `--tool-input`, `--now`, each `--revocation` and `--witness none`. That evaluation creates the ledger, records a receipt even for a denial and uses up a call on a permit. Whatever it returns, inspect the ledger with `handfest_load_audited` before anything else. Never repeat it automatically.
 
 ### 4.5 Audit and Optional External Witnessing
 Audit the selected ledger for the complete agent key:
 
 ```bash
-handfest_load_audited || exit 1
+handfest_load_audited &&
 "$handfest_bin" audit \
   --ledger "$ledger_path" \
   --actor-key "$agent_key_id"
@@ -364,8 +359,8 @@ handfest_load_audited || exit 1
 To anchor ledger tips externally using OpenTimestamps (`--features witness-ots` and `ots` on `PATH`), start a **separate witnessed ledger** in the same state directory. Do this only if your own unbroken record shows that this installation never had one. The history of the ordinary ledger does not show it. If a witnessed ledger, its checkpoint or a transaction file is missing or left over, recover it instead. This is never a repair for a failed audit.
 
 ```bash
-handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" || exit 1
-demo_chain="${handfest_published[0]}"
+handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" &&
+demo_chain="${handfest_published[0]}" &&
 
 handfest_first_evaluation witness "$agent_key_id" \
   --chain "$demo_chain" \
@@ -375,11 +370,11 @@ handfest_first_evaluation witness "$agent_key_id" \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
   --now 2026-11-28T09:05:00Z \
-  --witness ots || exit 1
+  --witness ots &&
 
-witnessed_ledger="$handfest_first_path"
-PINNED_HEAD="$(python3 -I -c 'import json,sys; lines=[l for l in open(sys.argv[1], encoding="utf-8") if l.strip()]; print(json.loads(lines[-1])["record_hash"])' "$witnessed_ledger.checkpoints.jsonl")" || exit 1
-printf 'Retain off-host: %s\n' "$PINNED_HEAD"
+witnessed_ledger="$handfest_first_path" &&
+PINNED_HEAD="$(python3 -I -c 'import json,sys; lines=[l for l in open(sys.argv[1], encoding="utf-8") if l.strip()]; print(json.loads(lines[-1])["record_hash"])' "$witnessed_ledger.checkpoints.jsonl")" &&
+printf 'Retain off-host: %s\n' "$PINNED_HEAD" &&
 
 "$handfest_bin" audit \
   --ledger "$witnessed_ledger" \
@@ -387,17 +382,31 @@ printf 'Retain off-host: %s\n' "$PINNED_HEAD"
   --expected-checkpoint "$PINNED_HEAD"
 ```
 
-### 4.6 First Ledger or Policy Outside `init`
+### 4.6 Revoke Immediately (`handfest revoke`)
+Do this last. A recorded revocation is permanent. From its effective time this installation refuses the mandate everywhere, including the witnessed example above.
 
-Normal setup never needs this. `handfest init` creates the ledger and the installer places the first policy. If either is missing in an installation that has been used, or if you are not sure, recover it. A history you cannot show is a stop, even when the file is absent and an example is at hand.
+**Who may revoke at the affected hop:** A mandate may be revoked by its **issuer**, an **upstream principal**, or its **grantee renouncing it**. A key may be revoked by **itself** or by an **upstream principal (`FROM`)** within the affected chain. An unrelated signer has no authority.
 
-Only for an installation that you have supervised without a gap and that never had the file:
+Write out one UTC second yourself. The function previews the exact text, requires an audited ledger that you can write and repeats the preview after your confirmation:
 
 ```bash
-handfest_inspect_policy && handfest_publish_first_policy || exit 1
+handfest_load_public &&
+revoke_at='2026-11-28T12:00:00Z' &&
+handfest_revoke demo-root.revoked.json --chain demo-root.signed.json --chain-id "$reviewed_root_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='Session completed' --record
 ```
 
-For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_evaluation ledger "$reviewed_agent_key_id"` then takes the remaining operands of one ordinary `check`: the chain you checked with `"$handfest_bin" verify`, `--actor-key` with the same reviewed key, `--policy-map "$handfest_home/policy-map.json"`, `--tool-name`, `--tool-input`, `--now`, each `--revocation` and `--witness none`. That evaluation creates the ledger, records a receipt even for a denial and uses up a call on a permit. Whatever it returns, inspect the ledger with `handfest_load_audited` before anything else. Never repeat it automatically.
+Or revoke the agent's complete public key. This retires the agent. No mandate to that key works afterwards, so skip it if you want to continue with Section 5:
+
+```bash
+handfest_load_public &&
+handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
+  --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
+  --effective "$revoke_at" --reason='Agent key retired' --record
+```
+
+The signed file and the ledger entry are separate outcomes. If the function reports `operator.ledger.unreconciled` or `operator.publication.uncertain`, inspect both before any retry.
 
 ---
 
@@ -406,8 +415,8 @@ For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_eva
 Work in a fresh shell on the host that runs the harness. Load your two assignments, the reader and both blocks of [Section 7](#7-checked-procedures), then run:
 
 ```bash
-handfest_load_audited || exit 1
-handfest_check_socket || exit 1
+handfest_load_audited &&
+handfest_check_socket
 ```
 
 Never run a bare `./plugins/install.sh` here. For a first installation use Section 2. For a refresh use the confirmed `"$handfest_checkout/plugins/install.sh" --handfest-home "$handfest_home"` of Section 2 and check that both assignments stay the same.
@@ -419,18 +428,18 @@ Create one directory for the agent to share, outside every Handfest home. List i
 The check compares physical directories, not spellings. It refuses overlap with the selected home or an existing default home, links or mounts inside the shared directory, private files below it, and names that the approver cannot display safely. It reads no private file.
 
 ```bash
-mkdir -m 700 -- "$STAGING_DIR" || exit 1   # skip only for an existing directory you want to reuse
-handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" || exit 1
+mkdir -m 700 -- "$STAGING_DIR" &&   # skip only for an existing directory you want to reuse
+handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" &&
 
-handfest_publish_file "$handfest_home" staging-fs-policy-map.json new <<'HANDFEST_POLICY' || exit 1
+handfest_publish_file "$handfest_home" staging-fs-policy-map.json new <<'HANDFEST_POLICY' &&
 { "tools": { "read_file": { "action": "fs.file.read", "resource_kind": "path", "resource_id_arg": "path",
     "static_facts": { "resource.environment": { "str": "staging" } } } } }
 HANDFEST_POLICY
 
-VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 1
-VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)" || exit 1
+VALID_FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+VALID_UNTIL="$(date -u -d '+8 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)" &&
 
-handfest_draft live-fs-draft.hf live-fs.signed.json <<HANDFEST_DRAFT || exit 1
+handfest_draft live-fs-draft.hf live-fs.signed.json <<HANDFEST_DRAFT &&
 HANDFEST v1
 FROM human $principal_name_q (key: $principal_key_id)
 TO agent $agent_name_q (key: $agent_key_id)
@@ -443,22 +452,22 @@ WHERE context.time >= $VALID_FROM
 LIMIT 5 calls
 HANDFEST_DRAFT
 
-handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" || exit 1
+handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" &&
 handfest_request live-fs-draft.hf live-fs.signed.json --by-kind human --socket "$handfest_socket" \
-  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
 ```
 
-To renew this mandate later, repeat both commands with `--replace`. `handfest-mcp` reloads the chain only after the complete new file is in place.
+To renew this mandate later, repeat both commands with `--replace`. Do the same if the draft did not format, because it is already in place. `handfest-mcp` reloads the chain only after the complete new file is in place.
 
 #### Optional: Dedicated Live GitHub `merge_pull_request` Mandate
 
 For a staging-confined `@modelcontextprotocol/server-github` with your active `"$policy_map_path"`, mint a separate mandate. Take `VALID_FROM` and `VALID_UNTIL` as above.
 
 ```bash
-GH_ORG_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "feedback-loop-ai")" || exit 1
-GH_REPO_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "handfest-staging")" || exit 1
+GH_ORG_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "feedback-loop-ai")" &&
+GH_REPO_Q="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False))' "handfest-staging")" &&
 
-handfest_draft github-draft.hf github-merge.signed.json <<HANDFEST_DRAFT || exit 1
+handfest_draft github-draft.hf github-merge.signed.json <<HANDFEST_DRAFT &&
 HANDFEST v1
 FROM human $principal_name_q (key: $principal_key_id)
 TO agent $agent_name_q (key: $agent_key_id)
@@ -474,7 +483,7 @@ LIMIT 5 calls
 HANDFEST_DRAFT
 
 handfest_request github-draft.hf github-merge.signed.json --by-kind human --socket "$handfest_socket" \
-  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
 ```
 
 Adopt it with the client steps below, `--policy-map "$policy_map_path"` and `"$mandates_dir/github-merge.signed.json"` as the chain. **Keep the token out of the project.** In project files (`.mcp.json`, checked-in examples, workspace configs), omit `GITHUB_PERSONAL_ACCESS_TOKEN` completely. Only a private operator config of mode 0600 that the agent cannot reach may set it. Codex forwards only its name with `env_vars = ["GITHUB_PERSONAL_ACCESS_TOKEN"]`, and you export the value in the launching shell.
@@ -484,9 +493,10 @@ Adopt it with the client steps below, `--policy-map "$policy_map_path"` and `"$m
 Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds in the client's `PATH`. The policy map, ledger, state directory, mandates, hook and executables must all lie outside those roots. If you do not know every root, stop.
 
 ```bash
-handfest_verified_chain 1 --chain live-fs.signed.json --chain-id "$reviewed_live_id" || exit 1
-live_chain=("${handfest_published[@]}")
-handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" || exit 1
+unset live_chain expected_proxy
+handfest_verified_chain 1 --chain live-fs.signed.json --chain-id "$reviewed_live_id" &&
+live_chain=("${handfest_published[@]}") &&
+handfest_check_placement "${writable_roots[@]}" -- "$handfest_mcp_bin" &&
 
 expected_proxy=(handfest-mcp --chain "${live_chain[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" \
   --policy-map "$handfest_home/staging-fs-policy-map.json" -- npx -y @modelcontextprotocol/server-filesystem "$handfest_staging")
@@ -497,28 +507,28 @@ A chain with more hops names each file and its reviewed ID in root-to-leaf order
 **Saving a client configuration.** Prepare the complete new file in private, starting from the current one. Change only the reviewed server and replace the whole `ed25519:<agent-public-key-hex>` slot with `"$agent_key_id"`. Compare first, then publish, then compare the published file again. `before` is a private copy of the current file, or empty for a new one.
 
 ```bash
-handfest_check_client project "$edited" "$before" github-handfest "${expected_proxy[@]}" || exit 1
-handfest_publish_file "$config_base" "$config_relative" replace <"$edited" || exit 1
-handfest_check_client project "$handfest_file" "$before" github-handfest "${expected_proxy[@]}" || exit 1
+handfest_check_client project "$edited" "$before" github-handfest "${expected_proxy[@]}" &&
+handfest_publish_file "$config_base" "$config_relative" replace <"$edited" &&
+handfest_check_client project "$handfest_file" "$before" github-handfest "${expected_proxy[@]}"
 ```
 
-Use `private` instead of `project` only for a private config that carries a credential, and `new` instead of `replace` for an absent file. The comparison requires the direct command, every argument in order, no other working directory and every other server and setting unchanged.
+Use `private` instead of `project` only for a private config that carries a credential, and `new` instead of `replace` for an absent file. The templates keep your own spelling of the selected home and the checks use its physical path. Both name the bound installation, and the comparison accepts either. It requires the direct command, every argument in order, no other working directory and every other server and setting unchanged.
 
 ### Antigravity (`agy`)
-Run `handfest_check_sources agy || exit 1` and start from `"$handfest_home/templates/agy-mcp.json"`. Save it to your Antigravity MCP configuration with the steps above.
+Run `handfest_check_sources agy` and start from `"$handfest_home/templates/agy-mcp.json"`. Save it to your Antigravity MCP configuration with the steps above.
 
 ### Claude Code
-* **MCP tools (`.mcp.json`):** Run `handfest_check_sources claude || exit 1` and start from `"$handfest_home/templates/claude-mcp.json"`. Save it as `.mcp.json` in the project with the steps above.
+* **MCP tools (`.mcp.json`):** Run `handfest_check_sources claude` and start from `"$handfest_home/templates/claude-mcp.json"`. Save it as `.mcp.json` in the project with the steps above.
 * **Non-MCP tools (`PreToolUse` hook):** This live example permits writes to one file. Set `VALID_FROM` and `VALID_UNTIL` as above.
 
 ```bash
-handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" || exit 1
+handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" &&
 
-handfest_publish_file "$handfest_home" claude-write-policy-map.json new <<'HANDFEST_POLICY' || exit 1
+handfest_publish_file "$handfest_home" claude-write-policy-map.json new <<'HANDFEST_POLICY' &&
 { "tools": { "Write": { "action": "fs.file.write", "resource_kind": "path", "resource_id_arg": "file_path" } } }
 HANDFEST_POLICY
 
-handfest_draft claude-write-draft.hf claude-write.signed.json <<HANDFEST_DRAFT || exit 1
+handfest_draft claude-write-draft.hf claude-write.signed.json <<HANDFEST_DRAFT &&
 HANDFEST v1
 FROM human $principal_name_q (key: $principal_key_id)
 TO agent $agent_name_q (key: $agent_key_id)
@@ -530,25 +540,25 @@ WHERE context.time >= $VALID_FROM
 LIMIT 5 calls
 HANDFEST_DRAFT
 
-handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" || exit 1
+handfest_check_staging "$STAGING_DIR" notes.txt "${private_files[@]}" &&
 handfest_request claude-write-draft.hf claude-write.signed.json --by-kind human --socket "$handfest_socket" \
-  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL" || exit 1
+  --valid-from="$VALID_FROM" --valid-until="$VALID_UNTIL"
 ```
 
-Merge `"$handfest_home/templates/claude-settings.json"` into the project's `.claude/settings.json`. Keep every other setting and narrow `"matcher"` to exactly `"Write"`. MCP tools already have their own gate, so a wider matcher would charge them twice. Publish the edited file with `handfest_publish_file`, set `claude_settings="$handfest_file"` and start the client from the same shell:
+Merge `"$handfest_home/templates/claude-settings.json"` into the project's `.claude/settings.json`. Keep every other setting and narrow `"matcher"` to exactly `"Write"`. MCP tools already have their own gate, so a wider matcher would charge them twice, and any other matcher leaves `Write` without this gate. Publish the edited file with `handfest_publish_file`, set `claude_settings="$handfest_file"` and start the client from the same shell:
 
 ```bash
-handfest_check_sources settings hook || exit 1
-handfest_verified_chain 1 --chain claude-write.signed.json --chain-id "$reviewed_write_id" || exit 1
-handfest_check_placement "${writable_roots[@]}" -- || exit 1
-handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" || exit 1
+handfest_check_sources settings hook &&
+handfest_verified_chain 1 --chain claude-write.signed.json --chain-id "$reviewed_write_id" &&
+handfest_check_placement "${writable_roots[@]}" -- &&
+handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map.json" "${handfest_published[@]}" &&
 handfest_start_client claude
 ```
 
-`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), and settings that set any `HANDFEST_` variable. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
+`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), settings that set any `HANDFEST_` variable or `disableAllHooks`, and every hook entry other than one unchanged command under the matcher `"Write"`. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
 
 ### Codex
-Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex || exit 1` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
+Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
 
 Let your trusted Codex decode each file. This only lists the configuration. It starts no session and no server:
 
@@ -561,17 +571,17 @@ codex_list() {   # FILE: decode one config in an empty private Codex home
   rm -rf -- "$room"
   return "$rc"
 }
-codex_list "$current" >"$private_dir/before.json" && codex_list "$edited" >"$private_dir/after.json" || exit 1
-handfest_check_client codex "$private_dir/after.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}" || exit 1
-handfest_publish_file "$config_base" .codex/config.toml replace <"$edited" || exit 1
-codex_list "$handfest_file" >"$private_dir/saved.json" || exit 1
-handfest_check_client codex "$private_dir/saved.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}" || exit 1
+codex_list "$current" >"$private_dir/before.json" && codex_list "$edited" >"$private_dir/after.json" &&
+handfest_check_client codex "$private_dir/after.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}" &&
+handfest_publish_file "$config_base" .codex/config.toml replace <"$edited" &&
+codex_list "$handfest_file" >"$private_dir/saved.json" &&
+handfest_check_client codex "$private_dir/saved.json" "$private_dir/before.json" github_handfest "${expected_proxy[@]}"
 ```
 
 Finally run `codex mcp list --json` once where you will use Codex and compare that output in the same way, so an entry in the other file cannot override this one. See the [Codex instructions](../../plugins/codex/README.md).
 
 ### `dsh`
-Run `handfest_check_sources dsh || exit 1` and start from `"$handfest_home/templates/dsh-mcp.json"`. Save it to your `dsh` MCP configuration with the steps above. See the [dsh instructions](../../plugins/dsh/README.md).
+Run `handfest_check_sources dsh` and start from `"$handfest_home/templates/dsh-mcp.json"`. Save it to your `dsh` MCP configuration with the steps above. See the [dsh instructions](../../plugins/dsh/README.md).
 
 ### Qoder & Other Standard Stdio MCP Clients
 `handfest-mcp` speaks standard MCP stdio JSON-RPC 2.0 with zero harness-specific Rust code. Replace all five slots with JSON strings and save the file with the steps above, using the server name `staging-fs-handfest`:
@@ -632,30 +642,30 @@ Each host has its own selected installation, trusted executable, reader record, 
 
 1. **Laptop: export the public record.** It has one line and no comment. The digest is your independent reference, so carry it to the remote host separately from the line.
    ```bash
-   handfest_load_public || exit 1
-   handfest_choose_signer || exit 1
-   laptop_public="${handfest_signer_args[1]}"
-   [[ "$laptop_public" == *.pub ]] || laptop_public="$laptop_public.pub"
-   handfest_export_public "$laptop_public" "$principal_key_id" || exit 1
+   handfest_load_public &&
+   handfest_choose_signer &&
+   laptop_public="${handfest_signer_args[1]}" &&
+   { [[ "$laptop_public" == *.pub ]] || laptop_public="$laptop_public.pub"; } &&
+   handfest_export_public "$laptop_public" "$principal_key_id" &&
    printf '%s\n' "$handfest_public_line" "$handfest_public_digest" "$principal_key_id"
    ```
 2. **Remote, new installation: receive it and initialize.** Set `laptop_digest` and `laptop_principal_key_id` from your own confirmed record. The import accepts only those exact bytes and never replaces a different file.
    ```bash
-   handfest_prepare_init || exit 1
-   [[ -d "$handfest_init_dir/public" ]] || mkdir -m 700 -- "$handfest_init_dir/public" || exit 1
-   handfest_import_public "$laptop_digest" "$laptop_principal_key_id" <<<"$laptop_public_line" || exit 1
-   remote_public="$handfest_file"
-   handfest_prepare_init || exit 1
-   "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$remote_public" || exit 1
+   handfest_prepare_init &&
+   { [[ -d "$handfest_init_dir/public" ]] || mkdir -m 700 -- "$handfest_init_dir/public"; } &&
+   handfest_import_public "$laptop_digest" "$laptop_principal_key_id" <<<"$laptop_public_line" &&
+   remote_public="$handfest_file" &&
+   handfest_prepare_init &&
+   "$handfest_bin" init --dir "$handfest_init_dir" --principal-name "Valentin" --ssh-key "$remote_public"
    ```
 3. **Remote: compare before either endpoint starts.** This also covers an existing public-only profile. For that case skip step 2 completely. Nothing is transferred, rewritten or initialized again. An earlier guide's file may keep its comment.
    ```bash
-   handfest_load_public || exit 1
-   [[ "$signer_kind" == ssh-sk && "$principal_key_id" == "$laptop_principal_key_id" ]] || exit 1
-   handfest_export_public "$signer_hint" "$laptop_principal_key_id" || exit 1
-   [[ "$handfest_public_digest" == "$laptop_digest" ]] || exit 1
-   cmp -s -- "$signer_hint" "$approved_public_copy" || exit 1
-   handfest_check_socket || exit 1
+   handfest_load_public &&
+   [[ "$signer_kind" == ssh-sk && "$principal_key_id" == "$laptop_principal_key_id" ]] &&
+   handfest_export_public "$signer_hint" "$laptop_principal_key_id" &&
+   [[ "$handfest_public_digest" == "$laptop_digest" ]] &&
+   cmp -s -- "$signer_hint" "$approved_public_copy" &&
+   handfest_check_socket &&
    printf '%s\n' "$handfest_socket"
    ```
    `approved_public_copy` holds the exact bytes you approved for that file, including any comment. For a new installation it is the line from the laptop.
@@ -707,13 +717,20 @@ Use this block for every draft, signature, request and revocation. It is the sam
 
 It needs Bash, Python 3.10 or later and one trusted `handfest` executable that has `preview-revocation`. First load the two selected assignments and the profile reader from the same artifact, then load this block. Loading performs no action.
 
-Each function stops at the first refusal, prints one fixed identifier and leaves `handfest_published` unset. It writes only an exclusively created private file beside the destination, shows the complete text and the exact command, and waits for a fresh `CONFIRM` line in this terminal. After that answer it repeats every check and preview, runs the writer once, compares the result with what you approved and only then publishes it.
+Each function stops at the first refusal, prints its fixed identifier and leaves `handfest_published` unset. A second or third line names an outcome that may already have happened. It writes only an exclusively created private file beside the destination, shows the complete text and the exact command, and waits for a fresh `CONFIRM` line in this terminal. After that answer it repeats every check and preview, runs the writer once, compares the result with what you approved and only then publishes it.
 
 ```bash
 # Checked files. One private sibling, one publication, no overwriting fallback.
 IFS= read -r -d '' _HF_PUBLISH_PY <<'HANDFEST_PUBLISH_PY' || :
 import secrets
 LIMIT = 1048576
+UNCERTAIN = "operator.publication.uncertain"
+REACHED = []  # Outcomes that every later refusal, fault or interrupt must still report.
+
+def report(error, fallback):
+    """Name the refusal first, then each outcome that may already have happened."""
+    first = str(error) if isinstance(error, Refusal) else fallback
+    return "\n".join([first, *(line for line in REACHED if line != first)])
 
 def visible(text):
     return all(unicodedata.category(c) != "Cc" and ord(c) not in INVISIBLE for c in text)
@@ -786,13 +803,15 @@ def publish(pending, name, prior, data):
     with check("operator.sibling.failed"):
         require(pending.read() == data)
     unchanged(parent, name, prior)
-    with check("operator.publication.uncertain"):
+    with check(UNCERTAIN):
         pending.uncertain = True
+        REACHED.append(UNCERTAIN)
         if prior is None:
             try:
                 os.link(pending.name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
             except FileExistsError:
                 pending.uncertain = False
+                REACHED.remove(UNCERTAIN)
                 raise Refusal("operator.destination.occupied") from None
             for entry in (pending.name, name):
                 st = os.lstat(entry, dir_fd=parent)
@@ -841,6 +860,7 @@ class Session:
         with check("reader.ledger.missing"):
             st = os.lstat(LEDGER, dir_fd=self.state)
             single_file(st)
+            require(ident(os.lstat(self.home.join("state/" + LEDGER))) == ident(st))
             return ident(st)
 
     def recheck(self):
@@ -1085,20 +1105,18 @@ def write_signed(session, plan, final, replace):
         plan.inputs()
         session.recheck()
         unchanged(session.mandates, final, prior)
-        try:
-            with check("operator.writer.failed"):
-                pending.recheck()
-                require(verify_bin(session.chosen, session.approved) == vector[0])
-                done = subprocess.run(vector, stdin=session.tty, stdout=subprocess.DEVNULL, stderr=session.tty)
-                require(done.returncode == 0)
-            raw = pending.read()
-            check_envelope(raw, plan, window)
-            publish(pending, final, prior, raw)
-            return session.path(final)
-        except Refusal as refusal:
+        with check("operator.writer.failed"):
+            pending.recheck()
+            require(verify_bin(session.chosen, session.approved) == vector[0])
             if plan.ledger_write:
-                raise Refusal(f"{refusal}\noperator.ledger.unreconciled") from None
-            raise
+                REACHED.append("operator.ledger.unreconciled")
+            done = subprocess.run(vector, stdin=session.tty, stdout=subprocess.DEVNULL, stderr=session.tty)
+            require(done.returncode == 0)
+        raw = pending.read()
+        check_envelope(raw, plan, window)
+        session.recheck()
+        publish(pending, final, prior, raw)
+        return session.path(final)
 
 def write_draft(session, given):
     """Publish the draft on descriptor 3 and require that it formats."""
@@ -1172,10 +1190,8 @@ try:
     result = "".join(value + "\n" for value in operate(sys.argv[1:]))
     sys.stdout.buffer.write(result.encode("utf-8"))
     sys.stdout.buffer.flush()
-except Refusal as refusal:
-    sys.exit(str(refusal))
-except (Exception, KeyboardInterrupt):
-    sys.exit("operator.internal")
+except (Exception, KeyboardInterrupt) as error:
+    sys.exit(report(error, "operator.internal"))
 HANDFEST_OPERATOR_PY
 
 # Load the public fields again for this one operation, then run it.
@@ -1215,8 +1231,8 @@ handfest_verified_chain() {
 **Drafts.** Load the public fields, then give the whole draft on standard input. The four quoted or complete values come from the checked profile. Do not add quotes around the name tokens or a scheme before a key. The draft is published only when the bytes are complete, and the step fails if it does not format.
 
 ```bash
-handfest_load_public || exit 1
-handfest_draft draft.hf root.signed.json <<HANDFEST_DRAFT || exit 1
+handfest_load_public &&
+handfest_draft draft.hf root.signed.json <<HANDFEST_DRAFT
 HANDFEST v1
 FROM human $principal_name_q (key: $principal_key_id)
 TO agent $agent_name_q (key: $agent_key_id)
@@ -1237,42 +1253,48 @@ HANDFEST_DRAFT
 ```bash
 # Direct signature in this terminal:
 handfest_sign draft.hf root.signed.json --by-kind human \
-  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z || exit 1
+  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z
 
 # Or a request to the running approver at its confirmed physical socket:
 handfest_request draft.hf root.signed.json --by-kind human --socket "$handfest_socket" \
-  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z || exit 1
+  --valid-from=2026-11-24T17:00:00Z --valid-until=2026-11-25T01:00:00Z
 ```
 
 **Revocations.** Choose one real UTC second yourself and write it out. Relative times such as `now` are refused. A key may be revoked by itself or by an upstream principal of the affected chain. A mandate may be revoked by its issuer, an upstream principal or its grantee. An unrelated signer has no authority. State the actor explicitly. Use `--by-name-token` with the profile token that belongs to that key, or `--by-name=TEXT` for a separately reviewed name. `--reason=TEXT` and both validity options are optional.
 
 ```bash
+handfest_load_public &&
 revoke_at='2026-11-24T18:30:00Z'
 
 # A signed mandate. Give the whole chain and the independently reviewed ID of each file, root first:
 handfest_revoke root.revoked.json --chain root.signed.json --chain-id "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='operator kill-switch' --record || exit 1
+  --effective "$revoke_at" --reason='operator kill-switch' --record
 
 # A reviewed mandate ID, without its file:
 handfest_revoke root.revoked.json --target-mandate "$reviewed_root_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --record || exit 1
+  --effective "$revoke_at" --record
 
 # The agent's complete key, by its upstream principal:
 handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
-  --effective "$revoke_at" --reason='agent key retired' --record || exit 1
+  --effective "$revoke_at" --reason='agent key retired' --record
 ```
 
 Leave out `--record` to write only the signed file. The selected ledger must still exist and pass its audit. Add `--replace` to any of these commands to replace an existing file. The review shows the SHA-256 of the version you replace, and any later change to that version stops the operation.
 
-**After a refusal.** Nothing was published unless the identifier is `operator.publication.uncertain`. Then the final name or the private `.pending` file may exist. Look at both and decide before any retry. `operator.ledger.unreconciled` means the writer ran with `--record` and the ledger may already hold the revocation, whatever happened to the file. Run `handfest_load_audited`, inspect the selected ledger and reconcile the two outcomes separately. Never repeat a recording to find out.
+**After a refusal.** Read every line. The first names the refusal. These two lines can follow it, also after an interrupt:
+
+- `operator.publication.uncertain`: the final name or the private `.pending` file may exist. Look at both and decide before any retry. After `handfest_draft` with `operator.format.refused` the draft is in place. Correct it and repeat with `--replace`. Without this line nothing was published.
+- `operator.ledger.unreconciled`: the writer was started with `--record` and the ledger may already hold the revocation, whatever happened to the file. Run `handfest_load_audited`, inspect the selected ledger and reconcile the two outcomes separately. Never repeat a recording to find out.
+
+If the procedure ended without any line, for example because the terminal closed, treat both outcomes as open.
 
 **Before use.** Name every file of the chain and its reviewed ID from root to leaf. The function checks each file, audits the ledger, verifies the chain and sets the array `handfest_published` to the checked paths in order.
 
 ```bash
-handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" || exit 1
+handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id"
 ```
 <!-- HANDFEST_OPERATOR_PROCEDURE_END -->
 
@@ -1307,6 +1329,10 @@ def require_disjoint(first, second):
     """Compare whole directory identities, so aliases and prefixes cannot mislead."""
     one, two = physical(first), physical(second)
     require(one[1] not in lineage(two[0]) and two[1] not in lineage(one[0]))
+
+def in_home(home, word):
+    """Rewrite only the selected installation's own spelling to its physical directory."""
+    return home.join(word[len(home.path) + 1:]) if word.startswith(home.path + "/") else word
 
 def bound(stack, args):
     """Bind the confirmed installation again for one adoption step."""
@@ -1386,7 +1412,7 @@ def servers(kind, raw):
 
 def client(stack, args):
     """Compare one saved server with the reviewed vector and every other one with before."""
-    kind, after, before, name, *vector = args
+    home, _, _, (kind, after, before, name, *vector) = bound(stack, args)
     require(kind in ("project", "private", "codex") and vector)
     with check("adoption.client.unreadable"):
         found = servers(kind, open(after, "rb").read())
@@ -1398,7 +1424,8 @@ def client(stack, args):
         require({key: value for key, value in found.items() if key != name} == {key: value for key, value in earlier.items() if key != name})
     with check("adoption.client.command"):
         entry = found[name]
-        require(entry.get("command") == vector[0] and entry.get("args") == vector[1:])
+        saved = [entry["command"], *entry["args"]]
+        require(saved[0] == vector[0] and [in_home(home, word) for word in saved] == [in_home(home, word) for word in vector])
         require(entry.get("cwd") is None and entry.get("type", "stdio") == "stdio")
         require(kind != "codex" or entry["enabled"] is True)
     with check("adoption.client.credential"):
@@ -1420,10 +1447,11 @@ def unit(stack, args):
         (path,), = query("call", manager, "/org/freedesktop/systemd1", manager + ".Manager", "LoadUnit", "s", name)
         state, loaded, stale, names, extra, active = query("get-property", manager, path, manager + ".Unit", "LoadState",
                                                            "FragmentPath", "NeedDaemonReload", "Names", "DropInPaths", "ActiveState")
-        start, *others = query("get-property", manager, path, manager + ".Service", "ExecStart", "ExecCondition", "ExecStartPre", "ExecStartPost")
+        start, *others = query("get-property", manager, path, manager + ".Service", "ExecStart", "ExecCondition", "ExecStartPre", "ExecStartPost",
+                               "ExecReload", "ExecStop", "ExecStopPost")
     with check("adoption.unit.mismatch"):
         require(state == "loaded" and loaded == fragment and stale is False and names == [name] and extra == [])
-        require(others == [[], [], []] and len(start) == 1)
+        require(others == [[]] * 6 and len(start) == 1)
         require(start[0][0] == vector[0] and start[0][1] == vector and start[0][2] is False)
     with check("adoption.unit.state"):
         require(active in ("active", "inactive"))
@@ -1481,15 +1509,16 @@ def hook(stack, args):
             require(os.path.dirname(path) == home.join("mandates"))
             single_file(os.lstat(os.path.basename(path), dir_fd=mandates))
     with check("adoption.hook.policy"):
-        name = os.path.basename(policy)
+        name, policy = os.path.basename(policy), in_home(home, policy)
         require(policy == home.join(name) and name in (POLICY, *HOME_FILES[:2]))
         strict_json(read_file(home.fd, name, LIMIT))
     with check("adoption.hook.settings"):
         saved = strict_json(open(settings, "rb").read())
-        require(not any(name.startswith("HANDFEST_") for name in saved.get("env", {})))
+        require(not any(name.startswith("HANDFEST_") for name in saved.get("env", {})) and saved.get("disableAllHooks", False) is False)
         script = "'" + (home.path + "/hooks/pre-tool-use.sh").replace("'", "'\\''") + "'"
-        commands = [item["command"] for group in saved["hooks"]["PreToolUse"] for item in group["hooks"]]
-        require(commands.count(script) == 1)
+        entries = [(group, item) for group in saved["hooks"]["PreToolUse"] for item in group["hooks"]]
+        (group, item), = [entry for entry in entries if "pre-tool-use.sh" in json.dumps(entry[1])]
+        require(group.keys() == {"matcher", "hooks"} and group["matcher"] == "Write" and item == {"type": "command", "command": script})
     return ["HANDFEST_BIN=" + chosen, "HANDFEST_ALLOW_CREATE_LEDGER=0", "HANDFEST_POLICY_MAP=" + policy,
             "HANDFEST_LEDGER=" + ledger, "HANDFEST_CHAIN=" + ":".join(chain), "HANDFEST_ACTOR_KEY=" + actor]
 
@@ -1635,10 +1664,8 @@ try:
         result = "".join(value + "\n" for value in STEPS[sys.argv[1]](stack, sys.argv[2:]))
     sys.stdout.buffer.write(result.encode("utf-8"))
     sys.stdout.buffer.flush()
-except Refusal as refusal:
-    sys.exit(str(refusal))
-except (Exception, KeyboardInterrupt):
-    sys.exit("adoption.internal")
+except (Exception, KeyboardInterrupt) as error:
+    sys.exit(report(error, "adoption.internal"))
 HANDFEST_ADOPT_PY
 
 _hf_adopt() {
@@ -1665,7 +1692,7 @@ handfest_publish_file() {
   handfest_file="${_hf_lines[0]}"
 }
 # Compare a saved client: project, private or codex, AFTER, BEFORE or '', SERVER, then the vector.
-handfest_check_client() { local -a _hf_lines=(); _hf_adopt 0 client "$@"; }
+handfest_check_client() { local -a _hf_lines=(); _hf_adopt_bound 0 client "$@"; }
 # Compare the loaded unit with FRAGMENT and the vector. Sets handfest_unit_state.
 handfest_check_unit() {
   local -a _hf_lines=()
@@ -1707,7 +1734,7 @@ handfest_choose_signer() {
   [[ $# == 0 || ( $# == 2 && "$1" == "$flag" ) ]] || { _hf_refuse adoption.signer.invalid; return 1; }
   operand="${2-$signer_hint}"
   if [[ "$flag" == --gpg-key ]]; then
-    [[ "$operand" =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})!?$ ]] || { _hf_refuse adoption.signer.invalid; return 1; }
+    [[ ${operand%'!'} =~ ^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$ ]] || { _hf_refuse adoption.signer.invalid; return 1; }
   else
     handfest_anchor_file "$kind" "$operand" || return 1
     operand="$handfest_file"
