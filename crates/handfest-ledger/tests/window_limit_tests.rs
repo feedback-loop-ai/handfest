@@ -290,7 +290,7 @@ fn hf206_every_write_path_agrees() {
         |site, chain, now| ask(site, chain, now, "0.1"),
         |site, chain, now| under_policy(&mut site.plain(), chain, now),
         |site, chain, now| {
-            let selected = select(&mut site.plain(), &[chain.clone()], now, "0.1");
+            let selected = select(&mut site.plain(), std::slice::from_ref(chain), now, "0.1");
             selected.unwrap().ruling().verdict.clone()
         },
         |site, chain, now| {
@@ -302,7 +302,7 @@ fn hf206_every_write_path_agrees() {
         },
         |site, chain, now| under_policy(&mut site.strict(), chain, now),
         |site, chain, now| {
-            let selected = select(&mut site.strict(), &[chain.clone()], now, "0.1");
+            let selected = select(&mut site.strict(), std::slice::from_ref(chain), now, "0.1");
             selected.unwrap().ruling().verdict.clone()
         },
     ];
