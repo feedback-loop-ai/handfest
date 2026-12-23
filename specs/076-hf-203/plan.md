@@ -74,12 +74,19 @@ Rows 1, 2 and 9 use `build_denial_receipt_v2` (code 1), which refuses a clock re
 | core `receipt/mod.rs` | "which a trust policy gives to its permit" | A trust policy gives it: to a permit of the unprofiled gate, or before any observation in the resource gate. Same number of lines. |
 | core `trust.rs` | "refused a request that the grant chain permits" | Why a trust policy refused a request. |
 | pep `facts.rs` | "the signed grant terms are judged only after it" | `decide_profiled` judges them after it; the resource gate judges `ALLOW` and `ON` before it, and conditions and limits after it. |
+| core `gate/profiled.rs` | "Only [`authorize_profiled_v2`] permits." | This function never permits: only `authorize_profiled_v2` or the resource gate's judgment does. |
+| ledger `write.rs` | "The one evaluation transaction" | The one transaction of the `evaluate_and_record` calls. The resource gate's methods have their own. |
+| ledger `sqlite_trust.rs` | "in its one evaluation transaction" | In the transaction of its `evaluate_and_record` calls. |
+| pep `chain.rs` | "Enforcement points have no trusted profile definitions" | The shipped enforcement points have none, so this function refuses such a chain. The resource gate is given one, and its chain comes from the envelope-only verification beside this function. |
 | pep `lib.rs` | "a single audited enforcement kernel" | The kernel of the three adapters, and the resource gate for an embedding server. |
 | [receipt reference](../../docs/reference/decision-receipts.md) | "No writer records one of a profile-aware decision." | Only the resource gate's ledger methods record one. |
 | the same | "after the gate itself has permitted the request" | After a permit of the grants, or, in the resource gate, after the signed `ALLOW` and `ON` terms and before any observation. |
 | the same | "and the evaluation calls of the ledger record code 30" | The `evaluate_and_record` calls record it; the gate's methods take a definition. |
-| [profile guide](../../docs/guides/domain-profiles.md) | "`handfest-ledger`" among those that refuse | The ledger's `evaluate_and_record` calls refuse. |
+| the same | "carries the digest of the complete gate evaluation, as the permit would have" | True of `TrustBinding::authorize` and the shipped programs. A code 29 digest from the resource gate covers only the checks before the observations. |
+| [profile guide](../../docs/guides/domain-profiles.md) | "Profiled chains cannot be enforced yet" | No shipped command enforces a profiled chain; the resource gate does in an embedding server. The advice stays: keep the old chain in service for `check` and the shipped enforcement points, and revoke it only when they no longer need it. |
+| the same | "`handfest-ledger`" among those that refuse | The ledger's `evaluate_and_record` calls refuse. |
 | [trust policy](../../docs/reference/trust-policy.md) | "A request that the grants refuse stays refused, for the same reason and with the same receipt." | True of `TrustBinding::authorize` and the shipped programs. The gate asks the policy before conditions and limits, so its reason can be the policy's. A policy still only refuses. |
+| the same, "Order of refusals" | "The existing checks run first: the chain, revocations, the request's syntax, then each grant's actions, resources, conditions and limits." | The list is the order of `TrustBinding::authorize` and the shipped programs. The resource gate asks the policy after the signed `ALLOW` and `ON` terms and before the observations, conditions and limits; the page links to its order. |
 | [status page](../../docs/status.md) | "and enforce nothing" | `decide_profiled` alone enforces nothing; the resource gate enforces. |
 | [embedding guide](../../docs/guides/embedding-facts.md) | "**Enforcing a profiled grant is not supported yet.**" | `decide_profiled` alone enforces nothing; enforcement goes through the resource gate. |
 | the same | "The signed `ALLOW` and `ON` terms are judged after the observations" | That holds for `decide_profiled`; the gate judges them first. |
@@ -94,7 +101,7 @@ All public additions are additive and no migration is needed. Interfaces, the re
 
 ### Order of work
 
-Commit each group when its tests pass: (1) core moves and `fail_precondition`, with the existing vectors unchanged; (2) core judgment, its two comment corrections and replay tests; (3) ledger write path, fault and witness tests; (4) gate, loader, the two PEP comment corrections and gate tests; (5) example and fixtures; (6) documents, check scripts, shared-ledger CLI test, coverage and guard trials. Tasks record only proven work, within the 7,200 second attempt limit.
+Commit each group when its tests pass: (1) core moves and `fail_precondition`, with the existing vectors unchanged; (2) core judgment, its three comment corrections and replay tests; (3) ledger write path, its two comment corrections, fault and witness tests; (4) gate, loader, the three PEP comment corrections and gate tests; (5) example and fixtures; (6) documents, check scripts, shared-ledger CLI test, coverage and guard trials. Tasks record only proven work, within the 7,200 second attempt limit.
 
 ### Requirements
 

@@ -18,6 +18,7 @@
         "crates/handfest-ledger/src/lib.rs",
         "crates/handfest-ledger/src/resource.rs",
         "crates/handfest-ledger/src/write.rs",
+        "crates/handfest-ledger/src/sqlite_trust.rs",
         "crates/handfest-ledger/src/write_resource.rs",
         "crates/handfest-ledger/src/write_resource_tests.rs",
         "crates/handfest-ledger/src/anchored.rs",
