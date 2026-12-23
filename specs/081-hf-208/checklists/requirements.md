@@ -1,6 +1,6 @@
 # HF-208 requirements quality
 
-Checked in the tasks phase at `c6a410d`, after the amended specification and design, by reading them and the named sources. `cargo` and `rustc` were not found, so nothing here is a build or test result. A checked item says that the requirement is clear, testable and reachable from the present source. It does not say that the plan is complete: its table of false sentences misses two, so the tasks phase returned it to design. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked in the tasks phase at `511e7d5`, after the amended specification and design, by reading them and the named sources. `cargo` and `rustc` were not found, so nothing here is a build or test result. A checked item says that the requirement is clear, testable and reachable from the present source. It does not prove that the plan's table of false sentences is complete. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
 ## Receive each event only after its own recorded and charged decision
 
@@ -51,7 +51,7 @@ Checked in the tasks phase at `c6a410d`, after the amended specification and des
 
 - [X] FR-017 names the flow and forbids a confidential value in the output, an async runtime and a service; the present dependencies cover it.
 - [X] FR-018 names what keeps its bytes. In shared code, one function body moves, visibility widens inside the crate and one contract statement is added.
-- [X] FR-019 lists the guide's content and duties and ties corrections to searches, one table and a reproducible check, so a missed sentence can be shown. The plan misses two today: the guide's sentence that a failing source does not stop grants that need no field, and the core comment on the state that one moment reads.
+- [X] FR-019 lists the guide's content and duties and ties corrections to searches, one table and a reproducible check, so a missed sentence can be shown. The table now holds the guide's sentence on a failing source and the two core comments on what one judgment reads and on the recorded reason. The plan's searches, run again here, showed no further sentence that this story makes false. The security model's lead already left out HF-203 and HF-205 at the base. [Table](../plan.md#sentences-and-comments-that-this-story-makes-false)
 - [X] SC-012 is checked by a test over the example's own code and by running it offline.
 - [X] SC-013 freezes values before the first source edit, so a change of the shared path shows. A witnessed ledger is audited with the plain audit command.
 - [X] SC-014 names the document check, the feature sets, the counted code and the rule against weakening any test. [Manifest](../repos.yaml)
