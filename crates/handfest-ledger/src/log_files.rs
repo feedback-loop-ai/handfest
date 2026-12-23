@@ -303,6 +303,9 @@ pub(crate) mod faults {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Step {
+        RevocationsRead,
+        EntryInserted,
+        CountersApplied,
         SetMode,
         StageWrite,
         StageSync,

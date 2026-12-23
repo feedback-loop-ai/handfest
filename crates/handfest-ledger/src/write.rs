@@ -68,6 +68,8 @@ impl SqliteLedger {
                 let usage = load_quota_snapshot(tx, &chain_ids)?;
                 let mut revocations = verify_and_load_revocations(tx, LedgerLayout::V2)?.snapshot;
                 revocations.extend_from(eval.extra_revocations);
+                #[cfg(test)]
+                faults::check(Step::RevocationsRead)?;
 
                 let (verdict, receipt) = authorize_v2_with_reason(
                     eval.chain,
@@ -84,7 +86,11 @@ impl SqliteLedger {
                     Verdict::Deny { reason } => Some(reason.as_str()),
                 };
                 let entry = append_decision(tx, &receipt, detail, tip.entry_hash)?;
+                #[cfg(test)]
+                faults::check(Step::EntryInserted)?;
                 apply_quota_updates(tx, &updates)?;
+                #[cfg(test)]
+                faults::check(Step::CountersApplied)?;
 
                 let hash = *entry.entry_hash.as_bytes();
                 let guard = before_commit(pre_state, &verdict, &receipt, hash, load_hashes)?;
@@ -115,6 +121,8 @@ impl SqliteLedger {
                 let pre_state = before_insert(load_hashes)?;
                 let (revocation_id, inserted) =
                     record_revocation_tx(tx, revocation, signature_hex)?;
+                #[cfg(test)]
+                faults::check(Step::EntryInserted)?;
                 let entry = inserted.map(|hash| InsertedEntry {
                     table: LedgerLayout::V2.revocation_table(),
                     seq: tx.last_insert_rowid(),

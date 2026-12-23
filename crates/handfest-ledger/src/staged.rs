@@ -121,7 +121,7 @@ impl StagedRecord {
             CommitOutcome::Absent => {
                 if self.holds_own_record() {
                     // A file that cannot be removed stays for repair.
-                    let _ = fs::remove_file(&self.paths.pending);
+                    let _ = remove(&self.paths.pending);
                 }
                 Ok(())
             }
@@ -191,7 +191,7 @@ impl Drop for StagedRecord {
     fn drop(&mut self) {
         if !self.commit_reached {
             // The write is refused with its own error. A file that stays is left for repair.
-            let _ = fs::remove_file(&self.paths.pending);
+            let _ = remove(&self.paths.pending);
         }
     }
 }

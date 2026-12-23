@@ -11,15 +11,19 @@ use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, KeyId, MandateId,
 use handfest_core::base64::encode_standard;
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{
-    ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
+    ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
+    VerifiedRevocation,
 };
 use handfest_core::receipt::{ReceiptV2, VerdictV2};
-use handfest_core::revocation::{RevocationAst, RevocationTarget};
+use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
-    default_checkpoint_sidecar_path, CheckpointWitness, LedgerCheckpoint, LedgerCoverage,
-    LedgerError, RecordedDecision, SqliteLedger, TransitionRequest, WitnessError, WitnessPolicy,
-    WitnessProof, WitnessRegistry,
+    checkpoint_staged_paths, default_checkpoint_sidecar_path, repair_checkpoint,
+    verify_audit_snapshot_with_witness, AnchoredLedger, AuditSnapshot, CheckpointStagedPaths,
+    CheckpointWitness, LedgerCheckpoint, LedgerCoverage, LedgerError, ReceiptLedger,
+    RecordedDecision, RepairOutcome, RepairRefusal, SqliteLedger, TransitionRequest,
+    WitnessAuditFailure, WitnessCoverage, WitnessError, WitnessPolicy, WitnessProof,
+    WitnessRegistry,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -369,4 +373,227 @@ pub(crate) fn unprotected_refusal<T: Debug>(
         fs::remove_file(path).expect("delete copy");
     }
     read().unwrap_err()
+}
+
+/// Every row of every table of a database, read from a connection of its own.
+pub(crate) fn rows(path: &Path) -> Vec<String> {
+    let conn = raw(path);
+    let mut names = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .expect("read schema");
+    let tables: Vec<String> = names
+        .query_map([], |row| row.get(0))
+        .and_then(Iterator::collect)
+        .expect("tables");
+    let mut found = Vec::new();
+    for table in tables {
+        let mut stmt = conn
+            .prepare(&format!("SELECT rowid, * FROM {table} ORDER BY rowid"))
+            .expect("read table");
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).expect("read rows");
+        while let Some(row) = rows.next().expect("row") {
+            let cells: Vec<_> = (0..columns).map(|at| row.get_ref(at)).collect();
+            found.push(format!("{table}: {cells:?}"));
+        }
+    }
+    found
+}
+
+/// A witnessed ledger in a directory of its own, with the default log.
+pub(crate) struct Site {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) ledger: PathBuf,
+    pub(crate) log: PathBuf,
+    pub(crate) witness: MockWitness,
+}
+
+impl Site {
+    pub(crate) fn new() -> Self {
+        Self::named("ledger.sqlite")
+    }
+
+    pub(crate) fn named(ledger: &str) -> Self {
+        let dir = tempfile::tempdir().expect("directory");
+        let ledger = dir.path().join(ledger);
+        Self {
+            log: default_checkpoint_sidecar_path(&ledger),
+            ledger,
+            dir,
+            witness: MockWitness::default(),
+        }
+    }
+
+    /// A site whose log already holds the record of one permit.
+    pub(crate) fn with_permit() -> Self {
+        let site = Self::new();
+        permit(&mut site.strict(), 0).expect("first permit");
+        site
+    }
+
+    pub(crate) fn writer(&self, policy: WitnessPolicy) -> Writer {
+        let ledger = SqliteLedger::open(&self.ledger).expect("open ledger");
+        AnchoredLedger::with_checkpoint_file(ledger, self.witness.clone(), policy, &self.log)
+            .expect("witnessed ledger")
+    }
+
+    pub(crate) fn strict(&self) -> Writer {
+        self.writer(WitnessPolicy::SyncStrict)
+    }
+
+    /// A writer that does not witness.
+    pub(crate) fn plain(&self) -> SqliteLedger {
+        SqliteLedger::open(&self.ledger).expect("open ledger")
+    }
+
+    pub(crate) fn staged(&self) -> CheckpointStagedPaths {
+        checkpoint_staged_paths(&self.log)
+    }
+
+    pub(crate) fn registry(&self) -> WitnessRegistry {
+        let mut registry = WitnessRegistry::new();
+        registry.register(self.witness.clone()).expect("register");
+        registry
+    }
+
+    /// The witnessed audit under the strict tail rule.
+    pub(crate) fn audit(&self) -> Result<(AuditSnapshot, WitnessCoverage), WitnessAuditFailure> {
+        let ledger = SqliteLedger::open_read_only(&self.ledger).expect("open ledger");
+        let registry = self.registry();
+        verify_audit_snapshot_with_witness(&ledger, None, &self.log, &registry, true, None)
+    }
+
+    pub(crate) fn repair(&self, set_aside: bool) -> Result<RepairOutcome, LedgerError> {
+        repair_checkpoint(&self.ledger, &self.log, set_aside)
+    }
+
+    #[track_caller]
+    pub(crate) fn refusal(&self, set_aside: bool) -> RepairRefusal {
+        match self.repair(set_aside) {
+            Err(LedgerError::RepairRefused(refusal)) => refusal,
+            other => panic!("repair did not refuse: {other:?}"),
+        }
+    }
+
+    pub(crate) fn log_lines(&self) -> Vec<Vec<u8>> {
+        let bytes = fs::read(&self.log).unwrap_or_default();
+        let lines = bytes.split_inclusive(|byte| *byte == b'\n');
+        lines.map(<[u8]>::to_vec).collect()
+    }
+
+    /// Every file and every row, for a comparison before and after a refusal.
+    pub(crate) fn state(&self) -> (BTreeMap<String, String>, Vec<String>) {
+        (listing(self.dir.path()), rows(&self.ledger))
+    }
+}
+
+pub(crate) type Writer = AnchoredLedger<SqliteLedger, MockWitness>;
+
+/// Records one permit, or whatever the ledger answers, at `NOW + offset`.
+pub(crate) fn permit(
+    ledger: &mut impl ReceiptLedger,
+    offset: i64,
+) -> Result<(Verdict, ReceiptV2), LedgerError> {
+    let chain = chain(["LIMIT 1000 calls\n"; 2]);
+    ledger.evaluate_and_record(&chain, &request(), &VerifiedFacts::new(), NOW + offset)
+}
+
+pub(crate) fn revoke(
+    ledger: &mut impl ReceiptLedger,
+    seed: &str,
+) -> Result<RevocationId, LedgerError> {
+    ledger.record_revocation(&revocation(seed, NOW), &"ab".repeat(64))
+}
+
+/// The first step at which a fault must stop the child, and what it does, or none in the parent.
+pub(crate) fn fault_child_environment() -> Option<(PathBuf, String, String)> {
+    let dir = std::env::var_os("HF110_FAULT_DIR")?;
+    let step = std::env::var("HF110_FAULT_STEP").expect("step");
+    let action = std::env::var("HF110_FAULT_ACTION").expect("action");
+    Some((PathBuf::from(dir), step, action))
+}
+
+/// Runs the test `child` of this binary in a process of its own and requires that it aborts.
+#[cfg(unix)]
+pub(crate) fn run_fault_child(child: &str, dir: &Path, step: &str, action: &str) {
+    use std::os::unix::process::ExitStatusExt;
+
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", child, "--nocapture"])
+        .env("HF110_FAULT_DIR", dir)
+        .env("HF110_FAULT_STEP", step)
+        .env("HF110_FAULT_ACTION", action)
+        .output()
+        .expect("run child");
+    assert_eq!(
+        output.status.signal(),
+        Some(6),
+        "{step} {action}: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+impl Site {
+    /// Takes the last record back out of the log, as the unpublished file of a writer that was
+    /// killed after its commit. `marked` says whether that was after its mark.
+    pub(crate) fn unpublish_last(&self, marked: bool) -> Vec<u8> {
+        let mut lines = self.log_lines();
+        let last = lines.pop().expect("a record");
+        fs::write(&self.log, lines.concat()).expect("write log");
+        for (path, bytes) in published_copies(self.dir.path()) {
+            if bytes == last {
+                fs::remove_file(path).expect("remove copy");
+            }
+        }
+        let staged = self.staged();
+        let path = if marked {
+            staged.committed
+        } else {
+            staged.pending
+        };
+        fs::write(path, &last).expect("write staged file");
+        last
+    }
+
+    pub(crate) fn save_ledger(&self) -> Vec<u8> {
+        fs::read(&self.ledger).expect("read ledger")
+    }
+
+    pub(crate) fn restore_ledger(&self, bytes: &[u8]) {
+        fs::write(&self.ledger, bytes).expect("restore ledger");
+    }
+}
+
+/// `BatchEvery(2)`, with or without anchoring of revocations.
+pub(crate) const fn every_second(sync_revocations: bool) -> WitnessPolicy {
+    WitnessPolicy::BatchEvery {
+        every_n_receipts: 2,
+        sync_revocations,
+    }
+}
+
+/// The five kinds of write, each through the same witnessed ledger.
+pub(crate) fn each_write(writer: &mut Writer, known: &str) -> Vec<Result<(), LedgerError>> {
+    let chain = chain(["LIMIT 1000 calls\n"; 2]);
+    let none = RevocationSnapshot::new();
+    let actor = key(LEAF);
+    vec![
+        permit(writer, 60).map(|_| ()),
+        writer
+            .record_denial(vec![], &request(), NOW + 61, "denied".to_string())
+            .map(|_| ()),
+        writer
+            .record_denial_with_revocations(
+                &chain,
+                &actor,
+                &request(),
+                &none,
+                NOW + 62,
+                "denied".to_string(),
+            )
+            .map(|_| ()),
+        revoke(writer, "a new one").map(|_| ()),
+        revoke(writer, known).map(|_| ()),
+    ]
 }

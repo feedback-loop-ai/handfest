@@ -1,6 +1,9 @@
 //! Hash-chained receipt ledger abstraction, transactional SQLite store, atomic chain-wide quota
 //! tracking, and offline audit replay.
 
+#[cfg(test)]
+extern crate self as handfest_ledger;
+
 mod anchored;
 mod audit;
 mod checkpoint_store;
@@ -21,6 +24,13 @@ mod revocations;
 mod schema;
 mod sqlite;
 mod staged;
+#[cfg(all(test, unix))]
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+#[path = "../tests/common/mod.rs"]
+mod test_common;
 mod transition;
 mod witness;
 mod witness_audit;
