@@ -375,12 +375,25 @@ fn ledger_tip_before_the_last_v1_record_is_refused() {
 #[test]
 fn a_required_log_that_is_missing_is_not_found() {
     let site = Site::new();
-    permit(&mut site.plain(), 0).unwrap();
+    drop(site.plain());
     let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
     let registry = site.registry();
-    let count = |required| {
-        verify_ledger_witness_checkpoints(&ledger, &site.log, &registry, required, false, None)
+    let count = |required, head: Option<&MandateId>| {
+        verify_ledger_witness_checkpoints(&ledger, &site.log, &registry, required, false, head)
     };
-    assert_eq!(count(false).unwrap(), 0);
-    assert!(matches!(count(true), Err(LedgerError::NotFound(_))));
+    // A ledger without a permit needs no log, unless its head is known.
+    assert_eq!(count(true, None).unwrap(), 0);
+    let head = MandateId::sha256(b"head");
+    let missing = count(false, Some(&head));
+    assert!(
+        matches!(missing, Err(LedgerError::NotFound(_))),
+        "{missing:?}"
+    );
+    permit(&mut site.plain(), 0).unwrap();
+    assert_eq!(count(false, None).unwrap(), 0);
+    let missing = count(true, None);
+    assert!(
+        matches!(missing, Err(LedgerError::NotFound(_))),
+        "{missing:?}"
+    );
 }

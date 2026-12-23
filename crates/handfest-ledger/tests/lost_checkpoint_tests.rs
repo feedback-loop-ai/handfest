@@ -544,31 +544,33 @@ fn a_copy_under_its_own_hash_that_is_no_record_is_malformed() {
     assert_all_refuse(&site, WitnessPolicy::SyncStrict, &expected);
 }
 
-/// Copies that cannot be listed might hold a lost record, so nothing goes on without the list.
+/// Copies that cannot be listed might hold a lost record, and a log that cannot be reached might
+/// lack one, so nothing goes on without either.
 #[test]
-fn a_log_directory_that_cannot_be_listed_refuses() {
-    let logs = tempfile::tempdir().unwrap();
-    let mut site = Site::new();
-    site.log = logs.path().join("host.jsonl");
-    permit(&mut site.strict(), 0).unwrap();
-    let set_mode = |mode| {
-        fs::set_permissions(logs.path(), fs::Permissions::from_mode(mode)).unwrap();
-    };
-    set_mode(0o300);
-    assert!(
-        fs::read_dir(logs.path()).is_err(),
-        "run as a user the mode binds"
-    );
-    let mut results = each_write(&mut site.strict(), "first");
-    let verified = site.verifiers(WitnessPolicy::SyncStrict).into_iter();
-    results.extend(verified.map(|result| result.map(|_| ())));
-    results.push(site.repair(false).map(|_| ()));
-    set_mode(0o700);
-    for result in results {
-        assert!(
-            matches!(result, Err(LedgerError::Storage(ref text)) if text.contains("failed to list")),
-            "{result:?}"
-        );
+fn a_log_directory_without_access_refuses() {
+    // Without the right to list the directory, and then without the right to reach what it lists.
+    for (mode, expected) in [(0o300, "failed to list"), (0o400, "host.jsonl")] {
+        let logs = tempfile::tempdir().unwrap();
+        let mut site = Site::new();
+        site.log = logs.path().join("host.jsonl");
+        permit(&mut site.strict(), 0).unwrap();
+        let set_mode = |mode| {
+            fs::set_permissions(logs.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(mode);
+        let bound = fs::read_dir(logs.path()).is_err() || fs::metadata(&site.log).is_err();
+        assert!(bound, "run as a user the mode binds");
+        let mut results = each_write(&mut site.strict(), "first");
+        let verified = site.verifiers(WitnessPolicy::SyncStrict).into_iter();
+        results.extend(verified.map(|result| result.map(|_| ())));
+        results.push(site.repair(false).map(|_| ()));
+        set_mode(0o700);
+        for result in results {
+            assert!(
+                matches!(result, Err(LedgerError::Storage(ref text)) if text.contains(expected)),
+                "{mode:o}: {result:?}"
+            );
+        }
+        site.audit().unwrap();
     }
-    site.audit().unwrap();
 }
