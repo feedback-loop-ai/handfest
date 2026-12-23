@@ -35,9 +35,13 @@ Documented independence: the crate holds no process-wide lock across a disk call
 | Journal header read fails other than by interruption | `LedgerError::Integrity`, first occurrence | `cannot read non-empty rollback journal '<path>': <error>` |
 | Journal header read interrupted | resumed, no result of its own | none |
 | Ledger or journal open fails for lack of file descriptors | `LedgerError::Storage`, first occurrence | the existing open-failure text with the OS error |
+| SQLite requires a rollback and no file descriptor is free, whatever the journal | `LedgerError::Storage`, first occurrence; not busy, recovery required or writer not established | `no file descriptor is free to open rollback journal '<path>': <error>` |
+| SQLite requires a rollback and the check for a free descriptor fails for another reason | `LedgerError::Storage`, first occurrence | `cannot check for a free file descriptor for rollback journal '<path>': <error>` |
+| Journal cannot be inspected, as where the ledger's directory was made unsearchable or replaced after the open | `LedgerError::Integrity`, first occurrence | existing `cannot inspect rollback journal '<path>': <error>` |
 | A newly opened ledger or journal descriptor cannot be `fstat`ed | `LedgerError::Integrity`, first occurrence, as on the base; the descriptor is left open | existing `failed to stat open read-only ledger '<path>': <error>` or `cannot stat open rollback journal '<path>': <error>` |
 | WAL sidecar, bad header, path replaced or linked during the open | unchanged | unchanged |
 | Open reader whose ledger file was replaced at the path, journal there that no writer of the held file holds | `LedgerError::Integrity` after 500 ms where absence is provable or SQLite requires a rollback | existing `requires recovery` message, which does not name the replacement |
+| The same with a journal that SQLite would read through and permanently unavailable evidence | the held file's committed snapshot | none |
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
 
@@ -75,7 +79,8 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Open reader that has to open the journal with no descriptor left, beside a live writer that does not block readers | committed snapshot | `Storage` |
 | The same where SQLite needs the journal too (no live writer) | `Storage` | `Storage` |
 | Lock evidence unreadable other than not found or permission denied, on a read that consults it | no lookup: an open reader gets the snapshot or SQLite's error; a new open succeeds if the journal clears within 500 ms and is otherwise `Integrity` | `Storage`, first occurrence, either caller |
-| Open reader, ledger file replaced at the path, zeroed-magic journal there | snapshot of the held file | `Integrity` where absence is provable |
+| Open reader, ledger file replaced at the path, zeroed-magic journal there | snapshot of the held file | `Integrity` where absence is provable; the same snapshot where the evidence is permanently unavailable |
+| Open reader that holds a descriptor of the journal, no descriptor left, no live writer, a journal SQLite reads through with one free | `Storage` (SQLite's rollback answer) | `Storage`, no free descriptor |
 | Open reader, ledger file removed, non-empty journal at the old path | `Storage` (SQLite cannot open the journal) | same |
 | Open reader, ledger file moved or removed, no journal at the path | snapshot of the held file | same |
 | Symlinked, non-file, unreadable or database-header journal, new open | `Integrity` | same |

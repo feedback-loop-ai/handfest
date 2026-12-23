@@ -230,8 +230,12 @@ The summary must name the ledger of every measured test for its revision. A miss
 | New open at 63 retained descriptors while an open reader's journal probe is held | not applicable | succeeds while the probe is held |
 | No descriptor left at the journal or header open, new open | `Integrity` | `Storage` |
 | No descriptor left, live uncommitted writer, new open and open reader | `Integrity`; snapshot | `Storage` at both |
+| No descriptor left, reader holds the journal's descriptor, no live writer, zeroed-magic journal or 28 zero bytes | `Storage` | `Storage`, `no file descriptor is free`, at once |
+| Journal gone after part of the bound, then another connection's exclusive lock, one new open | not applicable (the test drives the gate) | `Storage`, `ledger busy:`, 5 s to 6 s from entry |
+| Ledger directory replaced by a file after the open, open reader | snapshot of the held file | `Integrity`, `cannot inspect rollback journal` |
 | Lock table is a directory, zeroed-magic journal, new open and open reader | `Integrity`; snapshot (no lookup) | `Storage`, `cannot read lock evidence`, at once at both |
 | Ledger replaced at the path, zeroed-magic journal there, open reader, absence provable | snapshot | `Integrity`, no earlier than 500 ms |
+| The same, no lock table | snapshot | the held file's snapshot |
 | Ledger replaced at the path, no journal there, open reader | snapshot | the same snapshot |
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |

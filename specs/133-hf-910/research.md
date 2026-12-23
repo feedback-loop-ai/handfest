@@ -200,6 +200,32 @@ Probe of this design pass, 2026-12-23: Python against a shared library built fro
 
 So with the database replaced, the zeroed journal is the case the base read through and the gate judges for the held file. With the database removed, SQLite refuses by itself. The probe says nothing about the lookup or the gate; the replaced-ledger test binds those. A file moved away with nothing written at the path was not run.
 
+### A required rollback without a descriptor
+
+The analysis of `d401525` (finding G) and the clarify pass after it showed, with Python's SQLite 3.46.1, that a reader with no free descriptor is told to roll back a journal it otherwise reads through (`.brokkr/state/hf910/clarify-fd.wyZY2Z`). This design pass repeated it on the bundled 3.54.1, on ext4, with an idle read-write connection in the same process and `RLIMIT_NOFILE` at 64 (`.brokkr/state/hf910/design-gh.rd21fq`).
+
+| Journal | Open reader, descriptors free | None free |
+| --- | --- | --- |
+| zeroed magic, 28 zero bytes, ten zero bytes | reads | `SQLITE_READONLY_ROLLBACK` |
+| empty | reads | reads |
+| real magic | `SQLITE_READONLY_ROLLBACK` | the same |
+
+With none free, opening the null device failed with `EMFILE`, and so did opening a path that does not exist. So a lookup under a shortage does not see a missing table as missing: it reports the shortage. The test of the correction therefore scripts the lookup. Journal bytes were unchanged.
+
+| Choice not taken for the check | Why not |
+| --- | --- |
+| Check only after a reused descriptor or a journal SQLite would read through, the two conditions as worded. | The probe would have to return both facts, and each condition would need its own test to be bound. Checking every required rollback is one call with one guard and covers them. It differs only for a real-magic journal under a shortage. |
+| Duplicate an open descriptor. No path is opened. | Meets the per-process limit only, not the system-wide one. |
+| Open the journal once more. The closest to what SQLite does. | The descriptor would fall under the retention rules, so every such pass would add to the retained set, or it would be closed against them. |
+| Create an unbound socket. No path either. | Unix only, and a sandbox may forbid it. SQLite's own Unix layer already relies on the null device (recalled, not read). |
+| Check before asking SQLite. | A shortage that starts between the check and SQLite's open would pass unseen. Checking afterwards catches every shortage that lasts past SQLite's answer. |
+
+### Two waits in one call
+
+The same probe held SHARED on one connection and ran `BEGIN EXCLUSIVE` on another in a second thread. A third connection's read became busy while the exclusive lock was not yet granted. It stayed busy when SHARED was released and after the writer got the lock. So a pending request keeps new readers out, and a test can hand a call from one wait to the next without timing.
+
+A test with one writer that holds the lock throughout would not tell a restarted wait from one deadline, and a second wait that started by a sleep could let the reader in between. A first phase of 2 s leaves a restarted wait at 7 s or more, clear of the 6 s ceiling.
+
 ### Findings of the analysis of `9b92b16`
 
 The analysis found that FR-009 did not list every accepted case the design turns into a refusal. The specification was corrected (`29e0e61`, `ff9efec`): an open reader's descriptor shortage and lock-evidence error, the single bound of a new open, overlapping accesses at the cap, and an open reader whose file was moved or removed. The design maps each to a test ([plan](plan.md#cases-that-become-refusals)).
@@ -247,6 +273,7 @@ The analysis found that FR-009 did not list every accepted case the design turns
 | Sleep after a lookup until the next one is due (the design of `ff48fed`). The smaller change: no new pass kind. | A reader that SQLite refuses with a required rollback, and a new open waiting on a journal with unprovable evidence, would ask every 1 ms, against FR-017 and operator decision 1. The second is every new open beside a writer outside the initial PID namespace, where the back-to-back test has overrun; it would meet a gap between transactions about twenty times less often. |
 | Ask at once on the pass that reaches the deadline | Adds a lookup that can break the one-per-millisecond limit of FR-017, to change the report only within about 1 ms of the bound, between two storage errors or a later recovery. |
 | Keep one `Unknown` answer and let the gate infer the reason | The gate cannot tell an unprovable environment from a missed own lock, and the `shared_held` wiring stays unobservable. |
+| Report a rollback under a shortage as a stated limit | The operator ruled that it is corrected. |
 | A claim per inode with a condition variable, the descriptors shared as `Arc` handles (the `57d8826` design) | T1 to T3 above: the protection depended on every holder of a handle keeping the claim, which nothing enforced. |
 | Keep the claims, one inode at a time, and forbid a handle to outlive its claim (the correction the tasks phase proposed) | Meets the findings, but still needs the claim set, the waiters and a guard that restores descriptors on every path. A mutex that owns the descriptors gives the same waits and lets the compiler enforce the rule. |
 | Release only the descriptors opened from the probed journal's own path | Touches no other ledger's file, but needs an index from path to inode, breaks an existing retention test that releases through another journal, and leaves a descriptor behind for a ledger never probed again. |

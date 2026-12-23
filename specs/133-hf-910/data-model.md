@@ -16,7 +16,7 @@ Nothing is persisted. The database schema, receipt format, sidecar files and jou
 
 Writable and in-memory handles have no such field and skip the gate. A read-only connection gets busy timeout 0 at open.
 
-The journal path and the identity are both fixed at the open and are never compared. If the ledger file is moved away or removed afterwards, the journal probed at that path need not belong to the file the handle reads. The pass table applies unchanged, so such a journal is refused, by the gate or by SQLite's own error, and is never excused by a writer of another file (FR-009 (h)).
+The journal path and the identity are both fixed at the open and are never compared. If the ledger file is moved away or removed afterwards, the journal probed at that path need not belong to the file the handle reads. The pass table applies unchanged and a writer of another file never excuses such a journal, so it may be refused, by the gate or by SQLite's own error. With a journal that SQLite would read through, such as one with a zeroed magic, the gate refuses only where absence can be proven; where the evidence is permanently unavailable the reader returns the snapshot of the file it holds (FR-009 (h)).
 
 ### Writer lock wait
 
@@ -36,8 +36,19 @@ A thread is inside at most one SQLite call while it waits. SQLite restarts the c
 
 `Clean` covers no journal, an empty journal and 28 zero bytes. A journal shorter than 28 bytes is `Hot`. Structural refusals and read errors other than an interruption are errors and end the call before the pass is decided. An interrupted header read is resumed.
 
-### Writer lookup
+### Descriptor check after a required rollback
 
+SQLite answers `SQLITE_READONLY_ROLLBACK` also when it has no descriptor to open the journal with. So when that is its answer, the lock attempt opens the null device and closes it before the pass is built. It keeps no state.
+
+| The open | Constraint |
+| --- | --- |
+| succeeds | the answer stands |
+| fails with `ENFILE` or `EMFILE`, or the Windows equivalent | the call ends as `Storage`, no free descriptor |
+| fails otherwise | the call ends as `Storage`, the check could not be made |
+
+A failed check ends the call before the lookup, the second probe and the decision, so `shown` and the recovery record are not touched.
+
+### Writer lookup
 | Answer | Constraint |
 | --- | --- |
 | `Held` | a counted writer line exists |
@@ -92,6 +103,8 @@ The device is compared as major and minor numbers decoded from `st_dev`. An unpa
 | Hot | taken or rollback | as the unheld rows | other | changed, granted if taken |
 
 An unasked pass holds the stamp and whether SQLite granted the read, and no transaction: its own is rolled back when the pass is built.
+
+Every `rollback` in the lock-attempt column has passed the [descriptor check](#descriptor-check-after-a-required-rollback).
 
 Each pass is then decided in this order.
 

@@ -6,7 +6,9 @@
 
 Run `hf-910-residual-correction-make--f463a9a4` implemented the first design. Run `hf-910-residual-correction-make--a8f04dd6` finished its 26 tasks and was reviewed at `26f7d9c`. Later runs wrote and checked the six changes below, through `70e066e`, and ended when main was merged into the checkout.
 
-That code, with main `c529404` merged, is the starting point (`4a4277b`), and none of the six changes is in it. `writer_lock.rs` still answers `Unknown`, `decide` (`read_gate.rs`) still accepts it for an open reader at once, `preflight.rs` still holds `ACTIVE_HANDLES` across disk calls, and `handle_registry.rs` does not exist. The design pass of `1f4d3da` compared the six changes with the merged source, kept their mechanism and added what the merge changed ([Integration](#integration)). This pass rechecks them against the specification as of `ff9efec`, whose FR-009 now lists every accepted case that becomes a refusal and whose SC-005 asks for more assertions. No mechanism and no planned path changes. What is new here is the [list of those cases](#cases-that-become-refusals), an open reader whose [ledger file is moved or removed](#an-open-reader-after-its-file-is-moved-or-removed), and the tests for them.
+That code, with main `c529404` merged, is the starting point (`4a4277b`), and none of the six changes is in it. `writer_lock.rs` still answers `Unknown`, `decide` (`read_gate.rs`) still accepts it for an open reader at once, `preflight.rs` still holds `ACTIVE_HANDLES` across disk calls, and `handle_registry.rs` does not exist. The design pass of `1f4d3da` compared the six changes with the merged source, kept their mechanism and added what the merge changed ([Integration](#integration)). Later passes added the [list of the cases that become refusals](#cases-that-become-refusals), an open reader whose [ledger file is moved or removed](#an-open-reader-after-its-file-is-moved-or-removed), and the tests for them.
+
+This pass follows the specification as of `f2075dd`, which carries the four points the operator settled after the analysis of `d401525` (G to J) and the merge of main `0be4a67`. The ledger crate has not changed since `4a4277b`. One mechanism is added, [a descriptor check after a required rollback](#a-required-rollback-under-a-descriptor-shortage) (G). H, I and J add assertions and correct text. No planned path changes.
 
 | Change | Finding | Requirement |
 | --- | --- | --- |
@@ -15,6 +17,7 @@ That code, with main `c529404` merged, is the starting point (`4a4277b`), and no
 | [The report at the bound follows SQLite's answer](#the-report-at-the-bound) | clarification of the specification | FR-005 |
 | [No disk call under the process-wide lock](#descriptor-registry-without-disk-calls) | B | FR-016 |
 | [Descriptor shortage and journal header reads](#descriptor-shortage-and-journal-header-reads) | E, F | FR-005, FR-009 |
+| [A required rollback counts only while a descriptor can be opened](#a-required-rollback-under-a-descriptor-shortage) | G | FR-005 |
 | [Two test premises](#test-premises) | C, F | FR-018 |
 
 ### Current behaviour (base `4e64623`)
@@ -39,7 +42,7 @@ That code, with main `c529404` merged, is the starting point (`4a4277b`), and no
 ### Design kept from the first design
 
 1. **Structural preflight first.** `open_read_only_guarded` runs the journal probe before SQLite opens, so symlinked, non-file, unreadable and database-header journals are refused at once. The gate runs the same probe on every pass, so an open reader refuses them too.
-2. **Gate.** `read_gate.rs` loops under one deadline, entry plus 5 s. Each pass probes the journal, tries SQLite's SHARED lock in a deferred transaction with a zero busy timeout and, for a hot journal and when a [lookup is due](#lookup-cost), asks `writer_lock.rs` who holds it. A transaction that is not accepted rolls back before the pause.
+2. **Gate.** `read_gate.rs` loops under one deadline, entry plus 5 s. Each pass probes the journal, tries SQLite's SHARED lock in a deferred transaction with a zero busy timeout, [checks for a free descriptor](#a-required-rollback-under-a-descriptor-shortage) if SQLite requires a rollback and, for a hot journal and when a [lookup is due](#lookup-cost), asks `writer_lock.rs` who holds it. A transaction that is not accepted rolls back before the pause.
 3. **Recovery established.** Two observations count, each with the same journal stamp probed before and after: SQLite answers `SQLITE_READONLY_ROLLBACK` and no writer is listed, or SQLite grants SHARED and the lookup proves absence. `Integrity` "requires recovery" needs 500 ms between the first and a later one with nothing against it. The deadline never shortens this.
 4. **Deadline.** A pass at or after it that neither returns a transaction nor completes item 3 names the result by [SQLite's answer on that pass](#the-report-at-the-bound).
 5. **Scope.** `open_read_only` passes the gate as a new open and every read on its handle as an open reader. Writable handles skip it.
@@ -144,7 +147,28 @@ Limits:
 - The journal header read becomes a small function over a read closure. It resumes on `Interrupted`, stops at end of file or 28 bytes, and returns any other error as `Integrity` "cannot read non-empty rollback journal" on first occurrence. The base and `26f7d9c` took a failed read for a hot journal, which a listed writer would then excuse.
 - Both platforms read in order through the same function. A retained descriptor is first rewound, as today. The ledger header uses an exact read, which `std` already resumes after an interruption.
 - A short zero-filled journal stays `Hot` and gains an assertion of the refusal: with proven absence it is recovery required at a new open and on an open reader.
-- A shortage ends the pass at the probe, before SQLite is asked and before any lookup, so nothing is concluded about the journal (FR-005). An open reader that reuses a retained descriptor of the journal needs none and reads on.
+- A shortage met by the probe ends the pass there, before SQLite is asked and before any lookup, so nothing is concluded about the journal (FR-005).
+
+An open reader that reuses a retained descriptor of the journal needs none for the probe. That does not mean it needs none at all. SQLite opens the journal itself where no writer holds the RESERVED lock, and a lock lookup opens the table. Under a shortage such a reader reads on only where its probe is clean and SQLite grants the read. Beside a hot journal the lookup fails for the same shortage and is `Storage`, `cannot read lock evidence` (FR-009 (e)). A required rollback is the next section.
+
+### A required rollback under a descriptor shortage
+
+With no free descriptor, SQLite cannot open the journal, assumes it is hot and answers `SQLITE_READONLY_ROLLBACK`. It does so for journals it reads through when a descriptor is free: a zeroed magic, 28 zero bytes and ten zero bytes (repeated on the bundled 3.54.1, [research](research.md#a-required-rollback-without-a-descriptor)). Where the probe reused a retained descriptor, nothing else notices. A zeroed magic can then end as recovery required where there is no lock table, and 28 zero bytes, which probe clean, as busy after 5 s.
+
+`preflight_open.rs` gains `require_free_descriptor(journal, null_device)`. It opens the platform's null device (`/dev/null`, `NUL` on Windows) and closes it at once:
+
+| The open | Result |
+| --- | --- |
+| succeeds | the pass goes on as before |
+| fails for lack of descriptors | `Storage`, `no file descriptor is free to open rollback journal '<journal>': <error>` |
+| fails otherwise | `Storage`, `cannot check for a free file descriptor for rollback journal '<journal>': <error>` |
+
+`try_shared` (`read_gate.rs`) calls it when SQLite's answer is a required rollback, so a refusal leaves the gate on first occurrence.
+
+- **Every required rollback is checked.** The ruling names two conditions: the probe reused a retained descriptor, or the journal is one SQLite would read through. Both are covered without the probe having to report either. The one further case is a journal with a real magic that the probe opened itself; under a shortage it is now refused for the shortage, which is FR-005's first rule, and not named as needing recovery.
+- **What the check opens.** The null device is no ledger and no journal, so closing it drops no SQLite lock and adds nothing to the retained set. A new open file also meets the system-wide limit, which duplicating a descriptor would not. No lock of the crate is held (FR-016).
+- **Order within the pass.** Probe, SQLite's answer, this check, then the lookup and the second probe. A pass that fails the check updates neither `Shown` nor the recovery record.
+- **What remains of the window.** The check runs after SQLite's answer and cannot show why SQLite gave it. A shortage that SQLite met and that ended before the check goes unseen, and the pass counts as before. A recovery report then needs that on every counted pass of 500 ms, because a granted read in between clears a record that has no proof of absence; where absence is provable, the abandoned journal is refused as recovery required in any case. A busy report needs it on the last pass before the bound. A shortage that starts between SQLite's answer and the check turns a sound rollback answer into the storage refusal, which fails closed.
 
 ### Cases that become refusals
 
@@ -154,14 +178,16 @@ FR-009 lists the cases the base accepted that are now refused. None needs a mech
 | --- | --- | --- | --- |
 | (a) | Open reader beside an established persisted hot journal | the gate on every read | killed-writer controls, public and supplied tables |
 | (b) | Open reader at its bound with neither a writer nor permanently unavailable evidence | `decide` at the deadline | one proof then only misses; late proof |
-| (c) | Open reader beside a symlinked, non-file, database-header or unreadable journal | the structural probe in the gate | `invalid_journals_are_refused_at_open_and_on_an_open_reader_with_and_without_a_writer`; `every_read_operation_of_a_read_only_handle_checks_the_journal` |
+| (c) | Open reader beside a symlinked, non-file, database-header or unreadable journal, or one it cannot inspect | the structural probe in the gate | `invalid_journals_are_refused_at_open_and_on_an_open_reader_with_and_without_a_writer`; `every_read_operation_of_a_read_only_handle_checks_the_journal`; for "cannot inspect", a ledger directory replaced after the open |
 | (d) | Open reader that has to open the journal with no descriptor left | the shortage arm of the probe | real shortage in a child process, beside a live writer |
 | (e) | Unreadable lock evidence, either caller | the existing `Storage` mapping in `writer_lock.rs`, now reached by every read that consults it | unreadable table through the public handle |
-| (f) | New open over separate lock waits longer in total than one bound | the gate's single deadline; one lock attempt covers both of the open's queries | the exclusive-lock and blocking-writer busy tests |
+| (f) | New open over separate lock waits longer in total than one bound | the gate's single deadline; one lock attempt covers both of the open's queries | a new open whose two waits follow one another |
 | (g) | Overlapping accesses at the descriptor cap | the reservation and the capacity check | reservation test; skipped-slot assertion of the held-release test |
-| (h) | Open reader whose ledger file was moved away or removed | the journal is probed at the path, the writer looked up for the held file | replaced-ledger test |
+| (h) | Open reader whose ledger file was moved away or removed; with a journal SQLite would read through, only where absence can be proven | the journal is probed at the path, the writer looked up for the held file | replaced-ledger test, with provable and unprovable evidence |
 
-An open reader whose account can read the ledger but not its journal falls under (c): it needs read permission on the journal.
+An open reader whose account can read the ledger but not its journal falls under (c): it needs read permission on the journal. The [descriptor check](#a-required-rollback-under-a-descriptor-shortage) adds no case to this list: the base reports SQLite's rollback answer on an open reader as `Storage`, and refuses a new open that cannot open the journal.
+
+The "cannot inspect" test puts a regular file where the ledger's directory was, so the inspection fails for every user; an unsearchable directory reaches the same arm, but a privileged user passes it.
 
 The cases that must stay accepted keep their tests: a journal that clears within the grace (`journal_that_clears_within_the_grace_is_accepted_and_a_stuck_one_is_refused`) and a ledger reached through a symlink (`symlinked_ledger_resolves_canonical_sidecar_and_rejects_symlink_or_fifo_sidecars`, not edited).
 
@@ -171,7 +197,7 @@ An open reader's connection holds the file it opened. The gate probes the journa
 
 | After the open | Journal at the old path | Candidate |
 | --- | --- | --- |
-| Another file written at the path | zeroed magic, no writer of the held file | `Integrity`, requires recovery, after 500 ms where absence is provable; the base returned the snapshot |
+| Another file written at the path | zeroed magic, no writer of the held file | `Integrity`, requires recovery, after 500 ms where absence is provable; where the evidence is permanently unavailable, the held file's snapshot; the base returned the snapshot |
 | Another file written at the path | real magic | SQLite requires a rollback: `Integrity` after 500 ms, as for any open reader (the base gave `Storage`) |
 | File removed, nothing written at the path | non-empty | SQLite fails with `SQLITE_IOERR_FSTAT`: `Storage` on first occurrence, as on the base |
 | Either | none | the held file's snapshot, as on the base |
@@ -208,7 +234,8 @@ The 5 s includes the time other writers spend syncing. Where one sync takes abou
 - **Unavailable by repetition** (identity mismatch, empty table). The same, except that an open reader returns the snapshot only after 500 ms, unless the journal clears or a writer is listed first.
 - **Proof then silence.** A call that had one proof of absence and then only misses fails at 5 s as writer not established, also for a healthy writer. The next call starts afresh.
 - **Late proof.** A call that SQLite lets read, whose first proof of absence comes with less than 500 ms left, fails at 5 s as writer not established. The next call reports recovery.
-- **Lock evidence errors.** Not found and permission denied mean unavailable. Any other error is `Storage` on first occurrence.
+- **Lock evidence errors.** Not found and permission denied mean unavailable. Any other error, a descriptor shortage at the table's open included, is `Storage` on first occurrence.
+- **No null device.** Where the descriptor check cannot open it for another reason than a shortage, every required rollback is `Storage` on first occurrence, also a passing one beside a healthy writer. That is an unexpected storage error (FR-009). No supported platform is expected to lack the device.
 
 ### Files
 
@@ -228,7 +255,7 @@ Tests of this story and of `preflight` change where a signature or an enum chang
 | FR-002 | A listed writer excuses its journal and clears any record. A missing entry counts only with proven visibility. Recovery needs two observations 500 ms apart with no listing between. A writer of a file that has replaced the reader's is not a writer of the reader's ledger ([moved or removed](#an-open-reader-after-its-file-is-moved-or-removed)). |
 | FR-003 | The rustdoc of `SqliteLedger`, `open_read_only`, each read method and the two witness audits states the 5 s per call. `SqliteLedger` and `open_read_only` state when a writer is not established, including the open reader's 500 ms wait for repeated misses, and the slow-disk limit. |
 | FR-004 | 5 s and 500 ms keep their values. The one added wait, an open reader's 500 ms after repeated misses, is inside the bound. The operator measures the longest successful wait on the campaign host ([method](#wait-measurement)); this run prepares it and records it as open. |
-| FR-005 | Busy and writer not established are `Storage`, recovery is `Integrity`. At the bound SQLite's last answer picks between the two storage reports ([table](#the-report-at-the-bound)). Descriptor shortage at the journal or ledger open is `Storage` on first occurrence, returned before SQLite is asked or a lookup is made. No new variant. |
+| FR-005 | Busy and writer not established are `Storage`, recovery is `Integrity`. At the bound SQLite's last answer picks between the two storage reports ([table](#the-report-at-the-bound)). Descriptor shortage at the journal or ledger open is `Storage` on first occurrence, returned before SQLite is asked or a lookup is made. A required rollback counts only once a descriptor [can be opened](#a-required-rollback-under-a-descriptor-shortage). No new variant. |
 | FR-006 | The gate runs at open and before every later read. Reader locks never count as a writer. An inconclusive lookup neither establishes recovery nor discards a proof. |
 | FR-007 | A new open refuses at the bound; an open reader returns the snapshot only where the evidence is permanently unavailable. A blocking writer is busy from SQLite's answer. |
 | FR-008 | The reader stays `SQLITE_OPEN_READ_ONLY` with `query_only`. The gate and the registry only stat and read. |
@@ -256,6 +283,10 @@ Tests of this story and of `preflight` change where a signature or an enum chang
 | F: interrupted read, short journal, writer thread, lookup cost | Read resumed, refusal asserted, threads scoped, lookups spaced and measured. |
 | F: patches (`i5`) | Regenerated and handed to the operator. |
 | Analysis of `9b92b16`: FR-009 did not list every accepted case the design refuses | The specification now lists (a) to (h); the design maps and asserts each. |
+| G (`retained-fd-shortage-misreported`) | Corrected by the [descriptor check](#a-required-rollback-under-a-descriptor-shortage), on the operator's ruling. The statement that a reader with a retained descriptor needs none is withdrawn. |
+| H (`successive-waits-case-not-asserted`) | A gate test with two waits that follow one another; its guard is the single deadline. |
+| I (`journal-inspect-failure-unasserted`) | The existing error "cannot inspect rollback journal" is named and tested. |
+| J (`replaced-ledger-refusal-overstated`) | The condition is stated here, in the data model and in the contract, and the unprovable case is asserted. |
 
 Earlier findings stay on record and none is waived.
 
@@ -331,12 +362,26 @@ The base campaign and controls are done and are not repeated ([research](researc
 | Another ledger, whose rows differ, renamed over an open reader's file and a zeroed-magic journal planted: with a table copied while that file was held SHARED, the reader gets recovery required no earlier than 500 ms; with the journal removed it returns the held file's snapshot (same) | The identity from the handle, replaced by the path's current identity |
 | A header read interrupted once leaves 28 zero bytes `Clean`; another error is `Integrity` (same) | The resume; then the error arm |
 | Ten zero bytes abandoned, proven absence: recovery required at a new open and an open reader (`read_gate_tests.rs`) | The `Hot` result for a short journal |
+| Retained descriptor, zeroed-magic journal, no free descriptor: `Storage`, `no file descriptor is free` ([below](#shortage-with-a-retained-descriptor)) (`read_gate_tests.rs`) | The descriptor check: the read is then recovery required after 500 ms |
+| The same with 28 zero bytes (same) | The same: the read is then busy after 5 s |
+| The check given a path that does not exist is `Storage`, `cannot check for a free file descriptor`; given the null device it passes (`preflight_tests.rs`) | The other-error arm, replaced by success |
+| Two waits that follow one another: one new open is busy between 5 s and 6 s from entry ([below](#two-waits-in-one-open)) (`read_gate_tests.rs`) | The single deadline: a copy that restarts it on the first pass without a hot journal |
+| Ledger directory replaced by a regular file after the open: the reader gets `Integrity` starting `cannot inspect rollback journal`, and the moved files are unchanged (`read_beside_writer_tests.rs`, Unix) | The error arm of the inspection, replaced by `Clean` |
+| Replaced ledger, zeroed-magic journal, no lock table: the reader returns the held file's snapshot (in the replaced-ledger test, `read_gate_tests.rs`) | The immediate environment accept |
 
 The first design's guard table ([below](#guards-kept)) still applies; its mutations are reapplied to the changed code. A mutation that survives is strengthened against or reported with the reason.
 
-The pause test is the one new timing assertion. A correct build fails it only if all 50 rounds are delayed past 1 ms, and a sleep until the next lookup cannot pass it.
+The pause test is the one new timing assertion with a margin of its own; the two-waits test is held to the ceiling of SC-004. A correct build fails the pause test only if all 50 rounds are delayed past 1 ms, and a sleep until the next lookup cannot pass it.
 
 SC-012 and lock tests release the held call on every path and wait on channels with a time limit, so a missing correction fails the test instead of hanging it. A call is held through a closure: the opener of the existing `_with_opener` functions, `open_conn`, and the `links` and `close` closures that the release and the drain take (production passes `fstat` and `drop`). Where a test asserts that a thread waits, it waits 500 ms for no signal; a slow machine cannot make that fail a correct build. The lock that must survive is probed from another process.
+
+#### Shortage with a retained descriptor
+
+A child copy of the unit test binary runs under `sh -c 'ulimit -n 64 && exec ...'`, and the parent asserts that it ran. It keeps one idle writable handle open on a disposable ledger, which holds no lock and makes the probe retain the journal descriptor. It opens a plain read-only connection with busy timeout 0, plants the journal and passes the gate once as an open reader, with a lookup that answers `Unprovable`: that read succeeds and retains the descriptor. It then takes every free descriptor and passes the gate again. The scripted lookup stands for a platform with no lock table and opens nothing; the system table would itself fail for the shortage. The journal bytes are unchanged, and the gate reads again once the descriptors are freed. The exact message shows that the check fired and not the probe, so a run in which no descriptor was retained fails.
+
+#### Two waits in one open
+
+A gate test of a new open plants a zeroed-magic journal and scripts the lookup to answer `Unprovable`. On its first call at least 2 s after entry, the lookup removes the journal, starts a thread that runs `BEGIN EXCLUSIVE` on another connection with a long busy timeout, and waits until a third connection's read is busy. The gate holds SHARED at that moment, so the writer holds the pending lock and no new reader gets in; once the gate's pass rolls back, the writer gets the exclusive lock and holds it until the open has returned. So the second wait follows the first with no sleep to tune ([research](research.md#two-waits-in-one-call)). The open must be `ledger busy:` with 5 s <= elapsed < 6 s. A wait that restarts would end after 7 s or more.
 
 ### Guards kept
 
@@ -397,8 +442,8 @@ A base writable figure is the whole statement and is an upper bound. The candida
 | SC-001 | Live-writer and release-before-bound tests pass on ext4, including held past 500 ms and separate process. None reports recovery. |
 | SC-002 | The operator runs 20 rounds per feature set on ext4 and tmpfs, 24 threads on six CPUs, fresh `TMPDIR` per process, with zero failures before the merge. This run shows with one round that the script builds, runs every binary and reports a failure, and records the campaign as open. |
 | SC-003 | The operator runs the four named tests 100 times each per feature set under load. This run shows that each runs and that a skip is reported, and records the campaign as open. |
-| SC-004 | Busy and hot-journal tests assert category, elapsed time, unchanged bytes and a later audit, with the one-second ceiling unchanged. |
-| SC-005 | One named test and exact outcome per refusal and accepted case, the [cases that become refusals](#cases-that-become-refusals) included: the short zero journal, descriptor shortage at a new open and on an open reader beside a live writer, unreadable lock evidence at both, the interrupted read and both reports at the bound. |
+| SC-004 | Busy and hot-journal tests assert category, elapsed time, unchanged bytes and a later audit, with the one-second ceiling unchanged. The two-waits test asserts the same ceiling. |
+| SC-005 | One named test and exact outcome per refusal and accepted case, the [cases that become refusals](#cases-that-become-refusals) included: the short zero journal, descriptor shortage at a new open and on an open reader beside a live writer, unreadable lock evidence at both, the interrupted read and both reports at the bound. Also the journal that cannot be inspected, the two shortage cases with a retained descriptor, each shown failing without the check, and the two waits of FR-009 (f). |
 | SC-006 | The recorded stage A, three controls, cause table and every development-host failure; campaign items recorded as open with no result claimed. |
 | SC-007 | A removed-guard failure and restored pass for every row of both guard tables, including the `shared_held` wiring. |
 | SC-008 | Format, locked Clippy and locked tests with default and all features pass; diff limited to listed paths and task marks; no medium or higher finding open. |
@@ -410,7 +455,9 @@ A base writable figure is the whole statement and is an upper bound. The candida
 
 ### Integration
 
-Main `c529404`, with HF-105, HF-107, HF-109, HF-908 and SQLite 3.54.1, is merged into this checkout. The dependency changes belong to main. The [specification](spec.md#integration) records what the merge changed and what was checked. For this design:
+Main `c529404`, with HF-105, HF-107, HF-109, HF-908 and SQLite 3.54.1, is merged into this checkout, and main `0be4a67` after it (`fec7bdd`). The dependency changes belong to main. The [specification](spec.md#integration) records what the merges changed and what was checked. For this design:
+
+- The second merge adds HF-909's two tests in `handfest-anchors` and two corrected timing tests in `handfest-approver` and `handfest-mcp`, one with a three-line change to `handfest-mcp/src/transport.rs`. `git diff 4a4277b fec7bdd` shows nothing in `crates/handfest-ledger`, `Cargo.toml` or `Cargo.lock`. Against `0be4a67` the story changes only the ledger crate and this change directory.
 
 - `preflight.rs`, `read_gate.rs`, `writer_lock.rs` and `sqlite_read.rs` are unchanged by the merge (`git diff 70e066e 4a4277b`), so the current behaviour described above holds. No merged story adds a read operation, writable open or lock wait.
 - In `rusqlite` 0.41 `Connection::busy_handler` takes `&mut self`, so a test that sets a handler owns its fixture mutably, and `is_readonly` takes `MAIN_DB`.
@@ -425,4 +472,4 @@ Recheck at a later merge, against main as it then stands:
 5. Check new ledger error variants, schema or receipt changes and command-line error classification against the changed reports and new refusals in [contracts](contracts/README.md#compatibility).
 6. A change of the bundled SQLite, `rusqlite` or the minimum Rust version. After a library change, repeat the [observations](research.md#repeated-on-the-merged-checkout) and the controls of SC-001, SC-004 and SC-009.
 
-No Rust was compiled or run for this design pass or the one before it; no toolchain was available. Statements about the checkout come from reading the source and the earlier runs' logs. The pass of `1f4d3da` ran two Python probes against the bundled library ([research](research.md#repeated-on-the-merged-checkout)), and this pass ran one more, on a [moved or removed ledger](research.md#a-ledger-moved-or-removed-under-an-open-reader).
+No Rust was compiled or run for any of these design passes; no toolchain was available. Statements about the checkout come from reading the source and the earlier runs' logs. Python probes ran against the bundled 3.54.1: on [the library's behaviour](research.md#repeated-on-the-merged-checkout), on a [moved or removed ledger](research.md#a-ledger-moved-or-removed-under-an-open-reader), and in this pass on [a rollback without a descriptor](research.md#a-required-rollback-without-a-descriptor) and [the lock order of two waits](research.md#two-waits-in-one-call).
