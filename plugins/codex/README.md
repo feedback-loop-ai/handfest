@@ -51,7 +51,7 @@ This plugin configures OpenAI Codex to route MCP tool calls through the direct p
 
 `handfest_revoke` previews the exact text for the UTC second you wrote out, audits the ledger, checks that you can write it, asks for your confirmation and repeats the preview. With `--record` it also records the revocation in the ledger. The signed file and that entry are separate outcomes. After a refusal inspect both before you retry.
 
-The two commands are alternatives. Choose one revocation and run it with the two lines above it. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
+The two commands are alternatives. Choose one revocation. Copy the first two lines of the block and that one command, without an `&&` at its end. With one, Bash waits for more input and runs nothing. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
 
 ```bash
 handfest_load_public &&

@@ -632,7 +632,7 @@ handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map
 handfest_start_client claude
 ```
 
-`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not), settings that set `PATH`, any `HANDFEST_` variable or `disableAllHooks`, and every hook entry other than one unchanged command under the matcher `"Write"`. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
+`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not) and settings that set `PATH`, any `HANDFEST_` variable or `disableAllHooks`. Exactly one `PreToolUse` entry may name `pre-tool-use.sh`, and it must be the unchanged command under the matcher `"Write"`. Your other hook entries are not checked. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
 
 ### Codex
 Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
@@ -1355,7 +1355,7 @@ handfest_request draft.hf root.signed.json --by-kind human --socket "$handfest_s
 
 **Revocations.** Choose one real UTC second yourself and write it out. Relative times such as `now` are refused. A key may be revoked by itself or by an upstream principal of the affected chain. A mandate may be revoked by its issuer, an upstream principal or its grantee. An unrelated signer has no authority. State the actor explicitly. Use `--by-name-token` with the profile token that belongs to that key, or `--by-name=TEXT` for a separately reviewed name. `--reason=TEXT` and both validity options are optional.
 
-These commands are alternatives. Choose one revocation and run it with the two lines above it. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
+These commands are alternatives. Choose one revocation. Copy the first two lines of the block and that one command, without an `&&` at its end. With one, Bash waits for more input and runs nothing. A recorded revocation is permanent: from its effective time this installation refuses the mandate everywhere. After the agent key is retired, no mandate to that key works.
 
 ```bash
 handfest_load_public &&

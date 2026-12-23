@@ -572,6 +572,7 @@ def test_outcomes(base: Path, real: str) -> None:
 
 
 CHOICE = ("Choose one", "alternatives", "is permanent", "this installation refuses the mandate everywhere", "no mandate to that key works")
+COPYING = "Copy the first two lines of the block and that one command, without an `&&` at its end."
 STAND_INS = r'''declare -i calls=0
 note() { calls+=1; printf '%s\n' "$1"; ((calls != FAIL)); }
 handfest_load_public() { note load; }
@@ -601,9 +602,11 @@ def test_joined_revocations(base: Path, real: str) -> None:
             assert published == joined["guide"], name
             bench.program = bench.home.script(name)
         check_revocations(bench, "reviewed_root_id=$1\n" + published, one, name)
+        check_choices(bench, published, words, one, name)
     for name in ("guide", "Codex README", "dsh README"):
         check_joins(joined[name], name)
-    ok(f"SC-013 joined revocations in {len(texts)} places: after a refusal no later handoff or prompt, each && needed, with the choice rule and warning")
+    ok(f"SC-013 joined revocations in {len(texts)} places: after a refusal no later handoff or prompt, each && needed, "
+       "each alternative runs alone as the words say, with the choice rule and warning")
 
 
 def check_revocations(bench: Bench, published: str, one: dict[str, object], name: str) -> None:
@@ -629,6 +632,24 @@ def check_revocations(bench: Bench, published: str, one: dict[str, object], name
         assert [path.exists() for path in names] == [True, False], "the occupied name refuses the second command before the key is retired"
     for path in names:
         path.unlink(missing_ok=True)
+
+
+def check_choices(bench: Bench, published: str, words: str, one: dict[str, object], name: str) -> None:
+    """Copy each alternative alone, exactly as the words before the block say: it previews, asks once and publishes its one file."""
+    head, *choices = published.rstrip("\n").split("\n\n")
+    assert len(head.splitlines()) == 2 and len(choices) == (2 if "README" in name else 3), name
+    moment = re.search(r"revoke_at='([^']*)'", head)[1]
+    second = calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ"))
+    for choice in choices:
+        assert choice.count("handfest_revoke ") == 1, (name, choice)
+        copied = f"{head}\n{choice.removesuffix(' &&') if COPYING in words else choice}\n"
+        target, reason = AGENT if "--target-key" in choice else IDS[0], re.search(r"--reason='([^']*)'", choice)
+        body = envelope(revocation_text(bench.home.name, target, reason and reason[1], at=moment), second, LAST_SECOND)
+        done = bench.do("reviewed_root_id=$1\n" + copied, (IDS[0],), rules=(one,), output=body)
+        published_files = sorted(path.name for path in bench.mandates.glob("*.revoked.json"))
+        assert (done.status, done.prompts, len(bench.acted("revoke")), published_files) == (
+            0, 1, 1, [choice.split("handfest_revoke ")[1].split()[0]]), (name, choice, done.refusal)
+        (bench.mandates / published_files[0]).unlink()
 
 
 def check_joins(published: str, name: str) -> None:
