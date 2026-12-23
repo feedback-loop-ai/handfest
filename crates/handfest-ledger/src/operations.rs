@@ -249,7 +249,8 @@ impl fmt::Display for OperationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotUpgraded(path) if path.as_os_str() == IN_MEMORY_PATH => f.write_str(
-                "a ledger in memory cannot record operation identities; use an upgraded ledger file",
+                "a ledger in memory cannot record operation identities; use a ledger file after: \
+                 handfest upgrade-ledger --ledger <PATH>",
             ),
             Self::NotUpgraded(path) => write!(
                 f,

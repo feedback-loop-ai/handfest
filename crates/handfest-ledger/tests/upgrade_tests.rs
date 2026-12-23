@@ -192,17 +192,16 @@ fn journal_mode(path: &Path, statement: &str) -> String {
         .unwrap()
 }
 
-/// A ledger in write-ahead-log mode keeps every row and its log when an upgrade is refused. Only a
-/// refusal after the first look at the layout has left that mode.
+/// A refused upgrade leaves a ledger in write-ahead-log mode with the same bytes and in that mode.
 #[test]
-fn hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row() {
+fn hf207_refused_upgrade_of_a_write_ahead_log_changes_nothing() {
     const TO_WAL: &str = "PRAGMA journal_mode = WAL";
     const MODE: &str = "PRAGMA journal_mode";
     let site = Site::with_permit();
     let id = revoke(&mut site.strict(), "earlier").unwrap();
-    let kept = || (rows(&site.ledger), site.log_lines());
-    let before = kept();
+    let kept = || (fs::read(&site.ledger).unwrap(), site.log_lines());
     assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
+    let before = kept();
     let refused = SqliteLedger::upgrade(&site.ledger, &NoRevocationAuthenticator);
     assert!(
         matches!(
@@ -215,14 +214,13 @@ fn hf207_refused_upgrade_of_a_write_ahead_log_keeps_every_row() {
         "{refused:?}"
     );
     assert_eq!(kept(), before);
-    assert_eq!(journal_mode(&site.ledger, MODE), "delete");
+    assert_eq!(journal_mode(&site.ledger, MODE), "wal");
 
-    assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
     upgrade(&site.ledger).unwrap();
     assert_eq!(journal_mode(&site.ledger, MODE), "delete");
 
-    let upgraded = kept();
     assert_eq!(journal_mode(&site.ledger, TO_WAL), "wal");
+    let upgraded = kept();
     let again = upgrade(&site.ledger).unwrap_err();
     assert!(matches!(again, UpgradeError::AlreadyUpgraded), "{again:?}");
     assert_eq!(kept(), upgraded);

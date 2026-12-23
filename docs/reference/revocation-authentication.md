@@ -227,7 +227,7 @@ HF-110 moves the ledger to version 2 records. Its branch contains this story sin
 | `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction, which on a read-only handle the read gate of HF-910 admits | `sqlite_read.rs` |
 | `SqliteLedger::transition` and `handfest transition-ledger` | Every row authenticated inside the one upgrade transaction, after the version 1 audit and before anything is rebuilt. The first that fails refuses with its id and sequence number, and no row or log byte changes. Only the journal mode of a ledger in write-ahead-log mode may have been set back | `transition.rs` |
 | Identified call, its replay and the check for fresh authority, plain or witnessed | Authenticated inside the write transaction, before the ledger is verified and the identity is looked up | `write_operation.rs` |
-| `SqliteLedger::upgrade` and `handfest upgrade-ledger` | Every row authenticated inside the one upgrade transaction, after the audit and before the table is added. The first that fails refuses, and no row changes | `upgrade.rs` |
+| `SqliteLedger::upgrade` and `handfest upgrade-ledger` | Every row authenticated after the audit, once before anything is written and again inside the one upgrade transaction, before the table is added. The first that fails refuses, and no row changes | `upgrade.rs` |
 | `find_operation` | Structure only. It gives no authority | `operation_read.rs` |
 | `repair_checkpoint` and `handfest repair-checkpoint` | Structure only. It completes a checkpoint and says nothing about signatures | `repair.rs` |
 | Library audits, `list_stored_revocations` and witness verification | Structure only | `reconcile.rs`, `witness_audit.rs` |

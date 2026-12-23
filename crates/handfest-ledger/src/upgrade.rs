@@ -60,25 +60,27 @@ impl SqliteLedger {
     /// No existing row changes, so every hash, counter and checkpoint stays valid. The whole ledger
     /// is audited before and after the change, and `authenticator` verifies every stored revocation
     /// inside that transaction: the first one that fails refuses with
-    /// [`LedgerError::RevocationAuthentication`]. A refusal changes no row, but a ledger that was in
-    /// write-ahead-log mode can stay in rollback mode after it. There is no way back, and a program from before
-    /// this layout refuses the ledger afterwards.
+    /// [`LedgerError::RevocationAuthentication`]. The same checks run once before anything is
+    /// written, so a ledger that they refuse also keeps its journal mode. There is no way back, and a
+    /// program from before this layout refuses the ledger afterwards.
     pub fn upgrade<A: RevocationAuthenticator>(
         path: &Path,
         authenticator: &A,
     ) -> Result<LedgerCoverage, UpgradeError> {
         validate_file_path(path, "SqliteLedger::upgrade")?;
         let mut ledger = Self::open_existing_unclassified(path)?;
-        require_v2(ledger.classify()?, ledger.path())?;
+        // Leaving write-ahead-log mode writes to the file, so a refusal has to come before it.
+        let (conn, path) = ledger.connection_mut()?;
+        let tx = conn.transaction()?;
+        require_upgradable(LedgerSource { conn: &tx, path }, authenticator)?;
+        tx.commit()?;
         ledger.set_rollback_mode("delete")?;
         #[cfg(test)]
         faults::check(Step::JournalModeSet)?;
         let (conn, path) = ledger.connection_mut()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        require_v2(verify_schema_integrity(&tx)?, path)?;
         let source = LedgerSource { conn: &tx, path };
-        let stored = reconcile_in_tx(source)?.revocations;
-        authenticate_records(&stored, authenticator)?;
+        require_upgradable(source, authenticator)?;
 
         tx.execute_batch(OPERATIONS)?;
         #[cfg(test)]
@@ -91,14 +93,22 @@ impl SqliteLedger {
     }
 }
 
-fn require_v2(layout: LedgerLayout, path: &Path) -> Result<(), UpgradeError> {
+/// Requires the v2 layout, a ledger that passes its audit and stored revocations that authenticate.
+fn require_upgradable<A: RevocationAuthenticator>(
+    source: LedgerSource<'_>,
+    authenticator: &A,
+) -> Result<(), UpgradeError> {
+    let layout = verify_schema_integrity(source.conn)?;
     match layout {
-        LedgerLayout::V2 => Ok(()),
-        LedgerLayout::V2Operations => Err(UpgradeError::AlreadyUpgraded),
+        LedgerLayout::V2 => {}
+        LedgerLayout::V2Operations => return Err(UpgradeError::AlreadyUpgraded),
         LedgerLayout::V1 | LedgerLayout::Empty | LedgerLayout::PreRevocation => {
-            Ok(layout.require_writable(path)?)
+            layout.require_writable(source.path)?;
         }
     }
+    let stored = reconcile_in_tx(source)?.revocations;
+    authenticate_records(&stored, authenticator)?;
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

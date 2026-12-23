@@ -92,7 +92,7 @@ STATEMENTS = [
     Statement(OPERATIONS, "failed commit", "**A commit that failed or whose outcome is unknown is an error and never a permit.**"),
     Statement(CLI, "upgrade command", "adds one table in one transaction and keeps every record, hash, counter and checkpoint."),
     Statement(CLI, "upgrade has no way back", "**There is no way back.** A restored copy forgets every charge and identity made since."),
-    Statement(CLI, "journal mode after a refusal", "Every record, counter and checkpoint is unchanged. A ledger that was in write-ahead-log mode can stay in rollback mode after a refusal."),
+    Statement(CLI, "journal mode after a refusal", "Every record, counter and checkpoint is unchanged. A ledger that these checks refuse also keeps its journal mode. If a lock or a storage failure stops the command after them, a ledger in write-ahead-log mode can be left in rollback mode."),
     Statement(CLI, "audit field", "| `identified_operations` | The number of decisions with an [operation identity](operations.md). Present only when it is above zero |"),
     Statement(CLI, "source change", "`AuditSnapshot` has the new public field `identified_operations`, so code that builds that struct with a literal must add it."),
     Statement(RECEIPTS, "no receipt of a fresh check", "it judges a recorded permit again, emits no receipt and records nothing."),

@@ -827,7 +827,7 @@ fn hf207_ledger_without_the_table_is_refused_with_the_command() {
     );
     assert_eq!(
         refused.to_string(),
-        "a ledger in memory cannot record operation identities; use an upgraded ledger file"
+        "a ledger in memory cannot record operation identities; use a ledger file after: handfest upgrade-ledger --ledger <PATH>"
     );
     assert!(memory.list_receipts().unwrap().is_empty());
 }

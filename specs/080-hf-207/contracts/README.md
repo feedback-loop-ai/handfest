@@ -99,12 +99,12 @@ These are command error codes, not receipt refusal codes. `handfest audit` print
 
 ### Refusals and errors
 
-Every error leaves the ledger unchanged, except a failure of the commit or of publishing its checkpoint, which the error says, and gives no authority. One more exception: a refused upgrade changes no row and no checkpoint, but can leave a ledger that was in write-ahead-log mode in rollback mode.
+Every error leaves the ledger unchanged, except a failure of the commit or of publishing its checkpoint, which the error says, and gives no authority.
 
 | Error | When | Carries |
 | --- | --- | --- |
 | `OperationIdError` | The identity does not have its form | Length or position, never the text |
-| `OperationError::NotUpgraded` | The ledger lacks the table | The path; the message names the command, or says that a ledger in memory cannot record identities |
+| `OperationError::NotUpgraded` | The ledger lacks the table | The path; the message names the command |
 | `OperationError::Conflict` | The identity is recorded with another commitment | Nothing |
 | `OperationError::Refused(SelectionError)` | Whole-request refusals of HF-205 | As today |
 | `OperationError::Ledger(LedgerError)` | Integrity, busy, unauthenticated revocation, witness repair, failed write or commit | As today |

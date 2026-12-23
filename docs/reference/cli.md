@@ -378,10 +378,10 @@ Lets a v2 ledger record operation identities, so that a Rust host can make [iden
 
 **Before the command.** Stop every program that uses the ledger, and copy the ledger with every file beside it. Install all programs from one release: a program from before this command refuses an upgraded ledger whole and writes nothing to it. Start the programs after the command. **There is no way back.** A restored copy forgets every charge and identity made since. A v1 ledger needs `handfest transition-ledger` first.
 
-The command audits the whole ledger before and after the change and authenticates every stored revocation with the default registry. It reads no checkpoint log and writes no checkpoint.
+The command audits the whole ledger and authenticates every stored revocation with the default registry, once before it writes anything and again under the lock of the change. It audits the ledger once more after the change. It reads no checkpoint log and writes no checkpoint.
 
 * **Success:** exit `0` and `{"status":"upgraded","coverage":{...}}` on `stdout`. `coverage` has the fields that `handfest audit` prints.
-* **Failure:** exit `1` and `{"error":"ledger_upgrade_failed","code":"...","message":"..."}` on `stderr`. Every record, counter and checkpoint is unchanged. A ledger that was in write-ahead-log mode can stay in rollback mode after a refusal.
+* **Failure:** exit `1` and `{"error":"ledger_upgrade_failed","code":"...","message":"..."}` on `stderr`. Every record, counter and checkpoint is unchanged. A ledger that these checks refuse also keeps its journal mode. If a lock or a storage failure stops the command after them, a ledger in write-ahead-log mode can be left in rollback mode.
 
 | `code` | Cause |
 | --- | --- |

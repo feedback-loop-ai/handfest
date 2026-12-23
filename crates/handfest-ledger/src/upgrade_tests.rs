@@ -6,7 +6,7 @@ use crate::test_common::{
     fault_child_environment, passed_in_own_process, raw, revoke, rows, run_fault_child, Site,
     UnverifiedStandIn,
 };
-use crate::{LedgerError, SqliteLedger, UpgradeError};
+use crate::{LedgerError, NoRevocationAuthenticator, SqliteLedger, UpgradeError};
 
 const STEPS: [Step; 3] = [Step::JournalModeSet, Step::LayoutRebuilt, Step::Commit];
 
@@ -77,6 +77,34 @@ fn hf207_upgrade_that_lost_a_race_is_already_upgraded() {
     assert_eq!(rows(&site.ledger), after_first.try_recv().unwrap());
     assert_eq!(layout(&site), LedgerLayout::V2Operations);
     site.assert_goes_on();
+}
+
+/// A revocation comes in after the first checks and before the lock. The checks under the lock
+/// refuse it.
+#[test]
+fn hf207_upgrade_authenticates_a_revocation_that_came_after_the_first_checks() {
+    let site = Site::with_permit();
+    let mut writer = site.strict();
+    let (sender, after_revocation) = std::sync::mpsc::channel();
+    let ledger = site.ledger.clone();
+    faults::visit_at(Step::JournalModeSet, move || {
+        let id = revoke(&mut writer, "meanwhile").unwrap();
+        sender.send((id, rows(&ledger))).unwrap();
+    });
+    let result = SqliteLedger::upgrade(&site.ledger, &NoRevocationAuthenticator);
+    let (id, before) = after_revocation.try_recv().unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(UpgradeError::Ledger(LedgerError::RevocationAuthentication {
+                revocation_id,
+                ..
+            })) if *revocation_id == id
+        ),
+        "{result:?}"
+    );
+    assert_eq!(rows(&site.ledger), before);
+    assert_eq!(layout(&site), LedgerLayout::V2);
 }
 
 /// Runs in a child process, which dies at the step that its environment names.
