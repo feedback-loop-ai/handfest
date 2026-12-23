@@ -1,0 +1,52 @@
+{
+  "feature": "075-hf-202",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-core/src/profile/mod.rs",
+        "crates/handfest-core/src/profile/observation.rs",
+        "crates/handfest-core/src/profile/decode.rs",
+        "crates/handfest-core/src/profile/validation.rs",
+        "crates/handfest-core/src/gate.rs",
+        "crates/handfest-core/src/gate/profiled.rs",
+        "crates/handfest-core/src/gate/evaluation.rs",
+        "crates/handfest-core/src/gate_errors.rs",
+        "crates/handfest-core/src/receipt/mod.rs",
+        "crates/handfest-core/src/receipt/reader.rs",
+        "crates/handfest-core/src/receipt/evidence.rs",
+        "crates/handfest-core/src/receipt/codec_tests.rs",
+        "crates/handfest-core/tests/domain_profile_gate_tests.rs",
+        "crates/handfest-core/tests/profiled_observation_tests.rs",
+        "crates/handfest-core/tests/profiled_receipt_v2_tests.rs",
+        "crates/handfest-core/tests/receipt_v2_codec_tests.rs",
+        "crates/handfest-core/tests/common/profiled_cases.rs",
+        "crates/handfest-core/tests/common/profiled_oracle.rs",
+        "crates/handfest-core/tests/common/receipt_v2_codes.rs",
+        "crates/handfest-core/tests/common/receipt_v2_oracle.rs",
+        "crates/handfest-core/tests/fixtures/hf202_code_frames.txt",
+        "crates/handfest-pep/src/facts.rs",
+        "crates/handfest-pep/src/chain.rs",
+        "crates/handfest-pep/src/lib.rs",
+        "crates/handfest-pep/tests/profiled_embedding_tests.rs",
+        "crates/handfest-pep/tests/profiled_replay_tests.rs",
+        "crates/handfest-pep/tests/fixtures/hf202-replay.json",
+        "crates/handfest-pep/tests/domain_profile_delivery_tests.rs",
+        "crates/handfest-cli/examples/domain_profile_migration/walkthrough/review.rs",
+        "crates/handfest-cli/tests/domain_profile_migration/review.rs",
+        "crates/handfest-cli/tests/domain_profile_cli_tests.rs",
+        "scripts/check-hf202-documents.py",
+        "scripts/check-hf202-prior-reader.py",
+        "docs/guides/embedding-facts.md",
+        "docs/guides/README.md",
+        "docs/guides/domain-profiles.md",
+        "docs/reference/decision-receipts.md",
+        "docs/reference/embedded-facts-delivery.md",
+        "docs/security-model.md",
+        "docs/status.md"
+      ]
+    }
+  ]
+}
