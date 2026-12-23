@@ -4,7 +4,7 @@ Work and proof are both open. Order and prerequisites are under [Dependencies](#
 
 ## Group 1 · Values of the planning base
 
-- [ ] T001 [US1] Before any product edit prove the base half of FR-002 and SC-001: with only the public interface of planning base 7853add27e31511707a8bcc7044b64c310ae45e0, fixed seeds and fixed clocks, hold as literals the canonical text and ID of lifetime mandates, their narrowing verdicts, the reasons of each lifetime call and sum refusal, and the receipt frames and evidence digests of permits and denials with absent and present usage, one mandate with both lifetime measures among them, all as hf206_lifetime_values_are_the_bases; run it against the unchanged product and commit it alone, in `crates/handfest-core/tests/hf206_lifetime_vector_tests.rs`
+- [X] T001 [US1] Before any product edit prove the base half of FR-002 and SC-001: with only the public interface of planning base 7853add27e31511707a8bcc7044b64c310ae45e0, fixed seeds and fixed clocks, hold as literals the canonical text and ID of lifetime mandates, their narrowing verdicts, the reasons of each lifetime call and sum refusal, and the receipt frames and evidence digests of permits and denials with absent and present usage, one mandate with both lifetime measures among them, all as hf206_lifetime_values_are_the_bases; run it against the unchanged product and commit it alone, in `crates/handfest-core/tests/hf206_lifetime_vector_tests.rs`
 
 ## Group 2 · Signed text and delegation
 
