@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `38cb248`. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `0be4a67`. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -10,7 +10,7 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 | --- | --- | --- |
 | `handfest-core` (`#![no_std]`) | **Working today** | Mandate & revocation AST, 1:1 CNL bijection, `ExactJson`, 28-decimal `Decimal`, $O((n_P + n_C)^2)$ `subsumes`, pure `authorize()`, `ToolPolicyMap` |
 | `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
-| `handfest-ledger` | **Working today** | `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
+| `handfest-ledger` | **Working today** | `SqliteLedger` (atomic quotas in an exclusive transaction + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
 | `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
 | `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `profile-preflight`, `check`, `audit`. [Domain profiles](guides/domain-profiles.md) work in `fmt`, `sign`, `verify` and `profile-preflight`; `check`, the approver and all PEPs refuse profiled grants |
 | `handfest-approver` | **Working today** | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`, `desktop`, `tmux`, `tty`) |
@@ -31,10 +31,10 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 | `openpgp-ed25519` (OpenPGP smartcard / GPG, **Ed25519 only**; RSA-4096 not yet supported) | `--gpg-key` | `Passkey` | **Working today** |
 | `piv-ed25519` (PIV slot 9c PKCS#11) | `--piv-pubkey` | `Passkey` | **Working today** |
 | `webauthn-p256` (biometric platform authenticators: Touch ID / Secure Enclave, Windows Hello) | `--webauthn-p256` (alias `--biometric-key`) | `Passkey` | **Verifier working today** (pure Rust, every platform; requires `UP` + `UV`). Signer bridges run an operator-supplied helper program (none ships) and are tested against a mocked helper only — **no live Touch ID, Face ID, Windows Hello, or YubiKey Bio run yet** |
-| Browser-mediated WebAuthn passkeys (no signer bridge; assertions verify under `webauthn-p256`) | — | `Passkey` | Planned (trait seam ready) |
-| EIP-191 / EIP-712 crypto wallets | — | `CryptoWallet` | Planned (trait seam ready) |
-| EUDI Wallet `SD-JWT VC` / `mdoc` | — | `SubstantialEidas` | Planned (trait seam ready) |
-| eIDAS QES / QSeal (ETSI TS 119 612 EU LOTL) | — | `QualifiedQes` | Planned (trait seam ready) |
+| Browser-mediated WebAuthn passkeys (no signer bridge; assertions verify under `webauthn-p256`) | — | `Passkey` | Proposed (HF-308). No signer installed |
+| EIP-191 / EIP-712 crypto wallets | — | `CryptoWallet` | Proposed (HF-313, HF-314). No verifier installed |
+| EUDI Wallet `SD-JWT VC` / `mdoc` | — | `SubstantialEidas` | Proposed (HF-403, HF-404). No verifier installed |
+| eIDAS QES / QSeal (ETSI TS 119 612 EU LOTL) | — | `QualifiedQes` | Proposed (HF-402, HF-406, HF-407). No verifier installed |
 
 ---
 
@@ -45,8 +45,8 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 | Unix domain socket (`0600` / `0660`) | **Working today** | Linux & macOS (Unix-only) |
 | `--prompt auto` (default) | **Working today** | On Linux, detects `DISPLAY`/`WAYLAND_DISPLAY` (`desktop`) per request and falls back to an attached `tmux` client (`tmux`), failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH (failing closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` over SSH into macOS) |
 | `--prompt desktop` | **Working today** | `zenity --question --no-markup` (Linux), `osascript` (macOS) |
-| `--prompt tmux` | **Working today** | `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` |
-| `--prompt tty` | **Working today** | Direct `/dev/tty` WYSIWYS confirmation |
+| `--prompt tmux` | **Working today** | `tmux display-popup` invoking `handfest-approver --internal-popup-prompt`. **Open defect:** the popup confirmation can approve a request on ambiguous input ([HF-907](../backlog/stories/HF-907.md)). This also applies when `auto` selects `tmux` |
+| `--prompt tty` | **Working today** | Direct `/dev/tty` WYSIWYS confirmation. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead. |
 | `systemd --user` service template | **Working today** | [`plugins/systemd/handfest-approver.service.example`](../plugins/systemd/handfest-approver.service.example) |
 | Windows WSL2 (Linux binaries + `usbipd-win`) | **Working today (via WSL2)** | Run Linux binaries inside WSL2 with `usbipd-win` YubiKey passthrough and `tmux` or WSLg (`zenity`) prompts |
 | Native Windows named-pipe approver | Not implemented | `handfest-approver` and `handfest request` require Unix domain sockets (use WSL2 on Windows) |
@@ -58,15 +58,20 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 | Capability | Status | Notes |
 | --- | --- | --- |
 | `HANDFEST REVOKE v1` (mandate & key kill switch) | **Working today** | Canonical WYSIWYS grammar, `handfest-v1-revoke\0` domain separation, cascading evaluation |
-| SQLite `BEGIN IMMEDIATE` atomic quotas & hash chain | **Working today** | `DELETE` rollback journal, normalized DDL check, `PRAGMA integrity_check`, `sqlite_sequence` guard |
+| SQLite atomic quotas & hash chain | **Working today** | A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions. Persisted receipts are version 1. `DELETE` rollback journal, normalized DDL check, `PRAGMA integrity_check`, `sqlite_sequence` guard |
 | `CheckpointWitness` & `AnchoredLedger<L, W>` | **Working today** | Opt-in privacy-preserving public digest checkpoints (`<ledger>.checkpoints.jsonl`) |
 | OpenTimestamps adapter (`--features witness-ots`) | **Working today** | `--witness ots` on `check`/`revoke`; `handfest audit --verify-witness [--expected-checkpoint ...]` |
-| Distributed / Postgres ledger backend | Planned | `ReceiptLedger` trait seam ready |
-| Per-receipt sum-charge commitments | Planned | Tracked in [`docs/security-model.md`](security-model.md#4-explicit-non-goals--remaining-assumptions) |
+| Distributed / Postgres ledger backend | Proposed (HF-304, HF-305) | No adapter installed. `SqliteLedger` is the only decision ledger |
+| Writable JSONL ledger | Undecided (HF-306) | The checkpoint sidecar is JSONL and stores no decisions |
+| Verified evidence for each signed act (HF-107) | **Working today (library only)** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. No gate requires evidence ([HF-108](../backlog/stories/HF-108.md)), and reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
+| Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today (opt-in library codec)** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. No shipped writer, audit or checkpoint uses version 2. [Reference](reference/decision-receipts.md) |
+| Persisted sum-charge commitments | Proposed ([HF-110](../backlog/stories/HF-110.md)) | Until then, sum totals sit outside the persisted receipt chain and the witness checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 
 ---
 
 ## 5. Harness Integrations (`plugins/`)
+
+These are configuration for the shared gate. The operator supplies the signed chain, the policy map, the ledger path and the upstream.
 
 | Harness / Client | Status | Integration Surface |
 | --- | --- | --- |
@@ -82,6 +87,8 @@ This inventory covers the nine-crate workspace at `38cb248`. The [first manuscri
 
 | Channel | Status | Reference |
 | --- | --- | --- |
-| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS |
-| Release tarballs + `SHA256SUMS` | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) & [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) |
-| Homebrew, APT (`.deb`), DNF (`.rpm`), Nix, AUR | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) (lands from sibling packaging PR) |
+| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS. [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) runs a disposable local setup |
+| Release tarballs + `SHA256SUMS` | *Checked-in definition. Publication and installation unverified* | [Release workflow](../.github/workflows/release.yml) & [evidence needed](../packaging/README.md#channel-status) |
+| Homebrew, APT (`.deb`), DNF (`.rpm`), Nix, AUR | *Checked-in definition. Publication and installation unverified, for each of the five* | [Evidence needed for each channel](../packaging/README.md#channel-status) |
+
+A channel counts as available once its publication and an installation from it on a compatible target are both recorded. [HF-111](../backlog/stories/HF-111.md) proposes the release checklist.

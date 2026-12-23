@@ -1,6 +1,6 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` on `main` (`38cb248`). All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`). All 5 binaries fail closed with deterministic exit codes:
 
 * **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
@@ -30,7 +30,7 @@ Specify **exactly one** signer interface (mutually exclusive):
 | `--fido2-cred <PATH>` | `fido2-ed25519` | `yubikey-fido2` | FIDO2 Ed25519 credential JSON (`rp_id`, `credential_id_b64`, `key_id`); optional `--fido2-device <DEV>` (auto-discovered via `fido2-token -L` if omitted) |
 | `--gpg-key <FPR>` | `openpgp-ed25519` | `yubikey-openpgp` | OpenPGP / GPG smartcard **Ed25519** fingerprint (16 or 40 hex digits with optional trailing `!`, accepted by the shared parser across all signer commands; 64-hex strings are rejected; RSA-4096 OpenPGP keys are not supported yet) |
 | `--piv-pubkey <PATH>` | `piv-ed25519` | `yubikey-piv` | PEM-encoded RFC 8410 Ed25519 SPKI exported from a PIV slot; optional `--piv-module <PATH>` (default Debian/Ubuntu x86_64 `/usr/lib/x86_64-linux-gnu/libykcs11.so`; override on macOS/other Linux distros) and `--piv-id <HEX>` (default `02` for slot 9c); optional non-empty UTF-8 `HANDFEST_PIV_PIN` env var for unattended `--pin env:HANDFEST_PIV_PIN` login |
-| `--webauthn-p256 <PATH>` (alias `--biometric-key`) | `webauthn-p256` | `biometric-webauthn` | WebAuthn P-256 biometric credential JSON (`bridge`, `rp_id`, `credential_id_b64`, `key_id`, optional `helper`) for Touch ID / Secure Enclave or Windows Hello. `handfest keyid` and `handfest init` read only this public file on any host; `handfest sign`, `handfest revoke`, and `handfest-approver` run the platform helper it names and refuse any assertion without both `UP` and `UV`. See [Biometric Platform Authenticators](#biometric-platform-authenticators---webauthn-p256----biometric-key) |
+| `--webauthn-p256 <PATH>` (alias `--biometric-key`) | `webauthn-p256` | `biometric-webauthn` | WebAuthn P-256 biometric credential JSON (`bridge`, `rp_id`, `credential_id_b64`, `key_id`, optional `helper`) for Touch ID / Secure Enclave or Windows Hello. `handfest keyid` and `handfest init` read only this public file on any host; `handfest sign`, `handfest revoke`, and `handfest-approver` run the operator-supplied platform helper it names (none ships) and refuse any assertion without both `UP` and `UV`. See [Biometric Platform Authenticators](#biometric-platform-authenticators---webauthn-p256----biometric-key) |
 
 ### Biometric Platform Authenticators (`--webauthn-p256` / `--biometric-key`)
 
@@ -137,6 +137,16 @@ Submits a draft mandate to an out-of-band `handfest-approver` Unix socket daemon
 
 ### `handfest revoke <TARGET_FLAG> --effective <TS> <SIGNER_FLAG> [OPTIONS]`
 Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a SQLite ledger.
+
+| Mode | Without `--ledger` | With `--ledger <PATH>` |
+| --- | --- | --- |
+| Default (`--witness none`) | Signs and emits the envelope. Records nothing. | Signs the envelope, verifies it and records it in SQLite. Appends no witness checkpoint. |
+| `--witness ots` | Fails with `--witness requires --ledger`. The check runs before witness mode validation, signer resolution and signing. | Records a new revocation together with one OpenTimestamps checkpoint. If the witness fails, the ledger does not record the revocation. |
+
+**Order with `--ledger`.** Without `--out`, the command records the revocation first and prints the envelope only after recording succeeds. If recording fails, it prints no envelope. With `--out`, it writes that file before it opens the ledger and prints the summary after recording succeeds. Only the `--out` file is written before the ledger, so the file alone does not show that the revocation was recorded.
+
+**Recording the same envelope again.** If the ledger already holds an identical envelope (same canonical text, proof metadata and signature), recording it succeeds with the original revocation ID and adds no entry. In witnessed mode it also makes no further witness call and appends no further checkpoint, provided the existing checkpoint state is valid. Each run of the command signs again, so two runs can produce different envelopes. A different envelope under the same revocation ID is refused as a ledger integrity error.
+
 * Target (specify **exactly one**):
   * `--mandate <PATH>` — `SignedMandate` JSON file whose `MandateId` is revoked.
   * `--target-mandate <DIGEST>` — `sha256:<64-lowercase-hex>`.
@@ -204,7 +214,7 @@ handfest-approver --socket <PATH> <SIGNER_FLAG> [OPTIONS]
 | --- | --- | --- |
 | `--socket <PATH>` | *(required)* | Restricted Unix domain socket path |
 | `<SIGNER_FLAG>` | *(required)* | Exactly one of `--key`, `--ssh-key`, `--fido2-cred` (+ `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ `--piv-module`, `--piv-id`), `--webauthn-p256` (alias `--biometric-key`) |
-| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS) |
+| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead. |
 | `--timeout-secs <N>` | `60` | Per-request socket and approval timeout in seconds |
 | `--anchor-id <ID>` | *(signer default)* | Override default `anchor_id` |
 | `--socket-mode <0600\|0660>` | `0600` | Unix socket permission mode (`0600` owner-only or `0660` group-controlled) |
