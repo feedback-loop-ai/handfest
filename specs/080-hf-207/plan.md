@@ -35,8 +35,8 @@ New files (none exists at the base):
 
 | Path | Holds |
 | --- | --- |
-| `crates/handfest-core/src/operation.rs` | `OperationId`, `OperationIdError`, `CommitmentKey`, `Payload`, `CommitmentInputs`, `Commitment`, HMAC-SHA-256 |
-| `crates/handfest-core/tests/operation_tests.rs` | Identity form, HMAC and commitment vectors, bound items, canaries |
+| `crates/handfest-core/src/operation.rs` | `OperationId`, `OperationIdError`, `CommitmentKey`, `Payload`, `CommitmentInputs`, `Commitment`, private HMAC-SHA-256 with its unit test |
+| `crates/handfest-core/tests/operation_tests.rs` | Identity form, identity and commitment vectors, bound items, canaries |
 | `crates/handfest-ledger/src/operations.rs` | `OperationCall`, `Authorization`, `OperationRecord`, `DispatchAuthority`, errors, the two traits, compile-failure examples |
 | `crates/handfest-ledger/src/write_operation.rs` | The SQLite transactions of the identified call and the fresh check, a child module of `write.rs` |
 | `crates/handfest-ledger/src/write_operation_tests.rs` | Lock probe, injected faults, process death |
@@ -80,6 +80,7 @@ Edits to shared files, each kept to what is named here. Comment changes are in t
 | ledger `anchored.rs` | Declare `anchored_operation.rs` |
 | ledger `transition.rs` | `require_v1` answers `already_transitioned` for the new layout |
 | ledger `sqlite_trust.rs` | The module comment |
+| ledger `sqlite.rs` | One comment on opening |
 | ledger `log_files.rs` | Test-only steps `OperationLookedUp` and `OperationInserted` |
 | pep `lib.rs` | Declare and export the module and the ledger types; the list in the crate document |
 | CLI `main.rs` | The `UpgradeLedger` command |
@@ -173,7 +174,7 @@ Capture and commit the values of the base before the first product edit. Then co
 | Dependencies | None added. `Cargo.toml` and `Cargo.lock` do not change |
 | Tests | Every criterion below has a case that fails when its guard is removed on a disposable copy. Coverage is 100% of added and changed lines and branches. No existing test, assertion or timeout is weakened |
 
-Exceptions to record: core gets its own HMAC-SHA-256, pinned by the RFC 4231 vectors, because no dependency may be added. The tests of `schema.rs` move to a file of their own, unchanged, to keep the production file under its limit. `DispatchAuthority` is closed to other crates, which limits extension on purpose.
+Exceptions to record: core gets its own HMAC-SHA-256, because no dependency may be added. It is private and takes a 32-byte key, as both of its uses do, so it has no branch for a long key. A unit test beside it pins it to cases 1 to 5 of RFC 4231: their keys are at most 25 bytes and are padded with zeros to 32, which gives the same MAC, and case 5 compares the first 16 bytes. Cases 6 and 7 have keys longer than a block and do not apply. The tests of `schema.rs` move to a file of their own, unchanged, to keep the production file under its limit. `DispatchAuthority` is closed to other crates, which limits extension on purpose.
 
 ## Verification
 
@@ -232,38 +233,67 @@ A failure of a test outside the story is recorded with its output and owner. `hf
 
 ## Sentences and comments this story makes false
 
-Found by searching the guides, references, architecture pages, plugin and package pages and source comments at the base for the decision transaction, its entry points, verification, hashes, layouts, upgrade, restore and command lists. "Incomplete" marks a list or contract that stays true in what it says and no longer says all.
+Line numbers are those of the planning base. "Incomplete" marks a list or contract that stays true in what it says and no longer says all.
+
+The table comes from searches of the tracked `.md` files outside the planning records, the plugin, packaging and script files, and the comments of `crates/*/src`, not from memory. The searched subjects were: the transaction (`transaction`, `exclusive`, `atomic`); generalizations (`every` or `each` with decision, ruling, permit, write or request); the witnessed path (`witnessed`, `checkpoint`); verification (`audit`, `verify`, `integrity`, `reconcil`, `authenticat`, `structural`); hashes and layouts (`entry hash`, `layout`, `schema`, `v2`, `upgrad`, `transition`); retries and copies (`retry`, `again`, `restor`, `new ledger`); command and entry-point names; line links into edited files.
 
 | Where | Today | Fault | Change |
 | --- | --- | --- | --- |
-| `docs/reference/decision-receipts.md:144` | "There is no new receipt field, code or frame, so a reader and an auditor from before this choice verify the ledger." | False on an upgraded ledger, which an earlier auditor refuses | Say "on a ledger that was not upgraded" |
-| `docs/reference/decision-receipts.md`, "Migration & Persistence Boundary" | Stories and what each persists | Incomplete | Add HF-207 |
+| `docs/reference/cli.md:3` | The verification header names what was added since `ef40b08` | Incomplete | Add the `upgrade-ledger` entry of HF-207 |
+| `docs/reference/cli.md:5` | The commands with structured JSON errors and with JSON on `stdout` | Incomplete | Add `upgrade-ledger` to both lists |
 | `docs/reference/cli.md:14` | The list of `handfest` commands | Incomplete | Add `upgrade-ledger` |
 | `docs/reference/cli.md:93` | "This applies to `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger` and `repair-checkpoint`" | Incomplete | Add `upgrade-ledger` |
+| `docs/reference/cli.md:173-179` | The operations that authenticate stored revocations and refuse the ledger | Incomplete | Add `upgrade-ledger` |
 | `docs/reference/cli.md:187-188` | A restored copy has older counters; a new ledger resets counters and loses revocations | Incomplete: both also forget identities | Add that and the host's duty |
+| `docs/reference/cli.md:308` | What `audit` verifies | Incomplete | Add identity records |
 | `docs/reference/cli.md:316` | "Beside a witnessed write, an upgrade or a repair" and "An audit that is open during an upgrade reads the version 2 ledger afterwards. A ledger in write-ahead-log mode cannot be audited before its upgrade." | "Upgrade" meant the transition; now there are two | Say "transition", then state both commands |
 | `docs/reference/cli.md:327-334` | The audit fields | Incomplete | Add `identified_operations` |
+| `docs/reference/cli.md:376,420` | After a failed or uncovered witnessed write, later "witnessed writes" are refused | Incomplete: a witnessed replay and fresh check are refused too | Add both |
+| `docs/reference/cli.md:424` | With a lost saved record "every witnessed write and witnessed audit is refused" | Incomplete, as above | Add both |
+| `docs/reference/decision-receipts.md:3` | "Handfest emits deterministic, hash-chained decision receipts for every authorization ruling." | False: a fresh check rules and emits no receipt | Say that it emits none and records nothing |
+| `docs/reference/decision-receipts.md:105`, "Migration & Persistence Boundary" | Stories and what each persists | Incomplete | Add HF-207 |
+| `docs/reference/decision-receipts.md:144` | Three calls decide over several chains; "There is no new receipt field, code or frame, so a reader and an auditor from before this choice verify the ledger." | Incomplete list; the second is false on an upgraded ledger, which an earlier auditor refuses | Add the identified call; say "on a ledger that was not upgraded" |
 | `docs/reference/trust-policy.md:236` | "a program from before the version 2 ledger refuses it" | Incomplete: an earlier program also refuses an upgraded ledger | Add that case |
-| `docs/reference/trust-policy.md`, "Library use" | The ledger methods that rule under a policy, and "Calls without a policy ... These are" | Incomplete | Add the identified call and the fresh check to both |
-| `docs/reference/revocation-authentication.md:222-231` | The operations that authenticate stored revocations | Incomplete | Add identified call, replay, fresh check, `upgrade-ledger` |
+| `docs/reference/trust-policy.md:240,244`, "Library use" | The ledger methods that rule under a policy, and those without one | Incomplete | Add the identified call and the fresh check to both |
+| `docs/reference/revocation-authentication.md:54` | The loader authenticates for "the decision, the early denial and `load_revocations`" | Incomplete | Add replay, fresh check and upgrade |
+| `docs/reference/revocation-authentication.md:56` | The structural operations | Incomplete | Add `find_operation` |
+| `docs/reference/revocation-authentication.md:223-231` | The operations and what each does with stored revocations | Incomplete | Add identified call, replay, fresh check, `upgrade-ledger` and `find_operation` |
 | `docs/reference/grant-selection-delivery.md:195` | "The lookup of an earlier result belongs in `write_select.rs` before the choice" | False: the lookup has its own transaction, which shares the choice | Say where it went |
 | `specs/078-hf-205/plan.md:95` | "HF-207 puts its lookup in `write_select.rs`" | False, as above | Left: a planning record of HF-205 |
-| `ARCHITECTURE.md:56` | The `handfest-cli` command list | Incomplete | Add `upgrade-ledger` |
-| `ARCHITECTURE.md:156` | "Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs ... appends" | Incomplete: an identified call also verifies the ledger and looks up and stores an identity, and a replay appends nothing | Add the identified call |
-| `ARCHITECTURE.md:157` | What the hardening checks verify | Incomplete | Add identity records |
-| `ARCHITECTURE.md:168` section | The `handfest-pep` entry points | Incomplete | Add the two new ones |
-| `docs/status.md:15` | The command list | Incomplete | Add `upgrade-ledger`; add an HF-207 row |
-| `docs/status.md:60` | "Every decision, with or without a trust policy, every early denial and `load_revocations` authenticates every stored row" | Incomplete | Add replay, fresh check and upgrade |
-| `docs/status.md`, "SQLite atomic quotas & hash chain" | "A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions." | Incomplete | Add the fresh check and the upgrade |
+| `docs/security-model.md:3` | The header names what was added since `ef40b08` | Incomplete | Add identified operations of HF-207 |
+| `docs/security-model.md:94` | "Every `Permit` increments `quota_calls`" for every mandate | Incomplete: a fresh check permits a dispatch and adds no charge | Say that it authorizes the permit already charged |
 | `docs/security-model.md:95` | "every decision, early denial and `load_revocations` authenticates every stored row" | Incomplete | Add replay, fresh check and upgrade |
 | `docs/security-model.md:113` | The tampering row and its defenses | Incomplete | Add identity records and their entry hash |
-| `docs/security-model.md` §4, "Several candidate chains" | "`handfest check --candidate` and `handfest_pep::authorize_candidates` take several chains" | Incomplete | Add the two new calls; the sentences that `check-hf205-documents.py` holds stay word for word |
-| `docs/security-model.md` §4, "Single-file ledger scope" | Quota soundness holds for one ledger file | Incomplete: identities have the same scope | Add identities |
-| `docs/security-model.md`, "What an audit proves" | Totals and the boundary | Incomplete | Add identities and what audit cannot show |
-| `docs/security-model.md`, "Restored copies" | "Restoring an older copy of a ledger restores its spent budget and loses its later revocations." | Incomplete: it also forgets later identities | Add that and the host's duty |
+| `docs/security-model.md:125`, "Several candidate chains" | `check --candidate` and `authorize_candidates` take several chains; "**Every other enforcement point takes one chain.**" | False: the two new calls take a candidate set | Name them in the first sentence of the bullet. The sentences that `check-hf205-documents.py` holds stay word for word and are then true |
+| `docs/security-model.md:135`, "Single-file ledger scope" | Quota soundness holds for one ledger file | Incomplete: identities have the same scope | Add identities |
+| `docs/security-model.md:138` | "`list_stored_revocations`, `verify_integrity` and the library audits stay structural" | Incomplete | Add `find_operation` |
+| `docs/security-model.md:140` | `transition-ledger` refuses a ledger with a record that does not authenticate | Incomplete | Add `upgrade-ledger` |
+| `docs/security-model.md:155`, "What an audit proves" | Totals and the boundary | Incomplete | Add identities and what audit cannot show |
+| `docs/security-model.md:157` | "Denials and the transition write none" | Incomplete: the upgrade writes no checkpoint either | Add the upgrade |
+| `docs/security-model.md:159`, "Restored copies" | "Restoring an older copy of a ledger restores its spent budget and loses its later revocations." | Incomplete: it also forgets later identities | Add that and the host's duty |
+| `docs/security-model.md:161` | An interrupted witnessed write stops "every later witnessed write" | Incomplete | Add witnessed replay and fresh check |
+| `docs/security-model.md:163` | A lost saved record refuses "every witnessed write and witnessed audit" | Incomplete | Add the same two |
+| `docs/status.md:3` | The header names what was added since `ef40b08` | Incomplete | Add HF-207 |
+| `docs/status.md:15` | The command list | Incomplete | Add `upgrade-ledger` |
+| `docs/status.md:60` | "Every decision ..., every early denial and `load_revocations` authenticates every stored row"; "library audits ... stay structural" | Incomplete | Add replay, fresh check, upgrade and `find_operation`; add an HF-207 row to the table |
+| `docs/status.md:62` | "A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions." | Incomplete | Add the fresh check and the upgrade |
+| `docs/status.md:63` | "An interrupted witnessed write stops later witnessed writes"; a lost record refuses "witnessed writes and audit" | Incomplete | Add witnessed replay and fresh check |
+| `docs/status.md:71` | "denials and the transition write no checkpoint" | Incomplete | Add the upgrade |
+| `ARCHITECTURE.md:3` | The header names what was added since `ef40b08` | Incomplete | Add identified operations |
+| `ARCHITECTURE.md:56` | The `handfest-cli` command list | Incomplete | Add `upgrade-ledger` |
+| `ARCHITECTURE.md:156` | "Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs ... appends" | Incomplete: an identified call also verifies the ledger and looks up and stores an identity, and a replay appends nothing | Add the identified call |
+| `ARCHITECTURE.md:157` | What the hardening checks verify and what the snapshot returns | Incomplete | Add identity records and their count |
+| `ARCHITECTURE.md:160` | "A write interrupted in between stops later witnessed writes"; a log without a saved record "refuses witnessed writes and audit" | Incomplete | Add witnessed replay and fresh check |
+| `ARCHITECTURE.md:165` section | The `handfest-pep` entry points | Incomplete | Add the two new ones |
+| `specs/architecture.md:14` | "Every `Permit` or `Deny` ruling produces a hash-chained version 2 receipt"; what `audit` verifies | False for a fresh check; incomplete for identity records | Except the fresh check; add identity records |
 | `specs/architecture.md:15` | "a separate exclusive transaction for each write: one for a decision ... one for a verified revocation insert and one for each pre-gate denial", with a line link into `write.rs` | Incomplete, and the link moves | Add identified decision and upgrade; fix the link |
 | `plugins/README.md:8`, `packaging/README.md:6` | The `handfest` command lists | Incomplete | Add `upgrade-ledger` |
-| `crates/handfest-ledger/src/schema.rs:29` | "equal in both layouts but for the name" | Three layouts hold one | "in every layout" |
+| ledger `lib.rs:1-2` | The crate's list of what it does | Incomplete | Add identified operations |
+| ledger `lib.rs:118` | With an unpublished checkpoint "no witnessed write is accepted" | Incomplete | Add witnessed replay and fresh check |
+| ledger `lib.rs:268` | `V2ChainHashes` commits "v2 records with their reasons and everything carried from v1" | Incomplete | Add identity and commitment |
+| ledger `lib.rs:343-345` | `verify_integrity` and the audits verify chain continuity and quota reconciliation | Incomplete | Add identity records |
+| ledger `lib.rs:443-453` | The contract of the `verify_integrity` trait method | Incomplete | Add identity records |
+| `schema.rs:29` | "equal in both layouts but for the name" | Three layouts hold one | "in every layout" |
 | `schema.rs:97` | "The tables that only the v2 layout has" | False: the upgraded layout has them too | Name both |
 | `schema.rs:204` | "Accepts only the layout that a current writer may write." | False: two | Name both |
 | `schema.rs:214` | "Accepts the two layouts that audit reads." | False: three | Say three |
@@ -274,22 +304,35 @@ Found by searching the guides, references, architecture pages, plugin and packag
 | `write.rs:234` | "one exclusive transaction of a v2 ledger" | Incomplete | "of a ledger that a current writer may write" |
 | `write_select.rs:3-4` | "A step added there belongs here too." | Incomplete | Name `write_operation.rs` |
 | `sqlite_trust.rs:1` | "in its one evaluation transaction" | False beside the identified call | "in the single-chain transaction" |
-| ledger `lib.rs:335-345` | `verify_integrity` and the audits verify chain continuity and quota reconciliation | Incomplete | Add identity records |
-| `sqlite_read.rs`, `verify_integrity` | The list of what it verifies | Incomplete | Add identity records |
+| `sqlite_read.rs:120`, `verify_integrity` | The list of what it verifies | Incomplete | Add identity records |
+| `sqlite.rs:189` | Opening "checks or creates the v2 layout" | Incomplete: it also accepts the upgraded layout | Name both |
+| `anchored.rs:67` | Anchoring leaves `receipts`, the counters and `revocations` unmodified | Incomplete | Add identity rows |
+| `anchored.rs:376` | The check "Refuses a witnessed write" | Incomplete: it also guards a replay and a fresh check | Add both |
 | pep `lib.rs:1-16` | The list of the crate | Incomplete | Add the two entry points |
 
-Read and left, because they stay true: "Upgrading stops every agent that uses a v1 ledger" (`README.md:47`, `plugins/`, `packaging/README.md`, `cli.md:342`); "The ledger is in the v2 format, as every new ledger is" (`cli.md:353`), since an upgraded ledger is version 2 with one more table; "The candidate set is not recorded" (`decision-receipts.md:152`, `security-model.md` §4), since a keyed commitment cannot be read back; "Every `Permit` increments `quota_calls`" (`security-model.md` §2), since a replay is not a new permit; "Every other enforcement point takes one chain" and the like (`security-model.md`, `status.md`, `cli.md:305`); the HF-202 release note on the ledger format (`guides/domain-profiles.md:264`); the doc comment of `TransitionLedger` in CLI `main.rs`; messages about version 1 and pre-revocation ledgers, which hold no identity; the HF-903 cost table, which measures plain decisions; records of earlier deliveries and research notes.
+Read and left, because they stay true or are dated records:
 
-New text: `docs/reference/cli.md` gains a section for `upgrade-ledger` with its stop-copy-install steps and source change to `AuditSnapshot`; `docs/security-model.md` §4 a bullet for identified operations; `docs/reference/operations.md` the statements of FR-017 and FR-019.
+* "Upgrading stops every agent that uses a v1 ledger" (`README.md`, the plugin pages, `packaging/`, both guides, `cli.md:342`), and "The ledger is in the v2 format, as every new ledger is" (`cli.md:353`): an upgraded ledger is version 2 with one more table. The comments that say "v2 ledger" for the format (`revocations.rs:156`) hold for the same reason.
+* "The candidate set is not recorded" and what an auditor cannot see from the ledger alone (`decision-receipts.md:152-155`, `security-model.md` §4): a keyed commitment cannot be read back.
+* "The three proxies, `request`, `verify` and the approver take one chain" (`status.md`, `cli.md:303`).
+* The exclusive transaction in the diagrams (`ARCHITECTURE.md:31`, `security-model.md` §1), which draw the proxies.
+* The crate rows of `status.md` and `ARCHITECTURE.md`, which name no full list of entry points.
+* The error texts "witnessed writes are refused ..." (ledger `lib.rs`, `retained.rs`, CLI `repair.rs`): a replay or fresh check can now print them, what they say stays true, and no existing output changes. `operations.md` says so.
+* The HF-202 release note on the ledger format (`guides/domain-profiles.md:264`), the doc comment of `TransitionLedger` in CLI `main.rs`, messages about version 1 and pre-revocation ledgers, and the HF-903 cost table, which measures plain decisions.
+* The manuscripts in `docs/paper*`, the dated catalog (`specs/README.md`, `specs/coverage.md`, `specs/assurance.md`), earlier delivery and research records, and the backlog.
+
+New text: `docs/reference/cli.md` gains a section for `upgrade-ledger` with its stop-copy-install steps and the source change to `AuditSnapshot`; `docs/security-model.md` §4 a bullet for identified operations; `docs/reference/operations.md` the statements of FR-017 and FR-019.
 
 ## Stale documents, left for the release refresh
 
 | File | Row or entry |
 | --- | --- |
 | `docs/product-brief.md:140` | The HF-207 roadmap row |
+| `docs/product-brief.md:44,46` | The separate transactions and what an audit proves, without identified operations |
+| `docs/product-brief.md:61,78,79` | What an unpublished or lost checkpoint record stops, without replay and fresh check |
 | `docs/product-brief.md:274,275,280` | The `handfest-ledger`, `handfest-pep` and `handfest-cli` member rows |
 | `docs/product-brief.md:44,327` | Line links into `write.rs` |
-| `docs/product-brief.md:46,329` | Line links into CLI `witness.rs` |
+| `docs/product-brief.md:46,329,335` | Line links into CLI `witness.rs` |
 | `docs/product-brief.md:280` | The line link into CLI `main.rs` |
 | `docs/reference/p256-review-packet.md:171,217` | Digest and expected result of `crates/handfest-core/src/lib.rs` |
 

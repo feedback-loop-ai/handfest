@@ -58,7 +58,7 @@ impl SqliteLedger {
 }
 ```
 
-`SqliteLedger` and `AnchoredLedger` implement both traits, with the bounds of the selection traits. `OperationRecord` has `position()`, `receipt()`, `reason()` and `is_permit()`. `DispatchAuthority` has `record()` and `payload()`. `AuditSnapshot` gains `identified_operations`.
+`SqliteLedger` implements both traits. `AnchoredLedger` implements `OperationLedger` only, over an inner ledger that implements `TransactionalOperationLedger`: it does not implement `TransactionalLedger`, the supertrait. This is the shape of the selection traits. `OperationRecord` has `position()`, `receipt()`, `reason()` and `is_permit()`. `DispatchAuthority` has `record()` and `payload()`. `AuditSnapshot` gains `identified_operations`.
 
 `OperationLedger` owes the contract of `ReceiptLedger` and this: one exclusive transaction for lookup, decision, identity and charges; the whole ledger verified in it before anything is recorded or returned; a record returned only as it was committed; authority only as `Authorization::Permitted` or a successful fresh check.
 
