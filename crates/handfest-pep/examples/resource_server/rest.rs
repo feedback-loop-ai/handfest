@@ -1,7 +1,6 @@
 //! The REST-shaped adapter: one request line in, a status and a text out. It opens no connection.
 
 use handfest_core::receipt::EvidenceBlinding;
-use handfest_ledger::ResourceLedger;
 use handfest_pep::{Clock, Operation};
 
 use crate::server::{operation, Reply, Server, Session, READ_BODY, READ_CODE, READ_HEADERS};
@@ -26,8 +25,8 @@ fn frame(line: &str) -> Option<Operation> {
 }
 
 /// Serves one request line of `session`. The line names neither the caller nor its tenant.
-pub(crate) fn serve<L: ResourceLedger, C: Clock + Clone>(
-    server: &mut Server<L, C>,
+pub(crate) fn serve<C: Clock + Clone>(
+    server: &mut Server<C>,
     session: &Session,
     line: &str,
     blinding: EvidenceBlinding,

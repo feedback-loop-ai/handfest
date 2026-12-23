@@ -29,7 +29,7 @@ fn fresh_blinding() -> io::Result<EvidenceBlinding> {
 fn main() -> Result<(), Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("ledger.sqlite");
-    let mut server = Server::new(SqliteLedger::open(&path)?, SystemClock, mailbox())?;
+    let mut server = Server::new(&path, SystemClock, mailbox())?;
     let session = reader_session(READ_CODE)?;
 
     let line = "GET /mailboxes/pilot/folders/inbox/messages/1/code";

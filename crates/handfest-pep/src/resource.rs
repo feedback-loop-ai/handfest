@@ -213,7 +213,8 @@ pub struct DecisionRecord {
     pub facts: ProfileFacts,
     /// The authenticated stored revocations and those of the server.
     pub revocations: RevocationSnapshot,
-    /// Prior usage, or none where the judgment reads none.
+    /// The usage that the ledger read before it judged: that of every grant once the view was asked,
+    /// also where an earlier check then refused, and none before that.
     pub usage: QuotaSnapshot,
 }
 

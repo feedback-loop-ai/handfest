@@ -2,7 +2,6 @@
 //! transport.
 
 use handfest_core::receipt::EvidenceBlinding;
-use handfest_ledger::ResourceLedger;
 use handfest_pep::{Clock, Operation};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -42,8 +41,8 @@ fn frame(request: &Value) -> Option<Operation> {
 }
 
 /// Serves one call of `session`. The object names neither the caller nor its tenant.
-pub(crate) fn serve<L: ResourceLedger, C: Clock + Clone>(
-    server: &mut Server<L, C>,
+pub(crate) fn serve<C: Clock + Clone>(
+    server: &mut Server<C>,
     session: &Session,
     request: &Value,
     blinding: EvidenceBlinding,

@@ -4,14 +4,15 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use handfest_anchors::{Ed25519Keypair, SignedMandate};
+use handfest_anchors::{AnchorRevocationAuthenticator, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{MandateId, Scalar};
 use handfest_core::profile::{ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef};
 use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::trust::{TenantId, TrustBinding, TrustPolicy};
-use handfest_ledger::{LedgerError, ResourceLedger};
+use handfest_ledger::{LedgerError, SqliteLedger};
 use handfest_pep::{
     verify_mandate_envelopes, Caller, Clock, FactProvider, FactQuery, FactsUnavailable, GateCall,
     GateOutcome, Operation, ResourceGate, ViewUnavailable,
@@ -52,8 +53,8 @@ pub(crate) enum Reply {
     Refused,
 }
 
-pub(crate) struct Server<L, C> {
-    gate: ResourceGate<L, C>,
+pub(crate) struct Server<C> {
+    gate: ResourceGate<SqliteLedger<AnchorRevocationAuthenticator>, C>,
     clock: C,
     messages: BTreeMap<String, Mutex<Message>>,
     opened: Cell<u32>,
@@ -97,8 +98,12 @@ impl<C: Clock> FactProvider for LockedMessage<'_, C> {
     }
 }
 
-impl<L: ResourceLedger, C: Clock + Clone> Server<L, C> {
-    pub(crate) fn new(ledger: L, clock: C, messages: BTreeMap<String, Message>) -> Setup<Self> {
+impl<C: Clock + Clone> Server<C> {
+    /// Opens the ledger at `path` with the authenticator of stored revocations. Without one, every
+    /// call fails as soon as anyone records a revocation in that ledger.
+    pub(crate) fn new(path: &Path, clock: C, messages: BTreeMap<String, Message>) -> Setup<Self> {
+        let ledger = SqliteLedger::open(path)?
+            .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
         let messages = messages
             .into_iter()
             .map(|(id, message)| (id, Mutex::new(message)))

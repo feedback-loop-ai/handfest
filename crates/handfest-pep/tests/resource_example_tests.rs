@@ -21,7 +21,7 @@ mod server;
 mod support;
 
 use server::{mailbox, reader_session, Server, Session, READ_BODY, READ_CODE, READ_HEADERS};
-use support::{key, tenant, FileLedger, Site, BLINDING, END, NOW, START};
+use support::{key, tenant, Site, BLINDING, END, NOW, START};
 
 /// What one request did: whether it failed, the text shown, how many messages were opened, and what
 /// the ledger holds.
@@ -67,13 +67,13 @@ impl Case {
     }
 
     /// Sends the request through one adapter, on a ledger of its own.
-    fn run(&self, send: impl Fn(&mut Server<FileLedger, FixedClock>) -> (bool, String)) -> Outcome {
+    fn run(&self, send: impl Fn(&mut Server<FixedClock>) -> (bool, String)) -> Outcome {
         let site = Site::new();
         if let Some(target) = &self.revoked {
             site.revoke(0x51, target.clone());
         }
         let clock = FixedClock::new(self.now);
-        let mut server = Server::new(site.open(), clock, mailbox()).unwrap();
+        let mut server = Server::new(&site.path, clock, mailbox()).unwrap();
         for _ in 0..self.earlier {
             send(&mut server);
         }
@@ -246,8 +246,16 @@ fn foreign_root(session: &mut Session) {
 /// What the message itself, or the calls before, decide.
 fn late_cases() -> Vec<Row> {
     let refused = |name, byte, opened, case| (name, case, "refused", opened, Some(byte));
+    let unrelated = RevocationTarget::Mandate(MandateId::sha256(b"the grant of someone else"));
     vec![
         ("permitted", Case::code("1"), "493027", 1, None),
+        (
+            "unrelated grant revoked",
+            Case::changed(|case| case.revoked = Some(unrelated)),
+            "493027",
+            1,
+            None,
+        ),
         ("no such part", Case::code("2"), "no such part", 1, None),
         refused("no such message", 1, 0, Case::code("9")),
         refused("another sender", 19, 1, Case::code("3")),
@@ -285,7 +293,7 @@ fn both_adapters_decide_record_charge_and_answer_alike() {
 fn a_request_that_states_a_caller_or_names_no_message_is_not_decided() {
     let session = reader_session(READ_CODE).unwrap();
     let site = Site::new();
-    let mut server = Server::new(site.open(), FixedClock::new(NOW), mailbox()).unwrap();
+    let mut server = Server::new(&site.path, FixedClock::new(NOW), mailbox()).unwrap();
     let blinding = EvidenceBlinding::new(BLINDING);
     for line in [
         "POST /mailboxes/pilot/folders/inbox/messages/1/code",
@@ -326,7 +334,7 @@ fn an_error_of_the_ledger_is_shown_without_its_cause() {
     let mut case = Case::changed(|case| case.now = i64::MAX);
     case.session.caller.tenant = None;
     let site = Site::new();
-    let mut server = Server::new(site.open(), FixedClock::new(case.now), mailbox()).unwrap();
+    let mut server = Server::new(&site.path, FixedClock::new(case.now), mailbox()).unwrap();
     let blinding = EvidenceBlinding::new(BLINDING);
     let line = "GET /mailboxes/pilot/folders/inbox/messages/1/code";
     let found = rest::serve(&mut server, &case.session, line, blinding);

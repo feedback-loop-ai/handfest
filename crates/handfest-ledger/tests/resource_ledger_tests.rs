@@ -239,6 +239,24 @@ fn a_permit_is_checkpointed_and_a_later_witnessed_write_is_accepted() {
     assert_eq!(recorded(&site), (4, vec![4, 4]));
 }
 
+/// Without a checkpoint file the writer itself keeps each checkpoint, and nothing else holds it.
+#[test]
+fn a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory() {
+    let site = Site::new();
+    let call = Call::permitted();
+    let witness = site.witness.clone();
+    let mut writer = AnchoredLedger::new(site.plain(), witness, WitnessPolicy::SyncStrict).unwrap();
+    for permits in 1..=2 {
+        call.permit(&mut writer);
+        assert_eq!(writer.checkpoint_count().unwrap(), permits);
+    }
+    let denied = Call::of_another_tenant().decide(&mut writer).unwrap();
+    assert!(matches!(denied.outcome, ResourceRuling::Refused(_)));
+    assert_eq!(writer.verify_witness_checkpoints().unwrap(), 2);
+    assert_eq!(site.witness.calls(), 2);
+    assert_eq!(recorded(&site), (3, vec![2, 2]));
+}
+
 #[test]
 fn every_appended_row_runs_the_check_before_the_write_and_a_clear_screen_runs_none() {
     let site = Site::with_permit();
