@@ -422,6 +422,7 @@ fn definitions_with_correct_pins_still_need_the_exact_schema() {
     let size = "\"type\": \"int\", \"unit\": \"bytes\"";
     let cases: &[(&str, &str, E)] = &[
         ("domain-profile/v1", "domain-profile/v2", E::Schema),
+        ("\"handfest.domain-profile/v1\"", "1", E::MemberType),
         ("\"id\": \"ops.v1\"", "\"id\": \"Ops.v1\"", E::IdMismatch),
         ("\"id\": \"ops.v1\"", "\"id\": 1", E::MemberType),
         ("\"id\": \"ops.v1\",", "", E::MissingMember),
@@ -494,6 +495,7 @@ fn definitions_with_correct_pins_still_need_the_exact_schema() {
             E::ScalarType,
         ),
         (size, "\"type\": \"int\"", E::MissingMember),
+        (size, "\"type\": 1, \"unit\": \"bytes\"", E::MemberType),
         (size, "\"type\": \"int\", \"unit\": \"\"", E::Unit),
         (size, "\"type\": \"int\", \"unit\": \"k bytes\"", E::Unit),
         (size, "\"type\": \"int\", \"unit\": 1", E::Unit),
@@ -529,6 +531,10 @@ fn definitions_with_correct_pins_still_need_the_exact_schema() {
             E::EmptyVocabulary,
         ),
         (edit_section(OPS, "actions", "[]"), E::MemberType),
+        (
+            edit_section(OPS, "actions", "{ \"mail.send\": 3 }"),
+            E::MemberType,
+        ),
         (edit_section(OPS, "resources", "null"), E::MemberType),
         (edit_section(OPS, "facts", "3"), E::MemberType),
         (

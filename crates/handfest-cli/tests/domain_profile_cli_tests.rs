@@ -1387,6 +1387,7 @@ fn legacy_commands_reproduce_the_frozen_baseline_whatever_the_catalog() {
     let signing = [
         (vec!["--valid-from", "2", "--valid-until", "1"], "error: failed to sign mandate: invalid validity window [2..1): valid_from must be less than or equal to valid_until\n".to_string()),
         (vec!["--anchor-id", ""], "error: failed to sign mandate: invalid anchor_id: anchor_id must not be empty\n".into()),
+        (vec!["--valid-until", "tomorrow"], "error: invalid --valid-until 'tomorrow': expected RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds\n".into()),
         (vec!["--anchor-id", "a\tb"], "error: failed to sign mandate: invalid anchor_id: anchor_id must not contain control characters\n".into()),
         // Unlike a profiled draft, a legacy one meets its key before its proof shape.
         (vec!["--key", "absent-key.json", "--anchor-id", ""], format!("error: failed to read 'absent-key.json': {not_found}\n")),
@@ -1445,6 +1446,29 @@ fn legacy_commands_reproduce_the_frozen_baseline_whatever_the_catalog() {
             "profile_read_failed"
         ]
     );
+}
+
+#[test]
+fn commands_without_profile_input_keep_their_plain_refusals() {
+    let bench = Bench::new();
+    let missing = fs::read_to_string(bench.path("absent.json")).unwrap_err();
+    let revoke = |extra: &[&str]| {
+        let mut args = vec!["revoke", "--key", "key0.json", "--effective", NOON];
+        args.extend(extra);
+        bench.run(&args)
+    };
+    revoke(&["--mandate", "absent.json"])
+        .refused(&format!("error: failed to read 'absent.json': {missing}\n"));
+    let key = actor(0).key_id().to_string();
+    revoke(&["--target-key", &key, "--valid-from", "tomorrow"]).refused("error: invalid --valid-from 'tomorrow': expected RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds\n");
+    let run = bench.run(&["keygen", "--out", "absent/key.json"]);
+    assert_eq!((run.code, run.stdout.as_str()), (Some(1), ""));
+    assert!(
+        run.stderr.starts_with("error: failed to "),
+        "{}",
+        run.stderr
+    );
+    assert!(!bench.path("absent").exists());
 }
 
 #[test]

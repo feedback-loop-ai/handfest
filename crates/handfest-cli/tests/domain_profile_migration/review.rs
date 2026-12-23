@@ -361,6 +361,8 @@ fn malformed_record_values_are_refused() {
         let mut bench = Bench::new(chain(2));
         put(&mut bench.plan, pointer, *value);
         bench.both_refused("invalid working record");
+        put(&mut bench.plan, pointer, 7);
+        bench.both_refused("invalid working record");
     }
     let approved = [
         "/profile/id",
@@ -375,8 +377,10 @@ fn malformed_record_values_are_refused() {
     ];
     for pointer in approved {
         let mut bench = Bench::new(chain(2));
-        put(&mut bench.approved, pointer, "?");
-        bench.issue_refused("invalid approved record");
+        for value in [json!("?"), json!(7)] {
+            put(&mut bench.approved, pointer, value);
+            bench.issue_refused("invalid approved record");
+        }
     }
     // The parent relationship is always stated, even for the root.
     let mut bench = Bench::new(chain(2));

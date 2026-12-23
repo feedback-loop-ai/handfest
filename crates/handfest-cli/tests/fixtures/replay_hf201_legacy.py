@@ -387,6 +387,10 @@ def legacy_commands():
         ["verify", "root.json", "wide.json"], ["verify", "root.hf"],
         ["verify", "root.json", "--revocation", "absent"],
         ["verify", "root.json", "--revocation", "root.json"],
+        ["revoke", "--mandate", "absent", "--effective", at(ONSET), "--key", "issuer.key"],
+        ["revoke", "--mandate", "root.hf", "--effective", at(ONSET), "--key", "issuer.key"],
+        ["revoke", "--target-key", key_id("issuer"), "--effective", "x", "--key", "issuer.key"],
+        ["keygen", "--out", "none/issuer.key"],
     ]
 
 
@@ -405,7 +409,7 @@ def compare_commands(replay, home, profile):
     absent = ["--profile", profile[1].split("=", 1)[0] + "=absent.json"]
     for args in legacy_commands():
         expected = replay.run(replay.base, args, cwd)
-        for extra in ([],) if args[0] == "fmt" else ([], profile, absent):
+        for extra in ([], profile, absent) if args[0] in ("sign", "verify") else ([],):
             found = replay.run(replay.candidate, args + extra, cwd)
             require(found == expected, f"{args} differs")
         replay.rows.append({"command": args, "status": expected[0],
