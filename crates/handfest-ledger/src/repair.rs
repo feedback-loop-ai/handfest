@@ -128,7 +128,7 @@ impl fmt::Display for RepairRefusal {
                 "ledger {} does not hold the write of its unpublished checkpoint; either the write never committed or the ledger was restored from an older copy; nothing was changed; only after establishing that it was not restored, run: {}",
                 quote_path(ledger),
                 printed_command(
-                    "handfest repair-checkpoint --ledger ",
+                    "handfest repair-checkpoint --ledger",
                     ledger,
                     " --set-aside-unconfirmed"
                 )

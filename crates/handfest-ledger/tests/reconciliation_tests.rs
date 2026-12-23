@@ -206,7 +206,8 @@ fn mixed_history_reconciles_and_denials_charge_nothing() {
         records += 1;
         assert_eq!(totals_elsewhere(&path), before, "{code:?}: {reason}");
     };
-    for case in denied_requests(&chain) {
+    let requests = denied_chains_and_requests(&chain);
+    for case in requests.into_iter().chain(denied_facts(&chain)) {
         let mut revoked = RevocationSnapshot::new();
         if let Some(target) = case.revoked {
             revoked.insert(revocation_of(target, NOW)).unwrap();
@@ -266,33 +267,28 @@ fn where_chain(predicate: &str) -> Vec<VerifiedMandate> {
     ))]
 }
 
-/// A request for each class that a chain, a request, a fact or a counter can reach.
-fn denied_requests(chain: &[VerifiedMandate]) -> Vec<Denied> {
-    use RefusalCode as Code;
-
-    let good = |code| Denied {
+/// A request that nothing but its one change refuses.
+fn good_request(chain: &[VerifiedMandate], code: RefusalCode) -> Denied {
+    Denied {
         code,
         chain: chain.to_vec(),
         request: request(),
         facts: amounts("0.5", "0.5"),
         revoked: None,
         at: NOW,
-    };
+    }
+}
+
+/// A request for each class that a chain, a revocation or a field of the request can reach.
+fn denied_chains_and_requests(chain: &[VerifiedMandate]) -> Vec<Denied> {
+    use RefusalCode as Code;
+
+    let good = |code| good_request(chain, code);
     let asking = |code, change: fn(&mut ActionRequest)| {
         let mut case = good(code);
         change(&mut case.request);
         case
     };
-    let with_facts = |code, facts| Denied {
-        facts,
-        ..good(code)
-    };
-    let with_predicate = |code, predicate: &str, facts| Denied {
-        chain: where_chain(predicate),
-        facts,
-        ..good(code)
-    };
-    let fact = |name: &str, value| VerifiedFacts::new().with(name, value);
     let mut late_proof = good(Code::InvalidProof);
     late_proof.at = NOW + 1_000_000;
     let mut widened = chain.to_vec();
@@ -346,6 +342,24 @@ fn denied_requests(chain: &[VerifiedMandate]) -> Vec<Denied> {
         asking(Code::ResourceOutsideMandate, |request| {
             *request = outside_request();
         }),
+    ]
+}
+
+/// A request for each class that a fact or a counter can reach.
+fn denied_facts(chain: &[VerifiedMandate]) -> Vec<Denied> {
+    use RefusalCode as Code;
+
+    let with_facts = |code, facts| Denied {
+        facts,
+        ..good_request(chain, code)
+    };
+    let with_predicate = |code, predicate: &str, facts| Denied {
+        chain: where_chain(predicate),
+        facts,
+        ..good_request(chain, code)
+    };
+    let fact = |name: &str, value| VerifiedFacts::new().with(name, value);
+    vec![
         with_predicate(
             Code::MissingPredicateFact,
             "resource.state == \"open\"",

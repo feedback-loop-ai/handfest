@@ -385,7 +385,7 @@ fn deny_returns_403_with_receipt_hash_never_hits_upstream_and_never_loads_secret
             receipts[idx].receipt().receipt_hash().to_string(),
             *expected_hash
         );
-        assert_row_denied(&receipts[idx], &expected_reason);
+        assert_row_denied(&receipts[idx], expected_reason);
     }
 }
 

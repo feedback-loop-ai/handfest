@@ -381,3 +381,150 @@ pub(crate) mod faults {
         check_io(step).map_err(|err| LedgerError::Storage(err.to_string()))
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::faults::Step;
+    use super::*;
+
+    fn log_in(dir: &tempfile::TempDir) -> (PathBuf, File) {
+        let log = dir.path().join("ledger.checkpoints.jsonl");
+        fs::write(&log, b"line\n").unwrap();
+        let file = File::open(&log).unwrap();
+        (log, file)
+    }
+
+    #[test]
+    fn mode_follows_the_log_only_where_it_means_the_same() {
+        // (log mode, same group, no list, mode of the new file)
+        for (log_mode, same_group, no_list, expected) in [
+            (0o600, true, true, 0o600),
+            (0o644, true, true, 0o644),
+            (0o660, true, true, 0o660),
+            (0o664, true, true, 0o664),
+            (0o100_644, true, true, 0o644),
+            // The group cannot be set: others keep only what the log's group has too.
+            (0o660, false, true, 0o600),
+            (0o664, false, true, 0o604),
+            (0o604, false, true, 0o600),
+            (0o646, false, true, 0o604),
+            // The group bits are the mask of a list.
+            (0o644, true, false, 0o600),
+            (0o664, false, false, 0o600),
+            (0o444, true, false, 0o400),
+        ] {
+            let mode = access::mode_from_log(log_mode, same_group, no_list);
+            assert_eq!(
+                mode, expected,
+                "{log_mode:o} same group {same_group} no list {no_list}: {mode:o}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_two_absent_answers_rule_a_list_out() {
+        use rustix::io::Errno;
+
+        let absent = Err(Errno::NODATA);
+        let unsupported = Err(Errno::OPNOTSUPP);
+        for (posix, nfs4, ruled_out) in [
+            (absent, absent, true),
+            (absent, unsupported, true),
+            (absent, Ok(()), false),
+            (Ok(()), absent, false),
+            (Ok(()), unsupported, false),
+            (unsupported, absent, false),
+            (unsupported, unsupported, false),
+            (unsupported, Ok(()), false),
+        ] {
+            assert_eq!(acl::ruled_out(posix, nfs4).unwrap(), ruled_out);
+        }
+        for (posix, nfs4) in [(Err(Errno::IO), absent), (absent, Err(Errno::ACCESS))] {
+            assert!(acl::ruled_out(posix, nfs4).is_err());
+        }
+    }
+
+    #[test]
+    fn name_check_gives_each_of_its_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = |length: usize| dir.path().join("n".repeat(length));
+        let entries = || fs::read_dir(dir.path()).unwrap().count();
+        check_names(&named(180)).unwrap();
+        assert_eq!(entries(), 0);
+        let error = check_names(&named(181)).unwrap_err();
+        assert!(matches!(
+            error,
+            LedgerError::CheckpointNameUnavailable { ref path, ref source }
+                if path.file_name().unwrap().len() == 256
+                    && source.kind() == io::ErrorKind::InvalidFilename
+        ));
+        assert_eq!(entries(), 0);
+        // A probe that a killed program left shows that the name can exist.
+        let probe = beside(&named(180), &format!("{SET_ASIDE}{}", "0".repeat(64)));
+        fs::write(&probe, b"").unwrap();
+        check_names(&named(180)).unwrap();
+        assert!(probe.exists());
+        let missing = check_names(&dir.path().join("absent/log")).unwrap_err();
+        assert!(matches!(missing, LedgerError::Storage(_)));
+    }
+
+    #[test]
+    fn mode_that_cannot_be_set_removes_the_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, file) = log_in(&dir);
+        let pending = checkpoint_staged_paths(&log).pending;
+        faults::fail_at(&[Step::SetMode]);
+        let result = create_with_log_access(&pending, Some(&file));
+        faults::clear();
+        assert!(matches!(result, Err(LedgerError::Storage(_))), "{result:?}");
+        assert!(!pending.exists());
+        assert_eq!(fs::read(&log).unwrap(), b"line\n");
+    }
+
+    #[test]
+    fn failed_mode_change_stops_repair_only_on_extra_bits() {
+        for (mode, allowed, stops) in [
+            (0o600, 0o600, false),
+            (0o644, 0o644, false),
+            (0o400, 0o600, false),
+            (0o600, 0o644, false),
+            (0o100_600, 0o600, false),
+            (0o700, 0o600, true),
+            (0o640, 0o600, true),
+            (0o601, 0o600, true),
+            (0o604, 0o640, true),
+        ] {
+            let exceeds = access::exceeds(mode, allowed);
+            assert_eq!(exceeds, stops, "{mode:o} {allowed:o}");
+        }
+    }
+
+    #[test]
+    fn unexaminable_staged_path_is_a_storage_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, _) = log_in(&dir);
+        let below_a_file = is_present(&log.join("below"));
+        assert!(
+            matches!(below_a_file, Err(LedgerError::Storage(_))),
+            "{below_a_file:?}"
+        );
+        assert!(!is_present(&dir.path().join("n".repeat(256))).unwrap());
+        assert!(!is_present(&dir.path().join("absent")).unwrap());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("nowhere", &link).unwrap();
+        assert!(is_present(&link).unwrap());
+        assert!(is_present(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn new_file_is_owner_only_before_its_mode_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new");
+        drop(create_exclusively(&path).unwrap());
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

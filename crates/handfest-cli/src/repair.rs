@@ -26,7 +26,7 @@ pub(crate) struct RepairCheckpointCliArgs {
 /// The repair command for a ledger, with the canonical path where it resolves.
 pub(crate) fn repair_command(ledger: &Path) -> String {
     printed_command(
-        "handfest repair-checkpoint --ledger ",
+        "handfest repair-checkpoint --ledger",
         &canonical(ledger),
         "",
     )

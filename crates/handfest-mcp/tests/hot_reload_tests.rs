@@ -17,7 +17,7 @@ use handfest_anchors::{
 use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::gate::VerifiedMandate;
 use handfest_core::receipt::{ReceiptResource, RefusalCode, VerdictV2};
-use handfest_ledger::{SqliteLedger, TrackRecord};
+use handfest_ledger::{RecordedDecision, SqliteLedger, TrackRecord};
 use handfest_mcp::{
     ChainReloader, Clock, FixedClock, McpProxy, ProxyError, ToolPolicy, ToolPolicyMap,
     HANDFEST_DENIED_ERROR_CODE,
@@ -399,22 +399,16 @@ fn hot_reload_fails_closed_records_audited_denials_and_recovers() {
             receipt.receipt().chain_ids()
         );
     }
-    assert!(receipts
-        .iter()
-        .any(|r| r.receipt().action() == "mcp.tools.call"
-            && r.receipt().resource()
-                == ReceiptResource::Structured {
-                    kind: "mcp_tool",
-                    id: "unknown_tool"
-                }));
-    assert!(receipts
-        .iter()
-        .any(|r| r.receipt().action() == "mcp.tools.call"
-            && r.receipt().resource()
-                == ReceiptResource::Structured {
-                    kind: "mcp_tool",
-                    id: "invalid_params"
-                }));
+    for id in ["unknown_tool", "invalid_params"] {
+        let resource = ReceiptResource::Structured {
+            kind: "mcp_tool",
+            id,
+        };
+        assert!(receipts
+            .iter()
+            .map(RecordedDecision::receipt)
+            .any(|r| r.action() == "mcp.tools.call" && r.resource() == resource));
+    }
 
     h.shutdown();
 }

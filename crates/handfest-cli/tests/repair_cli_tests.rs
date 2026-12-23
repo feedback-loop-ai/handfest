@@ -1,0 +1,599 @@
+//! `handfest repair-checkpoint`, the refusals that name it and the reports of `handfest audit`.
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use handfest_anchors::{verify_revocation, Ed25519Keypair};
+use handfest_core::ast::{ActorDecl, MandateId};
+use handfest_core::cnl::parse_mandate;
+use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
+use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+use handfest_core::{ActorKind, AssuranceLevel, Verdict};
+use handfest_ledger::{
+    checkpoint_staged_paths, default_checkpoint_sidecar_path, AnchoredLedger,
+    CheckpointStagedPaths, CheckpointWitness, LedgerCheckpoint, ReceiptLedger, SqliteLedger,
+    WitnessError, WitnessPolicy, WitnessProof,
+};
+use serde_json::{json, Value};
+
+/// A witness for disposable files. The repair command verifies no proof.
+#[derive(Debug, Clone)]
+struct MockWitness;
+
+impl CheckpointWitness for MockWitness {
+    fn witness_kind(&self) -> &str {
+        "mock"
+    }
+
+    fn anchor(&self, checkpoint: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
+        Ok(WitnessProof {
+            witness_kind: "mock".to_string(),
+            checkpoint_digest_hex: checkpoint.checkpoint_digest_hex(),
+            proof_bytes_b64: "bW9jaw==".to_string(),
+            anchored_at: checkpoint.timestamp,
+        })
+    }
+
+    fn verify(&self, _: &LedgerCheckpoint, _: &WitnessProof) -> Result<(), WitnessError> {
+        Ok(())
+    }
+}
+
+const NOW: i64 = 1_764_000_000;
+
+fn proof(actor: &ActorDecl) -> VerifiedAnchorProof {
+    VerifiedAnchorProof {
+        anchor_id: "test-anchor".to_string(),
+        assurance: AssuranceLevel::LocalKey,
+        signer_key: actor.key().clone(),
+        actor_kind: actor.kind(),
+        valid_from: NOW - 1_000,
+        valid_until: NOW + 100_000,
+    }
+}
+
+fn permit(ledger: &mut impl ReceiptLedger) {
+    let (root, worker) = ("a".repeat(64), "b".repeat(64));
+    let ast = parse_mandate(&format!(
+        "HANDFEST v1\nFROM org \"acme\" (key: ed25519:{root})\nTO agent \"worker\" (key: ed25519:{worker})\nDELEGATION max 0 hops\nALLOW pay.transfer\nON account \"ops-main\"\nLIMIT 9 calls\n"
+    ))
+    .expect("mandate");
+    let request = ActionRequest {
+        actor_key: ast.to().key().clone(),
+        action: "pay.transfer".to_string(),
+        resource_kind: "account".to_string(),
+        resource_id: "ops-main".to_string(),
+    };
+    let proof = proof(ast.from());
+    let chain = [VerifiedMandate::legacy(ast, proof)];
+    let decided = ledger.evaluate_and_record(&chain, &request, &VerifiedFacts::new(), NOW);
+    assert_eq!(decided.expect("a decision").0, Verdict::Permit);
+}
+
+/// Records a revocation whose signature the audit can check.
+fn revoke(ledger: &mut impl ReceiptLedger, seed: &str) {
+    let key = Ed25519Keypair::from_secret_bytes([0x51; 32]);
+    let issuer = ActorDecl::new(ActorKind::Org, "acme", key.key_id(), BTreeMap::new());
+    let target = RevocationTarget::Mandate(MandateId::sha256(seed.as_bytes()));
+    let ast = RevocationAst::new(issuer.expect("actor"), target, NOW, None).expect("revocation");
+    let words = render_canonical_revocation(&ast);
+    let signed = key
+        .sign_revocation(&words, "local-ed25519", NOW, NOW + 100_000)
+        .expect("sign");
+    let checked = verify_revocation(&signed).expect("verify");
+    ledger
+        .record_revocation(&checked, &signed.signature_hex)
+        .expect("record revocation");
+}
+
+struct Site {
+    dir: tempfile::TempDir,
+    ledger: PathBuf,
+    log: PathBuf,
+}
+
+impl Site {
+    fn named(name: &OsStr) -> Self {
+        let dir = tempfile::tempdir().expect("directory");
+        let ledger = dir.path().join(name);
+        Self {
+            log: default_checkpoint_sidecar_path(&ledger),
+            ledger,
+            dir,
+        }
+    }
+
+    fn with_permit() -> Self {
+        let site = Self::named(OsStr::new("ledger.sqlite"));
+        permit(&mut site.witnessed(WitnessPolicy::SyncStrict));
+        site
+    }
+
+    fn witnessed(&self, policy: WitnessPolicy) -> AnchoredLedger<SqliteLedger, MockWitness> {
+        AnchoredLedger::with_checkpoint_file(self.plain(), MockWitness, policy, &self.log)
+            .expect("witnessed ledger")
+    }
+
+    fn strict(&self) -> AnchoredLedger<SqliteLedger, MockWitness> {
+        self.witnessed(WitnessPolicy::SyncStrict)
+    }
+
+    fn plain(&self) -> SqliteLedger {
+        SqliteLedger::open(&self.ledger).expect("open ledger")
+    }
+
+    fn staged(&self) -> CheckpointStagedPaths {
+        checkpoint_staged_paths(&self.log)
+    }
+
+    fn log_lines(&self) -> Vec<Vec<u8>> {
+        let bytes = fs::read(&self.log).expect("read log");
+        let lines = bytes.split_inclusive(|byte| *byte == b'\n');
+        lines.map(<[u8]>::to_vec).collect()
+    }
+
+    /// Removes the last line of the log and returns it.
+    fn drop_last_line(&self) -> Vec<u8> {
+        let mut lines = self.log_lines();
+        let last = lines.pop().expect("a record");
+        fs::write(&self.log, lines.concat()).expect("write log");
+        last
+    }
+
+    /// The retained copies beside the log.
+    fn copies(&self) -> Vec<PathBuf> {
+        let names = fs::read_dir(self.dir.path()).expect("list directory");
+        names
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.to_string_lossy().contains(".published-"))
+            .collect()
+    }
+
+    /// Leaves the last record as a writer does that is killed before it publishes.
+    fn unpublish_last(&self, marked: bool) -> Vec<u8> {
+        let line = self.drop_last_line();
+        for copy in self.copies() {
+            if fs::read(&copy).expect("read copy") == line {
+                fs::remove_file(copy).expect("remove copy");
+            }
+        }
+        let staged = self.staged();
+        let path = if marked {
+            staged.committed
+        } else {
+            staged.pending
+        };
+        fs::write(path, &line).expect("write staged file");
+        line
+    }
+
+    /// The name and the bytes of every file.
+    fn state(&self) -> BTreeMap<OsString, Vec<u8>> {
+        let names = fs::read_dir(self.dir.path()).expect("list directory");
+        names
+            .map(|entry| entry.expect("entry"))
+            .map(|entry| {
+                (
+                    entry.file_name(),
+                    fs::read(entry.path()).expect("read file"),
+                )
+            })
+            .collect()
+    }
+}
+
+fn handfest(args: &[&OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_handfest"))
+        .args(args)
+        .output()
+        .expect("run handfest")
+}
+
+fn repair(ledger: &Path, set_aside: bool) -> Output {
+    let mut args = vec![
+        OsStr::new("repair-checkpoint"),
+        OsStr::new("--ledger"),
+        ledger.as_os_str(),
+    ];
+    if set_aside {
+        args.push(OsStr::new("--set-aside-unconfirmed"));
+    }
+    handfest(&args)
+}
+
+#[track_caller]
+fn success(output: &Output) -> Value {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("one JSON object")
+}
+
+/// The code of a refused command, whose report is one JSON object on stderr.
+#[track_caller]
+fn failure(output: &Output, error: &str) -> String {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stderr).expect("one JSON object");
+    assert_eq!(report["error"], error);
+    assert!(!report["message"].as_str().expect("a message").is_empty());
+    report["code"].as_str().expect("a code").to_string()
+}
+
+#[track_caller]
+fn assert_refused(site: &Site, code: &str) {
+    let before = site.state();
+    for set_aside in [false, true] {
+        let output = repair(&site.ledger, set_aside);
+        assert_eq!(failure(&output, "checkpoint_repair_failed"), code);
+    }
+    assert_eq!(site.state(), before);
+}
+
+#[test]
+fn every_repair_status_is_reported() {
+    let site = Site::with_permit();
+    let nothing = success(&repair(&site.ledger, false));
+    assert_eq!(
+        nothing,
+        json!({
+            "status": "nothing_to_repair",
+            "record_hash": null,
+            "retained_file": null,
+            "through_seq": 1,
+            "through_revocation_seq": 0,
+            "uncovered_tail": false,
+        })
+    );
+
+    revoke(&mut site.strict(), "first");
+    let line = site.unpublish_last(true);
+    let record: Value = serde_json::from_slice(&line).unwrap();
+    permit(&mut site.plain());
+    let published = success(&repair(&site.ledger, false));
+    let copy = site.copies().remove(0);
+    assert_eq!(
+        published,
+        json!({
+            "status": "published",
+            "record_hash": record["record_hash"],
+            "retained_file": copy.to_str().unwrap(),
+            "through_seq": 1,
+            "through_revocation_seq": 1,
+            "uncovered_tail": true,
+        })
+    );
+
+    fs::write(site.staged().committed, &line).unwrap();
+    let again = success(&repair(&site.ledger, false));
+    assert_eq!(again["status"], "already_published");
+
+    fs::write(site.staged().pending, b"").unwrap();
+    let aside = success(&repair(&site.ledger, false));
+    assert_eq!(
+        (&aside["status"], &aside["record_hash"]),
+        (&json!("set_aside"), &Value::Null)
+    );
+    assert_eq!(
+        fs::read(aside["retained_file"].as_str().unwrap()).unwrap(),
+        b""
+    );
+}
+
+#[test]
+fn every_repair_refusal_has_its_code() {
+    let missing = Site::named(OsStr::new("ledger.sqlite"));
+    let output = repair(&missing.ledger, false);
+    assert_eq!(
+        failure(&output, "checkpoint_repair_failed"),
+        "missing_ledger"
+    );
+    assert!(!missing.ledger.exists());
+
+    let site = Site::with_permit();
+    fs::write(&site.ledger, b"no database at all, only text of a length").unwrap();
+    let output = repair(&site.ledger, false);
+    let code = failure(&output, "checkpoint_repair_failed");
+    assert!(
+        ["invalid_ledger", "storage_error"].contains(&code.as_str()),
+        "{code}"
+    );
+
+    let site = Site::with_permit();
+    let torn = [fs::read(&site.log).unwrap(), b"{\"torn".to_vec()].concat();
+    fs::write(&site.log, torn).unwrap();
+    assert_refused(&site, "invalid_log");
+
+    let site = Site::with_permit();
+    fs::write(site.staged().pending, b"no record\n").unwrap();
+    assert_refused(&site, "invalid_staged_record");
+
+    let site = Site::with_permit();
+    let older = fs::read(&site.ledger).unwrap();
+    permit(&mut site.strict());
+    site.unpublish_last(true);
+    fs::write(&site.ledger, &older).unwrap();
+    assert_refused(&site, "committed_record_not_in_ledger");
+
+    // The unmarked record of a write that the ledger lacks: only the option moves it.
+    fs::rename(site.staged().committed, site.staged().pending).unwrap();
+    let output = repair(&site.ledger, false);
+    let code = failure(&output, "checkpoint_repair_failed");
+    assert_eq!(code, "unconfirmed_record_not_in_ledger");
+    assert_eq!(success(&repair(&site.ledger, true))["status"], "set_aside");
+
+    let site = Site::with_permit();
+    let older = fs::read(&site.ledger).unwrap();
+    permit(&mut site.plain());
+    permit(&mut site.witnessed(WitnessPolicy::BatchEvery {
+        every_n_receipts: 2,
+        sync_revocations: true,
+    }));
+    site.unpublish_last(false);
+    fs::write(&site.ledger, &older).unwrap();
+    assert_refused(&site, "ledger_restored_or_altered");
+
+    let site = Site::with_permit();
+    revoke(&mut site.strict(), "first");
+    fs::write(&site.log, site.log_lines().remove(0)).unwrap();
+    assert_refused(&site, "published_record_lost");
+
+    let site = Site::named(OsStr::new(&"l".repeat(163)));
+    drop(site.plain());
+    fs::write(site.staged().pending, b"").unwrap();
+    assert_refused(&site, "checkpoint_name_unavailable");
+}
+
+#[test]
+fn usage_errors_exit_with_two() {
+    for args in [
+        vec!["repair-checkpoint"],
+        vec!["repair-checkpoint", "--ledger", "x", "--delete"],
+        vec!["transition-ledger"],
+    ] {
+        let args: Vec<_> = args.into_iter().map(OsStr::new).collect();
+        assert_eq!(handfest(&args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+fn audit(site: &Site, witnessed: bool) -> Output {
+    let mut args = vec![
+        OsStr::new("audit"),
+        OsStr::new("--ledger"),
+        site.ledger.as_os_str(),
+    ];
+    if witnessed {
+        args.push(OsStr::new("--verify-witness"));
+    }
+    handfest(&args)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).expect("UTF-8 output")
+}
+
+#[test]
+fn audit_reports_unpublished_and_lost_checkpoints() {
+    let site = Site::with_permit();
+    let clean = success(&audit(&site, false));
+    assert_eq!(clean["unpublished_checkpoint"], Value::Null);
+    assert_eq!(clean["lost_checkpoints"], json!([]));
+    assert_eq!(clean["coverage"]["format"], "v2");
+
+    revoke(&mut site.strict(), "first");
+    let line = site.unpublish_last(true);
+    let expected = json!({"staged": "committed", "in_ledger": true});
+    let report = success(&audit(&site, false));
+    assert_eq!(report["unpublished_checkpoint"], expected);
+    let witnessed = audit(&site, true);
+    assert_eq!(witnessed.status.code(), Some(1));
+    let output = text(&witnessed.stdout) + &text(&witnessed.stderr);
+    assert!(output.contains("\"unpublished_checkpoint\""), "{output}");
+
+    repair(&site.ledger, false);
+    let mut lines = site.log_lines();
+    assert_eq!(lines.pop(), Some(line));
+    fs::write(&site.log, lines.concat()).unwrap();
+    let copy = site.copies().remove(0);
+    let suffix = copy.to_str().unwrap().rsplit_once(".published-").unwrap().1;
+    let report = success(&audit(&site, false));
+    assert_eq!(
+        report["lost_checkpoints"],
+        json!([{"copy": suffix, "fault": "not_in_log"}])
+    );
+    let witnessed = audit(&site, true);
+    assert_eq!(witnessed.status.code(), Some(1));
+    let output = text(&witnessed.stdout) + &text(&witnessed.stderr);
+    assert!(output.contains("Lost saved checkpoint record"), "{output}");
+}
+
+/// Reads one shell word of a report as `shell` reads it, with no variable set.
+fn read_word(shell: &str, word: &str) -> OsString {
+    let output = Command::new(shell)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["-uc", &format!("printf '%s.' {word}")])
+        .output()
+        .expect("run shell");
+    assert!(output.status.success(), "{shell}: {output:?}");
+    let mut bytes = output.stdout;
+    assert_eq!(bytes.pop(), Some(b'.'));
+    OsString::from_vec(bytes)
+}
+
+const SHELLS: [&str; 2] = ["dash", "bash"];
+
+#[test]
+fn json_names_that_are_not_utf8_are_marked() {
+    for (name, encoded) in [
+        (&b"plain.sqlite"[..], false),
+        (b"with 'quote\nand newline.sqlite", false),
+        (b"not \xff utf8.sqlite", true),
+        (b"-not \xff utf8%\\", true),
+    ] {
+        let site = Site::named(OsStr::from_bytes(name));
+        permit(&mut site.strict());
+        fs::write(site.staged().pending, b"").unwrap();
+        let report = success(&repair(&site.ledger, false));
+        let kept = report["retained_file"].as_str().unwrap();
+        assert_eq!(
+            report.get("encoding"),
+            encoded.then(|| json!("shell")).as_ref()
+        );
+        if encoded {
+            for shell in SHELLS {
+                let path = PathBuf::from(read_word(shell, kept));
+                assert_eq!(fs::read(path).unwrap(), b"", "{shell}");
+            }
+        } else {
+            assert_eq!(fs::read(kept).unwrap(), b"");
+        }
+    }
+
+    for suffix in [
+        &b"plain"[..],
+        b"-hyphen \xff",
+        b"\xfe newline\n",
+        b"q'uote\n",
+    ] {
+        let site = Site::with_permit();
+        let mut copy = site.staged().published_prefix.into_os_string();
+        copy.push(OsStr::from_bytes(suffix));
+        fs::write(&copy, b"").unwrap();
+        let report = success(&audit(&site, false));
+        let entry = &report["lost_checkpoints"][0];
+        assert_eq!(entry["fault"], "malformed");
+        let name = entry["copy"].as_str().unwrap();
+        if std::str::from_utf8(suffix).is_ok() {
+            assert_eq!(name.as_bytes(), suffix);
+            assert_eq!(entry.get("encoding"), None);
+        } else {
+            assert_eq!(entry["encoding"], "shell");
+            for shell in SHELLS {
+                assert_eq!(read_word(shell, name).as_bytes(), suffix, "{shell}");
+            }
+        }
+    }
+}
+
+/// A key file, a signed root mandate for it and the arguments of a witnessed check and revoke.
+#[cfg(feature = "witness-ots")]
+fn witnessed_commands(site: &Site) -> [Vec<OsString>; 2] {
+    let path = |name: &str| site.dir.path().join(name).into_os_string();
+    let run = |args: &[&OsStr]| {
+        let output = handfest(args);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let word = OsStr::new;
+    let (key, words, signed) = (path("root.key"), path("root.hf"), path("root.signed"));
+    let id = run(&[word("keygen"), word("--out"), &key]);
+    fs::write(
+        &words,
+        format!(
+            "HANDFEST v1\nFROM human \"alice\" (key: {id})\nTO agent \"bot\" (key: {id})\nDELEGATION max 0 hops\nALLOW git.pr.merge\nON repo \"org/*\"\nLIMIT 5 calls\n"
+        ),
+    )
+    .unwrap();
+    run(&[
+        word("sign"),
+        word("--mandate"),
+        &words,
+        word("--key"),
+        &key,
+        word("--valid-from"),
+        word("2026-11-24T00:00:00Z"),
+        word("--valid-until"),
+        word("2026-11-26T00:00:00Z"),
+        word("--out"),
+        &signed,
+    ]);
+    let owned = |args: &[&OsStr]| args.iter().map(OsString::from).collect::<Vec<_>>();
+    [
+        owned(&[
+            word("check"),
+            word("--ledger"),
+            site.ledger.as_os_str(),
+            word("--chain"),
+            &signed,
+            word("--actor-key"),
+            word(&id),
+            word("--action"),
+            word("git.pr.merge"),
+            word("--resource-kind"),
+            word("repo"),
+            word("--resource-id"),
+            word("org/app"),
+            word("--now"),
+            word("2026-11-24T18:00:00Z"),
+            word("--witness"),
+            word("ots"),
+        ]),
+        owned(&[
+            word("revoke"),
+            word("--ledger"),
+            site.ledger.as_os_str(),
+            word("--target-mandate"),
+            word("sha256:9aa4b5c9bfa1338b01daa61c1db42b18c9309e781b7779fb6bf67aaaaaaaaaaa"),
+            word("--by-name"),
+            word("alice"),
+            word("--by-kind"),
+            word("human"),
+            word("--effective"),
+            word("2026-11-24T18:00:00Z"),
+            word("--key"),
+            &key,
+            word("--witness"),
+            word("ots"),
+        ]),
+    ]
+}
+
+/// The refusal needs no `ots` program: it comes before any call of it.
+#[cfg(feature = "witness-ots")]
+#[test]
+fn witnessed_check_and_revoke_name_a_repair_that_runs() {
+    for name in [
+        "ledger.sqlite",
+        "with 'quote and space.sqlite",
+        "newline.sqlite\n",
+    ] {
+        let site = Site::named(OsStr::new(name));
+        permit(&mut site.strict());
+        let commands = witnessed_commands(&site);
+        fs::write(site.staged().pending, b"").unwrap();
+        let before = site.state();
+        let mut printed = String::new();
+        for command in &commands {
+            let args: Vec<_> = command.iter().map(OsString::as_os_str).collect();
+            let output = handfest(&args);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            printed = text(&output.stderr);
+            assert_eq!(printed.lines().count(), 1, "{printed}");
+            let refusal = "has an unpublished checkpoint; witnessed writes are refused until it is repaired; run: ";
+            assert!(printed.contains(refusal), "{printed}");
+            assert!(
+                printed.contains("handfest repair-checkpoint --ledger "),
+                "{printed}"
+            );
+        }
+        assert_eq!(site.state(), before);
+
+        // The printed command repairs the ledger under a plain shell.
+        let command = printed.split_once("; run: ").unwrap().1.trim_end();
+        let program = Path::new(env!("CARGO_BIN_EXE_handfest"));
+        let output = Command::new("dash")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", program.parent().unwrap().display()),
+            )
+            .args(["-c", command])
+            .output()
+            .unwrap();
+        assert_eq!(success(&output)["status"], "set_aside");
+    }
+}

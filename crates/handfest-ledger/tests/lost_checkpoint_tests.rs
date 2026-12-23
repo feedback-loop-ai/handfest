@@ -274,7 +274,7 @@ fn damaged_copy_refuses() {
             Malformed,
         ),
         (
-            |copy, _| fs::set_permissions(copy, fs::Permissions::from_mode(0)).unwrap(),
+            |copy, _| fs::set_permissions(copy, fs::Permissions::from_mode(0o000)).unwrap(),
             Unreadable,
         ),
         (symlinked, NotRegularFile),
@@ -366,7 +366,7 @@ fn unwitnessed_write_and_plain_audit_do_not_refuse() {
 
 #[track_caller]
 fn assert_enforced(site: &Site, seed: &str) {
-    let id = revocation(seed, NOW).ast.revocation_id().clone();
+    let id = revocation(seed, NOW).ast.revocation_id();
     let stored = site.plain().list_stored_revocations().unwrap();
     assert!(stored.iter().any(|entry| entry.revocation_id == id));
 }

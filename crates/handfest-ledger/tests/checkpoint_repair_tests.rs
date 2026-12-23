@@ -408,6 +408,9 @@ fn repair_twice_changes_nothing() {
     }
 }
 
+/// What is at `.pending` and `.committed`, what audit calls it and whether it can look it up.
+type StagedCase<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, StagedKind, bool);
+
 #[test]
 fn audit_reports_every_unpublished_state() {
     let site = Site::with_permit();
@@ -419,7 +422,7 @@ fn audit_reports_every_unpublished_state() {
     let unended = &record[..record.len() - 1];
     let staged = site.staged();
     let log = fs::read(&site.log).unwrap();
-    let cases: [(Option<&[u8]>, Option<&[u8]>, StagedKind, bool); 7] = [
+    let cases: [StagedCase<'_>; 7] = [
         (Some(&record), None, StagedKind::Pending, true),
         (None, Some(&record), StagedKind::Committed, true),
         (Some(half), None, StagedKind::Partial, false),

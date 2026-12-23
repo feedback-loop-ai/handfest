@@ -137,7 +137,7 @@ impl fmt::Display for LedgerError {
                 f,
                 "ledger {} uses the v1 format and must be transitioned before any write; run: {}",
                 quote_path(path),
-                printed_command("handfest transition-ledger --ledger ", path, "")
+                printed_command("handfest transition-ledger --ledger", path, "")
             ),
             Self::PreRevocation(path) => write!(
                 f,
