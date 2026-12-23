@@ -48,11 +48,11 @@ python3 -I scripts/check-hf202-documents.py --self-test
 git diff "$base" HEAD -- . ':(exclude)specs' | grep -nE '^\+.*HF-9(07|11)' || true
 ```
 
-`check-hf203-documents.py` holds each statement that FR-016 requires with its document, and each duty of FR-011; it fails when one is missing or when a library file this story added or changed holds a print or log macro. `--self-test` breaks one thing at a time in a temporary copy and requires a failure each time. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
+`check-hf203-documents.py` holds each statement that FR-016 requires with its document, `ARCHITECTURE.md` included, and each duty of FR-011; it fails when one is missing or when a library file this story added or changed holds a print or log macro. `--self-test` breaks one thing at a time in a temporary copy and requires a failure each time. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
 
 ## Expected results
 
-Every command exits 0. The example permits one code read, refuses the second as `profile_calls_exhausted` without running the use, and refuses the child's body read as `profile_action_not_allowed` without opening the message; it opens no socket and prints no code. The gate tests name each refusal with its code and typed cause and show that rows 1 to 8 open no view. `scripts/check-review-packet.py` is expected to fail for the edited reviewed files, as it already does at the base; the packet is not edited.
+Every command exits 0. The example permits one code read, refuses the second as `profile_calls_exhausted` without running the use, and refuses the child's body read as `profile_action_not_allowed` without opening the message; it opens no socket and prints no code. The gate tests name each refusal with its code, typed cause and mandate IDs and show that rows 1 to 8 open no view. `scripts/check-review-packet.py` is expected to fail for the edited reviewed files, as it already does at the base; the packet is not edited.
 
 A failure of a test outside this story is recorded with its command, output and owner; `hf903_http_tests` is HF-103's. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. A temporary-file location too long for Unix sockets is a property of the environment; use a short private `TMPDIR` and say so.
 

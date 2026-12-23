@@ -6,6 +6,7 @@
       "name": "handfest",
       "base": "main",
       "paths": [
+        "ARCHITECTURE.md",
         "crates/handfest-core/src/gate.rs",
         "crates/handfest-core/src/gate/resource.rs",
         "crates/handfest-core/src/gate/evaluation.rs",
