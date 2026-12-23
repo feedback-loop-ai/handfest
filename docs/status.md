@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201) and decisions from a server's own facts (HF-202) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `ef40b08`, with domain profiles (HF-201), decisions from a server's own facts (HF-202) and the choice of one grant among several chains (HF-205) added since. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -67,6 +67,7 @@ This inventory covers the nine-crate workspace at `ef40b08`, with domain profile
 | Verified evidence for each signed act (HF-107) | **Working today** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. A gate requires evidence only where the operator's [trust policy](reference/trust-policy.md) asks for it ([HF-108](../backlog/stories/HF-108.md)). Reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
 | Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. The SQLite writers record version 2, and audit reads both. [Reference](reference/decision-receipts.md) |
 | Decisions on profiled grants from a server's own facts (HF-202) | **Working today (library only)** | An embedder can decide on a profiled grant and gets a version 2 receipt whose digest covers the observations. No shipped command enforces a profiled grant. The call records and charges nothing. [Guide](guides/embedding-facts.md) |
+| Choice of one grant among several chains (HF-205) | **Working today (`check` and library)** | [`handfest check --candidate`](reference/cli.md#several-candidate-chains) and `handfest_pep::authorize_candidates` take at most 16 chains and 64 mandates and charge the first eligible chain in the order of the mandate IDs. Each `--candidate` is one chain. No eligible chain gives one uncharged denial that lists every candidate. The candidate set is not recorded. The three proxies, `request`, `verify` and the approver take one chain. [Limits](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 | Persisted sum-charge commitments (HF-110) | **Working today** | Audit reconciles every call and sum charged since the ledger's version 2 start. Amounts carried over a transition are bound to its boundary but not proven, and denials and the transition write no checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 
 ---

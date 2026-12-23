@@ -1,6 +1,6 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201 and the `--candidate` option of `handfest check` added since by HF-205, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
 * **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
@@ -237,10 +237,11 @@ Checks unsigned mandates (root first, leaf last) as one chain against their [dom
 * `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local definition (repeatable).
 * **Exit codes:** `0` if every draft is valid; `1` with `{"code":...,"message":...}` on `stderr` on any failure.
 
-### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
+### `handfest check --ledger <PATH> (--chain <FILE>... | (--candidate <FILE>...)...) --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
 * `--ledger <PATH>` — SQLite ledger path.
-* `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last).
+* `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last). A repeated `--chain` extends the same chain.
+* `--candidate <FILE>...` — instead of `--chain`: one of several chains, of which the command charges one. See [several candidate chains](#several-candidate-chains). Exactly one of the two options is required. Both or neither is a usage error (exit `2`).
 * `--actor-key <KEY_ID>` — concrete requesting actor key.
 * `--now <TS>` — explicit RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
 * **Direct mode** (mutually exclusive with `--policy-map`): `--action <ACTION>`, `--resource-kind <KIND>`, `--resource-id <ID>`, optional `--facts <JSON_OR_FILE>` (default `"{}"`).
@@ -254,6 +255,54 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
 * A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
+
+#### Several candidate chains
+
+An actor who holds several independent chains can offer them together. **Each `--candidate` is one chain**, root first, so `--candidate a.json b.json --candidate c.json` offers a chain of two mandates and a chain of one. Every other option works as with `--chain`. Chains are never combined: one whole chain permits the request, or none does.
+
+```bash
+handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:00:00Z --unpinned \
+  --action pay.transfer --resource-kind account --resource-id ops-main --facts '{"resource.amount":20.5}' \
+  --candidate team-root.json team-child.json \
+  --candidate project-root.json
+```
+
+**The order.** The chains are compared by their mandate IDs, from the root, as raw bytes. That is the order of the `sha256:` texts that `handfest verify` prints as `chain_ids`. A chain that is the beginning of another comes first. The command charges the first chain in this order that permits the request, whatever the order of the options and the names of the files. The IDs depend only on the signed texts, so you can compute the order before you make a request. It is a fixed order and not a preference: it does not choose the oldest, narrowest or least used grant.
+
+**What the request decides.** A request cannot name the grant that it wants spent. Its content does decide which chains can serve it. Whoever controls an amount or a resource can make an earlier chain ineligible, and a later one is then charged. They cannot pass over a chain that is eligible.
+
+**Skipped chains.** A chain is skipped, and charged nothing, when the gate or the trust policy denies the request on that chain alone: it is expired, not yet valid or revoked, it ends at another actor, its action, resource or conditions do not fit, a quota is used up, or the policy does not admit its root or evidence. A revocation stops only the chains that it applies to, so another chain can still permit the request. To stop an actor, revoke every chain, or revoke the actor's key with a signer that has this right on every chain.
+
+**Refused requests.** Every other fault refuses the whole request, whichever chain it is on. Nothing is then decided, recorded or charged, and no other chain is tried:
+
+* there are more than 16 candidates, or more than 64 mandates in all, counted with repeats. The files are counted before one is read;
+* two candidates are the same sequence of mandate IDs, as when one file is given twice, or a renewed envelope beside the old one;
+* a file cannot be read, or an envelope is malformed or does not verify;
+* a chain is unsound: its first mandate has a parent, or a later one widens or does not link. `--chain` records a denial for such a chain, and `--candidate` does not. Two roots in one `--candidate` are refused for the same reason;
+* a mandate has a `PROFILE` clause;
+* a revocation, trust policy, witness or ledger is unusable, a stored revocation does not authenticate, or a counter of any candidate cannot be read;
+* the chosen chain cannot be recorded or charged.
+
+The message names a faulty candidate by its position, from 0, and its first file:
+
+```text
+error: candidate 0: attenuation_failed hop=1 (first file 'team-root.json')
+```
+
+**Output.**
+
+| Decision | `stdout` | Exit |
+| --- | --- | ---: |
+| Permit | `{"verdict":"permit","receipt_hash":"sha256:...","chain_ids":[...]}`, with the IDs of the charged chain | `0` |
+| No chain permits, two or more offered | `{"verdict":"deny","reason":"no_eligible_grant [...]","receipt_hash":"sha256:...","candidates":[{"chain_ids":[...],"code":"PredicateFailed"},...]}` | `1` |
+| Denial, one offered | What `--chain` prints | `1` |
+| Refused request | Nothing. The message is on `stderr` | `1` |
+
+`candidates` lists every chain in the order above with the name of its [refusal code](decision-receipts.md#closed-refusal-code-table). A `TrustPolicy` entry also has `denial`, the policy's own text. No entry quotes a fact or a condition. The list therefore shows the caller why each offered chain was refused. A permit shows that every offered chain before the charged one was ineligible, but not why. See [what the ledger records](decision-receipts.md#decisions-over-several-candidate-chains).
+
+**Who chooses the candidates.** Take the files from a place that the requesting actor cannot write. Offering a chain offers its whole authority: a parent offered beside its narrower child permits what the child does not.
+
+**Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
 Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`.

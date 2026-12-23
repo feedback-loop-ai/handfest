@@ -5,11 +5,12 @@ use std::path::Path;
 
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
-    authorize_v2_with_reason, build_denial_receipt_v2, check_receipt_timestamp, ActionRequest,
+    build_denial_receipt_v2, check_receipt_timestamp, ActionRequest, QuotaSnapshot,
     VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::RevocationId;
+use handfest_core::select::judge_chain;
 use handfest_core::trust::{GateInputs, TrustBinding, TrustRuling};
 use handfest_core::Verdict;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
@@ -25,6 +26,9 @@ use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome,
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
 };
+
+#[path = "write_select.rs"]
+mod select;
 
 /// The row that a write inserted, by which a failed commit is looked up again.
 #[derive(Clone, Copy)]
@@ -112,23 +116,12 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                     now: eval.now,
                     prev_receipt_hash: tip.receipt_hash,
                 };
-                let ruling = binding
-                    .map_or_else(|| rule_unpinned(inputs), |policy| policy.authorize(inputs));
-                let receipt = &ruling.receipt;
-                let updates = compute_quota_updates(receipt.charges(), &usage)?;
-                let detail = match &ruling.verdict {
-                    Verdict::Permit => None,
-                    Verdict::Deny { reason } => Some(reason.as_str()),
-                };
-                let entry = append_decision(tx, receipt, detail, tip.entry_hash)?;
-                #[cfg(test)]
-                faults::check(Step::EntryInserted)?;
-                apply_quota_updates(tx, &updates)?;
-                #[cfg(test)]
-                faults::check(Step::CountersApplied)?;
+                let ruling = judge_chain(binding, inputs);
+                let entry = record_ruling(tx, &ruling, &usage, tip.entry_hash)?;
 
+                let (verdict, receipt) = (&ruling.verdict, &ruling.receipt);
                 let hash = *entry.entry_hash.as_bytes();
-                let guard = before_commit(pre_state, &ruling.verdict, receipt, hash, load_hashes)?;
+                let guard = before_commit(pre_state, verdict, receipt, hash, load_hashes)?;
                 let pending = guard.map(|guard| PendingWrite { entry, guard });
                 Ok((ruling, pending))
             },
@@ -252,6 +245,8 @@ impl<A> SqliteLedger<A> {
         after_commit: impl FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     ) -> Result<T, LedgerError> {
         let (conn, path, authenticator) = self.write_parts()?;
+        #[cfg(test)]
+        faults::check(Step::Begin)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         verify_schema_integrity(&tx)?.require_writable(path)?;
         // Declared after `tx`: an early return settles the guard before the lock is released.
@@ -307,22 +302,27 @@ impl<A> SqliteLedger<A> {
     }
 }
 
-/// The grant chain's own ruling, with no owner binding and no evidence requirement.
-fn rule_unpinned(inputs: GateInputs<'_>) -> TrustRuling {
-    let (verdict, receipt) = authorize_v2_with_reason(
-        inputs.chain,
-        inputs.request,
-        inputs.facts,
-        inputs.usage,
-        inputs.revocations,
-        inputs.now,
-        inputs.prev_receipt_hash,
-    );
-    TrustRuling {
-        verdict,
-        receipt,
-        denial: None,
-    }
+/// Appends the receipt of `ruling` with its reason and applies that receipt's own charges to the
+/// `usage` it was decided on.
+fn record_ruling(
+    tx: &Transaction<'_>,
+    ruling: &TrustRuling,
+    usage: &QuotaSnapshot,
+    previous_entry: MandateId,
+) -> Result<InsertedEntry, LedgerError> {
+    let receipt = &ruling.receipt;
+    let updates = compute_quota_updates(receipt.charges(), usage)?;
+    let detail = match &ruling.verdict {
+        Verdict::Permit => None,
+        Verdict::Deny { reason } => Some(reason.as_str()),
+    };
+    let entry = append_decision(tx, receipt, detail, previous_entry)?;
+    #[cfg(test)]
+    faults::check(Step::EntryInserted)?;
+    apply_quota_updates(tx, &updates)?;
+    #[cfg(test)]
+    faults::check(Step::CountersApplied)?;
+    Ok(entry)
 }
 
 fn commit(tx: &Transaction<'_>) -> Result<(), LedgerError> {
