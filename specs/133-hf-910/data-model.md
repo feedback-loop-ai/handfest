@@ -44,9 +44,9 @@ SQLite answers `SQLITE_READONLY_ROLLBACK` also when it has no descriptor to open
 | --- | --- |
 | succeeds | the answer stands |
 | fails with `ENFILE` or `EMFILE`, or the Windows equivalent | the call ends as `Storage`, no free descriptor |
-| fails otherwise | the call ends as `Storage`, the check could not be made |
+| fails otherwise | the answer stands and the error is dropped |
 
-A failed check ends the call before the lookup, the second probe and the decision, so `shown` and the recovery record are not touched.
+A shortage ends the call before the lookup, the second probe and the decision, so `shown` and the recovery record are not touched. Dropping another error admits no read: a pass with a required rollback never returns a transaction.
 
 ### Writer lookup
 | Answer | Constraint |

@@ -10,6 +10,8 @@ That code, with main `c529404` merged, is the starting point (`4a4277b`), and no
 
 This pass follows the specification as of `f2075dd`, which carries the four points the operator settled after the analysis of `d401525` (G to J) and the merge of main `0be4a67`. The ledger crate has not changed since `4a4277b`. One mechanism is added, [a descriptor check after a required rollback](#a-required-rollback-under-a-descriptor-shortage) (G). H, I and J add assertions and correct text. No planned path changes.
 
+The analysis of `de0f08a` returned that draft to design with one low and three info findings. The descriptor check now refuses for a shortage only, and two statements now carry their conditions ([findings](#findings)). The fourth finding is about task order and belongs to the tasks phase ([research](research.md#findings-of-the-analysis-of-de0f08a)).
+
 | Change | Finding | Requirement |
 | --- | --- | --- |
 | [An inconclusive lookup no longer decides](#writer-lookup-and-what-one-call-has-shown) | A, D | FR-002, FR-006, FR-015 |
@@ -149,7 +151,7 @@ Limits:
 - A short zero-filled journal stays `Hot` and gains an assertion of the refusal: with proven absence it is recovery required at a new open and on an open reader.
 - A shortage met by the probe ends the pass there, before SQLite is asked and before any lookup, so nothing is concluded about the journal (FR-005).
 
-An open reader that reuses a retained descriptor of the journal needs none for the probe. That does not mean it needs none at all. SQLite opens the journal itself where no writer holds the RESERVED lock, and a lock lookup opens the table. Under a shortage such a reader reads on only where its probe is clean and SQLite grants the read. Beside a hot journal the lookup fails for the same shortage and is `Storage`, `cannot read lock evidence` (FR-009 (e)). A required rollback is the next section.
+An open reader that reuses a retained descriptor of the journal needs none for the probe. That does not mean it needs none at all. SQLite opens the journal itself where no writer holds the RESERVED lock, and a lock lookup opens the table. Under a shortage, on a target with a lock table, such a reader reads on only where its probe is clean and SQLite grants the read: the lookup of a hot journal fails for the same shortage and is `Storage`, `cannot read lock evidence` (FR-009 (e)). Where the lookup opens nothing, on every non-Linux target, it answers `Unprovable`, so a reader that SQLite lets read beside a hot journal returns the snapshot, as where the evidence is permanently unavailable. A required rollback is the next section.
 
 ### A required rollback under a descriptor shortage
 
@@ -161,13 +163,14 @@ With no free descriptor, SQLite cannot open the journal, assumes it is hot and a
 | --- | --- |
 | succeeds | the pass goes on as before |
 | fails for lack of descriptors | `Storage`, `no file descriptor is free to open rollback journal '<journal>': <error>` |
-| fails otherwise | `Storage`, `cannot check for a free file descriptor for rollback journal '<journal>': <error>` |
+| fails otherwise | the pass goes on as before: SQLite's answer stands and the error is not reported |
 
 `try_shared` (`read_gate.rs`) calls it when SQLite's answer is a required rollback, so a refusal leaves the gate on first occurrence.
 
 - **Every required rollback is checked.** The ruling names two conditions: the probe reused a retained descriptor, or the journal is one SQLite would read through. Both are covered without the probe having to report either. The one further case is a journal with a real magic that the probe opened itself; under a shortage it is now refused for the shortage, which is FR-005's first rule, and not named as needing recovery.
 - **What the check opens.** The null device is no ledger and no journal, so closing it drops no SQLite lock and adds nothing to the retained set. A new open file also meets the system-wide limit, which duplicating a descriptor would not. No lock of the crate is held (FR-016).
-- **Order within the pass.** Probe, SQLite's answer, this check, then the lookup and the second probe. A pass that fails the check updates neither `Shown` nor the recovery record.
+- **Only a shortage refuses.** The ruling asks for `Storage` on a shortage. Another failure to open the null device says nothing about the ledger or its journal, so it changes no report: where the device is absent or denied, as in a chroot or a restrictive sandbox, a new open beside a persisted synced journal is still `Integrity`, requires recovery. Dropping the error cannot admit a read, because no pass with a required rollback returns a transaction. On Linux such an error also shows that a descriptor was free, which is what FR-005 asks: with none free, an absent path, a mode 000 file and a path under a file all failed with `EMFILE`, and with one free with `ENOENT`, `EACCES` and `ENOTDIR` ([research](research.md#findings-of-the-analysis-of-de0f08a)). That the system-wide limit and other targets order these errors the same way is recalled, not probed. Where they do not, the shortage goes unseen and the pass counts as it would without the check.
+- **Order within the pass.** Probe, SQLite's answer, this check, then the lookup and the second probe. A pass that the check refuses updates neither `Shown` nor the recovery record.
 - **What remains of the window.** The check runs after SQLite's answer and cannot show why SQLite gave it. A shortage that SQLite met and that ended before the check goes unseen, and the pass counts as before. A recovery report then needs that on every counted pass of 500 ms, because a granted read in between clears a record that has no proof of absence; where absence is provable, the abandoned journal is refused as recovery required in any case. A busy report needs it on the last pass before the bound. A shortage that starts between SQLite's answer and the check turns a sound rollback answer into the storage refusal, which fails closed.
 
 ### Cases that become refusals
@@ -185,7 +188,7 @@ FR-009 lists the cases the base accepted that are now refused. None needs a mech
 | (g) | Overlapping accesses at the descriptor cap | the reservation and the capacity check | reservation test; skipped-slot assertion of the held-release test |
 | (h) | Open reader whose ledger file was moved away or removed; with a journal SQLite would read through, only where absence can be proven | the journal is probed at the path, the writer looked up for the held file | replaced-ledger test, with provable and unprovable evidence |
 
-An open reader whose account can read the ledger but not its journal falls under (c): it needs read permission on the journal. The [descriptor check](#a-required-rollback-under-a-descriptor-shortage) adds no case to this list: the base reports SQLite's rollback answer on an open reader as `Storage`, and refuses a new open that cannot open the journal.
+An open reader whose account can read the ledger but not its journal falls under (c): it needs read permission on the journal. Permission removed after a descriptor of the journal was retained is one of the [exceptions](#exceptions). The [descriptor check](#a-required-rollback-under-a-descriptor-shortage) adds no case to this list: the base reports SQLite's rollback answer on an open reader as `Storage`, and refuses a new open that cannot open the journal.
 
 The "cannot inspect" test puts a regular file where the ledger's directory was, so the inspection fails for every user; an unsearchable directory reaches the same arm, but a privileged user passes it.
 
@@ -235,7 +238,8 @@ The 5 s includes the time other writers spend syncing. Where one sync takes abou
 - **Proof then silence.** A call that had one proof of absence and then only misses fails at 5 s as writer not established, also for a healthy writer. The next call starts afresh.
 - **Late proof.** A call that SQLite lets read, whose first proof of absence comes with less than 500 ms left, fails at 5 s as writer not established. The next call reports recovery.
 - **Lock evidence errors.** Not found and permission denied mean unavailable. Any other error, a descriptor shortage at the table's open included, is `Storage` on first occurrence.
-- **No null device.** Where the descriptor check cannot open it for another reason than a shortage, every required rollback is `Storage` on first occurrence, also a passing one beside a healthy writer. That is an unexpected storage error (FR-009). No supported platform is expected to lack the device.
+- **No null device.** Where the descriptor check cannot open it for another reason than a shortage, SQLite's answer stands, as if the check had passed.
+- **Journal permission removed after retention.** A check that reads a retained descriptor, at either caller, does not notice that the journal has since lost read permission. SQLite cannot open it and, unless a writer holds its lock, requires a rollback, so the [pass table](data-model.md#pass-table) names the result: busy at the bound for 28 zero bytes, and for a hot journal with no listed writer recovery required after 500 ms. Losing the permission never turns a refusal into a snapshot. FR-009 (c) speaks of a journal the reader cannot open or read; this check reads it through the descriptor it holds, and the call reports what SQLite answers. Noticing the change would take a second open of the journal on a required rollback, which the retention rules do not allow ([research](research.md#findings-of-the-analysis-of-de0f08a)).
 
 ### Files
 
@@ -287,6 +291,10 @@ Tests of this story and of `preflight` change where a signature or an enum chang
 | H (`successive-waits-case-not-asserted`) | A gate test with two waits that follow one another; its guard is the single deadline. |
 | I (`journal-inspect-failure-unasserted`) | The existing error "cannot inspect rollback journal" is named and tested. |
 | J (`replaced-ledger-refusal-overstated`) | The condition is stated here, in the data model and in the contract, and the unprovable case is asserted. |
+| Analysis of `de0f08a`: `null-device-failure-seventh-report` | Corrected: the descriptor check refuses for a shortage only, so no report beyond those of FR-009 changes. |
+| The same: `retained-fd-unreadable-journal-report` | The condition is stated in the [exceptions](#exceptions) and the contract. |
+| The same: `shortage-hot-journal-claim-overstated` | Limited to targets with a lock table, and the other outcome is named. |
+| The same: `public-test-file-two-authors` | Belongs to the tasks phase. |
 
 Earlier findings stay on record and none is waived.
 
@@ -364,7 +372,7 @@ The base campaign and controls are done and are not repeated ([research](researc
 | Ten zero bytes abandoned, proven absence: recovery required at a new open and an open reader (`read_gate_tests.rs`) | The `Hot` result for a short journal |
 | Retained descriptor, zeroed-magic journal, no free descriptor: `Storage`, `no file descriptor is free` ([below](#shortage-with-a-retained-descriptor)) (`read_gate_tests.rs`) | The descriptor check: the read is then recovery required after 500 ms |
 | The same with 28 zero bytes (same) | The same: the read is then busy after 5 s |
-| The check given a path that does not exist is `Storage`, `cannot check for a free file descriptor`; given the null device it passes (`preflight_tests.rs`) | The other-error arm, replaced by success |
+| The check passes, given a path that does not exist and given the null device (`preflight_tests.rs`) | The limit to a shortage, replaced by refusing every failed open |
 | Two waits that follow one another: one new open is busy between 5 s and 6 s from entry ([below](#two-waits-in-one-open)) (`read_gate_tests.rs`) | The single deadline: a copy that restarts it on the first pass without a hot journal |
 | Ledger directory replaced by a regular file after the open: the reader gets `Integrity` starting `cannot inspect rollback journal`, and the moved files are unchanged (`read_beside_writer_tests.rs`, Unix) | The error arm of the inspection, replaced by `Clean` |
 | Replaced ledger, zeroed-magic journal, no lock table: the reader returns the held file's snapshot (in the replaced-ledger test, `read_gate_tests.rs`) | The immediate environment accept |

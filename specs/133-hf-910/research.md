@@ -230,6 +230,39 @@ A test with one writer that holds the lock throughout would not tell a restarted
 
 The analysis found that FR-009 did not list every accepted case the design turns into a refusal. The specification was corrected (`29e0e61`, `ff9efec`): an open reader's descriptor shortage and lock-evidence error, the single bound of a new open, overlapping accesses at the cap, and an open reader whose file was moved or removed. The design maps each to a test ([plan](plan.md#cases-that-become-refusals)).
 
+### Findings of the analysis of `de0f08a`
+
+One low and three info findings, none about security. The probes of this design pass ran on ext4, outside the initial PID namespace, as user ID 1000.
+
+**The null device.** The design of `9c8846f` ended a required rollback as `Storage` whenever the check could not open the null device. Where the device is absent or denied, that turned a persisted synced journal at a new open from recovery required into a storage error, a report that FR-009 does not list and the operator's ruling does not ask for. The check now refuses for a shortage only. A probe gave these answers (`.brokkr/state/hf910/design-null.uhbe4R`), as the analysis had found:
+
+| Path opened | A descriptor free | None free (`RLIMIT_NOFILE` 64) |
+| --- | --- | --- |
+| `/dev/null` | opened | `EMFILE` |
+| absent path | `ENOENT` | `EMFILE` |
+| mode 000 file | `EACCES` | `EMFILE` |
+| path under a regular file | `ENOTDIR` | `EMFILE` |
+
+So on Linux the per-process limit is reported ahead of these errors. The system-wide limit was not probed, since reaching it needs privilege, and no kernel source was read.
+
+| Choice | Tradeoff |
+| --- | --- |
+| Refuse for a shortage only (taken). | One condition fewer and no new report. On a target that reported another error ahead of a shortage, that shortage would go unseen, and the pass would still end in a refusal. |
+| Keep the refusal for every failed open. | Fails louder where the device is missing, but needs a further changed report in FR-009 and the contract, and takes recovery required away from a new open there. |
+
+**A retained descriptor of a journal that may no longer be read.** A probe with the bundled 3.54.1 library and Python (`.brokkr/state/hf910/design-mode.kNtKuY`) opened a read-only connection, planted a journal and removed its read permission:
+
+| Journal | Mode 600 | Mode 000 |
+| --- | --- | --- |
+| zeroed magic, 28 zero bytes | reads | `SQLITE_READONLY_ROLLBACK` |
+| real magic | `SQLITE_READONLY_ROLLBACK` | the same |
+
+The descriptor check passes, so the call is named as for any required rollback, and it still refuses. The plan and contract state the condition. Detecting it was not chosen: it takes another open of the journal, whose descriptor the retention rules would keep on every such pass. A test of the permission bits would guess at what this user may open.
+
+**A shortage beside a hot journal.** The plan's statement that the lookup fails for the same shortage holds only where the lookup opens a file. It now says so and names the outcome elsewhere.
+
+**Task order.** The public test file can have two authors at once, through T017 and T019. That is for the tasks phase: T017 becomes a prerequisite of T019 in both places. The same phase carries the shortage-only check into T013 and T014 (`preflight_tests.rs`: the check passes for a path that does not exist and for the null device, and fails that test when every failed open is refused), and into T028's list of what remains.
+
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
