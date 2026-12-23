@@ -8,22 +8,29 @@ use clap::ValueEnum;
 use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
-    VerifiedRevocation,
+    ActionRequest, RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::RevocationId;
 use handfest_core::Verdict;
 use handfest_ledger::{
-    canonical_checkpoint_sidecar_path, verify_audit_snapshot_with_witness, AtomicEvalRequest,
-    AuditSnapshot, LedgerError, SqliteLedger, TrustPolicyLedger, WitnessError, WitnessRegistry,
+    audit_snapshot_with_checkpoint_path, canonical_checkpoint_sidecar_path,
+    verify_audit_snapshot_with_witness, AtomicEvalRequest, AuditSnapshot, CheckpointFilesReport,
+    LedgerError, SqliteLedger, TrustPolicyLedger, UnpublishedCheckpoint, WitnessAuditFailure,
+    WitnessCoverage, WitnessError, WitnessRegistry,
 };
 use handfest_pep::TrustMode;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[cfg(feature = "witness-ots")]
-use handfest_ledger::{AnchoredLedger, OtsWitness, ReceiptLedger, WitnessPolicy};
+use handfest_ledger::{
+    AnchoredLedger, OtsWitness, ReceiptLedger, RevocationAuthenticator, WitnessPolicy,
+};
 
 use crate::revoke::verify_stored_revocations_signatures;
+use crate::transition::{
+    coverage_json, external_coverage_json, lost_checkpoints_json, unpublished_json,
+};
 
 /// Runtime witness selection for CLI write commands (`--witness none` default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -42,15 +49,56 @@ pub(crate) enum WitnessMode {
 pub(crate) struct WitnessAuditError {
     pub(crate) code: &'static str,
     pub(crate) message: String,
+    /// What the log covers, where the refusal leaves that known.
+    pub(crate) external_coverage: Option<WitnessCoverage>,
+    pub(crate) unpublished: Option<UnpublishedCheckpoint>,
+    /// The faulty retained copies as they are reported, where they are the refusal.
+    pub(crate) lost_checkpoints: Option<Value>,
 }
 
 impl WitnessAuditError {
-    pub(crate) fn to_json_value(&self) -> serde_json::Value {
-        json!({
+    pub(crate) const fn new(code: &'static str, message: String) -> Self {
+        Self {
+            code,
+            message,
+            external_coverage: None,
+            unpublished: None,
+            lost_checkpoints: None,
+        }
+    }
+
+    fn from_failure(failure: &WitnessAuditFailure) -> Self {
+        let error = &failure.error;
+        let lost_checkpoints = if let LedgerError::PublishedRecordLost { records } = error {
+            Some(lost_checkpoints_json(records))
+        } else {
+            None
+        };
+        Self {
+            code: classify_witness_audit_error(error),
+            message: format!("audit witness checkpoint verification failed: {error}"),
+            external_coverage: failure.coverage,
+            unpublished: failure.unpublished,
+            lost_checkpoints,
+        }
+    }
+
+    pub(crate) fn to_json_value(&self) -> Value {
+        let mut value = json!({
             "error": "witness_verification_failed",
             "code": self.code,
             "message": self.message,
-        })
+        });
+        if let Some(coverage) = &self.external_coverage {
+            value["external_coverage"] = external_coverage_json(coverage);
+        }
+        if let Some(unpublished) = &self.unpublished {
+            value["unpublished_checkpoint"] = unpublished_json(unpublished);
+        }
+        if let Some(lost) = &self.lost_checkpoints {
+            value["lost_checkpoints"] = lost.clone();
+        }
+        value
     }
 
     pub(crate) fn emit_stderr(&self) {
@@ -63,11 +111,19 @@ pub(crate) fn classify_witness_audit_error(err: &LedgerError) -> &'static str {
         LedgerError::NotFound(_) => "missing_sidecar",
         LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
-        | LedgerError::RevocationAuthentication { .. } => "integrity_or_rollback_mismatch",
+        | LedgerError::RevocationAuthentication { .. }
+        | LedgerError::PreRevocation(_) => "integrity_or_rollback_mismatch",
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
-        LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
-            "storage_error"
-        }
+        LedgerError::RepairRequired { .. } => "unpublished_checkpoint",
+        LedgerError::PublishedRecordLost { .. } => "published_record_lost",
+        LedgerError::Storage(_)
+        | LedgerError::Json(_)
+        | LedgerError::QuotaAccounting(_)
+        | LedgerError::TransitionRequired(_)
+        | LedgerError::CheckpointUnpublished { .. }
+        | LedgerError::CheckpointNameUnavailable { .. }
+        | LedgerError::RepairRefused(_)
+        | LedgerError::TransitionRefused(_) => "storage_error",
     }
 }
 
@@ -76,11 +132,19 @@ pub(crate) fn classify_ledger_open_audit_error(err: &LedgerError) -> &'static st
         LedgerError::NotFound(_) => "missing_ledger",
         LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
-        | LedgerError::RevocationAuthentication { .. } => "invalid_or_corrupt_ledger",
+        | LedgerError::RevocationAuthentication { .. }
+        | LedgerError::PreRevocation(_) => "invalid_or_corrupt_ledger",
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
-        LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
-            "storage_error"
-        }
+        LedgerError::Storage(_)
+        | LedgerError::Json(_)
+        | LedgerError::QuotaAccounting(_)
+        | LedgerError::TransitionRequired(_)
+        | LedgerError::RepairRequired { .. }
+        | LedgerError::CheckpointUnpublished { .. }
+        | LedgerError::PublishedRecordLost { .. }
+        | LedgerError::CheckpointNameUnavailable { .. }
+        | LedgerError::RepairRefused(_)
+        | LedgerError::TransitionRefused(_) => "storage_error",
     }
 }
 
@@ -88,9 +152,9 @@ fn fail_audit(
     verify_witness: bool,
     code: &'static str,
     message: String,
-) -> Result<Result<serde_json::Value, WitnessAuditError>, String> {
+) -> Result<Result<Value, WitnessAuditError>, String> {
     if verify_witness {
-        Ok(Err(WitnessAuditError { code, message }))
+        Ok(Err(WitnessAuditError::new(code, message)))
     } else {
         Err(message)
     }
@@ -133,6 +197,26 @@ pub(crate) fn validate_witness_mode(mode: WitnessMode) -> Result<(), String> {
     }
 }
 
+/// A failed CLI write: what kept it from starting, or the typed ledger error, from which the caller
+/// chooses its line.
+#[derive(Debug)]
+pub(crate) enum WitnessedWriteError {
+    Setup(String),
+    Ledger(LedgerError),
+}
+
+impl WitnessedWriteError {
+    pub(crate) fn into_message(
+        self,
+        ledger_message: impl FnOnce(&LedgerError) -> String,
+    ) -> String {
+        match self {
+            Self::Setup(message) => message,
+            Self::Ledger(err) => ledger_message(&err),
+        }
+    }
+}
+
 /// Bundled evaluation inputs for [`evaluate_with_witness`].
 pub(crate) struct WitnessedEvalContext<'a> {
     pub(crate) ledger_path: &'a Path,
@@ -153,31 +237,37 @@ pub(crate) struct WitnessedEvalContext<'a> {
 pub(crate) fn evaluate_with_witness(
     mut ledger: SqliteLedger<AnchorRevocationAuthenticator>,
     ctx: &WitnessedEvalContext<'_>,
-) -> Result<(Verdict, DecisionReceipt), String> {
+) -> Result<(Verdict, ReceiptV2), WitnessedWriteError> {
     match ctx.witness_mode {
         WitnessMode::None => evaluate_under_trust(&mut ledger, ctx),
         WitnessMode::Ots => {
             #[cfg(feature = "witness-ots")]
             {
-                let sidecar = canonical_checkpoint_sidecar_path(ctx.ledger_path)
-                    .map_err(|err| format!("failed to resolve checkpoint sidecar path: {err}"))?;
-                let mut anchored = AnchoredLedger::with_checkpoint_file(
-                    ledger,
-                    OtsWitness::new(),
-                    WitnessPolicy::SyncStrict,
-                    sidecar,
-                )
-                .map_err(|err| format!("failed to initialize OTS witness ledger: {err}"))?;
-                evaluate_under_trust(&mut anchored, ctx)
+                evaluate_under_trust(&mut anchor_with_ots(ledger, ctx.ledger_path)?, ctx)
             }
             #[cfg(not(feature = "witness-ots"))]
             {
                 let _ = (&mut ledger, ctx.ledger_path);
-                validate_witness_mode(WitnessMode::Ots)?;
+                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Setup)?;
                 unreachable!("validate_witness_mode(Ots) always fails without witness-ots feature")
             }
         }
     }
+}
+
+/// Puts the OTS witness and the canonical checkpoint log in front of `ledger`.
+#[cfg(feature = "witness-ots")]
+fn anchor_with_ots<A: RevocationAuthenticator>(
+    ledger: SqliteLedger<A>,
+    ledger_path: &Path,
+) -> Result<AnchoredLedger<SqliteLedger<A>, OtsWitness>, WitnessedWriteError> {
+    let setup =
+        |what: &str, err: &LedgerError| WitnessedWriteError::Setup(format!("{what}: {err}"));
+    let sidecar = canonical_checkpoint_sidecar_path(ledger_path)
+        .map_err(|err| setup("failed to resolve checkpoint sidecar path", &err))?;
+    let witness = OtsWitness::new();
+    AnchoredLedger::with_checkpoint_file(ledger, witness, WitnessPolicy::SyncStrict, sidecar)
+        .map_err(|err| setup("failed to initialize OTS witness ledger", &err))
 }
 
 /// Rules on `ctx.request` under the operator's trust choice, on the ledger that the witness mode
@@ -185,7 +275,7 @@ pub(crate) fn evaluate_with_witness(
 fn evaluate_under_trust<L: TrustPolicyLedger>(
     ledger: &mut L,
     ctx: &WitnessedEvalContext<'_>,
-) -> Result<(Verdict, DecisionReceipt), String> {
+) -> Result<(Verdict, ReceiptV2), WitnessedWriteError> {
     match ctx.trust {
         TrustMode::Unpinned => ledger.evaluate_and_record_with_revocations(
             ctx.verified,
@@ -207,7 +297,7 @@ fn evaluate_under_trust<L: TrustPolicyLedger>(
             )
             .map(|ruling| (ruling.verdict, ruling.receipt)),
     }
-    .map_err(|err| format!("ledger evaluation failed: {err}"))
+    .map_err(WitnessedWriteError::Ledger)
 }
 
 /// Records `verified` revocation in `ledger`, optionally anchoring the updated checkpoint via the
@@ -218,31 +308,22 @@ pub(crate) fn record_revocation_with_witness(
     witness_mode: WitnessMode,
     verified: &VerifiedRevocation,
     signature_hex: &str,
-) -> Result<RevocationId, String> {
+) -> Result<RevocationId, WitnessedWriteError> {
     match witness_mode {
         WitnessMode::None => ledger
             .record_revocation(verified, signature_hex)
-            .map_err(|err| format!("failed to record revocation in ledger: {err}")),
+            .map_err(WitnessedWriteError::Ledger),
         WitnessMode::Ots => {
             #[cfg(feature = "witness-ots")]
             {
-                let sidecar = canonical_checkpoint_sidecar_path(ledger_path)
-                    .map_err(|err| format!("failed to resolve checkpoint sidecar path: {err}"))?;
-                let mut anchored = AnchoredLedger::with_checkpoint_file(
-                    ledger,
-                    OtsWitness::new(),
-                    WitnessPolicy::SyncStrict,
-                    sidecar,
-                )
-                .map_err(|err| format!("failed to initialize OTS witness ledger: {err}"))?;
-                anchored
+                anchor_with_ots(ledger, ledger_path)?
                     .record_revocation(verified, signature_hex)
-                    .map_err(|err| format!("failed to record revocation in ledger: {err}"))
+                    .map_err(WitnessedWriteError::Ledger)
             }
             #[cfg(not(feature = "witness-ots"))]
             {
                 let _ = (&mut ledger, ledger_path, verified, signature_hex);
-                validate_witness_mode(WitnessMode::Ots)?;
+                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Setup)?;
                 unreachable!("validate_witness_mode(Ots) always fails without witness-ots feature")
             }
         }
@@ -258,12 +339,13 @@ pub(crate) fn audit_snapshot_with_witness(
     actor_key: Option<&KeyId>,
     registry: &WitnessRegistry,
     expected_checkpoint_head: Option<&MandateId>,
-) -> Result<(AuditSnapshot, usize), WitnessAuditError> {
-    let sidecar =
-        canonical_checkpoint_sidecar_path(ledger_path).map_err(|err| WitnessAuditError {
-            code: classify_witness_audit_error(&err),
-            message: format!("audit witness sidecar path resolution failed: {err}"),
-        })?;
+) -> Result<(AuditSnapshot, WitnessCoverage), WitnessAuditError> {
+    let sidecar = canonical_checkpoint_sidecar_path(ledger_path).map_err(|err| {
+        WitnessAuditError::new(
+            classify_witness_audit_error(&err),
+            format!("audit witness sidecar path resolution failed: {err}"),
+        )
+    })?;
     verify_audit_snapshot_with_witness(
         ledger,
         actor_key,
@@ -272,10 +354,7 @@ pub(crate) fn audit_snapshot_with_witness(
         true,
         expected_checkpoint_head,
     )
-    .map_err(|err| WitnessAuditError {
-        code: classify_witness_audit_error(&err),
-        message: format!("audit witness checkpoint verification failed: {err}"),
-    })
+    .map_err(|failure| WitnessAuditError::from_failure(&failure))
 }
 
 pub(crate) fn cmd_audit(
@@ -300,7 +379,7 @@ pub(crate) fn execute_audit_with_registry(
     verify_witness: bool,
     expected_checkpoint_raw: Option<&str>,
     registry: &WitnessRegistry,
-) -> Result<Result<serde_json::Value, WitnessAuditError>, String> {
+) -> Result<Result<Value, WitnessAuditError>, String> {
     if expected_checkpoint_raw.is_some() && !verify_witness {
         return Err("--expected-checkpoint requires --verify-witness".to_string());
     }
@@ -341,7 +420,7 @@ pub(crate) fn execute_audit_with_registry(
             );
         }
     };
-    let (snapshot, verified_checkpoints) = if verify_witness {
+    let (snapshot, witnessed, files) = if verify_witness {
         match audit_snapshot_with_witness(
             &ledger,
             ledger_path,
@@ -349,14 +428,21 @@ pub(crate) fn execute_audit_with_registry(
             registry,
             expected_checkpoint.as_ref(),
         ) {
-            Ok((snap, checkpoints)) => (snap, Some(checkpoints)),
+            // A witnessed audit passes only where no file beside the log has a finding.
+            Ok((snapshot, coverage)) => {
+                let files = CheckpointFilesReport {
+                    unpublished: None,
+                    lost: Some(Vec::new()),
+                };
+                (snapshot, Some(coverage), files)
+            }
             Err(err) => return Ok(Err(err)),
         }
     } else {
-        let snap = ledger
-            .audit_full_snapshot(actor_key.as_ref(), false)
+        let (snapshot, files) = canonical_checkpoint_sidecar_path(ledger_path)
+            .and_then(|log| audit_snapshot_with_checkpoint_path(&ledger, actor_key.as_ref(), &log))
             .map_err(|err| format!("audit integrity check failed: {err}"))?;
-        (snap, None)
+        (snapshot, None, files)
     };
     if let Err(err) = verify_stored_revocations_signatures(&snapshot.stored_revocations) {
         return fail_audit(
@@ -365,29 +451,20 @@ pub(crate) fn execute_audit_with_registry(
             format!("audit revocation signature check failed: {err}"),
         );
     }
-    let verified_receipts = snapshot.verified_receipts;
-    let output = match (snapshot.track_record, verified_checkpoints) {
-        (Some(record), Some(checkpoints)) => json!({
-            "status": "ok",
-            "verified_receipts": verified_receipts,
-            "verified_checkpoints": checkpoints,
-            "track_record": record,
-        }),
-        (Some(record), None) => json!({
-            "status": "ok",
-            "verified_receipts": verified_receipts,
-            "track_record": record,
-        }),
-        (None, Some(checkpoints)) => json!({
-            "status": "ok",
-            "verified_receipts": verified_receipts,
-            "verified_checkpoints": checkpoints,
-        }),
-        (None, None) => json!({
-            "status": "ok",
-            "verified_receipts": verified_receipts,
-        }),
-    };
+    let mut output = json!({
+        "status": "ok",
+        "verified_receipts": snapshot.verified_receipts,
+        "coverage": coverage_json(&snapshot.coverage),
+        "external_coverage": external_coverage_json(&witnessed.unwrap_or_default()),
+        "unpublished_checkpoint": files.unpublished.as_ref().map(unpublished_json),
+        "lost_checkpoints": files.lost.as_deref().map(lost_checkpoints_json),
+    });
+    if let Some(coverage) = witnessed {
+        output["verified_checkpoints"] = json!(coverage.checkpoints);
+    }
+    if let Some(record) = snapshot.track_record {
+        output["track_record"] = json!(record);
+    }
     Ok(Ok(output))
 }
 

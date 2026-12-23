@@ -1,5 +1,11 @@
 //! Transactional revocation enforcement, quota isolation, and tamper-evident audit tests.
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use std::collections::BTreeMap;
 
 use handfest_core::ast::{
@@ -17,9 +23,9 @@ use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::{Connection, OpenFlags};
 
-#[path = "support/unverified_stand_in.rs"]
-mod unverified_stand_in;
-use unverified_stand_in::UnverifiedStandIn;
+use common::{
+    assert_denied, assert_intact, assert_recorded, copy_fixture, upgrade, UnverifiedStandIn,
+};
 
 fn ts(s: &str) -> i64 {
     parse_rfc3339_utc(s).expect("valid timestamp")
@@ -105,7 +111,7 @@ fn persisted_revocation_enforces_atomically_without_consuming_quota() {
         .evaluate_and_record(&chain, &req, &VerifiedFacts::new(), t1)
         .unwrap();
     assert_eq!(v1, Verdict::Permit);
-    assert!(r1.verify_hash());
+    assert_intact(&r1);
 
     // 2. Record revocation effective at 13:00:00Z (idempotent on duplicate, does not consume quota).
     let rev = build_verified_revocation(
@@ -142,7 +148,7 @@ fn persisted_revocation_enforces_atomically_without_consuming_quota() {
         }
         Verdict::Permit => panic!("expected Deny after revocation"),
     }
-    assert!(r3.verify_hash());
+    assert_intact(&r3);
     assert_eq!(ledger.verify_integrity().unwrap(), 3);
     assert_eq!(ledger.list_stored_revocations().unwrap().len(), 1);
     assert_eq!(ledger.load_revocations().unwrap().len(), 1);
@@ -181,7 +187,7 @@ fn extra_revocations_merge_with_persisted_revocations() {
     assert!(
         matches!(verdict, Verdict::Deny { ref reason } if reason.contains(&rev_id.to_string()))
     );
-    assert!(receipt.verify_hash());
+    assert_intact(&receipt);
     assert_eq!(ledger.verify_integrity().unwrap(), 1);
 }
 
@@ -192,7 +198,7 @@ fn deleting_or_tampering_revocations_fails_audit_and_subsequent_authorization() 
     let m0_id = chain[0].ast.mandate_id();
     let eff = ts("2026-11-26T13:00:00Z");
 
-    // Case 1: DELETE FROM revocations fails verify_integrity, evaluate_and_record, and record_revocation.
+    // Case 1: DELETE FROM revocation_log fails verify_integrity, evaluate_and_record, and record_revocation.
     let db_delete = dir.path().join("delete_rev.sqlite");
     {
         let mut ledger = SqliteLedger::open(&db_delete).unwrap();
@@ -207,7 +213,7 @@ fn deleting_or_tampering_revocations_fails_audit_and_subsequent_authorization() 
     }
     {
         let raw = Connection::open(&db_delete).unwrap();
-        raw.execute("DELETE FROM revocations", []).unwrap();
+        raw.execute("DELETE FROM revocation_log", []).unwrap();
     }
     let ro = SqliteLedger::open_read_only(&db_delete).unwrap();
     assert!(matches!(
@@ -286,38 +292,38 @@ fn updating_or_deleting_revocation_rows_fails_audit() {
 
     // Each guard overlaps the entry hash, so only the exact refusal shows which one ran.
     for (name, sql, refusal) in [
-        ("sig", "UPDATE revocations SET signature_hex = 'deadbeef' WHERE seq = 1".to_string(), rehashed.clone()),
-        ("window", "UPDATE revocations SET valid_until = valid_until + 1 WHERE seq = 1".to_string(), rehashed.clone()),
-        ("anchor", "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1".to_string(), rehashed),
+        ("sig", "UPDATE revocation_log SET signature_hex = 'deadbeef' WHERE seq = 1".to_string(), rehashed.clone()),
+        ("window", "UPDATE revocation_log SET valid_until = valid_until + 1 WHERE seq = 1".to_string(), rehashed.clone()),
+        ("anchor", "UPDATE revocation_log SET anchor_id = 'tampered' WHERE seq = 1".to_string(), rehashed),
         (
             "words",
-            "UPDATE revocations SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1".to_string(),
+            "UPDATE revocation_log SET canonical_words = 'HANDFEST REVOKE v1\n' WHERE seq = 1".to_string(),
             "revocation seq 1: non-canonical or invalid revocation text: line 2: expected 'BY' clause, found end of input".to_string(),
         ),
         (
             "id",
-            format!("UPDATE revocations SET revocation_id = '{}' WHERE seq = 1", RevocationId::sha256(b"other")),
+            format!("UPDATE revocation_log SET revocation_id = '{}' WHERE seq = 1", RevocationId::sha256(b"other")),
             format!("revocation seq 1: revocation_id mismatch (stored {}, computed {r1_id})", RevocationId::sha256(b"other")),
         ),
         (
             "other_words",
-            "UPDATE revocations SET canonical_words = (SELECT canonical_words FROM revocations WHERE seq = 2) WHERE seq = 1".to_string(),
+            "UPDATE revocation_log SET canonical_words = (SELECT canonical_words FROM revocation_log WHERE seq = 2) WHERE seq = 1".to_string(),
             format!("revocation seq 1: revocation_id mismatch (stored {r1_id}, computed {r2_id})"),
         ),
         (
             "prev",
-            format!("UPDATE revocations SET prev_entry_hash = '{zero}' WHERE seq = 1"),
+            format!("UPDATE revocation_log SET prev_entry_hash = '{zero}' WHERE seq = 1"),
             format!("revocation seq 1: broken prev_entry_hash link (expected None, got {:?})", Some(zero)),
         ),
         (
             // Row 2 is self-consistent as the first row of another chain: only the link refuses it.
             "spliced",
-            format!("UPDATE revocations SET prev_entry_hash = NULL, entry_hash = '{r2_alone}' WHERE seq = 2"),
+            format!("UPDATE revocation_log SET prev_entry_hash = NULL, entry_hash = '{r2_alone}' WHERE seq = 2"),
             format!("revocation seq 2: broken prev_entry_hash link (expected {:?}, got None)", Some(chained[0])),
         ),
         (
             "delete_first",
-            "DELETE FROM revocations WHERE seq = 1".to_string(),
+            "DELETE FROM revocation_log WHERE seq = 1".to_string(),
             "non-contiguous revocation seq: expected 1, got 2".to_string(),
         ),
     ] {
@@ -370,8 +376,8 @@ fn record_denial_with_revocations_enforces_precedence_and_tamper() {
     )
     .unwrap();
     assert_eq!(reason_ok, "mapping failed");
-    assert_eq!(rec_ok.chain_ids, expected_chain_ids);
-    assert!(rec_ok.verify_hash());
+    assert_eq!(rec_ok.chain_ids(), expected_chain_ids);
+    assert_intact(&rec_ok);
 
     let (reason_extra, rec_extra) = ledger
         .record_denial_with_revocations(
@@ -384,7 +390,7 @@ fn record_denial_with_revocations_enforces_precedence_and_tamper() {
         )
         .unwrap();
     assert!(reason_extra.contains(&rev_id.to_string()));
-    assert!(rec_extra.verify_hash());
+    assert_intact(&rec_extra);
 
     ledger.record_revocation(&rev, &"aa".repeat(64)).unwrap();
     let (reason_persisted, _) = ledger
@@ -418,7 +424,7 @@ fn record_denial_with_revocations_enforces_precedence_and_tamper() {
 
     let raw = Connection::open(&db_path).unwrap();
     raw.execute(
-        "UPDATE revocations SET anchor_id = 'tampered' WHERE seq = 1",
+        "UPDATE revocation_log SET anchor_id = 'tampered' WHERE seq = 1",
         [],
     )
     .unwrap();
@@ -465,9 +471,9 @@ fn record_denial_with_revocations_derives_chain_ids_and_validates_explicit_actor
         reason_actor.contains(&wrong_actor.to_string()),
         "expected actor-key mismatch citing wrong_actor, got '{reason_actor}'"
     );
-    assert_eq!(rec_actor.actor_key, wrong_actor);
-    assert_eq!(rec_actor.chain_ids, expected_chain_ids);
-    assert!(rec_actor.verify_hash());
+    assert_eq!(rec_actor.actor_key(), &wrong_actor);
+    assert_eq!(rec_actor.chain_ids(), expected_chain_ids);
+    assert_intact(&rec_actor);
     assert_eq!(ledger.track_record(&wrong_actor).unwrap().denies, 1);
     assert_eq!(ledger.track_record(&req.actor_key).unwrap().denies, 0);
 }
@@ -596,30 +602,34 @@ mod hf107_ledger_compat {
     #[test]
     fn hf107_row_compatibility_pinned_sql_duplicate_conflict_and_corrupt() {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("pinned.sqlite");
-        {
-            let _init = SqliteLedger::open(&db).unwrap();
-        }
+        let db = copy_fixture("v1_empty.sqlite", dir.path().join("pinned.sqlite"));
         Connection::open(&db)
             .unwrap()
             .execute_batch(PINNED_SQL)
             .unwrap();
 
+        // A v1 ledger is read as it is. Only its transitioned copy accepts the later writes.
+        fn assert_pinned<A>(ledger: &SqliteLedger<A>) -> Vec<handfest_ledger::StoredRevocation> {
+            let hashes = ledger.verified_chain_hashes().unwrap();
+            assert_eq!(hashes.revocation_hashes.len(), 1);
+            assert_eq!(
+                format!(
+                    "sha256:{}",
+                    handfest_core::ast::encode_lower_hex(&hashes.revocation_hashes[0])
+                ),
+                PINNED_HASH
+            );
+            let stored = ledger.list_stored_revocations().unwrap();
+            assert_eq!(stored.len(), 1);
+            assert_pinned_row_fields(&stored[0]);
+            stored
+        }
+        assert_pinned(&SqliteLedger::open_read_only(&db).unwrap());
+        upgrade(&db);
         let mut ledger = SqliteLedger::open(&db)
             .unwrap()
             .with_revocation_authenticator(UnverifiedStandIn);
-        let hashes = ledger.verified_chain_hashes().unwrap();
-        assert_eq!(hashes.revocation_hashes.len(), 1);
-        assert_eq!(
-            format!(
-                "sha256:{}",
-                handfest_core::ast::encode_lower_hex(&hashes.revocation_hashes[0])
-            ),
-            PINNED_HASH
-        );
-        let stored = ledger.list_stored_revocations().unwrap();
-        assert_eq!(stored.len(), 1);
-        assert_pinned_row_fields(&stored[0]);
+        let stored = assert_pinned(&ledger);
         assert_pinned_row_duplicate_and_conflict(&mut ledger, &stored[0]);
         assert_pinned_row_rulings(&mut ledger);
         assert_binding_mismatch_display();
@@ -627,7 +637,7 @@ mod hf107_ledger_compat {
 
     fn first_row_value(conn: &Connection, column: &str) -> Value {
         conn.query_row(
-            &format!("SELECT {column} FROM revocations WHERE seq = 1"),
+            &format!("SELECT {column} FROM revocation_log WHERE seq = 1"),
             [],
             |row| row.get(0),
         )
@@ -635,7 +645,7 @@ mod hf107_ledger_compat {
     }
 
     fn set_first_row(conn: &Connection, column: &str, value: &Value) {
-        let sql = format!("UPDATE revocations SET {column} = ?1 WHERE seq = 1");
+        let sql = format!("UPDATE revocation_log SET {column} = ?1 WHERE seq = 1");
         assert_eq!(conn.execute(&sql, [value]).unwrap(), 1);
     }
 
@@ -738,7 +748,7 @@ mod hf107_ledger_compat {
         ledger.record_revocation(&row("two"), &sig).unwrap();
         let conn = Connection::open(&db).unwrap();
         let count = || -> i64 {
-            conn.query_row("SELECT COUNT(*) FROM revocations", [], |r| r.get(0))
+            conn.query_row("SELECT COUNT(*) FROM revocation_log", [], |r| r.get(0))
                 .unwrap()
         };
 
@@ -754,20 +764,20 @@ mod hf107_ledger_compat {
         set_first_row(&conn, "entry_hash", &Value::Text(third_hash));
         assert!(matches!(
             ledger.record_revocation(&row("three"), &sig),
-            Err(LedgerError::Storage(m)) if m == "UNIQUE constraint failed: revocations.entry_hash"
+            Err(LedgerError::Storage(m)) if m == "UNIQUE constraint failed: revocation_log.entry_hash"
         ));
         set_first_row(&conn, "entry_hash", &first_hash);
 
         let latest: String = conn
             .query_row(
-                "SELECT entry_hash FROM revocations WHERE seq = 2",
+                "SELECT entry_hash FROM revocation_log WHERE seq = 2",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
         let set_latest = |value: &str| {
             conn.execute(
-                "UPDATE revocations SET entry_hash = ?1 WHERE seq = 2",
+                "UPDATE revocation_log SET entry_hash = ?1 WHERE seq = 2",
                 [value],
             )
             .unwrap()
@@ -847,7 +857,7 @@ mod hf107_ledger_compat {
 mod duplicate_cutoffs {
     use super::*;
     use handfest_core::ast::{Decimal, Scalar};
-    use handfest_core::gate::DecisionReceipt;
+    use handfest_core::receipt::ReceiptV2;
     use std::path::{Path, PathBuf};
 
     const FALLBACK: &str = "unmapped tool";
@@ -950,7 +960,7 @@ mod duplicate_cutoffs {
             files: &RevocationSnapshot,
             now: i64,
             early: bool,
-        ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+        ) -> Result<(Verdict, ReceiptV2), LedgerError> {
             if early {
                 let (reason, receipt) = ledger.record_denial_with_revocations(
                     &self.chain,
@@ -988,15 +998,14 @@ mod duplicate_cutoffs {
                     None => Verdict::Permit,
                 };
                 assert_eq!(verdict, expected);
-                assert_eq!(receipt.verdict, expected);
-                assert!(receipt.verify_hash());
+                assert_recorded(&receipt, &expected);
             }
         }
 
         fn assert_usage(&self, path: &Path, receipts: i64) {
             let raw = Connection::open(path).unwrap();
             let count: i64 = raw
-                .query_row("SELECT count(*) FROM receipts", [], |row| row.get(0))
+                .query_row("SELECT count(*) FROM receipts_v2", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(count, receipts);
             for vm in &self.chain {
@@ -1044,14 +1053,10 @@ mod duplicate_cutoffs {
         }
 
         fn assert_denial_only_receipts<A>(&self, ledger: &SqliteLedger<A>) {
-            let expected = Verdict::Deny {
-                reason: self.reason.clone(),
-            };
             let receipts = ledger.list_receipts().unwrap();
             assert_eq!(receipts.len(), 2);
             for receipt in &receipts {
-                assert_eq!(receipt.verdict, expected);
-                assert!(receipt.verify_hash());
+                assert_denied(receipt, &self.reason);
             }
         }
 
@@ -1166,7 +1171,7 @@ mod duplicate_cutoffs {
         case.assert_usage(&path, 1);
         Connection::open(&path)
             .unwrap()
-            .execute("UPDATE revocations SET seq=2 WHERE seq=1", [])
+            .execute("UPDATE revocation_log SET seq=2 WHERE seq=1", [])
             .unwrap();
         let mut ledger = SqliteLedger::open_existing(&path)
             .unwrap()
@@ -1231,12 +1236,13 @@ mod duplicate_cutoffs {
                     reason: reason.into()
                 }
             );
-            assert_eq!(receipt.verdict, verdict);
-            assert_eq!(receipt.chain_ids, ids);
-            assert!(receipt.verify_hash());
+            assert_recorded(&receipt, &verdict);
+            assert_eq!(receipt.chain_ids(), ids);
             let rows = ledger.list_receipts().unwrap();
             assert_eq!(rows.len(), count + 1);
-            assert_eq!(rows.last(), Some(&receipt));
+            let last = rows.last().unwrap();
+            assert_eq!(last.receipt().as_v2(), Some(&receipt));
+            assert_eq!(last.reason(), Some(reason));
             case.assert_usage(&path, i64::try_from(count + 1).unwrap());
         }
     }
@@ -1340,7 +1346,7 @@ fn row_entry_hash(conn: &Connection, seq: i64) -> MandateId {
     conn.query_row(
         "SELECT revocation_id, canonical_words, anchor_id, assurance, actor_kind, signer_key,
                 valid_from, valid_until, signature_hex
-         FROM revocations WHERE seq = ?1 AND prev_entry_hash IS NULL",
+         FROM revocation_log WHERE seq = ?1 AND prev_entry_hash IS NULL",
         [seq],
         |row| {
             let text = |idx: usize| row.get::<_, String>(idx);
@@ -1376,7 +1382,7 @@ fn rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped() {
     for (name, sql, refusal) in [
         (
             "zero_width",
-            "UPDATE revocations SET valid_until = valid_from".to_string(),
+            "UPDATE revocation_log SET valid_until = valid_from".to_string(),
             RevocationProofError::ProofShape(ProofShapeError::InvertedValidityWindow {
                 valid_from: eff,
                 valid_until: eff,
@@ -1384,7 +1390,7 @@ fn rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped() {
         ),
         (
             "signer",
-            format!("UPDATE revocations SET signer_key = '{other}'"),
+            format!("UPDATE revocation_log SET signer_key = '{other}'"),
             RevocationProofError::SignerMismatch {
                 proof_key: other.clone(),
                 by_key: alice.key().clone(),
@@ -1392,7 +1398,7 @@ fn rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped() {
         ),
         (
             "kind",
-            "UPDATE revocations SET actor_kind = 'agent'".to_string(),
+            "UPDATE revocation_log SET actor_kind = 'agent'".to_string(),
             RevocationProofError::ActorKindMismatch {
                 proof_kind: ActorKind::Agent,
                 by_kind: ActorKind::Human,
@@ -1408,14 +1414,16 @@ fn rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped() {
 
         let raw = Connection::open(&db).unwrap();
         let stored: String = raw
-            .query_row("SELECT entry_hash FROM revocations", [], |row| row.get(0))
+            .query_row("SELECT entry_hash FROM revocation_log", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(row_entry_hash(&raw, 1).to_string(), stored);
         assert_eq!(raw.execute(&sql, []).unwrap(), 1);
         // With a matching hash the row is consistent, so only the proof binding can refuse it.
         let rehashed = row_entry_hash(&raw, 1).to_string();
         assert_ne!(rehashed, stored);
-        raw.execute("UPDATE revocations SET entry_hash = ?1", [&rehashed])
+        raw.execute("UPDATE revocation_log SET entry_hash = ?1", [&rehashed])
             .unwrap();
         drop(raw);
 

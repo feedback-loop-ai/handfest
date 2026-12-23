@@ -412,12 +412,8 @@ fn init_or_verify_ledger(ledger_path: &Path) -> Result<bool, String> {
                     ledger_path.display()
                 ));
             }
-            let ledger = SqliteLedger::open_existing(ledger_path).map_err(|err| {
-                format!(
-                    "failed to verify existing ledger '{}': {err}",
-                    ledger_path.display()
-                )
-            })?;
+            let ledger = SqliteLedger::open_existing(ledger_path)
+                .map_err(|err| err.open_message("failed to verify existing ledger", ledger_path))?;
             let _ = ledger.verify_integrity().map_err(|err| {
                 format!(
                     "existing ledger '{}' failed integrity verification: {err}",

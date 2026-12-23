@@ -19,7 +19,9 @@ use handfest_core::gate::{
 };
 use handfest_core::revocation::RevocationId;
 use handfest_core::trust::{TrustBinding, TrustPolicy};
-use handfest_ledger::{LedgerError, RevocationAuthError, RevocationAuthenticator, SqliteLedger};
+use handfest_ledger::{
+    LedgerError, RecordedDecision, RevocationAuthError, RevocationAuthenticator, SqliteLedger,
+};
 use handfest_pep::{
     verify_mandate_chain, verify_revocations, verify_revocations_with, FixedClock, GateDecision,
     GateEngine, PepError,
@@ -230,6 +232,60 @@ fn combined_snapshot_takes_the_earlier_cutoff_and_every_engine_entry_point_agree
 fn altered(signature: &str) -> String {
     let last = if signature.ends_with('0') { "1" } else { "0" };
     format!("{}{last}", &signature[..signature.len() - 1])
+}
+
+/// The default registry's own result without the evidence it attaches.
+struct WithoutEvidence(Default);
+
+impl RevocationAuthenticator for WithoutEvidence {
+    fn authenticate_revocation(
+        &self,
+        fields: RawEnvelopeFields<'_>,
+        signature_hex: &str,
+    ) -> Result<VerifiedRevocation, RevocationAuthError> {
+        let value = self.0.authenticate_revocation(fields, signature_hex)?;
+        assert!(value.has_evidence_attachment());
+        Ok(VerifiedRevocation::legacy(value.ast, value.proof))
+    }
+}
+
+/// Every version 2 receipt of one permit, one denial and one early denial over `db`.
+fn receipts<A: RevocationAuthenticator>(db: &Path, authenticator: A) -> Vec<Vec<u8>> {
+    let ledger = SqliteLedger::open(db)
+        .unwrap()
+        .with_revocation_authenticator(authenticator);
+    let mut engine = engine(ledger, RevocationSnapshot::new());
+    let request = request(&engine);
+    for at in [T - 1, T + 30] {
+        engine
+            .authorize_at(&request, &VerifiedFacts::new(), at)
+            .unwrap();
+    }
+    engine
+        .record_pre_gate_denial(&request, FALLBACK.to_string(), T + 30)
+        .unwrap();
+    let recorded = engine.ledger().list_receipts().unwrap();
+    let encode =
+        |decision: &RecordedDecision| decision.receipt().as_v2().expect("a v2 receipt").encode();
+    recorded.iter().map(encode).collect()
+}
+
+/// HF-110: a version 2 receipt commits to the statement, target and proof of a revocation that
+/// matched. The evidence that authentication attaches to it is in memory only and changes no byte.
+#[test]
+fn attached_evidence_changes_no_byte_of_a_version_2_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let envelope = signed(STORED);
+    let [with, without] = ["with", "without"].map(|name| dir.path().join(name));
+    for db in [&with, &without] {
+        store(db, &envelope, &envelope.signature_hex);
+    }
+    let with = receipts(&with, Default::default_registry());
+    assert_eq!(with.len(), 3);
+    assert_eq!(
+        with,
+        receipts(&without, WithoutEvidence(Default::default_registry()))
+    );
 }
 
 const STORED: Input = (0, 120, 5, 2);

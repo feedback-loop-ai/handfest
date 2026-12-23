@@ -9,6 +9,7 @@ use handfest_core::ast::{ActorDecl, KeyId, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::exact_json::parse_exact_json;
 use handfest_core::gate::{ActionRequest, VerifiedFacts};
+use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::ActorKind;
 use handfest_ledger::{LedgerError, SqliteLedger};
@@ -23,6 +24,12 @@ use tempfile::tempdir;
 const VALID_FROM: i64 = 1_760_000_000;
 const VALID_UNTIL: i64 = 1_760_086_400;
 const NOW: i64 = 1_760_000_500;
+
+/// Asserts that a returned receipt is a complete canonical v2 record.
+#[track_caller]
+fn assert_intact(receipt: &ReceiptV2) {
+    assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
+}
 
 fn make_signed_mandate(
     signer: &Ed25519Keypair,
@@ -580,9 +587,9 @@ fn gate_engine_record_pre_gate_denial_enforces_engine_actor_key_over_request_act
         "expected actor-key mismatch error citing both engine actor A and leaf actor B, got '{}'",
         denial.reason
     );
-    assert_eq!(denial.receipt.actor_key, *engine.actor_key());
-    assert_eq!(denial.receipt.chain_ids, engine.chain_ids());
-    assert!(denial.receipt.verify_hash());
+    assert_eq!(denial.receipt.actor_key(), engine.actor_key());
+    assert_eq!(denial.receipt.chain_ids(), engine.chain_ids());
+    assert_intact(&denial.receipt);
     assert_eq!(engine.ledger().verify_integrity().unwrap(), 1);
     assert_eq!(
         engine
@@ -640,9 +647,9 @@ fn gate_engine_authorize_rejects_mismatched_request_actor_key_without_consuming_
                     && reason.contains(&actor_b.key_id().to_string()),
                 "expected actor mismatch citing actor_a and actor_b, got '{reason}'"
             );
-            assert_eq!(receipt.actor_key, actor_a.key_id());
-            assert_eq!(receipt.chain_ids, engine_a.chain_ids());
-            assert!(receipt.verify_hash());
+            assert_eq!(receipt.actor_key(), &actor_a.key_id());
+            assert_eq!(receipt.chain_ids(), engine_a.chain_ids());
+            assert_intact(&receipt);
         }
         GateDecision::Permit { .. } => {
             panic!("engine configured for actor_a must never permit request carrying actor_b");
@@ -712,8 +719,8 @@ fn gate_engine_authorize_rejects_mismatched_request_actor_key_on_valid_chain_wit
     {
         GateDecision::Deny { reason, receipt } => {
             assert_eq!(reason, expected_reason);
-            assert_eq!(receipt.actor_key, actor_a.key_id());
-            assert!(receipt.verify_hash());
+            assert_eq!(receipt.actor_key(), &actor_a.key_id());
+            assert_intact(&receipt);
         }
         GateDecision::Permit { .. } => panic!("mismatched request.actor_key must never permit"),
     }
@@ -784,10 +791,10 @@ fn gate_engine_authorize_at_rejects_mismatched_request_actor_key_without_consumi
                     && reason.contains(&actor_b.key_id().to_string()),
                 "expected actor mismatch citing actor_a and actor_b, got '{reason}'"
             );
-            assert_eq!(receipt.actor_key, actor_a.key_id());
-            assert_eq!(receipt.chain_ids, engine_a.chain_ids());
-            assert_eq!(receipt.timestamp, explicit_now);
-            assert!(receipt.verify_hash());
+            assert_eq!(receipt.actor_key(), &actor_a.key_id());
+            assert_eq!(receipt.chain_ids(), engine_a.chain_ids());
+            assert_eq!(receipt.timestamp(), explicit_now);
+            assert_intact(&receipt);
         }
         GateDecision::Permit { .. } => {
             panic!(
@@ -860,10 +867,10 @@ fn gate_engine_authorize_at_rejects_mismatched_request_actor_key_on_valid_chain_
     {
         GateDecision::Deny { reason, receipt } => {
             assert_eq!(reason, expected_reason);
-            assert_eq!(receipt.actor_key, actor_a.key_id());
-            assert_eq!(receipt.chain_ids, engine_a.chain_ids());
-            assert_eq!(receipt.timestamp, explicit_now);
-            assert!(receipt.verify_hash());
+            assert_eq!(receipt.actor_key(), &actor_a.key_id());
+            assert_eq!(receipt.chain_ids(), engine_a.chain_ids());
+            assert_eq!(receipt.timestamp(), explicit_now);
+            assert_intact(&receipt);
         }
         GateDecision::Permit { .. } => {
             panic!("mismatched request.actor_key must never permit via authorize_at")
@@ -894,9 +901,7 @@ fn gate_engine_authorize_at_rejects_mismatched_request_actor_key_on_valid_chain_
 
 #[test]
 fn authorize_at_mismatched_actor_propagates_ledger_integrity_error() {
-    use handfest_core::gate::{
-        DecisionReceipt, RevocationSnapshot, VerifiedMandate, VerifiedRevocation,
-    };
+    use handfest_core::gate::{RevocationSnapshot, VerifiedMandate, VerifiedRevocation};
     use handfest_core::revocation::RevocationId;
     use handfest_core::Verdict;
     use handfest_ledger::{LedgerError, ReceiptLedger, StoredRevocation, TrackRecord};
@@ -910,7 +915,7 @@ fn authorize_at_mismatched_actor_propagates_ledger_integrity_error() {
             _: &VerifiedFacts,
             _: &RevocationSnapshot,
             _: i64,
-        ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+        ) -> Result<(Verdict, ReceiptV2), LedgerError> {
             panic!("mismatched actor_key must not call evaluate_and_record_with_revocations")
         }
         fn record_revocation(
@@ -932,7 +937,7 @@ fn authorize_at_mismatched_actor_propagates_ledger_integrity_error() {
             _: &ActionRequest,
             _: i64,
             _: String,
-        ) -> Result<DecisionReceipt, LedgerError> {
+        ) -> Result<ReceiptV2, LedgerError> {
             unimplemented!()
         }
         fn record_denial_with_revocations(
@@ -943,7 +948,7 @@ fn authorize_at_mismatched_actor_propagates_ledger_integrity_error() {
             _: &RevocationSnapshot,
             _: i64,
             _: String,
-        ) -> Result<(String, DecisionReceipt), LedgerError> {
+        ) -> Result<(String, ReceiptV2), LedgerError> {
             Err(LedgerError::Integrity("tampered schema on denial".into()))
         }
         fn track_record(&self, _: &KeyId) -> Result<TrackRecord, LedgerError> {
@@ -1045,18 +1050,15 @@ fn gate_engine_record_chain_unavailable_denial_uses_empty_chain_ids_and_exact_re
         .expect("record chain unavailable denial");
 
     assert!(
-        receipt.chain_ids.is_empty(),
+        receipt.chain_ids().is_empty(),
         "chain unavailable denial must persist empty chain_ids, got {:?}",
-        receipt.chain_ids
+        receipt.chain_ids()
     );
-    assert_eq!(receipt.actor_key, *engine.actor_key());
-    assert_eq!(
-        receipt.verdict,
-        handfest_pep::Verdict::Deny {
-            reason: reason.to_string(),
-        }
-    );
-    assert!(receipt.verify_hash());
+    assert_eq!(receipt.actor_key(), engine.actor_key());
+    assert_eq!(receipt.verdict(), VerdictV2::Deny(RefusalCode::PreGate));
+    let rows = engine.ledger().list_receipts().unwrap();
+    assert_eq!(rows[0].reason(), Some(reason));
+    assert_intact(&receipt);
     assert_eq!(engine.ledger().verify_integrity().unwrap(), 1);
     let tr = engine.ledger().track_record(engine.actor_key()).unwrap();
     assert_eq!(tr.denies, 1);

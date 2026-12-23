@@ -134,7 +134,7 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 
 | Story | Recheck |
 | --- | --- |
-| HF-110 | RD-02, RD-06, DA-03 and DA-06, the ledger write order, both runs against H and the absence of a migration. A ledger that H cannot open is reported upstream. |
+| HF-110 | RD-02, RD-06, DA-03 and DA-06, the ledger write order, both runs against H and the absence of a migration. A ledger that H cannot open is reported upstream. (Done at the [merge with HF-110](#merge-with-hf-110).) |
 | HF-910 | The gates and every run that uses an on-disk ledger. Where it changes ledger source, also RD-02, RD-06, DA-03 and DA-06. |
 | HF-907 | The approver row of the consumer map |
 | HF-904 | The search hits, because it can touch CLI `init.rs` |
@@ -650,3 +650,11 @@ cargo test --locked -p handfest-ledger --test revocation_tests
 ```
 
 Cargo 1.98.0 (797e8a9bc 2026-08-05) and rustc 1.98.0 (88d9e12ae 2026-08-18) on Linux.
+
+## Merge with HF-110
+
+HF-110 merged main `89f36625ed24ba2af21a22095a77c3919b4ee652`, which contains this story. The definitions stay in `handfest-core/src/envelope.rs`, and the ledger's write order for a revocation is unchanged. The table is now `revocation_log`, with the same columns, and a version 1 ledger keeps `revocations` until its upgrade.
+
+* The `hf902_*` ledger tests keep every assertion. Only the table names they read and edit changed, and the pair driver takes the name that the database has.
+* The 20 pinned IDs and entry hashes hold on the new table. A database that main `89f3662` wrote is read by this revision with every value of the pair driver as pinned.
+* Main `89f3662` cannot read a database that this revision wrote. It refuses with `unexpected table 'receipts_v1' in ledger schema`. The same is expected of H, which was not run again. HF-110 has no downgrade.

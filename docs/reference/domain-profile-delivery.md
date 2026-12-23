@@ -172,6 +172,8 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 
 ## Replays
 
+The last replay is the one of `7a0c8ab` below. HF-110 moves the ledger to version 2, so the driver can no longer compare a new binary with the old ones: it writes no version 1 ledger and its receipts have other hashes. The frozen version 1 and version 2 hashes in `domain_profile_legacy_tests.rs` and `legacy_checks_reproduce_the_frozen_verdicts_and_receipts` take its place.
+
 `replay_hf201_legacy.py` compared 255 results of the old and new binaries against each base and reported `equal` both times. The two runs are separate evidence, and neither replaces the other. All binaries were built with rustc 1.98.0.
 
 | Checkout | rusqlite | libsqlite3-sys | serde_json |
@@ -338,13 +340,13 @@ Main `89f36625ed24ba2af21a22095a77c3919b4ee652` brought in HF-903, which authent
 | `verify` | Signatures, structure and definition, then files, then stored rows. A bad row is named by its ID | cli `verify_without_a_definition_refuses_a_profiled_chain_before_it_reads_the_ledger`, `one_invalid_revocation_discards_the_whole_collection`, `verify_judges_every_stored_revocation_and_not_only_the_first` |
 | `revoke` | An altered grant and an unusable output are refused before recording. A profiled grant needs no definition to be revoked | cli `revoke_checks_a_profiled_grant_and_its_output_before_it_records` |
 
-The two stories' documents agree on these orders. In disposable copies, skipping a row that fails made the ledger, `check` and MCP reload tests fail. Removing the gate's profile guard made eleven tests of the workspace fail. Reading the ledger first in `verify` made its test fail. The CLI keeps one typed collection of revocations for `verify`. It checks stored rows with HF-903's adapter and keeps the ID in the message, unless the message is unsafe to show. In that case `check` and `audit` still name the ID.
+The two stories' documents agree on these orders. In disposable copies, skipping a row that fails made the ledger, `check` and MCP reload tests fail. Removing the gate's profile guard made eleven tests of the workspace fail. Reading the ledger first in `verify` made its test fail. The CLI keeps one typed collection of revocations for `verify`. It checks stored rows with HF-903's adapter and keeps the ID in the message, unless the message is unsafe to show. In that case `audit` still names the ID, and so does `check` on a version 2 ledger.
 
 ## Rechecks when other stories merge
 
 | Story | Recheck |
 | --- | --- |
-| HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows |
+| HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows. Rechecked when HF-110 merged this story: both hold in the version 2 ledger, and the refusal has the code `InvalidMandate` or `Attenuation` |
 | HF-904 | The guide and CLI reference name the right locations and commands |
 | HF-907 | The approval daemon still refuses a profiled draft before any prompt |
 | HF-910 | Workspace and replay results with temporary files on disk |

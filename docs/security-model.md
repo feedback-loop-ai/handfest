@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`0be4a67`), with the trust policy (`--trust-policy`, `--tenant`, `--unpinned`) added since by HF-108.
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace at `ef40b08`.
 
 ---
 
@@ -10,7 +10,7 @@ Handfest assumes an adversary who:
 * **Controls the LLM and agent harness** (e.g., via indirect prompt injection), including all drafted mandate text, tool arguments, and JSON-RPC / CLI / HTTP bytes sent to a Policy Enforcement Point.
 * **May control an intermediate delegate** attempting to widen authority, spoof an `ActorKind` or `AssuranceLevel`, forge a revocation, or split a budget across multiple child mandates.
 * **May run a hostile or buggy upstream tool server** attempting to confuse the proxy with malformed JSON-RPC frames, case-folded keys, or unsolicited server requests.
-* **Can inspect or tamper with the SQLite ledger file between runs** (deleting recent receipts, planting triggers, altering collations, corrupting indexes, or restoring an older copy of the database).
+* **Can inspect or tamper with the SQLite ledger file between runs** (deleting recent receipts, planting triggers, altering collations, corrupting indexes, or restoring an older copy of the database). What an audit can and cannot show then is set out under [ledger history and checkpoints](#ledger-history-and-checkpoints).
 
 What Handfest trusts:
 * **The principal's signing device and out-of-band confirmation path** (`handfest-approver` prompt + hardware token / local key).
@@ -50,16 +50,16 @@ sequenceDiagram
         PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
     else Core authorization
         PEP->>Ledger: Exclusive transaction (load quotas + revocations)
-        Ledger->>Core: authorize(chain, revocations, request, facts, now, usage), then the configured trust policy
+        Ledger->>Core: authorize_v2_with_reason(chain, request, facts, usage, revocations, now, tip), then the configured trust policy
         alt Verdict::Permit
-            Core-->>Ledger: Permit + DecisionReceipt
-            Ledger->>Ledger: Append hash-chained receipt + increment ALL ancestor quotas
+            Core-->>Ledger: Permit + ReceiptV2 with its charges
+            Ledger->>Ledger: Append hash-chained v2 receipt + apply its charges to ALL ancestor quotas
             Ledger-->>PEP: Committed Permit
             PEP->>Upstream: Forward to prestarted upstream (MCP) or inject CredentialSource secret & dispatch (exec / http)
             Upstream-->>PEP: Upstream response (not secret-scrubbed)
             PEP-->>Agent: Relay response (EXEC buffers & relays verbatim)
         else Verdict::Deny
-            Core-->>Ledger: Deny { reason } + DecisionReceipt
+            Core-->>Ledger: Deny { reason } + ReceiptV2 without charges
             Ledger->>Ledger: Append hash-chained denial receipt (quotas unchanged)
             Ledger-->>PEP: Committed Deny (receipt_hash)
             PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
@@ -100,7 +100,7 @@ The strength of the out-of-band approval boundary depends on how the agent, prom
 
 ## 3. Attack Families & Hardening Matrix
 
-Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
+Adapted from Table 1 of the paper and expanded for `ef40b08`:
 
 | Attack Surface | Layer | Failure Mode Prevented | Implemented Defense | Regression Tests |
 | --- | --- | --- | --- | --- |
@@ -110,23 +110,24 @@ Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
 | **Visual spoofing in approval prompt** | `handfest-approver` | Bidi overrides or ANSI control bytes hiding mandate clauses | Daemon re-parses & re-renders canonical text into `WysiwysPromptView`; rejects control & Unicode Bidi chars | [`crates/handfest-approver/tests/prompt_and_signer_tests.rs`](../crates/handfest-approver/tests/prompt_and_signer_tests.rs) |
 | **Wire framing & parser differentials** | `handfest-mcp`, `handfest-exec`, `handfest-http` | Stray `\r` smuggling, duplicate/case-folded keys (Go `encoding/json`), `result`+`error`, queue flooding, shell injection | Strict LF/CRLF without stray CR; duplicate/non-ASCII/case-colliding keys refused; `result` XOR `error`; 1,024-entry fail-closed bounds; zero-shell direct child spawn (`.env_clear()`); loopback-only HTTP | [`crates/handfest-mcp/tests/case_collision_tests.rs`](../crates/handfest-mcp/tests/case_collision_tests.rs), [`crates/handfest-mcp/tests/session_transport_tests.rs`](../crates/handfest-mcp/tests/session_transport_tests.rs), [`crates/handfest-exec/tests/policy_and_argv_tests.rs`](../crates/handfest-exec/tests/policy_and_argv_tests.rs), [`crates/handfest-http/tests/policy_and_http1_tests.rs`](../crates/handfest-http/tests/policy_and_http1_tests.rs) |
 | **Hot-reload TOCTOU / stale fallback** | `handfest-mcp` | Symlink swap during reload or continuing with revoked/stale chain after corruption | `O_NONBLOCK` regular-file open, pre/post `stat`/`fstat` fingerprint checks, `last_fingerprint` cleared on failure | [`crates/handfest-mcp/tests/hot_reload_tests.rs`](../crates/handfest-mcp/tests/hot_reload_tests.rs) |
-| **Ledger file tampering & rollback** | `handfest-ledger` | Tail deletion, planted triggers, altered collation, corrupt index, whole-file rollback | `sqlite_sequence` count check, normalized DDL comparison, `PRAGMA integrity_check`, `quota_calls` reconciliation, optional `CheckpointWitness` / `witness-ots` + `--expected-checkpoint` | [`crates/handfest-ledger/tests/hardening_and_denial_tests.rs`](../crates/handfest-ledger/tests/hardening_and_denial_tests.rs), [`crates/handfest-ledger/tests/witness_rollback_tests.rs`](../crates/handfest-ledger/tests/witness_rollback_tests.rs) |
+| **Ledger file tampering & rollback** | `handfest-ledger` | Tail deletion, planted triggers, altered collation, corrupt index, whole-file rollback | `sqlite_sequence` count check, normalized DDL comparison, `PRAGMA integrity_check`, `quota_calls` and `quota_sums` reconciliation with v2 receipts, copies of saved checkpoint records, optional `CheckpointWitness` / `witness-ots` + `--expected-checkpoint` | [`crates/handfest-ledger/tests/hardening_and_denial_tests.rs`](../crates/handfest-ledger/tests/hardening_and_denial_tests.rs), [`crates/handfest-ledger/tests/witness_rollback_tests.rs`](../crates/handfest-ledger/tests/witness_rollback_tests.rs), [`crates/handfest-ledger/tests/reconciliation_tests.rs`](../crates/handfest-ledger/tests/reconciliation_tests.rs), [`crates/handfest-ledger/tests/lost_checkpoint_tests.rs`](../crates/handfest-ledger/tests/lost_checkpoint_tests.rs) |
 | **Verified evidence separation & binding (HF-107)** | `handfest-core`, `handfest-anchors`, `handfest-ledger`, `handfest-approver` | Confusing wire `AssuranceLevel` labels, self-asserted UV flags, or stale/swapped assertions with verified identity, signature, seal, UP, or UV | Opaque act-typed tokens (`MandateEvidenceToken` / `RevocationEvidenceToken`) bound via SHA-256 over domain `handfest-v1-verified-evidence\0`, v1 payload, and exact `signature_hex`; verifier postconditions enforce binding on `AnchorVerifier::verify` / `verify_revocation`; SQLite rejects mismatched writes (`LedgerError::RevocationEvidenceBindingMismatch`) | [`crates/handfest-core/tests/evidence_tests.rs`](../crates/handfest-core/tests/evidence_tests.rs), [`crates/handfest-anchors/tests/verified_evidence_tests.rs`](../crates/handfest-anchors/tests/verified_evidence_tests.rs), [`docs/reference/verified-evidence.md`](reference/verified-evidence.md) |
 
 ---
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented on `main` (at `0be4a67`, and the operator trust policy after it): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented (at `ef40b08`): the operator trust policy (`--trust-policy`), hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
 * **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request. [HF-907](../backlog/stories/HF-907.md) tracks the correction.
 * **Standalone terminal prompt (HF-911).** The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 * **Single-file ledger scope:** Chain-wide quota soundness holds for one SQLite ledger file. Distributed multi-host quota counters are not implemented.
-* **Sum-counter receipts & persistence boundary:** `handfest-core` provides an opt-in versioned receipt contract (`ReceiptV2`, see [`docs/reference/decision-receipts.md`](reference/decision-receipts.md)) that cryptographically commits per-mandate call increments, exact canonical sum deltas (`unit`, `field`, decimal amount), closed refusal codes, and one aggregate evaluated-evidence digest while remaining backwards-readable across historical `v1` prefixes. However, the shipped `SqliteLedger` writer, `handfest audit` reconciliation, and witness `LedgerCheckpoint` (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`) still operate on unversioned `v1` rows until HF-110 migrates persistence and checkpoint coverage. Until that persistence rollout lands, canonical `quota_sums` totals in SQLite still sit outside the persisted receipt chain and witness checkpoint commitment.
+* **Many open ledgers in one process:** While ledger handles are open, the checks that run before a ledger is opened keep at most 64 file descriptors back in the process. A host that holds many ledgers open can therefore get the storage error `deferred raw-open fd cap (64) reached while ledger handles are active` when it opens another. Nothing is recorded by that attempt.
+* **Sum-counter receipts & persistence boundary:** `SqliteLedger` records version 2 receipts ([`docs/reference/decision-receipts.md`](reference/decision-receipts.md)), which commit each mandate's call and exact sum charges. `handfest audit` reconciles both counters with them. The boundary is a ledger's transition from version 1: version 1 receipts record no amounts, so sums from before it are carried, not proven. See [ledger history and checkpoints](#ledger-history-and-checkpoints).
 * **Authentication of stored revocations (HF-903).** The shipped programs use the default registry and have no flag to change it. A library caller attaches its verifier with `SqliteLedger::with_revocation_authenticator`; a `SqliteLedger` without one refuses to decide once it holds a stored revocation. A [trust policy](reference/trust-policy.md) changes none of this: the ledger authenticates before the policy rules. Another ledger backend has the same duty under the `ReceiptLedger` contract, but the compiler does not enforce it. `list_stored_revocations`, `verify_integrity` and the library audits stay structural: they check encoding, hashes and sequence, and do not assert that a signature is genuine. Recording does not authenticate. The limits are:
   * Trusted code in the same process can attach an authenticator that accepts anything, or write to the database directly.
-  * An older ledger with a record that does not authenticate is refused as a whole. No command repairs it.
+  * A ledger with a record that does not authenticate is refused as a whole. `handfest transition-ledger` refuses to upgrade it and changes no row, so a version 1 ledger with such a record stays [as evidence](reference/cli.md#a-v1-ledger-with-a-revocation-that-does-not-authenticate) and work goes on from a copy that verifies or in a new ledger. No command repairs the record: `handfest repair-checkpoint` completes a checkpoint and checks no revocation signature.
   * Authentication cannot show that a record was removed, or that the whole history was replaced. That needs a retained witness checkpoint.
   * A genuine signature does not give its signer authority. The gate still decides whether the signer may revoke.
 
@@ -137,3 +138,26 @@ The following boundaries remain **explicit non-goals or open assumptions**:
 * **Dynamic runtime fact brokers:** `static_facts` are operator-pinned constants and `arg_facts` come from the request itself. Dynamic external facts (such as live CI status) must be fetched and attested by a trusted broker outside the model.
 * **Authenticator flags and qualification (HF-107).** On grants and revocations, `fido2-ed25519` and both `ssh-sk-*` schemes verify user presence and report optional signed user verification as `ClaimedOnly` when set. `webauthn-p256` requires and verifies both flags under its default or pinned RP and origin policy. Software fixtures can sign both flags without a gesture. Hardware enrollment, local helpers and honest presentation remain external assumptions. No shipping verifier establishes identity, a human signature or an organizational seal. The [eIDAS definition](https://eur-lex.europa.eu/eli/reg/2014/910) requires an advanced electronic signature, a qualified signature creation device and a qualified certificate for electronic signatures. The [verified evidence reference](reference/verified-evidence.md) lists the separate checks and external assumptions for each act.
 * **Legal weight & presentation provenance:** A signed `HANDFEST v1` envelope provides deterministic cryptographic evidence of the exact canonical text that was signed; WYSIWYS human presentation assurance relies on the approval path (`handfest-approver` popup/TTY confirmation or human-reviewed `handfest fmt` prior to `handfest sign`, rather than direct `handfest sign` on an unreviewed file). Handfest makes no jurisdiction-specific legal claim that a mandate constitutes a binding Power of Attorney; legal weight depends on the trust anchor (e.g., future eIDAS QES) and forum.
+
+### Ledger history and checkpoints
+
+**What an audit proves.** On a ledger that began in the v2 format, every call and sum total equals the charges of its permits (`history: "complete"`). On a transitioned ledger the v1 rows, their hashes and the counters at the transition are bound in one boundary entry. Call totals are still reconstructed from the receipts. Carried sums are not: nothing shows that they were right before the transition. A v1 ledger takes no write until `handfest transition-ledger` has run, and there is no downgrade.
+
+**What a checkpoint covers.** A checkpoint of a v2 ledger commits to the last receipt, the last revocation and the ledger tip, which links every entry and the boundary. Witnessed permits and revocations write checkpoints. Denials and the transition write none, so later denials are outside external coverage, and nothing external covers the boundary until a later witnessed permit or revocation is retained. Under `SyncStrict` a ledger that holds a permit or revocation that its log does not cover gains no later checkpoint; a `BatchEvery` ledger within its policy does.
+
+**Restored copies.** Restoring an older copy of a ledger restores its spent budget and loses its later revocations. Only a checkpoint log kept with the ledger, or a pin given with `--expected-checkpoint`, can show it. A writer that dies before it marks its write as committed leaves a record that an operator can set aside on a ledger restored to just before that write, which removes the only live check on it.
+
+**Interrupted witnessed writes.** An interrupted witnessed write stops every later witnessed write until someone runs `handfest repair-checkpoint`. Audit reports the record and changes nothing. Whoever can write the ledger's directory can delete the record. Hosts that do not witness are not affected.
+
+**Lost saved records.** Handfest keeps a copy beside the log of each published record that is the first to cover a revocation and of each record that repair publishes. A log that lacks such a record refuses every witnessed write and witnessed audit until it is [investigated](reference/cli.md#lost-saved-checkpoint-record). The following stays unprotected:
+
+* Deleting or renaming the copies removes the protection, as does restoring the whole directory or moving the ledger and log without them.
+* A revocation that no record covered, because no witness was used or a batch had not reached it.
+* A permit record published by its own writer that covers no new revocation.
+* A revocation published before this change whose log was moved aside or deleted before the transition, or was not the log that the transition was given, as when the command runs although a host keeps its log elsewhere.
+* An unmarked record that an operator sets aside on a ledger restored to just before its write, and an entry written after a restore at the position before an unmarked record's own, which satisfies that record.
+* A revocation that only an unreadable unpublished file committed to, once that file is moved by its documented step. It is held again only once it is recorded again.
+* Earlier programs, which read neither the copies nor an unpublished record.
+* Storage that reports a flush it did not make, and platforms without directory sync.
+
+**Access.** The files beside the log take its mode. They are owner-only where an access list on the log or the new file is not ruled out, on macOS, on NFSv4 where the server keeps lists and on filesystems that cannot answer. No command widens access to get past a file that it cannot read. An access list that applies apart from the mode bits is neither limited nor removed, and can give access that the log does not give. macOS, NFSv4, CIFS, FUSE, ZFS, other network or stacked filesystems and mandatory access control labels were not exercised, and a filesystem that enforces a list without reporting it is not detected. Run witnessed writes, repair and the transition as [the account that owns the log](reference/cli.md#lost-saved-checkpoint-record).

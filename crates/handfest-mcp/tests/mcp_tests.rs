@@ -9,14 +9,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, AnchorVerifier, Ed25519Keypair, SignedMandate};
-use handfest_core::ast::{parse_rfc3339_utc, KeyId, MandateId};
+use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::cnl::try_render_canonical;
-use handfest_core::gate::{
-    build_denial_receipt, ActionRequest, DecisionReceipt, QuotaSnapshot, VerifiedFacts,
-    VerifiedMandate,
-};
-use handfest_core::{ActorKind, Verdict};
-use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger, TrackRecord};
+use handfest_core::gate::{build_denial_receipt_v2, ActionRequest, VerifiedMandate};
+use handfest_core::receipt::{RefusalCode, VerdictV2};
+use handfest_core::ActorKind;
+use handfest_ledger::{ReceiptLedger, SqliteLedger};
 use handfest_mcp::{
     verify_mandate_chain, verify_mandate_chain_with, FactSpec, FactType, FixedClock, McpProxy,
     ProxyError, ToolPolicy, ToolPolicyMap, TypedScalar, HANDFEST_DENIED_ERROR_CODE,
@@ -36,6 +34,9 @@ mod common;
 #[cfg(unix)]
 use common::write_pr_chain_fixtures;
 use common::{build_pr_chain, mem_pipe, pr_policy_map, sign_text, PipeReader, PipeWriter};
+#[path = "support/in_memory_ledger.rs"]
+mod in_memory_ledger;
+use in_memory_ledger::InMemoryLedger;
 
 #[derive(Default)]
 struct FakeUpstreamState {
@@ -998,23 +999,21 @@ fn mapping_failure_receipt_records_mapped_action_and_invalid_empty_object_return
         "tool 'merge_pr': missing required resource_id argument 'repo'"
     );
 
-    let expected_receipt = DecisionReceipt {
-        chain_ids,
+    let expected_request = ActionRequest {
         actor_key: agent_kp.key_id(),
         action: "git.pr.merge".to_string(),
-        resource: "repo \"\"".to_string(),
-        timestamp: now,
-        verdict: Verdict::Deny {
-            reason: reason.to_string(),
-        },
-        receipt_hash: MandateId([0u8; 32]),
-        prev_receipt_hash: None,
+        resource_kind: "repo".to_string(),
+        resource_id: String::new(),
     };
+    let expected_receipt =
+        build_denial_receipt_v2(chain_ids, &expected_request, now, None).unwrap();
     assert_eq!(
         deny["error"]["data"]["receipt_hash"].as_str().unwrap(),
-        expected_receipt.compute_hash().to_string(),
-        "recorded SQLite receipt must commit to mapped action 'git.pr.merge', resource, and exact reason"
+        expected_receipt.receipt_hash().to_string(),
+        "recorded SQLite receipt must commit to mapped action 'git.pr.merge' and resource"
     );
+    let rows = proxy.ledger().list_receipts().unwrap();
+    assert_eq!(rows[0].reason(), Some(reason), "exact reason is recorded");
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 1);
     let tr = proxy.ledger().track_record(&agent_kp.key_id()).unwrap();
     assert_eq!(tr.total_decisions, 1);
@@ -1389,168 +1388,6 @@ fn tools_list_hides_tools_for_expired_not_yet_valid_and_unbound_proof_chains() {
     assert_eq!(parsed["result"]["tools"], json!([]));
 }
 
-#[derive(Default)]
-struct InMemoryLedger {
-    receipts: Vec<DecisionReceipt>,
-}
-
-impl ReceiptLedger for InMemoryLedger {
-    fn evaluate_and_record_with_revocations(
-        &mut self,
-        chain: &[VerifiedMandate],
-        request: &ActionRequest,
-        facts: &VerifiedFacts,
-        extra_revocations: &handfest_core::gate::RevocationSnapshot,
-        now: i64,
-    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
-        let prev = self.receipts.last().map(|r| r.receipt_hash);
-        let (verdict, receipt) = handfest_core::gate::authorize_with_revocations(
-            chain,
-            request,
-            facts,
-            &QuotaSnapshot::new(),
-            extra_revocations,
-            now,
-            prev,
-        );
-        self.receipts.push(receipt.clone());
-        Ok((verdict, receipt))
-    }
-
-    fn record_revocation(
-        &mut self,
-        revocation: &handfest_core::gate::VerifiedRevocation,
-        _signature_hex: &str,
-    ) -> Result<handfest_core::revocation::RevocationId, LedgerError> {
-        revocation
-            .ast
-            .try_revocation_id()
-            .map_err(|err| LedgerError::Integrity(err.to_string()))
-    }
-
-    fn load_revocations(&self) -> Result<handfest_core::gate::RevocationSnapshot, LedgerError> {
-        Ok(handfest_core::gate::RevocationSnapshot::new())
-    }
-
-    fn list_stored_revocations(
-        &self,
-    ) -> Result<Vec<handfest_ledger::StoredRevocation>, LedgerError> {
-        Ok(Vec::new())
-    }
-
-    fn record_denial(
-        &mut self,
-        chain_ids: Vec<MandateId>,
-        request: &ActionRequest,
-        now: i64,
-        reason: String,
-    ) -> Result<DecisionReceipt, LedgerError> {
-        let prev = self.receipts.last().map(|r| r.receipt_hash);
-        let receipt = build_denial_receipt(
-            chain_ids,
-            request.actor_key.clone(),
-            request.action.clone(),
-            request.resource_kind.clone(),
-            request.resource_id.clone(),
-            now,
-            reason,
-            prev,
-        )
-        .map_err(|err| LedgerError::Integrity(err.to_string()))?;
-        self.receipts.push(receipt.clone());
-        Ok(receipt)
-    }
-
-    fn record_denial_with_revocations(
-        &mut self,
-        chain: &[VerifiedMandate],
-        actor_key: &KeyId,
-        request: &ActionRequest,
-        extra_revocations: &handfest_core::gate::RevocationSnapshot,
-        now: i64,
-        fallback_reason: String,
-    ) -> Result<(String, DecisionReceipt), LedgerError> {
-        let chain_ids = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
-        let reason = handfest_ledger::resolve_pre_gate_denial_reason(
-            chain,
-            actor_key,
-            extra_revocations,
-            now,
-            fallback_reason,
-        );
-        let bound_request = ActionRequest {
-            actor_key: actor_key.clone(),
-            action: request.action.clone(),
-            resource_kind: request.resource_kind.clone(),
-            resource_id: request.resource_id.clone(),
-        };
-        let receipt = self.record_denial(chain_ids, &bound_request, now, reason.clone())?;
-        Ok((reason, receipt))
-    }
-
-    fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
-        let (_, rec) = self.audit_snapshot(Some(actor_key))?;
-        Ok(rec.expect("actor_key was provided"))
-    }
-
-    fn audit_snapshot(
-        &self,
-        actor_key: Option<&KeyId>,
-    ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
-        let mut expected_prev = None;
-        for receipt in &self.receipts {
-            if receipt.prev_receipt_hash != expected_prev || !receipt.verify_hash() {
-                return Err(LedgerError::Integrity("broken in-memory chain".to_string()));
-            }
-            expected_prev = Some(receipt.receipt_hash);
-        }
-        let rec = actor_key.map(|key| {
-            let mut permits = 0u64;
-            let mut denies = 0u64;
-            let mut leaves = std::collections::BTreeSet::new();
-            let mut first = None::<i64>;
-            let mut last = None::<i64>;
-            for r in self.receipts.iter().filter(|r| &r.actor_key == key) {
-                match r.verdict {
-                    Verdict::Permit => permits += 1,
-                    Verdict::Deny { .. } => denies += 1,
-                }
-                if let Some(leaf) = r.chain_ids.last() {
-                    leaves.insert(*leaf);
-                }
-                first = Some(first.map_or(r.timestamp, |c| c.min(r.timestamp)));
-                last = Some(last.map_or(r.timestamp, |c| c.max(r.timestamp)));
-            }
-            TrackRecord {
-                actor_key: key.clone(),
-                total_decisions: permits + denies,
-                permits,
-                denies,
-                distinct_mandates: u64::try_from(leaves.len()).unwrap_or(u64::MAX),
-                first_timestamp: first,
-                last_timestamp: last,
-            }
-        });
-        Ok((self.receipts.len(), rec))
-    }
-
-    fn verified_chain_hashes(&self) -> Result<handfest_ledger::LedgerChainHashes, LedgerError> {
-        self.audit_snapshot(None)?;
-        let last_permit_seq = self.receipts.iter().enumerate().rev().find_map(|(i, r)| {
-            (r.verdict == Verdict::Permit).then_some(u64::try_from(i + 1).unwrap())
-        });
-        Ok(handfest_ledger::LedgerChainHashes {
-            receipt_hashes: self
-                .receipts
-                .iter()
-                .map(|r| *r.receipt_hash.as_bytes())
-                .collect(),
-            revocation_hashes: Vec::new(),
-            last_permit_seq,
-        })
-    }
-}
-
 struct StubVerifier {
     verified_hops: Vec<VerifiedMandate>,
 }
@@ -1618,23 +1455,26 @@ fn custom_receipt_ledger_and_anchor_verifier_work_without_sqlite_or_ed25519() {
 
     assert_eq!(state.calls(), 1);
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 3);
-    assert_eq!(proxy.ledger().receipts[0].verdict, Verdict::Permit);
+    assert_eq!(proxy.ledger().receipts[0].verdict(), VerdictV2::Permit);
     assert!(matches!(
-        proxy.ledger().receipts[1].verdict,
-        Verdict::Deny { .. }
+        proxy.ledger().receipts[1].verdict(),
+        VerdictV2::Deny(_)
     ));
     let mapping_receipt = &proxy.ledger().receipts[2];
-    assert_eq!(mapping_receipt.action, "git.pr.merge");
-    assert_eq!(mapping_receipt.resource, "repo \"\"");
+    assert_eq!(mapping_receipt.action(), "git.pr.merge");
+    assert_eq!(mapping_receipt.resource_kind(), "repo");
+    assert_eq!(mapping_receipt.resource_id(), "");
     assert_eq!(
-        mapping_receipt.verdict,
-        Verdict::Deny {
-            reason: "tool 'merge_pr': missing required resource_id argument 'repo'".to_string()
-        }
+        mapping_receipt.verdict(),
+        VerdictV2::Deny(RefusalCode::PreGate)
     );
     assert_eq!(
-        mapping_receipt.prev_receipt_hash,
-        Some(proxy.ledger().receipts[1].receipt_hash)
+        proxy.ledger().reasons[2].as_deref(),
+        Some("tool 'merge_pr': missing required resource_id argument 'repo'")
+    );
+    assert_eq!(
+        mapping_receipt.prev_receipt_hash(),
+        Some(proxy.ledger().receipts[1].receipt_hash())
     );
 }
 

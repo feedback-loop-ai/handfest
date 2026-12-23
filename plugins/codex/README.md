@@ -9,10 +9,12 @@ This plugin configures OpenAI Codex to route MCP tool calls through the direct p
 - **Deterministic gate (`handfest-mcp`):** Intercepts MCP stdio JSON-RPC 2.0 traffic between Codex and the upstream MCP server:
   - Filters `tools/list` so unmapped or ungranted tools are never advertised to the model.
   - Maps `tools/call` payloads through `ToolPolicyMap` (`"$policy_map_path"`) with operator-supplied `static_facts` overriding model arguments and host UTC clock supplying `context.time`.
-  - Evaluates the full mandate chain and ledger revocations (`handfest-core`), atomically updates chain-wide quotas, and appends a hash-chained `DecisionReceipt` to `handfest-ledger`.
+  - Evaluates the full mandate chain and ledger revocations (`handfest-core`), atomically updates chain-wide quotas, and appends a hash-chained version 2 receipt to `handfest-ledger`.
   - Returns JSON-RPC error `-32001` on `Deny` without invoking the upstream tool.
 
 ## Setup (Selected Installation)
+
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../../docs/reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
 
 1. Ensure `handfest` (`crates/handfest-cli`) and `handfest-mcp` (`crates/handfest-mcp`, built with `cargo build --release -p handfest-mcp`) are installed at trusted absolute paths outside every agent-writable directory.
 2. **Install, provision and initialize** once as in [Selected-Home Onboarding](../README.md#selected-home-onboarding-refresh--upgrade). From the trusted checkout root:

@@ -23,6 +23,8 @@ python3 -I scripts/hf108-compat-capture.py target/debug/handfest
 
 The script replays the [twelve steps](../../.brokkr/state/tasks/handfest-roadmap/HF-108-COMPATIBILITY.md#reproducing-the-observed-behavior) through `check` on one disposable ledger. For each step it prints the verdict, reason, receipt hash and stored quota calls, with a fresh `handfest audit`. Extra arguments are passed to `check`. Paste the parent output into `trust_compat_tests.rs` as constants; do not generate expectations from the candidate.
 
+Run the script only with the parent's program. The capture holds v1 hashes and must not be replaced. Since HF-110 the programs record v2 receipts, and the script refuses such a program before it prints a step.
+
 ### 2. Candidate
 
 At each commit of the [order of work](plan.md#order-of-work), not only at the end, run the locked workspace tests and the hook suite.
@@ -48,10 +50,8 @@ cargo test -p handfest-core --no-default-features --locked
 
 bash plugins/tests/test-hooks.sh
 
-cargo build --locked --bin handfest
-python3 -I scripts/hf108-compat-capture.py target/debug/handfest --unpinned
-python3 -I scripts/hf108-compat-capture.py target/debug/handfest \
-    --trust-policy crates/handfest-cli/tests/fixtures/hf108-compatible-policy.json
+# Compares both modes with the capture. The capture script refuses this program, which records v2.
+cargo test --locked -p handfest-cli --test trust_compat_tests
 
 cargo test --workspace --all-features --locked hf108_
 hf108_cov=$(mktemp -d)
@@ -149,7 +149,7 @@ It prints each link whose target text differs. A link is listed legitimately onl
 
 | Run | Expected |
 | --- | --- |
-| Baseline, `--unpinned` and compatible policy | Identical output: permits at steps 8 and 10, ten denials, the same reasons, receipt hashes and calls used |
+| Baseline, `--unpinned` and compatible policy | Permits at steps 8 and 10, ten denials, the same reasons and calls used. Each captured hash equals that of the v1 receipt rebuilt from the recorded decision, and the two modes record the same v2 receipts. `trust_compat_tests` makes the comparison; the capture script refuses the candidate |
 | Any one requirement added to the compatible policy | Steps 8 and 10 deny with `unmet_evidence hop=0`; calls used stays 0. Step 11 then also denies for evidence, because no quota was consumed, so its reason differs from the baseline |
 | Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
 | Candidate commands | All exit 0 |

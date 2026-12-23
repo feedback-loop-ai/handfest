@@ -3,7 +3,7 @@
 This directory contains the native Linux and macOS packaging definitions, signed repository builders, and release automation helpers for **Handfest** (`feedback-loop-ai/handfest`).
 
 Every package installs all five Handfest binaries:
-- `handfest` — mandate CLI (`init`, `fmt`, `keygen`, `keyid`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `profile-preflight`, `check`, `audit`)
+- `handfest` — mandate CLI (`init`, `fmt`, `keygen`, `keyid`, `sign`, `request`, `revoke`, `preview-revocation`, `verify`, `profile-preflight`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`)
 - `handfest-approver` — out-of-band WYSIWYS signing daemon
 - `handfest-mcp` — deterministic MCP stdio Policy Enforcement Point (PEP)
 - `handfest-exec` — deterministic command-execution PEP
@@ -14,6 +14,8 @@ Linux `.deb` and `.rpm` packages also install the example systemd user unit at `
 ---
 
 ## Single-Build Attestation Invariant
+
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../docs/reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
 
 Every distribution channel consumes the **exact same release artifacts** compiled once in the cold-tree `build` job of [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 

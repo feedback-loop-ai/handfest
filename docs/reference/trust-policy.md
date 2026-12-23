@@ -27,7 +27,7 @@ The policy is a separate file from the grants and from the tool, command and rou
 
 `--tenant <ID>` goes with a multi-tenant policy and with nothing else. Giving neither choice, or both, is an error, so leaving the flag out never means unpinned.
 
-To keep an existing deployment as it was, add `--unpinned` to each command and `HANDFEST_UNPINNED=1` to the hook's environment. To pin it instead, name the issuer of your existing grants as the owner of each resource and action you use, with `"require": []`. Those requests then give the same verdicts, reasons, receipt hashes and quota changes as before. Anything the policy does not cover is denied.
+To keep an existing deployment as it was, add `--unpinned` to each command and `HANDFEST_UNPINNED=1` to the hook's environment. To pin it instead, name the issuer of your existing grants as the owner of each resource and action you use, with `"require": []`. Those requests then give the same verdicts, reasons and quota changes as before, and the same receipt hashes as with `--unpinned`. Anything the policy does not cover is denied.
 
 The policy, the tenant and the choice come from the operator who starts the program. Tool arguments, request headers and grant text cannot set them.
 
@@ -160,7 +160,7 @@ Only the first grant's signer counts as the owner. A key that appears at a later
    3. Evidence attached to a grant does not belong to that grant. **Every grant in the chain is checked**, including those that no requirement selects and those under `"require": []`. The lowest failing hop is reported.
    4. A requirement is not met. The lowest hop is reported, and on it the first unmet category in the order of the table below.
 
-The policy is part of the same transaction as revocations and quotas. A policy denial is written as an ordinary hash-chained receipt and charges no quota at any hop. The tool, command or upstream is not called and no credential is loaded.
+The policy is part of the same transaction as revocations and quotas. A policy denial is written as a hash-chained [v2 receipt](decision-receipts.md) with the refusal code `TrustPolicy`, together with its reason, and charges no quota at any hop. The tool, command or upstream is not called and no credential is loaded.
 
 **Witness settings.** The policy applies whether witnessing is off, strict or batched, and for `handfest check` under both `--witness none` and `--witness ots`. A witnessed ledger is still compared with its checkpoints before anything is written, whatever the policy would say. A ledger that was rolled back behind its latest checkpoint, or that lacks a required checkpoint file, gives the same integrity error as without a policy. A permit still writes a checkpoint when one is due, and a policy denial never does.
 
@@ -187,7 +187,7 @@ Only evidence that the verifier checked itself counts. A claim inside the signed
 
 ## Causes in a denial
 
-A policy denial appears in the usual place for a reason: `reason` in the `handfest check` output, the data of an MCP `-32001` error, the `handfest-exec` denial line, the HTTP 403 body, the hook's message and the stored receipt. It is one line in one of these forms:
+A policy denial appears in the usual place for a reason: `reason` in the `handfest check` output, the data of an MCP `-32001` error, the `handfest-exec` denial line, the HTTP 403 body and the hook's message. The ledger records it beside the stored receipt, not in it: the receipt says only that a trust policy refused ([what the receipt shows](decision-receipts.md#what-a-trustpolicy-receipt-shows)). It is one line in one of these forms:
 
 ```text
 trust-policy sha256:<hex> cause=no_applicable_rule
@@ -233,7 +233,7 @@ The hook checks them itself before it runs `handfest check`. It blocks the tool 
 
 * **Editing a policy.** `handfest-mcp` and `handfest-http` read the file once, at startup, and keep that policy for every decision, also after `handfest-mcp` reloads a changed chain. Restart them after an edit. `handfest check`, `handfest-exec` and the hook read it on each run.
 * **Upgrading.** Update the hook script and the `handfest` binary together. An older hook gives the new binary no choice, so every call is blocked. A newer hook passes flags that an older binary rejects. Installed templates are copies: rerun `plugins/install.sh` and merge the new `--trust-policy` lines into your configuration yourself. The installer never writes your `trust-policy.json`.
-* **Rolling back.** Older binaries reject these flags, so remove them when you downgrade. The owner and evidence checks are then gone. No data needs converting, and older binaries can read a ledger that holds policy denials.
+* **Rolling back.** Older binaries reject these flags, so remove them when you downgrade. The owner and evidence checks are then gone. The ledger does not go back with them: a program from before the version 2 ledger refuses it, with or without policy denials, and there is [no downgrade](cli.md#handfest-transition-ledger---ledger-path).
 
 ## Library use
 
@@ -243,12 +243,12 @@ A policy does not replace the [authentication of stored revocations](revocation-
 
 Calls without a policy behave as before and need no option, and they **establish no owner binding and no evidence requirement**. These are `authorize` and `authorize_with_revocations`, the ledger methods `evaluate_and_record`, `evaluate_and_record_with_revocations` and `evaluate_and_record_atomic`, and an engine or proxy on which `with_trust_policy` was not called. Using one of those ledger methods through `GateEngine::ledger_mut` also passes by an installed policy.
 
-The v2 evaluators, `authorize_v2` and `authorize_v2_with_revocations`, take no policy at all, with the same limit, and a [v2 receipt](decision-receipts.md) has no policy cause. Policy rulings are recorded in the v1 receipts that the ledger writes.
+The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations` and `authorize_v2_with_reason`, take no policy either, with the same limit. `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
 
 ## Limits
 
 * **Ownership is your statement.** Handfest checks that a listed key signed. It does not know who holds the key, or that the holder really owns the resource, works for its owner or may speak for them. A policy gives no signature a qualified status or a legal effect.
-* **A permit does not name its policy.** Denials carry the policy identity and tenant. A v1 permit receipt has no field for either, so keep your past policy files if you need to show which one admitted a request.
+* **A permit does not name its policy.** The recorded reason of a denial names the policy identity and the tenant. No receipt does, that of a denial included, and a permit has no reason, so keep your past policy files if you need to show which one admitted a request.
 * **Quotas follow the grant, not the tenant.** One chain used under two tenants on the same ledger shares its limits.
 * **Resources are compared as text.** `..` and symbolic links are not resolved, as for [grants](../security-model.md#4-explicit-non-goals--remaining-assumptions).
 * **The policy file is only as safe as its directory.** Handfest does not sign it or notice that an older version was put back. Keep it where the agent cannot write.

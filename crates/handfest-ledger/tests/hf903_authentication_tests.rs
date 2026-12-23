@@ -30,6 +30,12 @@ use handfest_ledger::{
 use rusqlite::Connection;
 use serde_json::json;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 const NOW: i64 = 1_795_600_000;
 const FALLBACK: &str = "unmapped tool";
 const MISSING: &str = "no revocation authenticator is configured";
@@ -298,7 +304,7 @@ impl Fixture {
                     files,
                     now,
                 )?;
-                assert_eq!(receipt.verdict, verdict);
+                common::assert_recorded(&receipt, &verdict);
                 Ok(match verdict {
                     Verdict::Permit => None,
                     Verdict::Deny { reason } => Some(reason),
@@ -313,7 +319,7 @@ impl Fixture {
                     now,
                 };
                 let ruling = ledger.evaluate_and_record_with_trust(eval, &policy('a'))?;
-                assert_eq!(ruling.receipt.verdict, ruling.verdict);
+                common::assert_recorded(&ruling.receipt, &ruling.verdict);
                 assert_eq!(ruling.denial, None);
                 Ok(match ruling.verdict {
                     Verdict::Permit => None,
@@ -379,7 +385,7 @@ fn usage(path: &Path) -> (i64, i64, String) {
     Connection::open(path)
         .unwrap()
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM receipts),
+            "SELECT (SELECT COUNT(*) FROM receipts_v2),
                     (SELECT COALESCE(SUM(calls), 0) FROM quota_calls),
                     (SELECT COALESCE(MAX(total), '0') FROM quota_sums)",
             [],
@@ -642,7 +648,7 @@ fn a_structural_fault_in_a_later_row_is_reported_before_any_authentication() {
     let mut ledger = attached(&path, &listed);
     record(&mut ledger, &fixture.unrelated("00"));
     record(&mut ledger, &fixture.matching(NOW, "00"));
-    let edit = "UPDATE revocations SET assurance = 'bogus' WHERE seq = 2";
+    let edit = "UPDATE revocation_log SET assurance = 'bogus' WHERE seq = 2";
     Connection::open(&path).unwrap().execute(edit, []).unwrap();
     for kind in KINDS {
         let err = fixture.run_stored(&mut ledger, kind).unwrap_err();
@@ -663,10 +669,10 @@ fn a_denial_that_reads_no_stored_rows_still_appends_to_a_refused_ledger() {
     let mut ledger = attached(&path, &Listed::default());
     record(&mut ledger, &bad);
     let reason = "no chain".to_string();
-    let receipt = ledger
+    ledger
         .record_denial(Vec::new(), &fixture.request, NOW, reason.clone())
         .unwrap();
-    assert_eq!(receipt.verdict, Verdict::Deny { reason });
+    common::assert_denied(&ledger.list_receipts().unwrap()[0], &reason);
     assert_eq!(usage(&path), (1, 0, "0".to_string()));
     assert_blocked(&fixture, &path, &mut ledger, &bad, 1);
 }
