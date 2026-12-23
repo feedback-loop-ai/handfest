@@ -7,6 +7,7 @@
       "base": "main",
       "paths": [
         "Cargo.lock",
+        "Cargo.toml",
         "crates/handfest-core/src/gate.rs",
         "crates/handfest-core/src/gate/evaluation.rs",
         "crates/handfest-core/tests/receipt_v2_gate_tests.rs",
@@ -16,6 +17,7 @@
         "crates/handfest-ledger/src/checkpoint_store.rs",
         "crates/handfest-ledger/src/history.rs",
         "crates/handfest-ledger/src/lib.rs",
+        "crates/handfest-ledger/src/log_files.rs",
         "crates/handfest-ledger/src/quotas.rs",
         "crates/handfest-ledger/src/reconcile.rs",
         "crates/handfest-ledger/src/repair.rs",
@@ -50,6 +52,7 @@
         "crates/handfest-ledger/tests/fixtures/hf110/v1_sum.sqlite.checkpoints.jsonl",
         "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",
         "crates/handfest-ledger/tests/ledger_tests.rs",
+        "crates/handfest-ledger/tests/log_file_tests.rs",
         "crates/handfest-ledger/tests/lost_checkpoint_tests.rs",
         "crates/handfest-ledger/tests/ots_witness_tests.rs",
         "crates/handfest-ledger/tests/receipt_version_compatibility_tests.rs",

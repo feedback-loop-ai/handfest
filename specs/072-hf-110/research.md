@@ -2,9 +2,9 @@
 
 ## Decision
 
-Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep every published record that is the first to cover a revocation, and every record that repair publishes, as a copy beside the log, also for the records a v1 log holds at the transition, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. [Plan](plan.md) · [Data](data-model.md)
+Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep every published record that is the first to cover a revocation, and every record that repair publishes, as a copy beside the log, also for the records a v1 log holds at the transition, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. Try the longest name beside the log before a write commits, and give each new file the log's access and never more. [Plan](plan.md) · [Data](data-model.md)
 
-The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below:
+The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below, and again at `a5c4eb9`, where the one change in the ledger's shipping source is the spelling of the read-only check in `sqlite.rs`:
 
 - `quotas.rs` computes new totals from request facts while `sqlite.rs` records a v1 receipt that holds no amount. `audit.rs` can therefore check sum rows for shape only.
 - `LedgerCheckpoint` in `witness.rs` holds receipt and revocation tips. Sum rows are outside both.
@@ -32,7 +32,7 @@ Read from each revision's source. None of these programs was built or run. The t
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
-| `4400ae3` to `77b81c18d` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
+| `4400ae3` to `a5c4eb9` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
 | `ea58445` (rollback journal, writes unchecked) | Reads check the layout. `evaluate_and_record*` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. `record_revocation` first selects by ID from `revocations`: `no such column`. It never reaches the `COUNT(*)` that a view would answer. |
 | `60f105e`, `631936b` (rollback journal, no revocations, writes unchecked) | Reads and opening check the layout. An already open writer's `evaluate_and_record` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. |
 | `04f08b8` (write-ahead log, no layout check) | Opening switches the journal mode, skips `CREATE TABLE IF NOT EXISTS receipts`, then fails at `CREATE INDEX`: `views may not be indexed`. Its read-only audit fails at `SELECT seq`. |
@@ -40,6 +40,8 @@ Read from each revision's source. None of these programs was built or run. The t
 A `04f08b8` process cannot hold a ledger open across the transition: it keeps the file in write-ahead-log mode, and the transition cannot restore rollback mode while that connection exists.
 
 ### SQLite replays
+
+The bundled library is now SQLite 3.54.1, through `rusqlite` 0.41.1 and `libsqlite3-sys` 0.39.1. None of the replays in this document ran on it, and no Rust toolchain was available to build it. Each is a design assumption until [T002](quickstart.md#confirm-first-t002) observes it there. The operator has seen that ledgers written by the old and new SQLite open in both directions with quota, revocation and audit intact. That shows the two builds share data; it observes none of the behaviors below.
 
 Run with Python's SQLite 3.46.1 on disposable files holding the two counter tables and two views named `receipts` and `revocations`. They show SQLite behavior, not Handfest behavior.
 
@@ -255,6 +257,30 @@ A line that repair synced can still be lost, after a failed sync, and a restored
 **Publish after releasing the lock, taking it again.** No locking-mode change, but a reader or writer can see a commit without its record, so a concurrent audit would report truncation. Present tests guard against that. Rejected.
 
 The chosen order costs a second file, a rename and directory syncs in each anchoring write, a repair command and new outcomes after commit. It changes one present behavior: a returned publication error used to trim the log and let later writes continue.
+
+### Names beside the log
+
+A retained copy and a set-aside record add 75 bytes to the log's name, and the canonical log adds 18 to the ledger's. Observed during design on the temporary and worktree filesystems here, both allowing 255 bytes: a ledger name of 162 bytes gives a retained name of 255, which is created; 163 gives 256, and both a lookup and a creation fail as too long, while the log, `.pending` and `.committed` names still fit. So a write could commit and then fail to retain its record.
+
+- **Shorten the names (simplest for callers).** A shorter digest or suffix moves the limit. It does not remove it, and a shortened digest weakens the check that a copy matches its name. Rejected; the specification keeps the names.
+- **Compare with 255.** Wrong on a filesystem with another limit. Asking for the limit needs `pathconf`, which means `unsafe` or a dependency. Rejected.
+- **Look the longest name up before commit.** No side effect, but a filesystem may report a name absent and still refuse to create it. Rejected.
+- **Create and remove it.** Chosen. It asks the question that matters, covers the path limit and costs two directory operations on a write that already makes several synced ones. The probe uses a set-aside name, so a leftover needs no new rule.
+
+The cost is a compatibility change: ledgers named with 163 to 227 bytes witness today and are refused until renamed.
+
+### Access of the files beside the log
+
+Today one file, the log, keeps its mode and owner across appends. A staged file is new, so it takes its writer's, and a retained copy is that file renamed. The design gives it the log's mode, owner and group.
+
+Observed during design: on a log with mode 0600 and an access list that names one user, the mode reads 0640 although the list's group entry denies everything. A copy of that mode without the list gives the owning group read. A directory with a default list puts a list on each new file.
+
+- **Copy the mode bits and ignore lists (simplest).** It widens access in the observed case, against FR-030. Rejected.
+- **Never give group bits.** Safe, but a log that a service group reads would lose its readers. Rejected.
+- **Read the list with a direct system call.** Needs `unsafe`, which the workspace forbids. Rejected.
+- **Read it with `rustix`.** Chosen. It is a safe wrapper, `tempfile` already brings version 1.1.6 into `Cargo.lock`, and it is used on Linux only for one question: does the file carry a POSIX access list. With one, the new file is owner-only. The call was not compiled here; T002 confirms it. The dependency is a new runtime edge, which the house rules require to be justified: std cannot read an extended attribute.
+
+Copying the list itself would preserve listed readers, at the price of writing access lists from parsed data. They are told to grant access instead. Other list schemes are not read and not exercised.
 
 ### Batched witnessing
 

@@ -1,12 +1,31 @@
 # HF-110 verification quickstart
 
+## Confirm first (T002)
+
+Before any product edit, observe each row on the bundled SQLite 3.54.1, with a disposable probe under `.brokkr/state/hf110` built on the workspace's `rusqlite` 0.41.1, on disposable files. Record the probe, the library version it prints and its output in `docs/research/hf-110-evidence.md`. The replays in [research](research.md) ran on SQLite 3.46.1 and are not observations of the bundled build. That ledgers written by the old and new SQLite open in both directions, which the operator has seen, replaces no row. A SQLite assumption that fails returns to design.
+
+| Id | Assumption the design relies on | Used by |
+| --- | --- | --- |
+| S1 | `PRAGMA locking_mode = EXCLUSIVE`, set inside the transaction, keeps the write lock past `COMMIT`; a second connection is refused until `NORMAL` and one read | Publication under the lock |
+| S2 | A writer killed while it holds that lock leaves a journal that `preflight.rs` classifies as clean, and a read-only connection sees the committed row | Read-only audit after a kill |
+| S3 | In the exclusive mode, which failed sync during `COMMIT` returns an error for a row that persisted. Fail each sync in turn and read from a new connection | The failed-commit rule |
+| S4 | The same in the normal mode, for a row insert and for the layout change | Which [commit-error design](data-model.md#a-commit-error-where-no-checkpoint-is-anchored) is built |
+| S5 | `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` is exposed, and with it open, read and close of a write-ahead-log file with frames left by a killed writer leave the main file byte-identical | Opening order |
+| S6 | Reading `sqlite_master` of a write-ahead-log file with an empty log leaves its bytes unchanged, and `journal_mode = DELETE` fails while another connection holds that mode | Refusals and the transition |
+| S7 | The statements of the earlier revisions fail on the views without changing a schema object; those of `04f08b8` change only header bytes 18 and 19; the next rollback-journal open restores them | FR-011, SC-009 |
+| S8 | An ordinary open recovers an interrupted transaction to the committed bytes | The definition of an unchanged file |
+
+A way to fail one sync is `strace -f -e inject=fsync,fdatasync:error=EIO:when=N`; where that is unavailable, a VFS shim in the probe, outside the workspace. If neither can be had, S3 and S4 are not met: report it and do not build on them.
+
+Two calls outside SQLite are confirmed in the same step, and a failure changes only the one function that uses them: that `io::ErrorKind::InvalidFilename` is stable on Rust 1.89 and reported for a 256-byte name and an over-long path (otherwise match the raw `ENAMETOOLONG` code there), and that `rustix` 1.1.6 reads `system.posix_acl_access` and tells an absent list from a present one.
+
 ## Setup
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `77b81c18d`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `a5c4eb9`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
-The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. Fetch their locked dependencies beforehand. If either cannot be built, report SC-009 as unverified.
+The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `a5c4eb9`, `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. The last two lock `libsqlite3-sys` 0.30.1. Fetch their locked dependencies beforehand. If one cannot be built, report SC-009 as unverified for it.
 
 Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
 
@@ -21,6 +40,9 @@ cargo test --locked -p handfest-ledger --test revocation_evidence_tests
 cargo test --locked -p handfest-ledger --test coverage_witness_tests
 cargo test --locked -p handfest-ledger --test checkpoint_repair_tests
 cargo test --locked -p handfest-ledger --test lost_checkpoint_tests
+cargo test --locked -p handfest-ledger --test log_file_tests
+cargo test --locked -p handfest-ledger --lib log_files::tests:: -- --list | grep -c ': test$'
+cargo test --locked -p handfest-ledger --lib log_files::tests::
 cargo test --locked -p handfest-ledger --test lost_checkpoint_tests \
     lost_published_revocation_refuses_writes_and_witnessed_audit -- --exact --list | grep -c ': test$'
 cargo test --locked -p handfest-cli --bin handfest \
@@ -65,6 +87,7 @@ for dir in "$disk_tmp" "$mem_tmp"; do
 done
 
 python3 -I scripts/check-hf110-prior-program.py \
+    --prior a5c4eb9fea6bb54c58dc34999d622922454ceba4 \
     --prior 77b81c18d7a02b0979e6d5b4a2559ae901d36a36 \
     --wal-prior 04f08b8815fd377af64281e6550fe104ab2a7696
 
@@ -80,7 +103,7 @@ bash scripts/test-packaging.sh
 
 If `scripts/test-packaging.sh` lacks a tool it needs, report it as not run.
 
-The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For `77b81c18d` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `77b81c18d` `check --require-existing-ledger`, `check` and `audit`, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
+The prior-program script makes its own temporary worktrees, target directories, keys and ledgers, and runs each case on a transitioned and on a new ledger. For each of `a5c4eb9` and `77b81c18d` it runs the old `handfest` commands and an old `handfest-mcp` started before the transition, and compares file digests around every attempt. For `04f08b8` it runs the old `check` and `audit` and compares all rows and schema objects. On the same files it then runs the `check --require-existing-ledger`, `check` and `audit` of each of the two rollback-journal programs, in that order, requires each to be refused, compares rows and schema objects again and records the journal-mode header bytes after each. Last, it has a current writer record the next decision and audits the totals.
 
 ### Named checkpoint cases
 
@@ -156,7 +179,20 @@ The command-line suite repeats the refusal lines, exit statuses, the `lost_check
 
 ### Changed expectations in existing suites
 
-These existing cases remove or rewrite a log line that first covered a revocation, so with the retained copies present they now meet `PublishedRecordLost` first. Each asserts that error, then deletes the copies, which is the case of someone who removed the protection, and keeps its present assertion unchanged.
+No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried (SC-005). Where this change makes an expectation false, it is restated to the required behavior, checks at least as much and is listed by name with its reason in `docs/research/hf-110-evidence.md`. The classes below come from reading the tests; the baseline inventory and the first run settle the list. A further case that fails for one of these reasons is restated the same way, and any other changed expectation is a defect.
+
+**A raw query of an old table name can now pass without checking anything.** On a v2 ledger `receipts` and `revocations` are views of one row, so `SELECT COUNT(*)` answers 1. Before the first run, every raw statement in a test that names either table on a ledger made by a current writer is found by search and aimed at `receipts_v1`, `receipts_v2` or `revocation_log`. No product query reads a view.
+
+| Class | Why the expectation changes | Restatement |
+| --- | --- | --- |
+| A test alters rows of a current writer's ledger (`ledger_tests.rs`, `hardening_and_denial_tests.rs`, `sqlite_tests.rs`, `revocation_tests.rs`, `receipt_version_compatibility_tests.rs`, both witness suites) | The names are views | The same alteration on the new table, or on the frame, `detail` or `entry_hash` where there is no column, with the same exact error variant and the message of the check that now refuses it. A test about v1 behavior keeps its statements on a v1 ledger built from frozen data |
+| The HF-107 guard `rehashed_revocation_row_with_invalid_proof_binding_is_refused_not_dropped` | It edits `revocations` rows | Aimed at `revocation_log`, with the same exact refusals |
+| `verify_hash` on a receipt that a write or a gate returned | It is a `ReceiptV2` | `ReceiptV2::decode(&receipt.encode()) == Ok(receipt)`, which recomputes the hash over every field and requires the canonical form |
+| A verdict or field read from such a receipt | Fields are accessors and a denial holds a code | The accessor. A reason is asserted on the returned verdict or on the recorded decision's `reason()`, and the exact code beside it |
+| HF-107's two listed receipts in `revocation_cli_tests.rs` | `list_receipts` yields recorded decisions | `receipt().verdict()` with the exact code, `reason()` equal to the case's reason, and the decode round trip of `receipt().as_v2()` |
+| An existing case that expects writes to go on after a failure between commit and publication | FR-021 | Requires `RepairRequired`, repairs, then keeps its assertions |
+
+These cases remove or rewrite a log line that first covered a revocation, so with the retained copies present they now meet `PublishedRecordLost` first. Each asserts that error, then deletes the copies, which is the case of someone who removed the protection, and keeps its present assertion unchanged.
 
 | Suite | Test |
 | --- | --- |
@@ -166,9 +202,30 @@ These existing cases remove or rewrite a log line that first covered a revocatio
 | `witness_rollback_tests.rs` | `batch_every_policy_enforces_tail_coverage_and_sidecar_presence_on_reads_and_writes`, steps 1 to 3 |
 | `witness_rollback_tests.rs` | `batch_every_sync_revocations_only_fails_closed_for_missing_and_empty_sidecar` |
 
-The HF-107 cases in `revocation_cli_tests.rs` that read `list_receipts()` now receive recorded decisions. Their verdict and reason are restated on `receipt()` and `reason()`. Their `verify_hash` assertion is dropped, since the core verified receipt has no such method and listing fails on a hash that does not verify. No expected verdict changes.
+`witness_tests.rs` has 1,999 lines, so its builders move into the shared module first. A test outside this story that fails is recorded with its output and owner.
 
-The list in the table comes from reading the tests. The baseline inventory and the first run settle it; a further case that fails for this reason is adapted the same way, and any other changed expectation is a defect. `witness_tests.rs` has 1,999 lines, so its builders move into the shared module first.
+### Name, access, coverage and way-out cases
+
+`log_file_tests` uses the public API and a mock witness, on a filesystem that allows 255 bytes.
+
+| Test | Proves |
+| --- | --- |
+| `longest_ledger_name_completes_every_step` | With a ledger name of 162 bytes: a witnessed permit and revocation, a repair that publishes and one that sets aside |
+| `one_byte_longer_refuses_before_commit` | With 163 bytes, and with a host's log name of 181: each witnessed write that would publish, under `SyncStrict` and `BatchEvery`, returns `CheckpointNameUnavailable`; rows, log and directory listing are unchanged, the witness is not called, and writes without a witness work |
+| `transition_and_repair_refuse_unavailable_names` | A v1 ledger and log under a long name, whose log needs a copy, refuse the transition with nothing changed; a staged file renamed with its ledger to a long name refuses repair; under a short name both run |
+| `documented_rename_moves_every_file` | The documented rename of a ledger with its log, unpublished record, retained copy and set-aside record: nothing is left under the old name, writes stay refused for the unpublished record, and after repair writes and audit pass |
+| `beside_files_take_the_logs_mode` | For a log at 0600 and at 0644, after a write, a repair and a transition: the unpublished record, retained copy and set-aside record have the log's mode and no bit it lacks. The same after the log's mode was narrowed before the repair |
+| `access_list_keeps_new_files_owner_only` | Linux: a log with an access list whose group entry denies read gives copies with no group or other bit |
+| `unreadable_copy_and_staged_file_refuse_until_mode_restored` | Mode 000: each refuses with every file unchanged; restoring the mode restores writes and audit with nothing moved. Run as a user that the mode binds |
+
+`log_files::tests::` covers the mode table, the group that cannot be set included, and each result of the name check. A change of owner needs a second account and is reported as not exercised.
+
+Further cases:
+
+- `every_staged_record_carries_the_ledger_tip` in `coverage_witness_tests`: after a permit, after a revocation alone on a transitioned ledger with no v2 receipt and after repair, each staged and published record holds the field (SC-012).
+- `audit_reports_every_unpublished_state` also asserts coverage: with the unpublished record as the only fault each verifier returns `RepairRequired` and no coverage; with a partial log line it returns the log error and none; with an uncovered permit, the truncation with its covered position (SC-020).
+- `moving_the_copy_gives_the_record_up_on_v1` in `lost_checkpoint_tests`: an older v1 ledger and log beside a copy made after the transition. Recording before the transition is refused with nothing changed; moving the copy, transitioning and recording again enforces the revocation (SC-023).
+- `documentation_describes_lost_checkpoint` also requires, in both manual procedures, the permission step bounded by the log's access before the move step; the transition step in the way out; the `Checkpoint file name limit` heading with both limits and the rename; and the account requirement (SC-024, SC-025).
 
 ### Commit errors without a checkpoint
 
@@ -268,6 +325,13 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Load the signer before opening the ledger | `revoke_refuses_before_loading_signer` |
 | Verify the transition's log without the strict tail | `transition_boundary_tests` uncovered cases |
 | Attach coverage to a rollback or mismatch refusal | `coverage_witness_tests` |
+| Attach coverage to an unpublished-record refusal | `audit_reports_every_unpublished_state` |
+| Run the name check after `COMMIT`, or probe only a name as long as `.committed` | `one_byte_longer_refuses_before_commit` |
+| Create the files beside the log with mode 0600 whatever the log has | `beside_files_take_the_logs_mode` |
+| Skip the access-list row | `access_list_keeps_new_files_owner_only` |
+| Keep the group bits where the group differs | the mode table in `log_files::tests::` |
+| Leave `ledger_tip_hash` out of a revocation-only record | `every_staged_record_carries_the_ledger_tip` |
+| Remove the permission step or the transition step from the procedures | `documentation_describes_lost_checkpoint` |
 
 Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
 
@@ -295,13 +359,16 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - Each uncovered permit or revocation fails the audit with the covered position and refuses the transition.
 - A transitioned fixture keeps every old cell and hash, verifies its old checkpoint and reports partial history with carried, committed and stored amounts. A new ledger reports complete history.
 - Revocation pairs give permit at 10:04:59 and denial at 10:10 and 10:15, with the oracle's digest and frame for the winning envelope.
-- Old programs from `77b81c18d` are refused and every file digest is unchanged.
-- The `04f08b8` program is refused with every row and schema object unchanged. The `77b81c18d` program is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
+- Old programs from `a5c4eb9` and `77b81c18d` are refused and every file digest is unchanged.
+- The `04f08b8` program is refused with every row and schema object unchanged. Each of those two programs is then refused on the same files with rows and schema objects still unchanged; its plain `check` may restore rollback mode. A current writer then records the next decision.
 - The write-ahead-log v1 copy transitions with the same rows and hashes.
 - A real failed journal sync is produced only by the T002 probe on the bundled SQLite. The suite injects its observed result.
 - Every record that repair published or found published, and every record that first covered a revocation, those of a v1 log at its transition included, has an unchanged copy, and a log that lacks one refuses every witnessed write and audit until the documented procedure is followed. The refusal is produced by removing lines; no test loses real cached data.
 - `hf107_downstream_ledger_error_example` compiles the page's example with the new arms, and its control still fails.
 - The command printed by a refusal completes the transition, after which the same request and revocation are recorded.
-- All gates pass. A failure is reported with its output.
+- A ledger name of 162 bytes completes every witnessed step; 163 refuses before commit with rows, log and directory listing unchanged.
+- No file beside the log has a permission bit that the log lacks, and an unreadable one refuses until its mode is restored.
+- No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried; every restated expectation is listed with its reason.
+- All gates pass. A failure is reported with its output. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
-Not covered: programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
+Not covered: a change of a file's owner between accounts; programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.
