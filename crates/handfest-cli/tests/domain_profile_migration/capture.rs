@@ -38,11 +38,12 @@ fn an_unusable_signer_file_is_refused_at_its_hop_before_any_lookup() {
 #[test]
 fn a_partial_signer_copy_is_refused_and_removed() {
     let mut bench = Bench::new(chain(2));
-    let padded = format!("{}{}", key_text(1), " ".repeat(100_000));
+    let padded = format!("{}{}", key_text(1), " ".repeat(4 << 20));
     fs::write(bench.key_path(1), padded).unwrap();
     bench.issued();
-    // The limit stops the copy of the second signer in the middle.
-    bench.process = "trap '' XFSZ; ulimit -f 64".into();
+    // The limit stops the copy of the second signer in the middle. It leaves room for the profile
+    // files that a coverage build of the children writes.
+    bench.process = "trap '' XFSZ; ulimit -f 2048".into();
     bench.issue_refused("signer capture failed at hop 1");
     fs::write(bench.key_path(1), key_text(1)).unwrap();
     bench.issued();
