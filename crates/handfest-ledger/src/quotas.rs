@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use handfest_core::ast::{Decimal, MandateId, Quota, Scalar};
-use handfest_core::gate::{QuotaSnapshot, VerifiedFacts, VerifiedMandate};
+use handfest_core::ast::{Decimal, MandateId};
+use handfest_core::gate::QuotaSnapshot;
+use handfest_core::receipt::MandateChargeGroup;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::LedgerError;
@@ -60,44 +61,29 @@ pub(crate) fn load_quota_snapshot(
     Ok(snapshot)
 }
 
+/// Adds the charges that a permit's frame records to the snapshot it was decided on.
 pub(crate) fn compute_quota_updates(
-    chain: &[VerifiedMandate],
-    chain_ids: &[MandateId],
-    facts: &VerifiedFacts,
+    charges: &[MandateChargeGroup],
     usage: &QuotaSnapshot,
 ) -> Result<QuotaUpdates, LedgerError> {
-    if chain.len() != chain_ids.len() {
-        return Err(LedgerError::QuotaAccounting(format!(
-            "chain length ({}) does not match chain_ids length ({})",
-            chain.len(),
-            chain_ids.len()
-        )));
-    }
-
-    let mut seen_ids: BTreeSet<MandateId> = BTreeSet::new();
-    let mut calls = Vec::with_capacity(chain_ids.len());
+    let mut calls = Vec::with_capacity(charges.len());
     let mut sums = Vec::new();
-
-    for (vm, &mid) in chain.iter().zip(chain_ids.iter()) {
-        if !seen_ids.insert(mid) {
-            continue;
-        }
+    for group in charges {
+        let mid = group.mandate_id();
         let next_calls = usage
             .calls_for(&mid)
-            .checked_add(1)
+            .checked_add(group.calls())
             .and_then(|v| i64::try_from(v).ok())
             .ok_or_else(|| {
                 LedgerError::QuotaAccounting(format!("call quota overflow for {mid}"))
             })?;
         calls.push((mid, next_calls));
-
-        for (unit, field) in collect_mandate_sum_keys(vm) {
-            let delta = extract_non_negative_decimal(facts, &field)?;
-            let next = add_non_negative_sum(usage, &mid, &unit, &field, &delta)?;
+        for charge in group.sums() {
+            let (unit, field) = (charge.unit().to_string(), charge.field().to_string());
+            let next = add_non_negative_sum(usage, &mid, &unit, &field, &charge.amount())?;
             sums.push((mid, unit, field, next));
         }
     }
-
     Ok(QuotaUpdates { calls, sums })
 }
 
@@ -123,16 +109,6 @@ pub(crate) fn apply_quota_updates(
     Ok(())
 }
 
-fn collect_mandate_sum_keys(vm: &VerifiedMandate) -> BTreeSet<(String, String)> {
-    let mut keys = BTreeSet::new();
-    for quota in vm.ast.limits() {
-        if let Quota::Sum { unit, field, .. } = quota {
-            keys.insert((unit.clone(), field.clone()));
-        }
-    }
-    keys
-}
-
 fn add_non_negative_sum(
     usage: &QuotaSnapshot,
     mid: &MandateId,
@@ -153,34 +129,14 @@ fn add_non_negative_sum(
     })
 }
 
-fn extract_non_negative_decimal(
-    facts: &VerifiedFacts,
-    field: &str,
-) -> Result<Decimal, LedgerError> {
-    let Some(val) = facts.get(field) else {
-        return Err(LedgerError::QuotaAccounting(format!(
-            "missing verified fact '{field}' for sum quota accounting"
-        )));
-    };
-    let Scalar::Decimal(delta) = val else {
-        return Err(LedgerError::QuotaAccounting(format!(
-            "fact '{field}' is not a Decimal ({:?})",
-            val.kind()
-        )));
-    };
-    if delta.is_negative() {
-        return Err(LedgerError::QuotaAccounting(format!(
-            "negative delta '{delta}' for sum quota fact '{field}'"
-        )));
-    }
-    Ok(*delta)
-}
-
 #[cfg(test)]
 mod tests {
-    use handfest_core::ast::parse_rfc3339_utc;
+    use handfest_core::ast::{parse_rfc3339_utc, KeyId, Scalar};
     use handfest_core::cnl::parse_mandate;
-    use handfest_core::gate::VerifiedAnchorProof;
+    use handfest_core::gate::{
+        authorize_v2, ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
+    };
+    use handfest_core::receipt::ReceiptV2;
     use handfest_core::AssuranceLevel;
     use rusqlite::Connection;
 
@@ -246,112 +202,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn compute_quota_updates_covers_all_guard_and_dedup_paths() {
-        let vm = sum_mandate();
-        let mid = vm.ast.mandate_id();
-        let ok_facts = VerifiedFacts::new().with(
+    /// A permit for 10 USD under `vm`.
+    fn permit(vm: &VerifiedMandate) -> ReceiptV2 {
+        let request = ActionRequest {
+            actor_key: KeyId::parse(&format!("ed25519:{}", "b".repeat(64))).unwrap(),
+            action: "pay.transfer".to_string(),
+            resource_kind: "account".to_string(),
+            resource_id: "ops-1".to_string(),
+        };
+        let facts = VerifiedFacts::new().with(
             "resource.amount",
             Scalar::Decimal(Decimal::parse("10.0").unwrap()),
         );
+        let now = parse_rfc3339_utc("2026-11-25T00:00:00Z").unwrap();
+        let chain = std::slice::from_ref(vm);
+        authorize_v2(chain, &request, &facts, &QuotaSnapshot::new(), now, None)
+    }
 
-        // Mismatched chain/chain_ids length.
-        assert!(matches!(
-            compute_quota_updates(
-                std::slice::from_ref(&vm),
-                &[],
-                &ok_facts,
-                &QuotaSnapshot::new()
-            ),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
+    #[test]
+    fn compute_quota_updates_adds_frame_charges_and_guards_every_bound() {
+        let vm = sum_mandate();
+        let mid = vm.ast.mandate_id();
+        let receipt = permit(&vm);
+        let sum = |raw: Decimal| {
+            let mut usage = QuotaSnapshot::new();
+            usage.set_sum(mid, "USD", "resource.amount", raw);
+            usage
+        };
+        let error = |usage: &QuotaSnapshot| match compute_quota_updates(receipt.charges(), usage) {
+            Err(LedgerError::QuotaAccounting(message)) => message,
+            _ => panic!("expected a quota accounting error"),
+        };
 
-        // Duplicate MandateId in chain is deduplicated (charged once).
-        let dup_updates = compute_quota_updates(
-            &[vm.clone(), vm.clone()],
-            &[mid, mid],
-            &ok_facts,
-            &QuotaSnapshot::new(),
-        )
-        .unwrap();
-        assert_eq!(dup_updates.calls.len(), 1);
-        assert_eq!(dup_updates.calls[0].1, 1);
+        let mut prior = sum(Decimal::parse("2.5").unwrap());
+        prior.set_calls(mid, 4);
+        let updates = compute_quota_updates(receipt.charges(), &prior).unwrap();
+        assert_eq!(updates.calls, [(mid, 5)]);
+        let total = Decimal::parse("12.5").unwrap();
+        let key = ("USD".to_string(), "resource.amount".to_string());
+        assert_eq!(updates.sums, [(mid, key.0, key.1, total)]);
 
         // Call counter overflow past i64::MAX.
         let mut overflow_usage = QuotaSnapshot::new();
         overflow_usage.set_calls(mid, u64::try_from(i64::MAX).unwrap());
-        assert!(matches!(
-            compute_quota_updates(
-                std::slice::from_ref(&vm),
-                &[mid],
-                &ok_facts,
-                &overflow_usage
-            ),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
-
-        // Missing fact.
-        assert!(matches!(
-            compute_quota_updates(
-                std::slice::from_ref(&vm),
-                &[mid],
-                &VerifiedFacts::new(),
-                &QuotaSnapshot::new()
-            ),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
-
-        // Wrong fact type.
-        let wrong_type = VerifiedFacts::new().with("resource.amount", Scalar::Int(5));
-        assert!(matches!(
-            compute_quota_updates(
-                std::slice::from_ref(&vm),
-                &[mid],
-                &wrong_type,
-                &QuotaSnapshot::new()
-            ),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
-
-        // Negative delta fact.
-        let neg_delta = VerifiedFacts::new().with(
-            "resource.amount",
-            Scalar::Decimal(Decimal::parse("-1.0").unwrap()),
+        assert_eq!(
+            error(&overflow_usage),
+            format!("call quota overflow for {mid}")
         );
-        assert!(matches!(
-            compute_quota_updates(
-                std::slice::from_ref(&vm),
-                &[mid],
-                &neg_delta,
-                &QuotaSnapshot::new()
-            ),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
 
         // Negative prior sum in QuotaSnapshot.
-        let mut neg_prior = QuotaSnapshot::new();
-        neg_prior.set_sum(
-            mid,
-            "USD",
-            "resource.amount",
-            Decimal::parse("-1.0").unwrap(),
+        assert_eq!(
+            error(&sum(Decimal::parse("-1.0").unwrap())),
+            format!("negative prior sum total for ({mid}, USD, resource.amount)")
         );
-        assert!(matches!(
-            compute_quota_updates(std::slice::from_ref(&vm), &[mid], &ok_facts, &neg_prior),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
 
         // Decimal addition overflow in prior + delta.
-        let mut max_prior = QuotaSnapshot::new();
-        max_prior.set_sum(
-            mid,
-            "USD",
-            "resource.amount",
-            Decimal::new(i128::MAX, 0).unwrap(),
+        let max = Decimal::new(i128::MAX, 0).unwrap();
+        assert_eq!(
+            error(&sum(max)),
+            format!("decimal overflow adding 10.0 to {max} for ({mid}, USD, resource.amount)")
         );
-        assert!(matches!(
-            compute_quota_updates(&[vm], &[mid], &ok_facts, &max_prior),
-            Err(LedgerError::QuotaAccounting(_))
-        ));
     }
 }

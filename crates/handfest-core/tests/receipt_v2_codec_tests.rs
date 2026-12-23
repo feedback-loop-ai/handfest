@@ -1386,6 +1386,7 @@ fn t006_all_five_display_contracts() {
         (RefusalCode::NegativePriorSum, "NegativePriorSum"),
         (RefusalCode::SumOverflow, "SumOverflow"),
         (RefusalCode::SumQuotaExceeded, "SumQuotaExceeded"),
+        (RefusalCode::TrustPolicy, "TrustPolicy"),
     ];
     for (code, expected) in expected_codes {
         assert_eq!(code.to_string(), expected);

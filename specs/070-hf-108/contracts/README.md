@@ -66,7 +66,7 @@ trust-policy <sha256:hex> [tenant="<id>"] cause=unmet_evidence hop=<n> requireme
 trust-policy <sha256:hex> [tenant="<id>"] cause=evidence_binding hop=<n> error="<binding error>"
 ```
 
-`tenant` appears only for a multi-tenant binding. The hop of a binding failure is the lowest one that has one and need not be selected by any requirement, so the line names no requirement. `<binding error>` is the fixed `Display` text of `EvidenceBindingError`; inspection can return only the inconsistent act, signer and proof variants, none of which carries input. No action, resource, actor or header text enters the line. The receipt's own action and resource fields stay escaped as today. No existing denial reason begins with `trust-policy `.
+`tenant` appears only for a multi-tenant binding. The hop of a binding failure is the lowest one that has one and need not be selected by any requirement, so the line names no requirement. `<binding error>` is the fixed `Display` text of `EvidenceBindingError`; inspection can return only the inconsistent act, signer and proof variants, none of which carries input. No action, resource, actor or header text enters the line. A v2 receipt frames its action and resource as raw text, so whoever displays them escapes them. The cause line still holds no caller text. No existing denial reason begins with `trust-policy `.
 
 ### Library
 
@@ -105,19 +105,20 @@ HttpProxy::with_trust_policy(self, TrustBinding) -> Self
 
 A trusted embedding server serving several tenants holds one binding per tenant and chooses from its own authenticated context.
 
-`TrustRuling::receipt` is the v1 `DecisionReceipt` that the ledger writes. The rule has no v2 variant: `authorize_v2`, `authorize_v2_with_revocations` and `build_denial_receipt_v2` take no policy, and a v2 refusal code has no value for a policy cause.
+`TrustRuling::receipt` is the `ReceiptV2` that the ledger writes since HF-110. `authorize_v2`, `authorize_v2_with_revocations` and `build_denial_receipt_v2` take no policy. The v2 refusal table has code 29, `TrustPolicy`, for a refusal by a policy; it does not name the cause.
 
 ## Compatibility
 
 | Item | Effect |
 | --- | --- |
-| Grants, revocations, KeyIds, mandate IDs, v1 and v2 receipt bytes, checkpoint bytes, schema, rows | Unchanged |
-| v2 receipt evaluators and builder | Unchanged and policy-free. No ledger or surface uses them |
+| Grants, revocations, KeyIds, mandate IDs, v1 receipt bytes | Unchanged |
+| v2 receipt bytes, checkpoint bytes, schema, rows | The v2 receipt layout stands and its code table gains 29. The schema, rows and checkpoint bytes of a v2 ledger are those of [HF-110](../../072-hf-110/contracts/README.md) |
+| v2 receipt evaluators and builder | They still take no policy. Since HF-110 the ledger and every surface that records a decision use them |
 | Existing public functions, traits, structs and enum variants | Unchanged signatures and behavior |
 | `handfest check`, the three enforcement points, the hook | **Breaking:** an invocation without a choice now refuses |
 | Exit codes and decision JSON | Unchanged |
 | Crate graph | `handfest-cli` depends on `handfest-pep` |
-| Old ledgers | Open and audit unchanged; old binaries read ledgers that contain policy denials, which are ordinary receipts |
+| Old ledgers | Since HF-110 a v1 ledger can be audited and takes no write until its transition. An earlier program refuses a transitioned or new ledger, with or without policy denials |
 
 ### Migration
 
@@ -125,4 +126,4 @@ Add one setting to each existing invocation: `--unpinned` (or `HANDFEST_UNPINNED
 
 ### Rollback
 
-A previous binary rejects the new flags, so a rollback removes them with the downgrade. A pinned deployment loses owner and evidence checks by downgrading. No data needs conversion. A policy edit needs a process restart; the hook picks it up on its next call.
+A previous binary rejects the new flags, so a rollback removes them with the downgrade. A pinned deployment loses owner and evidence checks by downgrading. There is no downgrade of a ledger: since HF-110 an earlier program refuses a transitioned or new one. A policy edit needs a process restart; the hook picks it up on its next call.

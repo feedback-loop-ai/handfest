@@ -1,4 +1,4 @@
-//! The `check` command: one authorization request ruled on and recorded in the ledger.
+//! `handfest check`: one authorization request ruled on and recorded, and its ledger errors.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -6,15 +6,17 @@ use std::process::ExitCode;
 use clap::Args;
 use handfest_anchors::{verify_chain, AnchorRevocationAuthenticator};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
-use handfest_core::gate::{ActionRequest, DecisionReceipt};
+use handfest_core::gate::ActionRequest;
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
-use handfest_ledger::{LedgerError, SqliteLedger};
+use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
 use handfest_pep::{resolve_trust_mode, TrustConfigError, TrustFlags};
 use serde_json::json;
 
 use crate::facts::parse_facts_arg;
 use crate::load_signed_mandates;
 use crate::policy_check::resolve_policy_map_request;
+use crate::repair::{repair_required_message, with_repair_command};
 use crate::revoke::load_and_verify_revocations;
 use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
@@ -224,7 +226,7 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
         }
     } else {
         SqliteLedger::open(&args.ledger)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", args.ledger.display()))?
+            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
     }
     .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let eval_ctx = WitnessedEvalContext {
@@ -237,16 +239,17 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
         now,
         trust: &trust,
     };
-    let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)?;
+    let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)
+        .map_err(|err| err.into_message(|err| check_failure_message(&args.ledger, err)))?;
     print_decision(verdict, &receipt)
 }
 
-fn print_decision(verdict: Verdict, receipt: &DecisionReceipt) -> Result<ExitCode, String> {
+fn print_decision(verdict: Verdict, receipt: &ReceiptV2) -> Result<ExitCode, String> {
     match verdict {
         Verdict::Permit => {
             let output = json!({
                 "verdict": "permit",
-                "receipt_hash": receipt.receipt_hash.to_string(),
+                "receipt_hash": receipt.receipt_hash().to_string(),
             });
             println!(
                 "{}",
@@ -258,7 +261,7 @@ fn print_decision(verdict: Verdict, receipt: &DecisionReceipt) -> Result<ExitCod
             let output = json!({
                 "verdict": "deny",
                 "reason": reason,
-                "receipt_hash": receipt.receipt_hash.to_string(),
+                "receipt_hash": receipt.receipt_hash().to_string(),
             });
             println!(
                 "{}",
@@ -278,6 +281,37 @@ fn emit_trust_config_error(err: &TrustConfigError) {
     eprintln!("{payload}");
 }
 
+/// What `check` prints for a ledger error. A write that may be recorded, a refusal that needs a
+/// repair and a lost record each have their own line, chosen from the typed error.
+pub(crate) fn check_failure_message(ledger: &Path, err: &LedgerError) -> String {
+    match err {
+        LedgerError::RepairRequired { .. } => repair_required_message(ledger),
+        LedgerError::CheckpointUnpublished { state, .. } => {
+            let outcome = match state {
+                UnpublishedState::Committed => "the write is recorded and charged but its checkpoint was not published; nothing ran",
+                UnpublishedState::CommittedWithError => "the commit reported an error but the write is in the ledger; durability is not confirmed; nothing ran",
+                UnpublishedState::CommittedUnmarked => "the write is in the ledger but its checkpoint could not be marked or retained; nothing ran",
+                UnpublishedState::Unknown => "the commit reported an error and the ledger could not be read; the write may or may not be recorded; nothing ran",
+            };
+            with_repair_command(outcome, ledger)
+        }
+        LedgerError::PublishedRecordLost { .. }
+        | LedgerError::TransitionRequired(_)
+        | LedgerError::PreRevocation(_) => err.to_string(),
+        LedgerError::NotFound(_)
+        | LedgerError::Storage(_)
+        | LedgerError::Json(_)
+        | LedgerError::Integrity(_)
+        | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
+        | LedgerError::QuotaAccounting(_)
+        | LedgerError::Witness(_)
+        | LedgerError::CheckpointNameUnavailable { .. }
+        | LedgerError::RepairRefused(_)
+        | LedgerError::TransitionRefused(_) => format!("ledger evaluation failed: {err}"),
+    }
+}
+
 pub(crate) fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
@@ -285,19 +319,25 @@ pub(crate) fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static
         | LedgerError::RevocationEvidenceBindingMismatch
         | LedgerError::RevocationAuthentication { .. } => "invalid_ledger",
         LedgerError::Witness(_) => "witness_error",
-        LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
-            "storage_error"
-        }
+        LedgerError::TransitionRequired(_) => "ledger_transition_required",
+        LedgerError::PreRevocation(_) => "pre_revocation_ledger",
+        LedgerError::Storage(_)
+        | LedgerError::Json(_)
+        | LedgerError::QuotaAccounting(_)
+        | LedgerError::RepairRequired { .. }
+        | LedgerError::CheckpointUnpublished { .. }
+        | LedgerError::PublishedRecordLost { .. }
+        | LedgerError::CheckpointNameUnavailable { .. }
+        | LedgerError::RepairRefused(_)
+        | LedgerError::TransitionRefused(_) => "storage_error",
     }
 }
 
 fn emit_existing_ledger_open_error(path: &Path, err: &LedgerError) {
-    let code = classify_existing_ledger_open_error(err);
-    let message = format!("failed to open ledger '{}': {err}", path.display());
     let payload = json!({
         "error": "ledger_open_failed",
-        "code": code,
-        "message": message,
+        "code": classify_existing_ledger_open_error(err),
+        "message": err.open_message("failed to open ledger", path),
     });
     eprintln!("{payload}");
 }

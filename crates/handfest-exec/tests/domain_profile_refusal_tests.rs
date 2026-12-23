@@ -5,8 +5,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use handfest_anchors::SignedMandate;
-use handfest_core::Verdict;
-use handfest_ledger::SqliteLedger;
+use handfest_core::receipt::{RefusalCode, VerdictV2};
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use serde_json::{json, Value};
 
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
@@ -44,6 +44,19 @@ fn run(dir: &Path, chain: &[SignedMandate], owner: Option<u8>) -> Output {
         .unwrap()
 }
 
+/// Requires `record` to hold a version 2 receipt of the ruling that `denied` describes: a permit
+/// without a reason, or a refusal with its code and its reason and no charge.
+fn assert_ruled(record: &RecordedDecision, denied: Option<(RefusalCode, &str)>) {
+    let receipt = record.receipt().as_v2().expect("a version 2 receipt");
+    assert_eq!(record.reason(), denied.map(|(_, reason)| reason));
+    let Some((code, _)) = denied else {
+        assert_eq!(receipt.verdict(), VerdictV2::Permit);
+        return;
+    };
+    assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+    assert_eq!(receipt.charges(), []);
+}
+
 #[test]
 fn a_chain_with_a_profiled_hop_runs_no_command_and_opens_no_ledger() {
     let trials = profiled_trust::OWNERS.into_iter();
@@ -75,13 +88,14 @@ fn a_chain_with_a_profiled_hop_runs_no_command_and_opens_no_ledger() {
         if owner == Some(9) {
             // The policy does apply: it alone refuses the unprofiled chain.
             assert!(marker.is_err() && !output.status.success(), "{output:?}");
-            assert!(matches!(&receipts[0].verdict, Verdict::Deny { reason }
-                if reason.ends_with(" cause=untrusted_owner_root")));
+            let reason = receipts[0].reason().expect("a refusal").to_string();
+            assert!(reason.ends_with(" cause=untrusted_owner_root"), "{reason}");
+            assert_ruled(&receipts[0], Some((RefusalCode::TrustPolicy, &reason)));
             continue;
         }
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!((output.status.code(), stderr.as_str()), (Some(0), ""));
         assert_eq!(marker.unwrap(), "ran\n");
-        assert_eq!(receipts[0].verdict, Verdict::Permit);
+        assert_ruled(&receipts[0], None);
     }
 }

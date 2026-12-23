@@ -18,8 +18,9 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{format_rfc3339_utc, ActorDecl, KeyId, MandateId};
 use handfest_core::cnl::parse_mandate;
+use handfest_core::receipt::VerdictV2;
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
-use handfest_core::{ActorKind, Verdict};
+use handfest_core::ActorKind;
 use handfest_ledger::SqliteLedger;
 use serde_json::Value;
 
@@ -283,7 +284,8 @@ fn assert_unrelated_rows_permit(f: &Fixture) {
     let receipts = SqliteLedger::open_read_only(&db).unwrap().list_receipts();
     let receipts = receipts.unwrap();
     assert_eq!(receipts.len(), 3);
-    assert_eq!(receipts[0].verdict, Verdict::Permit);
+    let first = receipts[0].receipt().as_v2().unwrap();
+    assert_eq!(first.verdict(), VerdictV2::Permit);
 }
 
 #[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]

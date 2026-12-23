@@ -4,6 +4,8 @@ Give an assistant permission to read files in a test folder for eight hours, up 
 You’ll check one file inside the folder and one outside it, then read the record of both decisions.
 The last step connects a file server so you can see an allowed request reach a real tool.
 
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
+
 [Build Handfest](../../README.md#install) first. Use a fresh test account and start in the
 repository root. These commands create files in `~/.handfest` and `~/handfest-staging`.
 You’ll need Bash, `jq`, Python 3 and two terminals. The live file server also needs `npx`.
@@ -168,16 +170,38 @@ Captured `handfest audit --actor-key "${AGENT_KEY}"` output after the two `handf
 
 ```json
 {
+  "coverage": {
+    "boundary": null,
+    "calls": [
+      {
+        "carried": 0,
+        "committed": 1,
+        "mandate_id": "sha256:89daa12a0c7eb2c907331149aa4c6a33d24902d637abbcf2437d7f4747e84f8c",
+        "stored": 1
+      }
+    ],
+    "format": "v2",
+    "history": "complete",
+    "sums": []
+  },
+  "external_coverage": {
+    "includes_boundary": false,
+    "through_revocation_seq": 0,
+    "through_seq": 0,
+    "verified": false
+  },
+  "lost_checkpoints": [],
   "status": "ok",
   "track_record": {
-    "actor_key": "ed25519:f755a67c4f189062266e516349927ada86044c40b0a7b648d362c81a3c84726a",
+    "actor_key": "ed25519:2e100f453b368d6968362a0b84c54d6b3ecbd78475d9a2e987adbcb19806a8d0",
     "denies": 1,
     "distinct_mandates": 1,
-    "first_timestamp": 1795851249,
-    "last_timestamp": 1795851249,
+    "first_timestamp": 1797997736,
+    "last_timestamp": 1797997736,
     "permits": 1,
     "total_decisions": 2
   },
+  "unpublished_checkpoint": null,
   "verified_receipts": 2
 }
 ```

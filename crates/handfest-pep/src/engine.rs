@@ -4,9 +4,10 @@ use std::fmt;
 
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
-    check_chain_revocations, verify_chain_runtime, ActionRequest, DecisionReceipt,
-    RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+    check_chain_revocations, verify_chain_runtime, ActionRequest, RevocationSnapshot,
+    VerifiedFacts, VerifiedMandate,
 };
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::trust::{TrustBinding, TrustDenial, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{
@@ -21,12 +22,9 @@ use crate::error::PepError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateDecision {
     /// Request permitted; quotas incremented and hash-chained receipt persisted.
-    Permit { receipt: DecisionReceipt },
+    Permit { receipt: ReceiptV2 },
     /// Request denied; quotas untouched and hash-chained denial receipt persisted.
-    Deny {
-        reason: String,
-        receipt: DecisionReceipt,
-    },
+    Deny { reason: String, receipt: ReceiptV2 },
 }
 
 /// Outcome of recording a pre-gate (mapping / validation) denial receipt.
@@ -35,7 +33,7 @@ pub struct PreGateDenial {
     /// Effective denial reason (chain/revocation failure takes precedence over mapping error).
     pub reason: String,
     /// Hash-chained denial receipt persisted to the ledger.
-    pub receipt: DecisionReceipt,
+    pub receipt: ReceiptV2,
 }
 
 /// A trust policy together with the policy entry point of the ledger that applies it.
@@ -329,7 +327,7 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
         request: &ActionRequest,
         reason: &str,
         now: i64,
-    ) -> Result<DecisionReceipt, PepError> {
+    ) -> Result<ReceiptV2, PepError> {
         let denial_req = ActionRequest {
             actor_key: self.actor_key.clone(),
             action: request.action.clone(),

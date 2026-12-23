@@ -15,8 +15,9 @@ use handfest_core::revocation_auth::{RevocationAuthError, RevocationAuthenticato
 use handfest_core::{ActorKind, AssuranceLevel};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::audit::verify_sqlite_sequence_hwm;
 use crate::codec::{col_i64, col_opt_text, col_text, parse_optional_mandate_id};
+use crate::reconcile::verify_sqlite_sequence_hwm;
+use crate::schema::LedgerLayout;
 use crate::LedgerError;
 
 const REVOCATION_ENTRY_HASH_PREFIX: &[u8] = b"HANDFEST-REVOCATION-ENTRY-v1\0";
@@ -152,7 +153,7 @@ fn invalid_proof_binding(seq: impl std::fmt::Display, err: &RevocationProofError
     ))
 }
 
-/// Persists a validated revocation into the hash-chained `revocations` table inside `tx`.
+/// Persists a validated revocation into the hash-chained revocation table of a v2 ledger.
 ///
 /// Idempotent when the exact same revocation envelope is already persisted; fails closed on any
 /// conflicting envelope for the same [`RevocationId`] or invalid proof/hex metadata.
@@ -161,6 +162,7 @@ pub(crate) fn record_revocation_tx(
     verified: &VerifiedRevocation,
     signature_hex: &str,
 ) -> Result<(RevocationId, Option<[u8; 32]>), LedgerError> {
+    let table = LedgerLayout::V2.revocation_table();
     let revocation_id = validate_verified_revocation(verified)
         .map_err(|err| LedgerError::Integrity(format!("invalid revocation: {err}")))?;
     validate_signature_hex(signature_hex)?;
@@ -196,8 +198,10 @@ pub(crate) fn record_revocation_tx(
     }
 
     let existing_count: i64 =
-        tx.query_row("SELECT COUNT(*) FROM revocations", [], |row| row.get(0))?;
-    verify_sqlite_sequence_hwm(tx, "revocations", existing_count)?;
+        tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?;
+    verify_sqlite_sequence_hwm(tx, table, existing_count)?;
     let prev_entry_hash = load_latest_revocation_hash(tx)?;
     let entry_hash = compute_revocation_entry_hash(&EntryHashInput {
         prev_entry_hash,
@@ -213,11 +217,13 @@ pub(crate) fn record_revocation_tx(
     });
 
     tx.execute(
-        "INSERT INTO revocations (
-            prev_entry_hash, entry_hash, revocation_id, canonical_words,
-            anchor_id, assurance, actor_kind, signer_key,
-            valid_from, valid_until, signature_hex
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        &format!(
+            "INSERT INTO {table} (
+                prev_entry_hash, entry_hash, revocation_id, canonical_words,
+                anchor_id, assurance, actor_kind, signer_key,
+                valid_from, valid_until, signature_hex
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+        ),
         params![
             prev_entry_hash.map(|id| id.to_string()),
             entry_hash.to_string(),
@@ -241,12 +247,13 @@ fn load_existing_revocation_by_id(
     tx: &Transaction<'_>,
     revocation_id_str: &str,
 ) -> Result<Option<ExistingEnvelopeTuple>, LedgerError> {
-    let mut stmt = tx.prepare(
+    let mut stmt = tx.prepare(&format!(
         "SELECT canonical_words, anchor_id, assurance, actor_kind,
                 signer_key, valid_from, valid_until, signature_hex
-         FROM revocations
+         FROM {}
          WHERE revocation_id = ?1",
-    )?;
+        LedgerLayout::V2.revocation_table()
+    ))?;
     let mut rows = stmt.query(params![revocation_id_str])?;
     let Some(row) = rows.next()? else {
         return Ok(None);
@@ -266,7 +273,10 @@ fn load_existing_revocation_by_id(
 fn load_latest_revocation_hash(tx: &Transaction<'_>) -> Result<Option<MandateId>, LedgerError> {
     let raw: Option<String> = tx
         .query_row(
-            "SELECT entry_hash FROM revocations ORDER BY seq DESC LIMIT 1",
+            &format!(
+                "SELECT entry_hash FROM {} ORDER BY seq DESC LIMIT 1",
+                LedgerLayout::V2.revocation_table()
+            ),
             [],
             |row| row.get(0),
         )
@@ -279,32 +289,45 @@ fn load_latest_revocation_hash(tx: &Transaction<'_>) -> Result<Option<MandateId>
     }
 }
 
-/// Loads every stored revocation inside `tx`, authenticates each one with `authenticator` and
-/// returns the snapshot that the same transaction decides on.
+/// Loads every stored revocation of `layout` inside `tx`, authenticates each one with
+/// `authenticator` and returns the snapshot that the same transaction decides on.
 ///
 /// This is the only ledger function that builds a [`RevocationSnapshot`] from stored rows. All
-/// rows pass their structural checks before the first is authenticated. Rows are then
-/// authenticated in sequence, and the first that fails ends the operation with
-/// [`LedgerError::RevocationAuthentication`]: none is skipped, whatever it targets.
+/// rows pass their structural checks before the first is authenticated.
 pub(crate) fn load_authenticated_revocations<A: RevocationAuthenticator>(
     tx: &Transaction<'_>,
+    layout: LedgerLayout,
     authenticator: &A,
 ) -> Result<RevocationSnapshot, LedgerError> {
-    let stored = verify_and_load_revocations(tx)?;
+    let stored = verify_and_load_revocations(tx, layout)?.stored;
     let mut snapshot = RevocationSnapshot::new();
-    for (seq, record) in (1u64..).zip(&stored) {
-        let authenticated = authenticate_record(record, authenticator).map_err(|source| {
-            LedgerError::RevocationAuthentication {
-                revocation_id: record.revocation_id,
-                seq,
-                source,
-            }
-        })?;
+    for (seq, authenticated) in (1u64..).zip(authenticate_records(&stored, authenticator)?) {
         snapshot
             .insert(authenticated)
             .map_err(|err| invalid_proof_binding(seq, &err))?;
     }
     Ok(snapshot)
+}
+
+/// Authenticates `stored`, a complete structural read, in sequence. The first record that fails
+/// ends the operation with [`LedgerError::RevocationAuthentication`]: none is skipped, whatever it
+/// targets.
+pub(crate) fn authenticate_records<A: RevocationAuthenticator>(
+    stored: &[StoredRevocation],
+    authenticator: &A,
+) -> Result<Vec<VerifiedRevocation>, LedgerError> {
+    (1u64..)
+        .zip(stored)
+        .map(|(seq, record)| {
+            authenticate_record(record, authenticator).map_err(|source| {
+                LedgerError::RevocationAuthentication {
+                    revocation_id: record.revocation_id,
+                    seq,
+                    source,
+                }
+            })
+        })
+        .collect()
 }
 
 /// Authenticates one record and admits the authenticator's result only if it is the statement and
@@ -326,32 +349,37 @@ fn authenticate_record<A: RevocationAuthenticator>(
     })
 }
 
-/// Structurally verifies `revocations`: `seq` contiguity (`1..=count`), hash-chain continuity from
-/// genesis (`None`) to tip, every `entry_hash`, canonical `HANDFEST REVOKE v1` syntax and
-/// `RevocationId`, proof invariants, and the `sqlite_sequence` high-water mark.
+/// Every structurally verified revocation of a ledger, in record order.
+pub(crate) struct LoadedRevocations {
+    pub(crate) stored: Vec<StoredRevocation>,
+    pub(crate) entry_hashes: Vec<[u8; 32]>,
+}
+
+/// Structurally verifies the revocation table of `layout`: `seq` contiguity (`1..=count`),
+/// hash-chain continuity from genesis (`None`) to tip, every `entry_hash`, canonical
+/// `HANDFEST REVOKE v1` syntax and `RevocationId`, proof invariants, and the `sqlite_sequence`
+/// high-water mark.
 ///
 /// Signatures are not checked, so this returns records and never a [`RevocationSnapshot`].
 pub(crate) fn verify_and_load_revocations(
     conn: &Connection,
-) -> Result<Vec<StoredRevocation>, LedgerError> {
-    verify_and_load_revocations_inner(conn, None)
-}
-
-pub(crate) fn verify_and_load_revocations_inner(
-    conn: &Connection,
-    mut collect_entry_hashes: Option<&mut Vec<[u8; 32]>>,
-) -> Result<Vec<StoredRevocation>, LedgerError> {
-    let mut stmt = conn.prepare(
+    layout: LedgerLayout,
+) -> Result<LoadedRevocations, LedgerError> {
+    let table = layout.revocation_table();
+    let mut stmt = conn.prepare(&format!(
         "SELECT seq, prev_entry_hash, entry_hash, revocation_id, canonical_words,
                 anchor_id, assurance, actor_kind, signer_key,
                 valid_from, valid_until, signature_hex
-         FROM revocations
-         ORDER BY seq ASC",
-    )?;
+         FROM {table}
+         ORDER BY seq ASC"
+    ))?;
     let mut rows = stmt.query([])?;
     let mut expected_prev: Option<MandateId> = None;
     let mut expected_seq: i64 = 1;
-    let mut stored = Vec::new();
+    let mut loaded = LoadedRevocations {
+        stored: Vec::new(),
+        entry_hashes: Vec::new(),
+    };
 
     while let Some(row) = rows.next()? {
         let seq = col_i64(row, 0, "revocations.seq")?;
@@ -363,16 +391,14 @@ pub(crate) fn verify_and_load_revocations_inner(
         let (entry_hash, record) = reconstruct_and_verify_revocation_row(row, seq, expected_prev)?;
         validate_verified_revocation(&record.verified)
             .map_err(|err| invalid_proof_binding(seq, &err))?;
-        stored.push(record);
-        if let Some(hashes) = collect_entry_hashes.as_deref_mut() {
-            hashes.push(*entry_hash.as_bytes());
-        }
+        loaded.stored.push(record);
+        loaded.entry_hashes.push(*entry_hash.as_bytes());
         expected_prev = Some(entry_hash);
         expected_seq += 1;
     }
 
-    verify_sqlite_sequence_hwm(conn, "revocations", expected_seq - 1)?;
-    Ok(stored)
+    verify_sqlite_sequence_hwm(conn, table, expected_seq - 1)?;
+    Ok(loaded)
 }
 
 fn reconstruct_and_verify_revocation_row(

@@ -180,11 +180,19 @@ fn write(path: &Path) {
 /// `actor_kind`, `assurance`, `canonical_words` and `signature_hex` of every row as stored.
 fn stored_text(path: &Path) -> Vec<[String; 4]> {
     let sql = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut query = sql
-        .prepare(
-            "SELECT actor_kind, assurance, canonical_words, signature_hex
-             FROM revocations ORDER BY seq",
+    // The table's name in the layout of either revision; the columns are the same.
+    let table: String = sql
+        .query_row(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table' AND name IN ('revocations', 'revocation_log')",
+            [],
+            |row| row.get(0),
         )
+        .unwrap();
+    let mut query = sql
+        .prepare(&format!(
+            "SELECT actor_kind, assurance, canonical_words, signature_hex FROM {table} ORDER BY seq"
+        ))
         .unwrap();
     let rows = query
         .query_map([], |row| {

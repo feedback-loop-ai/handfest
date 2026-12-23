@@ -2,20 +2,27 @@
 #[path = "../src/lock_probe_test_util.rs"]
 mod lock_probe_test_util;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use std::fs;
 
 use handfest_core::ast::{
-    parse_rfc3339_utc, Decimal, HandfestAst, KeyId, MandateId, Scalar, MAX_RFC3339_TIMESTAMP,
+    parse_rfc3339_utc, Decimal, HandfestAst, KeyId, Scalar, MAX_RFC3339_TIMESTAMP,
     MIN_RFC3339_TIMESTAMP,
 };
 use handfest_core::cnl::parse_mandate;
-use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
-};
+use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
+use handfest_core::receipt::{RefusalCode, VerdictV2};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger};
 use rusqlite::Connection;
 use tempfile::TempDir;
+
+use common::{assert_intact, edit_frame, forge_record, frame};
 
 fn ts(s: &str) -> i64 {
     parse_rfc3339_utc(s).expect("valid RFC 3339 UTC timestamp")
@@ -223,7 +230,7 @@ fn verify_integrity_rejects_rogue_triggers_duplicate_quota_keys_blob_and_empty_p
     {
         let raw = Connection::open(&trig_db).unwrap();
         raw.execute_batch(
-            "CREATE TRIGGER reset_quota AFTER INSERT ON receipts BEGIN UPDATE quota_calls SET calls = 0; END;",
+            "CREATE TRIGGER reset_quota AFTER INSERT ON receipts_v2 BEGIN UPDATE quota_calls SET calls = 0; END;",
         )
         .unwrap();
     }
@@ -296,7 +303,12 @@ fn verify_integrity_rejects_blob_quota_total_and_empty_permit_chain() {
     {
         let mut ledger = SqliteLedger::open(&blob_db).unwrap();
         let (v, _) = ledger
-            .evaluate_and_record(&[vm], &req, &facts, ts("2026-11-24T18:00:00Z"))
+            .evaluate_and_record(
+                std::slice::from_ref(&vm),
+                &req,
+                &facts,
+                ts("2026-11-24T18:00:00Z"),
+            )
             .unwrap();
         assert_eq!(v, Verdict::Permit);
     }
@@ -312,43 +324,35 @@ fn verify_integrity_rejects_blob_quota_total_and_empty_permit_chain() {
         Err(LedgerError::Integrity(_))
     ));
 
-    // 5. Permit receipt with empty chain_ids_json = '[]' (even with valid recomputed receipt_hash).
+    // 5. Permit frame without a chain or charges (even with renewed receipt and entry hashes).
     let empty_chain_db = dir.path().join("empty_permit_chain.sqlite");
     {
-        let _init = SqliteLedger::open(&empty_chain_db).unwrap();
-        let mut forged = DecisionReceipt {
-            chain_ids: vec![],
-            actor_key: req.actor_key.clone(),
-            action: req.action.clone(),
-            resource: format!("{} \"{}\"", req.resource_kind, req.resource_id),
-            timestamp: ts("2026-11-24T18:00:00Z"),
-            verdict: Verdict::Permit,
-            receipt_hash: MandateId([0u8; 32]),
-            prev_receipt_hash: None,
-        };
-        forged.receipt_hash = forged.compute_hash();
+        let mid = vm.ast.mandate_id();
+        SqliteLedger::open(&empty_chain_db)
+            .unwrap()
+            .evaluate_and_record(&[vm], &req, &facts, ts("2026-11-24T18:00:00Z"))
+            .unwrap();
         let raw = Connection::open(&empty_chain_db).unwrap();
-        raw.execute(
-            "INSERT INTO receipts (
-                prev_receipt_hash, receipt_hash, chain_ids_json, actor_key,
-                action, resource_kind, resource_id, timestamp, verdict, deny_reason
-             ) VALUES (NULL, ?1, '[]', ?2, ?3, ?4, ?5, ?6, 'permit', NULL)",
-            rusqlite::params![
-                forged.receipt_hash.to_string(),
-                forged.actor_key.to_string(),
-                forged.action,
-                req.resource_kind,
-                req.resource_id,
-                forged.timestamp,
-            ],
-        )
-        .unwrap();
+        let stored = frame(&raw, 1);
+        let one_mandate = [&1u64.to_be_bytes()[..], mid.as_bytes()].concat();
+        let emptied = edit_frame(&stored, &one_mandate, &0u64.to_be_bytes());
+        // The charges follow the permit flag and end at the evidence.
+        let charges = [&[0][..], &one_mandate].concat();
+        let at = emptied
+            .windows(charges.len())
+            .position(|part| part == charges)
+            .unwrap();
+        let evidence = emptied.len() - 32 - 33;
+        let emptied = edit_frame(&emptied, &emptied[at + 1..evidence], &0u64.to_be_bytes());
+        forge_record(&raw, 1, &emptied);
+        raw.execute_batch("DELETE FROM quota_calls; DELETE FROM quota_sums;")
+            .unwrap();
     }
     assert!(matches!(
         SqliteLedger::open_read_only(&empty_chain_db)
             .unwrap()
             .verify_integrity(),
-        Err(LedgerError::Integrity(_))
+        Err(LedgerError::Integrity(ref text)) if text == "seq 1: empty permit chain"
     ));
 }
 
@@ -439,14 +443,11 @@ fn track_record_fails_closed_on_tampered_deny_row() {
         assert!(matches!(verdict, Verdict::Deny { .. }));
     }
 
-    // Tamper the Deny receipt row to 'permit'.
+    // Take the reason away from the stored denial.
     {
         let raw = Connection::open(&db_path).unwrap();
-        raw.execute(
-            "UPDATE receipts SET verdict = 'permit', deny_reason = NULL WHERE seq = 1",
-            [],
-        )
-        .unwrap();
+        raw.execute("UPDATE receipts_v2 SET detail = NULL WHERE seq = 1", [])
+            .unwrap();
     }
 
     let ro = SqliteLedger::open_read_only(&db_path).unwrap();
@@ -482,22 +483,17 @@ fn record_denial_chains_with_evaluate_and_record_preserves_quotas_and_updates_tr
             "unknown tool".to_string(),
         )
         .unwrap();
-    assert!(r1.verify_hash());
-    assert_eq!(r1.prev_receipt_hash, None);
-    assert_eq!(
-        r1.verdict,
-        Verdict::Deny {
-            reason: "unknown tool".to_string()
-        }
-    );
+    assert_intact(&r1);
+    assert_eq!(r1.prev_receipt_hash(), None);
+    assert_eq!(r1.verdict(), VerdictV2::Deny(RefusalCode::PreGate));
 
     // 2. Normal Permit via evaluate_and_record links to r1.
     let (v2, r2) = dyn_ledger
         .evaluate_and_record(&[vm], &req, &facts, ts("2026-11-24T18:01:00Z"))
         .unwrap();
     assert_eq!(v2, Verdict::Permit);
-    assert!(r2.verify_hash());
-    assert_eq!(r2.prev_receipt_hash, Some(r1.receipt_hash));
+    assert_intact(&r2);
+    assert_eq!(r2.prev_receipt_hash(), Some(r1.receipt_hash()));
 
     // 3. Chained pre-gate denial with explicit chain_ids links to r2 and does NOT modify quotas.
     let r3 = dyn_ledger
@@ -508,9 +504,9 @@ fn record_denial_chains_with_evaluate_and_record_preserves_quotas_and_updates_tr
             "missing broker fact".to_string(),
         )
         .unwrap();
-    assert!(r3.verify_hash());
-    assert_eq!(r3.prev_receipt_hash, Some(r2.receipt_hash));
-    assert_eq!(r3.chain_ids, vec![mid]);
+    assert_intact(&r3);
+    assert_eq!(r3.prev_receipt_hash(), Some(r2.receipt_hash()));
+    assert_eq!(r3.chain_ids(), [mid]);
 
     // 4. Out-of-range timestamps fail closed without mutating the ledger.
     assert!(matches!(
@@ -614,7 +610,7 @@ fn rogue_trigger_is_refused_on_open_before_record_denial_can_fire_it() {
     {
         let raw = Connection::open(&db_path).unwrap();
         raw.execute_batch(
-            "CREATE TRIGGER wipe_quotas AFTER INSERT ON receipts BEGIN UPDATE quota_calls SET calls = 0; END;",
+            "CREATE TRIGGER wipe_quotas AFTER INSERT ON receipts_v2 BEGIN UPDATE quota_calls SET calls = 0; END;",
         )
         .unwrap();
     }
@@ -699,10 +695,11 @@ fn record_denial_preserves_existing_quota_sums_totals() {
 }
 
 #[test]
-fn integrity_check_catches_index_btree_desync_while_receipts_table_stays_intact() {
+fn integrity_check_catches_index_btree_desync_while_quota_table_stays_intact() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("index_desync.sqlite");
     let (vm, req, facts) = sum_and_calls_mandate();
+    let vm_id = vm.ast.mandate_id().to_string();
 
     {
         let mut ledger = SqliteLedger::open(&db_path).unwrap();
@@ -712,14 +709,14 @@ fn integrity_check_catches_index_btree_desync_while_receipts_table_stays_intact(
         assert_eq!(v, Verdict::Permit);
     }
 
-    // Locate the idx_receipts_actor_key B-tree page and flip the last byte of actor_key inside the
-    // index page ONLY, leaving the `receipts` table B-tree completely intact.
+    // Locate the sqlite_autoindex_quota_calls_1 B-tree page and flip the last byte of the mandate id inside the
+    // index page ONLY, leaving the `quota_calls` table B-tree completely intact.
     let (page_size, idx_rootpage): (usize, usize) = {
         let raw = Connection::open(&db_path).unwrap();
         let ps: i64 = raw.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
         let rp: i64 = raw
             .query_row(
-                "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND name = 'idx_receipts_actor_key'",
+                "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND name = 'sqlite_autoindex_quota_calls_1'",
                 [],
                 |r| r.get(0),
             )
@@ -730,13 +727,13 @@ fn integrity_check_catches_index_btree_desync_while_receipts_table_stays_intact(
     let mut bytes = fs::read(&db_path).unwrap();
     let page_start = (idx_rootpage - 1) * page_size;
     let page_end = idx_rootpage * page_size;
-    let needle = req.actor_key.to_string().into_bytes();
+    let needle = vm_id.into_bytes();
     let rel_pos = bytes[page_start..page_end]
         .windows(needle.len())
         .position(|w| w == needle.as_slice())
-        .expect("actor_key must appear in idx_receipts_actor_key leaf page");
+        .expect("the mandate id must appear in sqlite_autoindex_quota_calls_1 leaf page");
     let flip_idx = page_start + rel_pos + needle.len() - 1;
-    bytes[flip_idx] = b'c';
+    bytes[flip_idx] = if bytes[flip_idx] == b'0' { b'1' } else { b'0' };
     fs::write(&db_path, &bytes).unwrap();
 
     // Both read-only audit and writable open must reject the desynced index via PRAGMA integrity_check.
@@ -769,11 +766,8 @@ fn verify_integrity_rejects_malformed_stored_actor_key() {
 
     {
         let raw = Connection::open(&db_path).unwrap();
-        raw.execute(
-            "UPDATE receipts SET actor_key = 'not-a-valid-key' WHERE seq = 1",
-            [],
-        )
-        .unwrap();
+        let forged = edit_frame(&frame(&raw, 1), b"ed25519", b"ed 5519");
+        forge_record(&raw, 1, &forged);
     }
 
     let err = SqliteLedger::open_read_only(&db_path)
@@ -781,7 +775,7 @@ fn verify_integrity_rejects_malformed_stored_actor_key() {
         .verify_integrity()
         .unwrap_err();
     assert!(
-        matches!(&err, LedgerError::Integrity(msg) if msg.contains("invalid actor_key")),
+        matches!(&err, LedgerError::Integrity(msg) if msg == "seq 1: invalid receipt actor scheme"),
         "expected invalid actor_key Integrity error, got: {err}"
     );
 }
@@ -1325,7 +1319,7 @@ fn dropping_writer_while_reader_holds_shared_lock_preserves_reader_posix_lock() 
         let ro_shared_tx =
             Connection::open_with_flags(&ledger_a, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         ro_shared_tx
-            .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM receipts;")
+            .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM receipts_v2;")
             .unwrap();
         assert_cross_process_lock(&ledger_a, "exclusive", true);
 

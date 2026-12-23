@@ -156,12 +156,12 @@ impl Rows {
     }
 
     fn text(&self, column: &str, seq: i64) -> String {
-        let query = format!("SELECT {column} FROM revocations WHERE seq = ?1");
+        let query = format!("SELECT {column} FROM revocation_log WHERE seq = ?1");
         self.sql.query_row(&query, [seq], |row| row.get(0)).unwrap()
     }
 
     fn set(&self, column: &str, value: &str) {
-        let update = format!("UPDATE revocations SET {column} = ?1 WHERE seq = 1");
+        let update = format!("UPDATE revocation_log SET {column} = ?1 WHERE seq = 1");
         assert_eq!(self.sql.execute(&update, [value]).unwrap(), 1);
     }
 
@@ -169,7 +169,7 @@ impl Rows {
     fn chain(&self) -> Vec<String> {
         let mut query = self
             .sql
-            .prepare("SELECT entry_hash FROM revocations ORDER BY seq")
+            .prepare("SELECT entry_hash FROM revocation_log ORDER BY seq")
             .unwrap();
         let hashes = query.query_map([], |row| row.get(0)).unwrap();
         hashes.map(Result::unwrap).collect()
@@ -197,7 +197,7 @@ impl Rows {
 
     fn receipts(&self) -> i64 {
         self.sql
-            .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM receipts_v2", [], |row| row.get(0))
             .unwrap()
     }
 

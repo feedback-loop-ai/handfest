@@ -479,7 +479,10 @@ mod hf107_cli_int {
     use handfest_core::gate::VerifiedRevocation;
     use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
     use handfest_core::ActorKind;
-    use handfest_ledger::{LedgerError, SqliteLedger};
+    use handfest_ledger::{
+        checkpoint_staged_paths, AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError,
+        ReceiptLedger, SqliteLedger, WitnessError, WitnessPolicy, WitnessProof,
+    };
 
     use crate::shared_fixtures::build_fido2_assertion_hex;
 
@@ -642,6 +645,7 @@ mod hf107_cli_int {
     ) -> (Result<Option<[u8; 32]>, LedgerError>, usize, usize) {
         let pre = AtomicUsize::new(0);
         let post = AtomicUsize::new(0);
+        let recorded = std::cell::Cell::new(None);
         let res = ledger.record_revocation_atomic(
             vr,
             sig_hex,
@@ -651,11 +655,13 @@ mod hf107_cli_int {
             },
             |(), inserted, _| {
                 post.fetch_add(1, Ordering::SeqCst);
-                Ok(inserted)
+                recorded.set(inserted);
+                Ok(None)
             },
+            |(), _| Ok(()),
         );
         (
-            res.map(|(_, h)| h),
+            res.map(|_| recorded.get()),
             pre.load(Ordering::SeqCst),
             post.load(Ordering::SeqCst),
         )
@@ -707,6 +713,42 @@ mod hf107_cli_int {
         }
         assert!(error.source().is_none());
         assert_eq!(persisted(db), before);
+    }
+
+    /// A witness that is never asked: the mismatch is found before anything is staged.
+    struct UncalledWitness;
+
+    impl CheckpointWitness for UncalledWitness {
+        fn witness_kind(&self) -> &'static str {
+            "mock"
+        }
+
+        fn anchor(&self, _: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
+            panic!("a mismatched revocation reached the witness");
+        }
+
+        fn verify(&self, _: &LedgerCheckpoint, _: &WitnessProof) -> Result<(), WitnessError> {
+            Ok(())
+        }
+    }
+
+    fn assert_witnessed_mismatch(db: &Path, value: &VerifiedRevocation, signature: &str) {
+        let dir = db.parent().unwrap();
+        // Only a ledger without a revocation is strictly covered by no log.
+        let fresh = dir.join("witnessed.sqlite");
+        let log = dir.join("witnessed.jsonl");
+        let ledger = SqliteLedger::open(&fresh).unwrap();
+        let before = persisted(&fresh);
+        let policy = WitnessPolicy::SyncStrict;
+        let mut writer =
+            AnchoredLedger::with_checkpoint_file(ledger, UncalledWitness, policy, &log).unwrap();
+        assert!(matches!(
+            writer.record_revocation(value, signature),
+            Err(LedgerError::RevocationEvidenceBindingMismatch)
+        ));
+        assert_eq!(persisted(&fresh), before);
+        let staged = checkpoint_staged_paths(&log);
+        assert!(!log.exists() && !staged.pending.exists() && !staged.committed.exists());
     }
 
     fn matched(db: &Path, v: &VerifiedRevocation, sig: &str, retry: bool) {
@@ -775,6 +817,7 @@ mod hf107_cli_int {
             let bad_hex = "invalid revocation signature_hex: expected non-empty even lowercase hex";
             for retry in [false, true] {
                 assert_refused(&db, value, &other.signature_hex, None);
+                assert_witnessed_mismatch(&db, value, &other.signature_hex);
                 assert_refused(&db, peer, &r.signature_hex, None);
                 assert_refused(&db, &act, &r.signature_hex, None);
                 assert_refused(&db, &proof, &r.signature_hex, None);
@@ -1361,7 +1404,7 @@ mod duplicate_cutoffs {
     use handfest_anchors::{revocation_signing_payload, verify_revocation, AnchorError};
     use handfest_core::ast::parse_rfc3339_utc;
     use handfest_core::gate::{ProofShapeError, RevocationProofError, RevocationSnapshot};
-    use handfest_core::Verdict;
+    use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
     use handfest_ledger::SqliteLedger;
     use std::process::Output;
 
@@ -1488,7 +1531,10 @@ mod duplicate_cutoffs {
 
     #[test]
     fn verify_and_check_agree_for_each_target_file_order_and_storage_assignment() {
-        for case in [Inputs::new(false), Inputs::new(true)] {
+        for (case, code) in [
+            (Inputs::new(false), RefusalCode::RevokedMandate),
+            (Inputs::new(true), RefusalCode::RevokedKey),
+        ] {
             for (first, persist) in [(0, false), (1, false), (0, true), (1, true)] {
                 let mut files = vec![case.paths[1 - first].as_path()];
                 if !persist {
@@ -1506,13 +1552,10 @@ mod duplicate_cutoffs {
                     .list_receipts()
                     .unwrap();
                 assert_eq!(receipts.len(), 1);
-                assert_eq!(
-                    receipts[0].verdict,
-                    Verdict::Deny {
-                        reason: case.reason.clone(),
-                    }
-                );
-                assert!(receipts[0].verify_hash());
+                let receipt = receipts[0].receipt().as_v2().expect("a v2 record");
+                assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+                assert_eq!(receipts[0].reason(), Some(case.reason.as_str()));
+                assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
                 case.assert_ruling(&rewind_db, BEFORE, &files, false);
                 assert_eq!(
                     SqliteLedger::open_read_only(&rewind_db)
@@ -1693,4 +1736,95 @@ fn cli_revoke_refuses_absent_ledger_and_sidecar_out_paths_before_any_write() {
         assert!(!Path::new(&forbidden).exists(), "created '{forbidden}'");
         assert!(!f.ledger_path.exists(), "'{suffix}' touched the ledger");
     }
+}
+
+/// Runs `revoke` with `--out` and requires that it writes nothing, neither there nor to the ledger.
+#[cfg(unix)]
+#[track_caller]
+fn assert_out_refused(f: &CliFixture, ledger: &Path, out: &Path, text: &str) {
+    let before = fs::read(ledger).unwrap();
+    let held = fs::read(out).ok();
+    let refused = handfest_bin()
+        .args(["revoke", "--mandate", f.root_signed.to_str().unwrap()])
+        .args(["--key", f.alice_key_path.to_str().unwrap()])
+        .args(["--effective", "2026-11-26T14:00:00Z"])
+        .arg("--ledger")
+        .arg(ledger)
+        .arg("--out")
+        .arg(out)
+        .output()
+        .unwrap();
+    let message = String::from_utf8(refused.stderr).unwrap();
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}: {message}",
+        out.display()
+    );
+    assert!(refused.stdout.is_empty());
+    assert!(message.contains(text), "{}: {message}", out.display());
+    assert_eq!(fs::read(out).ok(), held, "{}", out.display());
+    assert_eq!(fs::read(ledger).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn revoke_out_refuses_staged_checkpoint() {
+    use std::os::unix::fs::symlink;
+
+    let f = CliFixture::new();
+    drop(handfest_ledger::SqliteLedger::open(&f.ledger_path).unwrap());
+    let linked_ledger = f._dir.path().join("linked.sqlite");
+    symlink(&f.ledger_path, &linked_ledger).unwrap();
+    let log = handfest_ledger::default_checkpoint_sidecar_path(&f.ledger_path);
+    let staged = handfest_ledger::checkpoint_staged_paths(&log);
+    let hashed = |prefix: &Path| PathBuf::from(format!("{}{}", prefix.display(), "a".repeat(64)));
+    let refusal = "must not point to --ledger";
+    for (at, name) in [
+        staged.pending,
+        staged.committed,
+        staged.copying,
+        hashed(&staged.published_prefix),
+        hashed(&staged.set_aside_prefix),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for ledger in [&f.ledger_path, &linked_ledger] {
+            assert_out_refused(&f, ledger, name, refusal);
+            assert!(!name.exists());
+        }
+        fs::write(name, b"held").unwrap();
+        let soft = f._dir.path().join(format!("soft-{at}"));
+        let hard = f._dir.path().join(format!("hard-{at}"));
+        symlink(name, &soft).unwrap();
+        fs::hard_link(name, &hard).unwrap();
+        for ledger in [&f.ledger_path, &linked_ledger] {
+            for out in [name, &soft, &hard] {
+                assert_out_refused(&f, ledger, out, refusal);
+            }
+        }
+        for path in [name, &soft, &hard] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn revoke_out_refuses_a_log_directory_that_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = CliFixture::new();
+    let folder = f._dir.path().join("unlistable");
+    fs::create_dir(&folder).unwrap();
+    let ledger = folder.join("ledger.sqlite");
+    drop(handfest_ledger::SqliteLedger::open(&ledger).unwrap());
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o300);
+    fs::read_dir(&folder).expect_err("run as a user that the mode binds");
+    let out = f._dir.path().join("out.json");
+    assert_out_refused(&f, &ledger, &out, "list");
+    mode(0o700);
+    assert!(!out.exists());
 }

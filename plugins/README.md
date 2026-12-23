@@ -2,8 +2,10 @@
 
 Thin, declarative, configuration-over-code integrations for vesting bounded `HANDFEST v1` authority into AI harnesses — **Claude Code**, **Codex**, **`dsh`**, and **Antigravity (`agy`)** — with zero harness-specific Rust code in `crates/`.
 
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../docs/reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
+
 > **Prerequisites & binary availability:**
-> - The `handfest` CLI (`handfest keygen`, `keyid`, `init`, `fmt`, `sign`, `revoke`, `verify`, `check`, `audit`) ships in this workspace (`crates/handfest-cli`).
+> - The `handfest` CLI (`handfest keygen`, `keyid`, `init`, `fmt`, `sign`, `revoke`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`) ships in this workspace (`crates/handfest-cli`).
 > - The `handfest-mcp` stdio JSON-RPC 2.0 proxy (`crates/handfest-mcp`) ships in this workspace and is built with `cargo build --release -p handfest-mcp`. The `mcp.example.json` and `codex/config.example.toml` templates target its CLI contract.
 > - **Python 3.10+** (`python3`, standard library only, invoked via `python3 -I` isolated mode) is required on `PATH` to run `plugins/claude-code/hooks/pre-tool-use.sh`, and **Python 3.11+** (standard library only, including `tomllib`) is required to run `plugins/tests/test-hooks.sh`.
 

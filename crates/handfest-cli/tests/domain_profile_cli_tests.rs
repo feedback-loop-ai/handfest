@@ -11,16 +11,15 @@ use handfest_anchors::{
 };
 use handfest_core::ast::{parse_rfc3339_utc, ActorDecl, Decimal, MandateId, Scalar};
 use handfest_core::cnl::parse_mandate;
-use handfest_core::gate::{
-    authorize_profiled, ActionRequest, DecisionReceipt, QuotaSnapshot, RevocationSnapshot,
-};
+use handfest_core::gate::{authorize_profiled, ActionRequest, QuotaSnapshot, RevocationSnapshot};
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
     ProfileRegistry,
 };
+use handfest_core::receipt::{ReceiptV2, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, Verdict};
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use serde_json::{json, Value};
 
 const MAIL: &str = include_str!("../../../docs/examples/domain-profiles/mail-v1.json");
@@ -1212,7 +1211,7 @@ fn verify_judges_every_stored_revocation_and_not_only_the_first() {
 
 struct Checked {
     verdict: Value,
-    receipts: Vec<DecisionReceipt>,
+    receipts: Vec<RecordedDecision>,
 }
 
 /// Runs the real `check` between two integrity-verified receipt listings of its ledger.
@@ -1242,13 +1241,13 @@ fn check(bench: &Bench, ledger: &str, chain: &[String], request: &[&str], now: &
     let after = ledger.list_receipts().unwrap();
     assert_eq!(after[..before.len()], before[..]);
     assert_eq!(after.len(), before.len() + 1);
-    let last = after.last().unwrap();
+    let last = after.last().unwrap().receipt().as_v2().unwrap();
     assert_eq!(
-        last.prev_receipt_hash,
-        before.last().map(|receipt| receipt.receipt_hash)
+        last.prev_receipt_hash(),
+        before.last().map(|record| record.receipt().receipt_hash())
     );
-    assert_eq!(last.receipt_hash, last.compute_hash());
-    assert_eq!(verdict["receipt_hash"], last.receipt_hash.to_string());
+    assert_eq!(ReceiptV2::decode(&last.encode()).as_ref(), Ok(last));
+    assert_eq!(verdict["receipt_hash"], last.receipt_hash().to_string());
     Checked {
         verdict,
         receipts: after,
@@ -1360,16 +1359,13 @@ fn ledger_backed_check_denies_a_profiled_chain_without_charging_it() {
                 "{shown}"
             );
             for receipt in &checked.receipts {
-                assert!(matches!(receipt.verdict, Verdict::Deny { .. }));
-                assert_eq!(receipt.chain_ids, ids);
+                let receipt = receipt.receipt().as_v2().unwrap();
+                assert!(matches!(receipt.verdict(), VerdictV2::Deny(_)));
+                assert_eq!(receipt.charges(), []);
+                assert_eq!(receipt.chain_ids(), ids);
             }
             let last = checked.receipts.last().unwrap();
-            assert_eq!(
-                last.verdict,
-                Verdict::Deny {
-                    reason: shown.into()
-                }
-            );
+            assert_eq!(last.reason(), Some(shown));
         }
     }
     // With trusted context the very same grants and request are permitted offline.
@@ -1544,12 +1540,12 @@ fn legacy_checks_reproduce_the_frozen_verdicts_and_receipts() {
     let send = request("mail.send", "mailbox/dispatch", size);
     let agent = actor(1).key_id().to_string();
     let trials = [
-        (send, NOON, "", "361c998c19b41f9fa1e22ad956ce911aa299c37e7994f8f3312ecb4d09a4aff8"),
-        (request("mail.archive", "mailbox/dispatch", size), NOON, "hop 0: action 'mail.archive' not allowed", "00af97515def19db0e4c3438286fd5e8acb158dad73a427af6d29438537ced6f"),
-        (request("mail.send", "mailbox/support", size), NOON, "hop 1: resource 'mailbox \"mailbox/support\"' not matched", "dc2915bea64db5fa60b30d83d579b722e5963f9304a86183a6964ae51e2b7e73"),
-        (request("mail.send", "mailbox/dispatch", "{\"message.size\":65}"), NOON, "hop 0: predicate on 'message.size' failed for value 65", "bf34e15d0c6607a80685a0e95be3adcead926e64b007cef86a9e0311e4dd553d"),
-        (request("mail.send", "mailbox/dispatch", "{}"), NOON, "hop 0: missing required verified fact 'message.size'", "e7654de61a22d6cb8f9d8da490b32d29dce6e4acd59baa76d87e9d139a2f0e52"),
-        (send, END, "hop 0: timestamp 1795723200 outside anchor proof validity window [1795687200..1795723200)", "74efa7ca508fe7d084a6e965fe0c97fb00b2d8e94bbbfe4f3529803f77c9095d"),
+        (send, NOON, "", "c100574736c78947e8bbfb4f0e2eb56f1fa341f90b5380fc87ff963acb0348f4"),
+        (request("mail.archive", "mailbox/dispatch", size), NOON, "hop 0: action 'mail.archive' not allowed", "d97731acb76a9c78b088582f116b317fc95e2404c83bb5e232e178b550044890"),
+        (request("mail.send", "mailbox/support", size), NOON, "hop 1: resource 'mailbox \"mailbox/support\"' not matched", "5ddf32f718e72e5009d0fc9f8a53080c7ae967dcccb3c79d80a52091a5681c30"),
+        (request("mail.send", "mailbox/dispatch", "{\"message.size\":65}"), NOON, "hop 0: predicate on 'message.size' failed for value 65", "9f53c765d315c77386c7fb64a741a36414cbf7d2ec60a19119f830f473da02d5"),
+        (request("mail.send", "mailbox/dispatch", "{}"), NOON, "hop 0: missing required verified fact 'message.size'", "a225db6a5f0b9519828622997f9148098084a9ed3fcfe17eaafbe60cad1f1fdb"),
+        (send, END, "hop 0: timestamp 1795723200 outside anchor proof validity window [1795687200..1795723200)", "e511604b88b472744431f5a8bb4710faf88b1b9b480d02a986cc556daebe696d"),
     ];
     for (i, (request, now, reason, hash)) in trials.iter().enumerate() {
         let ledger = format!("frozen{i}.db");
@@ -1583,7 +1579,7 @@ fn legacy_checks_reproduce_the_frozen_verdicts_and_receipts() {
             .list_receipts()
             .unwrap();
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].receipt_hash.to_string(), hash);
+        assert_eq!(receipts[0].receipt().receipt_hash().to_string(), hash);
     }
 }
 
