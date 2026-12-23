@@ -5,15 +5,15 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 ## Scope and stories
 
 - [X] All six stories have a priority, a Given/When/Then example and failure cases, and each owns its own requirements and success criteria.
-- [X] The non-goals bound the change: no change to authorization, charging rules, mandate language or v2 receipt bytes, and no replay, new witnessing, recovery of historical amounts, automatic recovery of an interrupted write, rebuilding of a lost ledger or protection against someone who can delete the retained checkpoint copies.
-- [X] All three operator rulings of 2026-12-22 are recorded with their consequences, and the other answers and the planning choices made under the rulings are marked as not operator approvals.
-- [X] The assumptions are numbered R1 to R18 and name main d02429f as the planning revision, the rechecks against the merged HF-105 and HF-107 and against HF-101 and HF-909 are recorded, each assumption that HF-910 can change is paired with what to recheck and each other unmerged story has its own recheck list.
+- [X] The non-goals bound the change: no change to authorization, charging rules, mandate language or v2 receipt bytes apart from the one refusal code of FR-032, no change to HF-108's policy format, rules, causes or startup refusals, no policy identity in a receipt, and no replay, new witnessing, recovery of historical amounts, automatic recovery of an interrupted write, rebuilding of a lost ledger or protection against someone who can delete the retained checkpoint copies.
+- [X] All three operator rulings of 2026-12-22 on this story and HF-108's ruling on the explicit choice are recorded with their consequences, and the other answers and the planning choices made under the rulings are marked as not operator approvals.
+- [X] The assumptions are numbered R1 to R19 and name the HF-108 commit 6264fec, which is not on main, as the planning revision, the rechecks against the merged HF-101, HF-105, HF-106, HF-107, HF-108 and HF-909 are recorded, each assumption that HF-910 can change is paired with what to recheck and each other unmerged story has its own recheck list.
 
 ## Functional requirements
 
-- [X] FR-001 names the receipt version for permits and both kinds of denial and the four effects that take place together against one ledger state.
+- [X] FR-001 names the receipt version for permits, both kinds of denial and policy refusals, and the effects, the policy ruling among them, that take place together against one ledger state.
 - [X] FR-002 fixes the counter change per distinct mandate and declared sum, including a declared zero, and an unchanged result for every denial.
-- [X] FR-003 limits unchanged verdicts, first refusal, reason text and typed errors to the new format, keeps the merged evidence-binding refusal ahead of any change and names the added refusals and outcomes: FR-013, FR-021, FR-026, FR-027 and FR-029.
+- [X] FR-003 limits unchanged verdicts, first refusal, reason text and typed errors, HF-108's causes, their order and its startup refusals included, to the new format, keeps the merged evidence-binding refusal ahead of any change and names the added refusals and outcomes: FR-013, FR-021, FR-026, FR-027 and FR-029.
 - [X] FR-004 states where each expected total comes from, requires equality in both directions and separates a missing row from a stored zero and requires a reason exactly on denials.
 - [X] FR-005 lists the histories that audit refuses and requires one snapshot with no writes.
 - [X] FR-006 gives a comparable result: track-record counts do not depend on the receipt version.
@@ -21,7 +21,7 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-008 lists what is preserved and forbids re-encoding, backfill and estimates.
 - [X] FR-009 names the contents of the coverage boundary, its tamper evidence and the later sum check.
 - [X] FR-010 states the report contents, the label for carried sums, the bans on showing unavailable history as zero and on claiming full reconciliation over partial history, and how an amount that cannot be represented is reported.
-- [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal, with the database-header fields that they also move and that need not return. It covers every earlier revision, while SC-009 demonstrates three of them.
+- [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal, with the database-header fields that they also move and that need not return. It covers every earlier revision, while SC-009 demonstrates four of them.
 - [X] FR-012 requires a typed reason, unchanged bytes and a warning that new-ledger usage starts at zero.
 - [X] FR-013 defines the new-ledger default, one typed refusal with the exact command, no automatic transition, what the command says when only the strict rule rejects a batch-witnessed log and continued read-only audit, and requires the upgrade warning before the first build or install step on each of eight named pages.
 - [X] FR-014 requires the caller's reason text under the receipt's tamper evidence and checkpoint coverage without changing frame bytes.
@@ -41,18 +41,24 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-028 requires documentation of the way out, of the step for a log moved aside on purpose, of the step for an unpublished file that repair cannot read and of each limit that remains, from deleted copies to revocations that no record covered. Both manual procedures correct permissions first, bounded by the log's access, and the way out names the transition of a ledger that is still in the old format.
 - [X] FR-029 refuses before commit, with a typed error and nothing changed, where a name beside the log cannot be created, applies the same to the transition, requires the documented limits, the names that stop witnessing and a rename that leaves no file behind and exempts unwitnessed writes.
 - [X] FR-030 bounds the access of every new file beside the log by the log's own, says what happens where owner or group cannot be set, where an access list exists or cannot be ruled out and where no log exists, names its one exception, a list that applies apart from the mode bits, and what the documentation must then state, and forbids widening access to get past an unreadable file.
+- [X] FR-031 requires one serialized evaluation with and without a policy, one gate ruling, a policy that can only turn a permit into a denial, the same layout, unpublished-record and lost-record refusals for both and the same anchoring step and record for an admitted permit.
+- [X] FR-032 fixes the refusal code, the empty charge set, whose evidence digest the record carries, where the policy identity, tenant and cause are kept and which hash covers them, the unchanged bytes of every other receipt and the limits that documentation must state.
+- [X] FR-033 orders HF-108's choice before the ledger is opened, requires no created or changed file on a bad choice whatever the ledger's state and names the operations that take no choice.
+- [X] FR-034 keeps the captured steps unchanged, gives the comparison that replaces the printed hashes and allows one of two observable protections against replacing the capture, of which design chose the refusal.
+- [X] FR-035 requires a one-line layout refusal with no unquoted path from every program that opens a ledger, a choice between fixing and recording every other open error and a documented descriptor limit with its error.
+- [X] FR-036 limits the corrections in HF-108's records to the listed statements, keeps everything else there and requires each edited or revision-naming page to be true at the delivered revision.
 
 ## Success criteria
 
-- [X] SC-001 names the fixture variety and exact per-mandate totals before and after a restart in another process, with unchanged counters on denial.
+- [X] SC-001 names the fixture variety, the policy refusal among the denial classes, and exact per-mandate totals before and after a restart in another process, with unchanged counters on denial.
 - [X] SC-002 fixes the minimum trials, writer count and both storage media, and keeps every storage refusal visible without retry.
 - [X] SC-003 names the failure points, the prior record count, tip, counters and checkpoint log that must remain without a later write, and the repair needed when a staged record is left.
 - [X] SC-004 pairs each alteration with an integrity error, an unchanged file and an unaltered control, so a missing check is detectable. The two reason cases isolate the presence rule.
-- [X] SC-005 uses the locked gates for both feature sets and the line and branch coverage of the house rules, keeps every existing test, assertion and timeout, requires each restated expectation to check at least as much and to be listed, and records a failure outside the story with its owner.
+- [X] SC-005 uses the locked gates for both feature sets and the line and branch coverage of the house rules, keeps every existing test, assertion and timeout, requires each restated expectation, the HF-108 comparison among them, to check at least as much and to be listed, separates the HF-108 choice as a setup step, and records a failure outside the story with its owner.
 - [X] SC-006 names the fixture classes, including write-ahead-log mode and a boundary at position 0, the preserved and reported values, unavailable v1 evidence and a committed amount that cannot be represented.
 - [X] SC-007 covers interruption at each step, repetition, a failing source and writer races, with only the prior or completed state allowed, and both witness policies.
 - [X] SC-008 names the three pre-revocation files and compares their published digests after every attempt.
-- [X] SC-009 names the three earlier programs, built from the planning revision, 77b81c18d and 04f08b8, their order and what stays unchanged after each. The other earlier revisions are recorded as not demonstrated.
+- [X] SC-009 names the four earlier programs, built from the planning revision, a5c4eb9, 77b81c18d and 04f08b8, the choice the first needs, their order and what stays unchanged after each. The other earlier revisions are recorded as not demonstrated.
 - [X] SC-010 fixes the envelope pair shapes, orders, assignments, target kinds and decision points relative to the cutoffs, and uses an independently written oracle.
 - [X] SC-011 requires a control that fails on a skipped observation with an unchanged verdict, a review of the two-parent diff and a rerun on the delivered revision.
 - [X] SC-012 requires failure after recomputed local hashes and removed covered records, with old checkpoints still verifying, and the ledger tip in every new-format record, with a case where a revocation-only record omits it.
@@ -69,3 +75,6 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] SC-023 proves both ways out, the one on an old-format ledger with its transition included, the moved log with its copies, the step for an unreadable unpublished file, a ledger with many copies and the documentation that the refusals point to.
 - [X] SC-024 fixes both sides of the ledger name limit and of a host's own log name limit, the unchanged rows, log and directory after the refusal, the tested documented limit, the documented ranges of names now refused and rename and two controls that must fail.
 - [X] SC-025 compares the access of each kind of new file at two log modes and after three operations, gives the cases where an access list exists or cannot be ruled out and where no log exists yet, says which rules are tested as rules, requires an unreadable file to refuse until its mode is restored, checks the documented permission step, account requirement and access-list exception and reports what one account cannot exercise.
+- [X] SC-026 names the surfaces, the record, code, charge, counters, reason, evidence digest and checkpoint results, the shared receipt of two policies and two tenants, the changed reason before and after rehashing, the admitted case and the unpinned refusals with unchanged files.
+- [X] SC-027 requires the byte-unchanged capture, a matching rebuilt hash for each step in both modes, two controls that must fail, the protection wherever the script is documented, a bounded difference of the HF-108 records and a reading of each revision-naming page.
+- [X] SC-028 fixes the ledger states, a path with a line break, the listed commands, unchanged files, HF-108's refusal for a bad choice, a control that must fail and the documentation check. Its list omits transition-ledger and repair-checkpoint, which FR-035 also covers; the task list adds both to the proof on a pre-revocation copy.
