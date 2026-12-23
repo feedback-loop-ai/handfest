@@ -30,7 +30,11 @@ grep -Fx "> Keep Handfest's own P-256 verifier for v0.1. Do not describe it as i
 grep -Fx 'The decision is for one release, v0.1. It closes no gap, accepts no library and is no evidence that the verifier is correct.' "$record"
 test "$(grep -c '^Owner decision' "$record")" = 1
 git grep -niE 'not made|not yet (made|decided)|decision[^.]*(pending|open)' -- "$record" "$packet" specs/068-hf-106 || true
-test "$(grep -cE '^[0-9a-f]{64}  ' "$packet")" = 41
+listed() {
+  awk '/^```sh packet:reviewed-files /{inside=1; next} /^```$/{inside=0} inside' "$packet" |
+    grep -E '^[0-9a-f]{64}  '
+}
+test "$(listed | wc -l)" = 41
 git grep -nE '(29|30) (reviewed )?(files|paths)' -- "$record" "$packet" specs/068-hf-106 || true
 git grep -niE 'tasks (are|remain) (all )?(open|done)|all (delivery )?tasks' -- specs/068-hf-106/tasks specs/068-hf-106/checklists || true
 ```
@@ -42,7 +46,11 @@ base=0be4a6717802d36d081f94afcf433a07ac9ec063
 docs='docs/reference/p256-dependency-decision.md docs/reference/p256-review-packet.md'
 git diff --exit-code "$base" HEAD -- crates Cargo.toml Cargo.lock deny.toml rust-toolchain.toml clippy.toml .github
 git diff --name-only "$base" HEAD
-grep -E '^[0-9a-f]{64}  ' docs/reference/p256-review-packet.md | while read -r digest path; do
+listed() {
+  awk '/^```sh packet:reviewed-files /{inside=1; next} /^```$/{inside=0} inside' docs/reference/p256-review-packet.md |
+    grep -E '^[0-9a-f]{64}  '
+}
+listed | while read -r digest path; do
   test "$(git show "$base:$path" | sha256sum | cut -d' ' -f1)" = "$digest" || echo "differs from base: $path"
 done
 for doc in $docs; do
@@ -52,7 +60,7 @@ for doc in $docs; do
 done
 git diff -U0 "$base" HEAD | grep '^+' |
   grep -nE '/[h]ome/|/[U]sers/|[.]brokkr/[s]tate|BEGIN [A-Z ]*PRIVATE [K]EY|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' || true
-grep -nE '\|[[:space:]]*\|' $docs || true
+awk 'FNR == 1 {fence=0} /^```/{fence=!fence; next} !fence && /^\|/ && /\|[[:space:]]*\|/ {print FILENAME ":" FNR ": " $0}' $docs
 grep -niE 'audit|review|tested|verified' $docs
 ```
 
@@ -82,8 +90,9 @@ The last command fails on this workspace for the duplicated names and, as the pr
 - The runner tests pass under both umasks, including the inventory check, the linked parent directory, each dropped digest line, each damaged decision, every damaged clone and the restored one.
 - The three decision lines are found once and the other `test` commands succeed. Read each hit of the three searches: none may state that the decision is open or unmade today, give another file count for the present packet or state a completion state. A hit that describes earlier history, or that is the search text itself, is not a finding.
 - The scope diff is silent. The name list holds only the four delivery paths and files under `specs/068-hf-106/`.
+- The count and the digest loop read only the `reviewed-files` block. The network blocks hold other checksum lines, for downloads.
 - The digest loop and the link loop are silent.
 - The excluded-content scan shows nothing except algorithm names ending in `@openssh.com` and the scan's own text. Read each hit. Also read every added line for names, addresses and draft review text, because a pattern cannot find them all.
-- The empty-cell search shows nothing.
+- The empty-cell search shows nothing. It reads table rows only, not commands in fences.
 - Read every hit of the last search: no internal result is called an audit, the verifier is never called independently reviewed, and each unverified claim cites its command or source.
 - Format, Clippy and all tests pass. Record each result, including a failure, with revision, umask and temporary-file location. A gate that cannot run is reported as not run. With temporary files on disk the inherited ledger tests may fail. Record that as observed, without a rerun that replaces it.
