@@ -153,7 +153,14 @@ Run the self-contained, zero-network deterministic suites from the repository ro
 ```bash
 ./plugins/tests/test-hooks.sh
 python3 -I ./plugins/tests/test-installed-guidance.py
+python3 -I ./plugins/tests/test-installed-reader.py
+python3 -I ./plugins/tests/test-installer-refusals.py
+python3 -I ./plugins/tests/test-reserved-record.py
+python3 -I ./plugins/tests/test-operator-reader.py
 python3 -I ./plugins/tests/test-operator-handoffs.py
+python3 -I ./plugins/tests/test-operator-setup.py
+python3 -I ./plugins/tests/test-operator-adoption.py
+python3 -I ./plugins/tests/test-operator-placement.py
 ```
 
-The first command also runs the other two. They write only to temporary directories, use synthetic keys and start no signer, service or client.
+The first command also runs all the others, one after another. They write only to temporary directories, use synthetic keys and start no signer, service or client.
