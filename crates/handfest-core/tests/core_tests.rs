@@ -136,6 +136,12 @@ fn cnl_escapes_timestamps_and_error_rejections() {
     expected_ast.canonicalize();
     assert_eq!(parse_canonical(&canon).unwrap(), expected_ast);
 
+    // A selector displays as its `ON` clause spells it, so a reader never escapes it again.
+    let selector = ResourceSel::new("repo", r#"a"b\c/*"#).unwrap();
+    assert_eq!(selector.to_string(), r#"repo "a\"b\\c/*""#);
+    let quoted = canon.replace("account \"acct-*\"", &selector.to_string());
+    assert_eq!(parse_canonical(&quoted).unwrap().on(), [selector]);
+
     assert_eq!(format_rfc3339_utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(parse_rfc3339_utc("1970-01-01T00:00:00Z").unwrap(), 0);
     assert_eq!(

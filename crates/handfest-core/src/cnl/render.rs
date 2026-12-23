@@ -1,10 +1,11 @@
 //! Canonical WYSIWYS renderer shared by `HANDFEST v1` mandates and revocation statements.
 
 use alloc::string::String;
-use core::fmt::Write;
+use core::fmt::{self, Write};
 
 use crate::ast::{
-    format_rfc3339_utc, ActorDecl, AstError, HandfestAst, Predicate, PredicateOp, Quota, Scalar,
+    format_rfc3339_utc, ActorDecl, AstError, HandfestAst, Predicate, PredicateOp, Quota,
+    ResourceSel, Scalar,
 };
 use crate::MANDATE_VERSION;
 
@@ -50,9 +51,7 @@ pub fn render_canonical(ast: &HandfestAst) -> String {
         if i > 0 {
             out.push_str(", ");
         }
-        out.push_str(sel.kind());
-        out.push(' ');
-        write_quoted(&mut out, sel.pattern());
+        let _ = write!(out, "{sel}");
     }
     out.push('\n');
 
@@ -69,6 +68,15 @@ pub fn render_canonical(ast: &HandfestAst) -> String {
     }
 
     out
+}
+
+/// Displays the selector exactly as the `ON` clause of the canonical text spells it.
+impl fmt::Display for ResourceSel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut pattern = String::new();
+        write_quoted(&mut pattern, self.pattern());
+        write!(f, "{} {pattern}", self.kind())
+    }
 }
 
 /// Writes an escaped double-quoted string literal.

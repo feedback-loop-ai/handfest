@@ -5,9 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use handfest_anchors::{format_actor_kind, parse_actor_kind, parse_assurance};
-use handfest_core::ast::{
-    parse_rfc3339_utc, HandfestAst, KeyId, MandateId, Quota, ResourceSel, ScalarKind,
-};
+use handfest_core::ast::{parse_rfc3339_utc, HandfestAst, KeyId, MandateId, Quota, ScalarKind};
 use handfest_core::gate::VerifiedMandate;
 use handfest_core::profile::{
     is_reviewable_line, is_reviewable_text, ProfileDefinition, ProfileDigest, ProfileRef,
@@ -182,14 +180,13 @@ type Coordinate = (usize, usize);
 /// follows as its own occurrence.
 fn members(words: &str, ast: &HandfestAst) -> BTreeMap<Coordinate, String> {
     let mut members = BTreeMap::new();
-    let unit = if ast.max_hops() == 1 { "hop" } else { "hops" };
-    let budget = format!("DELEGATION max {} {unit}", ast.max_hops());
-    members.insert((0, 0), budget);
+    let budget = words.lines().find(|line| line.starts_with("DELEGATION "));
+    members.insert((0, 0), budget.unwrap_or_default().to_string());
     for (index, action) in ast.allow().iter().enumerate() {
         members.insert((1, index), format!("ALLOW {action}"));
     }
     for (index, resource) in ast.on().iter().enumerate() {
-        members.insert((2, index), format!("ON {}", selector(resource)));
+        members.insert((2, index), format!("ON {resource}"));
     }
     // The canonical text puts every predicate and quota on a line of its own after ON.
     let restrictions = words.lines().skip_while(|line| !line.starts_with("ON "));
@@ -203,14 +200,6 @@ fn members(words: &str, ast: &HandfestAst) -> BTreeMap<Coordinate, String> {
         members.insert((3 + index, 0), format!("{clause} {term}"));
     }
     members
-}
-
-fn selector(resource: &ResourceSel) -> String {
-    let pattern = resource
-        .pattern()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    format!("{} \"{pattern}\"", resource.kind())
 }
 
 /// Why a mapping array does not describe the change from source to replacement.
@@ -503,13 +492,12 @@ fn write_definition(out: &mut String, definition: &ProfileDefinition, ast: &Hand
     }
     for (index, resource) in ast.on().iter().enumerate() {
         let declared = &definition.resources()[resource.kind()];
-        let scope = selector(&declared.id_scope);
         let _ = write!(
             out,
-            "  [2.{index}] ON {}\n    {}: {} (scope {scope})\n",
-            selector(resource),
+            "  [2.{index}] ON {resource}\n    {}: {} (scope {})\n",
             resource.kind(),
-            declared.meaning
+            declared.meaning,
+            declared.id_scope
         );
     }
     let sums = ast.limits().iter().filter_map(|quota| match quota {

@@ -667,7 +667,14 @@ fn scalar_spellings_are_exact_while_the_policy_map_keeps_its_aliases() {
         let registry = build_pinned(&body).unwrap();
         let definition = registry.resolve(&pin("ops.v1", body.as_bytes())).unwrap();
         assert_eq!(definition.facts()["m.flag"].kind, kind);
-        assert!(build_pinned(&declared(alias)).is_err());
+        let refused = declared(alias);
+        assert_eq!(
+            build_pinned(&refused).unwrap_err(),
+            ProfileRegistryError::InvalidDefinition {
+                reference: pin("ops.v1", refused.as_bytes()),
+                source: DefinitionError::ScalarType,
+            }
+        );
         for accepted in [spelling, alias] {
             policy(accepted).unwrap_or_else(|err| panic!("{accepted}: {err}"));
         }

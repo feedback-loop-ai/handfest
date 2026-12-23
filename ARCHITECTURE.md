@@ -1,6 +1,6 @@
 # Handfest Engineering Architecture
 
-Engineering overview of the 9-crate Rust workspace on `main` (`0be4a67`). The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
+Engineering overview of the 9-crate Rust workspace on `main` (`0be4a67`), with the `profile-preflight` command that HF-201 added. The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
 
 ---
 

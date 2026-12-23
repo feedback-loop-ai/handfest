@@ -681,6 +681,11 @@ fn authentic_revocations_decide_the_offline_gate_from_every_source() {
         let stranger = statement(target, 0x44, hour(20), hour(38));
         let id = early.ast.try_revocation_id().unwrap();
         assert_eq!(id, late.ast.try_revocation_id().unwrap());
+        let subject = match target {
+            RevocationTarget::Mandate(id) => format!("mandate {id}"),
+            RevocationTarget::Key(key) => format!("key {key}"),
+        };
+        let refusal = Err((format!("hop {hop}: {subject} revoked by {id}"), None));
         let decide = |sources: [&[_]; 2], now| {
             let mut trial = Trial::new(
                 &chain,
@@ -714,17 +719,11 @@ fn authentic_revocations_decide_the_offline_gate_from_every_source() {
             assert_eq!(decide(source, hour(22) - 1), Ok(()));
             // Onset is inclusive and outlives the statement's own proof window.
             for now in [hour(22), hour(24), hour(36)] {
-                let (reason, refusal) = decide(source, now).unwrap_err();
-                assert_eq!(refusal, None);
-                let position = format!("hop {hop}");
-                assert!(
-                    reason.contains(&position) && reason.contains(&id.to_string()),
-                    "{reason}"
-                );
+                assert_eq!(decide(source, now), refusal);
             }
         }
         assert_eq!(decide([&[&late], &[&stranger]], hour(26) - 1), Ok(()));
-        assert!(decide([&[&late], &[&stranger]], hour(26)).is_err());
+        assert_eq!(decide([&[&late], &[&stranger]], hour(26)), refusal);
         assert_eq!(decide([&[&stranger], &[]], hour(36)), Ok(()));
     }
 }

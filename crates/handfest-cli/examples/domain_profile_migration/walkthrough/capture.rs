@@ -306,6 +306,10 @@ mod tests {
         fs::read_dir(dir.path()).unwrap().next().is_none()
     }
 
+    fn refusal<T: std::fmt::Debug>(result: io::Result<T>) -> String {
+        result.unwrap_err().to_string()
+    }
+
     /// Accepts `space` bytes and then fails like a full device.
     struct Full {
         space: usize,
@@ -340,16 +344,16 @@ mod tests {
         let path = dir.file(index).path().to_path_buf();
         dir.file(index).check().unwrap();
         chmod(&path, 0o640);
-        dir.file(index).check().unwrap_err();
+        assert_eq!(refusal(dir.file(index).check()), "private file attributes");
         chmod(&path, 0o600);
         fs::hard_link(&path, dir.path().join("two")).unwrap();
-        dir.file(index).check().unwrap_err();
+        assert_eq!(refusal(dir.file(index).check()), "private file attributes");
         fs::remove_file(dir.path().join("two")).unwrap();
         dir.file(index).check().unwrap();
         fs::rename(&path, parent.path().join("moved")).unwrap();
         File::create(&path).unwrap();
         chmod(&path, 0o600);
-        dir.file(index).check().unwrap_err();
+        assert_eq!(refusal(dir.file(index).check()), "private file attributes");
     }
 
     #[test]
@@ -369,8 +373,8 @@ mod tests {
 
         let opened = File::open(&path).unwrap();
         confirm_opened(&opened, &good).unwrap();
-        let error = confirm_opened(&opened, &stranger).unwrap_err();
-        assert_eq!(error.to_string(), "signer input changed");
+        let changed = confirm_opened(&opened, &stranger);
+        assert_eq!(refusal(changed), "signer input changed");
     }
 
     #[test]
@@ -379,9 +383,11 @@ mod tests {
         let input = tempfile::NamedTempFile::new().unwrap();
         dir.capture_signer(input.path(), "first").unwrap();
         dir.owner += 1;
-        dir.capture_signer(input.path(), "second").unwrap_err();
+        let second = dir.capture_signer(input.path(), "second");
+        assert_eq!(refusal(second), "private file attributes");
         // The stream files of a child are checked at their creation alone.
-        dir.create_file("stream").unwrap_err();
+        let stream = dir.create_file("stream");
+        assert_eq!(refusal(stream), "private file attributes");
         assert_eq!(dir.files.len(), 3);
         dir.remove().unwrap();
         assert!(is_empty(&parent));
@@ -394,7 +400,8 @@ mod tests {
         fs::write(&path, "kept").unwrap();
         let error = dir.create_file("taken").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        dir.remove().unwrap_err();
+        let error = dir.remove().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::DirectoryNotEmpty);
         assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
         assert!(!is_empty(&parent));
     }
@@ -424,7 +431,7 @@ mod tests {
         fs::create_dir(&path).unwrap();
         assert!(!dir.is_named());
         fs::rename(parent.path().join("moved/one"), path.join("one")).unwrap();
-        dir.remove().unwrap_err();
+        assert_eq!(refusal(dir.remove()), "private directory was replaced");
         assert!(path.join("one").exists());
     }
 

@@ -171,27 +171,32 @@ fn unprofiled_and_undecided_commands_never_open_the_catalog() {
     assert_eq!(result.unwrap(), ExitCode::SUCCESS);
     assert_eq!((trace.reads.len(), trace.signers), (0, 1));
 
-    for profile in [&option, &malformed] {
-        for args in [
-            vec!["verify", "absent"],
-            vec![
-                "sign",
-                "--mandate",
-                "absent",
-                "--key",
-                "absent",
-                "--valid-from",
-                "0",
-                "--valid-until",
-                "9",
-            ],
-            vec!["profile-preflight", "absent"],
-            vec!["profile-preflight", &drafts[0], &drafts[1]],
+    let (unread, unbound) = ("input_read_failed", "profile_binding_required");
+    let invalid = "profile_invalid_argument";
+    for (profile, unread, unbound) in [(&option, unread, unbound), (&malformed, invalid, invalid)] {
+        for (refusal, args) in [
+            (unread, vec!["verify", "absent"]),
+            (
+                unread,
+                vec![
+                    "sign",
+                    "--mandate",
+                    "absent",
+                    "--key",
+                    "absent",
+                    "--valid-from",
+                    "0",
+                    "--valid-until",
+                    "9",
+                ],
+            ),
+            (unread, vec!["profile-preflight", "absent"]),
+            (unbound, vec!["profile-preflight", &drafts[0], &drafts[1]]),
         ] {
             let mut args = args;
             args.splice(1..1, ["--profile", profile]);
             let (result, trace) = bench.run(&args);
-            assert!(result.is_err());
+            assert_eq!(code(result), refusal, "{args:?}");
             assert_eq!((trace.reads.len(), trace.signers), (0, 0), "{args:?}");
         }
     }

@@ -722,6 +722,23 @@ fn each_action_member_lists_all_its_matches_in_the_definition() {
 }
 
 #[test]
+fn a_selector_is_shown_as_the_signed_text_spells_it() {
+    let quoted = r#""feedback-loop-ai/a\"b\\c""#;
+    let mut hops = lists();
+    hops[0].source = edit(&hops[0].source, "\"feedback-loop-ai/*\"", quoted);
+    hops[0].draft = edit(&hops[0].draft, "\"feedback-loop-ai/*\"", quoted);
+    let scope = r#""feedback-loop-ai/a\"b\\*""#;
+    let review = Bench::with(hops, &edit(DEFINITION, "\"feedback-loop-ai/*\"", scope)).accepted();
+    let [from, to] = ["[2.0] ON repo", "[2.1] ON repository"].map(|on| format!("{on} {quoted}"));
+    for expected in [
+        shown(&from, &to, "hosted repositories"),
+        format!("  {to}\n    repository: One hosted repository (scope repository {scope})\n"),
+    ] {
+        assert!(review.contains(&expected), "{expected}\n{review}");
+    }
+}
+
+#[test]
 fn every_restricted_field_is_shown_with_its_declared_type() {
     let facts = "\"facts\": {";
     let more = r#""facts": {

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use handfest_core::ast::{ActorDecl, Decimal, HandfestAst, KeyId, MandateId, Scalar};
+use handfest_core::ast::{
+    ActorDecl, AstError, Decimal, HandfestAst, KeyId, MandateId, Quota, Scalar,
+};
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::evidence::{
     attach_mandate, seal_mandate_evidence, AuthenticatedClaims, CheckedMandateEnvelopeView,
@@ -10,8 +12,9 @@ use handfest_core::evidence::{
 };
 use handfest_core::gate::{
     authorize, authorize_profiled, authorize_v2, authorize_v2_with_revocations,
-    authorize_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot, RevocationSnapshot,
-    VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
+    authorize_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot,
+    RevocationProofError, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
+    VerifiedRevocation,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
@@ -600,8 +603,11 @@ fn every_signed_restriction_refuses_at_its_own_hop_with_its_own_code() {
             }
         }
     }
-    assert!(
-        handfest_core::ast::Quota::sum(Decimal::parse("-1.00").unwrap(), "USD", "a.b").is_err()
+    assert_eq!(
+        Quota::sum(Decimal::parse("-1.00").unwrap(), "USD", "a.b"),
+        Err(AstError::InvalidQuota(
+            "sum quota bound must be non-negative".into()
+        ))
     );
     // No signed limit reaches this code, so only its spelling can be checked.
     assert_eq!(
@@ -1221,7 +1227,11 @@ fn profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge
     // An envelope that fails admission never reaches a snapshot.
     let mut forged = revocation(1, RevocationTarget::Key(key(1)), 1_000, 1_000, 2_000);
     forged.proof.signer_key = key(5);
-    assert!(RevocationSnapshot::new().insert(forged).is_err());
+    let mismatch = RevocationProofError::SignerMismatch {
+        proof_key: key(5),
+        by_key: key(1),
+    };
+    assert_eq!(RevocationSnapshot::new().insert(forged), Err(mismatch));
 }
 
 #[test]
