@@ -4,9 +4,9 @@
 
 Add a `WaitGate` in `handfest-pep` beside the resource gate. It owns one `ResourceGate` and a table of open registrations in memory. Every delivery and handoff runs the resource gate's own order, and one added step judges the committed inputs again with the core function `authorize_resource` before the use. An idle check judges with `screen_resource` on a reading of the stored revocations that takes no exclusive lock. There is no core code change, ledger schema change, receipt field, refusal code, dependency, thread or network access. [Specification](spec.md) · [Alternatives](research.md) · [Data](data-model.md) · [Interfaces](contracts/README.md) · [Proof](quickstart.md)
 
-This revision follows the amended specification: the ending on a standing refusal at step 6, the clocks read after a source's answer, the report of every ending and a check during a source outage. It also closes three gaps of the first design: a panic in a handoff before the gate was asked left it open, an ending could be lost in a panic, and a check had one field for two failures. The [task list](tasks/handfest.md) follows the first design and is for the tasks phase to renew.
+This revision follows the amended specification: the ending on a standing refusal at step 6, the clocks read after a source's answer, the report of every ending and a check during a source outage. It also closes three gaps of the first design: a panic in a handoff before the gate was asked left it open, an ending could be lost in a panic, and a check had one field for two failures. A later revision, after the tasks phase returned the design, adds three restatements to the [table of false sentences](#sentences-and-comments-that-this-story-makes-false) and states where a check reads the clocks before it asks the source. It changes no behavior, interface or task path.
 
-Source was read at `a5e5e6f`, whose files outside this change directory are those of the base `0c6879fb957f544b66edcb10811ffd7184ab5341`. This phase has no Cargo toolchain (`cargo` is not found), so no statement here is a build or test result. No requirement defect was found. The design needs no operator decision under the commission's stop rule, because it changes no schema, receipt field or evidence byte.
+Source was read at `a5e5e6f` and searched again at `a5a7733`. Outside this change directory both hold the files of the base `0c6879fb957f544b66edcb10811ffd7184ab5341`. This phase has no Cargo toolchain (`cargo` is not found), so no statement here is a build or test result. No requirement defect was found. The design needs no operator decision under the commission's stop rule, because it changes no schema, receipt field or evidence byte.
 
 ### Current behavior (existing files)
 
@@ -76,7 +76,7 @@ The causes of step 6 are one pure function in `confirm.rs` that returns the repo
 **Check.**
 
 1. Read both clocks. A backward reading ends every entry, and the check reads nothing more. End lapsed entries.
-2. Read the stored revocations once through `StoredRevocationReader`, then ask the source once.
+2. Read the stored revocations once through `StoredRevocationReader`. Then read both clocks and ask the source once. This reading, taken just before asking, is the monotonic start of the answer's age.
 3. Read both clocks after both readings and apply step 1 to them. Judge the source's answer as in step 4 of a delivery and remember its revocations. A failed or refused answer is reported and stops nothing.
 4. If the stored revocations could not be read, report that and judge no entry.
 5. Else judge each open entry in memory with `screen_resource` on the stored and remembered revocations, at the wall time of step 3, with the blinding value that the server's closure supplies for it. A clear entry stays. A `ReceiptError` cannot arise for inputs that passed registration and is taken with the clear arm: a check permits nothing and the next delivery judges in full.
@@ -118,7 +118,7 @@ Cost: a delivery takes the same two exclusive transactions as a gate call. A che
 
 ### Sentences and comments that this story makes false
 
-Found by these searches, run again at `a5e5e6f` with the source of the base, over all tracked guides, references, architecture pages and source comments. `specs`, `backlog`, the papers and research pages are records and are left out; the product brief and review packet are under [stale documents](#stale-documents-left-alone).
+Found by these searches, run at `a5a7733` with the source of the base, over all tracked guides, references, architecture pages and source comments. `specs`, `backlog`, the papers and research pages are records and are left out; the product brief and review packet are under [stale documents](#stale-documents-left-alone).
 
 ```bash
 X=(':!specs' ':!backlog' ':!docs/paper' ':!docs/paper2' ':!docs/research' ':!docs/product-brief.md')
@@ -127,18 +127,25 @@ git grep -niE 'revok' -- '*.md' "${X[@]}" | grep -iE 'next|after|before|during|i
 git grep -niE 'takes effect|immediately|at once|next (request|call|decision)|no restart|hot.?reload' -- '*.md' '*.rs' "${X[@]}"
 git grep -niE 'a permit (is|means|shows|does not)|one (ledger )?transaction|each (method|call|decision) (is|runs)|load_revocations|inside (its|the) (exclusive )?transaction' -- '*.md' 'crates/*.rs' "${X[@]}"
 git grep -niE 'resource gate|ResourceGate|FactsUnavailable|added since' -- '*.md' 'crates/*.rs' "${X[@]}"
+git grep -niE 'source that fails|source fails' -- '*.md' 'crates/*.rs' "${X[@]}"
+git grep -niE 'one moment|transaction that records|recorded beside' -- '*.md' 'crates/*.rs' "${X[@]}"
 ```
 
 | File | Base text | Why, and the restatement |
 | --- | --- | --- |
 | core `gate/resource.rs`, module comment | "An enforcing ledger calls them inside its exclusive transaction, and a replay calls them again with the recorded inputs." | The wait gate also calls two of them outside a transaction. Add that it does so to end or to withhold and never to permit. |
+| core `gate/resource.rs`, comment of `ResourceState` (line 111) | "What one moment reads. An enforcing ledger reads it in the transaction that records the result." | Step 6 judges the committed usage and revocations at a later wall time and records nothing. Restate: "What one judgment reads. An enforcing ledger reads it in the transaction that records the result. A wait gate judges once more on the usage and revocations that this transaction read, at a later time, and records nothing." |
+| core `gate/resource.rs`, comment of `ResourceRefusal::reason` (line 83) | "The text recorded beside the receipt. It may quote the request's own identifiers." | A wait gate returns the refusal of step 6 in `Withholding::Judgment` and `EndCause::Unrecorded` and drops its receipt, so no ledger records that text. Restate: "The reason of this judgment. A ledger that records its receipt records this text beside it. It may quote the request's own identifiers." |
 | pep `facts.rs`, `FactsUnavailable` | "Grants that need no field are decided as if the source had answered, so this alone does not stop their permit." | True of the permit, no longer of every use. Add that a wait gate withholds the use. |
 | pep `lib.rs`, crate documentation | "and beside it the gate of a server that enforces profiled grants on its own resource" | The crate has a further entry point and clock. Add `WaitGate` and `MonotonicClock` to the lead and the list. |
 | [embedding guide](../../docs/guides/embedding-facts.md), section 9 outcomes | "**It can be a permit** \| As the receipt says \| Runs once after a permit" | Not so for a delivery. The row stays for single calls (the HF-203 check requires it); a sentence below the table states the wait gate's rule. |
+| [embedding guide](../../docs/guides/embedding-facts.md), section 9, the paragraph below the outcomes (line 217) | "so a source that fails does not stop them" | True of a single call, false of a wait gate delivery, which withholds (FR-010). State both: "so a source that fails does not stop a single call; a wait gate delivery is withheld, and its permit and charge stand". Keep the paragraph's first sentence, which the HF-203 check requires. `check-hf208-documents.py` requires the new words and refuses the base form. |
 | [`ARCHITECTURE.md`](../../ARCHITECTURE.md), section 4 lead | "and beside it a gate for servers that embed Handfest" | There are two entry points. Name the wait gate and add its item. |
 | [status page](../../docs/status.md), lead | "and the choice of one grant among several chains (HF-205) added since" | The list of added stories is short by one. Add HF-208. |
 
-The searches showed no other statement that becomes false. These gain an addition: `ARCHITECTURE.md` (section 3, the read used by a check; the crate table), the [security model](../../docs/security-model.md) (an item with the promises and limits), the [status page](../../docs/status.md) (a row), the [guides index](../../docs/guides/README.md) and [profile guide](../../docs/guides/domain-profiles.md) (a row each), the embedding guide (a new section 10) and ledger `resource.rs` (the clock bullet). The statement in [HF-203's contracts](../076-hf-203/contracts/README.md) that rechecks are not implemented is a record of that story and stays. Proposed `scripts/check-hf208-documents.py` requires the new statements and the absence of the base forms, with `--self-test`; proposed `docs/reference/wait-gate-delivery.md` records the evidence.
+The last two searches also hit sentences that stay true. The fact source sentences of `decide_profiled` and of the guide's section 2 speak of the decision, which a wait gate does not change. The [trust policy reference](../../docs/reference/trust-policy.md) says that the gate judges a policy again in the transaction that records the decision, which the resource gate still does; step 6 is a further judgment. Comments that speak of the receipt that a judgment seals stay true too, because step 6 seals one and drops it. The delivery records under `docs/reference` state what was observed of their own stories and are not restated.
+
+These searches, and a reading of the source comments on the resource gate, of the embedding guide's section 9 and of the architecture, security model and status entries that name the gate, showed no other statement that becomes false. That is not proof that none exists. These gain an addition: `ARCHITECTURE.md` (section 3, the read used by a check; the crate table), the [security model](../../docs/security-model.md) (an item with the promises and limits), the [status page](../../docs/status.md) (a row), the [guides index](../../docs/guides/README.md) and [profile guide](../../docs/guides/domain-profiles.md) (a row each), the embedding guide (a new section 10) and ledger `resource.rs` (the clock bullet). The statement in [HF-203's contracts](../076-hf-203/contracts/README.md) that rechecks are not implemented is a record of that story and stays. Proposed `scripts/check-hf208-documents.py` requires each new statement and refuses each base form that a restatement replaces, with `--self-test`; proposed `docs/reference/wait-gate-delivery.md` records the evidence.
 
 ### Recheck list
 
@@ -160,7 +167,7 @@ Each row is repeated on the tree that holds both changes, whichever merges first
 
 ### Order of work
 
-Commit each group when its tests pass: (1) the frozen-value test, run and filled **before** any source edit; (2) the ledger reader and contract bullet; (3) `run_order`, with every existing test unchanged; (4) time, limits, table and register; (5) delivery, handoff and step 6; (6) check; (7) example; (8) documents, check script, CLI ledger test, delivery record, coverage and guard trials.
+Commit each group when its tests pass: (1) the frozen-value test, run and filled **before** any source edit; (2) the ledger reader and contract bullet; (3) `run_order`, with every existing test unchanged; (4) time, limits, table and register; (5) delivery, handoff and step 6, with `Committed`, which arrives with step 6, its first reader; (6) check; (7) example; (8) documents, check script, CLI ledger test, delivery record, coverage and guard trials.
 
 ### Requirements
 
