@@ -6,7 +6,7 @@ use std::path::Path;
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
     authorize_v2_with_reason, build_denial_receipt_v2, check_receipt_timestamp, ActionRequest,
-    VerifiedMandate, VerifiedRevocation,
+    QuotaSnapshot, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::RevocationId;
@@ -15,7 +15,7 @@ use handfest_core::Verdict;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::audit::{reconcile_in_tx, LedgerSource};
-use crate::history::{entry_hash, load_tip};
+use crate::history::{entry_hash, load_tip, LedgerTip};
 #[cfg(test)]
 use crate::log_files::faults::{self, Step};
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
@@ -25,6 +25,9 @@ use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome,
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
 };
+
+#[path = "write_resource.rs"]
+mod resource;
 
 /// The row that a write inserted, by which a failed commit is looked up again.
 #[derive(Clone, Copy)]
@@ -115,17 +118,11 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let ruling = binding
                     .map_or_else(|| rule_unpinned(inputs), |policy| policy.authorize(inputs));
                 let receipt = &ruling.receipt;
-                let updates = compute_quota_updates(receipt.charges(), &usage)?;
                 let detail = match &ruling.verdict {
                     Verdict::Permit => None,
                     Verdict::Deny { reason } => Some(reason.as_str()),
                 };
-                let entry = append_decision(tx, receipt, detail, tip.entry_hash)?;
-                #[cfg(test)]
-                faults::check(Step::EntryInserted)?;
-                apply_quota_updates(tx, &updates)?;
-                #[cfg(test)]
-                faults::check(Step::CountersApplied)?;
+                let entry = append_and_charge(tx, receipt, detail, &tip, &usage)?;
 
                 let hash = *entry.entry_hash.as_bytes();
                 let guard = before_commit(pre_state, &ruling.verdict, receipt, hash, load_hashes)?;
@@ -369,14 +366,36 @@ fn append_denial(
     now: i64,
     reason: &str,
 ) -> Result<ReceiptV2, LedgerError> {
-    let invalid =
-        |err: &dyn fmt::Display| LedgerError::Integrity(format!("invalid denial receipt: {err}"));
     let tip = load_tip(tx)?;
-    check_receipt_timestamp(now).map_err(|err| invalid(&err))?;
+    check_receipt_timestamp(now).map_err(|err| invalid_receipt(&err))?;
     let receipt = build_denial_receipt_v2(chain_ids, request, now, tip.receipt_hash)
-        .map_err(|err| invalid(&err))?;
+        .map_err(|err| invalid_receipt(&err))?;
     append_decision(tx, &receipt, Some(reason), tip.entry_hash)?;
     Ok(receipt)
+}
+
+/// A denial that no receipt can carry, because of its time.
+fn invalid_receipt(err: &dyn fmt::Display) -> LedgerError {
+    LedgerError::Integrity(format!("invalid denial receipt: {err}"))
+}
+
+/// Appends a decision with its reason after `tip` and applies exactly the charges of its receipt
+/// to the `usage` it was judged on.
+fn append_and_charge(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    tip: &LedgerTip,
+    usage: &QuotaSnapshot,
+) -> Result<InsertedEntry, LedgerError> {
+    let updates = compute_quota_updates(receipt.charges(), usage)?;
+    let entry = append_decision(tx, receipt, detail, tip.entry_hash)?;
+    #[cfg(test)]
+    faults::check(Step::EntryInserted)?;
+    apply_quota_updates(tx, &updates)?;
+    #[cfg(test)]
+    faults::check(Step::CountersApplied)?;
+    Ok(entry)
 }
 
 /// Appends a frame with the reason of its own evaluation, linked to the entry before it.

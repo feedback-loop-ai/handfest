@@ -20,6 +20,7 @@ mod quotas;
 mod read_gate;
 mod reconcile;
 mod repair;
+mod resource;
 mod retained;
 mod revocations;
 mod schema;
@@ -72,6 +73,9 @@ pub use reconcile::{
 };
 pub use repair::{
     repair_checkpoint, RepairOutcome, RepairRefusal, RepairStatus, StagedRecordFault,
+};
+pub use resource::{
+    Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
 };
 pub use retained::{LostRecord, RetainedCopyFault};
 pub use revocations::StoredRevocation;
