@@ -183,8 +183,8 @@ impl<'a> Hold<'a> {
     /// Reads the label of the held run or of the front entry, or none where the store has none.
     pub(crate) fn platform(&self) -> Result<Option<String>, StoreFault> {
         (self.watcher)(Step::Observe)?;
-        let run = self.run().map(|run| &run.platform);
-        let label = run.or_else(|| self.front().map(|entry| &entry.platform));
+        let entry = self.front().map(|entry| &entry.platform);
+        let label = entry.or_else(|| self.run().map(|run| &run.platform));
         Ok(label.cloned().flatten())
     }
 
