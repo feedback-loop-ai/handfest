@@ -1,0 +1,14 @@
+{
+  "feature": "132-hf-909",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-anchors/tests/ssh_sk_tests.rs",
+        "docs/research/hf-909-ssh-sk-strict-verification-evidence.md"
+      ]
+    }
+  ]
+}
