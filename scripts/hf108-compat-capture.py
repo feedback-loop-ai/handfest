@@ -6,6 +6,10 @@ Usage: hf108-compat-capture.py <handfest binary> [extra check arguments...]
 Uses the public v1 grant fixture and one disposable ledger. Prints one JSON line per step with the
 verdict, reason, receipt hash and stored calls, after a fresh `handfest audit`. No key, approval or
 upstream action is used.
+
+The capture in crates/handfest-cli/tests/trust_compat_tests.rs holds the v1 hashes of the parent's
+program and must not be replaced. A program that records v2 receipts, as every one since HF-110
+does, is refused before any line is printed.
 """
 import hashlib
 import json
@@ -57,6 +61,15 @@ def calls_used(ledger):
         conn.close()
 
 
+def records_v2(ledger):
+    conn = sqlite3.connect(f"file:{ledger}?mode=ro", uri=True)
+    try:
+        table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'receipts_v2'"
+        return conn.execute(table).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
@@ -74,6 +87,9 @@ def main():
                 "--resource-kind", step["kind"], "--resource-id", step["resource"],
                 "--facts", json.dumps(step["facts"]), "--now", step["now"], *extra,
             ])
+            if number == 1 and ledger.exists() and records_v2(ledger):
+                raise SystemExit("this program records v2 receipts; the capture holds the parent's "
+                                 "v1 hashes and must not be replaced")
             if not result.stdout:
                 raise SystemExit(f"step {number}: no decision: {result.stderr.strip()}")
             decision = json.loads(result.stdout)

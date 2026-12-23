@@ -1,4 +1,3 @@
-use handfest_core::gate::authorize;
 use std::cell::RefCell;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -6,7 +5,8 @@ use std::time::Instant;
 use handfest_core::ast::{parse_rfc3339_utc, Scalar};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::envelope::RawEnvelopeFields;
-use handfest_core::gate::VerifiedAnchorProof;
+use handfest_core::gate::{authorize_v2, VerifiedAnchorProof};
+use handfest_core::receipt::VerdictV2;
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::revocation_auth::RevocationAuthError;
 use handfest_core::AssuranceLevel;
@@ -16,11 +16,16 @@ use crate::preflight::active_handle_count;
 #[cfg(unix)]
 use crate::preflight::{active_writer_count, defer_fd_for_test, deferred_fd_count};
 
+use rusqlite::TransactionBehavior;
+
+use crate::history::{load_tip, RecordedDecision};
+use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
+use crate::revocations::record_revocation_tx;
+use crate::write::append_decision;
+
 use super::*;
 
-#[path = "../tests/support/unverified_stand_in.rs"]
-mod unverified_stand_in;
-use unverified_stand_in::UnverifiedStandIn;
+use crate::test_common::UnverifiedStandIn;
 
 fn sample_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, VerifiedFacts, i64) {
     sample_chain_and_req_with_limit(10)
@@ -91,7 +96,7 @@ fn audit_snapshot_isolates_concurrent_writer_between_verify_and_track_record() {
         res.unwrap()
     });
 
-    let (verified, maybe_rec) = run_audit_tx(&ro.conn, Some(&req.actor_key), || {
+    let (verified, maybe_rec) = run_audit_tx(ro.source().unwrap(), Some(&req.actor_key), || {
         start_tx.send(()).unwrap();
         started_rx.recv().unwrap();
         assert!(
@@ -123,15 +128,18 @@ fn open_configures_delete_journal_full_sync_and_read_only_rejects_writes() {
 
     let mut writer = SqliteLedger::open(&db_path).unwrap();
     let mode: String = writer
-        .conn
+        .connection()
+        .unwrap()
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
     let sync: i64 = writer
-        .conn
+        .connection()
+        .unwrap()
         .query_row("PRAGMA synchronous", [], |r| r.get(0))
         .unwrap();
     let fk: i64 = writer
-        .conn
+        .connection()
+        .unwrap()
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mode.to_ascii_lowercase(), "delete");
@@ -144,7 +152,8 @@ fn open_configures_delete_journal_full_sync_and_read_only_rejects_writes() {
 
     let mut ro = SqliteLedger::open_read_only(&db_path).unwrap();
     let query_only: i64 = ro
-        .conn
+        .connection()
+        .unwrap()
         .query_row("PRAGMA query_only", [], |r| r.get(0))
         .unwrap();
     assert_eq!(query_only, 1, "expected PRAGMA query_only = ON (1)");
@@ -163,7 +172,14 @@ fn open_configures_delete_journal_full_sync_and_read_only_rejects_writes() {
 #[test]
 fn init_rejects_unexpected_journal_mode_and_corrupt_latest_hash() {
     let mem = Connection::open_in_memory().unwrap();
-    let err = SqliteLedger::init(mem, None, "delete", true).unwrap_err();
+    let ledger = SqliteLedger {
+        conn: Some(mem),
+        path: PathBuf::from(IN_MEMORY_PATH),
+        read_gate: None,
+        handle_guard: None,
+        authenticator: NoRevocationAuthenticator,
+    };
+    let err = ledger.init("delete", true).unwrap_err();
     assert!(matches!(err, LedgerError::Storage(_)));
     assert!(err.to_string().contains("ledger storage error"));
     assert!(std::error::Error::source(&err).is_none());
@@ -174,8 +190,9 @@ fn init_rejects_unexpected_journal_mode_and_corrupt_latest_hash() {
         .evaluate_and_record(&chain, &req, &facts, now)
         .unwrap();
     ledger
-        .conn
-        .execute("UPDATE receipts SET receipt_hash = 'not-a-hash'", [])
+        .connection()
+        .unwrap()
+        .execute("UPDATE receipts_v2 SET entry_hash = 'not-a-hash'", [])
         .unwrap();
     assert!(matches!(
         ledger.evaluate_and_record(&chain, &req, &facts, now + 1),
@@ -273,15 +290,17 @@ fn hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes(
     fs::hard_link(&orig, &alias).unwrap();
 
     let tx = writer
-        .conn
+        .connection_mut()
+        .unwrap()
+        .0
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
-    let prev = load_latest_receipt_hash(&tx).unwrap();
+    let tip = load_tip(&tx).unwrap();
     let chain_ids: Vec<MandateId> = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
     let usage = load_quota_snapshot(&tx, &chain_ids).unwrap();
-    let (verdict, receipt) = authorize(&chain, &req, &facts, &usage, now, prev);
-    assert_eq!(verdict, Verdict::Permit);
-    let updates = compute_quota_updates(&chain, &chain_ids, &facts, &usage).unwrap();
+    let receipt = authorize_v2(&chain, &req, &facts, &usage, now, tip.receipt_hash);
+    assert_eq!(receipt.verdict(), VerdictV2::Permit);
+    let updates = compute_quota_updates(receipt.charges(), &usage).unwrap();
 
     // Open and close a read-only handle via the hard-link alias while `tx` holds RESERVED lock.
     {
@@ -319,7 +338,7 @@ fn hardlink_open_read_only_preserves_writer_lock_and_limit_one_across_processes(
         .spawn()
         .expect("spawn child writer");
 
-    insert_receipt(&tx, &receipt, &req.resource_kind, &req.resource_id).unwrap();
+    append_decision(&tx, &receipt, None, tip.entry_hash).unwrap();
     apply_quota_updates(&tx, &updates).unwrap();
     tx.commit().unwrap();
 
@@ -373,7 +392,7 @@ fn concurrent_open_read_only_handles_preserve_posix_shared_lock_and_snapshot_iso
         res.unwrap()
     });
 
-    let (verified, maybe_rec) = run_audit_tx(&ro1.conn, Some(&req.actor_key), || {
+    let (verified, maybe_rec) = run_audit_tx(ro1.source().unwrap(), Some(&req.actor_key), || {
         // Opening and closing a second read-only handle on the same path (with no writer open)
         // must hit refcount > 0 and preserve ro1's POSIX SHARED lock.
         {
@@ -452,7 +471,7 @@ fn audit_snapshot_shared_lock_survives_unrelated_writer_drop_with_deferred_fd() 
 
     let ro1 = SqliteLedger::open_read_only(&ledger_a).unwrap();
 
-    let (verified, maybe_rec) = run_audit_tx(&ro1.conn, Some(&req.actor_key), || {
+    let (verified, maybe_rec) = run_audit_tx(ro1.source().unwrap(), Some(&req.actor_key), || {
         {
             let _writer_b = SqliteLedger::open_existing(&ledger_b).unwrap();
             fs::hard_link(&ledger_a, &victim_c_journal).unwrap();
@@ -533,7 +552,7 @@ fn reader_only_deferred_fd_child_helper() {
     assert_eq!(active_handle_count(&canonical_a), 1);
     assert_eq!(deferred_fd_count(), 0);
 
-    let (verified, maybe_rec) = run_audit_tx(&ro1.conn, Some(&req.actor_key), || {
+    let (verified, maybe_rec) = run_audit_tx(ro1.source().unwrap(), Some(&req.actor_key), || {
         // 1. Fresh raw header open on an unrelated DB while active_writers == 0 closes immediately
         //    before open_conn (never occupying deferred_fds for an uncounted inode).
         {
@@ -635,7 +654,11 @@ fn tracked_open_existing_rename_child_helper() {
     {
         let writer = SqliteLedger::open_existing(&db_path).unwrap();
         assert_eq!(active_writer_count(), 1);
-        writer.conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE;")
+            .unwrap();
 
         fs::rename(&db_path, &renamed).unwrap();
         {
@@ -654,7 +677,11 @@ fn tracked_open_existing_rename_child_helper() {
         drop(ro_replaced);
 
         assert_cross_process_exclusive_lock(&renamed, true);
-        writer.conn.execute_batch("ROLLBACK;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("ROLLBACK;")
+            .unwrap();
     }
     assert_eq!(active_writer_count(), 0);
     assert_eq!(deferred_fd_count(), 0);
@@ -697,7 +724,11 @@ fn tracked_open_existing_sidecar_child_helper() {
     {
         let writer = SqliteLedger::open_existing(&active_db).unwrap();
         assert_eq!(active_writer_count(), 1);
-        writer.conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE;")
+            .unwrap();
 
         symlink(&active_db, &victim_journal).unwrap();
         let sym_j_err = SqliteLedger::open_read_only(&victim_db).unwrap_err();
@@ -726,7 +757,11 @@ fn tracked_open_existing_sidecar_child_helper() {
         assert_cross_process_exclusive_lock(&active_db, true);
         fs::remove_file(&victim_journal).unwrap();
 
-        writer.conn.execute_batch("ROLLBACK;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("ROLLBACK;")
+            .unwrap();
     }
     assert_eq!(active_writer_count(), 0);
     assert_eq!(deferred_fd_count(), 0);
@@ -813,7 +848,11 @@ fn duplicate_deferred_fd_preserves_writer_lock_child_helper() {
     {
         let writer = SqliteLedger::open_existing(&db_path).unwrap();
         assert_eq!(active_writer_count(), 1);
-        writer.conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE;")
+            .unwrap();
 
         let meta = fs::metadata(&db_path).unwrap();
         let key = (meta.dev(), meta.ino());
@@ -828,7 +867,11 @@ fn duplicate_deferred_fd_preserves_writer_lock_child_helper() {
         defer_fd_for_test(key, second);
         assert_cross_process_exclusive_lock(&db_path, true);
         assert_eq!(deferred_fd_count(), 2);
-        writer.conn.execute_batch("ROLLBACK;").unwrap();
+        writer
+            .connection()
+            .unwrap()
+            .execute_batch("ROLLBACK;")
+            .unwrap();
     }
     assert_eq!(active_writer_count(), 0);
     assert_eq!(deferred_fd_count(), 0);
@@ -1031,6 +1074,14 @@ fn open_existing_maps_permission_denied_parent_dir_to_storage_not_not_found() {
     );
 }
 
+/// The v2 receipts of a listing.
+fn recorded(listed: &[RecordedDecision]) -> Vec<&ReceiptV2> {
+    listed
+        .iter()
+        .map(|decision| decision.receipt().as_v2().expect("a v2 record"))
+        .collect()
+}
+
 #[test]
 fn list_receipts_returns_ordered_verified_receipts_and_fails_closed_on_tamper() {
     let dir = TempDir::new().unwrap();
@@ -1046,7 +1097,7 @@ fn list_receipts_returns_ordered_verified_receipts_and_fails_closed_on_tamper() 
             .evaluate_and_record(&chain, &req, &facts, now + 10)
             .unwrap();
         let listed = ledger.list_receipts().unwrap();
-        assert_eq!(listed, vec![r1.clone(), r2.clone()]);
+        assert_eq!(recorded(&listed), [&r1, &r2]);
         (v1, r1, v2, r2)
     };
     assert_eq!(v1, Verdict::Permit);
@@ -1055,14 +1106,14 @@ fn list_receipts_returns_ordered_verified_receipts_and_fails_closed_on_tamper() 
     let reopened = SqliteLedger::open_existing(&db_path).unwrap();
     let listed = reopened.list_receipts().unwrap();
     assert_eq!(listed.len(), 2);
-    assert_eq!(listed[0].receipt_hash, r1.receipt_hash);
-    assert_eq!(listed[1].receipt_hash, r2.receipt_hash);
+    assert_eq!(recorded(&listed), [&r1, &r2]);
+    assert!(listed.iter().all(|decision| decision.reason().is_none()));
     drop(reopened);
 
     // Tampering with receipts fails closed inside list_receipts().
     let raw = Connection::open(&db_path).unwrap();
     raw.execute(
-        "UPDATE receipts SET action = 'tampered.action' WHERE seq = 1",
+        "UPDATE receipts_v2 SET detail = 'tampered' WHERE seq = 1",
         [],
     )
     .unwrap();
@@ -1137,6 +1188,7 @@ struct Race<T> {
     result: T,
     committed: VerifiedRevocation,
     stored: Vec<StoredRevocation>,
+    decisions: Vec<RecordedDecision>,
     given: Vec<GivenRow>,
 }
 
@@ -1168,7 +1220,7 @@ fn race_a_revocation_commit<T: Send + 'static>(
     let mut worker_ledger = SqliteLedger::open(&db_path)
         .unwrap()
         .with_revocation_authenticator(RecordingStandIn(given_tx));
-    let conn = &mut worker_ledger.conn;
+    let (conn, _) = worker_ledger.connection_mut().unwrap();
     conn.busy_handler(Some(wait_for_the_writer)).unwrap();
 
     let rev = VerifiedRevocation::legacy(
@@ -1223,6 +1275,7 @@ fn race_a_revocation_commit<T: Send + 'static>(
         result: result.unwrap(),
         committed: rev,
         stored: stored.list_stored_revocations().unwrap(),
+        decisions: stored.list_receipts().unwrap(),
         given: given_rx.try_iter().collect(),
     }
 }
@@ -1246,7 +1299,7 @@ fn record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit
         reason.contains(&rev_id.to_string()),
         "atomic BEGIN IMMEDIATE denial must observe concurrent revocation commit, got '{reason}'"
     );
-    assert!(receipt.verify_hash());
+    assert_eq!(ReceiptV2::decode(&receipt.encode()).unwrap(), *receipt);
     race.assert_worker_was_given_exactly_the_committed_row();
 }
 
@@ -1258,15 +1311,18 @@ fn decision_uses_exactly_the_revocation_committed_while_it_waited() {
     });
     let (verdict, receipt) = &race.result;
     let (chain, ..) = sample_chain_and_req();
-    let expected = Verdict::Deny {
-        reason: format!(
-            "hop 0: mandate {} revoked by {}",
-            chain[0].ast.mandate_id(),
-            race.committed.ast.revocation_id()
-        ),
+    let reason = format!(
+        "hop 0: mandate {} revoked by {}",
+        chain[0].ast.mandate_id(),
+        race.committed.ast.revocation_id()
+    );
+    crate::test_common::assert_recorded(receipt, verdict);
+    let [decision] = &race.decisions[..] else {
+        panic!("expected one decision, got {:?}", race.decisions);
     };
-    assert_eq!(*verdict, expected);
-    assert_eq!(receipt.verdict, expected);
+    assert_eq!(decision.receipt().as_v2(), Some(receipt));
+    crate::test_common::assert_denied(decision, &reason);
+    assert_eq!(*verdict, Verdict::Deny { reason });
     race.assert_worker_was_given_exactly_the_committed_row();
 }
 
@@ -1283,19 +1339,18 @@ fn load_revocations_returns_exactly_the_revocation_committed_while_it_waited() {
 }
 
 #[test]
-fn record_denial_with_revocations_rejects_dropped_index_before_inserting_row() {
+fn record_denial_with_revocations_rejects_dropped_view_before_inserting_row() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("schema_tamper_denial.sqlite");
     let (chain, req, _facts, now) = sample_chain_and_req();
 
     let mut ledger = SqliteLedger::open(&db_path).unwrap();
 
-    // Tamper with schema by dropping required index idx_receipts_actor_key.
+    // Tamper with schema by dropping the view that keeps earlier programs out.
     let raw = Connection::open(&db_path).unwrap();
-    raw.execute("DROP INDEX idx_receipts_actor_key", [])
-        .unwrap();
+    raw.execute("DROP VIEW receipts", []).unwrap();
 
-    let changes_before = connection_total_changes(&ledger.conn);
+    let changes_before = connection_total_changes(ledger.connection().unwrap());
     let err = ledger
         .record_denial_with_revocations(
             &chain,
@@ -1305,19 +1360,19 @@ fn record_denial_with_revocations_rejects_dropped_index_before_inserting_row() {
             now,
             "fallback mapping error".to_string(),
         )
-        .expect_err("dropped index must fail closed with LedgerError::Integrity");
+        .expect_err("dropped view must fail closed with LedgerError::Integrity");
     assert!(
-        matches!(err, LedgerError::Integrity(ref msg) if msg.contains("idx_receipts_actor_key")),
-        "expected Integrity error citing idx_receipts_actor_key, got {err:?}"
+        matches!(err, LedgerError::Integrity(ref msg) if msg.contains("'receipts'")),
+        "expected Integrity error citing the receipts view, got {err:?}"
     );
     assert_eq!(
-        connection_total_changes(&ledger.conn),
+        connection_total_changes(ledger.connection().unwrap()),
         changes_before,
         "record_denial_with_revocations must attempt zero DML before rejecting schema tamper"
     );
 
     let count: i64 = raw
-        .query_row("SELECT COUNT(*) FROM receipts", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM receipts_v2", [], |row| row.get(0))
         .unwrap();
     assert_eq!(
         count, 0,
@@ -1326,9 +1381,9 @@ fn record_denial_with_revocations_rejects_dropped_index_before_inserting_row() {
 }
 
 const BEFORE_INSERT_ABORT_TRIGGERS_SQL: &str = concat!(
-    "CREATE TRIGGER r_before_ins BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'dml_before_schema_check'); END; ",
+    "CREATE TRIGGER r_before_ins BEFORE INSERT ON receipts_v2 BEGIN SELECT RAISE(ABORT, 'dml_before_schema_check'); END; ",
     "CREATE TRIGGER q_before_ins BEFORE INSERT ON quota_calls BEGIN SELECT RAISE(ABORT, 'dml_before_schema_check'); END; ",
-    "CREATE TRIGGER rev_before_ins BEFORE INSERT ON revocations BEGIN SELECT RAISE(ABORT, 'dml_before_schema_check'); END"
+    "CREATE TRIGGER rev_before_ins BEFORE INSERT ON revocation_log BEGIN SELECT RAISE(ABORT, 'dml_before_schema_check'); END"
 );
 
 fn connection_total_changes(conn: &Connection) -> i64 {
@@ -1347,14 +1402,14 @@ fn assert_write_op_fails_closed_without_dml<T, F>(
     T: std::fmt::Debug,
     F: FnOnce(&mut SqliteLedger) -> Result<T, LedgerError>,
 {
-    let changes_before = connection_total_changes(&ledger.conn);
+    let changes_before = connection_total_changes(ledger.connection().unwrap());
     let err = write_op(ledger).expect_err(&format!("{label} must fail closed on schema tamper"));
     assert!(
         matches!(err, LedgerError::Integrity(ref msg) if msg.contains(expected_substr)),
         "{label}: expected Integrity error citing '{expected_substr}', got {err:?}"
     );
     assert_eq!(
-        connection_total_changes(&ledger.conn),
+        connection_total_changes(ledger.connection().unwrap()),
         changes_before,
         "{label}: must attempt zero DML before reporting schema integrity error"
     );
@@ -1410,7 +1465,7 @@ fn assert_all_write_txs_fail_closed_before_dml(tamper_sql: &str, expected_substr
         },
     );
 
-    for table in ["receipts", "quota_calls", "revocations"] {
+    for table in ["receipts_v2", "quota_calls", "revocation_log"] {
         let count: i64 = raw
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                 row.get(0)
@@ -1424,15 +1479,12 @@ fn assert_all_write_txs_fail_closed_before_dml(tamper_sql: &str, expected_substr
 }
 
 #[test]
-fn all_write_transactions_reject_rogue_trigger_and_dropped_index_before_dml() {
+fn all_write_transactions_reject_rogue_trigger_and_dropped_view_before_dml() {
     assert_all_write_txs_fail_closed_before_dml(
         "CREATE TRIGGER q_ins AFTER INSERT ON quota_calls BEGIN UPDATE quota_calls SET calls = 0; END;",
         "q_ins",
     );
-    assert_all_write_txs_fail_closed_before_dml(
-        "DROP INDEX idx_receipts_actor_key;",
-        "idx_receipts_actor_key",
-    );
+    assert_all_write_txs_fail_closed_before_dml("DROP VIEW receipts;", "'receipts'");
     assert_all_write_txs_fail_closed_before_dml(BEFORE_INSERT_ABORT_TRIGGERS_SQL, "r_before_ins");
 }
 
@@ -1534,21 +1586,27 @@ fn assert_write_path_verifies_schema_inside_begin_immediate<T, F>(
         });
     });
     ledger
-        .conn
+        .connection_mut()
+        .unwrap()
+        .0
         .busy_handler(Some(tamper_on_begin_immediate_busy))
         .unwrap();
 
-    let changes_before = connection_total_changes(&ledger.conn);
+    let changes_before = connection_total_changes(ledger.connection().unwrap());
     let err = write_op(&mut ledger).expect_err(&format!(
         "{label} must reject schema tamper committed while waiting on BEGIN IMMEDIATE"
     ));
-    let _ = ledger.conn.busy_handler(None::<fn(i32) -> bool>);
+    let _ = ledger
+        .connection_mut()
+        .unwrap()
+        .0
+        .busy_handler(None::<fn(i32) -> bool>);
     assert!(
         matches!(err, LedgerError::Integrity(ref msg) if msg.contains(expected_substr)),
         "{label}: expected Integrity error citing '{expected_substr}', got {err:?}"
     );
     assert_eq!(
-        connection_total_changes(&ledger.conn),
+        connection_total_changes(ledger.connection().unwrap()),
         changes_before,
         "{label}: must attempt zero DML before reporting schema integrity error"
     );
@@ -1561,7 +1619,7 @@ fn assert_write_path_verifies_schema_inside_begin_immediate<T, F>(
         "{label}: busy handler must have fired during BEGIN IMMEDIATE"
     );
 
-    for table in ["receipts", "quota_calls", "revocations"] {
+    for table in ["receipts_v2", "quota_calls", "revocation_log"] {
         let count: i64 = state
             .raw
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -1635,10 +1693,7 @@ fn all_write_transactions_verify_schema_integrity_inside_begin_immediate() {
         "CREATE TRIGGER q_ins AFTER INSERT ON quota_calls BEGIN UPDATE quota_calls SET calls = 0; END",
         "q_ins",
     );
-    assert_all_write_paths_verify_schema_inside_begin_immediate(
-        "DROP INDEX idx_receipts_actor_key",
-        "idx_receipts_actor_key",
-    );
+    assert_all_write_paths_verify_schema_inside_begin_immediate("DROP VIEW receipts", "'receipts'");
     assert_all_write_paths_verify_schema_inside_begin_immediate(
         BEFORE_INSERT_ABORT_TRIGGERS_SQL,
         "r_before_ins",
@@ -1659,8 +1714,8 @@ fn schema_verification_precedes_receipt_read_on_non_empty_ledger() {
 
     let raw = Connection::open(&db_path).unwrap();
     raw.execute_batch(
-        "UPDATE receipts SET receipt_hash = 'not-a-valid-sha256';
-         DROP INDEX idx_receipts_actor_key;",
+        "UPDATE receipts_v2 SET entry_hash = 'not-a-valid-sha256';
+         DROP VIEW receipts;",
     )
     .unwrap();
 
@@ -1675,87 +1730,53 @@ fn schema_verification_precedes_receipt_read_on_non_empty_ledger() {
         .unwrap_err();
     match err {
         LedgerError::Integrity(msg) => assert!(
-            msg.contains("idx_receipts_actor_key"),
-            "schema verification must report missing index before reading malformed receipt hash, got: {msg}"
+            msg.contains("'receipts'"),
+            "schema verification must report the missing view before reading malformed receipt hash, got: {msg}"
         ),
         other => panic!("expected LedgerError::Integrity, got: {other:?}"),
     }
 }
 
+/// A commit that fails gives up its lock, so the pending checkpoint is settled under a new
+/// exclusive one, from which the row is known to be absent.
 #[test]
-fn commit_tx_or_rollback_guard_drops_guard_while_exclusive_lock_is_still_held() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
-
+fn failed_commit_settles_guard_while_exclusive_lock_is_held_and_rolls_back() {
     let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("deferred_fk_commit_fail.sqlite");
-
-    let mut conn = Connection::open(&db_path).unwrap();
-    conn.execute_batch(
-        "PRAGMA journal_mode = DELETE;
-         PRAGMA foreign_keys = ON;
-         CREATE TABLE parent(id INTEGER PRIMARY KEY);
-         CREATE TABLE child(pid INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);",
-    )
-    .unwrap();
-
-    let lock_held_during_guard_drop = Arc::new(AtomicBool::new(false));
-    #[derive(Debug)]
-    struct LockCheckingGuard {
-        db_path: std::path::PathBuf,
-        lock_held: Arc<AtomicBool>,
-    }
-    impl Drop for LockCheckingGuard {
-        fn drop(&mut self) {
-            let probe = Connection::open(&self.db_path).unwrap();
-            probe.busy_timeout(Duration::ZERO).unwrap();
-            let err = probe
-                .query_row("SELECT COUNT(*) FROM child", [], |row| row.get::<_, i64>(0))
-                .expect_err("SQLite EXCLUSIVE lock must STILL be held while rollback guard drops");
-            assert!(
-                matches!(
-                    err,
-                    rusqlite::Error::SqliteFailure(
-                        rusqlite::ffi::Error {
-                            code: rusqlite::ErrorCode::DatabaseBusy,
-                            ..
-                        },
-                        _
-                    )
-                ),
-                "expected SQLITE_BUSY during guard drop, got: {err}"
-            );
-            self.lock_held.store(true, Ordering::SeqCst);
-        }
-    }
-
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Exclusive)
-        .unwrap();
-    tx.execute("INSERT INTO child VALUES (999)", []).unwrap();
-    let guard = LockCheckingGuard {
-        db_path: db_path.clone(),
-        lock_held: Arc::clone(&lock_held_during_guard_drop),
+    let db_path = dir.path().join("commit_fail.sqlite");
+    let (chain, request, facts, now) = sample_chain_and_req();
+    let mut ledger = SqliteLedger::open(&db_path).unwrap();
+    let probe = || {
+        let probe = Connection::open(&db_path).unwrap();
+        probe.busy_timeout(Duration::ZERO).unwrap();
+        probe.query_row("SELECT COUNT(*) FROM receipts_v2", [], |row| {
+            row.get::<_, i64>(0)
+        })
     };
-    let err = commit_tx_or_rollback_guard(tx, guard).unwrap_err();
-    assert!(
-        matches!(err, LedgerError::Storage(_)),
-        "expected Storage error from deferred FK COMMIT failure, got: {err:?}"
+    let eval = AtomicEvalRequest {
+        chain: &chain,
+        request: &request,
+        facts: &facts,
+        extra_revocations: &RevocationSnapshot::new(),
+        now,
+    };
+    let mut settled = None;
+    faults::fail_at(&[Step::Commit]);
+    let refused = ledger.evaluate_and_record_atomic(
+        eval,
+        |_| Ok(()),
+        |(), _, _, _, _| Ok(Some("guard")),
+        |guard, outcome| {
+            settled = Some((guard, outcome, probe().is_err()));
+            Ok(())
+        },
     );
+    faults::clear();
     assert!(
-        lock_held_during_guard_drop.load(Ordering::SeqCst),
-        "rollback guard Drop must execute while BEGIN EXCLUSIVE lock is still held"
+        matches!(refused, Err(LedgerError::Storage(ref text)) if text == "injected at Commit"),
+        "{refused:?}"
     );
-
-    // After commit_tx_or_rollback_guard returns, tx has rolled back and released the lock.
-    let probe = Connection::open(&db_path).unwrap();
-    probe.busy_timeout(Duration::ZERO).unwrap();
-    let count: i64 = probe
-        .query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 0, "failed COMMIT must roll back inserted row");
+    assert_eq!(settled, Some(("guard", CommitOutcome::Absent, true)));
+    assert_eq!(probe().unwrap(), 0, "failed COMMIT must roll back its row");
 }
 
 #[cfg(unix)]
@@ -1838,7 +1859,7 @@ fn hf107_revocation_count_fault_refuses_insert() {
     let query = |sql: &str| raw.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
     let page_size = usize::try_from(query("PRAGMA page_size")).unwrap();
     let root = usize::try_from(query(
-        "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_revocations_2'",
+        "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_revocation_log_2'",
     ))
     .unwrap();
     drop(raw);
@@ -1864,7 +1885,7 @@ fn hf107_revocation_count_fault_refuses_insert() {
         "{refused:?}"
     );
     let last: i64 = tx
-        .query_row("SELECT MAX(seq) FROM revocations", [], |row| row.get(0))
+        .query_row("SELECT MAX(seq) FROM revocation_log", [], |row| row.get(0))
         .unwrap();
     assert_eq!(last, 200);
 }

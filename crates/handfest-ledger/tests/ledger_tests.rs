@@ -2,6 +2,12 @@
 #[path = "../src/lock_probe_test_util.rs"]
 mod lock_probe_test_util;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use handfest_core::ast::{parse_rfc3339_utc, Decimal, HandfestAst, KeyId, MandateId, Scalar};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
@@ -9,6 +15,8 @@ use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger, TrackRecord};
 use rusqlite::Connection;
 use tempfile::TempDir;
+
+use common::{assert_intact, edit_frame, forge_record, frame};
 
 fn ts(s: &str) -> i64 {
     parse_rfc3339_utc(s).expect("valid timestamp")
@@ -105,8 +113,8 @@ fn root_child_permit_and_deny_persistence_and_reopen() {
         )
         .expect("permit call");
     assert_eq!(v1, Verdict::Permit);
-    assert!(r1.prev_receipt_hash.is_none());
-    assert!(r1.verify_hash());
+    assert!(r1.prev_receipt_hash().is_none());
+    assert_intact(&r1);
 
     let wrong_facts =
         VerifiedFacts::new().with("resource.author", Scalar::Str("mallory".to_string()));
@@ -119,8 +127,8 @@ fn root_child_permit_and_deny_persistence_and_reopen() {
         )
         .expect("deny call");
     assert!(matches!(v2, Verdict::Deny { .. }));
-    assert_eq!(r2.prev_receipt_hash, Some(r1.receipt_hash));
-    assert!(r2.verify_hash());
+    assert_eq!(r2.prev_receipt_hash(), Some(r1.receipt_hash()));
+    assert_intact(&r2);
     drop(ledger);
 
     // Reopen from disk and confirm rollback-journal persistence + integrity.
@@ -160,7 +168,7 @@ fn anti_splitting_calls_across_distinct_child_mandates_in_sqlite() {
         .evaluate_and_record(&chain_m2, &req, &facts, ts("2026-11-24T18:02:00Z"))
         .unwrap();
     assert!(matches!(v3, Verdict::Deny { ref reason } if reason.contains("call quota exhausted")));
-    assert!(r3.verify_hash());
+    assert_intact(&r3);
 
     assert_eq!(ledger.verify_integrity().unwrap(), 3);
 
@@ -280,15 +288,12 @@ fn verify_integrity_catches_sql_tampering_and_missing_rows() {
         path
     };
 
-    // 1. Tamper verdict from deny -> permit on seq 2.
+    // 1. Remove the reason of the recorded denial or permit on seq 2.
     let db1 = make_populated_db("tamper_verdict.sqlite");
     {
         let raw = Connection::open(&db1).unwrap();
-        raw.execute(
-            "UPDATE receipts SET verdict = 'permit', deny_reason = NULL WHERE seq = 2",
-            [],
-        )
-        .unwrap();
+        raw.execute("UPDATE receipts_v2 SET detail = NULL WHERE seq = 2", [])
+            .unwrap();
     }
     assert!(matches!(
         SqliteLedger::open(&db1).unwrap().verify_integrity(),
@@ -296,57 +301,31 @@ fn verify_integrity_catches_sql_tampering_and_missing_rows() {
     ));
 
     // 2. Tamper prev_receipt_hash on seq 2 AND recompute valid receipt_hash on seq 2 and seq 3
-    // so every row passes receipt.verify_hash() and ONLY the prev_receipt_hash continuity guard
+    // so every record passes its own hash checks and ONLY the prev_receipt_hash continuity guard
     // catches the broken chain link.
     let db2 = make_populated_db("tamper_prev.sqlite");
     {
-        let mut r2 = {
-            let mut ledger = SqliteLedger::open_in_memory().unwrap();
-            let _ = ledger
-                .evaluate_and_record(&chain, &req, &facts, ts("2026-11-24T18:00:00Z"))
-                .unwrap();
-            let (_, r2) = ledger
-                .evaluate_and_record(&chain, &req, &facts, ts("2026-11-24T18:01:00Z"))
-                .unwrap();
-            let (_, r3) = ledger
-                .evaluate_and_record(&chain, &req, &facts, ts("2026-11-24T18:02:00Z"))
-                .unwrap();
-            (r2, r3)
-        };
-        let forged_prev = MandateId([0u8; 32]);
-        r2.0.prev_receipt_hash = Some(forged_prev);
-        r2.0.receipt_hash = r2.0.compute_hash();
-        assert!(r2.0.verify_hash());
-        r2.1.prev_receipt_hash = Some(r2.0.receipt_hash);
-        r2.1.receipt_hash = r2.1.compute_hash();
-        assert!(r2.1.verify_hash());
-
         let raw = Connection::open(&db2).unwrap();
-        raw.execute(
-            "UPDATE receipts SET prev_receipt_hash = ?1, receipt_hash = ?2 WHERE seq = 2",
-            [forged_prev.to_string(), r2.0.receipt_hash.to_string()],
-        )
-        .unwrap();
-        raw.execute(
-            "UPDATE receipts SET prev_receipt_hash = ?1, receipt_hash = ?2 WHERE seq = 3",
-            [r2.0.receipt_hash.to_string(), r2.1.receipt_hash.to_string()],
-        )
-        .unwrap();
+        let original = frame(&raw, 2);
+        let broken = edit_frame(&original, &hash_of(&frame(&raw, 1)), &[0; 32]);
+        forge_record(&raw, 2, &broken);
+        let relinked = edit_frame(&frame(&raw, 3), &hash_of(&original), &hash_of(&broken));
+        forge_record(&raw, 3, &relinked);
     }
     let broken_link_err = SqliteLedger::open(&db2)
         .unwrap()
         .verify_integrity()
         .unwrap_err();
     assert!(
-        matches!(&broken_link_err, LedgerError::Integrity(msg) if msg.contains("broken prev_receipt_hash link")),
-        "expected broken prev_receipt_hash link error, got: {broken_link_err}"
+        matches!(&broken_link_err, LedgerError::Integrity(msg) if msg.contains("receipt predecessor mismatch")),
+        "expected a predecessor mismatch, got: {broken_link_err}"
     );
 
     // 3. Delete middle row (seq = 2).
     let db3 = make_populated_db("delete_mid.sqlite");
     {
         let raw = Connection::open(&db3).unwrap();
-        raw.execute("DELETE FROM receipts WHERE seq = 2", [])
+        raw.execute("DELETE FROM receipts_v2 WHERE seq = 2", [])
             .unwrap();
     }
     assert!(matches!(
@@ -358,13 +337,17 @@ fn verify_integrity_catches_sql_tampering_and_missing_rows() {
     let db4 = make_populated_db("delete_genesis.sqlite");
     {
         let raw = Connection::open(&db4).unwrap();
-        raw.execute("DELETE FROM receipts WHERE seq = 1", [])
+        raw.execute("DELETE FROM receipts_v2 WHERE seq = 1", [])
             .unwrap();
     }
     assert!(matches!(
         SqliteLedger::open(&db4).unwrap().verify_integrity(),
         Err(LedgerError::Integrity(_))
     ));
+}
+
+fn hash_of(frame: &[u8]) -> Vec<u8> {
+    frame[frame.len() - 32..].to_vec()
 }
 
 #[test]
@@ -393,7 +376,7 @@ fn denied_control_char_request_preserves_receipt_integrity_and_negative_quota_ro
         )
         .unwrap();
     assert!(matches!(verdict, Verdict::Deny { .. }));
-    assert!(receipt.verify_hash());
+    assert_intact(&receipt);
     assert_eq!(ledger.verify_integrity().unwrap(), 1);
 
     // Inject corrupt negative quota_sums row; subsequent evaluation must fail & roll back cleanly.
@@ -424,7 +407,7 @@ fn denied_control_char_request_preserves_receipt_integrity_and_negative_quota_ro
     {
         let raw = Connection::open(&db_path).unwrap();
         let count: i64 = raw
-            .query_row("SELECT COUNT(*) FROM receipts", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM receipts_v2", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 1);
         raw.execute("DELETE FROM quota_sums", []).unwrap();
@@ -658,11 +641,11 @@ fn verify_integrity_catches_tail_deletion_seq_gaps_and_quota_tampering() {
         path
     };
 
-    // 1. Tail deletion (DELETE FROM receipts WHERE seq = 2) caught by sqlite_sequence HWM check.
+    // 1. Tail deletion (DELETE FROM receipts_v2 WHERE seq = 2) caught by sqlite_sequence HWM check.
     let db_tail = make_two_row_db("tail_delete.sqlite");
     {
         let raw = Connection::open(&db_tail).unwrap();
-        raw.execute("DELETE FROM receipts WHERE seq = 2", [])
+        raw.execute("DELETE FROM receipts_v2 WHERE seq = 2", [])
             .unwrap();
     }
     let tail_err = SqliteLedger::open_read_only(&db_tail)
@@ -674,11 +657,11 @@ fn verify_integrity_catches_tail_deletion_seq_gaps_and_quota_tampering() {
         "expected sqlite_sequence integrity error, got: {tail_err}"
     );
 
-    // 2. Non-contiguous seq gap (UPDATE receipts SET seq = 99 WHERE seq = 2).
+    // 2. Non-contiguous seq gap (UPDATE receipts_v2 SET seq = 99 WHERE seq = 2).
     let db_seq = make_two_row_db("seq_gap.sqlite");
     {
         let raw = Connection::open(&db_seq).unwrap();
-        raw.execute("UPDATE receipts SET seq = 99 WHERE seq = 2", [])
+        raw.execute("UPDATE receipts_v2 SET seq = 99 WHERE seq = 2", [])
             .unwrap();
     }
     let seq_err = SqliteLedger::open_read_only(&db_seq)
@@ -1164,18 +1147,18 @@ fn verify_integrity_rejects_duplicate_sqlite_sequence_rows() {
     // of the real ('receipts', 2) high-water mark so a single-row query would see 1 and pass.
     {
         let raw = Connection::open(&db_path).unwrap();
-        raw.execute("DELETE FROM receipts WHERE seq = 2", [])
+        raw.execute("DELETE FROM receipts_v2 WHERE seq = 2", [])
             .unwrap();
         raw.execute("UPDATE quota_calls SET calls = 1", []).unwrap();
-        raw.execute("DELETE FROM sqlite_sequence WHERE name = 'receipts'", [])
+        raw.execute("DELETE FROM sqlite_sequence WHERE name = 'receipts_v2'", [])
             .unwrap();
         raw.execute(
-            "INSERT INTO sqlite_sequence(name, seq) VALUES ('receipts', 1)",
+            "INSERT INTO sqlite_sequence(name, seq) VALUES ('receipts_v2', 1)",
             [],
         )
         .unwrap();
         raw.execute(
-            "INSERT INTO sqlite_sequence(name, seq) VALUES ('receipts', 2)",
+            "INSERT INTO sqlite_sequence(name, seq) VALUES ('receipts_v2', 2)",
             [],
         )
         .unwrap();
@@ -1315,7 +1298,7 @@ fn cross_process_read_only_audit_while_parent_holds_open_writer() {
     assert!(!dir.path().join("cross_proc.sqlite-journal").exists());
 }
 
-fn make_sum_ledger(dir: &TempDir, name: &str) -> (std::path::PathBuf, MandateId) {
+fn make_sum_ledger(dir: &TempDir, name: &str, amount: &str) -> (std::path::PathBuf, MandateId) {
     let path = dir.path().join(name);
     let root = verified(
         parse_mandate(concat!(
@@ -1341,7 +1324,7 @@ fn make_sum_ledger(dir: &TempDir, name: &str) -> (std::path::PathBuf, MandateId)
         .evaluate_and_record(
             &[root],
             &req,
-            &VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec("60.5"))),
+            &VerifiedFacts::new().with("resource.amount", Scalar::Decimal(dec(amount))),
             ts("2026-11-24T18:00:00Z"),
         )
         .unwrap();
@@ -1355,7 +1338,7 @@ fn verify_integrity_catches_quota_sums_structural_tampering() {
     let dir = TempDir::new().unwrap();
 
     let assert_tamper_fails = |name: &str, sql: &str| {
-        let (path, _root_id) = make_sum_ledger(&dir, name);
+        let (path, _root_id) = make_sum_ledger(&dir, name, "60.5");
         {
             let raw = Connection::open(&path).unwrap();
             raw.execute(sql, []).unwrap();
@@ -1389,7 +1372,7 @@ fn verify_integrity_catches_quota_sums_structural_tampering() {
     );
 
     // 4. Invalid unit identifier on a permitted MandateId.
-    let (bad_unit_path, root_id) = make_sum_ledger(&dir, "bad_unit.sqlite");
+    let (bad_unit_path, root_id) = make_sum_ledger(&dir, "bad_unit.sqlite", "60.5");
     {
         let raw = Connection::open(&bad_unit_path).unwrap();
         raw.execute(
@@ -1406,7 +1389,7 @@ fn verify_integrity_catches_quota_sums_structural_tampering() {
     ));
 
     // 5. Invalid field path on a permitted MandateId.
-    let (bad_field_path, root_id) = make_sum_ledger(&dir, "bad_field.sqlite");
+    let (bad_field_path, root_id) = make_sum_ledger(&dir, "bad_field.sqlite", "60.5");
     {
         let raw = Connection::open(&bad_field_path).unwrap();
         raw.execute(
@@ -1438,13 +1421,14 @@ fn verify_integrity_catches_quota_sums_structural_tampering() {
         "UPDATE quota_sums SET total = '-0.0'",
     );
 
-    // 8. Canonical zero total on a permitted MandateId is valid.
-    let (zero_path, _) = make_sum_ledger(&dir, "canon_zero.sqlite");
-    {
-        let raw = Connection::open(&zero_path).unwrap();
-        raw.execute("UPDATE quota_sums SET total = '0.0'", [])
-            .unwrap();
-    }
+    // 8. A canonical zero total is valid only where the recorded charges add up to zero.
+    assert_tamper_fails("canon_zero.sqlite", "UPDATE quota_sums SET total = '0.0'");
+    let (zero_path, _) = make_sum_ledger(&dir, "charged_zero.sqlite", "0.0");
+    let raw = Connection::open(&zero_path).unwrap();
+    let total: String = raw
+        .query_row("SELECT total FROM quota_sums", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(total, "0.0");
     assert_eq!(
         SqliteLedger::open_read_only(&zero_path)
             .unwrap()
@@ -1465,7 +1449,7 @@ fn exercise_generic_ledger<L: ReceiptLedger>(
         .evaluate_and_record(chain, req, facts, now)
         .expect("generic evaluate_and_record");
     assert_eq!(verdict, Verdict::Permit);
-    assert!(receipt.verify_hash());
+    assert_intact(&receipt);
     assert_eq!(ledger.verify_integrity().expect("generic verify"), 1);
     let rec = ledger
         .track_record(&req.actor_key)
@@ -1489,7 +1473,7 @@ fn exercise_dyn_ledger(
         .evaluate_and_record(chain, req, facts, now)
         .expect("dyn evaluate_and_record");
     assert_eq!(verdict, Verdict::Permit);
-    assert!(receipt.verify_hash());
+    assert_intact(&receipt);
     assert_eq!(ledger.verify_integrity().expect("dyn verify"), 2);
     let rec = ledger
         .track_record(&req.actor_key)

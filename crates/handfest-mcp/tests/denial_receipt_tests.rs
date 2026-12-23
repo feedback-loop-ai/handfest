@@ -8,14 +8,15 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
 use handfest_anchors::{Ed25519Keypair, SignedMandate};
-use handfest_core::ast::{parse_rfc3339_utc, KeyId, MandateId};
+use handfest_core::ast::{parse_rfc3339_utc, Decimal, KeyId, MandateId, Scalar};
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use handfest_core::gate::{
-    build_denial_receipt, ActionRequest, DecisionReceipt, QuotaSnapshot, VerifiedFacts,
+    authorize_v2, build_denial_receipt_v2, ActionRequest, QuotaSnapshot, VerifiedFacts,
     VerifiedMandate,
 };
+use handfest_core::receipt::{ReceiptResource, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::{ActorKind, Verdict};
-use handfest_ledger::{LedgerError, ReceiptLedger, SqliteLedger, TrackRecord};
+use handfest_ledger::{LedgerError, ReceiptLedger, RecordedDecision, SqliteLedger, TrackRecord};
 use handfest_mcp::{
     verify_mandate_chain, FixedClock, McpProxy, ProxyError, ToolPolicyMap,
     HANDFEST_DENIED_ERROR_CODE,
@@ -25,7 +26,8 @@ use tempfile::tempdir;
 
 #[derive(Default)]
 struct RecordingLedger {
-    receipts: Vec<DecisionReceipt>,
+    receipts: Vec<ReceiptV2>,
+    reasons: Vec<Option<String>>,
     fail_record_denial: Option<String>,
 }
 
@@ -37,9 +39,9 @@ impl ReceiptLedger for RecordingLedger {
         facts: &VerifiedFacts,
         extra_revocations: &handfest_core::gate::RevocationSnapshot,
         now: i64,
-    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
-        let prev = self.receipts.last().map(|r| r.receipt_hash);
-        let (verdict, receipt) = handfest_core::gate::authorize_with_revocations(
+    ) -> Result<(Verdict, ReceiptV2), LedgerError> {
+        let prev = self.receipts.last().map(ReceiptV2::receipt_hash);
+        let (verdict, receipt) = handfest_core::gate::authorize_v2_with_reason(
             chain,
             request,
             facts,
@@ -49,6 +51,10 @@ impl ReceiptLedger for RecordingLedger {
             prev,
         );
         self.receipts.push(receipt.clone());
+        self.reasons.push(match &verdict {
+            Verdict::Permit => None,
+            Verdict::Deny { reason } => Some(reason.clone()),
+        });
         Ok((verdict, receipt))
     }
 
@@ -79,23 +85,15 @@ impl ReceiptLedger for RecordingLedger {
         request: &ActionRequest,
         now: i64,
         reason: String,
-    ) -> Result<DecisionReceipt, LedgerError> {
+    ) -> Result<ReceiptV2, LedgerError> {
         if let Some(msg) = &self.fail_record_denial {
             return Err(LedgerError::Storage(msg.clone()));
         }
-        let prev = self.receipts.last().map(|r| r.receipt_hash);
-        let receipt = build_denial_receipt(
-            chain_ids,
-            request.actor_key.clone(),
-            request.action.clone(),
-            request.resource_kind.clone(),
-            request.resource_id.clone(),
-            now,
-            reason,
-            prev,
-        )
-        .map_err(|err| LedgerError::Integrity(err.to_string()))?;
+        let prev = self.receipts.last().map(ReceiptV2::receipt_hash);
+        let receipt = build_denial_receipt_v2(chain_ids, request, now, prev)
+            .map_err(|err| LedgerError::Integrity(err.to_string()))?;
         self.receipts.push(receipt.clone());
+        self.reasons.push(Some(reason));
         Ok(receipt)
     }
 
@@ -107,7 +105,7 @@ impl ReceiptLedger for RecordingLedger {
         extra_revocations: &handfest_core::gate::RevocationSnapshot,
         now: i64,
         fallback_reason: String,
-    ) -> Result<(String, DecisionReceipt), LedgerError> {
+    ) -> Result<(String, ReceiptV2), LedgerError> {
         let chain_ids = chain.iter().map(|vm| vm.ast.mandate_id()).collect();
         let reason = handfest_ledger::resolve_pre_gate_denial_reason(
             chain,
@@ -137,10 +135,12 @@ impl ReceiptLedger for RecordingLedger {
     ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
         let mut expected_prev = None;
         for receipt in &self.receipts {
-            if receipt.prev_receipt_hash != expected_prev || !receipt.verify_hash() {
+            if receipt.prev_receipt_hash() != expected_prev
+                || ReceiptV2::decode(&receipt.encode()).as_ref() != Ok(receipt)
+            {
                 return Err(LedgerError::Integrity("corrupt receipt chain".to_string()));
             }
-            expected_prev = Some(receipt.receipt_hash);
+            expected_prev = Some(receipt.receipt_hash());
         }
         let rec = actor_key.map(|key| {
             let mut permits = 0u64;
@@ -148,16 +148,16 @@ impl ReceiptLedger for RecordingLedger {
             let mut leaves = BTreeSet::new();
             let mut first = None::<i64>;
             let mut last = None::<i64>;
-            for r in self.receipts.iter().filter(|r| &r.actor_key == key) {
-                match r.verdict {
-                    Verdict::Permit => permits += 1,
-                    Verdict::Deny { .. } => denies += 1,
+            for r in self.receipts.iter().filter(|r| r.actor_key() == key) {
+                match r.verdict() {
+                    VerdictV2::Permit => permits += 1,
+                    VerdictV2::Deny(_) => denies += 1,
                 }
-                if let Some(leaf) = r.chain_ids.last() {
+                if let Some(leaf) = r.chain_ids().last() {
                     leaves.insert(*leaf);
                 }
-                first = Some(first.map_or(r.timestamp, |c| c.min(r.timestamp)));
-                last = Some(last.map_or(r.timestamp, |c| c.max(r.timestamp)));
+                first = Some(first.map_or(r.timestamp(), |c| c.min(r.timestamp())));
+                last = Some(last.map_or(r.timestamp(), |c| c.max(r.timestamp())));
             }
             TrackRecord {
                 actor_key: key.clone(),
@@ -175,16 +175,17 @@ impl ReceiptLedger for RecordingLedger {
     fn verified_chain_hashes(&self) -> Result<handfest_ledger::LedgerChainHashes, LedgerError> {
         self.audit_snapshot(None)?;
         let last_permit_seq = self.receipts.iter().enumerate().rev().find_map(|(i, r)| {
-            (r.verdict == Verdict::Permit).then_some(u64::try_from(i + 1).unwrap())
+            (r.verdict() == VerdictV2::Permit).then_some(u64::try_from(i + 1).unwrap())
         });
         Ok(handfest_ledger::LedgerChainHashes {
             receipt_hashes: self
                 .receipts
                 .iter()
-                .map(|r| *r.receipt_hash.as_bytes())
+                .map(|r| *r.receipt_hash().as_bytes())
                 .collect(),
             revocation_hashes: Vec::new(),
             last_permit_seq,
+            v2: None,
         })
     }
 }
@@ -373,7 +374,21 @@ fn run_raw<L: ReceiptLedger>(
     (res, responses, captured)
 }
 
-fn query_sqlite_receipts(db_path: &Path) -> Vec<DecisionReceipt> {
+/// Asserts one recorded denial: its exact class, its reason and its canonical v2 encoding.
+#[track_caller]
+fn assert_row_denied(row: &RecordedDecision, code: RefusalCode, reason: &str) {
+    let receipt = row.receipt().as_v2().expect("a v2 record");
+    assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+    assert_eq!(row.reason(), Some(reason));
+    assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
+}
+
+#[track_caller]
+fn assert_row_resource(row: &RecordedDecision, kind: &str, id: &str) {
+    assert!(row.receipt().resource() == ReceiptResource::Structured { kind, id });
+}
+
+fn query_sqlite_receipts(db_path: &Path) -> Vec<RecordedDecision> {
     SqliteLedger::open(db_path)
         .expect("reopen persisted sqlite ledger")
         .list_receipts()
@@ -415,20 +430,17 @@ fn merge_pr_missing_repo_records_exact_receipt_in_sqlite_and_custom_ledger_witho
         json!(format!("handfest denied: {expected_reason}"))
     );
 
-    let expected_receipt = build_denial_receipt(
-        chain_ids.clone(),
-        agent_kp.key_id(),
-        "git.pr.merge".to_string(),
-        "repo".to_string(),
-        String::new(),
-        now,
-        expected_reason.to_string(),
-        None,
-    )
-    .unwrap();
+    let expected_request = ActionRequest {
+        actor_key: agent_kp.key_id(),
+        action: "git.pr.merge".to_string(),
+        resource_kind: "repo".to_string(),
+        resource_id: String::new(),
+    };
+    let expected_receipt =
+        build_denial_receipt_v2(chain_ids.clone(), &expected_request, now, None).unwrap();
     assert_eq!(
         responses[0]["error"]["data"]["receipt_hash"],
-        json!(expected_receipt.receipt_hash.to_string())
+        json!(expected_receipt.receipt_hash().to_string())
     );
     assert_eq!(sqlite_proxy.ledger().verify_integrity().unwrap(), 1);
     let tr = sqlite_proxy
@@ -441,15 +453,13 @@ fn merge_pr_missing_repo_records_exact_receipt_in_sqlite_and_custom_ledger_witho
 
     let rows = query_sqlite_receipts(&db_path);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].action, "git.pr.merge");
-    assert_eq!(rows[0].resource, r#"repo """#);
+    assert_eq!(rows[0].receipt().action(), "git.pr.merge");
+    assert_row_resource(&rows[0], "repo", "");
+    assert_row_denied(&rows[0], RefusalCode::PreGate, expected_reason);
     assert_eq!(
-        rows[0].verdict,
-        Verdict::Deny {
-            reason: expected_reason.to_string(),
-        }
+        rows[0].receipt().receipt_hash(),
+        expected_receipt.receipt_hash()
     );
-    assert_eq!(rows[0].receipt_hash, expected_receipt.receipt_hash);
 }
 
 #[test]
@@ -474,19 +484,18 @@ fn merge_pr_missing_repo_records_exact_receipt_in_custom_ledger_without_upstream
     assert_eq!(custom_proxy.ledger().verify_integrity().unwrap(), 1);
 
     let stored = &custom_proxy.ledger().receipts[0];
-    assert_eq!(stored.chain_ids, chain_ids);
-    assert_eq!(stored.actor_key, agent_kp.key_id());
-    assert_eq!(stored.action, "git.pr.merge");
-    assert_eq!(stored.resource, "repo \"\"");
+    assert_eq!(stored.chain_ids(), chain_ids);
+    assert_eq!(stored.actor_key(), &agent_kp.key_id());
+    assert_eq!(stored.action(), "git.pr.merge");
+    assert_eq!((stored.resource_kind(), stored.resource_id()), ("repo", ""));
+    assert_eq!(stored.verdict(), VerdictV2::Deny(RefusalCode::PreGate));
     assert_eq!(
-        stored.verdict,
-        Verdict::Deny {
-            reason: expected_reason.to_string()
-        }
+        custom_proxy.ledger().reasons,
+        [Some(expected_reason.to_string())]
     );
     assert_eq!(
         responses2[0]["error"]["data"]["receipt_hash"],
-        json!(stored.receipt_hash.to_string())
+        json!(stored.receipt_hash().to_string())
     );
     assert_eq!(
         responses2[0]["error"]["data"]["reason"],
@@ -508,22 +517,24 @@ struct ExpectedDenial<'a> {
 fn assert_chained_denial(resp: &Value, expected: &ExpectedDenial<'_>) -> MandateId {
     assert_eq!(resp["error"]["code"], json!(HANDFEST_DENIED_ERROR_CODE));
     assert_eq!(resp["error"]["data"]["reason"], json!(expected.reason));
-    let receipt = build_denial_receipt(
+    let request = ActionRequest {
+        actor_key: expected.actor_key.clone(),
+        action: expected.action.to_string(),
+        resource_kind: expected.resource_kind.to_string(),
+        resource_id: expected.resource_id.to_string(),
+    };
+    let receipt = build_denial_receipt_v2(
         expected.chain_ids.to_vec(),
-        expected.actor_key.clone(),
-        expected.action.to_string(),
-        expected.resource_kind.to_string(),
-        expected.resource_id.to_string(),
+        &request,
         expected.now,
-        expected.reason.to_string(),
         expected.prev,
     )
     .unwrap();
     assert_eq!(
         resp["error"]["data"]["receipt_hash"],
-        json!(receipt.receipt_hash.to_string())
+        json!(receipt.receipt_hash().to_string())
     );
-    receipt.receipt_hash
+    receipt.receipt_hash()
 }
 
 fn transfer_policy_map() -> ToolPolicyMap {
@@ -556,8 +567,9 @@ fn mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons() {
     let chain_ids = vec![verified[0].ast.try_mandate_id().unwrap()];
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("mixed.sqlite");
+    let chain = verified;
     let mut proxy = McpProxy::new(
-        verified,
+        chain.clone(),
         agent_kp.key_id(),
         transfer_policy_map(),
         SqliteLedger::open(&db_path).unwrap(),
@@ -586,13 +598,7 @@ fn mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons() {
     assert_eq!(responses[4]["result"]["ok"], json!(5));
 
     let actor_key = agent_kp.key_id();
-    let r1 = expected_permit_hash(
-        &chain_ids,
-        &actor_key,
-        "finance.transfer",
-        "account \"acct-1\"",
-        now,
-    );
+    let r1 = expected_permit_hash(&chain, &actor_key, now);
 
     let r2 = assert_chained_denial(
         &responses[1],
@@ -644,24 +650,18 @@ fn mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons() {
     assert_mixed_session_sqlite_rows(&db_path, r2, r3, r4, wrong_type_reason);
 }
 
-fn expected_permit_hash(
-    chain_ids: &[MandateId],
-    actor_key: &KeyId,
-    action: &str,
-    resource: &str,
-    timestamp: i64,
-) -> MandateId {
-    DecisionReceipt {
-        chain_ids: chain_ids.to_vec(),
+fn expected_permit_hash(chain: &[VerifiedMandate], actor_key: &KeyId, now: i64) -> MandateId {
+    let request = ActionRequest {
         actor_key: actor_key.clone(),
-        action: action.to_string(),
-        resource: resource.to_string(),
-        timestamp,
-        verdict: Verdict::Permit,
-        receipt_hash: MandateId([0u8; 32]),
-        prev_receipt_hash: None,
-    }
-    .compute_hash()
+        action: "finance.transfer".to_string(),
+        resource_kind: "account".to_string(),
+        resource_id: "acct-1".to_string(),
+    };
+    let amount = Scalar::Decimal(Decimal::parse("10.00").unwrap());
+    let facts = VerifiedFacts::new().with("resource.amount", amount);
+    let receipt = authorize_v2(chain, &request, &facts, &QuotaSnapshot::new(), now, None);
+    assert_eq!(receipt.verdict(), VerdictV2::Permit);
+    receipt.receipt_hash()
 }
 
 fn assert_mixed_session_sqlite_rows(
@@ -673,35 +673,34 @@ fn assert_mixed_session_sqlite_rows(
 ) {
     let rows = query_sqlite_receipts(db_path);
     assert_eq!(rows.len(), 5);
-    assert_eq!(rows[0].action, "finance.transfer");
-    assert_eq!(rows[0].verdict, Verdict::Permit);
-    assert_eq!(rows[1].action, "mcp.unmapped:unmapped_tool");
+    assert_eq!(rows[0].receipt().action(), "finance.transfer");
     assert_eq!(
-        rows[1].verdict,
-        Verdict::Deny {
-            reason: "unmapped MCP tool 'unmapped_tool'".to_string(),
-        }
+        rows[0].receipt().as_v2().unwrap().verdict(),
+        VerdictV2::Permit
     );
-    assert_eq!(rows[1].receipt_hash, r2);
-    assert_eq!(rows[2].action, "finance.transfer");
-    assert_eq!(rows[2].resource, r#"account "acct-1""#);
+    assert_eq!(rows[1].receipt().action(), "mcp.unmapped:unmapped_tool");
+    assert_row_denied(
+        &rows[1],
+        RefusalCode::PreGate,
+        "unmapped MCP tool 'unmapped_tool'",
+    );
+    assert_eq!(rows[1].receipt().receipt_hash(), r2);
+    assert_eq!(rows[2].receipt().action(), "finance.transfer");
+    assert_row_resource(&rows[2], "account", "acct-1");
+    assert_row_denied(&rows[2], RefusalCode::PreGate, wrong_type_reason);
+    assert_eq!(rows[2].receipt().receipt_hash(), r3);
+    assert_eq!(rows[3].receipt().action(), "mcp.invalid_params");
+    assert_row_denied(
+        &rows[3],
+        RefusalCode::PreGate,
+        "tools/call params.name must be a string",
+    );
+    assert_eq!(rows[3].receipt().receipt_hash(), r4);
+    assert_eq!(rows[4].receipt().action(), "finance.transfer");
     assert_eq!(
-        rows[2].verdict,
-        Verdict::Deny {
-            reason: wrong_type_reason.to_string(),
-        }
+        rows[4].receipt().as_v2().unwrap().verdict(),
+        VerdictV2::Permit
     );
-    assert_eq!(rows[2].receipt_hash, r3);
-    assert_eq!(rows[3].action, "mcp.invalid_params");
-    assert_eq!(
-        rows[3].verdict,
-        Verdict::Deny {
-            reason: "tools/call params.name must be a string".to_string(),
-        }
-    );
-    assert_eq!(rows[3].receipt_hash, r4);
-    assert_eq!(rows[4].action, "finance.transfer");
-    assert_eq!(rows[4].verdict, Verdict::Permit);
 }
 
 fn assert_chain_denial_reason(
@@ -744,15 +743,10 @@ fn assert_chain_denial_reason(
     assert_eq!(proxy.ledger().verify_integrity().unwrap(), 1);
     let rows = query_sqlite_receipts(&db_path);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].action, "git.pr.merge");
-    assert_eq!(rows[0].resource, r#"repo """#);
-    assert_eq!(
-        rows[0].verdict,
-        Verdict::Deny {
-            reason: expected_reason.to_string(),
-        }
-    );
-    assert_eq!(rows[0].receipt_hash, hash);
+    assert_eq!(rows[0].receipt().action(), "git.pr.merge");
+    assert_row_resource(&rows[0], "repo", "");
+    assert_row_denied(&rows[0], RefusalCode::PreGate, expected_reason);
+    assert_eq!(rows[0].receipt().receipt_hash(), hash);
 }
 
 #[test]
@@ -897,24 +891,14 @@ fn denial_receipt_preserves_control_char_resource_id_and_uses_empty_for_non_stri
 
     let rows = query_sqlite_receipts(&db_path);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].action, "git.pr.merge");
-    assert_eq!(rows[0].resource, r#"repo "org/repo\ninjected""#);
-    assert_eq!(
-        rows[0].verdict,
-        Verdict::Deny {
-            reason: ctrl_reason.to_string(),
-        }
-    );
-    assert_eq!(rows[0].receipt_hash, r1);
-    assert_eq!(rows[1].action, "git.pr.merge");
-    assert_eq!(rows[1].resource, r#"repo """#);
-    assert_eq!(
-        rows[1].verdict,
-        Verdict::Deny {
-            reason: non_str_reason.to_string(),
-        }
-    );
-    assert_eq!(rows[1].receipt_hash, r2);
+    assert_eq!(rows[0].receipt().action(), "git.pr.merge");
+    assert_row_resource(&rows[0], "repo", "org/repo\ninjected");
+    assert_row_denied(&rows[0], RefusalCode::PreGate, ctrl_reason);
+    assert_eq!(rows[0].receipt().receipt_hash(), r1);
+    assert_eq!(rows[1].receipt().action(), "git.pr.merge");
+    assert_row_resource(&rows[1], "repo", "");
+    assert_row_denied(&rows[1], RefusalCode::PreGate, non_str_reason);
+    assert_eq!(rows[1].receipt().receipt_hash(), r2);
 
     let mut custom_proxy = McpProxy::new(
         verified,
@@ -926,11 +910,12 @@ fn denial_receipt_preserves_control_char_resource_id_and_uses_empty_for_non_stri
     .unwrap();
     let (res2, _, _) = run_raw(&mut custom_proxy, calls.as_bytes(), b"");
     res2.unwrap();
-    assert_eq!(
-        custom_proxy.ledger().receipts[0].resource,
-        "repo \"org/repo\\ninjected\""
-    );
-    assert_eq!(custom_proxy.ledger().receipts[1].resource, "repo \"\"");
+    let resources = custom_proxy
+        .ledger()
+        .receipts
+        .iter()
+        .map(|receipt| (receipt.resource_kind(), receipt.resource_id()));
+    assert!(resources.eq([("repo", "org/repo\ninjected"), ("repo", "")]));
 }
 
 #[test]
@@ -1021,6 +1006,7 @@ fn record_denial_ledger_failure_returns_32603_and_typed_ledger_error_without_ups
     let now = parse_rfc3339_utc("2026-06-01T00:00:00Z").unwrap();
     let failing_ledger = RecordingLedger {
         receipts: Vec::new(),
+        reasons: Vec::new(),
         fail_record_denial: Some("disk full".to_string()),
     };
     let mut storage_proxy = McpProxy::new(

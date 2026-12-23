@@ -16,9 +16,10 @@ use handfest_core::evidence::{
     EvidenceRequirement, SignatureLevel, VerifiedProperties, VerifiedSignature,
 };
 use handfest_core::gate::{
-    authorize_with_revocations, ActionRequest, DenyReason, QuotaSnapshot, RevocationSnapshot,
+    authorize_v2_with_reason, ActionRequest, DenyReason, QuotaSnapshot, RevocationSnapshot,
     VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
+use handfest_core::receipt::{EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::trust::{
     GateInputs, TenantId, TrustBinding, TrustCause, TrustPolicy, TrustRuling,
@@ -277,13 +278,31 @@ fn ruling(
     })
 }
 
+/// Requires `denied` to be `permitted` with the policy's code, no charges and the same evidence.
+fn assert_policy_denial_of(permitted: &ReceiptV2, denied: &ReceiptV2) {
+    assert_eq!(denied.verdict(), VerdictV2::Deny(RefusalCode::TrustPolicy));
+    assert!(!permitted.charges().is_empty());
+    assert_eq!(denied.charges(), []);
+    assert!(matches!(denied.evidence(), EvidenceState::Evaluated(_)));
+    assert_eq!(denied.evidence(), permitted.evidence());
+    assert_eq!(denied.prev_receipt_hash(), permitted.prev_receipt_hash());
+    assert_eq!(denied.chain_ids(), permitted.chain_ids());
+    assert_eq!(denied.actor_key(), permitted.actor_key());
+    assert_eq!(denied.action(), permitted.action());
+    assert_eq!(denied.resource_kind(), permitted.resource_kind());
+    assert_eq!(denied.resource_id(), permitted.resource_id());
+    assert_eq!(denied.timestamp(), permitted.timestamp());
+    assert_ne!(denied.receipt_hash(), permitted.receipt_hash());
+    assert_eq!(ReceiptV2::decode(&denied.encode()).as_ref(), Ok(denied));
+}
+
 /// The policy's answer on a request that the existing gate permits, with its receipt checked.
 fn answer(
     binding: &TrustBinding,
     chain: &[VerifiedMandate],
     request: &ActionRequest,
 ) -> Result<(), TrustCause> {
-    let (gate_verdict, gate_receipt) = authorize_with_revocations(
+    let (gate_verdict, gate_receipt) = authorize_v2_with_reason(
         chain,
         request,
         &VerifiedFacts::new(),
@@ -304,10 +323,7 @@ fn answer(
     };
     let reason = denial.to_string();
     assert_eq!(verdict, Verdict::Deny { reason });
-    let mut expected = gate_receipt;
-    expected.verdict = verdict;
-    expected.receipt_hash = expected.compute_hash();
-    assert_eq!(receipt, expected);
+    assert_policy_denial_of(&gate_receipt, &receipt);
     Err(denial.cause)
 }
 
@@ -757,7 +773,7 @@ fn hf108_existing_denial_unchanged() {
         let facts = VerifiedFacts::new();
         let revocations = RevocationSnapshot::new();
         let (verdict, receipt) =
-            authorize_with_revocations(chain, &request, &facts, usage, &revocations, now, previous);
+            authorize_v2_with_reason(chain, &request, &facts, usage, &revocations, now, previous);
         let Verdict::Deny { reason } = &verdict else {
             panic!("the existing gate must deny");
         };
@@ -808,8 +824,9 @@ fn hf108_policy_denial_keeps_previous_hash() {
         now: NOW,
         prev_receipt_hash: previous,
     });
-    assert_eq!(ruled.receipt.prev_receipt_hash, previous);
-    assert_eq!(ruled.receipt.receipt_hash, ruled.receipt.compute_hash());
+    assert_eq!(ruled.receipt.prev_receipt_hash(), previous);
+    let decoded = ReceiptV2::decode(&ruled.receipt.encode()).unwrap();
+    assert_eq!(decoded.receipt_hash(), ruled.receipt.receipt_hash());
 }
 
 #[test]
@@ -965,9 +982,21 @@ fn hf201_a_policy_never_replaces_profile_context() {
     let links = chain(&[ALICE, BOB]);
     let mismatch = "hop 0 -> 1: attenuation check failed: profile mismatch";
     let refused = [
-        (vec![pinned.clone()], "profile_context_required"),
-        (vec![present(&pinned)], "profile_context_required"),
-        (vec![links[0].clone(), pin(&links[1])], mismatch),
+        (
+            vec![pinned.clone()],
+            "profile_context_required",
+            RefusalCode::ProfileContextRequired,
+        ),
+        (
+            vec![present(&pinned)],
+            "profile_context_required",
+            RefusalCode::ProfileContextRequired,
+        ),
+        (
+            vec![links[0].clone(), pin(&links[1])],
+            mismatch,
+            RefusalCode::Attenuation,
+        ),
     ];
     let admitting = bind(&[owned("*", ALICE)]);
     let policies = [
@@ -976,14 +1005,15 @@ fn hf201_a_policy_never_replaces_profile_context() {
         bind(&[owned("*", BOB)]),
         bind(&[with(owned("*", ALICE), "actions", json!(["git.pr.close"]))]),
     ];
-    for (chain, expected) in &refused {
+    for (chain, expected, code) in &refused {
         for binding in &policies {
             let ruled = ruling(binding, chain, &merge("acme/app"));
             let Verdict::Deny { reason } = &ruled.verdict else {
                 panic!("{ruled:?}");
             };
             assert!(reason.starts_with(expected), "{reason}");
-            assert_eq!(ruled.receipt.verdict, ruled.verdict);
+            assert_eq!(ruled.receipt.verdict(), VerdictV2::Deny(*code));
+            assert_eq!(ruled.receipt.charges(), &[]);
             assert_eq!(ruled.denial, None);
             for fixed in [None, Some("acme/app")] {
                 assert!(binding.forecloses(chain, MERGE, "repo", fixed));

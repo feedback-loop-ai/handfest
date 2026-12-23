@@ -78,7 +78,7 @@ STATEMENTS = [
     # FR-011 to FR-013 and FR-015: the receipt reference.
     Statement(RECEIPTS, "producers of version 2", "the profile-aware evaluator (`gate::authorize_profiled_v2`) with its early refusal (`gate::refuse_before_observations`)"),
     Statement(RECEIPTS, "published sum", "A receipt therefore publishes the amount of every summed field"),
-    Statement(RECEIPTS, "rejected codes", "Codes `0`, `29` and `48..=255` are rejected with `ReceiptError::InvalidRefusalCode`."),
+    Statement(RECEIPTS, "rejected codes", "Codes `0` and `48..=255` are rejected with `ReceiptError::InvalidRefusalCode`."),
     Statement(RECEIPTS, "earlier readers", "Its cursor does not move, so it cannot verify that receipt or anything after it."),
     Statement(RECEIPTS, "replayed denial", "If the same inputs are evaluated again, the code and so the receipt hash differ, and the evidence digest is the same."),
     Statement(RECEIPTS, "scope 21", "| 21 | Pinned profile digest | none |"),
@@ -88,7 +88,7 @@ STATEMENTS = [
     Statement(RECEIPTS, "revocation order", "the signed revocations **in the order in which they were added**."),
     Statement(RECEIPTS, "anchor policy", "Verify the envelopes with the same anchor verification policy as at decision time."),
     # FR-017: the remaining documents.
-    Statement(TRUST, "version 2 evaluators", "`authorize_v2`, `authorize_v2_with_revocations`, `authorize_profiled_v2` and `refuse_before_observations`, take no policy at all"),
+    Statement(TRUST, "version 2 evaluators", "`authorize_v2`, `authorize_v2_with_revocations`, `authorize_v2_with_reason`, `authorize_profiled_v2` and `refuse_before_observations`, take no policy at all"),
     Statement(TRUST, "other profiled calls", "`authorize_profiled` and `decide_profiled`, which decide on grants with a [domain profile](../guides/embedding-facts.md), take no policy either. None of these calls establishes an owner binding or an evidence requirement."),
     Statement(SECURITY, "no command enforces", "An embedder can decide on a profiled grant with facts from its own source, and no shipped command enforces one"),
     Statement(SECURITY, "published sum", "a receipt publishes the amount of every summed field"),

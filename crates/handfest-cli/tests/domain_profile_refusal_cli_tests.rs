@@ -6,9 +6,9 @@ use std::process::{Command, Output};
 
 use handfest_anchors::SignedMandate;
 use handfest_core::ast::MandateId;
-use handfest_core::gate::{ChainStructureError, DecisionReceipt};
-use handfest_core::Verdict;
-use handfest_ledger::SqliteLedger;
+use handfest_core::gate::ChainStructureError;
+use handfest_core::receipt::{RefusalCode, VerdictV2};
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use serde_json::Value;
 
 #[path = "../../handfest-pep/tests/common/profiled_chains.rs"]
@@ -62,10 +62,32 @@ impl Bench {
     }
 
     /// Persisted receipts. The listing refuses a quota row whose mandate has no permit.
-    fn receipts(&self) -> Vec<DecisionReceipt> {
+    fn receipts(&self) -> Vec<RecordedDecision> {
         let ledger = SqliteLedger::open(self.path("ledger.db")).unwrap();
         ledger.list_receipts().unwrap()
     }
+}
+
+/// Requires `record` to hold a version 2 receipt of the ruling that `denied` describes: a permit
+/// without a reason, or a refusal with its code and its reason and no charge.
+fn assert_ruled(record: &RecordedDecision, denied: Option<(RefusalCode, &str)>) {
+    let receipt = record.receipt().as_v2().expect("a version 2 receipt");
+    assert_eq!(record.reason(), denied.map(|(_, reason)| reason));
+    let Some((code, _)) = denied else {
+        assert_eq!(receipt.verdict(), VerdictV2::Permit);
+        return;
+    };
+    assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+    assert_eq!(receipt.charges(), []);
+}
+
+/// The code that the refusal `reason` of a chain with a profiled hop has in a receipt.
+fn code(reason: &str) -> RefusalCode {
+    if reason == "profile_context_required" {
+        return RefusalCode::ProfileContextRequired;
+    }
+    assert!(reason.contains(": attenuation check failed: "), "{reason}");
+    RefusalCode::Attenuation
 }
 
 /// Requires exit status 1 and an empty stdout, and returns the diagnostic.
@@ -93,8 +115,8 @@ fn check_denies_every_shape(witness: &str) {
         let [denial] = &bench.receipts()[..] else {
             panic!("one denial receipt for {}", refused.shape);
         };
-        assert_eq!(denial.verdict, Verdict::Deny { reason });
-        assert_eq!(denial.chain_ids.len(), 3);
+        assert_ruled(denial, Some((code(&reason), &reason)));
+        assert_eq!(denial.receipt().chain_ids().len(), 3);
     }
 }
 
@@ -108,11 +130,12 @@ fn check_denies_every_chain_with_a_profiled_hop_and_charges_nothing() {
         if owner == Some(9) {
             // The policy does apply: it alone refuses the unprofiled chain.
             assert_eq!(output.status.code(), Some(1), "{output:?}");
-            assert!(matches!(&receipts[0].verdict, Verdict::Deny { reason }
-                if reason.ends_with(" cause=untrusted_owner_root")));
+            let reason = receipts[0].reason().expect("a refusal").to_string();
+            assert!(reason.ends_with(" cause=untrusted_owner_root"), "{reason}");
+            assert_ruled(&receipts[0], Some((RefusalCode::TrustPolicy, &reason)));
         } else {
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(receipts[0].verdict, Verdict::Permit);
+            assert_ruled(&receipts[0], None);
         }
     }
 }
@@ -225,7 +248,12 @@ fn check_authenticates_stored_rows_before_it_judges_a_profiled_chain() {
             let [denial] = &bench.receipts()[..] else {
                 panic!("one denial receipt for {context}");
             };
-            assert_eq!(denial.verdict, Verdict::Deny { reason: expected });
+            let refusal = if revoked {
+                RefusalCode::RevokedMandate
+            } else {
+                code(&expected)
+            };
+            assert_ruled(denial, Some((refusal, &expected)));
         }
     }
 }

@@ -3,15 +3,16 @@
 Handfest emits deterministic, hash-chained decision receipts for every authorization ruling.
 `handfest-core` supports two receipt formats under a single mixed-version verification boundary:
 
-- **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling.
-- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) produced by the opt-in pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`), the profile-aware evaluator (`gate::authorize_profiled_v2`) with its early refusal (`gate::refuse_before_observations`) and pre-gate builder (`gate::build_denial_receipt_v2`).
+- **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling. A ledger holds them only from before its transition.
+- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) recorded by every shipped SQLite writer. No writer records one of a profile-aware decision. The frame is produced by the pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`, `gate::authorize_v2_with_reason`), the profile-aware evaluator (`gate::authorize_profiled_v2`) with its early refusal (`gate::refuse_before_observations`), the trust policy rule (`trust::TrustBinding::authorize`) and the pre-gate builder (`gate::build_denial_receipt_v2`).
 
 ---
 
 ## 1. Public API & Mixed-Version Verification
 
-- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. They take no [trust policy](trust-policy.md), so they establish no owner binding and no evidence requirement, and a `v2` receipt has no policy cause. Policy denials are recorded as `v1` receipts.
+- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. `authorize_v2_with_reason` also returns the verdict with its reason, from the same evaluation. They take no [trust policy](trust-policy.md), so they establish no owner binding and no evidence requirement.
 - **Evaluator for profiled grants:** `authorize_profiled_v2(resolved, inputs)` decides on a chain that is resolved against its pinned [domain profile](../guides/domain-profiles.md), with the same checks, first refusal and charges as `authorize_profiled`. It returns the receipt together with the version 1 reason and the typed refusal. `refuse_before_observations` takes the same inputs and runs only the checks that need no observation. A refusal it returns equals the one of the complete evaluator, receipt bytes included. If it returns `None`, nothing has been permitted. Neither takes a trust policy or stores anything. A server that wants to supply its own facts uses [`decide_profiled`](../guides/embedding-facts.md).
+- **Trust policy:** `TrustBinding::authorize` runs the same evaluation once and lets the operator's policy rule on its permit. A refusal by the policy is a `v2` denial with the code `TrustPolicy` (29), no charge groups and the evidence digest of the gate's own evaluation. The receipt does not name the cause or the policy. Both are in the denial text that the ledger records with the receipt and binds in its entry hash.
 - **Pre-gate denials:** `build_denial_receipt_v2(chain_ids, request, timestamp, prev_receipt_hash)` produces a `RefusalCode::PreGate` denial with zero charge groups and `EvidenceState::NotEvaluated`, rejecting out-of-range timestamps with `ReceiptError::InvalidReceiptField(ReceiptField::Timestamp)`. It accepts no free-form diagnostic string.
 - **Codec & cursor:**
   - `ReceiptV2::encode(&self) -> Vec<u8>` produces the canonical body followed by its 32-byte SHA-256 trailer.
@@ -44,7 +45,7 @@ The binary receipt preserves the exact request fields, including invalid input o
 
 The reference mixed chain verified in `crates/handfest-ledger/tests/receipt_version_compatibility_tests.rs` extends the frozen two-record `v1` SQLite prefix from `hf109_v1_receipts.json` with an asymmetric two-hop `v2` permit (`mixed_asymmetric_permit`, 519 bytes, in `hf109_v2_reference.txt`):
 
-1. **Frozen `v1` prefix (from `SqliteLedger::list_receipts`):**
+1. **Frozen `v1` prefix (from `SqliteLedger::list_receipts`, with `receipt().as_v1()` of each recorded decision):**
    - Receipt 1 (`v1` permit): `sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191`
    - Receipt 2 (`v1` denial linked to Receipt 1): `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`
    - Appending both `v1` projections into a fresh `ReceiptCursor` confirms `ReceiptVersion::V1`, `ChargeKnowledge::Unavailable`, `EvidenceKnowledge::Unavailable`, and tip `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`.
@@ -103,8 +104,8 @@ fn extend_and_verify_mixed_chain(
 
 ### Migration & Persistence Boundary (HF-110 / HF-202 / HF-212)
 
-- **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. Shipped SQLite writers remain on `v1`.
-- **HF-110:** SQLite schema migration, atomic `v2` persistence and quota counter mutation/reconciliation, and witness checkpoint coverage over `v2` receipts.
+- **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. The SQLite writers record `v2` since HF-110.
+- **HF-110 (delivered):** Atomic `v2` persistence with its quota counters, reconciliation in audit and checkpoint coverage of the whole mixed chain. A `v1` ledger is refused by every writer until [`handfest transition-ledger`](cli.md#handfest-transition-ledger---ledger-path) has run. The transition keeps each `v1` row and hash and binds them, with the counters they led to, in one boundary entry that the first `v2` receipt follows. `v1` receipts do not record amounts, so sums carried over the boundary are reported as not reconstructed.
 - **HF-202:** Decisions on profiled grants with facts from the embedding server, codes 30 to 47, and the evidence entries for observations. No ledger write path.
 - **HF-212:** Evidence retention storage and offline decision replay.
 
@@ -156,6 +157,7 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 | 12 | `InvalidResourceKind` | 26 | `NegativePriorSum` |
 | 13 | `InvalidResourceId` | 27 | `SumOverflow` |
 | 14 | `ActionOutsideMandate` | 28 | `SumQuotaExceeded` |
+| | | 29 | `TrustPolicy` |
 
 Codes 30 to 47 belong to grants that pin a [domain profile](../guides/domain-profiles.md). Each one has exactly one version 1 reason:
 
@@ -180,11 +182,11 @@ Codes 30 to 47 belong to grants that pin a [domain profile](../guides/domain-pro
 | 46 | `ProfileFactStale` | `profile_fact_stale` |
 | 47 | `ProfileFactConflict` | `profile_fact_conflict` |
 
-Codes `0`, `29` and `48..=255` are rejected with `ReceiptError::InvalidRefusalCode`. A failed signed term of a profiled grant keeps its code from the first table: 14, 15, 19 to 22 or 25 to 28. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation.
+Codes `0` and `48..=255` are rejected with `ReceiptError::InvalidRefusalCode`. A failed signed term of a profiled grant keeps its code from the first table: 14, 15, 19 to 22 or 25 to 28. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. `TrustPolicy` (29) comes only from an operator's [trust policy](trust-policy.md), after the gate itself has permitted the request.
 
-`authorize_v2` and `authorize_v2_with_revocations` have no definition, so they return code 30 for an otherwise valid, unrevoked chain that pins one. That denial charges nothing. Before codes 30 to 47 existed they returned `InvalidMandate` there. A receipt that holds the old code still verifies. If the same inputs are evaluated again, the code and so the receipt hash differ, and the evidence digest is the same.
+`authorize_v2`, `authorize_v2_with_revocations`, `authorize_v2_with_reason` and `TrustBinding::authorize` have no definition, so they return code 30 for an otherwise valid, unrevoked chain that pins one. That denial charges nothing. Before codes 30 to 47 existed they returned `InvalidMandate` there. A receipt that holds the old code still verifies. If the same inputs are evaluated again, the code and so the receipt hash differ, and the evidence digest is the same.
 
-**Earlier readers.** A reader from before these codes rejects a receipt with one of them as `InvalidRefusalCode`. Its cursor does not move, so it cannot verify that receipt or anything after it. Upgrade every reader before a writer records such a code. No shipped command writes version 2 receipts.
+**Earlier readers.** A reader from before these codes rejects a receipt with one of them as `InvalidRefusalCode`. Its cursor does not move, so it cannot verify that receipt or anything after it. Upgrade every reader before a writer records such a code. Every shipped command that records a decision writes version 2 receipts, and it records code 30 when it refuses a chain that pins one definition. An earlier program cannot audit or verify a ledger that holds such a record.
 
 ---
 
@@ -218,6 +220,7 @@ Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` tim
 
 - For [presence checks](../../specs/071-hf-109/contracts/README.md), a nonempty chain (scope 0) or a revocation for the queried target (scope 12) uses Boolean true (`05 01`). An empty chain or a query with no matching target uses the absent tag (`00`, no payload). Neither check uses Boolean false. A matching target alone does not establish that the revocation applies.
 - An evaluated `EmptyChain` denial records only the scope 0 key and the absent tag. A `PreGate` denial skips evaluation and carries `NotEvaluated`.
+- A `TrustPolicy` denial carries the digest of the complete gate evaluation, as the permit would have. What the policy itself read (its rules, the tenant and the evidence attached to the grants) is not in the digest. See [what a `TrustPolicy` receipt shows](#what-a-trustpolicy-receipt-shows).
 - A missing fact or prior row also uses the absent tag. An explicit zero retains its type (`u64(0)` or `Decimal("0.0")`). A skipped check contributes no entry.
 - For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation.
 - Empty revocation snapshots and snapshots containing only disjoint targets produce identical scope-12 absent observations when revocation evaluation is reached, and zero revocation observations if evaluation fails earlier.
@@ -248,9 +251,21 @@ Verify the envelopes with the same anchor verification policy as at decision tim
 
 ## 4. Disclosure, Privacy & Trust Limitations
 
+### What a `TrustPolicy` receipt shows
+
+Someone who holds only a receipt with code 29 sees the previous receipt hash, the mandate IDs of the chain, the actor key, the action, the resource, the time, that a trust policy denied the request, that nothing was charged, the evidence digest and the receipt hash.
+
+They do not see which policy it was, the tenant, the cause, the hop or the requirement. Two policies, or two tenants of one policy, that refuse the same request on the same history give the same bytes and the same hash, so receipts alone do not tell them apart.
+
+- **Where the reason is.** The ledger records the reason beside the receipt. It names the policy identity, the tenant where there is one, and the cause. No `handfest` command prints a stored reason. Read it through the library, with `reason()` of a decision from `SqliteLedger::list_receipts`.
+- **How far it is protected.** The ledger's entry hash covers the reason and the receipt hash does not. Someone who can write the ledger file can change the reason and recompute the local hashes. A retained receipt hash does not show that. Only a checkpoint that was retained after the record does, and a refusal writes no checkpoint itself.
+- **Older readers.** A `v2` reader whose code table ends at 28 rejects the receipt with `ReceiptError::InvalidRefusalCode`.
+
+### Disclosure and limits
+
 - **Intentional disclosures:** A `v2` receipt publicly discloses version, predecessor hash, ordered `MandateId`s, actor `KeyId`, action, resource kind/ID, timestamp, verdict/closed refusal code, assessed charge keys (`unit`, `field`) and exact nonnegative decimal deltas, and the optional aggregate evidence digest.
 - **Excluded data:** Raw confidential fact values, credential material, anchor proof bodies/IDs, unused facts, unused prior counters, and unrelated revocation entries never enter the public `v2` receipt frame, `ReceiptV2` debug output, or `ReceiptError` diagnostic text.
 - **Offline comparison:** An auditor who possesses a candidate complete set of evaluated inputs encodes the private `HANDFEST-RECEIPT-EVIDENCE-v1\0` preimage in sorted key-byte order, hashes it once with SHA-256, and checks exact equality with the receipt's `EvidenceDigest` offline without network access or gate re-execution.
 - **Linkability & guessing:** Because the evidence digest is deterministic and unkeyed to support offline comparison, two decisions that consult the exact same complete evaluated set produce identical evidence digests (repeated-set linkability). An adversary who can narrow low-entropy evaluated inputs can perform offline dictionary guessing against the digest.
 - **Blinding of profiled decisions:** `authorize_profiled_v2` requires a 32-byte blinding value from the host and binds it with the observations. Without that value nobody can confirm a guess, and equal evidence is not linkable between decisions that used different values. The host must draw a fresh, unpredictable value for each decision. Handfest cannot check that it did.
-- **Provenance & chain authenticity:** A matching evidence digest proves consistency with the supplied evidence set; it does not by itself prove who supplied a runtime fact or when it was fetched. For a profiled decision it covers the source and the time that the host stated, and the host alone vouches for them. Nor does it provide offline evidence storage (owned by HF-212). Detecting history substitution or rollback requires comparing the verified cursor tip against an independently trusted tip or witness checkpoint.
+- **Provenance & chain authenticity:** A matching evidence digest proves consistency with the supplied evidence set; it does not by itself prove who supplied a runtime fact or when it was fetched. For a profiled decision it covers the source and the time that the host stated, and the host alone vouches for them. Nor does it provide offline evidence storage (owned by HF-212). Detecting history substitution or rollback requires comparing the verified cursor tip against an independently trusted tip or witness checkpoint. A checkpoint of a v2 ledger also binds the ledger's own entry hash. Its digest has the domain `handfest-v2-checkpoint\0`, and that of a checkpoint from a v1 ledger `handfest-v1-checkpoint\0` ([how to recompute one](cli.md#handfest-audit---ledger-path-options)).

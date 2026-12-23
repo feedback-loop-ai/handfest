@@ -216,13 +216,57 @@ Control: with the structural loader put back into the shared transaction, 27 of 
 
 The sections above describe the delivery revision before this merge. The cost figures were not measured again: the policy adds no signature check of a stored row.
 
+## Integration with HF-110
+
+HF-110 moves the ledger to version 2 records. Its branch contains this story since the merge of main `89f36625ed24ba2af21a22095a77c3919b4ee652`. The sections above name files and line numbers as they were before that merge. `sqlite_eval.rs` and `sqlite_rows.rs` no longer exist: the shared decision transaction is `evaluate_in_transaction` in `write.rs`.
+
+| Operation | Stored revocations | Where |
+| --- | --- | --- |
+| Decision, with or without a trust policy, plain or witnessed | Authenticated inside the write transaction, before the policy rules and before any receipt, charge or checkpoint | `write.rs` `evaluate_in_transaction` |
+| Early denial with a chain | Authenticated likewise | `write.rs` `record_denial_with_revocations_atomic` |
+| `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction, which on a read-only handle the read gate of HF-910 admits | `sqlite_read.rs` |
+| `SqliteLedger::transition` and `handfest transition-ledger` | Every row authenticated inside the one upgrade transaction, after the version 1 audit and before anything is rebuilt. The first that fails refuses with its id and sequence number, and no row or log byte changes. Only the journal mode of a ledger in write-ahead-log mode may have been set back | `transition.rs` |
+| `repair_checkpoint` and `handfest repair-checkpoint` | Structure only. It completes a checkpoint and says nothing about signatures | `repair.rs` |
+| Library audits, `list_stored_revocations` and witness verification | Structure only | `reconcile.rs`, `witness_audit.rs` |
+| `handfest audit`, `verify --ledger` and `init` | Structure in the ledger's transaction, then every signature with the default registry | CLI `revoke.rs` |
+| `record_denial`, for a request without a chain | Not read | `write.rs` |
+
+* **The upgrade licenses nothing.** Accepting a row once leaves no mark. Each later decision authenticates it again with the verifier of its own ledger.
+* **A version 1 ledger is refused for its format first.** A writer never reaches authentication there.
+* **The upgrade's check is this contract.** Its earlier caller-supplied function and the error `TransitionRefusal::RevocationRejected` are gone; the error is `LedgerError::RevocationAuthentication`. A library caller without a verifier can upgrade only a ledger that holds no revocation.
+* **No format changed.** A version 2 receipt commits to the statement and proof of a revocation that matched, not to the evidence that authentication attaches in memory.
+* **No route repairs a version 1 ledger with a row that does not authenticate.** It stays readable, and nothing can be decided from it or recorded in it. The refusal of the upgrade and the [command reference](cli.md#a-v1-ledger-with-a-revocation-that-does-not-authenticate) say what an operator can do: keep it as evidence and restore a copy that verifies, or start a new ledger.
+
+| Subject | Proof |
+| --- | --- |
+| Refused and genuine rows on new and upgraded ledgers, for a decision without a policy, under one that admits and one that refuses, an early denial and the read, each plain and witnessed, and without an authenticator | `handfest-ledger/tests/hf110_authentication_tests.rs` `v2_writes_refuse_a_bad_row_on_new_and_upgraded_ledgers` |
+| Format refusal before authentication, and version 1 reads | the same file, `a_v1_ledger_is_refused_for_its_format_before_any_row_is_authenticated` |
+| The upgrade | the same file, `the_upgrade_authenticates_every_row_and_refuses_without_a_change`; CLI `every_transition_failure_has_its_code`, `check_authenticates_the_stored_revocations_of_an_upgraded_ledger` with real signatures |
+| Repair and audit stay structural | `repair_and_audit_check_structure_and_unblock_no_bad_row` |
+| Receipt bytes with and without attached evidence | `handfest-pep/tests/hf903_engine_tests.rs` `attached_evidence_changes_no_byte_of_a_version_2_receipt` |
+
+Controls: one edit at a time in a copy with its own target directory, against every test of the ledger, engine, command-line and proxy crates with all features. The unedited copy passed. Each row counts distinct names of failed tests.
+
+| Edit | Failed | One of them |
+| --- | ---: | --- |
+| The decision reads structure only | 30 | `v2_writes_refuse_a_bad_row_on_new_and_upgraded_ledgers` |
+| The same, only under a trust policy | 15 | `each_bad_row_is_refused_alike_under_a_trust_policy` |
+| The early denial reads structure only | 22 | `v2_writes_refuse_a_bad_row_on_new_and_upgraded_ledgers` |
+| `load_revocations` reads structure only | 22 | `a_v1_ledger_is_refused_for_its_format_before_any_row_is_authenticated` |
+| A row that fails is accepted all the same | 32 | `the_first_bad_row_is_named_and_recording_a_genuine_one_does_not_unblock` |
+| The decision transaction ignores the trust policy | 26 | `hf108_refusal_uncharged_atomic` |
+| The upgrade authenticates nothing | 4 | `the_upgrade_authenticates_every_row_and_refuses_without_a_change` |
+| Opening accepts a version 1 ledger | 12 | `every_writer_refuses_a_v1_ledger_with_a_command_that_runs` |
+| A write transaction does not check the format | 2 | `a_v1_ledger_is_refused_for_its_format_before_any_row_is_authenticated` |
+
+The cost figures above were taken on version 1 records and not measured again. The upgrade verifies every stored signature while it holds the exclusive lock.
+
 ## Other stories
 
-HF-110 and HF-910 were read with `git show` and `git grep` at their operator refs. No code was copied or merged. Neither is on main `0501436`.
+HF-910 was read with `git show` and `git grep` at its operator ref. No code was copied or merged, and it was not on main `0501436`. The branch of HF-110 now contains it, with this row [applied](../../specs/072-hf-110/plan.md#recheck-of-hf-910). HF-110 is combined with this story [below](#integration-with-hf-110).
 
 | Story and revision read | Places where authentication must be repeated |
 | --- | --- |
-| HF-110, `9b9a4bf8` | `write.rs` decision (69) and early denial (172); `sqlite.rs` `load_revocations` (336) and its shared read (350); `transition.rs`, whose caller-supplied `authenticate` check (123) must use this contract; CLI `transition.rs` (41) and `check`; its new error variants in the three classifiers. `reconcile.rs` stays structural. |
 | HF-910, `56b2c9db` | `sqlite_read.rs` `load_revocations` (93); `sqlite.rs` decision (246) and early denial (423). Its own busy handler `wait_for_lock` must be reconciled with the test's handler. Its read wait does not count verification time, so measure it again. |
 
 Recheck after a merge:

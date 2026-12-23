@@ -197,7 +197,9 @@ The code of `61bab9c` differs from the earlier revisions of this table in one fu
 
 ## Rechecks with unmerged stories
 
-HF-110, HF-907 and HF-904 were read at `96cd317`, `c94994c` and `183ab21`. None is merged into this tree and none of their code is copied. HF-911 has no code yet. Repeat each row on the tree that holds both changes.
+HF-110, HF-907 and HF-904 were read at `96cd317`, `c94994c` and `183ab21`. None was merged when this delivery was written, and none of their code is copied. HF-911 has no code yet. Repeat each row on the tree that holds both changes.
+
+**HF-110 has been merged since, at main `776a58c`, and its rows and steps below are applied.** Codes 29 and 30 to 47 stand side by side. The agreement test runs in its own module with a profiled case for code 30. The ledger, `handfest check` and every trust policy record or return code 30 for a chain that pins one definition, with the reason `profile_context_required` and no charge. The profile refusal tests of core, ledger and commands require it. The other counts and digests in this record are those of the tree before that merge.
 
 | Story | What to do |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 ## State and constraints
 
-Nothing new is persisted. The ledger schema, receipt encodings and stored rows are unchanged. A policy denial is an existing v1 `Deny` receipt, the format the ledger writes, whose reason text has the grammar in [contracts](contracts/README.md#cause-grammar).
+HF-108 itself persists nothing new. With [HF-110](../072-hf-110/data-model.md) a policy denial is a v2 `Deny` receipt with code 29, `TrustPolicy`. The ledger records its reason text, which has the grammar in [contracts](contracts/README.md#cause-grammar), beside the receipt.
 
 ### Policy document
 
@@ -53,7 +53,7 @@ Two rules are identical when tenant, resource kind and resource pattern are equa
 | `TrustPolicyId` | 32 bytes, shown as `sha256:<hex>` | SHA-256 of those bytes |
 | `TenantId` | validated text | No wildcard character |
 | `TrustBinding` | policy and optional tenant | Tenant present exactly when the policy is multi-tenant |
-| `TrustDenial` | identity, optional tenant, `TrustCause` | `Display` is the receipt reason |
+| `TrustDenial` | identity, optional tenant, `TrustCause` | `Display` is the recorded reason |
 | `TrustCause` | `NoApplicableRule`, `UntrustedOwnerRoot`, `UnmetEvidence { hop, requirement }`, `EvidenceBinding { hop, source }` | Closed set |
 | `TrustRuling` | verdict, receipt, optional `TrustDenial` | A denial is present exactly when the policy refused |
 | `GateInputs` | the seven existing gate arguments | Borrowed only |
@@ -74,7 +74,7 @@ The order of the sorted set is the reported order: hop index first, then the dec
 
 Stage 4 finishes before stage 6 starts, so a binding failure on any hop is reported ahead of unmet evidence on a lower one. The check in stage 4 is one private helper over the public `VerifiedMandate::inspect` with a fixed category; the status is discarded.
 
-A refusal builds a new receipt from the gate's chain IDs, the raw request, the same time and previous hash, through the same private builder the gate uses.
+A refusal builds its receipt from the gate's chain IDs, the raw request, the same time and previous hash, through the gate's private builder. The one evaluation seals one receipt: for a refusal that is the denial, with the gate's evidence, and no permit receipt is built first.
 
 ### Discovery foreclosure
 

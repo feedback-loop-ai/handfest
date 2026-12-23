@@ -1,5 +1,7 @@
 use handfest_core as fixture_types;
 
+#[path = "common/receipt_v2_reason_cases.rs"]
+mod reason_cases;
 #[expect(
     dead_code,
     reason = "each integration target uses a subset of the shared test fixtures and wire vectors"
@@ -21,16 +23,19 @@ use handfest_core::ast::{
 };
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use handfest_core::gate::{
-    authorize, authorize_v2, authorize_v2_with_revocations, authorize_with_revocations,
-    build_denial_receipt_v2, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof,
-    VerifiedFacts, VerifiedMandate,
+    authorize, authorize_v2, authorize_v2_with_reason, authorize_v2_with_revocations,
+    authorize_with_revocations, build_denial_receipt, build_denial_receipt_v2,
+    check_receipt_timestamp, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof,
+    VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::receipt::{
     ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState, ReceiptCursor, ReceiptError,
     ReceiptField, ReceiptInput, ReceiptResource, ReceiptV2, ReceiptVersion, RefusalCode, VerdictV2,
     VerifiedReceipt, VerifiedVerdict,
 };
-use handfest_core::revocation::{check_chain_revocations, DenyReason};
+use handfest_core::revocation::{
+    check_chain_revocations, DenyReason, RevocationAst, RevocationTarget,
+};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 
 fn merge_req() -> ActionRequest {
@@ -1850,5 +1855,22 @@ fn string_prefix_is_evaluated_after_the_fact_type_check() {
             let expected = (RefusalCode::PredicateFailed, reason, &observed[..]);
             deny(&chain, &req, &facts, &usage, now, expected);
         }
+    }
+}
+
+#[test]
+fn receipt_timestamp_check_is_the_error_of_the_denial_builder() {
+    let (key, text) = (merge_req().actor_key, || String::from("x"));
+    for at in [MIN_RFC3339_TIMESTAMP - 1, MAX_RFC3339_TIMESTAMP + 1] {
+        let expected = AstError::InvalidTimestamp(format!(
+            "timestamp {at} outside 0000-01-01T00:00:00Z..=9999-12-31T23:59:59Z"
+        ));
+        let (kind, id, why) = (text(), text(), text());
+        let built = build_denial_receipt(vec![], key.clone(), text(), kind, id, at, why, None);
+        assert_eq!(built.unwrap_err(), expected);
+        assert_eq!(check_receipt_timestamp(at), Err(expected));
+    }
+    for at in [MIN_RFC3339_TIMESTAMP, 0, MAX_RFC3339_TIMESTAMP] {
+        assert_eq!(check_receipt_timestamp(at), Ok(()));
     }
 }

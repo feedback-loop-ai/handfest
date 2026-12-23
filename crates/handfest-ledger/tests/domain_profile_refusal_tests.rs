@@ -10,17 +10,18 @@ use handfest_core::base64::encode_standard;
 use handfest_core::cnl::parse_mandate;
 use handfest_core::envelope::RawEnvelopeFields;
 use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts,
-    VerifiedMandate, VerifiedRevocation,
+    ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
+    VerifiedRevocation,
 };
 use handfest_core::profile::{ProfileDigest, ProfileRef};
+use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{
     AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, LedgerError,
-    RevocationAuthError, RevocationAuthenticator, SqliteLedger, TrustPolicyLedger, WitnessError,
-    WitnessPolicy, WitnessProof,
+    RecordedDecision, RevocationAuthError, RevocationAuthenticator, SqliteLedger,
+    TrustPolicyLedger, WitnessError, WitnessPolicy, WitnessProof,
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -120,7 +121,7 @@ impl CheckpointWitness for Counting {
 /// What one decision left behind.
 struct Observed<T> {
     outcome: T,
-    receipts: Vec<DecisionReceipt>,
+    receipts: Vec<RecordedDecision>,
     /// Rows of the call table and of the sum table.
     quotas: [i64; 2],
     anchors: usize,
@@ -189,7 +190,7 @@ fn observe_beside<T: PartialEq + Debug>(
     }
 }
 
-fn stored(path: &Path) -> (Vec<DecisionReceipt>, [i64; 2]) {
+fn stored(path: &Path) -> (Vec<RecordedDecision>, [i64; 2]) {
     let receipts = SqliteLedger::open(path).unwrap().list_receipts().unwrap();
     let db = Connection::open(path).unwrap();
     let count = |table: &str| {
@@ -197,6 +198,37 @@ fn stored(path: &Path) -> (Vec<DecisionReceipt>, [i64; 2]) {
         db.query_row(&sql, [], |row| row.get(0)).unwrap()
     };
     (receipts, ["quota_calls", "quota_sums"].map(count))
+}
+
+/// The code that `reason` has in a version 2 receipt.
+fn code(reason: &str) -> RefusalCode {
+    if reason == "profile_context_required" {
+        return RefusalCode::ProfileContextRequired;
+    }
+    assert!(reason.contains(": attenuation check failed: "), "{reason}");
+    RefusalCode::Attenuation
+}
+
+/// Requires `receipt` to be the only record, with the ruling and the reason of `verdict` and
+/// charges only on a permit.
+fn assert_recorded(
+    stored: &[RecordedDecision],
+    receipt: &ReceiptV2,
+    verdict: &Verdict,
+    code: Option<RefusalCode>,
+) {
+    let [only] = stored else {
+        panic!("one record, got {stored:?}");
+    };
+    assert_eq!(only.receipt().as_v2(), Some(receipt));
+    assert_eq!(receipt.chain_ids().len(), 3);
+    let (ruled, reason, charged) = match verdict {
+        Verdict::Permit => (VerdictV2::Permit, None, 3),
+        Verdict::Deny { reason } => (VerdictV2::Deny(code.unwrap()), Some(reason.as_str()), 0),
+    };
+    assert_eq!(receipt.verdict(), ruled);
+    assert_eq!(only.reason(), reason);
+    assert_eq!(receipt.charges().len(), charged);
 }
 
 #[test]
@@ -217,9 +249,12 @@ fn an_evaluated_chain_with_a_profiled_hop_is_denied_uncharged_and_unanchored() {
         });
         for seen in [short, full] {
             let (verdict, receipt) = seen.outcome;
-            assert_eq!(receipt.chain_ids.len(), 3);
-            assert_eq!(receipt.verdict, verdict);
-            assert_eq!(seen.receipts, [receipt]);
+            assert_recorded(
+                &seen.receipts,
+                &receipt,
+                &verdict,
+                reason.as_deref().map(code),
+            );
             let (expected, rows, anchors) = match reason.clone() {
                 None => (Verdict::Permit, 3, 1),
                 Some(reason) => (Verdict::Deny { reason }, 0, 0),
@@ -269,9 +304,11 @@ fn a_trust_policy_changes_nothing_about_the_refusal_of_a_profiled_hop() {
                     .unwrap()
             });
             let ruling = seen.outcome;
-            assert_eq!(ruling.receipt.chain_ids.len(), 3);
-            assert_eq!(ruling.receipt.verdict, ruling.verdict);
-            assert_eq!(seen.receipts, [ruling.receipt]);
+            let refusal = match &reason {
+                Some(reason) => Some(code(reason)),
+                None => ruling.denial.as_ref().map(|_| RefusalCode::TrustPolicy),
+            };
+            assert_recorded(&seen.receipts, &ruling.receipt, &ruling.verdict, refusal);
             // Only the unprofiled chain reaches the policy.
             assert_eq!(ruling.denial.is_some(), reason.is_none() && !trusted);
             let (expected, rows, anchors) = match (reason, &ruling.denial) {
@@ -311,9 +348,13 @@ fn an_early_denial_of_a_profiled_chain_keeps_the_existing_reason_precedence() {
             .unwrap_or_else(|| FALLBACK.to_string());
         let (reason, receipt) = seen.outcome;
         assert_eq!(reason, expected, "shape {shape}");
-        assert_eq!(receipt.verdict, Verdict::Deny { reason });
-        assert_eq!(receipt.chain_ids.len(), 3);
-        assert_eq!(seen.receipts, [receipt]);
+        let denied = Verdict::Deny { reason };
+        assert_recorded(
+            &seen.receipts,
+            &receipt,
+            &denied,
+            Some(RefusalCode::PreGate),
+        );
         assert_eq!((seen.quotas, seen.anchors), ([0, 0], 0));
     }
 }

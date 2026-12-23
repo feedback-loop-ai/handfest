@@ -1,3 +1,9 @@
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -6,9 +12,9 @@ use handfest_core::ast::{
 };
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{
-    authorize_v2, authorize_v2_with_revocations, build_denial_receipt_v2, ActionRequest,
-    DecisionReceipt, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts,
-    VerifiedMandate,
+    authorize, authorize_v2, authorize_v2_with_revocations, build_denial_receipt,
+    build_denial_receipt_v2, ActionRequest, DecisionReceipt, QuotaSnapshot, RevocationSnapshot,
+    VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
 };
 use handfest_core::receipt::{
     verify_receipt_chain, ChargeKnowledge, EvidenceDigest, EvidenceKnowledge, EvidenceState,
@@ -19,6 +25,8 @@ use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::SqliteLedger;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
+
+use common::copy_fixture;
 
 const FIXTURE_JSON: &str = include_str!("fixtures/hf109_v1_receipts.json");
 const V2_REFERENCE_TXT: &str = include_str!("fixtures/hf109_v2_reference.txt");
@@ -420,9 +428,8 @@ fn dump_db(path: &Path) -> DbDump {
 }
 
 fn seed_checkpoint(path: &Path, checkpoint: &Value) {
-    // Initialize canonical current schema via SqliteLedger::open, then seed frozen rows verbatim.
-    let ledger = SqliteLedger::open(path).expect("init schema");
-    drop(ledger);
+    // Seed the frozen rows verbatim into a ledger that a v1 writer created.
+    copy_fixture("v1_empty.sqlite", path.to_path_buf());
     let conn = Connection::open(path).expect("open sqlite for seed");
     for row in checkpoint["receipt_rows"].as_array().unwrap() {
         conn.execute(
@@ -467,6 +474,23 @@ fn seed_checkpoint(path: &Path, checkpoint: &Value) {
         )
         .unwrap();
     }
+}
+
+/// The v1 receipts of a ledger, whose reasons are the recorded ones.
+fn v1_receipts(ledger: &SqliteLedger) -> Vec<DecisionReceipt> {
+    let decisions = ledger.list_receipts().unwrap();
+    decisions
+        .iter()
+        .map(|decision| {
+            let receipt = decision.receipt().as_v1().expect("a v1 record").clone();
+            let reason = match &receipt.verdict {
+                Verdict::Permit => None,
+                Verdict::Deny { reason } => Some(reason.as_str()),
+            };
+            assert_eq!(decision.reason(), reason);
+            receipt
+        })
+        .collect()
 }
 
 fn parse_facts(obj: &Value) -> VerifiedFacts {
@@ -634,99 +658,90 @@ fn t017_current_v1_emission_matches_prepared_revision_checkpoints() {
     let chain = vec![make_verified_mandate(proof, ast)];
     let req = parse_request(&inputs["request"]);
 
+    // No ledger writer emits v1 receipts any more, so the core producer is compared with them.
+    let mut usage = QuotaSnapshot::new();
+    let mut previous = None;
+    for (step, checkpoint) in [
+        ("step1_permit", "after_step1"),
+        ("step2_denial", "after_step2"),
+    ] {
+        let input = &inputs[step];
+        let (verdict, receipt) = authorize(
+            &chain,
+            &req,
+            &parse_facts(&input["facts"]),
+            &usage,
+            input["timestamp"].as_i64().unwrap(),
+            previous,
+        );
+        assert_eq!(verdict == Verdict::Permit, step == "step1_permit");
+        assert!(receipt.verify_hash());
+        let checkpoint = &fixture["mixed_quota_history"]["checkpoints"][checkpoint];
+        assert_eq!(
+            projection_to_json(&receipt),
+            checkpoint["returned_projection"]
+        );
+        assert_seeded_projections(checkpoint);
+        usage = usage_after(checkpoint);
+        previous = Some(receipt.receipt_hash);
+    }
+}
+
+/// Seeds a frozen checkpoint and reads the same projections and rows back.
+fn assert_seeded_projections(checkpoint: &Value) {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("current_v1_mixed.db");
-    let mut ledger = SqliteLedger::open(&db_path).unwrap();
-
-    // Step 1: permit.
-    let s1 = &inputs["step1_permit"];
-    let (v1, r1) = ledger
-        .evaluate_and_record(
-            &chain,
-            &req,
-            &parse_facts(&s1["facts"]),
-            s1["timestamp"].as_i64().unwrap(),
-        )
-        .unwrap();
-    assert_eq!(v1, Verdict::Permit);
-    assert!(r1.verify_hash());
-    let cp1 = &fixture["mixed_quota_history"]["checkpoints"]["after_step1"];
-    assert_eq!(projection_to_json(&r1), cp1["returned_projection"]);
+    let path = dir.path().join("seeded.db");
+    seed_checkpoint(&path, checkpoint);
+    let rows = v1_receipts(&SqliteLedger::open_read_only(&path).unwrap());
+    let projections: Vec<Value> = rows.iter().map(projection_to_json).collect();
     assert_eq!(
-        ledger
-            .list_receipts()
-            .unwrap()
-            .iter()
-            .map(projection_to_json)
-            .collect::<Vec<_>>(),
-        *cp1["audited_projections"].as_array().unwrap()
+        projections,
+        *checkpoint["audited_projections"].as_array().unwrap()
     );
-    let (rows1, calls1, sums1) = dump_db(&db_path);
-    assert_eq!(Value::Array(rows1), cp1["receipt_rows"]);
-    assert_eq!(Value::Array(calls1), cp1["quota_calls"]);
-    assert_eq!(Value::Array(sums1), cp1["quota_sums"]);
+    let (receipts, calls, sums) = dump_db(&path);
+    assert_eq!(Value::Array(receipts), checkpoint["receipt_rows"]);
+    assert_eq!(Value::Array(calls), checkpoint["quota_calls"]);
+    assert_eq!(Value::Array(sums), checkpoint["quota_sums"]);
+}
 
-    // Step 2: chained denial.
-    let s2 = &inputs["step2_denial"];
-    let (v2, r2) = ledger
-        .evaluate_and_record(
-            &chain,
-            &req,
-            &parse_facts(&s2["facts"]),
-            s2["timestamp"].as_i64().unwrap(),
-        )
-        .unwrap();
-    assert!(matches!(v2, Verdict::Deny { .. }));
-    assert!(r2.verify_hash());
-    let cp2 = &fixture["mixed_quota_history"]["checkpoints"]["after_step2"];
-    assert_eq!(projection_to_json(&r2), cp2["returned_projection"]);
-    assert_eq!(
-        ledger
-            .list_receipts()
-            .unwrap()
-            .iter()
-            .map(projection_to_json)
-            .collect::<Vec<_>>(),
-        *cp2["audited_projections"].as_array().unwrap()
-    );
-    let (rows2, calls2, sums2) = dump_db(&db_path);
-    assert_eq!(Value::Array(rows2), cp2["receipt_rows"]);
-    assert_eq!(Value::Array(calls2), cp2["quota_calls"]);
-    assert_eq!(Value::Array(sums2), cp2["quota_sums"]);
+fn usage_after(checkpoint: &Value) -> QuotaSnapshot {
+    let mut usage = QuotaSnapshot::new();
+    let id = |row: &Value| MandateId::parse(row["mandate_id"].as_str().unwrap()).unwrap();
+    for row in checkpoint["quota_calls"].as_array().unwrap() {
+        usage.set_calls(id(row), row["calls"].as_u64().unwrap());
+    }
+    for row in checkpoint["quota_sums"].as_array().unwrap() {
+        usage.set_sum(
+            id(row),
+            row["unit"].as_str().unwrap(),
+            row["field"].as_str().unwrap(),
+            Decimal::parse(row["total"].as_str().unwrap()).unwrap(),
+        );
+    }
+    usage
 }
 
 #[test]
 fn t017_current_v1_pregate_emission_matches_prepared_checkpoint() {
     let fixture = load_fixture();
-    // 2. Separate empty-ID pre-gate denial on its own fresh DB.
+    // 2. Separate empty-ID pre-gate denial.
     let pg_inputs = &fixture["pre_gate_empty_id_history"]["inputs"];
     let pg_cp = &fixture["pre_gate_empty_id_history"]["checkpoint"];
-    let pg_dir = tempfile::tempdir().unwrap();
-    let pg_path = pg_dir.path().join("current_v1_pregate.db");
-    let mut pg_ledger = SqliteLedger::open(&pg_path).unwrap();
-    let pg_r = pg_ledger
-        .record_denial(
-            vec![],
-            &parse_request(&pg_inputs["request"]),
-            pg_inputs["timestamp"].as_i64().unwrap(),
-            pg_inputs["reason"].as_str().unwrap().to_string(),
-        )
-        .unwrap();
+    let request = parse_request(&pg_inputs["request"]);
+    let pg_r = build_denial_receipt(
+        vec![],
+        request.actor_key,
+        request.action,
+        request.resource_kind,
+        request.resource_id,
+        pg_inputs["timestamp"].as_i64().unwrap(),
+        pg_inputs["reason"].as_str().unwrap().to_string(),
+        None,
+    )
+    .unwrap();
     assert!(pg_r.verify_hash());
     assert_eq!(projection_to_json(&pg_r), pg_cp["returned_projection"]);
-    assert_eq!(
-        pg_ledger
-            .list_receipts()
-            .unwrap()
-            .iter()
-            .map(projection_to_json)
-            .collect::<Vec<_>>(),
-        *pg_cp["audited_projections"].as_array().unwrap()
-    );
-    let (pg_rows, pg_calls, pg_sums) = dump_db(&pg_path);
-    assert_eq!(Value::Array(pg_rows), pg_cp["receipt_rows"]);
-    assert_eq!(Value::Array(pg_calls), pg_cp["quota_calls"]);
-    assert_eq!(Value::Array(pg_sums), pg_cp["quota_sums"]);
+    assert_seeded_projections(pg_cp);
 }
 
 #[test]
@@ -831,9 +846,9 @@ fn t017_frozen_v1_prefix_mixed_cursor_regression_recovery_and_empty_id_denial() 
     seed_checkpoint(&db_path, cp2);
     let before_dump = dump_db(&db_path);
 
-    let ledger = SqliteLedger::open_existing(&db_path).unwrap();
+    let ledger = SqliteLedger::open_read_only(&db_path).unwrap();
     assert_eq!(ledger.verify_integrity().unwrap(), 2);
-    let rows = ledger.list_receipts().unwrap();
+    let rows = v1_receipts(&ledger);
     assert_eq!(rows.len(), 2);
     let proj_expected = cp2["audited_projections"].as_array().unwrap();
     assert_eq!(projection_to_json(&rows[0]), proj_expected[0]);
@@ -1004,9 +1019,9 @@ fn t017_frozen_v1_empty_id_pregate_denial_and_empty_permit_refusal() {
     let pg_path = pg_dir.path().join("seeded_pregate.db");
     seed_checkpoint(&pg_path, pg_cp);
     let pg_before = dump_db(&pg_path);
-    let pg_ledger = SqliteLedger::open_existing(&pg_path).unwrap();
+    let pg_ledger = SqliteLedger::open_read_only(&pg_path).unwrap();
     assert_eq!(pg_ledger.verify_integrity().unwrap(), 1);
-    let pg_rows = pg_ledger.list_receipts().unwrap();
+    let pg_rows = v1_receipts(&pg_ledger);
     assert_eq!(pg_rows.len(), 1);
     assert!(pg_rows[0].chain_ids.is_empty());
 
@@ -1186,10 +1201,7 @@ fn seed_mixed_v1_db(name: &str) -> SeededV1 {
     let db_path = dir.path().join(name);
     seed_checkpoint(&db_path, cp2);
     let before = dump_db(&db_path);
-    let rows = SqliteLedger::open_existing(&db_path)
-        .unwrap()
-        .list_receipts()
-        .unwrap();
+    let rows = v1_receipts(&SqliteLedger::open_read_only(&db_path).unwrap());
     SeededV1 {
         _dir: dir,
         path: db_path,

@@ -4,7 +4,7 @@ use super::super::fixture_types as handfest_core;
 use handfest_core::receipt::RefusalCode;
 
 // The test inputs specify the wire assignment. Never derive it from a receipt.
-pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 46] = [
+pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 47] = [
     (1, RefusalCode::PreGate, "PreGate"),
     (2, RefusalCode::InvalidMandate, "InvalidMandate"),
     (3, RefusalCode::EmptyChain, "EmptyChain"),
@@ -53,7 +53,7 @@ pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 46] = [
     (26, RefusalCode::NegativePriorSum, "NegativePriorSum"),
     (27, RefusalCode::SumOverflow, "SumOverflow"),
     (28, RefusalCode::SumQuotaExceeded, "SumQuotaExceeded"),
-    // 29 is unassigned.
+    (29, RefusalCode::TrustPolicy, "TrustPolicy"),
     (
         30,
         RefusalCode::ProfileContextRequired,

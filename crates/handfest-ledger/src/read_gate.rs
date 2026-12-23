@@ -421,3 +421,7 @@ fn decide<T>(
 #[cfg(test)]
 #[path = "read_gate_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "read_gate_v2_tests.rs"]
+mod v2_tests;

@@ -44,6 +44,7 @@ hex = "0.4"
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = "1.0.157"
 rusqlite = { version = "0.41", features = ["bundled"] }
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 handfest-core = { path = "crates/handfest-core", version = "0.1.0" }

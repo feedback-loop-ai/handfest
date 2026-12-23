@@ -1,7 +1,11 @@
 //! HF-108 compatibility: the twelve recorded steps of the public v1 grant fixture.
 //!
 //! `CAPTURE` is the output of `scripts/hf108-compat-capture.py` with the parent's binary, taken
-//! before the first product edit. It is never replaced by the output of a newer binary.
+//! before the first product edit. It holds the parent's v1 hashes and must not be replaced: the
+//! script refuses a program that records v2 receipts.
+//!
+//! The parent recorded v1 receipts and the ledger records v2 receipts since HF-110. So each hash of
+//! the capture is compared with the v1 receipt of the recorded decision, see [`v1_receipt`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,8 +13,9 @@ use std::process::Command;
 
 use handfest_core::ast::MandateId;
 use handfest_core::evidence::EvidenceRequirement;
+use handfest_core::gate::{build_denial_receipt, DecisionReceipt};
 use handfest_core::Verdict;
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{RecordedDecision, SqliteLedger};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -108,11 +113,49 @@ fn check(ledger: &Path, step: &[String], trust: &[String]) -> Value {
 /// Receipts and calls used, after a full audit of the ledger. The audit requires each stored
 /// counter to equal the recorded permits, and every permit here is one call of the one grant.
 fn ledger_state(path: &Path) -> (usize, usize) {
+    let receipts = recorded(path);
+    let permits = receipts.iter().filter(|r| r.reason().is_none());
+    (receipts.len(), permits.count())
+}
+
+fn recorded(path: &Path) -> Vec<RecordedDecision> {
     let ledger = SqliteLedger::open_existing(path).unwrap();
     let receipts = ledger.list_receipts().unwrap();
     assert_eq!(ledger.verify_integrity().unwrap(), receipts.len());
-    let permits = receipts.iter().filter(|r| r.verdict == Verdict::Permit);
-    (receipts.len(), permits.count())
+    receipts
+}
+
+/// The v1 receipt that the parent would have recorded for this decision.
+fn v1_receipt(decision: &RecordedDecision, previous: Option<MandateId>) -> DecisionReceipt {
+    let receipt = decision.receipt().as_v2().unwrap();
+    let mut v1 = build_denial_receipt(
+        receipt.chain_ids().to_vec(),
+        receipt.actor_key().clone(),
+        receipt.action().to_string(),
+        receipt.resource_kind().to_string(),
+        receipt.resource_id().to_string(),
+        receipt.timestamp(),
+        decision.reason().unwrap_or_default().to_string(),
+        previous,
+    )
+    .unwrap();
+    if decision.reason().is_none() {
+        v1.verdict = Verdict::Permit;
+        v1.receipt_hash = v1.compute_hash();
+    }
+    v1
+}
+
+/// Requires the printed hash to be that of the last v2 record, and returns the hash of the v1
+/// chain over the same decisions.
+fn v1_tip(path: &Path, printed: &Value) -> String {
+    let decisions = recorded(path);
+    let last = decisions.last().unwrap().receipt().as_v2().unwrap();
+    assert_eq!(*printed, json!(last.receipt_hash().to_string()));
+    let tip = decisions.iter().fold(None, |previous, decision| {
+        Some(v1_receipt(decision, previous).receipt_hash)
+    });
+    tip.unwrap().to_string()
 }
 
 /// Runs the steps on one ledger, in the form of the capture.
@@ -125,6 +168,7 @@ fn replay(trust: &[String]) -> Vec<Value> {
             let mut decision = check(&ledger, &step, trust);
             let (receipts, calls) = ledger_state(&ledger);
             assert_eq!(receipts, number);
+            decision["receipt_hash"] = json!(v1_tip(&ledger, &decision["receipt_hash"]));
             decision["step"] = json!(number);
             decision["calls"] = json!(calls);
             decision

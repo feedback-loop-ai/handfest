@@ -17,7 +17,7 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `authorize_profiled_v2` (Rust, offline) | Makes the same decision with a version 2 receipt, whose digest covers the definition and the observations |
 | `refuse_before_observations` (Rust, offline) | Returns the refusal of the checks that need no observation, or `None`, which is not a permit |
 | `decide_profiled` (Rust, `handfest-pep`) | Asks your server's own source for the observations and decides. It records, charges and holds nothing. See [Decide in Your Own Server](embedding-facts.md) |
-| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason |
+| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason. The version 2 receipt of a judged chain has code 30, `ProfileContextRequired`, for the first reason and `Attenuation` for the second |
 | `authorize_v2` and its variants (Rust) | Refuse with code 30, `ProfileContextRequired`, when every grant pins the same definition and no such earlier refusal applies. A chain with missing or different pins fails the structure check first and gives `Attenuation` |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
@@ -261,7 +261,7 @@ Decisions with observations changed again after that:
 * `authorize_v2` and its variants return code 30 where they returned `InvalidMandate` for a chain that is pinned to one definition. The evidence digest of that refusal stays the same.
 * A second item for one field is no longer dropped. Before, code that ignored `DuplicateObservation` was decided on the first item alone. Now a second item from the same source refuses the request with `profile_duplicate_observation`. An observation from a second source is accepted on insertion and judged with the first: both must pass every check and agree.
 
-These are source-breaking changes for the next release notes. Existing signed files, definitions and receipts and the ledger format do not change.
+These are source-breaking changes for the next release notes. Existing signed files, definitions and receipts and the ledger format do not change, but a ledger can now hold code 30, which [an earlier program cannot read](../reference/decision-receipts.md#closed-refusal-code-table). The move to the version 2 ledger is a separate change and needs [`handfest transition-ledger`](../reference/cli.md#handfest-transition-ledger---ledger-path).
 
 ## 7. Reproduce the proof
 

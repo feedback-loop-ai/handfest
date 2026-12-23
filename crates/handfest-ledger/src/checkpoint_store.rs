@@ -1,11 +1,13 @@
-//! Append-only JSONL checkpoint sidecar persistence, validation, and atomic rollback helpers.
+//! Append-only JSONL checkpoint sidecar persistence and validation.
 
 use std::fs;
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::path::Path;
 
 use handfest_core::ast::{encode_lower_hex, MandateId};
 
+#[cfg(test)]
+use crate::log_files::faults::{self, Step};
 use crate::preflight_open::{
     open_no_follow_append_0600, open_no_follow_read_only, HAS_UNIX_O_NOFOLLOW,
 };
@@ -20,43 +22,6 @@ pub(crate) enum SidecarLoad {
     Missing,
     Empty,
     Records(Vec<StoredCheckpoint>),
-}
-
-/// RAII rollback guard for an appended checkpoint sidecar record.
-///
-/// If dropped without calling [`Self::commit`] (for example when writing/flushing/syncing the
-/// sidecar fails or when SQLite `tx.commit()` fails), truncates the sidecar back to `orig_len`
-/// and `sync_all()`s it (removing newly created 0-byte files) so no orphan or partial JSONL line
-/// is ever left behind.
-#[derive(Debug)]
-pub(crate) struct PendingSidecarAppend {
-    path: PathBuf,
-    file: Option<fs::File>,
-    orig_len: u64,
-    created_new: bool,
-    committed: bool,
-}
-
-impl PendingSidecarAppend {
-    pub(crate) fn commit(mut self) {
-        self.committed = true;
-    }
-}
-
-impl Drop for PendingSidecarAppend {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        if let Some(file) = self.file.take() {
-            let _ = file.set_len(self.orig_len);
-            let _ = file.sync_all();
-            drop(file);
-            if self.created_new && self.orig_len == 0 {
-                let _ = fs::remove_file(&self.path);
-            }
-        }
-    }
 }
 
 pub(crate) fn validate_stored_checkpoint_chain(
@@ -88,12 +53,7 @@ pub(crate) fn validate_stored_checkpoint_chain(
         })?;
         validate_proof_shape(&record.checkpoint, &record.proof)?;
 
-        let expected_hash = StoredCheckpoint::compute_record_hash(
-            record.seq,
-            record.prev_record_hash.as_deref(),
-            &record.checkpoint,
-            &record.proof,
-        );
+        let expected_hash = hash_of(record);
         if record.record_hash != expected_hash {
             return Err(LedgerError::Integrity(format!(
                 "checkpoint seq {}: record_hash mismatch (stored {}, computed {expected_hash})",
@@ -130,6 +90,11 @@ pub(crate) fn ensure_monotonic_checkpoint(
         return Err(LedgerError::Integrity(format!(
             "checkpoint seq {seq}: non-monotonic revocation_seq {} < previous {}",
             curr.revocation_seq, prev.revocation_seq
+        )));
+    }
+    if prev.ledger_tip_hash.is_some() && curr.ledger_tip_hash.is_none() {
+        return Err(LedgerError::Integrity(format!(
+            "checkpoint seq {seq}: missing ledger_tip_hash after a record that has one"
         )));
     }
     if curr.receipt_seq == prev.receipt_seq && curr.revocation_seq == prev.revocation_seq {
@@ -193,38 +158,82 @@ fn ensure_regular_sidecar_file(file: &fs::File, path: &Path) -> Result<u64, Ledg
     Ok(meta.len())
 }
 
-pub(crate) fn load_checkpoints_from_file_status(path: &Path) -> Result<SidecarLoad, LedgerError> {
+/// Opens the log for reading, or gives `None` where there is no log.
+pub(crate) fn open_log(path: &Path) -> Result<Option<fs::File>, LedgerError> {
     reject_symlink_without_o_nofollow(path)?;
-    let mut file = match open_no_follow_read_only(path) {
+    let file = match open_no_follow_read_only(path) {
         Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(SidecarLoad::Missing),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(classify_sidecar_open_error(path, "open", &err)),
     };
     let _ = ensure_regular_sidecar_file(&file, path)?;
+    Ok(Some(file))
+}
 
-    let mut raw = String::new();
-    match file.read_to_string(&mut raw) {
-        Ok(_) => {}
-        Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-            return Err(LedgerError::Integrity(format!(
-                "checkpoint sidecar '{}' contains invalid UTF-8: {err}",
-                path.display()
-            )));
-        }
-        Err(err) => {
-            return Err(LedgerError::Storage(format!(
-                "failed to read checkpoint sidecar '{}': {err}",
-                path.display()
-            )));
-        }
-    }
+/// The bytes of the log, or `None` where there is no log.
+pub(crate) fn read_log_bytes(path: &Path) -> Result<Option<Vec<u8>>, LedgerError> {
+    let Some(mut file) = open_log(path)? else {
+        return Ok(None);
+    };
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw).map_err(|err| {
+        LedgerError::Storage(format!(
+            "failed to read checkpoint sidecar '{}': {err}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(raw))
+}
 
-    if raw.is_empty() {
-        return Ok(SidecarLoad::Empty);
+pub(crate) fn load_checkpoints_from_file_status(path: &Path) -> Result<SidecarLoad, LedgerError> {
+    load_log(path, read_log_bytes(path)?.as_deref())
+}
+
+/// Validates the bytes that were read from the log at `path`.
+pub(crate) fn load_log(path: &Path, raw: Option<&[u8]>) -> Result<SidecarLoad, LedgerError> {
+    match raw {
+        None => Ok(SidecarLoad::Missing),
+        Some([]) => Ok(SidecarLoad::Empty),
+        Some(raw) => Ok(SidecarLoad::Records(parse_log(path, raw)?)),
     }
-    Ok(SidecarLoad::Records(parse_and_validate_sidecar_text(
-        path, &raw,
-    )?))
+}
+
+/// Parses complete lines of the log at `path` and validates their record chain.
+pub(crate) fn parse_log(path: &Path, raw: &[u8]) -> Result<Vec<StoredCheckpoint>, LedgerError> {
+    let text = std::str::from_utf8(raw).map_err(|err| {
+        LedgerError::Integrity(format!(
+            "checkpoint sidecar '{}' contains invalid UTF-8: {err}",
+            path.display()
+        ))
+    })?;
+    parse_and_validate_sidecar_text(path, text)
+}
+
+/// The one record that `bytes` hold as a complete line whose hash is right.
+pub(crate) fn parse_record_line(bytes: &[u8]) -> Option<StoredCheckpoint> {
+    let line = bytes.strip_suffix(b"\n")?;
+    if line.contains(&b'\n') {
+        return None;
+    }
+    let record: StoredCheckpoint = serde_json::from_slice(line).ok()?;
+    validate_proof_shape(&record.checkpoint, &record.proof).ok()?;
+    (record.record_hash == hash_of(&record)).then_some(record)
+}
+
+fn hash_of(record: &StoredCheckpoint) -> String {
+    StoredCheckpoint::compute_record_hash(
+        record.seq,
+        record.prev_record_hash.as_deref(),
+        &record.checkpoint,
+        &record.proof,
+    )
+}
+
+/// The line that publishes `record`.
+pub(crate) fn record_line(record: &StoredCheckpoint) -> Result<Vec<u8>, LedgerError> {
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    Ok(line)
 }
 
 fn parse_and_validate_sidecar_text(
@@ -261,59 +270,37 @@ fn parse_and_validate_sidecar_text(
     Ok(records)
 }
 
-pub(crate) fn append_checkpoint_to_file(
-    path: &Path,
-    record: &StoredCheckpoint,
-) -> Result<PendingSidecarAppend, LedgerError> {
-    let mut line = serde_json::to_string(record)?;
-    line.push('\n');
-
-    reject_symlink_without_o_nofollow(path)?;
-    let created_new = match fs::symlink_metadata(path) {
-        Ok(_) => false,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
-        Err(err) => return Err(classify_sidecar_open_error(path, "stat", &err)),
-    };
-    let file = open_no_follow_append_0600(path)
-        .map_err(|err| classify_sidecar_open_error(path, "open for append", &err))?;
-    let orig_len = ensure_regular_sidecar_file(&file, path)?;
-
-    let mut pending = PendingSidecarAppend {
-        path: path.to_path_buf(),
-        file: Some(file),
-        orig_len,
-        created_new,
-        committed: false,
-    };
-
-    {
-        let file = pending
-            .file
-            .as_mut()
-            .expect("pending sidecar append holds open file handle");
-        file.write_all(line.as_bytes()).map_err(|err| {
-            LedgerError::Storage(format!(
-                "failed to write checkpoint sidecar '{}': {err}",
-                path.display()
-            ))
-        })?;
-        file.flush().map_err(|err| {
-            LedgerError::Storage(format!(
-                "failed to flush checkpoint sidecar '{}': {err}",
-                path.display()
-            ))
-        })?;
-        file.sync_all().map_err(|err| {
-            LedgerError::Storage(format!(
-                "failed to sync checkpoint sidecar '{}': {err}",
-                path.display()
-            ))
-        })?;
+/// Opens an existing log for append, so that one that cannot be written refuses before a commit.
+/// Creates nothing.
+pub(crate) fn open_log_for_append(path: &Path) -> Result<Option<fs::File>, LedgerError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => create_log(path).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(classify_sidecar_open_error(path, "stat", &err)),
     }
-
-    Ok(pending)
 }
 
+/// Opens the log for append and creates it owner-only where there is none.
+pub(crate) fn create_log(path: &Path) -> Result<fs::File, LedgerError> {
+    reject_symlink_without_o_nofollow(path)?;
+    let file = open_no_follow_append_0600(path)
+        .map_err(|err| classify_sidecar_open_error(path, "open for append", &err))?;
+    let _ = ensure_regular_sidecar_file(&file, path)?;
+    Ok(file)
+}
+
+pub(crate) fn sync_log(file: &fs::File, path: &Path) -> Result<(), LedgerError> {
+    #[cfg(test)]
+    faults::check(Step::LogSync)?;
+    file.sync_all().map_err(|err| {
+        LedgerError::Storage(format!(
+            "failed to sync checkpoint sidecar '{}': {err}",
+            path.display()
+        ))
+    })
+}
+
+/// The one constructor of a checkpoint. It binds the ledger tip wherever the ledger has one.
 pub(crate) fn build_checkpoint_from_hashes(
     chain_hashes: &LedgerChainHashes,
     timestamp: i64,
@@ -328,12 +315,19 @@ pub(crate) fn build_checkpoint_from_hashes(
     let revocation_seq = u64::try_from(chain_hashes.revocation_hashes.len())
         .map_err(|_| LedgerError::Integrity("revocation_seq overflow".to_string()))?;
     let revocation_tip_hash = chain_hashes.revocation_hashes.last().copied();
+    let ledger_tip_hash = match &chain_hashes.v2 {
+        None => None,
+        Some(v2) => Some(v2.tip_at(receipt_seq).ok_or_else(|| {
+            LedgerError::Integrity(format!("no ledger entry hash at receipt_seq {receipt_seq}"))
+        })?),
+    };
     Ok(LedgerCheckpoint {
         receipt_seq,
         receipt_hash,
         revocation_seq,
         revocation_tip_hash,
         timestamp,
+        ledger_tip_hash,
     })
 }
 
@@ -385,5 +379,37 @@ pub(crate) fn verify_checkpoint_matches_chain(
             )));
         }
     }
-    Ok(())
+    verify_ledger_tip(seq, cp, chain_hashes)
+}
+
+/// A checkpoint without a ledger tip covers v1 records only, and one with it needs a v2 ledger.
+fn verify_ledger_tip(
+    seq: u64,
+    cp: &LedgerCheckpoint,
+    chain_hashes: &LedgerChainHashes,
+) -> Result<(), LedgerError> {
+    let position = cp.receipt_seq;
+    match (cp.ledger_tip_hash, &chain_hashes.v2) {
+        (None, None) => Ok(()),
+        (Some(_), None) => Err(LedgerError::Integrity(format!(
+            "checkpoint seq {seq}: ledger_tip_hash on a v1 ledger"
+        ))),
+        (None, Some(v2)) if position <= v2.v1_count => Ok(()),
+        (None, Some(v2)) => Err(LedgerError::Integrity(format!(
+            "checkpoint seq {seq}: missing ledger_tip_hash at receipt_seq {position} after the last v1 record {}",
+            v2.v1_count
+        ))),
+        (Some(anchored), Some(v2)) => match v2.tip_at(position) {
+            Some(local) if local == anchored => Ok(()),
+            Some(local) => Err(LedgerError::Integrity(format!(
+                "checkpoint seq {seq}: ledger tip hash mismatch at receipt_seq {position} (anchored {}, local {})",
+                encode_lower_hex(&anchored),
+                encode_lower_hex(&local)
+            ))),
+            None => Err(LedgerError::Integrity(format!(
+                "checkpoint seq {seq}: ledger_tip_hash at receipt_seq {position} before the last v1 record {}",
+                v2.v1_count
+            ))),
+        },
+    }
 }

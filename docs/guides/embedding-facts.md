@@ -112,7 +112,7 @@ The evidence digest covers every observed value that the decision reached. Witho
 
 ## 7. Unprofiled grants
 
-For a grant without a profile, facts travel as `VerifiedFacts`. **No type separates server facts from tool arguments there.** Only your code keeps them apart. A version 1 receipt also quotes the rejected value when a predicate fails. Put confidential facts on profiled grants.
+For a grant without a profile, facts travel as `VerifiedFacts`. **No type separates server facts from tool arguments there.** Only your code keeps them apart. A version 1 receipt also quotes the rejected value when a predicate fails. So does the reason that a ledger records beside a version 2 receipt. Put confidential facts on profiled grants.
 
 ## 8. Reproduce a decision later
 

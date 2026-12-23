@@ -6,20 +6,20 @@ use std::path::Path;
 use std::time::Duration;
 
 use handfest_core::ast::KeyId;
-use handfest_core::gate::{DecisionReceipt, RevocationSnapshot};
+use handfest_core::gate::RevocationSnapshot;
 use handfest_core::revocation_auth::{NoRevocationAuthenticator, RevocationAuthenticator};
 use rusqlite::{Connection, OpenFlags, Transaction};
 
 use super::SqliteLedger;
 use crate::audit::{
-    run_audit, run_full_audit, run_full_audit_with, run_verified_chain_hashes,
-    run_verified_chain_hashes_with, run_verified_list_receipts, run_verified_track_record,
+    run_audit, run_full_audit_with, run_verified_chain_hashes_with, run_verified_list_receipts,
 };
+use crate::history::RecordedDecision;
 use crate::preflight::{open_read_only_guarded, ReadCaller};
 use crate::preflight_open::map_read_only_canonicalize_error;
 use crate::read_gate::ReadGate;
 use crate::revocations::{load_authenticated_revocations, verify_and_load_revocations};
-use crate::schema::verify_schema_integrity;
+use crate::schema::{verify_schema_integrity, LedgerLayout};
 use crate::writer_lock::LockSource;
 use crate::{AuditSnapshot, LedgerChainHashes, LedgerError, StoredRevocation, TrackRecord};
 
@@ -66,16 +66,18 @@ impl SqliteLedger<NoRevocationAuthenticator> {
             Connection::open_with_flags(p, flags).map_err(LedgerError::from)
         })?;
         let gate = ReadGate::new(&canonical, handle_guard.device_and_inode(), source);
-        // Bind `Self` immediately so `conn` always drops before `_handle_guard` on any error.
+        // Bind `Self` immediately so `conn` always drops before `handle_guard` on any error.
         let ledger = Self {
-            conn,
+            conn: Some(conn),
+            path: canonical,
             read_gate: Some(gate),
-            _handle_guard: Some(handle_guard),
+            handle_guard: Some(handle_guard),
             authenticator: NoRevocationAuthenticator,
         };
         // The gate owns the only wait for writers.
-        ledger.conn.busy_timeout(Duration::ZERO)?;
-        ledger.conn.pragma_update(None, "query_only", "ON")?;
+        let conn = ledger.connection()?;
+        conn.busy_timeout(Duration::ZERO)?;
+        conn.pragma_update(None, "query_only", "ON")?;
         ledger.begin_read(ReadCaller::Open)?.commit()?;
         Ok(ledger)
     }
@@ -86,11 +88,24 @@ impl SqliteLedger<NoRevocationAuthenticator> {
 impl<A> SqliteLedger<A> {
     /// Starts the read transaction of one operation. On a read-only handle it already holds
     /// SQLite's SHARED lock when it is returned.
-    fn begin_read(&self, caller: ReadCaller) -> Result<Transaction<'_>, LedgerError> {
+    pub(super) fn begin_read(&self, caller: ReadCaller) -> Result<Transaction<'_>, LedgerError> {
+        let conn = self.connection()?;
         match &self.read_gate {
-            Some(gate) => gate.begin(&self.conn, caller),
-            None => Ok(self.conn.unchecked_transaction()?),
+            Some(gate) => gate.begin(conn, caller),
+            None => Ok(conn.unchecked_transaction()?),
         }
+    }
+
+    fn read_revocations<T>(
+        &self,
+        read: impl FnOnce(&Transaction<'_>, LedgerLayout) -> Result<T, LedgerError>,
+    ) -> Result<T, LedgerError> {
+        let tx = self.begin_read(ReadCaller::Reader)?;
+        let layout = verify_schema_integrity(&tx)?;
+        layout.require_readable(self.path())?;
+        let revocations = read(&tx, layout)?;
+        tx.commit()?;
+        Ok(revocations)
     }
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records inside a single
@@ -99,15 +114,11 @@ impl<A> SqliteLedger<A> {
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError> {
-        let tx = self.begin_read(ReadCaller::Reader)?;
-        verify_schema_integrity(&tx)?;
-        let stored = verify_and_load_revocations(&tx)?;
-        tx.commit()?;
-        Ok(stored)
+        self.read_revocations(|tx, layout| Ok(verify_and_load_revocations(tx, layout)?.stored))
     }
 
     /// Verifies receipt `seq` contiguity (`1..=count`), hash-chain continuity from genesis
-    /// (`None`) to tip, every `DecisionReceipt` hash, `sqlite_sequence` high-water mark,
+    /// (`None`) to tip, every `ReceiptV2` hash, `sqlite_sequence` high-water mark,
     /// `quota_calls` consistency, and `quota_sums` structural validity inside a single read
     /// transaction. Structural: stored revocation signatures are not checked.
     ///
@@ -127,7 +138,8 @@ impl<A> SqliteLedger<A> {
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
-        run_verified_track_record(self.begin_read(ReadCaller::Reader)?, actor_key)
+        self.audit_snapshot(Some(actor_key))
+            .map(|(_, record)| record.expect("an actor was given"))
     }
 
     /// Runs [`Self::verify_integrity`] and an optional [`Self::track_record`] projection inside a
@@ -140,16 +152,17 @@ impl<A> SqliteLedger<A> {
         &self,
         actor_key: Option<&KeyId>,
     ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
-        run_audit(self.begin_read(ReadCaller::Reader)?, actor_key, || {})
+        let tx = self.begin_read(ReadCaller::Reader)?;
+        run_audit(tx, self.path(), actor_key, || {})
     }
 
-    /// Integrity-verifies the entire ledger and returns all persisted [`DecisionReceipt`] records
-    /// in ascending `seq` order inside a single consistent read transaction.
+    /// Integrity-verifies the entire ledger and returns every [`RecordedDecision`] in ascending
+    /// `seq` order inside a single consistent read transaction.
     ///
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
-    pub fn list_receipts(&self) -> Result<Vec<DecisionReceipt>, LedgerError> {
-        run_verified_list_receipts(self.begin_read(ReadCaller::Reader)?)
+    pub fn list_receipts(&self) -> Result<Vec<RecordedDecision>, LedgerError> {
+        run_verified_list_receipts(self.begin_read(ReadCaller::Reader)?, self.path())
     }
 
     /// Integrity-verifies the entire ledger inside a single consistent read snapshot and returns
@@ -159,7 +172,7 @@ impl<A> SqliteLedger<A> {
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn verified_chain_hashes(&self) -> Result<LedgerChainHashes, LedgerError> {
-        run_verified_chain_hashes(self.begin_read(ReadCaller::Reader)?)
+        self.with_read_snapshot(|hashes| Ok(hashes.clone()))
     }
 
     /// Integrity-verifies the entire ledger inside a single read transaction (`SHARED` lock) and
@@ -172,7 +185,8 @@ impl<A> SqliteLedger<A> {
     where
         F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
     {
-        run_verified_chain_hashes_with(self.begin_read(ReadCaller::Reader)?, with_hashes)
+        let tx = self.begin_read(ReadCaller::Reader)?;
+        run_verified_chain_hashes_with(tx, self.path(), with_hashes)
     }
 
     /// Structurally verifies the entire ledger and returns verified receipt count, optional actor
@@ -186,8 +200,8 @@ impl<A> SqliteLedger<A> {
         actor_key: Option<&KeyId>,
         include_chain_hashes: bool,
     ) -> Result<AuditSnapshot, LedgerError> {
-        let tx = self.begin_read(ReadCaller::Reader)?;
-        run_full_audit(tx, actor_key, include_chain_hashes)
+        self.audit_full_snapshot_in_read_tx(actor_key, include_chain_hashes, |_| Ok(()))
+            .map(|(snapshot, ())| snapshot)
     }
 
     pub(crate) fn audit_full_snapshot_in_read_tx<T, F>(
@@ -197,10 +211,10 @@ impl<A> SqliteLedger<A> {
         inside_tx: F,
     ) -> Result<(AuditSnapshot, T), LedgerError>
     where
-        F: FnOnce() -> Result<T, LedgerError>,
+        F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
     {
         let tx = self.begin_read(ReadCaller::Reader)?;
-        run_full_audit_with(tx, actor_key, include_chain_hashes, inside_tx)
+        run_full_audit_with(tx, self.path(), actor_key, include_chain_hashes, inside_tx)
     }
 }
 
@@ -211,10 +225,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
     /// On a read-only handle, waits for writers for at most 5 s in total, or for 500 ms where the lock
     /// table never lists the handle's own lock beside a journal (see [`SqliteLedger`]).
     pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
-        let tx = self.begin_read(ReadCaller::Reader)?;
-        verify_schema_integrity(&tx)?;
-        let snapshot = load_authenticated_revocations(&tx, &self.authenticator)?;
-        tx.commit()?;
-        Ok(snapshot)
+        self.read_revocations(|tx, layout| {
+            load_authenticated_revocations(tx, layout, &self.authenticator)
+        })
     }
 }

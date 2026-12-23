@@ -56,6 +56,11 @@
     <a href="https://github.com/feedback-loop-ai/handfest/releases">GitHub Releases</a>
   </div>
 
+  <p class="note">
+    Upgrading stops every agent that uses a v1 ledger until you run <code>handfest transition-ledger</code>.
+    Back up the ledger first, and record revocations signed meanwhile before work resumes.
+  </p>
+
   <h2>Debian / Ubuntu (APT)</h2>
   <pre><code>tmp=$(mktemp) \
   &amp;&amp; curl -fsSL https://feedback-loop-ai.github.io/handfest/handfest-archive-keyring.asc -o "$tmp" \

@@ -3,10 +3,16 @@
 //! The evidence comes from a disposable test verifier. No shipped verifier or real gesture is
 //! involved.
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
+mod common;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Barrier;
 use std::thread;
@@ -21,11 +27,12 @@ use handfest_core::evidence::{
     EnvelopeProofView, EvidenceBindingError, EvidenceRequirement, VerifiedProperties,
 };
 use handfest_core::gate::{
-    ActionRequest, DenyReason, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts,
-    VerifiedMandate, VerifiedRevocation,
+    authorize_v2_with_revocations, ActionRequest, DenyReason, QuotaSnapshot, RevocationSnapshot,
+    VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
+use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
-use handfest_core::trust::{TrustBinding, TrustCause, TrustPolicy, TrustRuling};
+use handfest_core::trust::{TenantId, TrustBinding, TrustCause, TrustPolicy, TrustRuling};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
     AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, LedgerError,
@@ -35,9 +42,7 @@ use rusqlite::{types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-#[path = "support/unverified_stand_in.rs"]
-mod unverified_stand_in;
-use unverified_stand_in::UnverifiedStandIn;
+use common::UnverifiedStandIn;
 
 const ALICE: u8 = 0xa1;
 const BOB: u8 = 0xb2;
@@ -147,6 +152,30 @@ fn bind(pattern: &str, owner: u8, require: &Value) -> TrustBinding {
         .unwrap()
 }
 
+/// One policy for the tenants `acme` and `beta`, neither of which owns the chain, applied for
+/// `tenant`.
+fn refusing_tenant(tenant: &str) -> TrustBinding {
+    let rule = |tenant: &str| {
+        json!({
+            "tenant": tenant,
+            "resource_kind": "repo",
+            "resource_pattern": "*",
+            "actions": ["git.pr.merge"],
+            "owners": [key(BOB).to_string()],
+            "require": []
+        })
+    };
+    let doc = json!({
+        "schema": "handfest.trust-policy/v1",
+        "tenancy": "multi",
+        "rules": [rule("acme"), rule("beta")]
+    });
+    TrustPolicy::from_json_bytes(doc.to_string().as_bytes())
+        .unwrap()
+        .bind(Some(TenantId::parse(tenant).unwrap()))
+        .unwrap()
+}
+
 fn admitting() -> TrustBinding {
     bind("*", ALICE, &json!([]))
 }
@@ -231,6 +260,16 @@ impl Rig {
             route,
             anchored: Rc::default(),
         }
+    }
+
+    /// A second ledger with the bytes of this one and of its checkpoint log.
+    fn copy(&self) -> Self {
+        let copy = Self::new(self.route);
+        fs::copy(&self.db, &copy.db).unwrap();
+        if self.sidecar.exists() {
+            fs::copy(&self.sidecar, &copy.sidecar).unwrap();
+        }
+        copy
     }
 
     /// The stored revocations of this file carry placeholder signatures, which no test here is about.
@@ -323,7 +362,7 @@ impl Rig {
         let mut quotas = rows("SELECT mandate_id, calls FROM quota_calls ORDER BY 1");
         quotas.extend(rows("SELECT * FROM quota_sums ORDER BY 1, 2, 3"));
         Stored {
-            receipts: rows("SELECT * FROM receipts ORDER BY seq"),
+            receipts: rows("SELECT seq, frame, detail, entry_hash FROM receipts_v2 ORDER BY seq"),
             quotas,
             sidecar: fs::read(&self.sidecar).ok(),
             anchored: self.anchored.get(),
@@ -339,7 +378,12 @@ impl Rig {
         let after = self.stored();
         let (last, earlier) = after.receipts.split_last().unwrap();
         assert_eq!(earlier, before.receipts);
-        assert!(last.contains(&SqlValue::Text("deny".into())), "{last:?}");
+        let [_, SqlValue::Blob(frame), SqlValue::Text(_), _] = &last[..] else {
+            panic!("a receipt frame with its reason, got {last:?}");
+        };
+        let receipt = ReceiptV2::decode(frame).unwrap();
+        assert!(matches!(receipt.verdict(), VerdictV2::Deny(_)));
+        assert_eq!(receipt.charges(), []);
         assert_eq!(after.quotas, before.quotas);
         assert_eq!(after.sidecar, before.sidecar);
         assert_eq!(after.anchored, before.anchored);
@@ -391,6 +435,236 @@ fn assert_refusals_uncharged(route: Option<WitnessPolicy>) {
         rig.assert_one_uncharged_receipt(&before);
     }
     assert_eq!(rig.stored().quotas, charged.quotas);
+}
+
+/// The policy's refusal is a v2 record with its own code, no charges, the evidence of the gate's
+/// permit and the denial text, and it reads back unchanged from the frame, the row, the ledger that
+/// wrote it and a new read-only handle.
+#[test]
+fn policy_refusal_round_trips_as_a_v2_record() {
+    for route in EVERY_ROUTE {
+        let rig = Rig::new(route);
+        rig.permit(&chain(9), &admitting());
+        for (count, (binding, chain, _)) in (2..).zip(refusals()) {
+            let ruling = rig.rule(&chain, &binding).unwrap();
+            let receipt = &ruling.receipt;
+            let reason = ruling.denial.expect("the policy refuses").to_string();
+            assert_eq!(receipt.verdict(), VerdictV2::Deny(RefusalCode::TrustPolicy));
+            assert_eq!(receipt.charges(), []);
+            // The usage that the one permit left: one call and one cost on both hops.
+            let mut usage = QuotaSnapshot::new();
+            for grant in &chain {
+                let id = grant.ast.mandate_id();
+                usage.set_calls(id, 1);
+                usage.set_sum(id, "EUR", "cost.eur", Decimal::parse("2.5").unwrap());
+            }
+            let (request, facts, none) = (request(), facts(), RevocationSnapshot::new());
+            let permitted =
+                authorize_v2_with_revocations(&chain, &request, &facts, &usage, &none, NOW, None);
+            assert_eq!(permitted.verdict(), VerdictV2::Permit);
+            assert_eq!(receipt.evidence(), permitted.evidence());
+            assert_eq!(ReceiptV2::decode(&receipt.encode()).as_ref(), Ok(receipt));
+
+            let stored = rig.stored();
+            assert_eq!(stored.receipts.len(), count);
+            let row = stored.receipts.last().unwrap();
+            assert_eq!(row[1], SqlValue::Blob(receipt.encode()));
+            assert_eq!(row[2], SqlValue::Text(reason.clone()));
+            let read_only = SqliteLedger::open_read_only(&rig.db)
+                .unwrap()
+                .with_revocation_authenticator(UnverifiedStandIn);
+            for ledger in [rig.plain(), read_only] {
+                let decisions = ledger.list_receipts().unwrap();
+                let last = decisions.last().unwrap();
+                assert_eq!(last.receipt().as_v2(), Some(receipt));
+                assert_eq!(last.reason(), Some(reason.as_str()));
+                assert_eq!(ledger.audit_snapshot(None).unwrap().0, count);
+            }
+        }
+        let conn = Connection::open(&rig.db).unwrap();
+        let v1: i64 = conn
+            .query_row("SELECT count(*) FROM receipts_v1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(v1, 0, "no v1 receipt is written");
+    }
+}
+
+/// Receipts alone do not tell two refusing policies, or two tenants of one, apart. The recorded
+/// reasons do.
+#[test]
+fn two_policies_give_one_receipt_and_two_reasons() {
+    for route in EVERY_ROUTE {
+        let rig = Rig::new(route);
+        rig.permit(&chain(9), &admitting());
+        let permitted = rig.copy().rule_unpinned(&chain(9));
+        assert_eq!(permitted.verdict, Verdict::Permit);
+        for (pair, tenants) in [
+            ([refusing(), bind("acme/*", BOB, &json!([]))], [None, None]),
+            (
+                ["acme", "beta"].map(refusing_tenant),
+                [Some("acme"), Some("beta")],
+            ),
+        ] {
+            let [first, second] = [0, 1].map(|at| {
+                let copy = rig.copy();
+                let ruling = copy.rule(&chain(9), &pair[at]).unwrap();
+                let denial = ruling.denial.expect("the policy refuses");
+                let decisions = copy.plain().list_receipts().unwrap();
+                let stored = decisions.last().unwrap();
+                let reason = stored.reason().unwrap().to_string();
+                assert_eq!(reason, denial.to_string());
+                assert!(reason.contains(&denial.policy.to_string()), "{reason}");
+                assert_eq!(
+                    tenants[at].map(|tenant| reason.contains(&format!("tenant=\"{tenant}\""))),
+                    tenants[at].map(|_| true),
+                    "{reason}"
+                );
+                let receipt = stored.receipt().as_v2().unwrap().clone();
+                assert_eq!(receipt, ruling.receipt);
+                assert_eq!(receipt.verdict(), VerdictV2::Deny(RefusalCode::TrustPolicy));
+                assert_eq!(receipt.evidence(), permitted.receipt.evidence());
+                (receipt.encode(), reason)
+            });
+            assert_eq!(first.0, second.0, "one receipt");
+            assert_ne!(first.1, second.1, "two reasons");
+        }
+    }
+}
+
+/// Someone who can write the file can name another policy and renew every local hash. Only a
+/// checkpoint kept from after the record refuses that.
+#[test]
+fn changed_policy_reason_fails_audit() {
+    let rig = Rig::new(Some(WitnessPolicy::SyncStrict));
+    let chain = chain(9);
+    rig.permit(&chain, &admitting());
+    let ruling = rig.rule(&chain, &refusing()).unwrap();
+    let denial = ruling.denial.expect("the policy refuses");
+    rig.permit(&chain, &admitting());
+    assert_eq!(rig.sidecar_lines(), 2, "the refusal writes no checkpoint");
+    let witnessed = || {
+        rig.witnessed(WitnessPolicy::SyncStrict)
+            .verify_witness_checkpoints()
+    };
+    assert_eq!(witnessed().unwrap(), 2);
+
+    let other = refusing_tenant("acme");
+    let other = rig.copy().rule(&chain, &other).unwrap().denial.unwrap();
+    assert_ne!(other.policy, denial.policy);
+    let conn = Connection::open(&rig.db).unwrap();
+    let changed = conn.execute(
+        "UPDATE receipts_v2 SET detail = ?1 WHERE seq = 2 AND detail = ?2",
+        [other.to_string(), denial.to_string()],
+    );
+    assert_eq!(changed.unwrap(), 1);
+    let before = fs::read(&rig.db).unwrap();
+    let audit = || {
+        SqliteLedger::open_read_only(&rig.db)
+            .unwrap()
+            .verify_integrity()
+    };
+    let Err(LedgerError::Integrity(message)) = audit() else {
+        panic!("the changed reason passed");
+    };
+    assert!(message.contains("entry"), "{message}");
+    assert_eq!(fs::read(&rig.db).unwrap(), before);
+
+    common::rehash_entries(&conn);
+    drop(conn);
+    assert_eq!(audit().unwrap(), 3, "every local hash fits again");
+    let Err(LedgerError::Integrity(message)) = witnessed() else {
+        panic!("the checkpoint accepted the changed reason");
+    };
+    assert!(message.contains("ledger tip hash"), "{message}");
+}
+
+/// Gives an open ledger file the objects of a frozen ledger of an earlier layout.
+fn replace_layout(ledger: &Path, fixture: &str) {
+    let read = |path: &Path| -> Vec<(String, String, Option<String>)> {
+        let conn = Connection::open(path).unwrap();
+        let mut statement = conn
+            .prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+            .unwrap();
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        rows.unwrap().collect::<Result<_, _>>().unwrap()
+    };
+    let conn = Connection::open(ledger).unwrap();
+    for (kind, name, _) in read(ledger) {
+        conn.execute_batch(&format!("DROP {kind} IF EXISTS {name}"))
+            .unwrap();
+    }
+    for (_, _, sql) in read(&common::fixture(fixture)) {
+        conn.execute_batch(&sql.unwrap()).unwrap();
+    }
+}
+
+/// Requires the calls under an admitting and a refusing policy to get the refusal of the call
+/// without one, and every file to stay as it is.
+#[track_caller]
+fn assert_one_refusal<L: ReceiptLedger + TrustPolicyLedger>(
+    site: &common::Site,
+    ledger: &mut L,
+    expected: impl Fn(&LedgerError) -> bool,
+) {
+    let before = site.state();
+    let unpinned = common::permit(ledger, 60).unwrap_err();
+    assert!(expected(&unpinned), "{unpinned:?}");
+    for owner in [common::ROOT, common::MIDDLE] {
+        let refused = common::rule_for_owner(ledger, 60, owner).unwrap_err();
+        assert_eq!(format!("{refused:?}"), format!("{unpinned:?}"));
+        assert_eq!(refused.to_string(), unpinned.to_string());
+    }
+    assert_eq!(site.state(), before);
+}
+
+#[test]
+fn policy_bound_call_gets_the_unpinned_refusal() {
+    type Layout = fn(&LedgerError) -> bool;
+    let layouts: [(&str, Layout); 2] = [
+        ("v1_empty.sqlite", |err| {
+            matches!(err, LedgerError::TransitionRequired(_))
+        }),
+        ("calls.sqlite", |err| {
+            matches!(err, LedgerError::PreRevocation(_))
+        }),
+    ];
+    for (fixture, expected) in layouts {
+        // At opening, before any policy could be given.
+        let site = common::Site::new();
+        common::copy_fixture(fixture, site.ledger.clone());
+        let before = site.state();
+        let refused = SqliteLedger::open(&site.ledger).map(|_| ()).unwrap_err();
+        assert!(expected(&refused), "{refused:?}");
+        assert_eq!(site.state(), before);
+
+        // In the transaction of a handle that was open before.
+        let site = common::Site::new();
+        let mut plain = site.plain();
+        replace_layout(&site.ledger, fixture);
+        assert_one_refusal(&site, &mut plain, expected);
+        for policy in WITNESSED {
+            let site = common::Site::new();
+            let mut writer = site.writer(policy);
+            replace_layout(&site.ledger, fixture);
+            assert_one_refusal(&site, &mut writer, expected);
+        }
+    }
+
+    for policy in [WitnessPolicy::SyncStrict, common::every_second(true)] {
+        let site = common::Site::with_permit();
+        fs::rename(&site.log, site.staged().pending).unwrap();
+        assert_one_refusal(&site, &mut site.writer(policy), |err| {
+            matches!(err, LedgerError::RepairRequired { .. })
+        });
+
+        let site = common::Site::with_permit();
+        let mut copy = site.staged().published_prefix.into_os_string();
+        copy.push("0");
+        fs::write(copy, "").unwrap();
+        assert_one_refusal(&site, &mut site.writer(policy), |err| {
+            matches!(err, LedgerError::PublishedRecordLost { .. })
+        });
+    }
 }
 
 #[test]
@@ -653,6 +927,26 @@ fn hf108_strict_checkpoint_due() {
 #[test]
 fn hf108_batch_checkpoint_due() {
     assert_checkpoints_due(BATCH, [0, 1]);
+}
+
+/// Without a log file the ledger itself keeps the checkpoint of an admitted permit. The next write
+/// and the audit need it.
+#[test]
+fn in_memory_checkpoint_of_an_admitted_permit_is_kept() {
+    let witness = common::MockWitness::default();
+    let mut ledger = AnchoredLedger::new(
+        SqliteLedger::open_in_memory().unwrap(),
+        witness.clone(),
+        WitnessPolicy::SyncStrict,
+    )
+    .unwrap();
+    for count in 1..=2 {
+        let ruling = common::rule_for_owner(&mut ledger, 60, common::ROOT).unwrap();
+        assert_eq!((ruling.verdict, ruling.denial), (Verdict::Permit, None));
+        assert_eq!(witness.calls(), count);
+        assert_eq!(ledger.checkpoint_count().unwrap(), count);
+        assert_eq!(ledger.verify_witness_checkpoints().unwrap(), count);
+    }
 }
 
 #[test]

@@ -118,7 +118,7 @@ The implementation run updates the disposable FR-004 measurement patches for the
 
 ### Evidence recorded so far
 
-This is evidence for the revisions named and no other, all of them built with the bundled SQLite 3.46.0. SC-002, SC-003 and the FR-004 measurement stay open until the operator repeats the whole campaign at the delivered revision. That was done at `cb142b7` on 2026-12-23, recorded below. Main `89f3662` (HF-903) has since changed `crates/handfest-ledger`, so the operator repeated the whole campaign on the same day at `5cdf263` and, after a test was added, at `704a2f0`, also recorded below. The result holds while `crates/handfest-ledger` is unchanged from `704a2f0`.
+This is evidence for the revisions named and no other, all of them built with the bundled SQLite 3.46.0. SC-002, SC-003 and the FR-004 measurement stay open until the operator repeats the whole campaign at the delivered revision. That was done at `cb142b7` on 2026-12-23, recorded below. Main `89f3662` (HF-903) has since changed `crates/handfest-ledger`, so the operator repeated the whole campaign on the same day at `5cdf263` and, after a test was added, at `704a2f0`, also recorded below. The result holds while `crates/handfest-ledger` is unchanged from `704a2f0`. In the branch of HF-110 it has changed, so there the campaign was due again. It was [met at `3b62f18`](#combination-with-hf-110).
 
 - **`855e1b0`, early campaign on the campaign host.** 20 rounds, two feature sets, ext4 and tmpfs, ten lanes at once. `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove` failed 3 times in 80 candidate runs of its binary: an open reader returned the snapshot after 239, 444 and 168 ms where the integrity refusal was required. The other reads of those runs refused correctly, so the host can prove absence. No other binary failed. The four SC-003 tests passed 100 of 100 per feature set under load. The source is the commission of the run that follows; its logs are not in this checkout.
 - **`26f7d9c`, full campaign on the campaign host** (`.brokkr/state/hf910/campaign-26f7d9c`). SC-002: base 0 of 560 processes failed, candidate 2 of 640, both in that same test on an open reader, after 233 ms in memory and 236 ms on disk. SC-003: 0 of 800 runs failed, none skipped. FR-004 under load: base 20 of 280 processes failed, candidate 0 of 320. The longest successful candidate read-only call took 1.71 s, the longest writer wait 0.50 s and the longest recovery record 50 ms, with no failed measured wait.
@@ -154,6 +154,18 @@ Later on 2026-12-23 the operator merged main `89f3662` (HF-903) into this branch
 - A bad stored row is reported as `RevocationAuthentication` beside a writer that does not block readers. While the ledger is blocked or needs recovery no row is read, so that condition is reported instead and the authenticator is not asked (point 5).
 - The wait covers no authentication. A call that verifies many stored rows takes that much longer after its wait ends.
 - The ledger crate differs from `cb142b7`, so SC-002, SC-003 and the FR-004 measurement were due again on this merged revision (point 1). They were met at `5cdf263` and again at `704a2f0`.
+
+### Combination with HF-110
+
+HF-110 merged this story's `d3ac410` and then `704a2f0` into its branch on 2026-12-23. That branch moves the ledger to version 2 records and adds an upgrade, a repair and a lock that outlasts a witnessed commit. Checked there against the points below:
+
+- The ledger crate differs from `704a2f0` in every file that opens, reads or writes a ledger. SC-002, SC-003 and the FR-004 measurement were due again on that revision (point 1), and no figure recorded above stands for it. The operator repeated the whole campaign at `3b62f18`, which also contains HF-201, on 2026-12-23. SC-002: candidate 0 of 1,760 processes failed, base `89f3662` 0 of 960. SC-003: 0 of 800 runs failed, none skipped. FR-004 under load: candidate 0 of 880 processes failed, base 23 of 480. The longest successful read-only call took 1.72 s, the longest writer wait 0.67 s and the longest recovery record 46 ms, with no failed measured wait. The result holds while `crates/handfest-ledger/src` is unchanged from `3b62f18`. Only the ledger's tests changed afterwards.
+- The wait of writable handles is installed in one place, `prepare_connection`, which the opening, the upgrade, the repair and the reopen after a failed commit share. The gate starts every read of a read-only handle on both ledger formats, the new checkpoint-path report included (point 3).
+- A writable handle stays counted through an attached authenticator, a failed commit and its reopen, an upgrade and a repair. A test there checks the count and the lock at each.
+- `sqlite_eval.rs` and `sqlite_rows.rs` are gone. The one decision transaction is in `write.rs`, and the read operations stay in `sqlite_read.rs`.
+- The rows that this story's tests write go to `receipts_v2` and `revocation_log`. No test or assertion was removed (point 4).
+- A witnessed write zeroes its journal at the commit and holds the exclusive lock until its checkpoint is published. A reader waits for that lock. If the writer is killed there, the journal of zeros is clean by this story's rule and the committed write is read.
+- The recheck in full is in [HF-110's plan](../072-hf-110/plan.md#recheck-of-hf-910).
 
 ### Confirmed on the merged checkout
 

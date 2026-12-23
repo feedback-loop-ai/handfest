@@ -28,7 +28,7 @@ pub enum ReceiptVersion {
     V2,
 }
 
-/// Closed wire table of v2 refusal codes (`1..=28` and `30..=47`; `29` is unassigned).
+/// Closed wire table of v2 refusal codes (`1..=47`).
 ///
 /// A reader from before a code was added rejects a receipt that carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -62,6 +62,7 @@ pub enum RefusalCode {
     NegativePriorSum = 26,
     SumOverflow = 27,
     SumQuotaExceeded = 28,
+    TrustPolicy = 29,
     ProfileContextRequired = 30,
     ProfileUndeclaredAction = 31,
     ProfileUndeclaredResourceKind = 32,
@@ -121,6 +122,7 @@ impl RefusalCode {
             26 => Some(Self::NegativePriorSum),
             27 => Some(Self::SumOverflow),
             28 => Some(Self::SumQuotaExceeded),
+            29 => Some(Self::TrustPolicy),
             30 => Some(Self::ProfileContextRequired),
             31 => Some(Self::ProfileUndeclaredAction),
             32 => Some(Self::ProfileUndeclaredResourceKind),
@@ -175,6 +177,7 @@ impl RefusalCode {
             Self::NegativePriorSum => "NegativePriorSum",
             Self::SumOverflow => "SumOverflow",
             Self::SumQuotaExceeded => "SumQuotaExceeded",
+            Self::TrustPolicy => "TrustPolicy",
             Self::ProfileContextRequired => "ProfileContextRequired",
             Self::ProfileUndeclaredAction => "ProfileUndeclaredAction",
             Self::ProfileUndeclaredResourceKind => "ProfileUndeclaredResourceKind",
@@ -203,7 +206,9 @@ impl fmt::Display for RefusalCode {
     }
 }
 
-/// Closed subset of refusal codes reachable during gate evaluation (statically excludes `PreGate`).
+/// Closed subset of refusal codes that seal an evaluated ruling (statically excludes `PreGate`).
+///
+/// The gate itself reaches every code but `TrustPolicy`, which a trust policy gives to its permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum EvaluatedRefusalCode {
@@ -234,6 +239,7 @@ pub(crate) enum EvaluatedRefusalCode {
     NegativePriorSum = 26,
     SumOverflow = 27,
     SumQuotaExceeded = 28,
+    TrustPolicy = 29,
     ProfileContextRequired = 30,
     ProfileUndeclaredAction = 31,
     ProfileUndeclaredResourceKind = 32,
@@ -284,6 +290,7 @@ impl EvaluatedRefusalCode {
             Self::NegativePriorSum => RefusalCode::NegativePriorSum,
             Self::SumOverflow => RefusalCode::SumOverflow,
             Self::SumQuotaExceeded => RefusalCode::SumQuotaExceeded,
+            Self::TrustPolicy => RefusalCode::TrustPolicy,
             Self::ProfileContextRequired => RefusalCode::ProfileContextRequired,
             Self::ProfileUndeclaredAction => RefusalCode::ProfileUndeclaredAction,
             Self::ProfileUndeclaredResourceKind => RefusalCode::ProfileUndeclaredResourceKind,
