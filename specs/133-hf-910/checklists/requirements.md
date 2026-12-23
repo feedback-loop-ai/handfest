@@ -1,6 +1,6 @@
 # HF-910 requirement quality
 
-Checked against the source brief, the specification and clarifications as of 2cd1e0b, the plan, research, data model, contract, quickstart and repository manifest as of 1f4d3da, the operator decisions of 2026-12-22 and of 2026-12-23 and the merged checkout at 1f4d3da. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
+Checked against the source brief, the specification and clarifications as of 2cd1e0b, the plan, research, data model, contract, quickstart and repository manifest as of 6afee89, the operator decisions of 2026-12-22 and of 2026-12-23 and the merged checkout at 6afee89, whose crates are unchanged from 4a4277b. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
 
 - [X] FR-001 names the callers, the writer's location, the expected snapshot and the bound, and says how a new open beside an unestablished writer and an open reader that needs repeated lookups fall inside it (FR-007, FR-015); it traces to AC2 and tasks cover it.
 - [X] FR-002 names a forbidden report and its observation, age, size, timing and partly missed lookup cases, and agrees with FR-007 and FR-015, which give an unestablished writer a different report.
@@ -10,7 +10,7 @@ Checked against the source brief, the specification and clarifications as of 2cd
 - [X] FR-006 covers new opens, open readers and reader-only locks, ties the report to the defined term Recovery established, and says what one inconclusive lookup may not do.
 - [X] FR-007 gives one fail-closed outcome per caller when the writer is not established, and excludes blocking writers and a momentary lack of evidence.
 - [X] FR-008 is observable through unchanged database and sidecar bytes.
-- [X] FR-009 and the US2 list enumerate the refusals and accepted cases to preserve, the three accepted cases that change on an open reader, the re-reported refusals and the interrupted header read.
+- [X] FR-009 and the US2 list enumerate the refusals and accepted cases to preserve, the three accepted cases that change on an open reader, the re-reported refusals and the interrupted header read; the contract adds no changed report beyond the six, and a failed stat of a new descriptor keeps the base integrity error.
 - [X] FR-010 names the base, medium, records and three separated controls (AC1).
 - [X] FR-011 requires failure with the guard removed and success after restoration (AC4).
 - [X] FR-012 names the preserved files, assertions and forbidden shortcuts (AC3).
@@ -33,6 +33,6 @@ Checked against the source brief, the specification and clarifications as of 2cd
 - [X] SC-011 lists six controls with their outcomes, five on supplied lock tables and one on the reports at the bound, and requires the first to fail without the correction.
 - [X] SC-012 names the held calls, the unrelated read that must complete, what may change in the retention tests (call signatures and how a test places or counts descriptors, with every case and asserted value kept) and the rerun under a declared load; the task rules carry that limit.
 - [X] SC-013 is checked by a counting test, the recorded rate and the longest lookup seen.
-- [X] Every user story has Given/When/Then examples, owned requirements and success criteria, and both implementation and proof tasks. Every planned path appears in a task.
+- [X] Every user story has Given/When/Then examples, owned requirements and success criteria, and both implementation and proof tasks. Every planned path appears in a task, and the task order puts the ledger test baseline before every crate change.
 - [X] The verification hand-over says which evidence comes from each host and asks for each revision's bundled SQLite, since the base and the delivered revision differ.
 - [X] The Integration section keeps main's dependency changes out of this story's scope, says what was read and run on the merged checkout and what was not (the default feature set, any compile by the planning passes, any SQLite source for 3.54.1) and lists six rechecks for a later merge.
