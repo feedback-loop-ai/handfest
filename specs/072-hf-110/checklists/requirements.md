@@ -1,13 +1,13 @@
 # HF-110 requirements quality
 
-Each item records a review of the wording in [spec.md](../spec.md) against the brief and the planning documents. It says nothing about implementation: no test, build or product change was run or made. Implementation progress stays in the [task list](../tasks/handfest.md).
+Each item records a review of the wording in [spec.md](../spec.md) against the brief and the planning documents. It says nothing about implementation: this review ran no test or build and made no product change. Implementation progress stays in the [task list](../tasks/handfest.md).
 
 ## Scope and stories
 
 - [X] All six stories have a priority, a Given/When/Then example and failure cases, and each owns its own requirements and success criteria.
 - [X] The non-goals bound the change: no change to authorization, charging rules, mandate language or v2 receipt bytes, and no replay, new witnessing, recovery of historical amounts, automatic recovery of an interrupted write, rebuilding of a lost ledger or protection against someone who can delete the retained checkpoint copies.
 - [X] All three operator rulings of 2026-12-22 are recorded with their consequences, and the other answers and the planning choices made under the rulings are marked as not operator approvals.
-- [X] The assumptions that depend on main a5c4eb9 are numbered R1 to R18, the recheck against the merged HF-105 and HF-107 is recorded, each assumption that HF-910 can change is paired with what to recheck and each other unmerged story has its own recheck list.
+- [X] The assumptions are numbered R1 to R18 and name main d02429f as the planning revision, the rechecks against the merged HF-105 and HF-107 and against HF-101 and HF-909 are recorded, each assumption that HF-910 can change is paired with what to recheck and each other unmerged story has its own recheck list.
 
 ## Functional requirements
 
@@ -21,7 +21,7 @@ Each item records a review of the wording in [spec.md](../spec.md) against the b
 - [X] FR-008 lists what is preserved and forbids re-encoding, backfill and estimates.
 - [X] FR-009 names the contents of the coverage boundary, its tamper evidence and the later sum check.
 - [X] FR-010 states the report contents, the label for carried sums, the bans on showing unavailable history as zero and on claiming full reconciliation over partial history, and how an amount that cannot be represented is reported.
-- [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal. It covers every earlier revision, while SC-009 demonstrates three of them.
+- [X] FR-011 states the permitted orderings and the only permitted rewrites by the write-ahead-log revision and a later rollback-journal refusal, with the database-header fields that they also move and that need not return. It covers every earlier revision, while SC-009 demonstrates three of them.
 - [X] FR-012 requires a typed reason, unchanged bytes and a warning that new-ledger usage starts at zero.
 - [X] FR-013 defines the new-ledger default, one typed refusal with the exact command, no automatic transition, what the command says when only the strict rule rejects a batch-witnessed log and continued read-only audit, and requires the upgrade warning before the first build or install step on each of eight named pages.
 - [X] FR-014 requires the caller's reason text under the receipt's tamper evidence and checkpoint coverage without changing frame bytes.
