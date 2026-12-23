@@ -19,6 +19,7 @@ pub mod lattice;
 pub mod policy;
 pub mod receipt;
 pub mod revocation;
+pub mod trust;
 
 use alloc::string::String;
 

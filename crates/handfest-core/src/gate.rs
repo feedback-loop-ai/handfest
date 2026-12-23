@@ -404,7 +404,7 @@ pub fn build_denial_receipt_v2(
     }))
 }
 
-fn build_receipt(
+pub(crate) fn build_receipt(
     chain_ids: Vec<MandateId>,
     actor_key: KeyId,
     action: &str,
