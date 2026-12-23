@@ -213,6 +213,7 @@ fn run_check_cmd(ledger: &Path, signed: &Path, actor: &str, now: &str) -> std::p
     Command::new(env!("CARGO_BIN_EXE_handfest"))
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             ledger.to_str().unwrap(),
             "--chain",

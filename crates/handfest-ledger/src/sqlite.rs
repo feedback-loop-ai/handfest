@@ -273,6 +273,8 @@ impl SqliteLedger {
     /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize_v2_with_reason`,
     /// persists the hash-chained `ReceiptV2`, and on `Permit` increments quotas across
     /// every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record(
         &mut self,
         chain: &[VerifiedMandate],
@@ -293,6 +295,8 @@ impl SqliteLedger {
     /// `extra_revocations`, loads prior quotas, evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained
     /// `ReceiptV2`, and on `Permit` increments quotas across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],

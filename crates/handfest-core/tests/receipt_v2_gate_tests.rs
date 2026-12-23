@@ -1936,7 +1936,7 @@ fn authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits
     let five = || Predicate::eq("resource.probe", Scalar::Int(5)).unwrap();
     let after = |at| Predicate::gte("resource.probe", Scalar::Timestamp(at)).unwrap();
     let one = Scalar::Decimal(dec("1.0"));
-    for (code, class) in (3..=28).filter_map(|byte| Some((byte, R::from_u8(byte)?))) {
+    for (code, class) in (3..=29).filter_map(|byte| Some((byte, R::from_u8(byte)?))) {
         let mut c = ReasonCase::new();
         assert_eq!(c.agreed_code(), None);
         match class {
@@ -1973,8 +1973,9 @@ fn authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits
                 Scalar::Decimal(Decimal::new(i128::MAX, 0).unwrap()),
             ),
             R::SumQuotaExceeded => c.usage(0, "9.5", one.clone()),
-            // No constructor yields an invalid mandate or sum limit, and no evaluation is pre-gate.
-            R::PreGate | R::InvalidMandate | R::InvalidSumLimit => continue,
+            // No constructor yields an invalid mandate or sum limit, no evaluation is pre-gate, and
+            // only a trust policy, which this evaluator takes none of, gives its own code.
+            R::PreGate | R::InvalidMandate | R::InvalidSumLimit | R::TrustPolicy => continue,
         }
         assert_eq!(c.agreed_code(), Some(class), "class {code}");
     }

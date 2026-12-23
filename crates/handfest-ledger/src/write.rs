@@ -10,6 +10,7 @@ use handfest_core::gate::{
 };
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::RevocationId;
+use handfest_core::trust::{GateInputs, TrustBinding, TrustRuling};
 use handfest_core::Verdict;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -42,6 +43,8 @@ struct PendingWrite<G> {
 impl SqliteLedger {
     /// Executes [`Self::evaluate_and_record_with_revocations`] inside a `BEGIN EXCLUSIVE`
     /// transaction with the hooks of [`crate::TransactionalLedger::evaluate_and_record_atomic`].
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_atomic<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -49,6 +52,31 @@ impl SqliteLedger {
         before_commit: FPost,
         after_commit: FAfter,
     ) -> Result<(Verdict, ReceiptV2), LedgerError>
+    where
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
+        FPost: FnOnce(
+            P,
+            &Verdict,
+            &ReceiptV2,
+            [u8; 32],
+            LoadChainHashes<'_>,
+        ) -> Result<Option<G>, LedgerError>,
+        FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
+    {
+        self.evaluate_in_transaction(eval, None, before_insert, before_commit, after_commit)
+            .map(|ruling| (ruling.verdict, ruling.receipt))
+    }
+
+    /// The one evaluation transaction: rules on `eval`, under `binding` when there is one, records
+    /// the receipt with its reason and applies the receipt's own charges.
+    pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
+        &mut self,
+        eval: AtomicEvalRequest<'_>,
+        binding: Option<&TrustBinding>,
+        before_insert: FPre,
+        before_commit: FPost,
+        after_commit: FAfter,
+    ) -> Result<TrustRuling, LedgerError>
     where
         FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
         FPost: FnOnce(
@@ -71,21 +99,24 @@ impl SqliteLedger {
                 #[cfg(test)]
                 faults::check(Step::RevocationsRead)?;
 
-                let (verdict, receipt) = authorize_v2_with_reason(
-                    eval.chain,
-                    eval.request,
-                    eval.facts,
-                    &usage,
-                    &revocations,
-                    eval.now,
-                    tip.receipt_hash,
-                );
+                let inputs = GateInputs {
+                    chain: eval.chain,
+                    request: eval.request,
+                    facts: eval.facts,
+                    usage: &usage,
+                    revocations: &revocations,
+                    now: eval.now,
+                    prev_receipt_hash: tip.receipt_hash,
+                };
+                let ruling = binding
+                    .map_or_else(|| rule_unpinned(inputs), |policy| policy.authorize(inputs));
+                let receipt = &ruling.receipt;
                 let updates = compute_quota_updates(receipt.charges(), &usage)?;
-                let detail = match &verdict {
+                let detail = match &ruling.verdict {
                     Verdict::Permit => None,
                     Verdict::Deny { reason } => Some(reason.as_str()),
                 };
-                let entry = append_decision(tx, &receipt, detail, tip.entry_hash)?;
+                let entry = append_decision(tx, receipt, detail, tip.entry_hash)?;
                 #[cfg(test)]
                 faults::check(Step::EntryInserted)?;
                 apply_quota_updates(tx, &updates)?;
@@ -93,9 +124,9 @@ impl SqliteLedger {
                 faults::check(Step::CountersApplied)?;
 
                 let hash = *entry.entry_hash.as_bytes();
-                let guard = before_commit(pre_state, &verdict, &receipt, hash, load_hashes)?;
+                let guard = before_commit(pre_state, &ruling.verdict, receipt, hash, load_hashes)?;
                 let pending = guard.map(|guard| PendingWrite { entry, guard });
-                Ok(((verdict, receipt), pending))
+                Ok((ruling, pending))
             },
             after_commit,
         )
@@ -260,6 +291,24 @@ impl SqliteLedger {
             (CommitOutcome::Persisted | CommitOutcome::Unknown, Err(unpublished)) => unpublished,
             (_, Ok(()) | Err(_)) => original,
         }
+    }
+}
+
+/// The grant chain's own ruling, with no owner binding and no evidence requirement.
+fn rule_unpinned(inputs: GateInputs<'_>) -> TrustRuling {
+    let (verdict, receipt) = authorize_v2_with_reason(
+        inputs.chain,
+        inputs.request,
+        inputs.facts,
+        inputs.usage,
+        inputs.revocations,
+        inputs.now,
+        inputs.prev_receipt_hash,
+    );
+    TrustRuling {
+        verdict,
+        receipt,
+        denial: None,
     }
 }
 

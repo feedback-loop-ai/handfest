@@ -9,7 +9,7 @@ use crate::log_files::faults::{self, Step};
 use crate::repair::{RepairRefusal, RepairStatus};
 use crate::test_common::{
     fault_child_environment, passed_in_own_process, permit, published_copies, request, revocation,
-    revoke, rows, run_fault_child, Site, NOW,
+    revoke, rows, rule_for_owner, run_fault_child, Site, MIDDLE, NOW, ROOT,
 };
 use crate::{
     LedgerError, ReceiptLedger, SqliteLedger, UnpublishedState, WitnessError, WitnessPolicy,
@@ -29,6 +29,8 @@ const STEPS_BEFORE_COMMIT: [Step; 8] = [
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Permit,
+    /// A permit of the grant chain that a trust policy admits.
+    PolicyPermit,
     Revocation,
 }
 
@@ -42,6 +44,7 @@ impl Kind {
         faults::fail_at(steps);
         let result = match self {
             Self::Permit => permit(&mut writer, 10).map(|_| ()),
+            Self::PolicyPermit => rule_for_owner(&mut writer, 10, ROOT).map(|_| ()),
             Self::Revocation => revoke(&mut writer, "write-tests").map(|_| ()),
         };
         faults::clear();
@@ -60,7 +63,7 @@ fn new_site(existing_log: bool) -> Site {
 
 fn each_case(mut check: impl FnMut(&Site, Kind)) {
     for existing_log in [false, true] {
-        for kind in [Kind::Permit, Kind::Revocation] {
+        for kind in [Kind::Permit, Kind::PolicyPermit, Kind::Revocation] {
             check(&new_site(existing_log), kind);
         }
     }
@@ -96,6 +99,8 @@ fn assert_writes_refused(site: &Site) {
     let denial = writer.record_denial(vec![], &request(), NOW, "denied".into());
     for result in [
         permit(&mut writer, 50).map(|_| ()),
+        rule_for_owner(&mut writer, 51, ROOT).map(|_| ()),
+        rule_for_owner(&mut writer, 52, MIDDLE).map(|_| ()),
         revoke(&mut writer, "refused").map(|_| ()),
         denial.map(|_| ()),
     ] {
@@ -143,6 +148,7 @@ fn fault_child() {
     faults::abort_at(step.expect("a known step"));
     let result = match kind.as_str() {
         "Permit" => permit(&mut writer, 10).map(|_| ()),
+        "PolicyPermit" => rule_for_owner(&mut writer, 10, ROOT).map(|_| ()),
         _ => revoke(&mut writer, "write-tests").map(|_| ()),
     };
     panic!("the child outlived its step: {result:?}");
@@ -166,7 +172,7 @@ fn failure_before_commit_leaves_the_prior_state() {
         each_case(|site, kind| {
             let permits_only = matches!(step, Step::RevocationsRead | Step::CountersApplied);
             // Without a log there is no mode to take over.
-            let has_step = (kind == Kind::Permit || !permits_only)
+            let has_step = (kind != Kind::Revocation || !permits_only)
                 && (site.log.exists() || step != Step::SetMode);
             if !has_step {
                 return;

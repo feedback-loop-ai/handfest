@@ -1,13 +1,16 @@
-//! `handfest check`: its arguments, evaluation and existing-ledger errors.
+//! `handfest check`: one authorization request ruled on and recorded, and its ledger errors.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::Args;
 use handfest_anchors::verify_chain;
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
 use handfest_core::gate::ActionRequest;
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
+use handfest_pep::{resolve_trust_mode, TrustConfigError, TrustFlags};
 use serde_json::json;
 
 use crate::facts::parse_facts_arg;
@@ -19,83 +22,97 @@ use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
 };
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Args)]
 pub(crate) struct CheckCliArgs {
     /// Path to the SQLite ledger database file.
     #[arg(long)]
-    pub(crate) ledger: PathBuf,
+    ledger: PathBuf,
     /// Ordered signed mandate JSON files (root first, leaf last).
     #[arg(long, required = true, num_args = 1..)]
-    pub(crate) chain: Vec<PathBuf>,
+    chain: Vec<PathBuf>,
     /// Concrete requesting actor KeyId (e.g. ed25519:<hex>).
     #[arg(long)]
-    pub(crate) actor_key: String,
+    actor_key: String,
     /// Concrete action identifier (e.g. git.pr.merge). Mutually exclusive with --policy-map.
     #[arg(
         long,
         required_unless_present = "policy_map",
         conflicts_with = "policy_map"
     )]
-    pub(crate) action: Option<String>,
+    action: Option<String>,
     /// Concrete resource kind (e.g. repo). Mutually exclusive with --policy-map.
     #[arg(
         long,
         required_unless_present = "policy_map",
         conflicts_with = "policy_map"
     )]
-    pub(crate) resource_kind: Option<String>,
+    resource_kind: Option<String>,
     /// Concrete resource identifier (e.g. feedback-loop-ai/handfest). Mutually exclusive with --policy-map.
     #[arg(
         long,
         required_unless_present = "policy_map",
         conflicts_with = "policy_map"
     )]
-    pub(crate) resource_id: Option<String>,
+    resource_id: Option<String>,
     /// Gate-verified facts as a JSON object string (or @file / path to JSON file).
     #[arg(long, default_value = "{}", conflicts_with = "policy_map")]
-    pub(crate) facts: String,
+    facts: String,
     /// Path to a ToolPolicyMap JSON file (shared schema with handfest-mcp).
     #[arg(long, requires = "tool_name")]
-    pub(crate) policy_map: Option<PathBuf>,
+    policy_map: Option<PathBuf>,
     /// Concrete tool name to resolve against --policy-map.
     #[arg(long, requires = "policy_map")]
-    pub(crate) tool_name: Option<String>,
+    tool_name: Option<String>,
     /// Tool arguments JSON object (or '-' to read raw UTF-8 JSON from stdin).
     #[arg(long, default_value = "{}", requires = "policy_map")]
-    pub(crate) tool_input: String,
+    tool_input: String,
     /// Explicit evaluation UTC timestamp in RFC 3339 format (YYYY-MM-DDTHH:MM:SSZ).
     #[arg(long)]
-    pub(crate) now: String,
+    now: String,
     /// Fail closed unless the ledger already exists and has a valid initialized schema.
     #[arg(long, default_value_t = false)]
-    pub(crate) require_existing_ledger: bool,
+    require_existing_ledger: bool,
     /// Optional signed revocation JSON files to enforce alongside ledger revocations (repeatable).
     #[arg(long = "revocation")]
-    pub(crate) revocations: Vec<PathBuf>,
+    revocations: Vec<PathBuf>,
     /// Optional external checkpoint witness backend (`none` default, or `ots` with feature `witness-ots`).
     #[arg(long, value_enum, default_value_t = WitnessMode::None)]
-    pub(crate) witness: WitnessMode,
+    witness: WitnessMode,
+    /// Trust policy JSON file naming who owns each resource and what evidence an action needs.
+    #[arg(long)]
+    trust_policy: Option<PathBuf>,
+    /// Tenant to apply a multi-tenant trust policy for.
+    #[arg(long)]
+    tenant: Option<String>,
+    /// Run without a trust policy: no owner binding and no evidence requirement.
+    #[arg(long, default_value_t = false)]
+    unpinned: bool,
 }
 
-pub(crate) fn run_check_cli(cli: CheckCliArgs) -> Result<ExitCode, String> {
+pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
     let source = resolve_check_source(
-        cli.policy_map,
-        cli.tool_name,
-        cli.tool_input,
-        cli.action,
-        cli.resource_kind,
-        cli.resource_id,
-        cli.facts,
+        args.policy_map,
+        args.tool_name,
+        args.tool_input,
+        args.action,
+        args.resource_kind,
+        args.resource_id,
+        args.facts,
     )?;
     cmd_check(&CheckArgs {
-        ledger: cli.ledger,
-        chain: cli.chain,
-        actor_key: cli.actor_key,
+        ledger: args.ledger,
+        chain: args.chain,
+        actor_key: args.actor_key,
         source,
-        now: cli.now,
-        require_existing_ledger: cli.require_existing_ledger,
-        revocations: cli.revocations,
-        witness: cli.witness,
+        now: args.now,
+        require_existing_ledger: args.require_existing_ledger,
+        revocations: args.revocations,
+        witness: args.witness,
+        trust: TrustFlags {
+            trust_policy: args.trust_policy,
+            tenant: args.tenant,
+            unpinned: args.unpinned,
+        },
     })
 }
 
@@ -147,9 +164,18 @@ pub(crate) struct CheckArgs {
     pub(crate) require_existing_ledger: bool,
     pub(crate) revocations: Vec<PathBuf>,
     pub(crate) witness: WitnessMode,
+    pub(crate) trust: TrustFlags,
 }
 
 pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
+    // First of all, so that a refusal leaves no ledger file behind.
+    let trust = match resolve_trust_mode(&args.trust) {
+        Ok(trust) => trust,
+        Err(err) => {
+            emit_trust_config_error(&err);
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     validate_witness_mode(args.witness)?;
     let actor_key = KeyId::parse(&args.actor_key)
         .map_err(|err| format!("invalid --actor-key '{}': {err}", args.actor_key))?;
@@ -210,10 +236,14 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
         facts: &facts,
         extra_revocations: &extra_revocations,
         now,
+        trust: &trust,
     };
     let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)
         .map_err(|err| err.into_message(|err| check_failure_message(&args.ledger, err)))?;
+    print_decision(verdict, &receipt)
+}
 
+fn print_decision(verdict: Verdict, receipt: &ReceiptV2) -> Result<ExitCode, String> {
     match verdict {
         Verdict::Permit => {
             let output = json!({
@@ -239,6 +269,15 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
             Ok(ExitCode::FAILURE)
         }
     }
+}
+
+fn emit_trust_config_error(err: &TrustConfigError) {
+    let payload = json!({
+        "error": "trust_config_failed",
+        "code": err.code(),
+        "message": err.to_string(),
+    });
+    eprintln!("{payload}");
 }
 
 /// What `check` prints for a ledger error. A write that may be recorded, a refusal that needs a
@@ -313,3 +352,7 @@ fn emit_existing_ledger_open_error(path: &Path, err: &LedgerError) {
     });
     eprintln!("{payload}");
 }
+
+#[cfg(test)]
+#[path = "check_tests.rs"]
+mod tests;

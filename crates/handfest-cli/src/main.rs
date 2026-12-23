@@ -539,15 +539,9 @@ fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-use crate::check::{classify_existing_ledger_open_error, cmd_check, CheckArgs, CheckSource};
-#[cfg(test)]
 use crate::sign::{resolve_signer, sign_canonical_with_signer};
 #[cfg(test)]
 use handfest_anchors::MandateSigner;
-#[cfg(test)]
-use handfest_core::{ast::KeyId, gate::ActionRequest, Verdict};
-#[cfg(test)]
-use handfest_ledger::LedgerError;
 
 #[cfg(test)]
 #[path = "main_tests.rs"]

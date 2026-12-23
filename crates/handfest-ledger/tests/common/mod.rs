@@ -16,14 +16,16 @@ use handfest_core::gate::{
 };
 use handfest_core::receipt::{ReceiptV2, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
+use handfest_core::trust::{TrustPolicy, TrustRuling};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
     audit_snapshot_with_checkpoint_path, checkpoint_staged_paths, default_checkpoint_sidecar_path,
     repair_checkpoint, verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints,
-    AnchoredLedger, AuditSnapshot, CheckpointFilesReport, CheckpointStagedPaths, CheckpointWitness,
-    LedgerCheckpoint, LedgerCoverage, LedgerError, ReceiptLedger, RecordedDecision, RepairOutcome,
-    RepairRefusal, SqliteLedger, TransitionRequest, WitnessAuditFailure, WitnessCoverage,
-    WitnessError, WitnessPolicy, WitnessProof, WitnessRegistry,
+    AnchoredLedger, AtomicEvalRequest, AuditSnapshot, CheckpointFilesReport, CheckpointStagedPaths,
+    CheckpointWitness, LedgerCheckpoint, LedgerCoverage, LedgerError, ReceiptLedger,
+    RecordedDecision, RepairOutcome, RepairRefusal, SqliteLedger, TransitionRequest,
+    TrustPolicyLedger, WitnessAuditFailure, WitnessCoverage, WitnessError, WitnessPolicy,
+    WitnessProof, WitnessRegistry,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -498,6 +500,27 @@ pub(crate) fn permit(
     ledger.evaluate_and_record(&chain, &request(), &VerifiedFacts::new(), NOW + offset)
 }
 
+/// The request of [`permit`] under a trust policy whose one rule gives every account to `owner`.
+/// [`ROOT`] owns the chain, so any other owner makes the policy refuse it.
+pub(crate) fn rule_for_owner(
+    ledger: &mut impl TrustPolicyLedger,
+    offset: i64,
+    owner: &str,
+) -> Result<TrustRuling, LedgerError> {
+    let policy = format!(
+        r#"{{"schema":"handfest.trust-policy/v1","tenancy":"single","rules":[{{"resource_kind":"account","resource_pattern":"*","actions":["pay.transfer"],"owners":["{owner}"],"require":[]}}]}}"#
+    );
+    let policy = TrustPolicy::from_json_bytes(policy.as_bytes()).expect("trust policy");
+    let eval = AtomicEvalRequest {
+        chain: &chain(["LIMIT 1000 calls\n"; 2]),
+        request: &request(),
+        facts: &VerifiedFacts::new(),
+        extra_revocations: &RevocationSnapshot::new(),
+        now: NOW + offset,
+    };
+    ledger.evaluate_and_record_with_trust(eval, &policy.bind(None).expect("binding"))
+}
+
 pub(crate) fn revoke(
     ledger: &mut impl ReceiptLedger,
     seed: &str,
@@ -600,7 +623,8 @@ pub(crate) const fn every_second(sync_revocations: bool) -> WitnessPolicy {
     }
 }
 
-/// The five kinds of write, each through the same witnessed ledger.
+/// The five kinds of write and the two rulings of a trust policy, each through the same witnessed
+/// ledger.
 pub(crate) fn each_write(writer: &mut Writer, known: &str) -> Vec<Result<(), LedgerError>> {
     let chain = chain(["LIMIT 1000 calls\n"; 2]);
     let none = RevocationSnapshot::new();
@@ -622,6 +646,8 @@ pub(crate) fn each_write(writer: &mut Writer, known: &str) -> Vec<Result<(), Led
             .map(|_| ()),
         revoke(writer, "a new one").map(|_| ()),
         revoke(writer, known).map(|_| ()),
+        rule_for_owner(writer, 63, ROOT).map(|_| ()),
+        rule_for_owner(writer, 64, MIDDLE).map(|_| ()),
     ]
 }
 

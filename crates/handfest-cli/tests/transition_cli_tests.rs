@@ -126,7 +126,7 @@ impl Site {
         if existing {
             rest.push("--require-existing-ledger".into());
         }
-        with_ledger(&["check"], &self.ledger, &rest)
+        with_ledger(&["check", "--unpinned"], &self.ledger, &rest)
     }
 
     fn revoke_args(&self, key: &Path, out: Option<&Path>) -> Vec<OsString> {

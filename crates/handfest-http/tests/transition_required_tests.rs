@@ -88,6 +88,7 @@ fn v1_ledger_stops_the_proxy_before_it_listens() {
     let run = |ledger: &Path| {
         Command::new(env!("CARGO_BIN_EXE_handfest-http"))
             .args([
+                "--unpinned",
                 "--actor-key",
                 &agent,
                 "--now",

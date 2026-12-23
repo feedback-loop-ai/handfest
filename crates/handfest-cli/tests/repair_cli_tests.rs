@@ -516,6 +516,7 @@ fn witnessed_commands(site: &Site) -> [Vec<OsString>; 2] {
     [
         owned(&[
             word("check"),
+            word("--unpinned"),
             word("--ledger"),
             site.ledger.as_os_str(),
             word("--chain"),

@@ -4,13 +4,14 @@ Handfest emits deterministic, hash-chained decision receipts for every authoriza
 `handfest-core` supports two receipt formats under a single mixed-version verification boundary:
 
 - **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling. A ledger holds them only from before its transition.
-- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) recorded by every shipped SQLite writer. It is produced by the pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`, `gate::authorize_v2_with_reason`) and pre-gate builder (`gate::build_denial_receipt_v2`).
+- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) recorded by every shipped SQLite writer. It is produced by the pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`, `gate::authorize_v2_with_reason`), the trust policy rule (`trust::TrustBinding::authorize`) and the pre-gate builder (`gate::build_denial_receipt_v2`).
 
 ---
 
 ## 1. Public API & Mixed-Version Verification
 
-- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. `authorize_v2_with_reason` also returns the verdict with its reason, from the same evaluation.
+- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. `authorize_v2_with_reason` also returns the verdict with its reason, from the same evaluation. They take no [trust policy](trust-policy.md), so they establish no owner binding and no evidence requirement.
+- **Trust policy:** `TrustBinding::authorize` runs the same evaluation once and lets the operator's policy rule on its permit. A refusal by the policy is a `v2` denial with the code `TrustPolicy` (29), no charge groups and the evidence digest of the gate's own evaluation. The receipt does not name the cause or the policy. Both are in the denial text that the ledger records with the receipt and binds in its entry hash.
 - **Pre-gate denials:** `build_denial_receipt_v2(chain_ids, request, timestamp, prev_receipt_hash)` produces a `RefusalCode::PreGate` denial with zero charge groups and `EvidenceState::NotEvaluated`, rejecting out-of-range timestamps with `ReceiptError::InvalidReceiptField(ReceiptField::Timestamp)`. It accepts no free-form diagnostic string.
 - **Codec & cursor:**
   - `ReceiptV2::encode(&self) -> Vec<u8>` produces the canonical body followed by its 32-byte SHA-256 trailer.
@@ -137,7 +138,7 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 - Each distinct declared `(unit, field)` sum key evaluated on a mandate records the exact nonnegative decimal delta assessed for this decision (`0.0` when a declared sum evaluates to zero; absent when undeclared). Prior totals and quota limits are never substituted for increments.
 - Every denial — including late-hop failures after an earlier hop staged charges and pre-gate refusals — discards all staged charges and encodes zero charge groups.
 
-### Closed Refusal Code Table (`1..=28`)
+### Closed Refusal Code Table (`1..=29`)
 
 | Code | Name | Code | Name |
 | ---: | --- | ---: | --- |
@@ -155,8 +156,9 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 | 12 | `InvalidResourceKind` | 26 | `NegativePriorSum` |
 | 13 | `InvalidResourceId` | 27 | `SumOverflow` |
 | 14 | `ActionOutsideMandate` | 28 | `SumQuotaExceeded` |
+| | | 29 | `TrustPolicy` |
 
-Codes `0` and `29..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation.
+Codes `0` and `30..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. `TrustPolicy` (29) comes only from an operator's [trust policy](trust-policy.md), after the gate itself has permitted the request.
 
 ---
 
@@ -187,6 +189,7 @@ Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` tim
 
 - For [presence checks](../../specs/071-hf-109/contracts/README.md), a nonempty chain (scope 0) or a revocation for the queried target (scope 12) uses Boolean true (`05 01`). An empty chain or a query with no matching target uses the absent tag (`00`, no payload). Neither check uses Boolean false. A matching target alone does not establish that the revocation applies.
 - An evaluated `EmptyChain` denial records only the scope 0 key and the absent tag. A `PreGate` denial skips evaluation and carries `NotEvaluated`.
+- A `TrustPolicy` denial carries the digest of the complete gate evaluation, as the permit would have. What the policy itself read (its rules, the tenant and the evidence attached to the grants) is not in the digest.
 - A missing fact or prior row also uses the absent tag. An explicit zero retains its type (`u64(0)` or `Decimal("0.0")`). A skipped check contributes no entry.
 - For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation.
 - Empty revocation snapshots and snapshots containing only disjoint targets produce identical scope-12 absent observations when revocation evaluation is reached, and zero revocation observations if evaluation fails earlier.

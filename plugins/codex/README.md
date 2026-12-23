@@ -45,6 +45,9 @@ Upgrading stops every agent that uses a v1 ledger until you run `handfest transi
 5. Review `~/.handfest/policy-map.json` and merge `~/.handfest/templates/codex-config.toml` into `~/.codex/config.toml` (or `.codex/config.toml`), replacing `ed25519:<agent-public-key-hex>` with `agent_key_id` from `~/.handfest/profile.json`.
    - For multi-hop delegation chains, pass ordered files after `--chain` (root first, leaf last):
      `"--chain", "/home/you/.handfest/mandates/root.signed.json", "/home/you/.handfest/mandates/leaf.signed.json"`.
+6. Create the trust policy that the template names, `~/.handfest/trust-policy.json`. Copy `~/.handfest/templates/trust-policy.example.json` and fill in your `principal_key_id`, resources and actions. `handfest-mcp` refuses to start without it. The [trust policy reference](../../docs/reference/trust-policy.md) gives the format and the alternative, `--unpinned`, which checks neither the owner of a resource nor the evidence of a signature.
+
+Installed templates are copies. After updating Handfest, rerun `./plugins/install.sh` with the new binary on your `PATH` and add the `--trust-policy` lines to a configuration you copied earlier.
 
 ## Out-of-Band Kill Switch & Audit
 

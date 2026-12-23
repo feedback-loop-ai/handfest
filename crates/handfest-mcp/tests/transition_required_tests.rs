@@ -68,6 +68,7 @@ fn run(dir: &Path, ledger: &Path) -> Output {
     fs::write(&policy, json!({"tools": {}}).to_string()).unwrap();
     Command::new(env!("CARGO_BIN_EXE_handfest-mcp"))
         .args([
+            "--unpinned",
             "--actor-key",
             &agent,
             "--now",

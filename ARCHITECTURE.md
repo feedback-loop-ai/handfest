@@ -29,7 +29,7 @@ flowchart LR
     subgraph ENFORCE["3. Deterministic Enforcement (Outside Model)"]
         PEP["3 PEPs via handfest-pep (mcp / exec / http)"]
         LED["handfest-ledger (exclusive transaction: load quotas & revocations)"]
-        CORE["handfest-core::authorize (no_std, zero I/O, zero unsafe)"]
+        CORE["handfest-core::authorize, then the configured trust policy (no_std, zero I/O, zero unsafe)"]
         COMMIT["Commit receipt + ancestor quotas"]
         UP["Dispatch to upstream ONLY on Permit"]
         WIT["Optional CLI CheckpointWitness (AnchoredLedger + witness-ots)"]
@@ -86,6 +86,7 @@ flowchart TD
         CORE["handfest-core"]
     end
 
+    CLI --> PEP
     CLI --> APP
     CLI --> ANC
     CLI --> LED
@@ -126,7 +127,7 @@ flowchart TD
 * **Canonical WYSIWYS bijection (`src/ast/`, `src/cnl.rs`, `src/revocation.rs`):** `HandfestAst` and `RevocationAst` encapsulate all fields behind validating constructors that forbid control characters, invalid identifiers, duplicate attributes, out-of-range timestamps, and negative quotas. Strict parsing (`parse_canonical`) accepts text iff `try_render_canonical(&ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` locks both human and machine readings with zero second-preimage injection paths.
 * **Exact numbers & JSON (`src/ast/decimal.rs`, `src/json_num.rs`, `src/exact_json.rs`):** Fixed-scale 28-fractional-digit decimal arithmetic prevents IEEE 754 float rounding bypasses. `ExactJson` preserves raw number tokens, rejects duplicate object keys at every depth, and caps nesting at `DEFAULT_MAX_JSON_DEPTH = 128`.
 * **Solver-free lattice narrowing (`src/lattice/`):** `subsumes(parent, child)` proves $[\![\text{child}]\!] \subseteq [\![\text{parent}]\!]$ in $O((n_P + n_C)^2)$ pure Rust without an SMT solver (where $n_P$ and $n_C$ are the parent and child canonical text lengths, covering child predicate normalization as well as parent comparisons per Proposition 3): parent digest & `child.from.key == parent.to.key`, strict hop decrement (`child.max_hops <= parent.max_hops - 1`), action pattern coverage, `*`-only resource glob coverage, per-field predicate domain implication, and equal-or-tighter quotas.
-* **Pure gate & cascading revocations (`src/gate.rs`):** `authorize()` validates every anchor proof window (`valid_from <= now < valid_until`; proofs expire at `valid_until`), `subsumes` on every hop, cascading `RevocationSnapshot` checks (`MandateRevoked` / `KeyRevoked` where `effective_at <= now` and `rev.proof.valid_from <= now` by an authorized revoker for the affected hop), conjunction of all chain policies, and chain-wide quota room across every ancestor.
+* **Pure gate & cascading revocations (`src/gate.rs`):** `authorize()` validates every anchor proof window (`valid_from <= now < valid_until`; proofs expire at `valid_until`), `subsumes` on every hop, cascading `RevocationSnapshot` checks (`MandateRevoked` / `KeyRevoked` where `effective_at <= now` and `rev.proof.valid_from <= now` by an authorized revoker for the affected hop), conjunction of all chain policies, and chain-wide quota room across every ancestor. `TrustBinding::authorize` (`src/trust.rs`) runs this gate first and then applies an operator [trust policy](docs/reference/trust-policy.md), which can only turn a permit into a denial. `authorize()` and the other evaluators in `src/gate.rs` take no policy and establish no owner binding and no evidence requirement.
 
 ---
 
@@ -152,7 +153,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 
 ## 3. Atomic SQLite Ledger & Optional Witnessing (`handfest-ledger`)
 
-* **`SqliteLedger` (exclusive transactions):** Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize_v2_with_reason()`, appends the hash-chained `ReceiptV2` frame with its denial reason, and strictly on `Permit` applies the receipt's own charges: it increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). A verified revocation insert and each pre-gate denial use their own exclusive transactions. A pre-gate denial records a receipt without touching quotas. A v1 ledger is read-only until `handfest transition-ledger` (`src/transition.rs`) rebuilds its layout around the unchanged v1 rows and a boundary entry that carries the counters.
+* **`SqliteLedger` (exclusive transactions):** Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize_v2_with_reason()`, appends the hash-chained `ReceiptV2` frame with its denial reason, and strictly on `Permit` applies the receipt's own charges: it increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). A verified revocation insert and each pre-gate denial use their own exclusive transactions. A pre-gate denial records a receipt without touching quotas. `evaluate_and_record_with_trust` rules under a trust policy inside the same transaction: a refusal by the policy is a v2 denial with the code `TrustPolicy` and no charges. The `evaluate_and_record` methods without a policy establish no owner binding and no evidence requirement. A v1 ledger is read-only until `handfest transition-ledger` (`src/transition.rs`) rebuilds its layout around the unchanged v1 rows and a boundary entry that carries the counters.
 * **Hardening (`src/preflight.rs`, `src/audit.rs`):** Enforces `DELETE` rollback-journal mode via pre-open header inspection (with a per-process `(dev, ino)` registry so closing duplicate Unix fds never drops SQLite POSIX locks), compares whitespace-normalized `sqlite_master` DDL against the expected schema to block planted triggers or altered collations, runs full `PRAGMA integrity_check`, checks `sqlite_sequence` against receipt count (catching tail truncation), verifies receipt and revocation hash chains, reconciles `quota_calls` and `quota_sums` with the carried counters and the charges of every v2 `Permit` (`src/reconcile.rs`), and returns an `AuditSnapshot` containing `stored_revocations`. The CLI audit layer (`handfest-cli`, which depends on `handfest-anchors`) then cryptographically re-verifies every stored revocation signature.
 * **External checkpoint witnessing (`src/witness.rs`, `src/anchored.rs`, `src/ots.rs`):**
   * `LedgerCheckpoint` contains strictly public digest/sequence metadata (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`, and `ledger_tip_hash` on a v2 ledger), hashed under `b"handfest-v1-checkpoint\0"` — zero private receipt or mandate fields leave the host.
@@ -164,7 +165,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 ## 4. Shared PEP Runtime (`handfest-pep`)
 
 `handfest-pep` provides one audited enforcement kernel shared by all three PEPs:
-* **`GateEngine<C, L>`:** Owns verified chain, revocations, `Clock`, and `ReceiptLedger`; supports atomic `authorize` / `authorize_at`, `record_pre_gate_denial`, `record_chain_unavailable_denial`, and `replace_verified_chain`.
+* **`GateEngine<C, L>`:** Owns verified chain, revocations, `Clock`, and `ReceiptLedger`; supports atomic `authorize` / `authorize_at`, `record_pre_gate_denial`, `record_chain_unavailable_denial`, and `replace_verified_chain`. `with_trust_policy` installs a trust policy, which then rules on every decision, also after a chain replacement. An engine without one establishes no owner binding and no evidence requirement.
 * **`Clock` (`SystemClock`, `FixedClock`, `RuntimeClock`):** Supplies host UTC `context.time` that model inputs cannot spoof.
 * **`CredentialSource` & `SecretString`:** Fail-closed secret loading from environment variables or restricted absolute regular files (`O_NONBLOCK`, redacted `Debug`), resolved strictly on `Permit`.
 
@@ -173,7 +174,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 ## 5. The Three Policy Enforcement Points
 
 * **`handfest-mcp` (MCP stdio JSON-RPC 2.0 proxy):**
-  * Filters `tools/list` candidates using policy information available before a call (active/unrevoked chain, mapped action, resource kind / optional `static_resource_id`, and `WHERE` predicates decidable from `static_facts` and current time; a listed tool can still be denied at `tools/call` time based on call-time arguments, dynamic facts, or exhausted call/sum quotas). Intercepts `tools/call` via `ToolPolicyMap` (operator `static_facts` override `arg_facts`), commits receipts before forwarding to the prestarted upstream, and denies with `-32001` (`receipt_hash`) without touching upstream.
+  * Filters `tools/list` candidates using policy information available before a call (active/unrevoked chain, mapped action, resource kind / optional `static_resource_id`, `WHERE` predicates decidable from `static_facts` and current time, and the trust policy when one is configured; a listed tool can still be denied at `tools/call` time based on call-time arguments, dynamic facts, or exhausted call/sum quotas). Intercepts `tools/call` via `ToolPolicyMap` (operator `static_facts` override `arg_facts`), commits receipts before forwarding to the prestarted upstream, and denies with `-32001` (`receipt_hash`) without touching upstream.
   * **Fail-closed hot-reload (`ChainReloader`, `src/reloader.rs`):** Checks fd-bound fingerprints (`dev/ino/mode/uid/gid/len/mtime/ctime` on Unix; SHA-256 content digest on non-Unix) before `tools/list` and `tools/call`. Zero reads on unchanged files; on change, opens with `O_NONBLOCK`, verifies regular file `<= 4 MiB`, checks against symlink swaps before and after cryptographic verification, and checks leaf `TO == actor_key`. Any failure clears `last_fingerprint` and fails closed — never falling back to a stale chain.
   * **Wire hardening:** Rejects stray `\r`, frames `> 1 MiB`, duplicate JSON keys, non-ASCII or case-colliding tool argument keys, responses with both/neither `result`/`error`, and floods beyond 1,024 queued/canceled/interleaved messages.
 * **`handfest-exec` (Shell-free CLI PEP):**

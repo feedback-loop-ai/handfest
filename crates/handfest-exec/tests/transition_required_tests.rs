@@ -81,6 +81,7 @@ fn run(dir: &Path, ledger: &Path) -> Output {
     fs::write(&policy, commands.to_string()).unwrap();
     Command::new(env!("CARGO_BIN_EXE_handfest-exec"))
         .args([
+            "--unpinned",
             "--actor-key",
             &agent,
             "--now",

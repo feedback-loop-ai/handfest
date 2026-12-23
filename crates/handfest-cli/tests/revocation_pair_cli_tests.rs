@@ -91,6 +91,7 @@ impl Story {
     fn decide(&self, ledger: &Path, revocations: &[&Path], now: &str) -> (Value, Vec<u8>) {
         let args = [
             "check",
+            "--unpinned",
             "--actor-key",
             &self.key_id,
             "--action",

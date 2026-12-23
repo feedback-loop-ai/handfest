@@ -6,6 +6,8 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::convert::Infallible;
+use core::fmt;
 
 use sha2::{Digest, Sha256};
 
@@ -16,11 +18,12 @@ pub use crate::gate_errors::{ChainStructureError, ProofShapeError, RuntimeChainE
 use crate::gate_format::{format_action, format_resource, hash_str};
 use crate::receipt::codec::{seal_receipt_v2, ChargeAccumulator, SealInput, SealOutcome};
 use crate::receipt::evidence::EvidenceRecorder;
-use crate::receipt::{ReceiptError, ReceiptField, ReceiptV2};
+use crate::receipt::{EvaluatedRefusalCode, ReceiptError, ReceiptField, ReceiptV2};
 pub use crate::revocation::{
     check_chain_revocations, DenyReason, RevocationProofError, RevocationSnapshot,
     VerifiedRevocation,
 };
+use crate::trust::GateInputs;
 use crate::{ActorKind, AssuranceLevel, Verdict};
 
 use evaluation::{evaluate_decision, EvalContext, LegacySink, V2Sink};
@@ -212,6 +215,9 @@ impl DecisionReceipt {
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, and explicit UTC timestamp `now` (with an empty revocation snapshot).
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize(
     chain: &[VerifiedMandate],
@@ -234,6 +240,9 @@ pub fn authorize(
 
 /// Deterministically evaluates a full delegation chain against a concrete request, verified facts,
 /// prior chain-wide quota usage, verified revocations, and explicit UTC timestamp `now`.
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_with_revocations(
     chain: &[VerifiedMandate],
@@ -274,6 +283,9 @@ pub fn authorize_with_revocations(
 
 /// Deterministically evaluates a full delegation chain and returns a sealed v2 decision receipt
 /// with exact quota charge and evaluated-evidence commitments (using an empty revocation snapshot).
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_v2(
     chain: &[VerifiedMandate],
@@ -296,6 +308,9 @@ pub fn authorize_v2(
 
 /// Deterministically evaluates a full delegation chain with verified revocations and returns a
 /// sealed v2 decision receipt committing exact quota deltas and one aggregate evidence digest.
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_v2_with_revocations(
     chain: &[VerifiedMandate],
@@ -322,6 +337,9 @@ pub fn authorize_v2_with_revocations(
 /// with the verdict, whose denial reason the receipt itself does not carry.
 ///
 /// The verdict and reason equal those of [`authorize_with_revocations`] for the same inputs.
+///
+/// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+/// [`TrustBinding::authorize`](crate::trust::TrustBinding::authorize) rules under an operator policy.
 #[must_use]
 pub fn authorize_v2_with_reason(
     chain: &[VerifiedMandate],
@@ -332,12 +350,35 @@ pub fn authorize_v2_with_reason(
     now: i64,
     prev_receipt_hash: Option<MandateId>,
 ) -> (Verdict, ReceiptV2) {
-    let ctx = EvalContext {
+    let inputs = GateInputs {
+        chain,
         request,
         facts,
         usage,
         revocations,
         now,
+        prev_receipt_hash,
+    };
+    let (verdict, receipt, _) = authorize_v2_admitting(inputs, || Ok::<(), Infallible>(()));
+    (verdict, receipt)
+}
+
+/// Runs the gate once, then `admit` on its permit, and seals what the two ruled together.
+///
+/// `admit` can only turn the permit into a denial: that one has the code
+/// [`crate::receipt::RefusalCode::TrustPolicy`], no charges, the evidence digest of the gate's own
+/// evaluation, and the refusal's text as its reason.
+pub(crate) fn authorize_v2_admitting<R: fmt::Display>(
+    inputs: GateInputs<'_>,
+    admit: impl FnOnce() -> Result<(), R>,
+) -> (Verdict, ReceiptV2, Option<R>) {
+    let request = inputs.request;
+    let ctx = EvalContext {
+        request,
+        facts: inputs.facts,
+        usage: inputs.usage,
+        revocations: inputs.revocations,
+        now: inputs.now,
     };
     let mut evidence = EvidenceRecorder::new();
     let mut charges = ChargeAccumulator::new();
@@ -346,37 +387,40 @@ pub fn authorize_v2_with_reason(
         charges: &mut charges,
     };
 
-    let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
-    let evidence_digest = evidence.seal();
+    let (chain_ids, outcome) = evaluate_decision(inputs.chain, &ctx, &mut collector);
+    let evidence = evidence.seal();
 
-    let (verdict, seal_outcome) = match outcome {
-        Ok(()) => (
-            Verdict::Permit,
-            SealOutcome::EvaluatedPermit {
-                charges: charges.finalize_permit(&chain_ids),
-                evidence: evidence_digest,
-            },
-        ),
-        Err((code, reason)) => (
-            Verdict::Deny { reason },
-            SealOutcome::EvaluatedDenial {
-                code,
-                evidence: evidence_digest,
-            },
-        ),
+    let mut refusal = None;
+    let outcome = outcome.and_then(|()| {
+        admit().map_err(|refused| {
+            let reason = refused.to_string();
+            refusal = Some(refused);
+            (EvaluatedRefusalCode::TrustPolicy, reason)
+        })
+    });
+    let (verdict, outcome) = match outcome {
+        Ok(()) => {
+            let charges = charges.finalize_permit(&chain_ids);
+            let outcome = SealOutcome::EvaluatedPermit { charges, evidence };
+            (Verdict::Permit, outcome)
+        }
+        Err((code, reason)) => {
+            let outcome = SealOutcome::EvaluatedDenial { code, evidence };
+            (Verdict::Deny { reason }, outcome)
+        }
     };
 
     let receipt = seal_receipt_v2(SealInput {
-        prev_receipt_hash,
+        prev_receipt_hash: inputs.prev_receipt_hash,
         chain_ids,
         actor_key: request.actor_key.clone(),
         action: request.action.clone(),
         resource_kind: request.resource_kind.clone(),
         resource_id: request.resource_id.clone(),
-        timestamp: now,
-        outcome: seal_outcome,
+        timestamp: inputs.now,
+        outcome,
     });
-    (verdict, receipt)
+    (verdict, receipt, refusal)
 }
 
 /// Refuses a receipt timestamp outside the RFC 3339 range, before any pre-gate receipt is built.

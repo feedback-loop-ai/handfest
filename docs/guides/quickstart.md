@@ -248,6 +248,8 @@ handfest sign \
 ```
 
 ### 4.3 Verify & Run a Deterministic Gate Check
+`handfest check` needs a trust choice. The practice mandate here uses `--unpinned`, which establishes no owner binding and no evidence requirement: a chain signed by any key is accepted. [Section 5](#write-a-trust-policy) writes a [trust policy](../reference/trust-policy.md) for live use.
+
 ```bash
 # Verify signatures, canonical bijection, lattice narrowing, and revocations
 handfest verify ~/.handfest/mandates/demo-root.signed.json \
@@ -262,7 +264,8 @@ handfest check \
   --resource-kind repo \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
-  --now 2026-11-28T09:00:00Z
+  --now 2026-11-28T09:00:00Z \
+  --unpinned
 ```
 
 ### 4.4 Revoke Immediately (`handfest revoke`)
@@ -314,6 +317,7 @@ handfest check \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
   --now 2026-11-28T09:05:00Z \
+  --unpinned \
   --witness ots
 
 # 2. Extract the latest checkpoint head digest and retain PINNED_HEAD independently
@@ -389,13 +393,45 @@ handfest request \
   --out ~/.handfest/mandates/live-fs.signed.json
 ```
 
+### Write a Trust Policy
+
+A signed grant shows who signed it, not who owns the resource. The [trust policy](../reference/trust-policy.md) says whose signature counts for each resource. The installed MCP templates name `~/.handfest/trust-policy.json` and refuse to start until you create it. This one names your principal key for the staging folder and, if you use the GitHub mandate below, for that repository:
+
+```bash
+[[ -f ~/.handfest/trust-policy.json ]] || jq -n \
+  --arg owner "$(jq -r .principal_key_id ~/.handfest/profile.json)" \
+  --arg folder "${STAGING_DIR}/*" \
+  '{
+    schema: "handfest.trust-policy/v1",
+    tenancy: "single",
+    rules: [
+      {
+        resource_kind: "path",
+        resource_pattern: $folder,
+        actions: ["fs.file.read", "fs.file.write"],
+        owners: [$owner],
+        require: []
+      },
+      {
+        resource_kind: "repo",
+        resource_pattern: "handfest-staging",
+        actions: ["git.pr.merge"],
+        owners: [$owner],
+        require: []
+      }
+    ]
+  }' > ~/.handfest/trust-policy.json
+```
+
+An action or resource that no rule covers is denied. If your key is a security key, you can also require `{ "evidence": "user_presence", "hop": "root" }`. Restart a running `handfest-mcp` after you edit the file.
+
 Then run the zero-dependency declarative plugin installer:
 
 ```bash
 ./plugins/install.sh
 ```
 
-This installs `/handfest` `SKILL.md` for `agy`, Claude Code, and Codex, installs `~/.handfest/hooks/pre-tool-use.sh` (`0755`), seeds `~/.handfest/policy-map.json` if absent, and renders localized templates into `~/.handfest/templates/`.
+This installs `/handfest` `SKILL.md` for `agy`, Claude Code, and Codex, installs `~/.handfest/hooks/pre-tool-use.sh` (`0755`), seeds `~/.handfest/policy-map.json` if absent, and renders localized templates and an example trust policy into `~/.handfest/templates/`. It never writes `~/.handfest/trust-policy.json`.
 
 > [!NOTE]
 > **Adapting the bundled `plugins/` templates for live calls:** The templates rendered by `./plugins/install.sh` default to `--chain .../root.signed.json`, `--policy-map .../policy-map.json`, and `npx -y @modelcontextprotocol/server-github`. Before launching a live harness session:
@@ -455,6 +491,7 @@ handfest request \
         "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
         "--actor-key", "ed25519:<agent-public-key-hex>",
         "--policy-map", "/home/you/.handfest/policy-map.json",
+        "--trust-policy", "/home/you/.handfest/trust-policy.json",
         "--",
         "npx", "-y", "@modelcontextprotocol/server-github"
       ],
@@ -476,6 +513,7 @@ args = [
   "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
   "--actor-key", "ed25519:<agent-public-key-hex>",
   "--policy-map", "/home/you/.handfest/policy-map.json",
+  "--trust-policy", "/home/you/.handfest/trust-policy.json",
   "--",
   "npx", "-y", "@modelcontextprotocol/server-github"
 ]
@@ -564,7 +602,10 @@ export HANDFEST_POLICY_MAP="$HOME/.handfest/claude-write-policy-map.json"
 export HANDFEST_LEDGER="$HOME/.handfest/state/handfest-ledger.sqlite"
 export HANDFEST_CHAIN="$HOME/.handfest/mandates/claude-write.signed.json"
 export HANDFEST_ACTOR_KEY="$(jq -r .agent_key_id ~/.handfest/profile.json)"
+export HANDFEST_TRUST_POLICY="$HOME/.handfest/trust-policy.json"
 ```
+
+Without `HANDFEST_TRUST_POLICY`, or the explicit choice `HANDFEST_UNPINNED=1`, the hook blocks every call. The policy's folder rule must cover the resolved path that Claude Code writes to. If `STAGING_DIR` resolved to a different path than the one in your policy, edit that rule.
 
 ### Codex
 Merge `~/.handfest/templates/codex-config.toml` (from [`plugins/codex/config.example.toml`](../../plugins/codex/config.example.toml)) into `~/.codex/config.toml` or `.codex/config.toml`, replace `"ed25519:<agent-public-key-hex>"` with `agent_key_id`, and apply the live `--chain` / `--policy-map` / upstream updates noted above. See [`plugins/codex/README.md`](../../plugins/codex/README.md).
@@ -585,6 +626,7 @@ Copy `~/.handfest/templates/dsh-mcp.json` (from [`plugins/dsh/mcp.example.json`]
         "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
         "--actor-key", "ed25519:<agent-public-key-hex>",
         "--policy-map", "/home/you/.handfest/staging-fs-policy-map.json",
+        "--trust-policy", "/home/you/.handfest/trust-policy.json",
         "--",
         "npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/you/handfest-staging"
       ]

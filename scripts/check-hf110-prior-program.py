@@ -91,6 +91,8 @@ class Site:
              + ["--valid-from", "2026-11-24T00:00:00Z", "--valid-until", "2026-11-26T00:00:00Z"])
 
     def check(self, program, *extra):
+        # Only this checkout knows the trust choice, and it requires one.
+        extra = ("--unpinned", *extra) if program == self.current else extra
         return [program, "check", "--ledger", self.ledger, "--chain", self.chain,
                 "--actor-key", self.key_id, "--action", "git.pr.merge", "--resource-kind", "repo",
                 "--resource-id", "org/app", "--now", NOW, *extra]

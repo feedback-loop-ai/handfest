@@ -33,6 +33,9 @@ use crate::{
     TransactionalLedger,
 };
 
+#[path = "anchored_trust.rs"]
+mod trust;
+
 #[derive(Debug)]
 enum CheckpointStorage {
     InMemory(Vec<StoredCheckpoint>),
@@ -232,9 +235,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
                 now,
             },
             |load_hashes| anchor.check_before_write(load_hashes),
-            |pre_state, verdict, receipt, entry_hash, _| match verdict {
-                Verdict::Deny { .. } => Ok(None),
-                Verdict::Permit => anchor.anchor_permit(pre_state, receipt, entry_hash),
+            |pre_state, verdict, receipt, entry_hash, _| {
+                anchor.anchor_decision(pre_state, verdict, receipt, entry_hash)
             },
             |staged, outcome| anchor.settle(staged, outcome),
         );
@@ -394,6 +396,20 @@ impl<W: CheckpointWitness> Anchor<'_, W> {
             existing,
             pre_hashes,
         })
+    }
+
+    /// The step before the commit of every witnessed decision: only a permit can be anchored.
+    fn anchor_decision(
+        &self,
+        pre_state: PreWriteState,
+        verdict: &Verdict,
+        receipt: &ReceiptV2,
+        entry_hash: [u8; 32],
+    ) -> Result<Option<StagedCheckpointWrite>, LedgerError> {
+        match verdict {
+            Verdict::Deny { .. } => Ok(None),
+            Verdict::Permit => self.anchor_permit(pre_state, receipt, entry_hash),
+        }
     }
 
     fn anchor_permit(
