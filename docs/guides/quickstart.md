@@ -209,7 +209,7 @@ Finish with `handfest_load_audited`. It reads the new profile and audits the new
 * **`tty`:** Prompts directly on `/dev/tty`.
 
 > [!WARNING]
-> The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+> The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 
 ### Effective Physical Socket & Signer Selection (Shared Procedure)
 In a terminal on the daemon host load your two assignments, the reader, the [checked operator procedure](#checked-operator-procedure) and the [adoption checks](#adoption-checks). Set `handfest_approver_bin` to its trusted absolute path. Then derive the socket and the signer from the selected installation, never from a default home:
@@ -226,7 +226,7 @@ For SSH confirm separately that this exact identity can sign for the daemon on t
 
 ### Run in the Foreground
 
-The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+The `tmux` popup approves only on one clear answer and denies ambiguous input.
 
 ```bash
 approver_command=("$handfest_approver_bin" --socket "$handfest_socket" "${handfest_signer_args[@]}" --prompt auto) &&
@@ -244,7 +244,7 @@ unit_destination="$HOME/.config/systemd/user/handfest-approver.service" &&
 handfest_check_sources service
 ```
 
-The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+The `tmux` popup approves only on one clear answer and denies ambiguous input.
 
 1. **Prepare.** Copy `"$unit_source"` to a private file and edit only that copy, `"$unit_edited"`. Keep one `ExecStart` with the absolute approver, the physical socket, the signer pair and the prompt mode. In a unit file `\\` and `\"` are escapes inside quotes, `%%` is a percent sign and `$$` is a dollar sign. Keep the decoded command separately:
 
@@ -315,7 +315,7 @@ HANDFEST_DRAFT
 ```
 
 ### 4.2 Request Out-of-Band Approval (`handfest request`) or Sign Directly (`handfest sign`)
-Use one of these. Both show the canonical text and the exact command, wait for your confirmation and publish only a result that matches it. The [checked operator procedure](#checked-operator-procedure) lists the options. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
+Use one of these. Both show the canonical text and the exact command, wait for your confirmation and publish only a result that matches it. The [checked operator procedure](#checked-operator-procedure) lists the options. The `tmux` popup approves only on one clear answer and denies ambiguous input.
 
 ```bash
 handfest_request demo-draft.hf demo-root.signed.json --by-kind human --socket "$handfest_socket" \
@@ -737,11 +737,11 @@ Supported hardware anchors on macOS:
 
 Follow the [shared socket and signer procedure](#effective-physical-socket--signer-selection-shared-procedure) and [run in the foreground](#run-in-the-foreground) with `--prompt auto`, or with `--prompt tmux` or `--prompt tty` over SSH.
 
-The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 
 ### 6.2 Physical YubiKey on Linux Desktop
 
-The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+The `tmux` popup approves only on one clear answer and denies ambiguous input.
 
 Follow the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) on the desktop host, with the display import. Installing or refreshing Handfest never starts or changes the service.
 
@@ -749,8 +749,8 @@ Follow the complete [Section 3 service procedure](#run-as-a-systemd---user-backg
 
 #### Mode 3a — SSH + `tmux` Popup (Approver on Remote Host)
 
-> [!WARNING]
-> This mode confirms in a `tmux` popup, and that confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
+> [!NOTE]
+> This mode confirms in a `tmux` popup, which approves only on one clear answer.
 
 On the remote host complete Section 1 and Section 2, then the complete [Section 3 service procedure](#run-as-a-systemd---user-background-service-linux) there. Do not import `DISPLAY` or `WAYLAND_DISPLAY` on a headless host. Keep a `tmux` client attached for the prompt.
 
@@ -807,7 +807,7 @@ Run Handfest's Linux binaries inside WSL2. Build them from source and install th
 | DNF | Deployed packages and a signed `repomd.xml` | Repository authenticated and package installed |
 | Nix | A flake revision with the real digests of the published assets | Installed from that revision |
 
-The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+The `tmux` popup approves only on one clear answer and denies ambiguous input.
 
 1. **Build inside WSL2** (from the Handfest repository root):
    ```bash

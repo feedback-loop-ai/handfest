@@ -73,9 +73,8 @@ On a Linux desktop, `--prompt auto` uses Zenity. Without a display it looks for 
 tmux client. On macOS it opens a desktop prompt even over SSH. Use `--prompt tty` to
 review requests directly in this terminal.
 
-The tmux popup confirmation has an open defect: ambiguous input can approve a request
-([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`)
-has an open input-handling defect (HF-911); give exactly one answer to each request and do not
+The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone
+terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not
 paste or type ahead.
 
 ```bash
@@ -102,9 +101,8 @@ fail because it falls outside the test folder. Neither check reads the files.
 and asks for no evidence about the signature. That is enough for this test folder. For real
 work, write a policy that names your key and pass it with `--trust-policy`.
 
-The tmux popup confirmation has an open defect: ambiguous input can approve a request
-([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`)
-has an open input-handling defect (HF-911); give exactly one answer to each request and do not
+The `tmux` popup approves only on one clear answer and denies ambiguous input. The standalone
+terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not
 paste or type ahead.
 
 ```bash

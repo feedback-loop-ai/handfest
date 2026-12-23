@@ -333,12 +333,12 @@ print_doctor_report() {
   echo "       handfest keygen --out \"${hf_home}/human.key.json\" && HANDFEST_HOME=\"${hf_home}\" handfest init --principal-name <you> --agent-name <agent> --key \"${hf_home}/human.key.json\""
   case "$TOPOLOGY" in
     linux-desktop)
-      echo "  3. Interactive approvals: uses zenity desktop dialogs or tmux popups when inside tmux."
+      echo "  3. Interactive approvals: --prompt auto uses zenity when a display is set, otherwise a popup in an attached tmux client."
       echo "  4. Optional daemon: enable the handfest-approver systemd user unit with systemctl --user."
       echo "  5. Optional hardware keys: install fido2-assert, pkcs11-tool, or gpg for YubiKey/FIDO2 signing."
       ;;
     macos-desktop)
-      echo "  3. Interactive approvals: uses native osascript dialogs or tmux popups when inside tmux."
+      echo "  3. Interactive approvals: --prompt auto always uses osascript dialogs. Pass --prompt tmux for tmux popups."
       echo "  4. Optional hardware keys: configure ssh-keygen (sk-ed25519) or fido2-assert for YubiKey/FIDO2 signing."
       ;;
     ssh-headless)
@@ -349,7 +349,7 @@ print_doctor_report() {
     wsl2)
       echo "  3. WSL2 YubiKey / FIDO2 passthrough: attach your USB security key from Windows with usbipd-win:"
       echo "       usbipd list && usbipd attach --wsl --busid <BUSID>"
-      echo "  4. Interactive approvals: run inside tmux (or install zenity under WSLg) for WYSIWYS prompts."
+      echo "  4. Interactive approvals: --prompt auto uses zenity when WSLg sets a display. Install zenity, or pass --prompt tmux inside tmux."
       ;;
   esac
 }
