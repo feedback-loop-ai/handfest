@@ -17,11 +17,12 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `authorize_profiled_v2` (Rust, offline) | Makes the same decision with a version 2 receipt, whose digest covers the definition and the observations |
 | `refuse_before_observations` (Rust, offline) | Returns the refusal of the checks that need no observation, or `None`, which is not a permit |
 | `decide_profiled` (Rust, `handfest-pep`) | Asks your server's own source for the observations and decides. It records, charges and holds nothing. See [Decide in Your Own Server](embedding-facts.md) |
-| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason. The version 2 receipt of a judged chain has code 30, `ProfileContextRequired`, for the first reason and `Attenuation` for the second |
+| `ResourceGate` (Rust, `handfest-pep`) | Enforces a profiled grant on a resource that your server owns: it decides before the resource is opened, records and charges the decision, and then runs your use. See [Enforce on your own resource](embedding-facts.md#9-enforce-on-your-own-resource) |
+| `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, and the `evaluate_and_record` calls of `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason. The version 2 receipt of a judged chain has code 30, `ProfileContextRequired`, for the first reason and `Attenuation` for the second |
 | `authorize_v2` and its variants (Rust) | Refuse with code 30, `ProfileContextRequired`, when every grant pins the same definition and no such earlier refusal applies. A chain with missing or different pins fails the structure check first and gives `Attenuation` |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
-So a profiled chain can be reviewed, signed, verified and decided today, offline or inside your own server. An embedder can decide on a profiled grant, and no shipped command enforces one. The policy enforcement points refuse it. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
+So a profiled chain can be reviewed, signed, verified and decided today, offline or inside your own server. An embedder can decide on a profiled grant, and no shipped command enforces one. A server that embeds the [resource gate](embedding-facts.md#9-enforce-on-your-own-resource) does. The shipped policy enforcement points refuse it. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
 
 ## 2. Write a definition
 
@@ -242,7 +243,7 @@ Both chains verify now. The replacement does not end the old one.
 * **Revoking a mandate is separate.** Revoke the old root with `handfest revoke --target-mandate <old ID>`; the replacement stays valid.
 * **Keys are shared.** Revoking an issuer's or a holder's key stops both chains, because both name it. To retire only the old chain, target its ID.
 
-Profiled chains cannot be enforced yet (see [section 1](#1-where-profiles-work)). Keep the old chain in service for `check` and the enforcement points, and revoke it only when they no longer need it.
+No shipped command enforces a profiled chain (see [section 1](#1-where-profiles-work)). The resource gate does, in a server that embeds it. Keep the old chain in service for `check` and the shipped enforcement points, and revoke it only when they no longer need it.
 
 ## 6. Rust API changes
 
