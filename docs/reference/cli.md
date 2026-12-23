@@ -259,7 +259,7 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 
 #### Several candidate chains
 
-An actor who holds several independent chains can offer them together. **Each `--candidate` is one chain**, root first, so `--candidate a.json b.json --candidate c.json` offers a chain of two mandates and a chain of one. Every other option works as with `--chain`. Chains are never combined: one whole chain permits the request, or none does.
+An actor who holds several independent chains can offer them together. **Each `--candidate` is one chain**, root first, so `--candidate a.json b.json --candidate c.json` offers a chain of two mandates and a chain of one. Every other option works as with `--chain`, except that `--capture` is refused. Chains are never combined: one whole chain permits the request, or none does.
 
 ```bash
 handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:00:00Z --unpinned \

@@ -4,7 +4,7 @@ What was checked for [decision records and offline replay](decision-replay.md), 
 
 ## Gates
 
-The gates ran at `c803e2c`, which holds the corrections after the second review. Later commits change only this record.
+The gates ran at `c803e2c`, which holds the corrections after the second review. The story was then merged with HF-203, HF-205, HF-904 and HF-907 and corrected after its third review, in `check.rs`, `revoke.rs`, the `hf212` tests and documents. On that tree the same commands passed again with 2299 tests by default and 2325 with all features, 48 hook tests and the packaging suite. The table and the coverage below hold the earlier run.
 
 | Command | Result |
 | --- | --- |
@@ -19,7 +19,7 @@ The gates ran at `c803e2c`, which holds the corrections after the second review.
 | `bash plugins/tests/test-hooks.sh` | 40 passed |
 | `python3 -I scripts/check-hf202-documents.py` | 76 statements and 14 quiet files |
 | `python3 -I scripts/check-hf212-documents.py --self-test` | Passed: each removed statement, list entry and moved link end was noticed |
-| Changed paths against the base | Only the paths of the change manifest and its own specification. No Cargo file, ledger schema, core file or existing test or fixture |
+| Changed paths against the base | At `c803e2c`, only the paths of the change manifest and its own specification. No Cargo file, ledger schema, core file or existing test or fixture. The merge also changed the setup of one HF-205 test in `check_candidates.rs`, whose assertion is the same |
 | Limits of 100 lines for a function, 800 for a source file and 2000 for a test file | Kept |
 | A search of the added lines for descriptions of open prompt defects | None |
 
@@ -42,13 +42,15 @@ The gates ran at `c803e2c`, which holds the corrections after the second review.
 | `record/store.rs`: the text for the unsupported platform | It needs another system |
 
 
-## Rechecks with unmerged stories
+## Rechecks with other stories
 
-Check each row on the tree that holds both changes. The story was written without HF-203 and HF-205. It was then merged with both, and these rows were checked on that tree:
+The story was written without HF-203, HF-205, HF-904 and HF-907. It was then merged with all four, and these rows were checked on that tree:
 
 - **HF-205.** `handfest check` refuses `--capture` with `--candidate` before it opens a ledger, and `hf212_check_refuses_capture_of_a_choice_among_candidates` shows it. `authorize_candidates` has no capture.
-- **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured, and replay reports them without a record.
-- **Both.** Every decision is stored by one function, and a single chain returns what it read to the capture.
+- **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured, and replay reports them without a record. **This part of the row stays open.** Version 1 of the record cannot hold the trust policy and the caller's tenant beside profiled inputs, and replay does not call the functions of the gate. It needs a new record version. No story has it yet, and the guide states the limit.
+- **HF-904.** Both commands are named in each list. The two owner-only writers stay apart: the one of HF-904 replaces a file, and a record must never be replaced.
+- **HF-907.** Both sets of statements are kept.
+- **All.** Every decision is stored by one function, and a single chain returns what it read to the capture.
 
 The third review found no wrong ruling. Its findings were corrected on the combined tree: the tests below, one loop for the admission of revocation files in `revoke.rs`, the library table of the contract, and one sentence of the guide. Each guard was broken alone on a disposable copy, and the named test failed:
 
