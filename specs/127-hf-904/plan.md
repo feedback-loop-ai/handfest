@@ -189,13 +189,31 @@ The plan check of this run returned the change to design with two findings, one 
 | `closed-table-mounted-part-of-holder` (low) | The mount device rule already refuses a part of a link holder or program holder that is a mount point, or lies below one inside the holder, where it judges that mount. The two holder rows now read `by D: p v w` in the writable root and directory-above-a-root columns, and `not checked` for `p` only [through no mount that D judges](contracts/README.md#closed-table). | SC-021, the [D cases of `p`](quickstart.md#closed-table-trials) with their removal and control |
 | `guide-display-name-scope` (info) | The guide's sentence names what the display rules test: the shared directory's path and the given file name, not the names of entries. | SC-022, `sentence.staging-display` |
 
-**The ruling on `t` and `p`.** The recorded [finding at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa) says that the thing and a part of it stay `not checked` for those holders. That still holds for `t`, and for a part reached through no mount that D judges. Where D refuses a part, FR-020 and the same ruling's first sentence, that the table says what the checks do, require the cell to name it. This narrows the wording only there.
+**The ruling on `t` and `p`.** The recorded [finding at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa) says that the thing and a part of it stay `not checked` for those holders. That holds for `t` and for a part only where D refuses no mount for that root, as the [check at `29b5b0a`](#findings-of-the-plan-check-at-29b5b0a) showed. Where D refuses either, FR-020 and the same ruling's first sentence, that the table says what the checks do, require the cell to name it. This narrows the wording only there.
 
 **Same class in S3.** An entry that is no mount point but lies below one inside the shared directory is refused too, because T refuses the mount point. The definition of `as an entry that is no mount point` and example E2 now say so.
 
 **Observation.** The model in `.brokkr/state/hf904/design-0691a16b-2/` adds the mounted holder parts and the entries below a mount. Against the table of `d2cc1ed` it shows 88 differences, all in the `p` cells of the two holder rows. Against the corrected table it shows none. It makes no mount and is no evidence for the implementation.
 
 T054, T056 and T057 take up the sentence, the cases and the trial. Every changed path is already in the manifest.
+
+#### Findings of the plan check at `29b5b0a`
+
+The plan check of this run returned three findings, two low and one informational, none a security finding. The specify and clarify steps corrected the [known limits](spec.md#known-limits-that-stay-examples) and settled the reading. No refusal is added or removed and no mechanism changes.
+
+| Finding | Design | Proof |
+| --- | --- | --- |
+| `closed-table-holder-above-mounted-root` (low) | The directory-above-a-root cells of the two holder rows read `by D: t p v w` and `not checked: t p v w` through no mount that D judges. [Those words](contracts/README.md#closed-table) are defined by the rule: it refuses no mount at the root, below it, or above it on no compared path. The sentence on `/` and E11 add a filesystem mounted below another holder. | SC-021, the [D cases of `t`](quickstart.md#closed-table-trials) with their removal and control |
+| `guide-home-hard-link-unnamed` (low) | The guide's claim of a refused second hard link inside a home or the user unit directory is bound by a named trial, `sentence.home-hard-link`. | SC-022, the [named trial](quickstart.md#guide-statement-trials) with W removed |
+| `known-limit-mounted-entry` (info) | The specification's known limit now matches E2: the accepted entry is no mount point and lies below none inside the shared directory. | SC-022, `sentence.statements` |
+
+**What a `not checked` speaks of.** The contract now says that it speaks of the thing at its column's place. A shared directory that is refused for a mount point, link or entry inside it is refused by column S3 and the walk, whatever its own S1 or S2 cell says.
+
+**Observation.** The model in `.brokkr/state/hf904/design-0691a16b-3/` adds the mounted root directly below a holder, the part of a holder with a mount below it, and every writable root placement again with a further guarded mount at the root, below it and between it and the thing. Against the contract of `1a57b44` it shows differences only in the `t` form of the directory-above-a-root cells of the two holder rows. Against the corrected contract it shows none, in every cell, listed removal and pair. It makes no mount and is no evidence for the implementation.
+
+**Found by the extended model.** The model left the installed hook script out of the holders, and the contract did not say whether it counts. With the script linked out of the home, a mount of a filesystem mounted below the linked file's directory was then accepted, although the guide claims that refusal for a program. [FR-013](spec.md#functional-requirements) counts the script among the trusted executables, so the [mount device rule](contracts/README.md#mount-device-rule) now says that its link holders and resolved directory are holders, and the program holder trial runs it. An ordinary installation is unaffected, since its script lies in `HOME/hooks`.
+
+T053 takes up the holder, T055 its trial, and T054, T056 and T057 the sentence, the cases and the named trial. Every changed path is already in the manifest.
 
 #### Proposed paths of the residual correction
 
@@ -280,6 +298,19 @@ No file outside `specs/` differs from `186f17c`. The observations used the debug
 | HF-106 | The review packet and its checker name none of the twenty-seven manifest paths. No symbolic link is committed. |
 | FR-018, SC-017 | The section check reports exactly the First provisioning or deliberate upgrade, Checked operator procedure and Adoption checks sections, and exits 1. |
 
+#### Observed again at `1a57b44`
+
+No file outside `specs/127-hf-904` differs from `186f17c`, and no source has changed since the observations above. There is no Rust toolchain in the design sandbox.
+
+| Row | Observation |
+| --- | --- |
+| FR-008, SC-006; FR-009, SC-007; Ledger compatibility; FR-007, SC-005; FR-012 | Not run again: no source changed and no story was merged. |
+| Lines, pin, gates | `main.rs` has 802 lines. The procedure block's SHA-256 equals the pin in `plugins/install.sh`. No Rust, hook or packaging gate was run. |
+| Candidate patch | Still superseded. |
+| FR-002, FR-005, FR-011 | No plugin file differs from `186f17c`. |
+| HF-106 | The manifest keeps its twenty-seven paths, so the packet observation above holds. No symbolic link is committed. |
+| FR-018, SC-017 | The section check reports exactly the First provisioning or deliberate upgrade, Checked operator procedure and Adoption checks sections, and exits 1. |
+
 These stories are not merged. Recheck each when it lands. A change to an approved path, interface or acceptance statement returns to planning and analysis.
 
 | Not merged | Recheck |
@@ -324,7 +355,7 @@ The operator-controlled Unix host and continuously retained installation assumpt
 | SC-019 | A renewed record for the delivered revision has one entry per finding of the plan checks at `30e66aa`, `30c1722`, `678c726` and `df7b22a`, of both review lists and of the earlier lists of SC-009, the trial 10 run, both historical trials on `git archive f49a673` with none skipped, and the full gates. A missing workflow tool is recorded as not run. [Evidence record](quickstart.md#residual-evidence-record) |
 | SC-020 | With a supplied table, a mount point below a root on the device of each listed member refuses, names it and says to unmount it or place it outside the root, with zero edits, exports and client starts. The reported `work/bin` case, `handfest-mcp`, `python3`, a link holder and a program file refuse alike. Removing the rule, either of its comparisons, a member's source or an identity comparison fails its trial. A filesystem mounted below a listed file's directory, a link holder or a program holder refuses at a second mount below a root and as the root, and each fails without the holder source. The control with a link held by `/` stays accepted. An unreadable, empty or malformed table and an undeterminable device refuse. A mount on a filesystem that holds nothing compared and is mounted below no holder is accepted. The real mount runs where `unshare` permits and is otherwise not run. [Trials](quickstart.md#mount-device-trials) |
 | SC-021 | Every cell of both tables says `refused by` its guards for the forms it names, or `not checked`. Each form of each refusing cell has a case by supplied identity, device or table, the link refusal by a real link. A case counts for a guard only where removing that guard changes what it observes. Guards that no case isolates are named in the recorded pairs, such as K with W and B and A with R, each proven by three runs, and K and W refuse under different identifiers. A script compares the case keys and their guards with the cells and pairs in both directions. The analysis checks the table as a whole. [Trials](quickstart.md#closed-table-trials) |
-| SC-022 | Every sentence about what the checks establish is bound to cells or to a named trial or is one of the two statements, the guide calls the cases examples, its refusals and the refusing cells agree in both directions, and every known limit is among examples E1 to E13. The sentences on an entry on another device, an undisplayable name, an empty or unresolved private list and an unreadable table have named trials. A second hard link to the confirmed program and one to a listed private file refuse. A second hard link to an unlisted key directory file, in the shared directory and in a writable root, and a middle link of a listed file's route are accepted, with and without a mount table where they apply. A view of a directory above a link holder without the link is accepted, and with the link visible it refuses. [Trials](quickstart.md#guide-statement-trials) |
+| SC-022 | Every sentence about what the checks establish is bound to cells or to a named trial or is one of the two statements, the guide calls the cases examples, its refusals and the refusing cells agree in both directions, and every known limit is among examples E1 to E13. The sentences on an entry on another device, an undisplayable name, an empty or unresolved private list and an unreadable table have named trials. A second hard link to the confirmed program, to a listed private file, to a ledger of each home and to a user unit file refuses. A second hard link to an unlisted key directory file, in the shared directory and in a writable root, and a middle link of a listed file's route are accepted, with and without a mount table where they apply. A view of a directory above a link holder without the link is accepted, and with the link visible it refuses. [Trials](quickstart.md#guide-statement-trials) |
 
 [Offline commands and review matrix](quickstart.md) · [Brief](../../.brokkr/state/tasks/handfest-roadmap/HF-904.md) · [Original review register](../../.brokkr/state/tasks/handfest-roadmap/RELEASE-REVIEW.md) · [Review 352](../../.brokkr/state/tasks/handfest-roadmap/HF-904-review-624/review.json) · [Operator diagnostics](../../.brokkr/state/tasks/handfest-roadmap/HF-904-review-624/DIAGNOSTICS.md)
 

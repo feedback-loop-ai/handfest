@@ -263,3 +263,16 @@ These serve the two [findings of the plan check at `d2cc1ed`](plan.md#findings-o
 | Exempt the parts of a holder from D to keep the old cells | Removes a refusal that the guide states and reopens the filesystem-below-a-holder finding. |
 
 **Names that cannot be displayed.** Narrow the sentence to the two operands that the published check tests. Testing every entry name would be a new refusal that no finding or requirement asks for.
+
+## Decisions on the findings at `29b5b0a`
+
+These serve the [findings of the plan check at `29b5b0a`](plan.md#findings-of-the-plan-check-at-29b5b0a). [Interfaces](contracts/README.md#closed-table) · [Proof](quickstart.md#closed-table-trials)
+
+**A mounted root directly below a holder.** Name D for `t` in the two cells and define the unchecked words by the rule once. The cost is a longer definition and a further data case per holder in the placement module. The check is unchanged.
+
+| Alternative | Tradeoff and decision |
+| --- | --- |
+| Keep `t` unchecked and judge no mount at a root directly below a holder | Keeps the shorter cell by refusing less. A disk mounted there could hold a part of a program's directory, so this opens a path that the rule now closes. Rejected. |
+| Drop the two qualified clauses and let D's rule speak alone | Shortest table. The closed table would then say nothing of a root without a mount, which FR-020 forbids. |
+
+**A hard link into a home.** A named trial beside the two that exist. Adding a hard link form to the closed table would add a form to every row for a case that only the walked entry comparison of S3 meets.

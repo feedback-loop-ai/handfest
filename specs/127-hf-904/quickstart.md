@@ -745,7 +745,7 @@ Every refusal prints `adoption.placement.exposed` and one line that names exactl
 | --- | --- | --- |
 | The directory of a listed private file | `keys/backup` | Listed file holders in the holder source |
 | The directory of a link on the home's route | A directory beside the link | Link holders |
-| The directory of a program file | A directory beside the program | Program holders |
+| The directory of a program file: in turn that of the confirmed CLI and, for the hook, that of an installed hook script linked out of the home | A directory beside the program or the linked file | Program holders |
 
 Each refuses and names `work/usb`, with zero edits, exports and client starts. The control for the excluded filesystem root wraps the walk generator in a disposable copy, so that it first yields a link step held by `/`, and adds an accepted line for a filesystem mounted below no other holder. It stays accepted. Removing the exception for `/` must refuse it. This supplied step stands for merged `/usr`, so the control does not depend on the host's `/bin`.
 
@@ -771,7 +771,9 @@ A case is built by supplied identity on an otherwise ordinary directory or entry
 | `v` | The identity of the thing, and in S1 and P1 also of a directory above it, on a directory elsewhere. For D, a supplied table line with a guarded filesystem and a device number and identity that match nothing |
 | `w` | The same for a directory made inside the thing |
 
-The rows `t`, `p`, `a`, `v` and `w` do not reach the mounted parts of a link holder and a program holder. The `p` cases of D for those two rows, in P1 and P2, make a directory inside the holder and supply a table line at it. In one the line has a filesystem of its own and the directory and what is below it get its device number. In the other the line has the holder's filesystem and no identity or number is supplied, as for a bind mount. Run each with the mount at the root and with it above the root. In P1 the point is the directory made in the holder, and the root is that directory or one inside it. In P2 the root lies inside the directory made in the holder, and the point is the root or that directory above it. D alone refuses them and names the point, and each is accepted with D removed and without the line. As a control, a line at the holder itself with a root below it stays accepted, which is P2 `t`.
+The rows `t`, `p`, `a`, `v` and `w` do not reach the mounted parts of a link holder and a program holder, or a root that is a mount point directly below one. The `p` cases of D for those two rows, in P1 and P2, make a directory inside the holder and supply a table line at it. In one the line has a filesystem of its own and the directory and what is below it get its device number. In the other the line has the holder's filesystem and no identity or number is supplied, as for a bind mount. Run each with the mount at the root and with it above the root. In P1 the point is the directory made in the holder, and the root is that directory or one inside it. In P2 the root lies inside the directory made in the holder, and the point is the root or that directory above it. D alone refuses them and names the point, and each is accepted with D removed and without the line.
+
+The `t` cases of D for those two rows, in P2, make a directory directly below the holder the writable root and supply a table line at that root: once with a filesystem of its own, whose device number the root and what is below it get, and once with the holder's filesystem. D alone refuses them and names the root, and each is accepted with D removed and without the line. As a control, a line at the holder itself with a root below it stays accepted, since compared paths pass through that mount.
 
 The cases of L are built with a real link and no supplied identity for the physical forms: the link holder itself and a directory physically above it, holding nothing else protected. Its view forms use a directory that holds a real link for `that shows the link`, and one without any link for `that does not show the link`, each with the holder's identity or that of a directory above it. A mount point cell (S3 by T, P3) takes a supplied table line. A case without a mount table substitutes the platform. A writable root case runs the `mcp` kind unless its member exists only for the hook, because the hook's script makes directories of the selected home holders.
 
@@ -797,7 +799,7 @@ B refuses nothing that A does not, and G no directory root that R does not, so B
 
 Print the case keys and compare them with the contract's cells by a script that reads the two tables, expands the forms of every `refused by` with the words that narrow them and reports each form without a case, each case without a cell and each case whose refusing guards the cell and this pair table do not name. No difference is allowed.
 
-The planning model of these rules in `.brokkr/state/hf904/design-0691a16b-2/` evaluates every cell and every listed removal and pair on disposable directories with supplied identities and tables. It is no product code and no evidence for the implementation.
+The planning model of these rules in `.brokkr/state/hf904/design-0691a16b-3/` evaluates every cell and every listed removal and pair on disposable directories with supplied identities and tables. It repeats every writable root placement with a further mount of a guarded filesystem at the root, below it and between it and the thing, and builds a root that is an ordinary part of a holder with a mount below it, which column P3 names. It is no product code and no evidence for the implementation.
 
 ### Guide statement trials
 
@@ -816,6 +818,7 @@ These bind the [guide statements and examples](contracts/README.md#guide-stateme
 | `sentence.mount-table` | A mount table that cannot be read | Both checks refuse a missing, empty and short table | The table check |
 | `sentence.unrelated-mount` | A mount that shows nothing protected | A supplied mount below a root on the home's filesystem, showing an ordinary directory: refused and named | D |
 | `sentence.route-entry` | A directory in the middle of a route, or a missing name earlier on the search path | The [placement matrix](#placement-matrix) rows of the middle link, the chain, `python3` behind a directory and the missing writable directory ahead | The exposure test and the walk of search directories |
+| `sentence.home-hard-link` | A second hard link to a file of a home or of the user unit directory | In turn the ledger of the selected home, the ledger of the default home and a file of the user unit directory, each linked inside the shared directory: `adoption.staging.entry` | W |
 | `sentence.program-hard-link` | A second hard link to the confirmed program | The link inside the shared directory: `adoption.staging.entry` | W |
 | `sentence.listed-hard-link` | A second hard link to a listed private file | The link inside the shared directory: `adoption.staging.private`, the pair N with W. The link inside a writable root: `adoption.placement.exposed` | In staging the three runs of the pair, in placement the single-link rule alone |
 
@@ -836,7 +839,7 @@ An empty list meets two guards in staging: the wrapper's operand count, which re
 
 The control of each E13 case puts a real link into that directory and requires `adoption.staging.shared`, which fails without L.
 
-- Also accept, where a fixture can build it, E1, E2, E3 and E11. E4, E7, E9 and E12 need no case, and E5 is stated without one. A part of a link holder or program holder that holds neither, is no mount point and lies below none inside the holder is accepted as a writable root.
+- Also accept, where a fixture can build it, E1, E2, E3 and E11. E4, E7, E9 and E12 need no case, and E5 is stated without one. A part of a link holder or program holder that holds neither, is no mount point, lies below none inside the holder and has none below it is accepted as a writable root.
 
 ### Revocation, comparison and loading trials
 
@@ -891,6 +894,7 @@ Require no output from the link check and at most 800 lines. Line fragments are 
 
 Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with the outputs beside it and their digests in `SHA256SUMS`. It names the delivered revision, the tools and their versions, and each command with its status. It holds:
 
+- one entry for each of the three findings of the [plan check at `29b5b0a`](plan.md#findings-of-the-plan-check-at-29b5b0a): the D cases of a mounted root directly below a holder with their removal and control, the second hard link to a home ledger and to a unit file with W removed, and the narrowed known limit on an accepted entry as a changed sentence;
 - one entry for each of the two findings of the [plan check at `d2cc1ed`](plan.md#findings-of-the-plan-check-at-d2cc1ed): the D cases of the mounted holder parts with their removal and control, and the narrowed sentence on names that cannot be displayed with its trial;
 - one entry for each of the four [findings of the plan check at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa): the link holder cases with a real link and the accepted view without it, the views above a writable root, the removals and recorded pairs with the identifier of the walked entry comparison, and the named sentence trials with both hard link cases;
 - one entry for each of the five [findings of the plan check at `30c1722`](spec.md#findings-of-the-plan-check-at-30c1722): the filesystem mounted below a holder and the absent directory with their trials and removed guards, and the three stated limits with their accepted cases and the guide's sentence;
