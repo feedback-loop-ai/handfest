@@ -6,15 +6,16 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::ast::{
-    ActionPat, HandfestAst, MandateId, Predicate, PredicateOp, Quota, ResourceSel, Scalar,
-    ScalarKind,
+    ActionPat, HandfestAst, MandateId, Predicate, PredicateOp, Quota, ResourceSel, ScalarKind,
 };
 use crate::cnl::render_canonical;
 use crate::gate::{
     verify_chain_structure, verify_draft_chain_structure, ActionRequest, ChainStructureError,
     VerifiedFacts, VerifiedMandate, CONTEXT_TIME,
 };
+use crate::receipt::evidence::EvidenceRecorder;
 
+use super::observation::{judge, Expected};
 use super::{
     is_reviewable_line, is_reviewable_text, FactDefinition, ProfileDefinition, ProfileFacts,
     ProfileRef, ProfileRefusal, ProfileRefusalCode, ProfileRegistry, PROFILE_UNSAFE_REVIEW_TEXT,
@@ -194,6 +195,12 @@ impl<'a> ResolvedProfiledChain<'a> {
     pub const fn definition(&self) -> &'a ProfileDefinition {
         self.definition
     }
+
+    /// Returns every fact field the signed grants read, once each and in ascending order. A decision
+    /// needs an observation of each. `context.time` is left out: the trusted gate time answers it.
+    pub fn required_fields(&self) -> impl Iterator<Item = &'a str> {
+        required_fields(self.chain).into_keys()
+    }
 }
 
 /// Binds an anchor-verified, root-first chain to the definition it pins.
@@ -341,32 +348,19 @@ fn validate_predicate(
     Ok(())
 }
 
-/// Checks a syntactically valid request against the vocabulary, then every observation the chain
-/// requires, and projects the accepted scalars for the ordinary policy checks.
-pub(crate) fn check_request(
+/// Checks a syntactically valid request against the pinned vocabulary.
+pub(crate) fn check_request_vocabulary(
     resolved: &ResolvedProfiledChain<'_>,
     request: &ActionRequest,
-    facts: &ProfileFacts,
-) -> Result<VerifiedFacts, ProfileRefusal> {
-    check_request_vocabulary(resolved.definition, request).map_err(|code| ProfileRefusal {
+) -> Result<(), ProfileRefusal> {
+    judge_vocabulary(resolved.definition, request).map_err(|code| ProfileRefusal {
         code,
         hop: None,
         field: None,
-    })?;
-    let mut projected = VerifiedFacts::new();
-    for (field, hop) in required_fields(resolved.chain) {
-        let declared = &resolved.definition.facts[field];
-        let value = check_observation(declared, facts, field).map_err(|code| ProfileRefusal {
-            code,
-            hop: Some(hop),
-            field: Some(field.into()),
-        })?;
-        projected.insert(field, value.clone());
-    }
-    Ok(projected)
+    })
 }
 
-fn check_request_vocabulary(
+fn judge_vocabulary(
     definition: &ProfileDefinition,
     request: &ActionRequest,
 ) -> Result<(), ProfileRefusalCode> {
@@ -385,6 +379,38 @@ fn check_request_vocabulary(
         return Err(ProfileRefusalCode::ResourceOutOfScope);
     }
     Ok(())
+}
+
+/// Records and judges everything supplied for each field the chain requires, up to the first
+/// refused one, and projects the agreed scalars for the ordinary policy checks.
+pub(crate) fn check_required_facts(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    now: i64,
+    mut evidence: Option<&mut EvidenceRecorder>,
+) -> Result<VerifiedFacts, ProfileRefusal> {
+    let mut projected = VerifiedFacts::new();
+    for (field, hop) in required_fields(resolved.chain) {
+        let declared = &resolved.definition.facts[field];
+        let items = facts.items(field);
+        if let Some(evidence) = evidence.as_deref_mut() {
+            evidence.observe_supplied(field, items, declared.max_age_seconds);
+        }
+        let expected = Expected {
+            declared,
+            request,
+            profile: resolved.reference.digest(),
+            now,
+        };
+        let value = judge(items, &expected).map_err(|code| ProfileRefusal {
+            code,
+            hop: Some(hop),
+            field: Some(field.into()),
+        })?;
+        projected.insert(field, value);
+    }
+    Ok(projected)
 }
 
 /// Every field any hop reads, in ascending path order, with the earliest hop that reads it. The
@@ -409,30 +435,4 @@ fn required_fields(chain: &[VerifiedMandate]) -> BTreeMap<&str, usize> {
         }
     }
     required
-}
-
-fn check_observation<'a>(
-    declared: &FactDefinition,
-    facts: &'a ProfileFacts,
-    field: &str,
-) -> Result<&'a Scalar, ProfileRefusalCode> {
-    let observation = facts
-        .entries
-        .get(field)
-        .ok_or(ProfileRefusalCode::FactMissing)?
-        .as_ref()
-        .ok_or(ProfileRefusalCode::FactUnverified)?;
-    if !declared.producers.contains(&observation.producer) {
-        return Err(ProfileRefusalCode::FactProducer);
-    }
-    if observation.value.validate().is_err() {
-        return Err(ProfileRefusalCode::FactValue);
-    }
-    if observation.value.kind() != declared.kind {
-        return Err(ProfileRefusalCode::FactType);
-    }
-    if observation.unit != declared.unit {
-        return Err(ProfileRefusalCode::FactUnit);
-    }
-    Ok(&observation.value)
 }

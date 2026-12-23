@@ -75,7 +75,7 @@ No trial loads a definition. Chains have three hops, valid signatures and the sa
 | Core `authorize`, `authorize_with_revocations` | root | mismatch 0→1, parent pinned | Usage input unchanged | Permit |
 | Core `authorize`, `authorize_with_revocations` | middle | mismatch 0→1, child pinned | Usage input unchanged | Permit |
 | Core `authorize`, `authorize_with_revocations` | leaf | mismatch 1→2, child pinned | Usage input unchanged | Permit |
-| Core `authorize_v2`, `authorize_v2_with_revocations` | all | `InvalidMandate` | No charges, receipt round trips | Permit, 3 charges |
+| Core `authorize_v2`, `authorize_v2_with_revocations` | all | `InvalidMandate` (code 30 since HF-202) | No charges, receipt round trips | Permit, 3 charges |
 | Core `authorize_v2`, `authorize_v2_with_revocations` | root | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
 | Core `authorize_v2`, `authorize_v2_with_revocations` | middle | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
 | Core `authorize_v2`, `authorize_v2_with_revocations` | leaf | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
@@ -161,7 +161,7 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 | HF-109's defensive code statement | `grep -rn InvalidMandate` over crates, specs and docs | No test or consumer relies on the code being unreachable. The HF-109 contract still implies that an honest gate never emits it, which is false here. The [receipt reference](decision-receipts.md) states the current behavior. This change of meaning needs independent review |
 | Revocation selection | `profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge`, the ledger's `duplicate_cutoffs` tests, winner observations | The earliest cutoff wins, and the incumbent stays on a tie. Comparisons of retained records also compare `has_evidence_attachment()` |
 | SC-005 names and counts | The five quickstart filters and the write observer, on `fb754e0f003d5d3eb3245dfddefac0175f2a6125` and on this revision | One test per filter, all passed. A denial writes one `receipts` row and no quota row. The observer reports a rewritten call or sum row when one is forced |
-| Verified records on profiled grants | `verified_evidence_on_a_profiled_grant_does_not_supply_profile_context` | A profiled grant with verified evidence is still refused, with `profile_context_required` or, in version 2, `InvalidMandate` |
+| Verified records on profiled grants | `verified_evidence_on_a_profiled_grant_does_not_supply_profile_context` | A profiled grant with verified evidence is still refused, with `profile_context_required` or, in version 2, `InvalidMandate` (code 30 since HF-202) |
 | Migration operands and anchors | `a_source_with_verified_evidence_is_refused_before_any_signature`, `Bench::released` in the migration suite | A source with evidence stops with `signer mismatch at hop 0` and no signing call. No released envelope carries evidence |
 | Signing in place | Read of `handfest-cli/src/sign.rs`, system-call observation of a release | Signing uses `fs::write` on the existing file. The only rename in the release was the final one of the directory |
 | `verify` and revocation loaders | Comparison of the 11 old format strings with the sources, `dbc2824` replay, `legacy_commands_reproduce_the_frozen_baseline_whatever_the_catalog`, `one_invalid_revocation_discards_the_whole_collection` | Each text has a replacement, and every compared output is equal. The old "failed to hash mandate" text of `verify` has no reachable case |
@@ -263,7 +263,7 @@ The five edits that survived:
 
 ## Limits
 
-- Until HF-202 adds a dedicated version 2 code and a profile-aware version 2 evaluator, a version 2 consumer cannot tell a missing profile context from an invalid mandate.
+- Until HF-202 adds a dedicated version 2 code and a profile-aware version 2 evaluator, a version 2 consumer cannot tell a missing profile context from an invalid mandate. **Resolved by HF-202,** which adds code 30, `ProfileContextRequired`.
 - `verify_chain`, `verify_chain_structure` and `verify_chain_runtime` prove signatures, links and validity. Their success is not a permit.
 
 Not verified: the external replay that the earlier reports of this story mention, a replay on another host, live and hardware signers, external witnesses and services, slow disks, and the independent review of the P-256 verifier.
@@ -346,7 +346,7 @@ The two stories' documents agree on these orders. In disposable copies, skipping
 
 | Story | Recheck |
 | --- | --- |
-| HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows. Rechecked when HF-110 merged this story: both hold in the version 2 ledger, and the refusal has the code `InvalidMandate` or `Attenuation` |
+| HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows. Rechecked when HF-110 merged this story: both hold in the version 2 ledger, and the refusal has the code `InvalidMandate` or `Attenuation`. Since HF-202 the first is `ProfileContextRequired` |
 | HF-904 | The guide and CLI reference name the right locations and commands |
 | HF-907 | The approval daemon still refuses a profiled draft before any prompt |
 | HF-910 | Workspace and replay results with temporary files on disk |

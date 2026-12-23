@@ -1,0 +1,296 @@
+[
+  {
+    "blinding": "85441a43c7cb9f242a5c20c6648026689c795ad4e8321e215bf68d48fc9a4b1c",
+    "definition": "{\n  \"schema\": \"handfest.domain-profile/v1\",\n  \"id\": \"ops.v1\",\n  \"actions\": {\n    \"mail.send\": { \"meaning\": \"Send one message\", \"resource_kinds\": [\"mailbox\"] }\n  },\n  \"resources\": {\n    \"mailbox\": { \"meaning\": \"One mailbox\", \"id_scope\": \"org/*\" }\n  },\n  \"facts\": {\n    \"m.cost\": { \"meaning\": \"Charged amount\", \"type\": \"decimal\", \"unit\": \"USD\", \"producers\": [\"bank\"] },\n    \"m.name\": { \"meaning\": \"Recipient name\", \"type\": \"str\", \"unit\": null, \"producers\": [\"gateway\"] },\n    \"m.size\": { \"meaning\": \"Encoded size\", \"type\": \"int\", \"unit\": \"bytes\", \"producers\": [\"gateway\", \"meter\"], \"max_age_seconds\": 300 }\n  }\n}\n",
+    "evidence": "sha256:915ba393f46d1c1b935bc0fe4ff07c4c6cad86e96699d8cb52ebfef71121d158",
+    "frame": "48414e44464553542d524543454950542d7632000000000000000000025ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd1922ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b71700000000000000076564323535313900000000000000406564343932386336323864316332633665616539303333383930353939353631323935393237336135633633663933363336633134363134616338373337643100000000000000096d61696c2e73656e6400000000000000076d61696c626f7800000000000000056f72672f61000000000000138900000000000000000222ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b71700000000000000010000000000000001000000000000000355534400000000000000066d2e636f73740000000000000004312e32355ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd1900000000000000010000000000000001000000000000000355534400000000000000066d2e636f73740000000000000004312e323501915ba393f46d1c1b935bc0fe4ff07c4c6cad86e96699d8cb52ebfef71121d15888174ff223d48300c887304315de66a7d9cf13d190c1170c72837391fcd1ccf4",
+    "items": [
+      {
+        "field": "m.cost",
+        "max_age_seconds": 60,
+        "observed_at": 5001,
+        "producer": "bank",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "USD",
+        "value": {
+          "decimal": "1.25"
+        }
+      },
+      {
+        "field": "m.name",
+        "max_age_seconds": 60,
+        "observed_at": 5001,
+        "producer": "gateway",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": null,
+        "value": {
+          "str": "abel"
+        }
+      },
+      {
+        "field": "m.size",
+        "max_age_seconds": 60,
+        "observed_at": 5001,
+        "producer": "meter",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "bytes",
+        "value": {
+          "int": 32
+        }
+      },
+      {
+        "field": "m.size",
+        "max_age_seconds": 60,
+        "observed_at": 5001,
+        "producer": "gateway",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "bytes",
+        "value": {
+          "int": 32
+        }
+      }
+    ],
+    "mandates": [
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nFROM org \"A\" (key: ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c)\nTO org \"B\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nDELEGATION max 4 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "cbb5395a3b01f61667221511689aac32a04a561f4ff530dcd5c32ecdcfcdb1c2a3049733593c5d6dfcc3ff53a0ed2df8676487cd15562a2d480e8c8b66f30a04",
+        "signer_key": "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "valid_from": 1000,
+        "valid_until": 9000
+      },
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nPARENT sha256:5ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd19\nFROM org \"A\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nTO org \"B\" (key: ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1)\nDELEGATION max 3 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "e103d8f4015ac16bddb339a5ab12ce73c9e1b618be082e01603f8f4e889afc8c8b8064b72da4b0853e5e680d69d2c61893ae6a8048f87f6703b3b37af40de90c",
+        "signer_key": "ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+        "valid_from": 1000,
+        "valid_until": 9000
+      }
+    ],
+    "name": "permit",
+    "now": 5001,
+    "prev_receipt_hash": null,
+    "profile_id": "ops.v1",
+    "request": {
+      "action": "mail.send",
+      "actor_key": "ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+      "resource_id": "org/a",
+      "resource_kind": "mailbox"
+    },
+    "revocations": [],
+    "usage": [
+      {
+        "calls": 2,
+        "mandate": "sha256:22ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b717",
+        "sums": [
+          {
+            "amount": "7.5",
+            "field": "m.cost",
+            "unit": "USD"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "blinding": "038ae1336186e154c7c9f3573ae6b17a861c83bcdfc4f1de5e85f8dd096d6539",
+    "definition": "{\n  \"schema\": \"handfest.domain-profile/v1\",\n  \"id\": \"ops.v1\",\n  \"actions\": {\n    \"mail.send\": { \"meaning\": \"Send one message\", \"resource_kinds\": [\"mailbox\"] }\n  },\n  \"resources\": {\n    \"mailbox\": { \"meaning\": \"One mailbox\", \"id_scope\": \"org/*\" }\n  },\n  \"facts\": {\n    \"m.cost\": { \"meaning\": \"Charged amount\", \"type\": \"decimal\", \"unit\": \"USD\", \"producers\": [\"bank\"] },\n    \"m.name\": { \"meaning\": \"Recipient name\", \"type\": \"str\", \"unit\": null, \"producers\": [\"gateway\"] },\n    \"m.size\": { \"meaning\": \"Encoded size\", \"type\": \"int\", \"unit\": \"bytes\", \"producers\": [\"gateway\", \"meter\"], \"max_age_seconds\": 300 }\n  }\n}\n",
+    "evidence": "sha256:01092de6a144325afacbd345f3aab6c9b763c7be313475cfe29e49bd56423158",
+    "frame": "48414e44464553542d524543454950542d7632000188174ff223d48300c887304315de66a7d9cf13d190c1170c72837391fcd1ccf400000000000000025ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd1922ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b71700000000000000076564323535313900000000000000406564343932386336323864316332633665616539303333383930353939353631323935393237336135633633663933363336633134363134616338373337643100000000000000096d61696c2e73656e6400000000000000076d61696c626f7800000000000000056f72672f6100000000000013ed012f00000000000000000101092de6a144325afacbd345f3aab6c9b763c7be313475cfe29e49bd56423158e17d029262b90e13001d1700b8f3142f20ab7dc80a596b409a5b421825d9f967",
+    "items": [
+      {
+        "field": "m.cost",
+        "max_age_seconds": 60,
+        "observed_at": 5101,
+        "producer": "bank",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "USD",
+        "value": {
+          "decimal": "1.25"
+        }
+      },
+      {
+        "field": "m.name",
+        "max_age_seconds": 60,
+        "observed_at": 5101,
+        "producer": "gateway",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": null,
+        "value": {
+          "str": "abel"
+        }
+      },
+      {
+        "field": "m.size",
+        "max_age_seconds": 60,
+        "observed_at": 5101,
+        "producer": "meter",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "bytes",
+        "value": {
+          "int": 33
+        }
+      },
+      {
+        "field": "m.size",
+        "max_age_seconds": 60,
+        "observed_at": 5101,
+        "producer": "gateway",
+        "profile": "sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114",
+        "resource_id": "org/a",
+        "resource_kind": "mailbox",
+        "state": "observed",
+        "unit": "bytes",
+        "value": {
+          "int": 32
+        }
+      }
+    ],
+    "mandates": [
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nFROM org \"A\" (key: ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c)\nTO org \"B\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nDELEGATION max 4 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "cbb5395a3b01f61667221511689aac32a04a561f4ff530dcd5c32ecdcfcdb1c2a3049733593c5d6dfcc3ff53a0ed2df8676487cd15562a2d480e8c8b66f30a04",
+        "signer_key": "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "valid_from": 1000,
+        "valid_until": 9000
+      },
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nPARENT sha256:5ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd19\nFROM org \"A\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nTO org \"B\" (key: ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1)\nDELEGATION max 3 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "e103d8f4015ac16bddb339a5ab12ce73c9e1b618be082e01603f8f4e889afc8c8b8064b72da4b0853e5e680d69d2c61893ae6a8048f87f6703b3b37af40de90c",
+        "signer_key": "ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+        "valid_from": 1000,
+        "valid_until": 9000
+      }
+    ],
+    "name": "fact denial",
+    "now": 5101,
+    "prev_receipt_hash": "sha256:88174ff223d48300c887304315de66a7d9cf13d190c1170c72837391fcd1ccf4",
+    "profile_id": "ops.v1",
+    "request": {
+      "action": "mail.send",
+      "actor_key": "ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+      "resource_id": "org/a",
+      "resource_kind": "mailbox"
+    },
+    "revocations": [],
+    "usage": [
+      {
+        "calls": 2,
+        "mandate": "sha256:22ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b717",
+        "sums": [
+          {
+            "amount": "7.5",
+            "field": "m.cost",
+            "unit": "USD"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "blinding": "7017844c64869488e131de7c4cb542040a117b9d69584f21d4de7abec847839a",
+    "definition": "{\n  \"schema\": \"handfest.domain-profile/v1\",\n  \"id\": \"ops.v1\",\n  \"actions\": {\n    \"mail.send\": { \"meaning\": \"Send one message\", \"resource_kinds\": [\"mailbox\"] }\n  },\n  \"resources\": {\n    \"mailbox\": { \"meaning\": \"One mailbox\", \"id_scope\": \"org/*\" }\n  },\n  \"facts\": {\n    \"m.cost\": { \"meaning\": \"Charged amount\", \"type\": \"decimal\", \"unit\": \"USD\", \"producers\": [\"bank\"] },\n    \"m.name\": { \"meaning\": \"Recipient name\", \"type\": \"str\", \"unit\": null, \"producers\": [\"gateway\"] },\n    \"m.size\": { \"meaning\": \"Encoded size\", \"type\": \"int\", \"unit\": \"bytes\", \"producers\": [\"gateway\", \"meter\"], \"max_age_seconds\": 300 }\n  }\n}\n",
+    "evidence": "sha256:fc743e666c74a213915f2e27cf3376a5900037d3c23772e421e8757ada30f3cc",
+    "frame": "48414e44464553542d524543454950542d76320001e17d029262b90e13001d1700b8f3142f20ab7dc80a596b409a5b421825d9f96700000000000000025ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd1922ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b71700000000000000076564323535313900000000000000406564343932386336323864316332633665616539303333383930353939353631323935393237336135633633663933363336633134363134616338373337643100000000000000096d61696c2e73656e6400000000000000076d61696c626f7800000000000000056f72672f6100000000000014500109000000000000000001fc743e666c74a213915f2e27cf3376a5900037d3c23772e421e8757ada30f3cc761afc0cb50162d2590fa8617f49104978f75509944008ca7fad9dc8918f1ef5",
+    "items": [],
+    "mandates": [
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nFROM org \"A\" (key: ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c)\nTO org \"B\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nDELEGATION max 4 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "cbb5395a3b01f61667221511689aac32a04a561f4ff530dcd5c32ecdcfcdb1c2a3049733593c5d6dfcc3ff53a0ed2df8676487cd15562a2d480e8c8b66f30a04",
+        "signer_key": "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "valid_from": 1000,
+        "valid_until": 9000
+      },
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST v1\nPROFILE ops.v1 sha256:6ada7c65321fe6b235a82642cd4ae577904d2138ee6bff3b7adb2a271acf3114\nPARENT sha256:5ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd19\nFROM org \"A\" (key: ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394)\nTO org \"B\" (key: ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1)\nDELEGATION max 3 hops\nALLOW mail.send\nON mailbox \"org/a\"\nWHERE m.name PREFIX \"ab\"\n  AND m.size <= 64\nLIMIT 5 calls\n  AND 9.0 USD sum(m.cost)\n",
+        "signature_hex": "e103d8f4015ac16bddb339a5ab12ce73c9e1b618be082e01603f8f4e889afc8c8b8064b72da4b0853e5e680d69d2c61893ae6a8048f87f6703b3b37af40de90c",
+        "signer_key": "ed25519:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+        "valid_from": 1000,
+        "valid_until": 9000
+      }
+    ],
+    "name": "revocation denial",
+    "now": 5200,
+    "prev_receipt_hash": "sha256:e17d029262b90e13001d1700b8f3142f20ab7dc80a596b409a5b421825d9f967",
+    "profile_id": "ops.v1",
+    "request": {
+      "action": "mail.send",
+      "actor_key": "ed25519:ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+      "resource_id": "org/a",
+      "resource_kind": "mailbox"
+    },
+    "revocations": [
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST REVOKE v1\nBY org \"A\" (key: ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c)\nTARGET mandate sha256:5ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd19\nEFFECTIVE 1970-01-01T01:06:40Z\n",
+        "signature_hex": "370f2c620d4e4e4be5c3beebc906d105521986d838e55e6ba3df24559acca8f0d80a9a6a92295366ccd08f57a47866878488e7568efa683e695a7e16dd20d500",
+        "signer_key": "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "valid_from": 1500,
+        "valid_until": 9000
+      },
+      {
+        "actor_kind": "org",
+        "anchor_id": "local-ed25519",
+        "assurance": "local_key",
+        "canonical_words": "HANDFEST REVOKE v1\nBY org \"A\" (key: ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c)\nTARGET mandate sha256:5ba76139671a63c22f5108c359d6c4f5434a9df7653aa48cd3dc45270c62bd19\nEFFECTIVE 1970-01-01T01:06:40Z\n",
+        "signature_hex": "c72084cec5982bd6c2abe3393ae6c9dd00a230a2df883d08e9b8c6afd9234a9d91bd95e5de7f73ce719e40d29a343b4fa289458d1424b69c46e3b1a13fefa803",
+        "signer_key": "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "valid_from": 1400,
+        "valid_until": 9000
+      }
+    ],
+    "usage": [
+      {
+        "calls": 2,
+        "mandate": "sha256:22ce18550e9c046466b650867df865e0e3684ff817e4411a1b33a0ffd598b717",
+        "sums": [
+          {
+            "amount": "7.5",
+            "field": "m.cost",
+            "unit": "USD"
+          }
+        ]
+      }
+    ]
+  }
+]

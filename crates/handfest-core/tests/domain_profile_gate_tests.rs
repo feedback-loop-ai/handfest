@@ -18,7 +18,7 @@ use handfest_core::gate::{
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
-    ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry,
+    ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry, Supplied,
 };
 use handfest_core::receipt::{EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
@@ -166,14 +166,36 @@ impl Case {
     }
 
     fn fact(mut self, field: &str, value: Scalar, unit: Option<&str>, producer: &str) -> Self {
-        self.facts
-            .insert_verified(field, observation(value, unit, producer))
-            .unwrap();
+        let seen = ProfileObservation {
+            resource_kind: self.request.resource_kind.clone(),
+            resource_id: self.request.resource_id.clone(),
+            observed_at: self.now,
+            profile: pin(&self.body).digest(),
+            ..observation(value, unit, producer)
+        };
+        self.facts.insert_verified(field, seen).unwrap();
         self
     }
 
+    /// Moves the decision to `now`, with every observation made at that moment.
     fn at(mut self, now: i64) -> Self {
         self.now = now;
+        let mut facts = ProfileFacts::new();
+        for (field, item) in self.facts.iter() {
+            match item {
+                Supplied::Observed(seen) => facts.insert_verified(
+                    field,
+                    ProfileObservation {
+                        observed_at: now,
+                        ..seen.clone()
+                    },
+                ),
+                Supplied::Unverified => facts.insert_unverified(field),
+                Supplied::Unknown => facts.insert_unknown(field),
+            }
+            .unwrap();
+        }
+        self.facts = facts;
         self
     }
 
@@ -268,6 +290,11 @@ fn observation(value: Scalar, unit: Option<&str>, producer: &str) -> ProfileObse
         value,
         unit: unit.map(str::to_string),
         producer: producer.into(),
+        resource_kind: "mailbox".into(),
+        resource_id: "org/a".into(),
+        observed_at: NOW,
+        max_age_seconds: 1,
+        profile: pin(OPS).digest(),
     }
 }
 
@@ -507,9 +534,11 @@ fn a_resolved_chain_keeps_its_own_revision_when_others_are_installed() {
             let resolved = resolve_profiled_chain(&chain, &registry).unwrap();
             for (producer, allowed) in [("gateway", gateway_allowed), ("meter", true)] {
                 let mut facts = ProfileFacts::new();
-                facts
-                    .insert_verified("m.size", observation(size(1), Some("bytes"), producer))
-                    .unwrap();
+                let seen = ProfileObservation {
+                    profile: pin(mine).digest(),
+                    ..observation(size(1), Some("bytes"), producer)
+                };
+                facts.insert_verified("m.size", seen).unwrap();
                 let decision = authorize_profiled(
                     &resolved,
                     &request(2, "mail.send", "mailbox", "org/a"),
@@ -990,11 +1019,18 @@ fn the_versioned_receipt_gate_refuses_profiled_grants_and_charges_nothing() {
         };
         digest
     };
-    let context = RefusalCode::InvalidMandate;
-    for hops in 1..=3 {
+    let context = RefusalCode::ProfileContextRequired;
+    // Digests of the same denials at 896b7b2, where their code was `InvalidMandate`.
+    let recorded = [
+        "027c158cc6b56a4d5c5d6a1cb8b90223601caca9ef6371e73ea57516d1cbd20b",
+        "50848042c760528602c9dbbebead59bfd851bbd1a39bf0edb0c099e976ede5f2",
+        "abb489138dfb2d2724e2c10e15b82f98223be454445c930f025e3ddc94efd9b9",
+    ];
+    for (hops, recorded) in (1..).zip(recorded) {
         let terms = vec![terms.as_str(); hops];
         let case = Case::new(&terms);
         let digest = refused(&case, &facts, context);
+        assert_eq!(digest.to_string(), format!("sha256:{recorded}"));
         // Nothing after the runtime and revocation checks was read.
         assert_eq!(refused(&case, &VerifiedFacts::new(), context), digest);
         let mut other = case.clone();
@@ -1053,7 +1089,7 @@ fn every_chain_shape_with_a_profiled_hop_is_refused_by_every_unprofiled_gate() {
     };
     let context = Some((
         "profile_context_required".to_string(),
-        RefusalCode::InvalidMandate,
+        RefusalCode::ProfileContextRequired,
     ));
     let mut case = Case::new(&[terms.as_str(); 3]);
     for (pinned, refusal) in [
@@ -1117,7 +1153,7 @@ fn verified_evidence_on_a_profiled_grant_does_not_supply_profile_context() {
     let receipt = v2_receipt(&case, &facts);
     assert_eq!(
         receipt.verdict(),
-        VerdictV2::Deny(RefusalCode::InvalidMandate)
+        VerdictV2::Deny(RefusalCode::ProfileContextRequired)
     );
     assert!(receipt.charges().is_empty());
     // With the pinned definition the same grant decides as it does without evidence.
