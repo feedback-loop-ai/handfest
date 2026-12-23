@@ -143,7 +143,7 @@ These are refreshed once before the release rehearsal and are not edited by this
 
 ## Clarifications
 
-Answers of the specify phase to the commission's design questions. Each takes the safer choice and records the other.
+Answers of the specify and clarify phases to the commission's design questions and to points found on review. A choice takes the safer option and records the other.
 
 **Where does the interface live, and what do types rule out?** Data and rules live in `handfest-core`, beside HF-201's types, because the digest and the replay must be pure. The source a server implements and the call that uses it live in `handfest-pep`, which already owns the clock seam, so the core stays without I/O ([house rules](../../docs/house-rules.md), sections 1 and 7; [HF-201 observation type](../../crates/handfest-core/src/profile/mod.rs)). FR-002 rules out every existing fact channel by type. Types cannot stop a server author from copying an argument into an observation and naming a trusted source; that stays a host duty. Alternatives: a new crate, which adds a public surface without a second consumer; or the interface in the core alone, which leaves the order of source and clock to each host.
 
