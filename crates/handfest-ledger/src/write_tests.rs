@@ -462,6 +462,29 @@ fn commit_error_after_persist_keeps_record() {
 }
 
 #[test]
+fn commit_error_without_persist_leaves_prior_state() {
+    if passed_in_own_process(
+        module_path!(),
+        "commit_error_without_persist_leaves_prior_state",
+    ) {
+        return;
+    }
+    each_case(|site, kind| {
+        let before = site.state();
+        assert_storage(
+            kind.with_faults(site, &[Step::Commit]),
+            &injected(Step::Commit),
+        );
+        assert_eq!(site.state(), before, "{kind:?}");
+        // The same write goes on at once, without a repair.
+        let records = site.log_lines().len();
+        kind.run(site).unwrap();
+        assert_eq!(site.log_lines().len(), records + 1);
+        assert_resumes(site);
+    });
+}
+
+#[test]
 fn commit_error_after_persist_is_reported_without_files() {
     if passed_in_own_process(
         module_path!(),
