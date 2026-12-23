@@ -140,8 +140,9 @@ on the collection and matches every `RefusalCause` without a wildcard:
 
 A clear screen returns a `ListClear` with the resolved chain and the starting position. The row
 functions take it, so the chain is resolved once per screen and not once per row. Rows 11 and 12
-are `refuse_list_source`, which repeats rows 1 to 10 first. `authorize_list` screens again, and
-itself refuses more than 1,000 candidates, so a caller of core cannot skip the bound.
+are `refuse_list_source`, which repeats rows 1 to 10 first. `authorize_list` screens again, itself
+refuses more than 1,000 candidates, so a caller of core cannot skip the bound, and then runs
+`admit_row` and `judge_row` for every candidate at the decision time.
 
 **Row check (FR-003).** In order: row ID form; for each field action that the call reads, the
 vocabulary, `ALLOW`, `ON` and policy on the row; then facts, once for the row. The judgment drops
