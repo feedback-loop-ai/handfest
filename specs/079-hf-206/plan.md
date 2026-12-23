@@ -94,7 +94,7 @@ Core `gate/evaluation.rs` and `gate_errors.rs`, the ledger layout, the rest of t
 ### Order of work
 
 1. At the base, write `hf206_lifetime_vector_tests.rs` with literal values and commit it before any product edit.
-2. Signed text, `WindowLength`, `Quota`, delegation and profile validation. The gate arms refuse as unknown until step 3.
+2. Signed text, `WindowLength`, `Quota`, delegation and profile validation. The two new variants stop the build at every `Quota` match without a wildcard, so all of them change in one commit: `Quota::validate` (`ast/mandate.rs`), `write_quota` (`cnl/render.rs`), the gate arms (`gate/evaluation/quota.rs`), `check_quotas` (`lattice/mod.rs`), the sum fields that `profile/validation.rs` collects, the CLI example `walkthrough/review.rs` and the test oracle `profiled_oracle.rs`. The delegation table therefore arrives with the types and not after them. The gate arms refuse as unknown until step 3.
 3. `WindowUsage`, gate judging, `WindowTally`.
 4. Ledger derivation and its tests.
 5. Surface tests and the base-program script.
@@ -104,7 +104,7 @@ Each finished group is committed, so that an attempt that ends at its time limit
 
 ### Sentences and comments that become false
 
-**Search.** Run at the base over every tracked file of `README.md`, `ARCHITECTURE.md`, `docs/` (guides, references, the security model, status, house rules), `plugins/`, `specs/*.md`, `specs/grammar.ebnf`, and every comment block of `crates/*/src` and `crates/*/examples`, with the lines of a block joined so that a wrapped sentence matches. Terms: quota, usage, LIMIT, limit, budget, counter, count, prior, total, spent, used up, exhaust, lifetime, clock, decision time, replay. Records of past deliveries (`specs/NNN-*`, `docs/reference/*-delivery.md`), the papers, research evidence and backlog stories are not rewritten, and the two [stale documents](#stale-documents) are left alone. The [quickstart](quickstart.md#search-again) repeats the search on the delivered tree.
+**Search.** Run at the base over every tracked file of `README.md`, `ARCHITECTURE.md`, `docs/` (guides, references, the security model, status, house rules), `plugins/`, `specs/*.md`, `specs/grammar.ebnf`, and every comment block of the Rust files under `crates/*/src` and `crates/*/examples`, with the lines of a block joined so that a wrapped sentence matches. Terms: quota, usage, LIMIT, limit, budget, counter, count, prior, total, spent, used up, exhaust, lifetime, clock, decision time, replay. Records of past deliveries (`specs/NNN-*`, `docs/reference/*-delivery.md`), the papers, research evidence and backlog stories are not rewritten, and the two [stale documents](#stale-documents) are left alone. The [quickstart](quickstart.md#search-again) holds the command, which repeats the search on the delivered tree and fails when no source comment matches. In it `count` and `total` match only where a word starts, so that `account` is no hit.
 
 A row is a sentence that is false once a window limit exists, or that says what a caller, a backend or a reader gets and leaves window usage out of it. `check-hf206-documents.py` holds every row, source comments included with their comment markers removed: it requires each correction, and the absence of the old sentence wherever the correction replaces it.
 
@@ -178,7 +178,7 @@ Exceptions, to be recorded in the delivery record if they hold:
 
 Commands are in the [quickstart](quickstart.md). Tests use fixed clocks and synthetic keys. Concurrent tests are ordered by barriers, test hooks or observed state, never by a sleep or a short time limit. Each guard is removed on a disposable copy with its own `CARGO_TARGET_DIR` to see the named test fail.
 
-`hf206_reads_history_after_taking_the_lock` uses the ledger's existing `Step::Begin` hook to run a whole second decision on another connection before the first takes its lock. A derivation moved before the transaction then sees no permit and grants the last slot twice.
+`hf206_reads_history_after_taking_the_lock` uses the ledger's existing `Step::Begin` hook, which `write` passes just before it opens the transaction, to run a whole second decision on another connection. Its guard trial moves the load of the counters together with the derivation that is compared with them to before the call of `write`, so ahead of the hook. The first decision then sees neither the other permit nor its count and grants the last slot twice. Moving only the reading of the receipts grants nothing: the permits found no longer number the stored count, which is `LedgerError::QuotaAccounting`.
 
 | Criterion | Test | Guard removed to make it fail |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ Commands are in the [quickstart](quickstart.md). Tests use fixed clocks and synt
 | SC-002 | `scripts/check-hf206-prior-program.py`: base `fmt`, `sign`, `verify`, `check` refuse with the ledger unchanged, base `audit` accepts windowed permits | Render a window limit without its clause |
 | SC-003 | `hf206_closed_edge` for calls and sums at 1 s and 366 d; `hf206_generated_sequences_keep_every_window` (a fixed generator, an independent count) | `>=` to `>`; drop the counted time |
 | SC-004 | `hf206_clock_rows`, `hf206_two_backwards_examples`, `hf206_far_ahead_permit_locks_then_leaves`, `hf206_offset_writers` in ledger `window_limit_tests` | Count by the permit's own time; count only charges up to the request's time |
-| SC-005 | `hf206_reads_history_after_taking_the_lock`; `hf206_concurrent_last_slot`, `hf206_siblings_share_one_slot` (two connections, a barrier); `hf206_every_write_path_agrees`, `hf206_reopened_ledger_refuses`, `hf206_layout_and_frame_unchanged` | Derive before the transaction; remove the call from `write_select.rs` |
+| SC-005 | `hf206_reads_history_after_taking_the_lock`; `hf206_concurrent_last_slot`, `hf206_siblings_share_one_slot` (two connections, a barrier); `hf206_every_write_path_agrees`, `hf206_reopened_ledger_refuses`, `hf206_layout_and_frame_unchanged` | Load the counters and derive before the call of `write`; remove the call from `write_select.rs` |
 | SC-006 | `hf206_carried_mandate_is_unknown`, `hf206_gate_refuses_unsupplied_usage`, `hf206_contradicting_history_is_an_error` (count, total, missing charge, undecodable frame); `hf206_unlinked_chain_records_the_gate_denial` in ledger `window_tests` (a second windowed mandate that does not link, with history under its real parent, gets the pure gate's denial and no error; with that history contradicted, the typed error) | The `carried_calls` filter; read a missing entry as zero; each comparison; make only the first tracked mandate a head |
 | SC-007 | `hf206_delegation_rows`, `hf206_delegation_equals_exhaustive_search` in core `window_delegation_tests`; `hf206_full_ancestor_refuses_child` | The `+ 1` of `k`; accept a window child under a lifetime parent; accept an unrepresentable product |
 | SC-008 | `hf206_combined_limits_report_the_first_failure`; `hf206_lifetime_values_are_the_bases` in core `hf206_lifetime_vector_tests` | Sort window lines before lifetime lines; add the length suffix to a lifetime reason |

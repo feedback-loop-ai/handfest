@@ -72,14 +72,62 @@ The test builds a ledger of `n` receipts, a stated share of them under a windowe
 
 ## Search again
 
-The [plan's table](plan.md#sentences-and-comments-that-become-false) was built at the base. Repeat the search on the delivered tree, judge every hit that the change added or left, and record a new row in the delivery record with its correction. A hit is a candidate and not a failure.
+The [plan's table](plan.md#sentences-and-comments-that-become-false) was built at the base. Repeat the search on the delivered tree, judge every block that it prints, and record a new row in the delivery record with its correction. A block is a candidate and not a failure.
+
+The command joins the lines of a Rust comment block, of a Markdown paragraph, list item or table row and of a paragraph of any other file, so that a wrapped sentence matches as one. The Rust pathspecs end in `*.rs`: a wildcard pathspec that names a directory, such as `crates/*/src`, matches no file below it. The command exits non-zero when no source comment matches.
 
 ```bash
 set -eu
-git grep -n -i -E 'quota|usage|limit|budget|counter|prior|spent|used up|exhaust|lifetime|clock|decision time|replay' -- \
-    README.md ARCHITECTURE.md docs plugins 'specs/*.md' specs/grammar.ebnf \
-    'crates/*/src' 'crates/*/examples' \
-    ':!specs/[0-9]*' ':!docs/paper*' ':!docs/research' ':!docs/reference/*-delivery.md'
+mkdir -p .brokkr/state/hf206
+python3 -I - > .brokkr/state/hf206/search-hits.txt <<'PY'
+import re, subprocess, sys
+
+PATHS = ["README.md", "ARCHITECTURE.md", "docs", "plugins", "specs/*.md", "specs/grammar.ebnf",
+         "crates/*/src/*.rs", "crates/*/examples/*.rs"]
+SKIP = [":!specs/[0-9]*", ":!docs/paper*", ":!docs/research", ":!docs/reference/*-delivery.md"]
+TERMS = re.compile(r"quota|usage|limit|budget|\bcount|prior|\btotal|spent|used[ -]up|exhaust|"
+                   r"lifetime|clock|decision[ -]time|replay", re.I)
+COMMENT = re.compile(r"(?<![:\"])//[/!]?\s?(.*)$")
+NEW_BLOCK = re.compile(r"\s*(\||#|[-*+] |\d+\. )")
+
+
+def blocks(path, lines):
+    """Yields (first line number, text) with the lines of a wrapped sentence joined."""
+    start, parts = 0, []
+    for number, line in enumerate(lines, 1):
+        fresh, text = False, line.strip()
+        if path.endswith(".rs"):
+            found = COMMENT.search(line)
+            text = found.group(1).strip() if found else ""
+            fresh = not line.lstrip().startswith("//")
+        elif path.endswith(".md"):
+            fresh = bool(NEW_BLOCK.match(line))
+        else:
+            text = text.lstrip("#").strip()
+        if parts and (fresh or not text):
+            yield start, " ".join(parts)
+            parts = []
+        if text:
+            start = start if parts else number
+            parts.append(text)
+    if parts:
+        yield start, " ".join(parts)
+
+
+files = subprocess.run(["git", "ls-files", "-z", "--", *PATHS, *SKIP], check=True,
+                       capture_output=True).stdout.decode().split("\0")[:-1]
+hits = sources = 0
+for path in files:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for number, text in blocks(path, handle.read().splitlines()):
+            if TERMS.search(text):
+                hits += 1
+                sources += path.startswith("crates/")
+                print(f"{path}:{number}: {text}")
+print(f"{len(files)} files, {hits} blocks to judge, {sources} of them source comments", file=sys.stderr)
+if not sources:
+    sys.exit("search failed: no hit in any source comment")
+PY
 ```
 
 ## Expected results
