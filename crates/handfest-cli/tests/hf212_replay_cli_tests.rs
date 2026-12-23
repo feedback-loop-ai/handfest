@@ -8,13 +8,16 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use handfest_anchors::{sign_revocation_with, Ed25519Keypair, SignedMandate};
+use handfest_anchors::{sign_revocation_with, verify_chain, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
+use handfest_core::gate::{authorize, ActionRequest, QuotaSnapshot, VerifiedFacts};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::TrustPolicy;
-use handfest_core::ActorKind;
+use handfest_core::{ActorKind, Verdict};
 use handfest_ledger::SqliteLedger;
-use handfest_pep::{DecisionRecord, GrantInputs, RecordedInputs, RecordedTrust, Redactable};
+use handfest_pep::{
+    DecisionRecord, FixedClock, GateEngine, GrantInputs, RecordedInputs, RecordedTrust, Redactable,
+};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -852,4 +855,137 @@ fn hf212_a_removed_input_is_insufficient_whatever_else_was_changed() {
     }
     assert_eq!(seen.len(), 10, "each removal is a record of its own");
     assert_eq!(site.replay(&[&accept]).0, 0);
+}
+
+/// Records one permit of version 1 in a frozen empty ledger, as the earlier program did, and moves
+/// the ledger to the present format. Its sums are carried and no receipt states them.
+fn site_with_carried_sums() -> Site {
+    let site = frozen("v1_empty.sqlite");
+    let chain = verify_chain(&grants("")).unwrap();
+    let request = request("pay.transfer");
+    let amount = Scalar::Decimal(Decimal::parse("2.5").unwrap());
+    let facts = VerifiedFacts::new().with("resource.amount", amount);
+    let (verdict, receipt) =
+        authorize(&chain, &request, &facts, &QuotaSnapshot::new(), 4_500, None);
+    assert_eq!(verdict, Verdict::Permit);
+    let ids: Vec<_> = receipt.chain_ids.iter().map(ToString::to_string).collect();
+    let (hash, ids, actor) = (receipt.receipt_hash, json!(ids), key(3).key_id());
+    site.edit(&format!(
+        r#"import json
+c.execute("INSERT INTO receipts VALUES (1, NULL, ?, ?, ?, 'pay.transfer', 'account', 'ops-main', 4500, 'permit', NULL)", ('{hash}', '{ids}', '{actor}'))
+for mandate in json.loads('{ids}'):
+    c.execute("INSERT INTO quota_calls VALUES (?, 1)", (mandate,))
+    c.execute("INSERT INTO quota_sums VALUES (?, 'USD', 'resource.amount', '2.5')", (mandate,))"#
+    ));
+    let ledger = format!("--ledger={}", site.ledger.display());
+    let moved = run_handfest(&["transition-ledger".into(), ledger]);
+    assert!(moved.status.success(), "{moved:?}");
+    site
+}
+
+fn request(action: &str) -> ActionRequest {
+    ActionRequest {
+        actor_key: key(3).key_id(),
+        action: action.into(),
+        resource_kind: "account".into(),
+        resource_id: "ops-main".into(),
+    }
+}
+
+#[test]
+fn hf212_a_carried_sum_that_was_read_is_not_proven() {
+    let site = site_with_carried_sums();
+    let permit = site.check("1.0", &["--unpinned"]);
+    // Refused before any total is read.
+    let denial = site.decide("other", "1.0", &["--unpinned"]);
+    let exceeded = site.check("99.0", &["--unpinned"]);
+    // Other mandates, which the ordinary evaluator refuses.
+    let digest = MandateId::sha256(b"definition");
+    site.write_grants(&format!("PROFILE ops.v1 {digest}\n"));
+    let profiled = site.check("1.0", &["--unpinned"]);
+    let expected = [
+        "version_1_receipt",
+        "carried_sum_unproven",
+        "reproduced",
+        "carried_sum_unproven",
+        "reproduced",
+    ];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+    let (status, report) = site.replay(&["--accept-unpinned"]);
+    let count = |report: &Value| report["carried_unreconstructed_sums"].clone();
+    assert_eq!((status, count(&report)), (11, json!(2)));
+    assert_eq!(report["checks"]["totals"], "not_verified");
+
+    let named = |hash: &str| site.replay(&["--accept-unpinned", &format!("--receipt={hash}")]);
+    let (status, report) = named(&denial);
+    assert_eq!((status, count(&report)), (0, json!(2)));
+    assert_eq!(report["checks"]["charges"], "verified");
+    assert_eq!(report["checks"]["totals"], "carried_unreconstructed");
+    let (status, report) = named(&profiled);
+    assert_eq!((status, count(&report)), (0, json!(0)));
+    assert_eq!(report["checks"]["totals"], "verified");
+    for hash in [permit, exceeded] {
+        assert_eq!(named(&hash).0, 11);
+    }
+    // What was changed outranks what cannot be proven.
+    site.change(&denial, |record| record.decided_at += 1);
+    assert_eq!(site.causes(&["--accept-unpinned"])[2], "receipt_differs");
+}
+
+#[test]
+fn hf212_a_pre_gate_denial_has_no_record_and_none_can_vouch_for_it() {
+    let site = Site::new();
+    let chain = verify_chain(&grants("")).unwrap();
+    let ledger = SqliteLedger::open(&site.ledger).unwrap();
+    let clock = FixedClock::new(5_000);
+    let mut engine = GateEngine::new(chain, key(3).key_id(), ledger, clock).unwrap();
+    let denial = engine
+        .record_pre_gate_denial(&request("pay.unmapped"), "CANARY".into(), 5_000)
+        .unwrap();
+    drop(engine);
+    let (status, report) = site.replay(&["--accept-unpinned"]);
+    assert_eq!(status, 11);
+    assert_eq!(report["entries"][0]["cause"], "pre_gate_denial");
+    assert!(!report.to_string().contains("CANARY"));
+    let hash = denial.receipt.receipt_hash().to_string();
+    fs::write(site.record_path(&hash), "{}").unwrap();
+    let expected = ["record_names_pre_gate_denial"];
+    assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+    assert_eq!(site.replay(&["--accept-unpinned"]).0, 10);
+}
+
+/// Faults are added from the last comparison to the first. Each new one must decide.
+#[test]
+fn hf212_the_first_failed_comparison_names_the_cause() {
+    let site = Site::new();
+    site.check("2.5", &["--unpinned"]);
+    let hash = site.decide("other", "2.5", &["--unpinned"]);
+    let root = MandateId::sha256(grants("")[0].canonical_words.as_bytes());
+    let cause = || site.causes(&["--accept-unpinned"]).pop().unwrap();
+    assert_eq!(cause(), "reproduced");
+    reseal(&site, |rows| rows[1].2 = Some("CANARY".into()));
+    assert_eq!(cause(), "reason_differs");
+    let (_, report) = site.replay(&["--accept-unpinned"]);
+    assert!(!report.to_string().contains("CANARY"));
+    let faults: [(&str, Change<'_>); 7] = [
+        ("receipt_differs", &|r| r.decided_at += 1),
+        ("prior_usage_differs", &|r| r.usage.set_calls(root, 7)),
+        ("predecessor_differs", &|r| r.previous_receipt_hash = None),
+        ("trust_not_accepted", &|r| {
+            grant_of(r).trust = under(&policy(1, &[]), None)
+        }),
+        ("signature_invalid", &|r| {
+            let mut signed = r.chain[1].value().unwrap().clone();
+            signed.signature_hex = "ab".repeat(64);
+            r.chain[1] = Redactable::Value(signed);
+        }),
+        ("name_differs", &|r| r.receipt_hash = root),
+        ("redacted_input", &|r| r.chain[0] = Redactable::Redacted),
+    ];
+    for (expected, fault) in faults {
+        site.change(&hash, fault);
+        assert_eq!(cause(), expected);
+    }
+    spoil(&site, &hash, "unsupported_version");
+    assert_eq!(cause(), "unsupported_version");
 }

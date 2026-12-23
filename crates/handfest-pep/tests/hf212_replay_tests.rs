@@ -2,6 +2,10 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use handfest_anchors::{
     sign_revocation_with, AnchorError, AnchorRegistry, AnchorVerifier, Ed25519Keypair,
@@ -19,14 +23,18 @@ use handfest_core::profile::{
 use handfest_core::receipt::{EvidenceBlinding, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::trust::{GateInputs, TenantId, TrustBinding, TrustPolicy};
-use handfest_core::ActorKind;
+use handfest_core::{ActorKind, Verdict};
+use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    decide_profiled, profiled_record, replay_receipt, verify_profiled_mandate_chain,
-    verify_revocations, AcceptedTrust, CaptureFault, Clock, DecisionRecord, EntryCause,
-    FactProvider, FactQuery, FactsUnavailable, GrantInputs, HostState, ProfiledDecisionSources,
-    ProfiledRecordInputs, RecordError, RecordedInputs, RecordedObservation, RecordedState,
-    RecordedTrust, Redactable, ReproducedReceipt, StatedTrust,
+    decide_profiled, profiled_record, replay_ledger, replay_receipt, verify_mandate_chain,
+    verify_profiled_mandate_chain, verify_revocations, AcceptedTrust, Capture, CaptureFault,
+    CaptureSources, ChainEnvelopes, Clock, DecisionRecord, EntryCause, FactProvider, FactQuery,
+    FactsUnavailable, FixedClock, GateDecision, GateEngine, GrantInputs, HostState,
+    ProfiledDecisionSources, ProfiledRecordInputs, RecordError, RecordNames, RecordStore,
+    RecordWriteError, RecordedInputs, RecordedObservation, RecordedState, RecordedTrust,
+    RecordsUnreadable, Redactable, ReplayResult, ReproducedReceipt, RunCause, StatedTrust,
 };
+use tempfile::TempDir;
 
 const NOW: i64 = 5_000;
 const LIMITS: &str = "LIMIT 5 calls\n  AND 100.0 USD sum(resource.amount)";
@@ -565,6 +573,16 @@ fn embed(
     blinding: [u8; 32],
     kept: [u8; 32],
 ) -> (ProfiledDecisionV2, Result<Vec<u8>, CaptureFault>) {
+    embed_after(2, producers, blinding, kept)
+}
+
+/// [`embed`] with this number of earlier calls under the child grant.
+fn embed_after(
+    calls: u64,
+    producers: Vec<&'static str>,
+    blinding: [u8; 32],
+    kept: [u8; 32],
+) -> (ProfiledDecisionV2, Result<Vec<u8>, CaptureFault>) {
     let signed = grants(&format!("PROFILE {}\n", pinned()));
     let chain = verify_profiled_mandate_chain(&signed).unwrap();
     let registry = ProfileRegistry::build(&[(pinned(), DEFINITION.as_bytes())]).unwrap();
@@ -572,7 +590,9 @@ fn embed(
     let request = permit().request;
     // Usage of a mandate that is not in the chain, which the record leaves out.
     let mut usage = QuotaSnapshot::new();
-    usage.set_calls(id_of(&signed[1]), 2);
+    if calls > 0 {
+        usage.set_calls(id_of(&signed[1]), calls);
+    }
     let used = usage.clone();
     usage.set_calls(MandateId::sha256(b"another grant"), 3);
     let revocations = RevocationSnapshot::new();
@@ -704,4 +724,242 @@ fn hf212_each_change_to_a_profiled_record_has_its_cause() {
 fn hf212_no_record_is_returned_that_does_not_rebuild_its_receipt() {
     let (_, bytes) = embed(vec!["bank"], BLINDING, [0x5d; 32]);
     assert_eq!(bytes, Err(CaptureFault::InputsUnavailable));
+}
+
+type Remove<'a> = &'a dyn Fn(&mut ProfiledRecordInputs);
+
+#[test]
+fn hf212_each_removed_input_of_a_profiled_record_is_insufficient() {
+    let (decision, bytes) = embed(vec!["bank"], BLINDING, BLINDING);
+    let bytes = bytes.unwrap();
+    let removals: [Remove<'_>; 3] = [
+        &|inputs| inputs.definition = Redactable::Redacted,
+        &|inputs| inputs.blinding = Redactable::Redacted,
+        &|inputs| {
+            let RecordedState::Observed(seen) = &mut inputs.items[0].state else {
+                panic!("the item was observed")
+            };
+            seen.value = Redactable::Redacted;
+        },
+    ];
+    for remove in removals {
+        for also_changed in [false, true] {
+            let mut record = DecisionRecord::decode(&bytes).unwrap();
+            let RecordedInputs::Profiled(inputs) = &mut record.inputs else {
+                panic!("the record is profiled")
+            };
+            remove(inputs);
+            if also_changed {
+                record.decided_at += 1;
+                record.receipt_hash = MandateId::sha256(b"another name");
+            }
+            let replayed = replay(&record, &decision.receipt, &unpinned());
+            assert_eq!(replayed, Err(EntryCause::RedactedInput));
+        }
+    }
+    let record = DecisionRecord::decode(&bytes).unwrap();
+    assert!(replay(&record, &decision.receipt, &unpinned()).is_ok());
+}
+
+#[test]
+fn hf212_an_unresolved_profile_is_named_between_trust_and_predecessor() {
+    let (decision, bytes) = embed(vec!["bank"], BLINDING, BLINDING);
+    let mut record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+    record.previous_receipt_hash = Some(MandateId::sha256(b"another decision"));
+    let judged = |record: &_, accepted: &_| replay(record, &decision.receipt, accepted);
+    assert_eq!(
+        judged(&record, &unpinned()),
+        Err(EntryCause::PredecessorDiffers)
+    );
+    let RecordedInputs::Profiled(inputs) = &mut record.inputs else {
+        panic!("the record is profiled")
+    };
+    inputs.definition = Redactable::Value(DEFINITION.replace("Amount", "Sum"));
+    assert_eq!(
+        judged(&record, &unpinned()),
+        Err(EntryCause::ProfileUnresolved)
+    );
+    let pinned_only = AcceptedTrust::new(false, vec![bind(&policy(1, &[]), None)]);
+    assert_eq!(
+        judged(&record, &pinned_only),
+        Err(EntryCause::TrustNotAccepted)
+    );
+}
+
+/// Puts `decision` into a new ledger at `path` as its only entry, as a host's own backend would.
+/// No shipped program records a profile-aware decision.
+fn insert_only_entry(path: &Path, decision: &ProfiledDecisionV2) {
+    let Verdict::Deny { reason } = &decision.verdict else {
+        panic!("a denial charges nothing")
+    };
+    drop(SqliteLedger::open(path).unwrap());
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+    let script = r#"import hashlib, sqlite3, sys
+_, path, frame, receipt, reason = sys.argv
+c = sqlite3.connect(path)
+link = c.execute("SELECT boundary_hash FROM coverage_boundary").fetchone()[0].split(":")[1]
+text = len(reason.encode()).to_bytes(8, "big") + reason.encode()
+seal = hashlib.sha256(b"HANDFEST-LEDGER-ENTRY-v1\0" + bytes.fromhex(link + receipt) + b"\1" + text)
+c.execute("INSERT INTO receipts_v2 VALUES (1, ?, ?, ?)", (bytes.fromhex(frame), reason, "sha256:" + seal.hexdigest()))
+c.commit()"#;
+    let receipt = &decision.receipt;
+    let output = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(path)
+        .args([
+            hex(&receipt.encode()),
+            hex(receipt.receipt_hash().as_bytes()),
+        ])
+        .arg(reason)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn hf212_a_profiled_entry_needs_the_record_of_its_host() {
+    let dir = TempDir::new().unwrap();
+    let ledger = dir.path().join("ledger.sqlite");
+    let (decision, bytes) = embed_after(0, vec!["bank", "desk"], BLINDING, BLINDING);
+    let refusal = code(&decision.receipt).unwrap();
+    assert!((31..=47).contains(&refusal.as_u8()), "{refusal:?}");
+    insert_only_entry(&ledger, &decision);
+    let store = Listed::default();
+    let causes = || {
+        let report = replay_ledger(&ledger, &store, &unpinned(), None);
+        assert_eq!(report.cause(), None);
+        let causes: Vec<_> = report.entries().iter().map(|entry| entry.cause).collect();
+        (causes, report.result())
+    };
+    let without = (vec![EntryCause::NoProfiledRecord], ReplayResult::Incomplete);
+    assert_eq!(causes(), without);
+    let hash = decision.receipt.receipt_hash();
+    store.records.lock().unwrap().insert(hash, bytes.unwrap());
+    let with = (vec![EntryCause::Reproduced], ReplayResult::Reproduced);
+    assert_eq!(causes(), with);
+}
+
+type Records = Arc<Mutex<BTreeMap<MandateId, Vec<u8>>>>;
+
+/// Records in memory. One decision is made at each point that `on` names.
+#[derive(Default)]
+struct Listed {
+    records: Records,
+    ledger: PathBuf,
+    on: Vec<Point>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Point {
+    BeforeListing,
+    AfterListing,
+    ReadOfUnlisted,
+}
+
+impl Listed {
+    fn reach(&self, point: Point) {
+        if self.on.contains(&point) {
+            decide_on(&self.ledger, &self.records);
+        }
+    }
+}
+
+/// One captured denial, as another process makes it while a replay runs.
+fn decide_on(ledger: &Path, records: &Records) -> MandateId {
+    let sources = CaptureSources {
+        chain: ChainEnvelopes::new(grants("")),
+        revocations: Vec::new(),
+        policy: None,
+    };
+    let capture = Capture::new(Sink(Arc::clone(records)), sources, Box::new(|_| ())).unwrap();
+    let chain = verify_mandate_chain(&grants("")).unwrap();
+    let ledger = SqliteLedger::open(ledger).unwrap();
+    let clock = FixedClock::new(NOW);
+    let mut engine = GateEngine::new(chain, key(3).key_id(), ledger, clock)
+        .unwrap()
+        .with_capture(capture);
+    let mut request = permit().request;
+    request.resource_id = "other".into();
+    let decision = engine.authorize(&request, &VerifiedFacts::new()).unwrap();
+    let GateDecision::Deny { receipt, .. } = decision else {
+        panic!("the grants do not cover the resource")
+    };
+    receipt.receipt_hash()
+}
+
+/// Takes what a capture writes.
+struct Sink(Records);
+
+impl RecordStore for Sink {
+    fn names(&self) -> Result<RecordNames, RecordsUnreadable> {
+        Err(RecordsUnreadable)
+    }
+
+    fn read(&self, _: &MandateId) -> Result<Option<Vec<u8>>, RecordError> {
+        Ok(None)
+    }
+
+    fn publish(&self, hash: &MandateId, bytes: &[u8]) -> Result<(), RecordWriteError> {
+        self.0.lock().unwrap().insert(*hash, bytes.to_vec());
+        Ok(())
+    }
+}
+
+impl RecordStore for Listed {
+    fn names(&self) -> Result<RecordNames, RecordsUnreadable> {
+        self.reach(Point::BeforeListing);
+        let names = RecordNames {
+            records: self.records.lock().unwrap().keys().copied().collect(),
+            other_files: 0,
+        };
+        self.reach(Point::AfterListing);
+        Ok(names)
+    }
+
+    fn read(&self, hash: &MandateId) -> Result<Option<Vec<u8>>, RecordError> {
+        let is_unlisted = !self.records.lock().unwrap().contains_key(hash);
+        if is_unlisted {
+            self.reach(Point::ReadOfUnlisted);
+        }
+        Ok(self.records.lock().unwrap().get(hash).cloned())
+    }
+
+    fn publish(&self, _: &MandateId, _: &[u8]) -> Result<(), RecordWriteError> {
+        Err(RecordWriteError::Taken)
+    }
+}
+
+#[test]
+fn hf212_a_decision_made_during_a_replay_is_no_mismatch() {
+    for point in [Point::BeforeListing, Point::AfterListing] {
+        let dir = TempDir::new().unwrap();
+        let store = Listed {
+            ledger: dir.path().join("ledger.sqlite"),
+            on: vec![point],
+            ..Listed::default()
+        };
+        decide_on(&store.ledger, &store.records);
+        let report = replay_ledger(&store.ledger, &store, &unpinned(), None);
+        let causes: Vec<_> = report.entries().iter().map(|entry| entry.cause).collect();
+        assert_eq!(causes, [EntryCause::Reproduced; 2]);
+    }
+}
+
+#[test]
+fn hf212_a_named_receipt_that_the_listing_did_not_hold_is_not_left_over() {
+    let dir = TempDir::new().unwrap();
+    let ledger = dir.path().join("ledger.sqlite");
+    decide_on(&ledger, &Records::default());
+    // The next decision on a copy tells the receipt that this ledger does not have yet.
+    let ahead = dir.path().join("ahead.sqlite");
+    fs::copy(&ledger, &ahead).unwrap();
+    let next = decide_on(&ahead, &Records::default());
+    let store = Listed {
+        ledger: ledger.clone(),
+        on: vec![Point::ReadOfUnlisted],
+        ..Listed::default()
+    };
+    let report = replay_ledger(&ledger, &store, &unpinned(), Some(&next));
+    assert_eq!(report.cause(), Some(RunCause::NothingReplayed));
+    assert_eq!(report.result(), ReplayResult::Incomplete);
 }
