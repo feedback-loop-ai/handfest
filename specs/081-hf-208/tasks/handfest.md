@@ -4,7 +4,7 @@ Work and proof are both open. Order and prerequisites are under [Dependencies](#
 
 ## Group 1 · Frozen values before any source edit
 
-- [ ] T001 [US7] Prepare SC-013 and FR-018 before any source edit of this story: write a test on a copy of the base 0c6879fb957f544b66edcb10811ffd7184ab5341 that uses only calls existing there, with fixed keys, clock and blinding value, and fill its constants with the verdict, reason, receipt bytes, entry hash and counters of a permit and a denial of the resource gate, of a GateEngine decision, of an evaluate-and-record call and of a decide_profiled call, in `crates/handfest-pep/tests/wait_compat_tests.rs`
+- [X] T001 [US7] Prepare SC-013 and FR-018 before any source edit of this story: write a test on a copy of the base 0c6879fb957f544b66edcb10811ffd7184ab5341 that uses only calls existing there, with fixed keys, clock and blinding value, and fill its constants with the verdict, reason, receipt bytes, entry hash and counters of a permit and a denial of the resource gate, of a GateEngine decision, of an evaluate-and-record call and of a decide_profiled call, in `crates/handfest-pep/tests/wait_compat_tests.rs`
 
 ## Group 2 · Ledger reader and the shared gate order
 
