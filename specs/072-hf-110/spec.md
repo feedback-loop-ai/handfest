@@ -391,7 +391,8 @@ It added two notes to the table above: the product brief's line links, and the b
 
 | Record | Why it stays |
 | --- | --- |
-| Recheck results RA-5, RA-7, D-1 and step 4 of the planning-time results in `spec.md`; DA-4, DA-5 and the source evidence table in `plan.md` | Each is a dated reading of the source of an HF-108 planning or delivery revision |
+| Recheck results RA-5, RA-7, D-1 and step 4 of the planning-time results in `spec.md`; DA-4, DA-5, the table under current behavior and planned change and the revocation forwarding list in `plan.md` | Each is a dated reading of the source of an HF-108 planning or delivery revision |
+| The statements that a required but missing or empty checkpoint log is an integrity error, in the failure cases of `spec.md` and the library contract | They are not about v1 policy receipts or SC-005, the two subjects that the commission names. Without a retained copy or an unpublished record they still hold. With one, this change's [earlier refusal](../../crates/handfest-ledger/src/anchored.rs) comes first, with or without a policy, as its own [contract](contracts/README.md#lost-saved-record) states |
 | The scope, non-goals and FR-012 in `spec.md`; the approach and the FR-012 row in `plan.md`; the sentence on unchanged signatures in `research.md`; the compatibility rows of the contract on existing public signatures, exit codes and decision JSON and the crate graph | They bound what HF-108 itself changes. This change alters the receipt type that ledger and engine methods return, which its own [contract](contracts/README.md) states |
 | Rejected options in `research.md` | They are the reasons for a choice whose replacement is noted |
 | Review records, done tasks and the HF-110 row of the task list | They record work done, or say what to do if this story merges, which the corrected HF-110 row of `spec.md` answers |
@@ -475,6 +476,14 @@ Specify also read the published pages for the same claims. The [trust policy ref
 | In the quickstart's transition case and in T040, require that `init` prints the library message alone behind `error: `, as one whole line, for the quote, control-character and line-break folders. Keep the note that `init` refuses a directory that is not UTF-8 before it opens a ledger. Correct the plan row that says its prefix is unchanged | FR-035, SC-028 |
 | Drop from the plan the sentence that the task list still carries the message edit | `0772fa9` |
 | Under T091, say in the trust policy reference that the reason is recorded beside the stored receipt and not in it, also where its limits say what denials carry | FR-032, FR-036 |
+
+**What did Clarify check after the correction at `265bae3`?** It checked actor and authority, trust inputs, normal and refusal paths, boundaries, concurrency, compatibility, delivery prerequisites and measurable success for what the analysis at `0772fa9` sent back, against the commission, HF-108's records, the published trust policy reference and the source. The correction changes no requirement, success criterion or operator decision, so the answers above on authority, refusals and concurrency stand. It found no question that needs the operator. No Rust toolchain was used, so nothing was built or run.
+
+| Area | Result |
+| --- | --- |
+| Compatibility: who uses the v2 evaluators | The ledger's [write module](../../crates/handfest-ledger/src/write.rs) calls `authorize_v2_with_reason` for an unpinned decision and `build_denial_receipt_v2` for an early denial, and the [gate](../../crates/handfest-core/src/gate.rs) seals the one receipt of a policy ruling. A v2 receipt holds [its resource as raw text](../../crates/handfest-core/src/receipt/mod.rs). The added rows of the table of HF-108 statements agree with the source |
+| Completeness of that table, which FR-036 and SC-027 bind to | HF-108's specification, plan, research, data model, contract and quickstart were searched again for v1, v2, receipt hashes and where a denial's reason is kept. No further statement about v1 policy receipts or SC-005 was found. Two kinds of record that mention the old behavior were not in the list of records that stay, and are added to it: the plan's dated source lists, and the integrity error for a missing checkpoint log |
+| `init` and the published reference | `init` words a ledger that it cannot open through `open_message`, and its committed test requires the library message as the whole line. The [trust policy reference](../../docs/reference/trust-policy.md) still names the stored receipt as a place where the reason appears; T091 carries the correction |
 
 ## Assumptions
 
