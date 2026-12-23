@@ -2,7 +2,7 @@
 
 Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger`, `handfest repair-checkpoint`, `handfest check --capture` and the trust files of `handfest replay`). `handfest replay` exits **`0`** only where every decision is reproduced and **`10`** to **`14`** for its [other results](decision-replay.md#results). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `replay`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with th
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`) and repair an unpublished checkpoint (`repair-checkpoint`) |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`) repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |
@@ -221,6 +221,7 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
   * Neither, both or an unusable policy prints `{"error":"trust_config_failed","code":"...","message":"..."}` on `stderr` before the ledger is opened. See the [startup codes](trust-policy.md#startup-codes).
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
+* `--capture <DIR>` — keep a [record](decision-replay.md) of the decision in this private directory. A permit whose record fails is not printed, and exits `1` with `capture_failed` on `stderr`; its charges stay.
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
 * A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
@@ -362,6 +363,15 @@ The files beside the log add up to 93 bytes to a ledger's file name and 75 to a 
 
 To rename, stop every program that uses the ledger and copy its files. In the same directory rename the ledger file that `--ledger` resolves to, its `-journal`, `-wal` and `-shm` files where present, the log, and every file and folder whose name starts with the log's name followed by a dot, each keeping what follows the old name. A host with its own log path renames that log and the same set. Then point every caller at the new path, run `handfest audit --verify-witness` and restart. Leave no unpublished record, retained copy or set-aside record under the old name.
 
+### `handfest replay --ledger <PATH> --records <DIR> [--accept-trust-policy <PATH>]... [--tenant <ID>]... [--accept-unpinned] [--receipt <HASH>]`
+
+Repeats the decisions that `--capture` recorded, offline, and compares each one with the ledger. It changes no file. At least one accepted trust choice is required.
+
+* **Output:** one JSON report on `stdout` with `result`, `scope`, `checks`, `entries`, `carried_unreconstructed_sums` and `other_files`.
+* **Exit codes:** `0` reproduced, `10` mismatch, `11` incomplete, `12` insufficient commitments, `13` unsupported version, `14` unreadable, `1` for trust files that cannot be used (`replay_config_failed` on `stderr`), `2` for usage errors.
+
+What each result proves and does not prove is in [Decision records and offline replay](decision-replay.md).
+
 ---
 
 ## 2. `handfest-approver`
@@ -404,6 +414,7 @@ handfest-mcp --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map
 | `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
+| `--capture <DIR>` | *(off)* | Private directory for a [record](decision-replay.md) of each evaluated decision |
 | `-- <UPSTREAM_CMD>...` | *(required)* | Upstream MCP server executable and arguments |
 
 * **Wire errors:** Denied `tools/call` returns JSON-RPC error `-32001` with `receipt_hash`; parse/protocol/internal errors return `-32700`, `-32600`, `-32601`, or `-32603`.
@@ -432,6 +443,7 @@ handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-ma
 | `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
+| `--capture <DIR>` | *(off)* | Private directory for a [record](decision-replay.md) of each evaluated decision |
 | `-- [CALLER_ARGS...]` | *(empty)* | Caller flags passed strictly after `--` |
 
 * **Outputs & exit codes:**
@@ -460,6 +472,7 @@ handfest-http --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --policy-ma
 | `--unpinned` | *(one of these two is required)* | Run without a trust policy: no owner binding and no evidence requirement |
 | `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
+| `--capture <DIR>` | *(off)* | Private directory for a [record](decision-replay.md) of each evaluated decision |
 | `--timeout-secs <N>` | `30` | Upstream connect/request timeout in seconds (must be `>= 1`) |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp |
 
