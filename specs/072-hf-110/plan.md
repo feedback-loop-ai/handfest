@@ -124,7 +124,7 @@ HF-910 was merged here at its revision `d3ac410` and again at `704a2f0`, which a
 | HF-910's tests | None removed and no assertion lost. The rows that they write go to `receipts_v2` and `revocation_log`. The list of gated reads gained the checkpoint-path report |
 | Descriptor limit, R19 | 64 as before. HF-910 records when overlapping calls can pass it |
 | New tests | `read_gate_v2_tests.rs`: readers beside a witnessed commit, a transition, a repair and a failed commit, the 5 s bound of transition, repair and reopen, a journal left by each kind of killed writer, a closed handle, a write-ahead log in use, and the registration of every writer |
-| Measurements | The ledger crate differs from HF-910's `5cdf263`. HF-910's SC-002, SC-003 and FR-004 campaign is due again on this revision. This story's SC-002 races were [repeated](../../docs/research/hf-110-evidence.md#combination-with-hf-910) |
+| Measurements | The ledger crate differs from HF-910's `5cdf263`. HF-910's SC-002, SC-003 and FR-004 campaign was due again and was [met at `3b62f18`](../133-hf-910/spec.md#combination-with-hf-110). This story's SC-002 races were [repeated](../../docs/research/hf-110-evidence.md#combination-with-hf-910) |
 
 ### Open requirement defect
 

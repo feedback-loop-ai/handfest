@@ -497,7 +497,7 @@ After these observations only tests changed: `read_gate_v2_tests.rs`, and HF-910
 
 ### Due on this revision
 
-- **HF-910's campaign: SC-002, SC-003 and the FR-004 measurement.** It passed at `5cdf263`, and `crates/handfest-ledger` has changed since. Its figures do not stand for this revision. The operator runs it; the measurement patch for the merged code compiles and records every measured ledger.
+- **HF-910's campaign: SC-002, SC-003 and the FR-004 measurement.** It passed at `5cdf263`, and `crates/handfest-ledger` has changed since. Those figures do not stand for this branch. The operator repeated the campaign at `3b62f18`, which also contains HF-201, with no candidate failure in 3,440 runs. The [HF-910 specification](../../specs/133-hf-910/spec.md#combination-with-hf-110) has the figures.
 - The whole test suite with its temporary files on disk was not repeated, only the ledger crate. The gate keeps them in memory.
 
 ### Observed with HF-910
