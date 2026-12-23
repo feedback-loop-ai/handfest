@@ -124,6 +124,17 @@ const UNCONNECTED: &str = "leave\n";
 /// Fails to connect and leaves nothing behind that holds its streams.
 const REFUSED: &str = "cat \"$D/diagnostic\" >&2\nexit 1\n";
 
+/// Asks for the program behind the end of its connection, so not one byte of it is transferred. The
+/// runner then terminates this client.
+const REFUSED_PROGRAM: &str = r#"
+exec 0<&-
+mark hello-3.6
+cat "$D/connected"
+cat "$D/diagnostic" >&2
+mark ready
+gate exit
+"#;
+
 /// Starts the submitted popup and ends together with it.
 const CANCELLED_POPUP: &str = r#"
 mark hello-3.6
@@ -1032,27 +1043,36 @@ fn forward_popup(args: &[&str], timeout: Duration) -> BoundedCommandOutcome {
 #[test]
 fn tmux_wrapped_system_runner_keeps_its_possible_jobs() {
     let test = "tmux::command_tests::tmux_wrapped_system_runner_keeps_its_possible_jobs";
-    let cases: [(&str, OwnPopup, usize, Verdict); 3] = [
+    let cases: [(&str, OwnPopup, &str, usize, Verdict); 4] = [
         (
             "error",
             lose_own_popup,
+            HEALTHY,
             0,
             command_failed("failed to run 'tmux': fixture lost its popup"),
         ),
-        ("timeout", expire_own_popup, 0, timed_out()),
+        ("timeout", expire_own_popup, HEALTHY, 0, timed_out()),
         (
             "forwarded",
             forward_popup,
+            REFUSED,
             1,
             command_failed(UNCONNECTED_DETAIL),
         ),
+        (
+            "forwarded_program",
+            forward_popup,
+            REFUSED_PROGRAM,
+            1,
+            command_failed("'tmux' terminated by signal: fixture: submission connection failed"),
+        ),
     ];
-    for (label, popup, submissions, expected) in cases {
+    for (label, popup, script, submissions, expected) in cases {
         let runner = Wrapper { popup };
         isolated_in(test, label, |fixture| {
             let (pool, popup_bin) = (new_pool(), "/fixture/handfest-approver");
             for route in ROUTES {
-                let fake = Fake::new(fixture.clone(), REFUSED);
+                let fake = Fake::new(fixture.clone(), script);
                 fake.set("diagnostic", UNCONNECTED_TEXT);
                 let drive = |timeline: &Timeline<'_>| timeline.pass_from(1);
                 let outcome = run_as(&runner, route, &fake, pool, 10_000, popup_bin, drive);

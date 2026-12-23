@@ -182,6 +182,35 @@ fn system() -> Arc<dyn DescriptorAdapter> {
     Arc::new(SystemDescriptors)
 }
 
+#[test]
+fn popup_request_cancelled_before_its_start_changes_nothing() {
+    let terminal = Terminal::open(|_| {});
+    let (input, output) = (terminal.duplicate(), terminal.duplicate());
+    let (adapter, clock) = (Recorded::new(|_, _| None), Clock::default());
+    let task = StreamTask {
+        access: StreamAccess {
+            reserved: new_slot().acquire().unwrap(),
+            adapter: Arc::clone(&adapter) as Arc<dyn DescriptorAdapter>,
+            open: Box::new(|| Ok((input, output))),
+            policy: HostPolicy { is_dedicated: true },
+        },
+        display: "HANDFEST v1\nview".to_string(),
+        clock: clock.clone(),
+        limit: clock.now().plus(LIMIT).unwrap(),
+        cancelled: Arc::new(AtomicBool::new(true)),
+        on_ready: Box::new(|| Ok(())),
+    };
+    let owner = Owner::start("fixture-streams", ()).unwrap();
+    let job = task.submit(&owner);
+    let until = clock.now().plus(LIMIT).unwrap();
+    let decision = job.decision.wait(&clock, until);
+    assert_eq!(decision, Waited::Ready(PopupDecision::Cancelled));
+    let settled = job.settled.wait(&clock, until);
+    assert_eq!(settled, Waited::Ready(Settled::Verified));
+    assert_eq!(terminal.shown(), b"");
+    assert_eq!(adapter.count("discard_input"), 0, "the typeahead stays");
+}
+
 /// Asks once on `terminal` and types `answer` after the question.
 fn ask(terminal: &Terminal, answer: &[u8]) -> PopupDecision {
     let before = terminal.settings();

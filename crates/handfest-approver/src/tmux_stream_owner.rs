@@ -506,9 +506,10 @@ impl DirectRun {
         let cleanup = match disposal.wait(&self.clock, cutoff) {
             Waited::Ready(rollback) => {
                 // The same owner answered the publication before it started this removal.
-                let next = || publication.poll().ok().flatten();
-                let first =
-                    late.or_else(|| Some(next()?.split(cutoff).unwrap_or_else(|late| late)));
+                let first = late.or_else(|| {
+                    let reply = publication.poll().ok().flatten()?;
+                    Some(reply.split(cutoff).unwrap_or_else(|late| late))
+                });
                 Some(match first {
                     Some(Ok(Publication::RolledBack(_, first))) => first.and(rollback),
                     _ => rollback,

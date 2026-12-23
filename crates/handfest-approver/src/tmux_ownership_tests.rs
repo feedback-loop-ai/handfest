@@ -588,24 +588,39 @@ fn popup_direct_expiry_reports_an_outstanding_withdrawal() {
     }
 }
 
-/// Expires a publication while its staged file exists in a directory that just turned read-only. The
-/// directory is writable again behind the failed rollback when `recovers`.
+/// Expires a publication while its staged file exists in a directory that just turned read-only.
+/// When it `recovers`, the directory is writable again behind the failed rollback, whose reply then
+/// arrives after the caller stopped waiting for it.
 fn expire_while_staged(recovers: bool) -> (Pipes, DirectReport) {
     let mut pipes = Pipes::answering(b"yes\n");
     let clock = Clock::controlled(1_000, false);
     let directory = pipes.paths.result.parent().unwrap().to_path_buf();
     let (source, samples, passed) = (clock.clone(), AtomicUsize::new(0), AtomicUsize::new(0));
+    let (expired, waited) = (AtomicBool::new(false), AtomicUsize::new(0));
     let watched = clock.watched(move |name| {
         if name == STREAMS {
             progress(&source, &passed);
-        } else if name == FILES {
+        } else if name != FILES {
+            waited.fetch_add(
+                usize::from(expired.load(Ordering::SeqCst)),
+                Ordering::SeqCst,
+            );
+        } else {
             // The display reply, the first permit of the publication, and its reply.
             match samples.fetch_add(1, Ordering::SeqCst) {
                 1 => {
                     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
                     source.advance_to(2_000_000_000);
+                    expired.store(true, Ordering::SeqCst);
                 }
                 2 if recovers => {
+                    // At most two samples end the wait for this reply. The third belongs to the
+                    // wait for the removal behind it.
+                    let deadline = Instant::now() + LIMIT;
+                    while waited.load(Ordering::SeqCst) < 3 {
+                        assert!(Instant::now() < deadline, "the caller never went on");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
                 }
                 _ => {}
