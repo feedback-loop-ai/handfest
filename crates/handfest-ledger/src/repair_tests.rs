@@ -11,7 +11,7 @@ use crate::test_common::{
     append, copy_fixture, fault_child_environment, file_digest, permit, published_copies, revoke,
     run_fault_child, Site,
 };
-use crate::{LedgerError, UnpublishedState};
+use crate::{LedgerChainHashes, LedgerCheckpoint, LedgerError, UnpublishedState};
 
 const PUBLISHING_STEPS: [Step; 5] = [
     Step::Append,
@@ -307,4 +307,29 @@ fn unpublished_write_is_repaired_from_its_own_files() {
     let line = fs::read(site.staged().committed).unwrap();
     let kept = site.repair(false).unwrap().retained_file.unwrap();
     assert_eq!(fs::read(kept).unwrap(), line);
+}
+
+/// Repair verifies the log against the ledger first, so this case has no other way to appear: a
+/// position that the log covers is never the staged write's own.
+#[test]
+fn a_covered_position_is_never_the_writes_own() {
+    let checkpoint = |receipt_seq, receipt_byte| LedgerCheckpoint {
+        receipt_seq,
+        receipt_hash: [receipt_byte; 32],
+        revocation_seq: 0,
+        revocation_tip_hash: None,
+        timestamp: 1,
+        ledger_tip_hash: None,
+    };
+    let hashes = LedgerChainHashes {
+        receipt_hashes: vec![[1; 32]],
+        revocation_hashes: Vec::new(),
+        last_permit_seq: Some(1),
+        v2: None,
+    };
+    let staged = checkpoint(2, 2);
+    let choice =
+        |covered: &LedgerCheckpoint| super::lacks_only_own_entry(&staged, Some(covered), &hashes);
+    assert!(choice(&checkpoint(1, 1)));
+    assert!(!choice(&checkpoint(2, 3)));
 }
