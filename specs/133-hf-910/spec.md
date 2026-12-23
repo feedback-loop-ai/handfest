@@ -118,10 +118,11 @@ The implementation run updates the disposable FR-004 measurement patches for the
 
 ### Evidence recorded so far
 
-This is evidence for the revisions named and no other, all of them built with the bundled SQLite 3.46.0. SC-002, SC-003 and the FR-004 measurement stay open until the operator repeats the whole campaign at the delivered revision.
+This is evidence for the revisions named and no other, all of them built with the bundled SQLite 3.46.0. SC-002, SC-003 and the FR-004 measurement stay open until the operator repeats the whole campaign at the delivered revision. That was done at `cb142b7` on 2026-12-23, recorded below; the result holds while `crates/handfest-ledger` is unchanged from it.
 
 - **`855e1b0`, early campaign on the campaign host.** 20 rounds, two feature sets, ext4 and tmpfs, ten lanes at once. `killed_writer_journal_with_zeroed_magic_follows_what_the_reader_can_prove` failed 3 times in 80 candidate runs of its binary: an open reader returned the snapshot after 239, 444 and 168 ms where the integrity refusal was required. The other reads of those runs refused correctly, so the host can prove absence. No other binary failed. The four SC-003 tests passed 100 of 100 per feature set under load. The source is the commission of the run that follows; its logs are not in this checkout.
 - **`26f7d9c`, full campaign on the campaign host** (`.brokkr/state/hf910/campaign-26f7d9c`). SC-002: base 0 of 560 processes failed, candidate 2 of 640, both in that same test on an open reader, after 233 ms in memory and 236 ms on disk. SC-003: 0 of 800 runs failed, none skipped. FR-004 under load: base 20 of 280 processes failed, candidate 0 of 320. The longest successful candidate read-only call took 1.71 s, the longest writer wait 0.50 s and the longest recovery record 50 ms, with no failed measured wait.
+- **`cb142b7`, full campaign on the campaign host, 2026-12-23.** This is the delivered revision with main `0501436`, which was also the base. ext4 and tmpfs, initial PID namespace, kernel 7.0.14. The load was declared in the script before it ran. SC-002, 20 rounds per feature set: candidate 0 of 960 processes failed, base 1 of 880. SC-003, under competing CPU and synchronous disk load: 0 of 800 candidate runs failed, none skipped. FR-004, 20 rounds per feature set on disk under the same load: candidate 0 of 480 processes failed, base 20 of 440. All 21 base failures are the same test, `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`, with a false recovery report. The longest successful candidate read-only call took 1.73 s (base 2.26 s) and the longest writer lock wait 0.41 s (base 0.64 s). Both are below the five-second bound, which stays unchanged. No measured candidate call failed. The operator keeps the logs. The FR-004 patches had to be adjusted because HF-108 moved the timed transaction.
 - **`26f7d9c`, review on the development host** (`review-780.json` in the same directory). The ceiling overrun recurred under heavy load, and the release-before-bound test once reported `ledger busy` while its writer was still rolling back.
 
 ## Integration
@@ -142,7 +143,7 @@ On 2026-12-23 the operator merged main `0501436` into `a9a2d3a` (`d219108`). It 
 - HF-108's evaluation under a policy (`sqlite_eval.rs`) and its witnessed form (`anchored_trust.rs`) run in the same single exclusive transaction as the evaluation without one. The handle comes from `open_writable_guarded` and `SqliteLedger::init`, so the lock wait and its bound are the same (point 3). HF-108 adds no read operation of a read-only handle, no open of a ledger or journal file and no wait to the ledger.
 - HF-902 changes no shipping source. Its tests open ledgers through the public calls.
 - The tests of `read_beside_writer_tests.rs` record through the evaluation without a policy, which is now that shared transaction, so they still exercise what they name.
-- The ledger crate differs from the measured revision, so SC-002, SC-003 and the FR-004 measurement are due on the merged revision (point 1).
+- The ledger crate differs from the measured revision, so SC-002, SC-003 and the FR-004 measurement were due on the merged revision (point 1). They were met at `cb142b7`.
 
 ### Confirmed on the merged checkout
 
