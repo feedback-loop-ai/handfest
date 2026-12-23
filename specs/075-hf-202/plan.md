@@ -4,7 +4,7 @@
 
 Extend HF-201's observation so that it binds where a value came from, judge all of it in `handfest-core`, record it in the one version 2 evidence digest, and give `handfest-pep` one call that asks a server-implemented source and then decides. There is no second fact or profile model, no ledger write path, no schema change, no new dependency and no network access. [Specification](spec.md) · [Alternatives](research.md) · [Data](data-model.md) · [Interfaces](contracts/README.md) · [Proof](quickstart.md)
 
-This design rests on source reading at `7922090` (planning base `896b7b23d393e97cd0a7a4a8ed08d57b5d7f1d50`). No Cargo toolchain was available to this pass, so no statement about behavior here is a test result.
+This design rests on source reading at `7922090` (planning base `896b7b23d393e97cd0a7a4a8ed08d57b5d7f1d50`), with the points returned by analysis read again at `67d969e`. No Cargo toolchain was available to this pass, so no statement about behavior here is a test result.
 
 ### Current behavior (existing files)
 
@@ -36,7 +36,7 @@ This design rests on source reading at `7922090` (planning base `896b7b23d393e97
 
 The checks of one field run in this order, each over all items before the next: absent, duplicate, unverified, unknown, then over the observations producer, profile, resource kind and ID, value validity, scalar type, unit, future, stale and conflict. The eight per-observation checks are one array of `(code, predicate)` pairs, so the order has one home. Time uses `i128`, so no input overflows: future is `observed_at > now`; stale is `now >= observed_at + min(host limit, definition limit)`. There is no skew allowance. The projected scalar is the canonical form of the agreed value.
 
-**Definition limit.** `FactDefinition` gains `max_age_seconds: Option<u64>`. `decode_fact` accepts the optional member `max_age_seconds` only as a positive integer token (new `DefinitionError::MaxAge`), and not on `context.time` (`DefinitionError::Clock`). A definition without it decodes as before from the same bytes. The walkthrough prints the limit when there is one and is otherwise unchanged.
+**Definition limit.** `FactDefinition` gains `max_age_seconds: Option<u64>`. `decode_fact` accepts the optional member `max_age_seconds` only as a positive integer token of at most `i64::MAX`, read by `parse_canonical_json_int` (new `DefinitionError::MaxAge`), and not on `context.time` (`DefinitionError::Clock`). A malformed or too large member gives `MaxAge` before the clock rule is judged ([contracts](contracts/README.md#definition-member)). A definition without it decodes as before from the same bytes. The walkthrough prints the limit when there is one and is otherwise unchanged.
 
 **One profiled evaluation for both receipt versions.** `ProfiledSink` gains optional evidence and charge recorders and the blinding value. `authorize_profiled` passes none. `authorize_profiled_v2` passes all. Both run the same `evaluate_profiled`, so checks, first refusal, reason and charges cannot differ. `evaluate_profiled` records the mandate IDs as `evaluate_decision` does, so a runtime or revocation refusal forms its digest as before, unblinded and without observations. Only after request syntax does it record the profile digest and blinding value, then each required field up to and including the first refused one. `ProfileRefusalCode::to_v2_refusal_code`, an exhaustive match in `gate_errors.rs`, is the one mapping from reason to code. Proposed `gate/profiled.rs` holds both entry points and their types.
 
@@ -66,7 +66,7 @@ The checks of one field run in this order, each over all items before the next: 
 | FR-014 | Manual redacted `Debug` for `ProfileObservation` and `EvidenceBlinding`; refusals carry no value; canary tests. |
 | FR-015 | `EvidenceBlinding` is a required member of `ProfiledInputs`; the guide and reference state the host's duties. |
 | FR-016 | Proposed `docs/guides/embedding-facts.md`; the document check holds each statement. |
-| FR-017 | Receipt reference, profile guide, security model, status page and the proposed delivery record with the recheck list; stale documents listed and untouched. |
+| FR-017 | Receipt reference, profile guide, security model, status page and the proposed delivery record with the recheck list; the trust policy reference, which names the version 2 evaluators that take no policy; stale documents listed and untouched. |
 
 ### Order of work
 
@@ -85,7 +85,7 @@ Commit each group when its tests pass, so that a time limit loses little: (1) ob
 | Determinism | Exact typed comparisons, byte-order sorting, no heuristics. |
 | Zero new dependencies | `Cargo.toml` and `Cargo.lock` do not change. |
 
-Exceptions: none to a house rule. HF-201's observation literal, `FactDefinition` literals and exhaustive matches on `ProfileRefusalCode`, `RefusalCode` and `DefinitionError` break at compile time. The repository has no release tag, and the [compatibility notes](contracts/README.md#compatibility) list each.
+Exceptions: none to a house rule. HF-201's observation literal, `FactDefinition` literals and exhaustive matches on `ProfileRefusalCode`, `RefusalCode` and `DefinitionError` break at compile time. A second item for one field can change what `authorize_profiled` returns. The repository has no release tag, and the [compatibility notes](contracts/README.md#compatibility) list each.
 
 ## Verification
 
@@ -95,7 +95,7 @@ Commands and the guard-removal procedure are in the [quickstart](quickstart.md).
 | --- | --- | --- |
 | SC-001 | `profiled_embedding_tests`: both examples permit and verify; the source sees exactly the request's resource; a source with an advancing clock is accepted. | Read the clock before asking the source. |
 | SC-002 | Rustdoc pairs on `ProfileFacts` and `ProfileObservation`, each an accepted program and a `compile_fail` twin that differ in one expression (the rejected one converts with `.into()`, so that an added conversion makes it compile): `VerifiedFacts`, scalar, request field, policy-map fact, a request with facts, each of the eight missing members and a defaulted literal. | Add each conversion or a `Default`, or remove the member. |
-| SC-003 | `profiled_observation_tests`: ages limit-1, limit, limit+1, zero limit, each side stricter, equal, one second ahead; example digests equal the recorded ones. | `>=` to `>`; drop the definition limit; drop the future check. |
+| SC-003 | `profiled_observation_tests`: ages limit-1, limit, limit+1, zero limit, each side stricter, equal, one second ahead; definition limit 9223372036854775807 accepted and 9223372036854775808 refused as `MaxAge`; on `context.time` a malformed member gives `MaxAge` and a well-formed one `Clock`; example digests equal the recorded ones. | `>=` to `>`; drop the definition limit; drop the future check; read the member as `u64`; judge the clock rule before the member's form. |
 | SC-004 | One case for each failure row against a permitted control: reason, hop, field, code, no charge; through `decide_profiled` where a source can produce it. | Each row's check, one at a time. |
 | SC-005 | All orders of three items give equal bytes; each adjacent pair of defects; agreeing and differing sources; ignored duplicate error. | Item sort; two adjacent rows swapped; conflict check; keeping the second item. |
 | SC-006 | Every byte 0 to 255 with names; every profiled reason against its code; every profile-blind version 2 evaluator gives 30. | Any arm of the mapping or table; code 30 back to 2. |
@@ -107,4 +107,4 @@ Commands and the guard-removal procedure are in the [quickstart](quickstart.md).
 
 Existing expectations restated, each at least as strict: the three `InvalidMandate` expectations for missing context in `domain_profile_gate_tests.rs` become code 30; observation builders in core, PEP and CLI tests state the new members, stamping the request's resource and the decision time so that each case still tests its own defect; the code tables gain rows. `a_field_can_be_observed_only_once` stays true unchanged.
 
-The [integration rechecks](spec.md#integration-rechecks) apply; the [contracts](contracts/README.md#other-unmerged-stories) name every place to repeat. Stale and left alone: [product brief](../../docs/product-brief.md) lines 115, 128, 245, 265, 268, 280 and 281 at the planning base, including the `gate.rs` line links that shift; [P-256 review packet](../../docs/reference/p256-review-packet.md) digest and expected-result rows for core `gate.rs`, `gate/evaluation.rs` and `gate_errors.rs`, so `scripts/check-review-packet.py` fails until it is reissued. Core `lib.rs` is not edited.
+The [integration rechecks](spec.md#integration-rechecks) apply; the [contracts](contracts/README.md#other-unmerged-stories) name every place to repeat. Two paths in [repos.yaml](repos.yaml) are edited only on a tree that already holds HF-110: core `receipt_v2_gate_tests.rs` and the proposed `tests/common/receipt_v2_reason_cases.rs`, which takes its reason cases so that the file stays within 2,000 lines. The task that names them is complete either way: it makes the move, or carries it into the recheck list. Stale and left alone: [product brief](../../docs/product-brief.md) lines 115, 128, 245, 265, 268, 280 and 281 at the planning base, including the `gate.rs` line links that shift; [P-256 review packet](../../docs/reference/p256-review-packet.md) digest and expected-result rows for core `gate.rs`, `gate/evaluation.rs` and `gate_errors.rs`, so `scripts/check-review-packet.py` fails until it is reissued. Core `lib.rs` is not edited.

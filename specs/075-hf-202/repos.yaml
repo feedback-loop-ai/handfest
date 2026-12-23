@@ -22,9 +22,11 @@
         "crates/handfest-core/tests/profiled_observation_tests.rs",
         "crates/handfest-core/tests/profiled_receipt_v2_tests.rs",
         "crates/handfest-core/tests/receipt_v2_codec_tests.rs",
+        "crates/handfest-core/tests/receipt_v2_gate_tests.rs",
         "crates/handfest-core/tests/common/profiled_cases.rs",
         "crates/handfest-core/tests/common/profiled_oracle.rs",
         "crates/handfest-core/tests/common/receipt_v2_codes.rs",
+        "crates/handfest-core/tests/common/receipt_v2_reason_cases.rs",
         "crates/handfest-core/tests/common/receipt_v2_oracle.rs",
         "crates/handfest-core/tests/fixtures/hf202_code_frames.txt",
         "crates/handfest-pep/src/facts.rs",
@@ -44,6 +46,7 @@
         "docs/guides/domain-profiles.md",
         "docs/reference/decision-receipts.md",
         "docs/reference/embedded-facts-delivery.md",
+        "docs/reference/trust-policy.md",
         "docs/security-model.md",
         "docs/status.md"
       ]

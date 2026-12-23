@@ -48,7 +48,7 @@ python3 -I scripts/check-hf202-prior-reader.py
 git diff "$base" HEAD -- . ':(exclude)specs' | grep -nE '^\+.*HF-9(07|11)' || true
 ```
 
-`check-hf202-documents.py` holds each statement of FR-016 and FR-017 with its document, fails when one is missing, and fails when a changed production file contains a print or log macro. `--self-test` removes each statement from a temporary copy and requires a failure for each. `check-hf202-prior-reader.py` extracts the base revision into a new temporary directory, gives it its own `CARGO_TARGET_DIR` there, builds a probe that reads `hf202_code_frames.txt` and a definition with `max_age_seconds`, and deletes the directory. It accepts `--work-dir` for when the temporary file system is too small. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
+`check-hf202-documents.py` holds each statement of FR-016 and FR-017 with its document, and the trust policy reference's statement about the profiled evaluators, fails when one is missing, and fails when a changed production file contains a print or log macro. `--self-test` removes each statement from a temporary copy and requires a failure for each. `check-hf202-prior-reader.py` extracts the base revision into a new temporary directory, gives it its own `CARGO_TARGET_DIR` there, builds a probe that reads `hf202_code_frames.txt` and a definition with `max_age_seconds`, and deletes the directory. It accepts `--work-dir` for when the temporary file system is too small. The last command prints added lines that name an open prompt defect; read each and confirm that it only carries an existing statement.
 
 ## Expected results
 

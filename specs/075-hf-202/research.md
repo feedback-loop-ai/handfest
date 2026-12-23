@@ -16,6 +16,7 @@ Design choices made in this phase:
 | Profiled version 1 and 2 | One evaluation with optional recorders | Checks cannot drift apart. `ProfiledSink` gains state. |
 | When the source is asked | Once on every call, before any check | One code path and an honest time order. A source may be asked about a request that is then refused, so a lookup must change and reveal nothing. |
 | Definition limit | Optional member of the existing schema | Old definitions keep their digests. A new schema tag would force every grant to be reissued. |
+| Largest definition limit | `i64::MAX` | The existing canonical integer parser reads it. Reaching `u64::MAX` would need a second parse for a range that no time limit uses. A signed grant pins the definition, so the bound is part of the contract. |
 | Where the reader moves | `receipt/reader.rs` takes the view and cursor | The code tables stay where HF-110 edits them, so its merge there is small. |
 
 ## Alternatives

@@ -27,7 +27,7 @@ The applied limit is the smaller of the host's and the definition's. It is never
 
 ### Definition
 
-`FactDefinition.max_age_seconds: Option<u64>`: absent, or a positive whole number of seconds. Not allowed on `context.time`. The member is part of the definition bytes, so it is part of the digest that a grant signs.
+`FactDefinition.max_age_seconds: Option<u64>`: absent, or a whole number of seconds from 1 to 9223372036854775807 (`i64::MAX`). Not allowed on `context.time`. The member is part of the definition bytes, so it is part of the digest that a grant signs.
 
 ### Decision inputs and results
 

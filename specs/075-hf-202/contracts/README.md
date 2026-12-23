@@ -97,7 +97,7 @@ The errors are the existing `PepError::Anchor` and `PepError::ChainStructure` fo
 
 ### Definition member
 
-A fact may add `"max_age_seconds": 300`. It must be a positive integer token. `0`, a negative number, a fraction, an exponent, a string and `null` give `DefinitionError::MaxAge`; on `context.time` any such member is refused. The registry reports it as `profile_invalid_definition`.
+A fact may add `"max_age_seconds": 300`. It must be a positive integer token of at most `9223372036854775807` (`i64::MAX`), read by the existing `parse_canonical_json_int`. `0`, a negative number, a fraction, an exponent, a string, `null` and every larger integer, whatever its length, give `DefinitionError::MaxAge`. The member's form is judged first, with the other members of the fact, so a malformed member gives `MaxAge` on every field, `context.time` included. A well-formed limit on `context.time` gives `DefinitionError::Clock`. The registry reports each as `profile_invalid_definition`. The host limit on an observation is any `u64`.
 
 ### Refusals
 
@@ -146,7 +146,7 @@ To reproduce receipt bytes and digest offline, keep: the signed chain envelopes;
 
 ### Documents
 
-`docs/guides/embedding-facts.md` answers issue 20 with every statement of FR-016 and the host duties of the [clarifications](../spec.md#clarifications). The receipt reference gains codes 30 to 47, the rejected values `0`, `29` and `48..=255`, scopes 21 to 23, blinding, and the older-reader and replay notes. The profile guide changes its `authorize_v2` row and gains the profiled version 2 and embedding rows, the definition member, the new codes and the API changes. The security model and status page state that an embedder can decide on a profiled grant and that no shipped command enforces one.
+`docs/guides/embedding-facts.md` answers issue 20 with every statement of FR-016 and the host duties of the [clarifications](../spec.md#clarifications). The receipt reference names `authorize_profiled_v2` among the producers of version 2 receipts and gains codes 30 to 47, the rejected values `0`, `29` and `48..=255`, scopes 21 to 23, blinding, and the older-reader and replay notes. The profile guide changes its `authorize_v2` row and gains the profiled version 2 and embedding rows, the definition member with its maximum, the new codes and the API changes, the changed result of a second item for one field included. The library-use section of the trust policy reference names `authorize_profiled_v2` with the version 2 evaluators that take no policy, and says that `authorize_profiled` and `decide_profiled` take none either, so none of them establishes an owner binding or an evidence requirement. The security model and status page state that an embedder can decide on a profiled grant and that no shipped command enforces one.
 
 ## Compatibility
 
@@ -160,7 +160,9 @@ A reader built from the planning base rejects a frame with a code from 30 to 47 
 
 ### Library source
 
-Callers must: state five new members of `ProfileObservation`; set `max_age_seconds` in any `FactDefinition` literal; add arms for the new `ProfileRefusalCode`, `RefusalCode` and `DefinitionError` variants. A second producer for one field is now accepted on insertion. `authorize_profiled` now refuses observations that name another resource or profile, or that are future or stale.
+Callers must: state five new members of `ProfileObservation`; set `max_age_seconds` in any `FactDefinition` literal; add arms for the new `ProfileRefusalCode`, `RefusalCode` and `DefinitionError` variants. `authorize_profiled` now refuses observations that name another resource or profile, or that are future or stale.
+
+A second item for one field changes its result too. HF-201 refused it at insertion and dropped it, so a caller that ignored `DuplicateObservation` was decided on the first item alone. Every item is now kept. Where insertion still returns the error for a field that a grant needs, `authorize_profiled` refuses with `profile_duplicate_observation`. A second producer's observation is now accepted on insertion and judged with the first: the two permit if both pass every check and agree, refuse as `profile_fact_conflict` if they differ, and refuse if either fails a check.
 
 There is no data migration and no ledger schema change. Reverting the code restores the old behavior; receipts with new codes then cannot be read, as above.
 
@@ -175,11 +177,12 @@ Check each on the tree that holds both changes, whichever merges first.
 | Story | Places to repeat or recheck |
 | --- | --- |
 | HF-110, code table | `receipt/mod.rs`: `RefusalCode`, `from_u8`, `name`, the range comment, `EvaluatedRefusalCode` and `into_refusal_code` hold both 29 and 30 to 47. The receipt reference table and rejected values. Tests: its row 29 goes into `tests/common/receipt_v2_codes.rs` (this story moves the table there from the oracle) and the array length becomes 47; the `receipt_v2_codec_tests.rs` display list; its own skip arm. |
-| HF-110, gate test | `receipt_v2_gate_tests.rs` there gains `authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits`, whose `match` on `RefusalCode` has no wildcard. It stops compiling with the new variants. Add them to it: `ProfileContextRequired` is reachable by that evaluator and gets a profiled case in range; codes 31 to 47 need the profiled evaluator and are named in the skip arm with that reason. No existing class is removed from the test. |
+| HF-110, gate test | `receipt_v2_gate_tests.rs` there gains `authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits`, whose `match` on `RefusalCode` has no wildcard. It stops compiling with the new variants. The file cannot take the addition: it has 1,999 lines at `96cd317`, and 2,001 in a trial merge of `67d969e` with that head, before this story edits it. On the merged tree, move `ReasonCase`, its `impl` and that test unchanged to `tests/common/receipt_v2_reason_cases.rs`, declared from `receipt_v2_gate_tests.rs` as a child module, so that the test still runs in the same target and reaches `make_two_hop_sum_chain` through `super`. Then extend its byte range to 47 and add the variants there: `ProfileContextRequired` is reachable by that evaluator and gets a profiled case in range; codes 31 to 47 need the profiled evaluator and are named in the skip arm with that reason. No existing class or test is removed. |
 | HF-110, gate | `gate.rs` imports, `authorize_v2_with_reason` and `authorize_v2_admitting` stay beside `mod profiled`. `gate/profiled.rs` uses `build_receipt`, which HF-110 makes private; a child module still sees it. In `gate/evaluation.rs` `V2Sink` gets a `(code, reason)` failure there; `ProfiledSink` is separate. The profiled evaluator already returns the version 1 reason and passes through no trust policy. |
 | HF-110, trust policy | `TrustBinding::authorize` denies a profiled chain with code 30 before any rule; `forecloses` still refuses it. |
 | HF-110, ledger | `authorize_v2_with_reason` records a profiled chain given to `handfest check` or a ledger call with code 30 and the stored reason `profile_context_required`. Recheck the profile-refusal tests of ledger, engine and commands. An earlier program cannot verify or audit a ledger with such a record. A `ReceiptV2` from this story fits `receipts_v2.frame`; no write path for it is added. |
-| HF-110, documents and size | Receipt reference, security model and status page stay true; merged `receipt/mod.rs` stays under 800 lines. |
+| HF-110, documents | Receipt reference, security model and status page stay true. HF-110 rewrites the trust policy paragraph on version 2 evaluators to add `authorize_v2_with_reason`; the merged sentences name it and the profiled entry points. |
+| HF-110, size | Recheck production files against 800 lines (`receipt/mod.rs`, `gate.rs`, `gate/evaluation.rs`) and every test file that both change against 2,000: `receipt_v2_gate_tests.rs` (the move above), `tests/common/receipt_v2_oracle.rs` (this story moves its wire table out) and `receipt_v2_codec_tests.rs`. |
 | HF-907 | Guides, security model, status page, CLI reference: keep both sets of statements. A profiled request is still refused before any prompt. |
 | HF-904 | CLI, installer, plugins, guides: no installed guidance claims enforcement of profiled grants. |
 | HF-911 | No prompt code changes here; its statements stay. |
