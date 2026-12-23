@@ -541,6 +541,40 @@ fn hf206_tally_reports_contradicting_receipts() {
     assert_eq!(counting, Some(Decimal::ZERO));
 }
 
+#[test]
+fn hf206_sums_of_other_units_and_fields_stay_apart() {
+    const FEE: &str = "payment.fee";
+    let ast = root(&format!(
+        "LIMIT 9.0 EUR sum({FIELD}) in any 1 hour\n  AND 9.0 USD sum({FEE}) in any 1 hour\n  AND 9.0 USD sum({FIELD}) in any 1 hour\n"
+    ));
+    let (mandate, window) = (ast.mandate_id(), ast.limits()[0].window().unwrap());
+    let measures = [
+        ("EUR", FIELD, "1.0"),
+        ("USD", FIELD, "2.0"),
+        ("USD", FEE, "4.0"),
+    ];
+    let input = OracleFrameInput {
+        chain_ids: vec![mandate.0],
+        charges: vec![OracleChargeGroup {
+            mandate_id: mandate.0,
+            calls: 1,
+            sums: measures
+                .map(|(unit, field, amount)| OracleSum::new(unit, field, amount))
+                .into(),
+        }],
+        ..two_sum_vector_input(None)
+    };
+    let permit = ReceiptV2::decode(&encode_v2_frame(&input).0).unwrap();
+    let mut tally = WindowTally::new(permit.timestamp(), [&ast]);
+    tally.observe(&permit).unwrap();
+    let mut usage = QuotaSnapshot::new();
+    tally.supply(&mut usage);
+    for (unit, field, amount) in measures {
+        let counting = usage.window_sum(&mandate, unit, field, window);
+        assert_eq!(counting, Some(dec(amount)), "{unit} {field}");
+    }
+}
+
 fn code_of(receipt: &ReceiptV2) -> RefusalCode {
     assert!(receipt.charges().is_empty(), "a denial charges nothing");
     match receipt.verdict() {
