@@ -27,6 +27,9 @@ use crate::{
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
 };
 
+#[path = "write_select.rs"]
+mod select;
+
 /// The row that a write inserted, by which a failed commit is looked up again.
 #[derive(Clone, Copy)]
 pub(crate) struct InsertedEntry {
@@ -242,6 +245,8 @@ impl<A> SqliteLedger<A> {
         after_commit: impl FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     ) -> Result<T, LedgerError> {
         let (conn, path, authenticator) = self.write_parts()?;
+        #[cfg(test)]
+        faults::check(Step::Begin)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         verify_schema_integrity(&tx)?.require_writable(path)?;
         // Declared after `tx`: an early return settles the guard before the lock is released.
