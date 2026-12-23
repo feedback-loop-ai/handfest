@@ -265,8 +265,8 @@ fn restore(streams: &RetainedStreams) -> Restoration {
 }
 
 /// Compares the streams with their originals behind a capture that the role stopped waiting for. A
-/// capture may never return, so this ends one cleanup grace after the failure. Without a complete record nothing
-/// is proven.
+/// capture may never return, so this ends one cleanup grace after the failure. Without a complete
+/// record nothing is proven.
 fn compare(env: &RoleEnv, streams: &RetainedStreams) -> Restoration {
     let end = env.clock.now().plus(CLEANUP_GRACE);
     let compared = streams.request(&env.clock, |retained| {
@@ -327,16 +327,20 @@ fn record_cleanup(state: &Owner<File>) -> Result<(), RoleFailure> {
 mod tests {
     use std::io;
     use std::os::fd::OwnedFd;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
 
-    use rustix::fs::OFlags;
+    use rustix::fs::{fcntl_setfl, OFlags};
     use rustix::io::Errno;
+    use rustix::termios::Termios;
 
     use super::*;
     use crate::tests::{
         claimed, eventually, prelude, spawned, Attempt, Child, Peer, Play, Terminal,
     };
+    use crate::tmux::tmux_control::connected_pair;
     use crate::tmux::tmux_deadline::Tick;
+    use crate::tmux::tmux_managed::Unactivated;
     use crate::tmux::tmux_modes::{DescriptorAdapter, SystemDescriptors};
 
     /// Runs a recovery with the challenge `A` on `terminal` and returns its report and status.
@@ -501,13 +505,49 @@ mod tests {
         }
     }
 
-    /// Changes what a later comparison finds.
-    struct Drifting(AtomicBool);
+    #[test]
+    fn tmux_recovery_keeps_an_activation_that_it_reads_in_its_last_pass() {
+        // The record is already there when the first pass finds the deadline or the dismissal.
+        for (expires, failure) in [
+            (true, RoleFailure::Expired),
+            (false, RoleFailure::Cancelled),
+        ] {
+            let (attempt, clock) = claimed_on_controlled_clock();
+            let env = attempt.env(Arc::new(SystemDescriptors));
+            let (near, far) = connected_pair().unwrap();
+            fcntl_setfl(&far, OFlags::NONBLOCK).unwrap();
+            Channel::new(near).activate([b'A'; 16]).unwrap();
+            if expires {
+                clock.set_ns(attempt.limit.ns());
+            }
+            let mut check = || {
+                if expires {
+                    Ok(())
+                } else {
+                    Err(RoleFailure::Cancelled)
+                }
+            };
+            let taken = Channel::new(far).take_activation(&env, &mut check);
+            let unused = Unactivated {
+                failure,
+                was_received: true,
+            };
+            assert_eq!(taken, Err(unused));
+        }
+    }
 
-    impl DescriptorAdapter for Drifting {
+    /// Counts every write. If it drifts, a later comparison finds other flags than the capture.
+    #[derive(Default)]
+    struct Observing {
+        drifts: bool,
+        was_captured: AtomicBool,
+        writes: AtomicUsize,
+    }
+
+    impl DescriptorAdapter for Observing {
         fn flags(&self, fd: &OwnedFd) -> Result<OFlags, Errno> {
             let flags = SystemDescriptors.flags(fd)?;
-            let drifts = self.0.load(Ordering::SeqCst);
+            let drifts = self.drifts && self.was_captured.load(Ordering::SeqCst);
             Ok(if drifts {
                 flags ^ OFlags::APPEND
             } else {
@@ -515,25 +555,29 @@ mod tests {
             })
         }
 
-        fn attributes(&self, fd: &OwnedFd) -> Result<rustix::termios::Termios, Errno> {
+        fn attributes(&self, fd: &OwnedFd) -> Result<Termios, Errno> {
             let attributes = SystemDescriptors.attributes(fd);
-            self.0.store(true, Ordering::SeqCst);
+            self.was_captured.store(true, Ordering::SeqCst);
             attributes
+        }
+
+        fn set_attributes(&self, _fd: &OwnedFd, _attributes: &Termios) -> Result<(), Errno> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn set_flags(&self, _fd: &OwnedFd, _flags: OFlags) -> Result<(), Errno> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
     }
 
     #[test]
     fn tmux_recovery_settles_a_capture_that_its_deadline_overtakes() {
-        let system = || Arc::new(SystemDescriptors) as Arc<dyn DescriptorAdapter>;
-        for (label, adapter, opens, state) in [
-            ("unchanged", system(), true, "K"),
-            ("unopened", system(), false, "B"),
-            (
-                "changed",
-                Arc::new(Drifting(AtomicBool::new(false))),
-                true,
-                "B",
-            ),
+        for (label, drifts, opens, state) in [
+            ("unchanged", false, true, "K"),
+            ("unopened", false, false, "B"),
+            ("changed", true, true, "B"),
         ] {
             let ((attempt, clock), terminal) = (claimed_on_controlled_clock(), Terminal::open());
             let before = terminal.settings();
@@ -548,11 +592,61 @@ mod tests {
                     opened.and_then(|opened| opens.then_some(opened).ok_or_else(refused))
                 });
             };
-            let dismissal = Dismissal::default();
+            let observing = Arc::new(Observing {
+                drifts,
+                ..Observing::default()
+            });
+            let (adapter, dismissal) = (Arc::clone(&observing), Dismissal::default());
             let finished = recover(&attempt, &terminal, adapter, change, no_worker(), dismissal);
             assert_eq!(finished, (vec![Record::Failed(143)], 143), "{label}");
             assert_eq!(attempt.state(), state, "{label}");
             assert_eq!(terminal.settings(), before, "{label}");
+            let writes = observing.writes.load(Ordering::SeqCst);
+            assert_eq!(writes, 0, "{label}: the comparison changes nothing");
         }
+    }
+
+    #[test]
+    fn tmux_recovery_waits_one_grace_for_a_capture_that_never_returns() {
+        let ((attempt, clock), terminal) = (claimed_on_controlled_clock(), Terminal::open());
+        let observing = Arc::new(Observing::default());
+        let (env, streams) = (attempt.env(observing.clone()), terminal.streams());
+        let started = Arc::new(AtomicBool::new(false));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let starting = Arc::clone(&started);
+        let child = Child::start(&attempt, move |channel| {
+            let io = RecoveryIo {
+                channel,
+                streams: Box::new(move || {
+                    starting.store(true, Ordering::SeqCst);
+                    // Ends when the test lets go of its side.
+                    let _ = held.recv();
+                    streams()
+                }),
+                spawn_worker: Box::new(|_| panic!("no worker starts")),
+                draw: fresh_token,
+            };
+            serve_recovery(env, io, &Dismissal::default())
+        });
+        child.activate(&attempt, b"");
+        eventually("capture", || started.load(Ordering::SeqCst));
+        let end = attempt.limit.plus(Duration::from_millis(250)).unwrap();
+        // Enough samples at one tick show that recovery waits there. The first fix its end.
+        for now in [attempt.limit.ns(), end.ns() - 1] {
+            clock.set_ns(now);
+            let seen = clock.samples();
+            eventually("wait for the capture", || clock.samples() > seen + 20);
+        }
+        clock.set_ns(end.ns());
+        eventually("end of recovery", || child.running.is_finished());
+        assert_eq!(child.finish(), (vec![Record::Failed(143)], 143));
+        assert_eq!(attempt.state(), "B", "nothing is proven");
+
+        // The capture and its comparison still end, but they change and record nothing.
+        drop(release);
+        eventually("late capture", || Arc::strong_count(&observing) == 1);
+        assert!(observing.was_captured.load(Ordering::SeqCst));
+        assert_eq!(observing.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(attempt.state(), "B");
     }
 }
