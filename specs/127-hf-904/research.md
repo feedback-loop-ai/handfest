@@ -98,7 +98,7 @@ A further probe on the planning host made a home with a marker at the reserved n
 
 ## Residual correction decisions
 
-These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d) and the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a). The important tradeoff is in placement and staging: both now refuse setups they accepted before, and placement asks the operator for two more inputs, the client's search path and the private file list. A key kept directly in `$HOME` now has to move. In return an adopted command cannot be redirected through an entry that the agent can write, whatever spelling the operator kept, a mount of part of a home cannot pass as a shared directory or writable root, and the published statements claim no more than the check establishes. [Contracts](contracts/README.md#residual-correction-interfaces) · [Proof](quickstart.md#residual-correction-proof)
+These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d) and the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a). The important tradeoff is in placement and staging: both now refuse setups they accepted before, and placement asks the operator for two more inputs, the client's search path and the private file list. A key kept directly in `$HOME` now has to move. In return an adoption refuses where a route to the home or a program passes through an entry that the agent can write at the check, whatever spelling the operator kept, a bind mount of part of a home cannot pass as a shared directory or writable root, and the published statements claim no more than the check establishes. [Contracts](contracts/README.md#residual-correction-interfaces) · [Proof](quickstart.md#residual-correction-proof)
 
 **Placement.** Walk every traversed entry of the spelled home and programs with the reader's existing metadata walk, made into one generator, and refuse by the identity of each entry's holding directory.
 
@@ -116,9 +116,9 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 | --- | --- |
 | Name only `state`, `mandates`, `hooks` and `templates` | The ruling's minimum and the smallest change. A mount of a subdirectory of `mandates`, or a hard link to the ledger inside the shared directory, would still pass. |
 | Walk the homes but name no directory | Shorter. A managed directory that is a link, as a legacy default home may have, would not be followed to its target. |
-| Walk the key directories as well | Catches a mount of any part of a key directory. A key listed directly in `$HOME` would walk the whole home directory and refuse on any unreadable entry, so these directories are compared by identity only and the rest is named as unseen. |
+| Walk the key directories as well | Catches a mount of any part of a key directory. A key listed directly in `$HOME` would walk the whole home directory and refuse on any unreadable entry, so these directories are compared by identity only and the rest is not checked. |
 | Refuse every file with a second link inside the shared directory | No walk of the homes is needed for links. It refuses ordinary projects, such as a local Git clone, and catches no mount. |
-| Read which part of a filesystem each mount shows from the fourth mount table field | The ruling allows it in addition. It would reach a mount of an unlisted part of a key directory, on Linux only, and needs path mapping inside each filesystem, which differs for subvolumes. Identity comparison is required in any case, so this is not adopted and the case is listed as unseen. |
+| Read which part of a filesystem each mount shows from the fourth mount table field | The ruling allows it in addition. It would reach a mount of an unlisted part of a key directory, on Linux only, and needs path mapping inside each filesystem, which differs for subvolumes. Identity comparison is required in any case, so this is not adopted and the case is not checked. |
 | Give placement the list through a Bash array it reads by name | One operand fewer. A forgotten or misspelled array would silently narrow the check. The list is an operand after a second `--`, and an empty one refuses. |
 
 **Mounts.** On Linux keep the kernel's mount table.
@@ -137,8 +137,8 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 | `public` below a home (Section 6.3) and `~/.config/systemd/user` (Section 3) | Protected areas |
 | The private key directory of Option A, SSH, PIV and OpenPGP handle directories and the agent file's directory | Holders of listed files |
 | The ledger, socket, reader record, publication evidence, policy maps, biometric descriptor and profile | Inside a home, found by the walk |
-| A private client configuration with a credential (Section 5) | The guide protects the file, not a directory. Listed as unseen unless the operator lists the file |
-| Temporary working copies for client, unit and settings edits | No fixed location. Their complete text is shown before publication. Listed as unseen |
+| A private client configuration with a credential (Section 5) | The guide protects the file, not a directory. Not checked unless the operator lists the file |
+| Temporary working copies for client, unit and settings edits | No fixed location. Their complete text is shown before publication. Not checked |
 | Trusted executables | Placement already compares each walked program. Staging adds the confirmed executable |
 | Installed skill directories and the trusted checkout | The guide asks no protection for them and they are not private. The agent often works in the checkout |
 
@@ -179,16 +179,44 @@ The important tradeoff is refusing harmless mounts to close the class. A project
 | Add program holders, program files and link holders to the identity comparisons of mount points | The smallest change. It closes the reported route only. A mount of a subdirectory, a subvolume top or anything listed later needs another identity. The operator ruled for the class. |
 | Compare only the mount point's device number | The ruled wording. Btrfs reports a number for each subvolume, so a second mount of its top would pass. |
 | Compare only the table's third field | It covers the number on ordinary filesystems, but drops the comparison the ruling names. The mount point is inspected anyway, so keeping both costs one test and one trial. |
-| Judge only mounts below a root, and name a root that is or lies in a second mount as unseen | The ruled minimum, and fewer refusals. It leaves a writable root that can change the home through a mount no identity matches, which is the class being closed. |
+| Judge only mounts below a root, and leave a root that is or lies in a second mount unchecked | The ruled minimum, and fewer refusals. It leaves a writable root that can change the home through a mount no identity matches, which is the class being closed. |
 | Refuse every guarded mount above a root, without the exemption for compared paths | Shorter to state. The mount of `/` is above every root, so every root would refuse. |
 | Refuse every mount below a root, whatever its device | Simplest. It refuses a separate data or cache disk mounted in a project, which gives no access to anything protected. |
 | Map each protected thing and root to its place inside the filesystem by the table's fourth field | More precise, and it would see a root holding the source of a mount. It accepts mounts that the ruled rule refuses, so it could only be added to it, and it needs the mount that is on top at each path. Not adopted. The source case stays listed. |
 | Read each compared item's mount ID from `/proc/self/fdinfo` | Exact under overmounts. It needs an `O_PATH` open of every compared item, the reserved record included, and more code. Taking every mount on the way is a superset by construction and can only add refusals. |
-| Apply the rule to the staging shared directory too | Staging walks the whole shared directory and refuses every mount inside it, and placement judges the directory as a writable root. The one staging cell it would add, a shared directory that is itself a view of part of a key directory, is named as unseen. The finding is placement's. |
+| Apply the rule to the staging shared directory too | Staging walks the whole shared directory and refuses every mount inside it, and placement judges the directory as a writable root. The one staging cell it would add, a shared directory that is itself a view of part of a key directory, is not checked and is example E3. The finding is placement's. |
 
 No comparison of mount points with program or link holders is added beside the rule. An equal identity is an equal device number, so such a comparison could not refuse anything the rule accepts.
 
 **The closed table.** It lives in the contract, once. The trials hold its refusing cells as cases, so a cell without a trial is visible. Writing it out found one more fact and no new guard: staging already refuses a shared directory that is or holds the directory of a link on a route, because its walk refuses every link.
 
 Design observed the rule with a scratch prototype, not product code, in `.brokkr/state/hf904/design-fbe75216/`, against this sandbox's real mount table of 43 lines and supplied lines appended to it. It accepted an ordinary root, refused the reported `work/bin` case by each comparison alone, refused a listed point that does not exist, refused the real second mount of `/usr/bin` at `/bin` and the real mount point `/tmp` as roots, and refused a root inside the worktree mount only while no compared path passed through that mount. `/bin` and `/tmp` being mounts here is why trials of other rules substitute the table. No mount was made and no published block was run.
+
+## Decisions on the findings at `30c1722`
+
+These serve the five [findings of the plan check at `30c1722`](spec.md#findings-of-the-plan-check-at-30c1722) and the operator's ruling on the form of the claims. Three of the five are ruled stated limits and take no design choice beyond their wording. [Interfaces](contracts/README.md#closed-table) · [Proof](quickstart.md#closed-table-trials)
+
+**Filesystem below a holder.** Add the third field of every table line below a holder to the guarded filesystems of the one mount device rule. The holders are those the finding and the table name: of a listed private file, of a link on a route and of a program file, except `/`.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Name the case as not checked | No new refusal. The operator ruled that it be refused. |
+| Count every directory that holds a route component as a holder | Wider. `/` holds the first component of every route and `/home` often the second, so nearly every filesystem would be guarded and no accepted control could exist. |
+| Walk the holder directories and compare what they contain | Also sees a second hard link and a deeper bind mount. A holder can be `$HOME`, so the walk is unbounded and refuses on any unreadable entry. It is a further mechanism, which the ruling excludes. |
+| Add the identities of mount points below holders to Inside | Also refuses the source of a bind mount below a key directory. It changes what the identity checks protect and is a further mechanism. The source stays example E6. |
+
+**Absent area.** Add the existing directories above the name of an absent area to Above. Adding them to Inside instead would refuse everything below `$HOME` or `$HOME/.config`. Comparing only the nearest existing directory would let the one above it replace that directory. Following the name as far as it exists is what the mount rule already does for its compared paths.
+
+**Form of the claims.** The important tradeoff is precision against length and proof cost. A cell now names forms, so a reader can see that a part or a view is left out, where the earlier cell of guard letters read as covering it. It also gives the trials their keys.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Keep guard letters in the cells and footnote the exceptions | Shorter. A footnote is where the last three findings hid: the cell still claimed the whole case. |
+| Split the rows until every cell is all or nothing | Simple cells. The operator fixed the rows and columns. |
+| Claim less in the guide, only the directory itself | Far fewer trials. It would drop refusals that exist and that the requirements ask the guide to state. |
+| Keep the unseen list and match it with unrefused cells | It reads as complete, which the operator ruled out. Examples keep every known limit without that claim. |
+
+**Proof layout.** Trials per form are data rows over a builder for each form. The SC-011 matrix moves to the adoption module, so the placement module keeps one subject and its ceiling, and no manifest path is added. If the builders and cases still do not fit, the change returns to planning.
+
+**Observation.** A scratch prototype, not product code, in `.brokkr/state/hf904/design-15247fa8/` ran both refusals on supplied tables and disposable directories. A filesystem below each of the three kinds of holder refused a second mount below a root and as the root, and each was accepted with the holder source removed. A link held by `/` left an unrelated mount accepted. With the unit directory absent, the existing directories above its name were refused with the addition and accepted without it, and a sibling stayed accepted. No mount was made and no published block was run.
 
