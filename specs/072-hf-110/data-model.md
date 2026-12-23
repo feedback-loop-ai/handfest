@@ -66,7 +66,7 @@ CREATE VIEW revocations AS SELECT 'handfest-ledger-v2' AS ledger_format;
 
 ### Invariants checked by audit
 
-1. Sequence numbers in each table are contiguous from 1 and match `sqlite_sequence`.
+1. Sequence numbers in each table are contiguous from 1 and match `sqlite_sequence`. An empty table has no row there or a row of 0, as the present check accepts; a transition leaves 0 for a table that it filled from an empty one.
 2. The `receipts_v1` row count and tip equal `v1_count` and `v1_tip_hash`. A later v1 row is therefore refused.
 3. Every record passes core's `ReceiptCursor`. Current v1 error text is kept.
 4. `carried_calls` equals the calls reconstructed from v1 permits. `carried_sums` rows have valid keys, canonical non-negative decimals and a mandate with a v1 permit.
@@ -101,7 +101,15 @@ Both kinds of retained name end in the SHA-256 of the file's bytes, and neither 
 
 `<log>.pending` is created exclusively with mode 0600 and no link following, so no writer overwrites a staged record. `checkpoint_staged_paths` is the one definition of the two staged paths, the two retained prefixes and the copying path, used by writers, repair, audit, the transition and `revoke --out`. With `--ledger`, `--out` refuses each of them beside every form of the ledger path, directly or through a symlink or hard link, as it refuses `<log>`. Without `--ledger` no ledger is named and, as for the log today, nothing is checked. In-memory checkpoint storage has no staged state.
 
-A staged file exists when anything is at either staged path: a regular file, a symlink or a directory. A name that the filesystem reports as too long can hold nothing and counts as absent; any other failure to examine a path refuses the write with a storage error. Repair and audit read a staged file without following a link and treat anything but a regular file as unreadable.
+A staged file exists when anything is at either staged path: a regular file, a symlink or a directory. One function in `log_files.rs` reads the result of examining such a path without following a link:
+
+| Examination | Reading |
+| --- | --- |
+| An entry of any kind | Present |
+| `io::ErrorKind::NotFound`, or `InvalidFilename` for a name or path that is too long and so can hold nothing | Absent |
+| Any other error | `LedgerError::Storage` with the path and that error |
+
+Writers, repair, the transition, `audit_snapshot_with_checkpoint_path` and the three witnessed verifiers all use it. None reads an unexaminable path as absent: the call returns that error, a verifier where nothing else fails. Beside the canonical log this needs an I/O failure where the ledger itself opens, so plain `audit` keeps working wherever it works today. Repair and audit read a staged file without following a link and treat anything but a regular file as unreadable.
 
 A witnessed write does this inside its transaction, after the layout check. Steps 1 to 7 apply only when it anchors a checkpoint.
 
@@ -115,7 +123,7 @@ A witnessed write does this inside its transaction, after the layout check. Step
 7. Retain or remove. Where the record is the [first to cover a revocation](#saved-records-and-retained-copies), whatever kind of write anchored it, rename the staged file to `<log>.published-<SHA-256 of its bytes>` and sync the directory; the copy counts only when both succeed, and where that name already holds the same bytes the staged file is removed. Otherwise remove the staged file.
 8. Set `locking_mode = NORMAL` and read once, which releases the lock. This runs on every path.
 
-A failed mark does not stop step 6. These rules are for a write that anchors a checkpoint. A revocation that a `BatchEvery` host records without anchoring is reported as stored with neither mark nor copy, since no record covers it yet; the record that first covers it later is saved. A failure at step 7 leaves the published write successful, with one exception: a revocation write whose mark at step 5 and retention at step 7 both failed returns `CheckpointUnpublished` with `CommittedUnmarked`, although the log holds the line, because only a mark or a copy lets its caller be told it is plainly stored. Where the staged file is still in place, the next witnessed write is refused until repair, which retains the copy. A failure at step 8 after publication returns the outcome and closes the connection, which releases the lock; the handle refuses further use. A permit is returned as successful only after its record is in the log, and a revocation only after its record is in the log and it is marked or retained.
+A failed mark does not stop step 6. These rules are for a write that anchors a checkpoint. A revocation that a `BatchEvery` host records without anchoring is reported as stored with neither mark nor copy, since no record covers it yet; the record that first covers it later is saved. A failure at step 7 leaves the published write successful, with one exception: a revocation write whose mark at step 5 and retention at step 7 both failed returns `CheckpointUnpublished` with `CommittedUnmarked`, although the log holds the line, because only a mark or a copy lets its caller be told it is plainly stored. Where the staged file is still in place, the next witnessed write is refused until repair, which retains the copy. A failure at step 8 after publication returns the outcome and closes the connection, which releases the lock. The handle refuses further use: every later call on it returns `LedgerError::Storage` with the one message `ledger handle is closed; open the ledger again`. A permit is returned as successful only after its record is in the log, and a revocation only after its record is in the log and it is marked or retained.
 
 Nothing but steps 3 to 7 of the write that staged it, the failed-commit rule and the repair command touches a staged file: no later write, no opening and no audit. There is no automatic recovery.
 
@@ -161,9 +169,9 @@ A write that publishes nothing, a write without a witness policy and in-memory c
 | The file's group is not the log's | The log's owner bits; no group bits; an `other` bit only where the log's group has it too |
 | Otherwise | The log's permission bits (`mode & 0o777`) |
 
-5. A mode that cannot be set refuses with a storage error, and the file that the operation created is removed.
+5. A mode that cannot be set refuses with a storage error, and the file that the operation created is removed. Setting the mode is one step that the in-crate tests can fail, as they fail the publication steps, since one account cannot make its own `chmod` fail.
 
-Repair applies steps 3 to 5 again to a staged file before it moves it, since the log's access may have changed since the write. There a mode that cannot be set refuses only if the file has a bit that the rule does not allow; a file that is only narrower is moved as it is. A log that repair creates to publish a first record takes the staged record's owner and group where the repairing account can set them. Nothing else changes the access of an existing file. An operator who changes the log's mode or owner applies the change to every `<log>.*` file. On a platform without Unix permissions, no mode or owner is set and a new file gets what its directory gives, under the same exception. No release targets such a platform.
+Repair applies steps 3 to 5 again to a staged file that it is going to move, after all its checks, that of the target name included, and before it appends or moves anything, since the log's access may have changed since the write. There a mode that cannot be set refuses only if the file has a bit that the rule does not allow, which one pure function of the two modes decides; a file that is only narrower is moved as it is. The refusal is `storage_error`: the file keeps its path and permission bits, and the log and ledger are unchanged. A log that repair creates to publish a first record takes the staged record's owner and group where the repairing account can set them. Nothing else changes the access of an existing file. An operator who changes the log's mode or owner applies the change to every `<log>.*` file. On a platform without Unix permissions, no mode or owner is set and a new file gets what its directory gives, under the same exception. No release targets such a platform.
 
 ##### Ruling out an access list
 
@@ -234,7 +242,7 @@ A host with `WitnessPolicy::Disabled` writes without reading any of these files,
 
 ### A commit that reports an error
 
-In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing; the handle is then unusable) and reads the ledger on a new connection, opened at the absolute path that the handle resolved when it opened, without creating a file. That connection takes an exclusive transaction and keeps it while the staged file is marked or removed. It touches a staged file only if its bytes are the record this write staged, since a repair and a later writer may have run in between. Where the entry is there and this write's staged file no longer is, there is nothing to mark and the state is `CommittedUnmarked`, which claims the least. An in-memory ledger has no second connection and reads on its own once the transaction has ended. The writer looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
+In the exclusive locking mode a failed journal sync can make `COMMIT` return an error although the row persisted. The writer therefore gives up the failed connection's lock (rolling back if a transaction is still open, then closing; the handle then returns the closed-handle error of [publication](#checkpoint-publication)) and reads the ledger on a new connection, opened at the absolute path that the handle resolved when it opened, without creating a file. That connection takes an exclusive transaction and keeps it while the staged file is marked or removed. It touches a staged file only if its bytes are the record this write staged, since a repair and a later writer may have run in between. Where the entry is there and this write's staged file no longer is, there is nothing to mark and the state is `CommittedUnmarked`, which claims the least. An in-memory ledger has no second connection and reads on its own once the transaction has ended. The writer looks for the entry it meant to write at its position: the ledger entry hash at the receipt position, or the revocation entry hash at the revocation position. The failed connection's cache is not evidence.
 
 | Reading | Action | Result |
 | --- | --- | --- |
@@ -278,7 +286,7 @@ Only `Committed` says that a stored revocation needs no new `revoke`. In every c
 
 ### Repair
 
-`repair_checkpoint(ledger, log, set_aside_unconfirmed)` holds one exclusive ledger transaction from its first check to its last step. It classifies the layout first, as in the opening order, and again inside that transaction. It runs no statement that writes to the ledger or changes its journal mode, and ends by rolling back. Opening the ledger lets SQLite recover a hot journal left by a killed writer, which restores the last committed state. Read-only audit refuses such a ledger until then, as now. It accepts v1 and v2. Below, R is the complete lines of `<log>`, t any bytes after the last newline and S the staged record.
+`repair_checkpoint(ledger, log, set_aside_unconfirmed)` first refuses an empty log path, before it opens the ledger, with `LedgerError::Storage` and the present message `checkpoint sidecar path must not be empty`; `audit_snapshot_with_checkpoint_path` does the same. It then holds one exclusive ledger transaction from its first check to its last step. It classifies the layout first, as in the opening order, and again inside that transaction. It runs no statement that writes to the ledger or changes its journal mode, and ends by rolling back. Opening the ledger lets SQLite recover a hot journal left by a killed writer, which restores the last committed state. Read-only audit refuses such a ledger until then, as now. It accepts v1 and v2. Below, R is the complete lines of `<log>`, t any bytes after the last newline and S the staged record.
 
 It checks, in order, and the first failure ends the run with nothing changed:
 
@@ -367,13 +375,23 @@ Writers keep their present policy checks. A SyncStrict writer accepts no further
 
 ### Transition
 
-`v1 -> v2` is the only state change and has no reverse. The transition works on one checkpoint log, which its caller names: `handfest transition-ledger` passes the canonical log beside the ledger, and a library host passes the log that its writers use, the canonical path if it has none of its own. Below, `<log>` is that path. Every check, staged path and copy is at or beside it, and no other log is read. An empty path is refused, and a path with no directory part is listed in the current directory. First classify as above. For a v1 ledger only, set `journal_mode = DELETE`; this is the one change that may precede the checks, and it fails while another connection holds the file in write-ahead-log mode. Everything after it, including DDL, is one transaction:
+`v1 -> v2` is the only state change and has no reverse. The transition works on one checkpoint log, which its caller names: `handfest transition-ledger` passes the canonical log beside the ledger, and a library host passes the log that its writers use, the canonical path if it has none of its own. Below, `<log>` is that path. Every check, staged path and copy is at or beside it, and no other log is read. A path with no directory part is listed in the current directory.
+
+Before the ledger is opened, the transition checks its two arguments that can be wrong, in the order below, so each refusal leaves every file unchanged, a v1 ledger in write-ahead-log mode included:
+
+| Argument | Refusal |
+| --- | --- |
+| A policy that `WitnessPolicy::validate` rejects, `BatchEvery` with a threshold of 0 | `LedgerError::Witness` with that call's `WitnessError::InvalidConfig`, as `AnchoredLedger` construction returns |
+| `WitnessPolicy::Disabled`, under which the present tail rule would accept any log, an emptied or short one included | `LedgerError::Witness(WitnessError::InvalidConfig)` with exactly `the transition needs SyncStrict or BatchEvery; Disabled would verify no checkpoint tail` |
+| An empty log path | `LedgerError::Storage` with `checkpoint sidecar path must not be empty` |
+
+The command passes `SyncStrict` and the canonical path and can raise none of them. First classify as above. For a v1 ledger only, set `journal_mode = DELETE`; this is the one change that may precede the checks, and it fails while another connection holds the file in write-ahead-log mode. Everything after it, including DDL, is one transaction:
 
 1. classify again inside the lock;
 2. run the full v1 audit and collect chain hashes and stored revocations;
 3. authenticate the revocations through the host's function;
 4. run the [retained-copy check](#saved-records-and-retained-copies) beside `<log>` and refuse `published_record_lost` on any fault; then refuse `unpublished_checkpoint` if a staged file exists beside `<log>`, since no writer can have left one on a ledger that stayed v1;
-5. verify `<log>`, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` is not accepted. Where a verified line needs a copy, run the [name check](#names-and-the-name-check) and refuse `checkpoint_name_unavailable`;
+5. verify `<log>`, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` never reaches this step. Where a verified line needs a copy, run the [name check](#names-and-the-name-check) and refuse `checkpoint_name_unavailable`;
 6. create the new tables, copy `receipts` and `revocations` rows with their `seq`, insert the carried rows from `quota_calls` and `quota_sums` and the boundary, drop the old tables and create the views;
 7. run the v2 audit;
 8. make the retained copies, below;
@@ -407,7 +425,7 @@ The first row includes `receipt_seq = 0` with `v1_count = 0`, which a revocation
 | `LedgerChainHashes` | Adds, for v2, `v1_count`, `boundary_hash` and the entry hashes. |
 | `UnpublishedState` | The four states above. Exhaustive. |
 | `CommitReading` | `Present` or `Unreadable`, carried by `CommitUnconfirmed`. Exists only if T002 requires it. Exhaustive. |
-| `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read, is a complete line that is not a well-formed record, or is a `.committed` that is empty or lacks its final newline, which repair refuses as `invalid_staged_record`. The last three always report unknown. |
+| `UnpublishedCheckpoint` | Audit's report: staged kind and whether the ledger holds its write (`true`, `false` or unknown). `pending` and `committed` are one well-formed record at that path. `partial` is a `.pending` that is empty or lacks its final newline. `both` is both staged paths. `unreadable` is anything that is not a regular file, cannot be read, is a complete line that is not a well-formed record, or is a `.committed` that is empty or lacks its final newline, which repair refuses as `invalid_staged_record`. The last three always report unknown. A path that cannot be examined at all is not reported: the call returns the [storage error](#checkpoint-publication). |
 | `RepairOutcome` and `RepairRefusal` | The results and refusals of the repair table, `LedgerRestoredOrAltered` among the refusals. Exhaustive. A failed name check is `LedgerError::CheckpointNameUnavailable`, not a `RepairRefusal`, and the repair command maps it to its own code. |
 | `LostRecord` and `RetainedCopyFault` | The path of a faulty retained copy and one of the four faults. `RetainedCopyFault` is exhaustive. `PublishedRecordLost` carries at least one `LostRecord`, in name order. Plain audit's report is an optional list, absent where the directory or, with a copy present, the log cannot be read. |
 | `WitnessCoverage` | Verified checkpoint count, covered receipt and revocation positions and boundary inclusion. |

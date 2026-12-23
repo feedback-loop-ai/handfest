@@ -51,6 +51,13 @@ Run with Python's SQLite 3.46.1 on disposable files holding the two counter tabl
 - With frames left by a killed writer, an ordinary open, read and close changed the main file, because closing checkpoints. With `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` set it stayed byte-identical.
 - While one write-ahead-log connection was open, `PRAGMA journal_mode=DELETE` on a second one failed with `database is locked`.
 
+Run during design after the analysis of `33da5e3`, again with Python's SQLite 3.46.1 on stand-ins, with checkpoint-on-close disabled. They are the basis of the quickstart rows S9 to S11 and of additions to S1, not observations of them.
+
+- A rebuild that copies two tables with explicit `seq`, drops them and creates same-named views left `sqlite_sequence` with the copied table's highest value, a row of 0 for the table copied from an empty one and no row for an empty table that nothing was inserted into or for a dropped name. The present `verify_sqlite_sequence_hwm` accepts the 0.
+- The same rebuild rolled back after pages had spilled into the file left it byte-identical.
+- On a write-ahead-log file with frames of a killed writer, `BEGIN EXCLUSIVE`, a read and `ROLLBACK` left the main file byte-identical, and a second connection was refused meanwhile. `journal_mode=DELETE` on such a file kept the frame's row.
+- An idle connection held no lock, closing a connection in the exclusive mode released its lock, and an in-memory database went on reporting `exclusive` after `locking_mode=NORMAL`.
+
 ### Holding the lock past commit
 
 Publication after commit is safe only if no one can read between them. This replay, on SQLite 3.46.1, shows the lock behavior the design relies on. It is not a run of the bundled library or of Handfest.
@@ -145,6 +152,8 @@ Run with SQLite 3.46.1, the content digest is the same on every line. The first 
 **Put the boundary into a synthetic receipt.** No checkpoint change, but it adds a decision that never happened to history and track records. Rejected.
 
 **Fold the ledger tip into the checkpoint's existing `receipt_hash`.** No new field, but the same field would mean two things and old records could not be told apart. Rejected.
+
+**Let the library transition accept `Disabled` as "no log to judge".** The present tail functions accept everything under it, so an uncovered or emptied log would become carried amounts unreported. Rejected. The refusal reuses `WitnessError::InvalidConfig`, which the same policy value already produces when it is invalid; a new `TransitionRefused` case would add a public variant for an argument that the command cannot pass.
 
 **Block the write-ahead-log build with altered SQLite header bytes.** A higher write version would make the file read-only for current writers too and would break the current header preflight. Rejected. FR-011 now allows that build's mode rewrite, so nothing needs blocking.
 
