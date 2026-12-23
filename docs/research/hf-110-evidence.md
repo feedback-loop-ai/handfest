@@ -603,7 +603,7 @@ All ran on a clean clone at `65d1e29`, the review packet check on the working tr
 | `scripts/check-hf110-prior-program.py`, four earlier programs | Exit 0 |
 | `scripts/check-review-packet.py` | Exit 1, as expected. See [below](#review-packet-of-hf-106) |
 
-Passed counts include the results that child processes print. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
+The passed counts of the four workspace suites are numbers of tests. Two tests start their own test binary again and print one more result each, which these counts leave out, so the sum of the printed `test result` lines is 2 higher: 1425 and 1444. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
 ### Failure seen on the way
 
@@ -908,6 +908,22 @@ Gates on a clean clone at the evidence revision:
 | `plugins/tests/test-hooks.sh`, `scripts/test-packaging.sh` with umask 022 | Exit 0. 40 and 14 passed |
 
 The one more passed test than at `900ed10` is the new one; every other test name is the same. The races ran as part of the four suites, and their counts were not taken again. The HF-108 capture block gave the same refusal and the same twelve parent steps. The document and section checks of the brief exit 0 with this revision, no file behind a line link of the brief, the P-256 record or the HF-901 record changed since `900ed10`, and the six helper cases each have a named pass. The earlier programs were not run again, since no program or script changed. Coverage was not measured again: no production line changed, and the test edits only add calls. The review packet check gave the same `passed=9 failed=1 not_verified=5`.
+
+### After the failed verification at `b78e3d2`
+
+`cargo test --workspace --locked` failed in the delivery checkout with 27 of the 28 tests of `p256_conformance`: `required fixture manifest.json: No such file or directory`. The fixture is committed and was there. The cause was the way the gates above were run, not the code. The clean clone used the `target` folder of the checkout and was then deleted. Cargo took its test programs as current for the checkout, and `p256_conformance` reads its fixtures through `CARGO_MANIFEST_DIR`, which is fixed at compile time. The test program held the path of the deleted clone.
+
+The results above stand: the clone was still there and its fresh files had been built when they ran. `cargo clean` removed the shared folder, and every gate ran again in the checkout itself at `b78e3d2`, with its own new `target`. No tracked file under `crates`, the manifests, the lock file or `scripts` changed, so the evidence revision stays.
+
+| Check | Result |
+| --- | --- |
+| Format, clippy with default and all features | Clean |
+| Core without default features: check, `thumbv7em-none-eabihf` check, clippy, tests | Clean, 282 passed |
+| `cargo test --workspace --locked`, memory (tmpfs) and disk (ext4) | Exit 0 twice. 1424 passed, 0 failed, 0 ignored in each, `p256_conformance` 28 of 28 |
+| The same with `--all-features` | Exit 0 twice. 1443 passed, 0 failed, 0 ignored in each |
+| `plugins/tests/test-hooks.sh`, `scripts/test-packaging.sh` with umask 022 | Exit 0. 40 and 14 passed |
+
+The test names of all four suites equal those of the clone. The six helper cases each passed again by name. A clone or copy needs a `target` folder of its own.
 
 ## Delivery on `d02429f`
 
