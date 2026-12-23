@@ -180,6 +180,23 @@ Run `hf-904-residual-correction-align-0691a16b` corrects the four [findings](spe
 
 **Paths.** The identifier and the statements are in `docs/guides/quickstart.md`, the cases and named trials in `plugins/tests/test-operator-placement.py` with builders in `plugins/tests/proof-operator.py`. All are in the manifest, which keeps its twenty-seven paths.
 
+#### Findings of the plan check at `d2cc1ed`
+
+The plan check of this run returned the change to design with two findings, one low and one informational, neither a security finding. No refusal is added or removed and no mechanism changes.
+
+| Finding | Design | Proof |
+| --- | --- | --- |
+| `closed-table-mounted-part-of-holder` (low) | The mount device rule already refuses a part of a link holder or program holder that is a mount point, or lies below one inside the holder, where it judges that mount. The two holder rows now read `by D: p v w` in the writable root and directory-above-a-root columns, and `not checked` for `p` only [through no mount that D judges](contracts/README.md#closed-table). | SC-021, the [D cases of `p`](quickstart.md#closed-table-trials) with their removal and control |
+| `guide-display-name-scope` (info) | The guide's sentence names what the display rules test: the shared directory's path and the given file name, not the names of entries. | SC-022, `sentence.staging-display` |
+
+**The ruling on `t` and `p`.** The recorded [finding at `30e66aa`](spec.md#findings-of-the-plan-check-at-30e66aa) says that the thing and a part of it stay `not checked` for those holders. That still holds for `t`, and for a part reached through no mount that D judges. Where D refuses a part, FR-020 and the same ruling's first sentence, that the table says what the checks do, require the cell to name it. This narrows the wording only there.
+
+**Same class in S3.** An entry that is no mount point but lies below one inside the shared directory is refused too, because T refuses the mount point. The definition of `as an entry that is no mount point` and example E2 now say so.
+
+**Observation.** The model in `.brokkr/state/hf904/design-0691a16b-2/` adds the mounted holder parts and the entries below a mount. Against the table of `d2cc1ed` it shows 88 differences, all in the `p` cells of the two holder rows. Against the corrected table it shows none. It makes no mount and is no evidence for the implementation.
+
+T054, T056 and T057 take up the sentence, the cases and the trial. Every changed path is already in the manifest.
+
 #### Proposed paths of the residual correction
 
 All other paths in the manifest exist on the starting revision.

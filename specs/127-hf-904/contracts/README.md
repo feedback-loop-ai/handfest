@@ -832,8 +832,8 @@ No cell rests on N, since no form of the table is a second hard link. The [guide
 A cell names the guards that refuse the forms it names, as the [case rules](../quickstart.md#closed-table-trials) build them. Where a case cannot be built so that one guard alone refuses it, the further guard is recorded with it as a [pair](../quickstart.md#recorded-pairs). Words after a form narrow it:
 
 - `that shows the link` is a view in which the link can be seen. The directory that holds a link always shows it. A view of a directory above it does not where the link lies on a filesystem mounted below that directory and the view leaves the mount out, as a bind mount that is not recursive does.
-- `through no mount that D judges` is a view that keeps its identity and is no mount that the mount device rule judges.
-- `as an entry that is no mount point` is a walked entry that the mount table does not list.
+- `through no mount that D judges` is a part, or a view that keeps its identity, that no mount which the mount device rule judges is or holds. A part of a link holder or program holder that is a mount point, or lies below one inside the holder, is so refused where the rule judges that mount.
+- `as an entry that is no mount point` is a walked entry that the mount table does not list and that lies below no listed point inside the shared directory.
 
 A file has no part, and a shared directory, a writable root and a directory above one are directories. Of a file row the forms `p` and `w` therefore have no instance, nor `t` where the place is one of those directories, and its `v` in S1 and P1 is a view of a directory above it.
 
@@ -845,9 +845,9 @@ A file has no part, and a shared directory, a writable root and a directory abov
 | Managed directory | refused by K: `t p a v w` | refused by K: `t p v w` | refused by W, T: `t p a` | refused by A: `t p a v w`; by D: `v w` | refused by A: `t p v w`; by D: `v w` | refused by M, D: `t p a` |
 | Other protected directory | refused by K: `t p a v`, and `w` of the unit directory; not checked: `w` of a listed file's directory | refused by K: `t p v`, and `w` of the unit directory; not checked: `w` of a listed file's directory | refused by W: `t a`, and `p` of the unit directory; by T: `t p a`; not checked: `p` of a listed file's directory as an entry that is no mount point | refused by A: `t p a v`, and `w` of the unit directory; by D: `v w`; not checked: `w` of a listed file's directory through no mount that D judges | refused by A: `t p v`, and `w` of the unit directory; by D: `v w`; not checked: `w` of a listed file's directory through no mount that D judges | refused by M, D: `t a`, and `p` of the unit directory; by D: `p` of a listed file's directory |
 | Listed private file | refused by K: `a v`; not checked: `t p w` | not checked | refused by W, T: `t a`; not checked: `p` | refused by A: `a v`; by D: `v`; not checked: `t p w` | not checked | refused by M, D: `t a`; not checked: `p` |
-| Link holder | refused by L: `t a`, and `v` that shows the link; not checked: `p w`, and `v` that does not show the link | not checked | refused by L: `t`, and `a` that shows the link; by T: `t p a`; not checked: `p`, and `a` that does not show the link, as an entry that is no mount point | refused by R: `t a v`; by D: `v w`; not checked: `p`, and `w` through no mount that D judges | refused by D: `v w`; not checked: `t p`, and `v w` through no mount that D judges | refused by D: `t p a` |
+| Link holder | refused by L: `t a`, and `v` that shows the link; not checked: `p w`, and `v` that does not show the link | not checked | refused by L: `t`, and `a` that shows the link; by T: `t p a`; not checked: `p`, and `a` that does not show the link, as an entry that is no mount point | refused by R: `t a v`; by D: `p v w`; not checked: `p w` through no mount that D judges | refused by D: `p v w`; not checked: `t`, and `p v w` through no mount that D judges | refused by D: `t p a` |
 | Program file | refused by K: `a v` of the CLI; not checked: other programs, and `t p w` | not checked | refused by W: `t a` of the CLI; by T: `t a`; not checked: other programs as an entry that is no mount point, and `p` | refused by G, R: `a v`; by D: `v`; not checked: `t p w` | not checked | refused by D: `t a`; not checked: `p` |
-| Program holder | refused by K: `t a v` of the CLI's; not checked: `p w`, and other programs' | not checked | refused by W: `t a` of the CLI's; by T: `t p a`; not checked: `p`, and other programs', as an entry that is no mount point | refused by G, R: `t a v`; by D: `v w`; not checked: `p`, and `w` through no mount that D judges | refused by D: `v w`; not checked: `t p`, and `v w` through no mount that D judges | refused by D: `t p a` |
+| Program holder | refused by K: `t a v` of the CLI's; not checked: `p w`, and other programs' | not checked | refused by W: `t a` of the CLI's; by T: `t p a`; not checked: `p`, and other programs', as an entry that is no mount point | refused by G, R: `t a v`; by D: `p v w`; not checked: `p w` through no mount that D judges | refused by D: `p v w`; not checked: `t`, and `p v w` through no mount that D judges | refused by D: `t p a` |
 
 **Without a mount table**, as on macOS
 
@@ -861,7 +861,7 @@ A file has no part, and a shared directory, a writable root and a directory abov
 | Program file | refused by K: `a v` of the CLI; not checked: other programs, and `t p w` | not checked | refused by W: `t a` of the CLI; not checked: other programs, and `p` | refused by G, R: `a v`; not checked: `t p w` | not checked | not checked |
 | Program holder | refused by K: `t a v` of the CLI's; not checked: `p w`, and other programs' | not checked | refused by W: `t a` of the CLI's; not checked: `p`, and other programs' | refused by G, R: `t a v`; not checked: `p w` | not checked | not checked |
 
-Where `/` is a link holder or a program holder, a part of it on another filesystem is not checked in any column, since `/` is no [holder for the mounts below it](#mount-device-rule), except where a rule refuses it: T refuses it as a mount point inside the shared directory on Linux, the staging walk refuses it as an entry on another device than the shared directory, and D refuses a mount of it that it judges where that filesystem also holds something compared.
+Where `/` is a link holder or a program holder, a part of it on another filesystem is not checked in any column, whatever a cell of those rows names, since `/` is no [holder for the mounts below it](#mount-device-rule), except where a rule refuses it: T refuses it as a mount point inside the shared directory on Linux, the staging walk refuses it as an entry on another device than the shared directory, and D refuses a mount of it that it judges where that filesystem also holds something compared.
 
 ### Guide statements and examples
 
@@ -877,7 +877,7 @@ The staging check refuses a shared directory that:
 2. is a view of a protected directory or of a directory above one, lies in a view of a protected directory, or is or lies in a view of a directory inside a home or the user unit directory (H, K);
 3. holds the `handfest` program that you confirmed, is its directory, or is a view of that directory or of one above it (K).
 
-Inside the shared directory it refuses a link (L), an entry on another device (`sentence.staging-device`), on Linux every mount point that the kernel's table lists (T), and an entry that is a listed private file or the confirmed program, a directory above one of them or above a protected directory, a protected directory, or anything inside a home or the user unit directory, also as a view (W) or a second hard link (W, N, `sentence.program-hard-link`, `sentence.listed-hard-link`). It also refuses names that the approver cannot display safely (`sentence.staging-display`).
+Inside the shared directory it refuses a link (L), an entry on another device (`sentence.staging-device`), on Linux every mount point that the kernel's table lists (T), and an entry that is a listed private file or the confirmed program, a directory above one of them or above a protected directory, a protected directory, or anything inside a home or the user unit directory, also as a view (W) or a second hard link (W, N, `sentence.program-hard-link`, `sentence.listed-hard-link`). The check also refuses a path of the shared directory, or a file name that you give it, that the approver cannot display safely. It does not test the names of the entries for that (`sentence.staging-display`).
 
 Placement refuses a writable root that:
 
@@ -896,7 +896,7 @@ Placement also refuses when no private file is listed and when one does not reso
 | ID | Example |
 | --- | --- |
 | E1 | Without a mount table, as on macOS: a mount below a writable root, and a writable root that is a view holding something protected without matching it. |
-| E2 | A program other than the confirmed CLI, or the directory that holds it, as the shared directory or as an entry inside it that is no mount point. |
+| E2 | A program other than the confirmed CLI, or the directory that holds it, as the shared directory or as an entry inside it that is no mount point and lies below none there. |
 | E3 | A view of a part of the directory of a listed private file that holds no listed file, as the shared directory, and without a mount table also inside it and as a writable root. |
 | E4 | A change made after the check, also by another account, and a mount that only another mount namespace sees, such as that of a container or sandbox that the client starts. |
 | E5 | A view that keeps neither identity nor device, such as an overlay, FUSE or network mount of a home, a private directory or a program. |

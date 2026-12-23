@@ -250,3 +250,16 @@ K keeps `adoption.staging.private` and the walked entry comparison prints `adopt
 **Sentences without a cell.** Each gets a named trial. Dropping the sentences would hide real refusals from the operator. Adding table rows for devices, names and tables would change the rows that the operator fixed.
 
 **Observation.** The model in `.brokkr/state/hf904/design-0691a16b/`, not product code, holds the designed rules with supplied identities, device numbers and tables on disposable directories, and makes no mount. `cases.py` reads both tables from the contract and evaluated 3170 placements in the 76 cells that have any, with no difference, and verified the recorded pairs. `trials.py`, `mounts.py` and `sentences.py` run the listed removals of the protected directory, mount device, placement matrix and sentence trials, with no difference. Run against the table of the starting revision, `cases.py` reports the link holder views of L and the missing D cells that the plan check found. The model encodes the design and not an implementation, so a fault shared by its rules and the table would not show.
+
+## Decisions on the findings at `d2cc1ed`
+
+These serve the two [findings of the plan check at `d2cc1ed`](plan.md#findings-of-the-plan-check-at-d2cc1ed). [Interfaces](contracts/README.md#closed-table) · [Proof](quickstart.md#closed-table-trials)
+
+**Mounted parts of a holder.** Name D in the four cells for `p` and keep `not checked` for a part that no judged mount is or holds. The cost is eight more data cases in the placement module and a longer cell. The check is unchanged.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Keep the cells and state the refusal in one sentence under the table, as for `/` | Shorter. The cells would still mark as not checked a form that D refuses, which FR-020 forbids. |
+| Exempt the parts of a holder from D to keep the old cells | Removes a refusal that the guide states and reopens the filesystem-below-a-holder finding. |
+
+**Names that cannot be displayed.** Narrow the sentence to the two operands that the published check tests. Testing every entry name would be a new refusal that no finding or requirement asks for.
