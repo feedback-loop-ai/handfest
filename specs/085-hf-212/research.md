@@ -29,6 +29,10 @@ Capture comes after the commit. A disk that stops accepting records therefore co
 | Audit already reconciles counters and authenticates revocations in one snapshot | `reconcile` in `crates/handfest-ledger/src/reconcile.rs`, `run_full_audit_with` in `audit.rs` |
 | Replay cannot use `list_receipts` plus a second read | `crates/handfest-ledger/src/sqlite_read.rs`: each call takes its own snapshot |
 | The digest keeps an absent total apart from zero | sum presence in `crates/handfest-core/src/gate/evaluation/quota.rs` and `receipt/evidence.rs` |
+| A trust policy rules only on what the grants permit | `authorize_v2_admitting` in `crates/handfest-core/src/gate.rs` calls the policy only after the evaluation succeeded |
+| No receipt commits which policy or tenant refused | `docs/reference/decision-receipts.md`, "What a `TrustPolicy` receipt shows" |
+| A multi-tenant policy and a single-tenant one can be told apart without a core change | `TrustPolicy::bind` in `crates/handfest-core/src/trust.rs` returns `TenantRequired` or `TenantForbidden`, and the policy is `Clone` |
+| Coverage reports a known zero for a sum that was not carried | `describe_coverage` in `crates/handfest-ledger/src/reconcile.rs` |
 | Only revocations naming a chain mandate or a `from`/`to` key are consulted | `check_chain_revocations_observed` in `crates/handfest-core/src/revocation.rs` |
 | Stored before supplied, in file order, gives the live selection | `RevocationSnapshot::select_admitted`: only a strictly earlier cutoff replaces |
 
@@ -47,6 +51,9 @@ Capture comes after the commit. A disk that stops accepting records therefore co
 | Check | Replay each record once at capture time | A second evaluation on every decision, with new ways to refuse |
 | Binding | A salted commitment for each value in the record | Nothing in the ledger holds it, so an editor replaces both |
 | Trust | Believe the trust choice the record states | An editor then claims any policy |
+| Report | Name only the policy identity of a reproduced entry | A permit moved between two accepted tenants of one policy would report the same choice |
+| Library | A stored reason as an argument of `replay_receipt` | It replays against a held receipt; no shipped command prints a stored reason, and a host with a ledger has `replay_ledger`, which compares it |
+| Document check | Require each command list as one exact line | HF-904 adds a command to the same lines, so the merged list would fail though it is true |
 | Verification | Keep verifier settings, such as a relying party, in the record | An editor could relax the check |
 | Carried sums | Report reproduced with a warning | The limit was judged against a number no receipt shows |
 
@@ -69,4 +76,5 @@ Capture comes after the commit. A disk that stops accepting records therefore co
 | An evaluator change makes old records mismatch | A frozen record and receipt fixture of each kind; a change that alters them must raise the record version |
 | A record discloses more than the decision read | Revocations filtered to the chain; only inputs have members; canary test |
 | Replay leaks content through an error text | Replay errors are codes; ledger and parser texts are never copied into a report or line |
+| A page names too few commands or links the wrong lines after a merge | The document check looks for `replay` in each list and for the code at both ends of the `write.rs` link |
 | Files grow past the house limits | New modules; `engine.rs`, `write.rs` and the program files get small additions only |

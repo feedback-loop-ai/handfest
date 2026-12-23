@@ -88,7 +88,7 @@ Rows of `facts` (by field), `usage` (by mandate) and `sums` (by unit, then field
 | Sums in one row | 256 |
 | JSON depth | 6 |
 
-A valid trust policy holds no raw control character but tab, line feed and carriage return, so its 1,048,576 bytes escape to at most 2 MiB; the chain, facts and definition fit beside it. The bounds apply to writing and reading alike; a decision over one is not captured (`capture_record_too_large`). The reader takes at most one byte past the size limit. A test captures a policy of exactly `MAX_TRUST_POLICY_BYTES`.
+A valid trust policy holds no raw control character but tab, line feed and carriage return, so its 1,048,576 bytes escape to at most 2 MiB; the chain, facts and definition fit beside it. The bounds apply to writing and reading alike; a decision over one is not captured (`capture_record_too_large`). A version 1 record past the depth bound reads as `too_large`. The `schema` of another version is read at the parser's default depth, so that a later, deeper format is `unsupported_version` and not unreadable. The reader takes at most one byte past the size limit. A test captures a policy of exactly `MAX_TRUST_POLICY_BYTES`.
 
 ### Capture state
 
@@ -96,6 +96,7 @@ A valid trust policy holds no raw control character but tab, line feed and carri
 | --- | --- | --- |
 | `Capture` | Record directory, chain envelope handle, supplied revocation envelopes, optional policy bytes and tenant with the binding made from them, denial failure reporter | Building it fails if the bytes do not bind. Its `Debug` shows no content |
 | `ChainEnvelopes` | Shared, replaceable list of signed mandates | Replaced together with the verified chain on reload |
+| `AcceptedTrust` (replay) | Whether unpinned is accepted, and the accepted bindings | Made from the auditor's flags or by a library host, never from a record. A recorded policy choice is accepted only if its binding equals one of them |
 | `DecisionReads` (ledger) | Usage snapshot, authenticated stored revocations, previous receipt hash | Returned with the ruling of the transaction that read them, and only when that call succeeds; the ledger keeps none. Its `Debug` shows no content |
 
 ### Guards at capture
@@ -116,8 +117,9 @@ A record is written only if all hold; otherwise `capture_inputs_unavailable`:
 | Opening a record name | Looked at without following links: anything but a regular file, a link to one included, is `not_a_regular_file`. It is then opened without blocking and the opened file is checked again, as `load_policy_bytes` in `crates/handfest-pep/src/trust.rs` does, so that a FIFO cannot stall replay or capture. A link put there between the two steps is followed, which gives whoever can do that nothing they could not write into the file |
 | Temporary name | `.<process id>-<counter>.partial`, created only if new; a taken name is skipped to the next counter, at most 1024 times |
 | Directory | Exists, is a directory and not a link (looked at without a trailing separator), mode `& 0o077 == 0`; checked at start and before each write |
-| Probe at start | A temporary file is created, synced, linked to a second temporary name and both are removed, so that a read-only directory or a filesystem without hard links refuses the start before any charge |
+| Probe, at start only | A temporary file is created, synced, linked to a second temporary name and both are removed, so that a read-only directory or a filesystem without hard links refuses the start before any charge |
 | File mode | `0600` from creation, also under a permissive mask |
+| Publication | The temporary file is linked to the final name with no earlier look; the link itself finds a name that is taken |
 | Existing final name | A regular file with identical bytes, opened by the rule above, is synced, with the directory, and counts as written; anything else, a link included, is a write failure |
 | Deletion | Never by Handfest, except its own temporary file |
 
@@ -125,7 +127,7 @@ A process that dies between creation and link leaves a `.partial` file. It is co
 
 ### Replay entry
 
-For each ledger entry the snapshot returns its position, the verified receipt, the stored reason, and the prior usage of the receipt's mandates built from the carried totals and earlier receipts. A call row is present where calls were carried or a permit preceded; a sum is present where it was carried or charged. Beside the entries it returns the mandates with a version 1 permit and the number of stored sums that receipts cannot reconstruct.
+For each ledger entry the snapshot returns its position, the verified receipt, the stored reason, and the prior usage of the receipt's mandates built from the carried totals and earlier receipts. A call row is present where calls were carried or a permit preceded; a sum is present where it was carried or charged. A carried call count is present only above zero. A carried sum is present only where the mandate has a version 1 permit and coverage gives a carried amount: for a sum that no row carried under any other mandate, coverage reports a known zero, which is not a row. Beside the entries it returns the mandates with a version 1 permit and the number of stored sums that receipts cannot reconstruct.
 
 ### Precedence
 

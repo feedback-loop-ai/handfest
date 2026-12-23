@@ -58,7 +58,7 @@ handfest replay --ledger <PATH> --records <DIR>
 | Records directory | Listed, then read by name, never written; no permission requirement |
 | Trust files | Loaded once, before the ledger, under the size and file-kind limits of `--trust-policy` |
 
-The names are listed before the ledger snapshot is taken and each record is opened after it, so a decision captured during the run has either no name in the list or an entry in the snapshot.
+The names are listed before the ledger snapshot is taken and each record is opened after it, so a decision captured during the run has either no name in the list or an entry in the snapshot. With `--receipt` too, a record without an entry is one that the list holds: a name that appears after the listing is never called `record_without_entry`.
 
 Output is one JSON document on `stdout`:
 
@@ -76,7 +76,7 @@ Output is one JSON document on `stdout`:
 }
 ```
 
-`scope` is `ledger` or `entry`. `position` is absent for a record without an entry. `trust` appears only on `reproduced` and is `unpinned` or the policy identity. `order` is `verified` when the audit passed. `charges` and `totals` are `verified` only when every replayed entry is reproduced; `totals` is then `carried_unreconstructed` where some carried sums cannot be rebuilt. In `entry` scope all three speak for that entry only. A run with a run cause has empty `entries`, those three `not_verified` and a `cause` member beside `result`.
+`scope` is `ledger` or `entry`. `position` is absent for a record without an entry. `trust` appears only on `reproduced` and is `unpinned` or the policy identity. Under a multi-tenant policy the entry also has `"tenant":"<ID>"`, the tenant the record states, which is one the auditor named; otherwise `tenant` is absent. No other policy content is shown. `order` is `verified` when the audit passed. `charges` and `totals` are `verified` only when every replayed entry is reproduced; `totals` is then `carried_unreconstructed` where some carried sums cannot be rebuilt. In `entry` scope all three speak for that entry only. A run with a run cause has empty `entries`, those three `not_verified` and a `cause` member beside `result`.
 
 | Result | Exit |
 | --- | --- |
@@ -91,11 +91,25 @@ Output is one JSON document on `stdout`:
 
 The run takes the first of `mismatch`, `unreadable`, `unsupported_version`, `insufficient_commitments`, `incomplete`, `reproduced` that any entry or the run has. Exit 0 and `"result":"reproduced"` need at least one entry and every entry reproduced.
 
-A trust refusal prints `{"error":"replay_config_failed","code":C,"path":P}` on `stderr`, with a `TrustConfigError` code and no file content.
+#### Trust refusals
+
+A trust refusal ends the run with exit 1, empty `stdout` and one line on `stderr`, `{"error":"replay_config_failed","code":C,"path":P}`. `C` is a `TrustConfigError` code. `P` is the policy path as given, and the member is absent where no one file is at fault. The line has no message and no file content.
+
+| Refusal | Code | `path` |
+| --- | --- | --- |
+| A `--tenant` value that is not a tenant name | `trust_tenant_invalid` | absent |
+| A policy that cannot be read, or is not a regular file | `trust_policy_unreadable` | present |
+| A policy over `MAX_TRUST_POLICY_BYTES` | `trust_policy_too_large` | present |
+| A policy of another schema version | `trust_policy_version` | present |
+| Any other invalid policy | `trust_policy_invalid` | present |
+| A multi-tenant policy and no `--tenant` | `trust_tenant_required` | present |
+| A `--tenant` and no multi-tenant policy among the accepted ones | `trust_tenant_forbidden` | absent |
+
+Every `--tenant` value is checked first, then each policy in the order given, then the rule on unused tenants. The first refusal ends the run. A repeated policy or tenant counts once. A single-tenant policy named beside a multi-tenant one is bound without a tenant. A `--tenant` without `--accept-trust-policy`, and a `--receipt` that is not a hash, are usage errors with exit 2.
 
 ### Causes
 
-Comparisons run in this order and the first failure names the cause.
+Comparisons run in this order and the first failure names the cause. A record moved to another trust choice that the auditor accepts stays reproduced where that choice gives the same receipt and reason, as a permit that both admit does. A policy refusal moved to another choice gives `receipt_differs` where the other one does not refuse and `reason_differs` where it does, another tenant of the same policy included.
 
 | Cause | Meaning |
 | --- | --- |
@@ -129,9 +143,11 @@ All items of `handfest_pep` below are proposed.
 | `Capture`, `ChainEnvelopes`, `CaptureFailure`, `PepError::Capture` | Installed with `GateEngine::with_capture`, which needs a `DecisionReadsLedger`; a host with its own ledger backend implements it first. The reporter of failed denial records is required at construction |
 | `profiled_record(...)` | Record bytes of one profiled decision from the signed envelopes, definition bytes, blinding bytes, `ProfiledInputs`, receipt and verifier; writes nothing |
 | `RecordStore`, `DirectoryRecords` | Listing, reading and the owner-only publication |
-| `replay_receipt(record_bytes, receipt, verifier, accepted)` | `Result<ReproducedReceipt, ReplayFailure>` for one record against a held receipt. Its type says nothing of order, reason, totals or a ledger |
+| `AcceptedTrust` | Whether unpinned is accepted, and the accepted `TrustBinding`s |
+| `replay_receipt(record_bytes, receipt, verifier, accepted)` | `Result<ReproducedReceipt, ReplayFailure>` for one record against a held receipt. Its type says nothing of order, reason, totals or a ledger. A code 29 receipt commits no policy, tenant or cause, and this call compares no reason: success shows that the accepted choice the record states refuses with this receipt, not that it is the one that refused |
 | `replay_ledger(...)` | The command's report; default registry only |
 | `resolve_trust_inputs(flags)` | As `resolve_trust_mode`, also returning the bytes and tenant it bound |
+| `load_accepted_trust(policies, tenants, unpinned)` | `AcceptedTrust` from the replay flags: each file read once, then bound as under [Trust refusals](#trust-refusals). A refusal carries the `TrustConfigError` and the path, if one file is at fault |
 
 `handfest_ledger` gains:
 

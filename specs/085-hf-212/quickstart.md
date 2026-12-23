@@ -26,8 +26,9 @@ handfest replay --ledger ledger.sqlite --records records --accept-unpinned
 
 ## Expected results
 
-* The tests and both document checks pass; no test is ignored.
+* The tests and both document checks pass; no test is ignored. The HF-212 check fails if `replay` leaves a command list, if an architecture page loses its replay sentence or if the `write.rs` link of `specs/architecture.md` moves off its code.
 * `check` prints the same JSON as without `--capture`, and `records` holds one `0600` file named by the receipt hash.
 * `replay` exits 0 with `"result":"reproduced"`, `order`, `charges` and `totals` `verified` and `checkpoint` `not_checked`.
+* `replay` with `--tenant` and no `--accept-trust-policy` is a usage error and exits 2.
 * After a request value in the record, such as `resource_id`, or a fact that the decision read is changed, `replay` exits 10. A change to a fact that the decision did not read changes nothing. This example supplies no facts.
 * After a whole chain envelope is replaced by `{"redacted":true}`, `replay` exits 12. After the record is removed, it exits 11.

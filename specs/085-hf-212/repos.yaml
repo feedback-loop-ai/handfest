@@ -48,5 +48,9 @@
   "docs/reference/decision-receipts.md",
   "docs/security-model.md",
   "docs/status.md",
+  "ARCHITECTURE.md",
+  "specs/architecture.md",
+  "packaging/README.md",
+  "plugins/README.md",
   "scripts/check-hf212-documents.py"
 ]}]}
