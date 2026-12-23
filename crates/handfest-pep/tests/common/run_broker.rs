@@ -3,6 +3,7 @@
 //! Included by path beside the modules of the example and `common/resource_gate.rs`.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -94,13 +95,21 @@ impl Ask {
 
     pub(crate) fn claiming(mut self, claims: &[(&str, &str)]) -> Self {
         let owned = |(key, value): &(&str, &str)| ((*key).into(), (*value).into());
-        self.request.claims = claims.iter().map(owned).collect();
+        self.request = Request {
+            claims: claims.iter().map(owned).collect(),
+            ..self.request
+        };
         self
     }
 
     pub(crate) fn ids(&self) -> Vec<MandateId> {
         let id = |grant: &SignedMandate| MandateId::sha256(grant.canonical_words.as_bytes());
         self.grants.iter().map(id).collect()
+    }
+
+    /// Every grant of the chain, as a permit charges them.
+    pub(crate) fn charges(&self) -> BTreeSet<MandateId> {
+        self.ids().into_iter().collect()
     }
 }
 
@@ -210,7 +219,7 @@ impl Stand {
         let [decision] = &found.recorded[..] else {
             panic!("{} rows", found.recorded.len());
         };
-        assert_eq!(charged(decision), ask.ids());
+        assert_eq!(charged(decision), ask.charges());
         found.reply.unwrap()
     }
 
@@ -225,7 +234,7 @@ impl Stand {
         };
         assert_eq!(decision.reason(), Some(reason));
         assert_eq!(denied(decision), Some(code));
-        assert_eq!(charged(decision), []);
+        assert!(charged(decision).is_empty());
         assert!(!found.store_changed);
         assert!(!found.steps.contains(&Step::Change));
         found
@@ -255,7 +264,7 @@ pub(crate) fn denied(decision: &RecordedDecision) -> Option<u8> {
 
 /// The grants that a decision charged, each with exactly one call.
 #[track_caller]
-pub(crate) fn charged(decision: &RecordedDecision) -> Vec<MandateId> {
+pub(crate) fn charged(decision: &RecordedDecision) -> BTreeSet<MandateId> {
     let charges = receipt(decision).charges();
     assert!(charges.iter().all(|charge| charge.calls() == 1));
     charges.iter().map(|charge| charge.mandate_id()).collect()
