@@ -72,9 +72,9 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
             .map(|ruling| (ruling.verdict, ruling.receipt))
     }
 
-    /// The one evaluation transaction: authenticates every stored revocation, rules on `eval`,
-    /// under `binding` when there is one, records the receipt with its reason and applies the
-    /// receipt's own charges.
+    /// The one transaction of the `evaluate_and_record` calls: authenticates every stored
+    /// revocation, rules on `eval`, under `binding` when there is one, records the receipt with its
+    /// reason and applies the receipt's own charges. The methods of a resource gate have their own.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,

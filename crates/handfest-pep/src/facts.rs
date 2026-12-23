@@ -44,7 +44,9 @@ impl std::error::Error for FactsUnavailable {}
 ///
 /// Take each value from state the server controls and never from the caller, name the source you
 /// authenticated, and bind the value to the resource you read it for. A lookup must change nothing
-/// and reveal nothing to the caller: the signed grant terms are judged only after it.
+/// and reveal nothing to the caller: [`decide_profiled`] judges the signed grant terms only after
+/// it, and a [`ResourceGate`](crate::ResourceGate) judges `ALLOW` and `ON` before it and conditions
+/// and limits after it.
 ///
 /// ```
 /// use handfest_core::ast::Scalar;
@@ -130,15 +132,7 @@ pub fn decide_profiled<P: FactProvider + ?Sized, C: Clock + ?Sized>(
     if let Some(decision) = refuse_before_observations(resolved, &first) {
         return ProfiledEvaluation { decision, facts };
     }
-    let fields: Vec<_> = resolved.required_fields().collect();
-    let query = FactQuery {
-        request,
-        profile: resolved.reference(),
-        fields: &fields,
-    };
-    facts = provider
-        .observe(&query)
-        .unwrap_or_else(|FactsUnavailable| all_unknown(&fields));
+    facts = observe_required(resolved, request, provider);
     let second = inputs(request, &facts, &state, clock.now_unix());
     let decision = authorize_profiled_v2(resolved, &second);
     ProfiledEvaluation { decision, facts }
@@ -159,6 +153,23 @@ fn inputs<'a>(
         blinding: state.blinding,
         now,
     }
+}
+
+/// Asks `provider` once for the fields the grants need. If it fails, each of them is unknown.
+pub(crate) fn observe_required<P: FactProvider + ?Sized>(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    provider: &mut P,
+) -> ProfileFacts {
+    let fields: Vec<_> = resolved.required_fields().collect();
+    let query = FactQuery {
+        request,
+        profile: resolved.reference(),
+        fields: &fields,
+    };
+    provider
+        .observe(&query)
+        .unwrap_or_else(|FactsUnavailable| all_unknown(&fields))
 }
 
 fn all_unknown(fields: &[&str]) -> ProfileFacts {
