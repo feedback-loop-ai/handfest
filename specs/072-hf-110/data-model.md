@@ -258,6 +258,8 @@ A mark after a commit error records that the entry was read back, not that it is
 
 This covers denials, batched permits below the threshold, unwitnessed permits and revocations, the transition and the creation of an empty layout. They commit in the normal locking mode. T002 decides which of two designs is built, by failing in turn each sync that such a `COMMIT` makes on the bundled SQLite, for a row insert and for the layout change, and reading the file from a new connection.
 
+The stopped delivery run observed that [no failed commit persists](research.md#observed-on-sqlite-3541) on the bundled build, so this delivery builds the first row. The second stays for a base where the observation differs.
+
 | T002 result | Design |
 | --- | --- |
 | No failed commit persists | The present commit path. No type, code or message is added |

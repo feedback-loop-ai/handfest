@@ -4,6 +4,8 @@
 
 Before any product edit, observe every row of this table, whatever its ids run to, on the bundled SQLite 3.54.1, with a disposable probe under `.brokkr/state/hf110` built on the workspace's `rusqlite` 0.41.1, on disposable files. Record the probe, the library version it prints and its output in `docs/research/hf-110-evidence.md`. The replays in [research](research.md) ran on SQLite 3.46.1 and are not observations of the bundled build. That ledgers written by the old and new SQLite open in both directions, which the operator has seen, replaces no row. A SQLite assumption that fails returns to design.
 
+The stopped delivery run made these observations on 23 December 2026 and [recorded them](../../docs/research/hf-110-evidence.md#t002-assumptions-on-sqlite-3541). Every row held or was observed, and S7 is now worded as observed. T002 records its result against that wording and measures again only a row whose wording, SQLite version or filesystem has changed.
+
 | Id | Assumption the design relies on | Used by |
 | --- | --- | --- |
 | S1 | `PRAGMA locking_mode = EXCLUSIVE`, set inside the transaction, keeps the write lock past `COMMIT`; a second connection, a read-only one included, is refused until `NORMAL` and one read, or until the connection closes. In the normal mode an open connection with no transaction holds no lock. On an in-memory database both statements run, though it goes on reporting `exclusive`, and the next transaction works | Publication under the lock, a failed lock release, `revoke` opening before its signer |
@@ -26,9 +28,9 @@ Two calls outside SQLite are confirmed in the same step, and a failure changes o
 
 This is the proof procedure for the implementation. None of the new tests or scripts exists yet and no command below has been run for this change. Use the toolchain pinned by `rust-toolchain.toml`, a clean disposable checkout, the locked dependencies and local test data. No live witness, signature device, service or publication is used.
 
-Freeze the old fixtures before editing product code. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `a5c4eb9`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. Commit the generator source and new digests. Commit no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
+The stopped run froze the old fixtures at `94a8248`, before any product edit. Check them with their [digest list](../../crates/handfest-ledger/tests/fixtures/hf110/SHA256SUMS) and do not write them again. They were made as follows. Copy `calls.sqlite`, `sum.sqlite` and `both.sqlite` from the [C5 folder](../../.brokkr/state/tasks/handfest-roadmap/HF-110-C5/README.md), after its `SHA256SUMS` check, into `crates/handfest-ledger/tests/fixtures/hf110/`. Produce `v1_empty`, `v1_calls`, `v1_sum`, `v1_revoked` (revocations only, no receipt) and the two checkpoint logs with a disposable program built at `a5c4eb9`, using fixed requests, a test mock witness and fictional amounts. `v1_sum` records, in order, a permit, a revocation, a second permit and a denial, with sum totals and a real test-key signature. The generator also copies that ledger after its first permit, as `v1_sum_before_revocation`; the older log is the first line of the `v1_sum` log, so it needs no file. `v1_revoked` holds two revocations. Each checkpoint log covers every permit and revocation of its ledger, so that removing its last lines in a copy gives the uncovered cases. The generator source and digests are committed, and no private key. Tests work only on copies; the write-ahead-log cases switch a copy's mode inside the test.
 
-The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `a5c4eb9`, `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. The last two lock `libsqlite3-sys` 0.30.1. Fetch their locked dependencies beforehand. If one cannot be built, report SC-009 as unverified for it.
+The C5 folder is ignored local state, so another checkout needs a copy. The prior-program check builds `a5c4eb9`, whose product source is that of the planning revision, `77b81c18d` and `04f08b8`, each with its own lock file and toolchain file. The last two lock `libsqlite3-sys` 0.30.1. Fetch their locked dependencies beforehand. If one cannot be built, report SC-009 as unverified for it.
 
 Record the pre-change inventory of test names and results so that changed expectations can be reviewed against it.
 
@@ -356,6 +358,39 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 | Count a staged path that cannot be examined as absent | `log_files::tests::unexaminable_staged_path_is_a_storage_error` |
 | Accept an empty log path in repair or in the audit function | `empty_log_path_is_refused` |
 
+### Published pages and the product brief
+
+The product brief and `specs/architecture.md` are corrected with the pages. The checks are HF-101's own [document check](../063-hf-101/quickstart.md#document-check) and section check, copied from its quickstart into scratch files; nothing of that change is edited.
+
+```sh
+set -euo pipefail
+mkdir -p .brokkr/state/hf110
+scratch=$(mktemp -d .brokkr/state/hf110/pages.XXXXXX)
+evidence=$(grep -oE 'main revision `[0-9a-f]{40}`' docs/product-brief.md | grep -oE '[0-9a-f]{40}')
+git merge-base --is-ancestor "$evidence" HEAD
+git diff --exit-code "$evidence" HEAD -- crates Cargo.toml Cargo.lock scripts
+# The check block with the new revision, run with no index edition.
+awk '/^## Document check/{f=1} f && /^```bash/{g=1;next} g && /^```/{exit} g' \
+    specs/063-hf-101/quickstart.md |
+    awk "/<<'PY'/{p=1;next} /^PY\$/{p=0} p" |
+    sed "s/^REVISION = .*/REVISION = \"$evidence\"/" > "$scratch/document.py"
+test -s "$scratch/document.py"
+python3 -I "$scratch/document.py"
+awk '/^The section check below/{f=1} f && /^```bash/{g=1;next} g && /^```/{exit} g' \
+    specs/063-hf-101/quickstart.md > "$scratch/section.sh"
+test -s "$scratch/section.sh"
+bash "$scratch/section.sh"
+# Each line-anchored link of the brief, with the lines it now points at.
+grep -oE '\.\./[^)# ]+#L[0-9]+(-L[0-9]+)?' docs/product-brief.md | sort -u |
+    while IFS='#' read -r file span; do
+        first=${span%%-*}; last=${span##*-}
+        printf '== %s#%s\n' "$file" "$span"
+        sed -n "${first#L},${last#L}p" "docs/$file"
+    done
+```
+
+The document check needs Python 3.11 or newer with markdown-it-py 3.x. It must print its matrix line and exit 0, and the section check must exit 0. A reader confirms that each printed range still shows what its sentence claims, and that no revision header names an older commit. The inventory half of the document check needs the seven recorded index editions, which this checkout does not hold, and no milestone membership changes; report that half unverified.
+
 Review the integration commit itself and record the result in `docs/research/hf-110-evidence.md`.
 
 ```sh
@@ -392,6 +427,7 @@ git diff 238033ed6^2 238033ed6 -- crates/handfest-core/src/revocation.rs
 - A ledger name of 162 bytes completes every witnessed step and a host's log name of 180 a witnessed write; 163 and 181 refuse before commit with rows, log and directory listing unchanged.
 - No file beside the log has a permission bit that the log lacks, one with a list not ruled out has no group or other bit, and an unreadable one refuses until its mode is restored.
 - No existing test, assertion or timeout is removed, relaxed, ignored, serialized or retried; every restated expectation is listed with its reason.
-- All gates pass. A failure is reported with its output. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
+- The brief, the status matrix, the security model, both architecture pages and the command reference state the delivered behavior at one evidence revision; HF-101's document and section checks pass, and every HF-907 and HF-911 note is still in place.
+- All gates pass. A failure is reported with its output and its owner. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
 Not covered: a change of a file's owner between accounts; a real failure to set a file's mode; access lists on macOS, NFSv4 and other network or stacked filesystems, and mandatory access control labels; programs built from `ea58445`, `60f105e`, `631936b` and the revisions between `4400ae3` and the planning revision, whose old statements are only replayed as raw SQL; real OpenTimestamps confirmation; Windows execution; and correctness of carried amounts.

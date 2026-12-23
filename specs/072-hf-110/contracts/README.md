@@ -218,7 +218,7 @@ It also states, under the same heading:
 
 ### Commit errors without a checkpoint
 
-These outcomes exist only if T002 shows that the bundled SQLite can report a commit error for a persisted write in the normal locking mode ([rule](../data-model.md#a-commit-error-where-no-checkpoint-is-anchored)). They apply to writes that anchor no checkpoint and to the transition. The library returns `LedgerError::CommitUnconfirmed` with these messages:
+These outcomes exist only if T002 shows that the bundled SQLite can report a commit error for a persisted write in the normal locking mode ([rule](../data-model.md#a-commit-error-where-no-checkpoint-is-anchored)). On the planning revision's SQLite 3.54.1 it [showed none](../research.md#observed-on-sqlite-3541), so this delivery adds none of them. They apply to writes that anchor no checkpoint and to the transition. The library returns `LedgerError::CommitUnconfirmed` with these messages:
 
 ```
 the commit reported an error but the write is in the ledger; durability is not confirmed; check with handfest audit
@@ -338,8 +338,8 @@ Writing the ledger file and its directory is the authority to transition and to 
 | v1 ledger | New programs | Read-only audit and verify work. Every write is refused until transition. |
 | v1 ledger | Transition | Rows, hashes, links, sequence numbers, revocations and counters are preserved. |
 | v2 ledger in rollback mode | Earlier rollback-journal programs | Refused on read and write, file unchanged. |
-| v2 ledger | Build `04f08b8` | Refused with no receipt, revocation, counter, row or schema change; the journal mode is rewritten. Read-only audit refuses until a current writer has opened the file. |
-| v2 ledger left by `04f08b8` | Earlier rollback-journal programs, before any current writer | Refused with no receipt, revocation, counter, row or schema change. Their `open` first restores rollback mode, which FR-011 allows. `open_existing`, where present, reads the layout first. Later refusals leave the file unchanged. |
+| v2 ledger | Build `04f08b8` | Refused with no receipt, revocation, counter, row or schema change. The file's database header changes: the journal versions, the change counter, the version-valid-for number and the writer version. Read-only audit refuses until a current writer has opened the file. |
+| v2 ledger left by `04f08b8` | Earlier rollback-journal programs, before any current writer | Refused with no receipt, revocation, counter, row or schema change. Their `open` first restores rollback mode, which FR-011 allows; the other header fields need not return. `open_existing`, where present, reads the layout first. Later refusals leave the file unchanged. |
 | v2 ledger held open by `04f08b8` | New programs | Writers get a storage error until that program closes. |
 | v1 ledger in write-ahead-log mode | New programs | Writers refuse unchanged; transition restores the mode and proceeds; read-only audit refuses as at the planning revision. |
 | Pre-revocation ledger | New programs | Refused by writers, audit and transition, bytes unchanged. A hot rollback journal is recovered first by SQLite. |
@@ -365,9 +365,9 @@ Writing the ledger file and its directory is the authority to transition and to 
 
 There is no downgrade and no automatic transition. Upgrading stops every agent that uses a v1 ledger until the operator runs the command. Eight pages give a build or install step, and each carries the sentence below above the first one. A test reads all eight. In the seven Markdown pages it requires the sentence before the first line containing `cargo build`, `cargo install` or `README.md#install`. In the HTML page it requires the same sentence, with the command in a `code` element in place of the backticks, before the heading `<h2>Debian / Ubuntu (APT)</h2>`, which opens the first install recipe. The packaging test reads both recipes of that page by heading, so their headings and blocks stay unchanged.
 
-| Page | First such line at the planning revision |
+| Page | First such line at the planning revision `d02429f` |
 | --- | --- |
-| `README.md` | 43, `cargo build` in the install section |
+| `README.md` | 45, `cargo build` in the install section |
 | `docs/guides/quickstart.md` | 13, `cargo install` |
 | `docs/guides/folder.md` | 7, the `README.md#install` link |
 | `plugins/README.md` | 7, `cargo build` in the prerequisites block |

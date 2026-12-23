@@ -4,7 +4,7 @@
 
 Record v2 frames in a new table, keep v1 history frozen beside it, commit the boundary and the refusal text in a ledger hash chain, and let checkpoints commit to that chain's tip. Move the old table names out of the way. Stage each checkpoint beside the log and append it only after the commit, under the same lock. Refuse witnessed writes while a staged record is left over, until a repair command resolves it. Keep every published record that is the first to cover a revocation, and every record that repair publishes, as a copy beside the log, also for the records a v1 log holds at the transition, and refuse witnessed work while the log lacks one. Keep the audit's strict tail refusal, apply it to the transition and report the covered position with it. Try the longest name beside the log before a write commits, and give each new file the log's access and never more. [Plan](plan.md) · [Data](data-model.md)
 
-The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below, and again at `a5c4eb9`, where the one change in the ledger's shipping source is the spelling of the read-only check in `sqlite.rs`:
+The evidence is in the code at `873183a6e`, rechecked at `77b81c18d`, where HF-105 and HF-107 changed none of the behavior below, and again at `a5c4eb9`, where the one change in the ledger's shipping source is the spelling of the read-only check in `sqlite.rs`. The planning revision `d02429f` adds only a test file under `crates/`:
 
 - `quotas.rs` computes new totals from request facts while `sqlite.rs` records a v1 receipt that holds no amount. `audit.rs` can therefore check sum rows for shape only.
 - `LedgerCheckpoint` in `witness.rs` holds receipt and revocation tips. Sum rows are outside both.
@@ -32,7 +32,7 @@ Read from each revision's source. None of these programs was built or run. The t
 
 | Revisions | First thing each path does on an upgraded ledger |
 | --- | --- |
-| `4400ae3` to `a5c4eb9` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
+| `4400ae3` to `d02429f` (rollback journal) | Every read and write transaction checks the exact layout and refuses the unknown objects. |
 | `ea58445` (rollback journal, writes unchecked) | Reads check the layout. `evaluate_and_record*` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. `record_revocation` first selects by ID from `revocations`: `no such column`. It never reaches the `COUNT(*)` that a view would answer. |
 | `60f105e`, `631936b` (rollback journal, no revocations, writes unchecked) | Reads and opening check the layout. An already open writer's `evaluate_and_record` and `record_denial` first select `receipt_hash` from `receipts`: `no such column`. |
 | `04f08b8` (write-ahead log, no layout check) | Opening switches the journal mode, skips `CREATE TABLE IF NOT EXISTS receipts`, then fails at `CREATE INDEX`: `views may not be indexed`. Its read-only audit fails at `SELECT seq`. |
@@ -41,7 +41,7 @@ A `04f08b8` process cannot hold a ledger open across the transition: it keeps th
 
 ### SQLite replays
 
-The bundled library is now SQLite 3.54.1, through `rusqlite` 0.41.1 and `libsqlite3-sys` 0.39.1. None of the replays in this document ran on it, and no Rust toolchain was available to build it. Each is a design assumption until [T002](quickstart.md#confirm-first-t002) observes it there. The operator has seen that ledgers written by the old and new SQLite open in both directions with quota, revocation and audit intact. That shows the two builds share data; it observes none of the behaviors below.
+The bundled library is now SQLite 3.54.1, through `rusqlite` 0.41.1 and `libsqlite3-sys` 0.39.1. None of the replays below ran on it; what did run on it is [recorded after them](#observed-on-sqlite-3541). The operator has seen that ledgers written by the old and new SQLite open in both directions with quota, revocation and audit intact. That shows the two builds share data; it observes none of the behaviors below.
 
 Run with Python's SQLite 3.46.1 on disposable files holding the two counter tables and two views named `receipts` and `revocations`. They show SQLite behavior, not Handfest behavior.
 
@@ -57,6 +57,20 @@ Run during design after the analysis of `33da5e3`, again with Python's SQLite 3.
 - The same rebuild rolled back after pages had spilled into the file left it byte-identical.
 - On a write-ahead-log file with frames of a killed writer, `BEGIN EXCLUSIVE`, a read and `ROLLBACK` left the main file byte-identical, and a second connection was refused meanwhile. `journal_mode=DELETE` on such a file kept the frame's row.
 - An idle connection held no lock, closing a connection in the exclusive mode released its lock, and an in-memory database went on reporting `exclusive` after `locking_mode=NORMAL`.
+
+### Observed on SQLite 3.54.1
+
+The delivery run that stopped on row S7 observed every row of the [quickstart table](quickstart.md#confirm-first-t002) on the bundled build, with disposable probes, on 23 December 2026. [Evidence](../../docs/research/hf-110-evidence.md#t002-assumptions-on-sqlite-3541) This phase reran nothing.
+
+| Rows | Result |
+| --- | --- |
+| S1, S2, S5, S6, S8 to S11 | Held. A table filled from an empty one has a sequence row of 0 |
+| S3, exclusive mode | A failed fifth sync returns an error for a write that persisted. The failed-commit rule is needed |
+| S4, normal mode | No failed commit persisted, for rows and for the layout change. No type, code or message is added for writes without a checkpoint |
+| S7 | Failed as first worded and matches the corrected row: header bytes 18, 19, 27 and 95 change, and 98 and 99 with the older SQLite of `04f08b8`; the next rollback-journal open restores 18 and 19 only; no row or schema object changes |
+| `InvalidFilename` on Rust 1.89, `rustix` `fgetxattr` | Held |
+
+The observations also show `COMMIT` returning success after a failed second sync, the directory's, in both modes. The design rests no claim on that sync; a loss of cached data stays unproven, as R16 states.
 
 ### Holding the lock past commit
 
@@ -135,9 +149,19 @@ for tag, sql in [("rollback", rollback), ("wal", wal), ("rollback", rollback), (
 EOF
 ```
 
-Run with SQLite 3.46.1, the content digest is the same on every line. The first rollback refusal leaves the file digest unchanged. The write-ahead-log attempt moves the header versions from 1 to 2. The next rollback refusal returns them to 1, with a file digest different from the original. The last refusal leaves it unchanged.
+Run with SQLite 3.46.1, the content digest is the same on every line. The first rollback refusal leaves the file digest unchanged. The write-ahead-log attempt moves the header versions from 1 to 2 and raises the change counter and the version-valid-for number. The next rollback refusal returns them to 1, with a file digest different from the original. The last refusal leaves it unchanged.
 
 ## Alternatives
+
+### The product brief
+
+HF-101's brief states what works at one evidence revision. This delivery makes several of its statements false.
+
+- **Leave it out of the delivery (simplest).** It would publish that persisted receipts record no charges and that HF-110 is proposed, beside pages saying otherwise. Rejected.
+- **Correct the HF-110 sentences and keep the evidence revision.** Smaller, but it attributes behavior to a revision that does not hold it, against the brief's own definition of delivered. Rejected.
+- **Correct the claims and move the evidence revision.** Chosen. It is what HF-101's integration rechecks ask. The cost is a reread of every line link and of the statements the new revision changes, HF-101's own state among them. Since `0be4a67` the only changes under `crates/`, `scripts/` and the manifests are this delivery's, so its diff bounds the reread.
+
+`specs/architecture.md` is added for the same reason: HF-101 wrote into it that audit only checks the structure of sum counters.
 
 **Add charges to the present `receipts` table (simplest).** Keep the v1 row, add a charge or frame column and a boundary row, leave names and checkpoints alone. This is a much smaller change. It fails four requirements: the v1 row hash does not cover the new column; checkpoints would not cover the boundary, carried amounts or refusal text (FR-014, FR-018); revocation writes from a build without a per-write check would still succeed (FR-011); and audit could not tell a v1 permit whose amount was stripped from one that never had it. Rejected.
 
@@ -203,7 +227,7 @@ The operator decided on 2026-12-22 that there is no automatic recovery: a write 
 
 ### Commit errors where no checkpoint is anchored
 
-FR-026 reaches these writes only if the bundled SQLite can report a commit error for a persisted one. The review's replay on 3.46.1 found none in the normal locking mode; the bundled build was not run.
+FR-026 reaches these writes only if the bundled SQLite can report a commit error for a persisted one. The review's replay on 3.46.1 found none in the normal locking mode, and [the bundled build showed none](#observed-on-sqlite-3541).
 
 - **Treat every commit error as nothing persisted (simplest).** It is the present behavior and needs no code. It is kept only if T002 confirms the replay on the bundled build.
 - **Build the typed outcome regardless.** One path for every write, but a public variant and messages that no real run may ever produce, which the house rules call speculative. Rejected.
