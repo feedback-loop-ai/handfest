@@ -9,7 +9,8 @@ use std::time::Duration;
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedMandate};
-use handfest_ledger::{ReceiptLedger, SqliteLedger};
+use handfest_core::trust::TrustBinding;
+use handfest_ledger::{ReceiptLedger, SqliteLedger, TrustPolicyLedger};
 use handfest_pep::{Clock, GateDecision, GateEngine, PepError, SecretError};
 
 use crate::http1::{
@@ -146,6 +147,16 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
     #[must_use]
     pub fn with_revocations(mut self, revocations: RevocationSnapshot) -> Self {
         self.engine = self.engine.with_revocations(revocations);
+        self
+    }
+
+    /// Installs an operator trust policy, which then also rules on every request.
+    #[must_use]
+    pub fn with_trust_policy(mut self, binding: TrustBinding) -> Self
+    where
+        L: TrustPolicyLedger,
+    {
+        self.engine = self.engine.with_trust_policy(binding);
         self
     }
 

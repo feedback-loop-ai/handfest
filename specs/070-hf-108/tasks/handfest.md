@@ -123,9 +123,9 @@ These two tasks are one commit.
 
 These three tasks are one commit.
 
-- [ ] T021 [US3] Implement FR-009 and FR-011 for exec after T012 in `crates/handfest-exec/src/main.rs`. Resolve the flags before the ledger opens or a credential loads, install the binding on the engine and keep the existing error envelope.
-- [ ] T022 [US3] Implement FR-009 and FR-011 for HTTP after T012 in `crates/handfest-http/src/main.rs` and `crates/handfest-http/src/proxy.rs`. Resolve the flags before the ledger opens, the listener binds or a credential loads, install the binding and return the refusal in the existing 403 reason. In the test module of main.rs, the startup fixture that builds the Cli value (base_cli) chooses unpinned, with assertions unchanged.
-- [ ] T023 [US4] Prove FR-012 and FR-013 for existing exec and HTTP behavior after T021 and T022 by adding only the unpinned option in `crates/handfest-exec/tests/exec_proxy_and_cli_tests.rs` and `crates/handfest-http/tests/proxy_e2e_tests.rs`. Existing assertions stay unchanged. The existing startup unit tests in the HTTP entry file pass with the T022 fixture choice and unchanged assertions, so each still reaches the refusal it asserts.
+- [X] T021 [US3] Implement FR-009 and FR-011 for exec after T012 in `crates/handfest-exec/src/main.rs`. Resolve the flags before the ledger opens or a credential loads, install the binding on the engine and keep the existing error envelope.
+- [X] T022 [US3] Implement FR-009 and FR-011 for HTTP after T012 in `crates/handfest-http/src/main.rs` and `crates/handfest-http/src/proxy.rs`. Resolve the flags before the ledger opens, the listener binds or a credential loads, install the binding and return the refusal in the existing 403 reason. In the test module of main.rs, the startup fixture that builds the Cli value (base_cli) chooses unpinned, with assertions unchanged.
+- [X] T023 [US4] Prove FR-012 and FR-013 for existing exec and HTTP behavior after T021 and T022 by adding only the unpinned option in `crates/handfest-exec/tests/exec_proxy_and_cli_tests.rs` and `crates/handfest-http/tests/proxy_e2e_tests.rs`. Existing assertions stay unchanged. The existing startup unit tests in the HTTP entry file pass with the T022 fixture choice and unchanged assertions, so each still reaches the refusal it asserts.
 
 ## Templates
 
