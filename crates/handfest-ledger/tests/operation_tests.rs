@@ -623,6 +623,12 @@ fn hf207_mismatched_actor_binds_and_finds_nothing() {
         let foreign = ask.clone().with(|ask| ask.request.actor_key = key(MIDDLE));
         let copy = copy_of(&site);
         for round in 0..2 {
+            let mut foreign = foreign.clone();
+            if round == 1 {
+                // The reason that is recorded then is that of the revocation.
+                let root = RevocationTarget::Mandate(ask.chains[0][0].ast.mandate_id());
+                foreign.extra.insert(revocation_of(root, NOW)).unwrap();
+            }
             let result = foreign.at(&mut site.plain(), NOW + round);
             let Ok(Authorization::ActorMismatch { reason, receipt }) = result else {
                 panic!("not a mismatch: {result:?}");
