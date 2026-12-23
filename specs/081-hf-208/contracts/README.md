@@ -24,7 +24,7 @@ Contract: authenticate every stored row or fail; take no lock that excludes read
 pub trait MonotonicClock { fn monotonic_now(&self) -> Duration; }  // never decreases
 pub struct SystemMonotonicClock;                                    // new()
 
-pub struct SourceReading { pub revocations: RevocationSnapshot, pub read_at: i64 }
+pub struct SourceReading { pub revocations: RevocationSnapshot, pub read_at: i64 } // any i64; one whose age overflows is too old
 pub struct RevocationSourceUnavailable;
 pub trait RevocationSource { fn read(&mut self) -> Result<SourceReading, RevocationSourceUnavailable>; }
 pub enum ServerRevocations { StoredOnly, Source(Box<dyn RevocationSource + Send>) }
