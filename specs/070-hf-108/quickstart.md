@@ -2,9 +2,9 @@
 
 ## Setup
 
-This verification plan is written against planning revision `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which contains main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36` with the shipped HF-107. Run the Rust matrix on the implementation revision, which must start from a main revision containing the shipped HF-107. Use the repository toolchain, the local dependency cache, the `thumbv7em-none-eabihf` target and disposable keys, grants, ledgers and policies. Keep captures, databases and coverage output outside the delivery tree.
+This verification plan is written against delivery revision `98be79908159a39ff5a58b351b131c2d61ab1dfb`, which merges main `874c7a7547d9f02f287d8737d0e2ba544aa1bf7b` with the shipped HF-107. Run the Rust matrix on the implementation revision, which must start from a main revision containing the shipped HF-107. Use the toolchain that `rust-toolchain.toml` pins, 1.98.0 on this revision with a workspace minimum of 1.89, a local dependency cache that holds the versions of the present `Cargo.lock`, the `thumbv7em-none-eabihf` target and disposable keys, grants, ledgers and policies. Keep captures, databases and coverage output outside the delivery tree.
 
-This planning seat had no Rust toolchain. None of the Rust, hook or capture commands below has been run for this design. Test names beginning `hf108_` and the capture script do not exist yet.
+Nothing was compiled for this design. None of the Rust, hook or capture commands below has been run for it. Test names beginning `hf108_` and the capture script do not exist yet.
 
 The design check needs a clean commit:
 
@@ -26,6 +26,10 @@ The script replays the [twelve steps](../../.brokkr/state/tasks/handfest-roadmap
 ### 2. Candidate
 
 At each commit of the [order of work](plan.md#order-of-work), not only at the end, run the locked workspace tests and the hook suite.
+
+The commit that adds `handfest-pep` to `handfest-cli` also updates the lockfile: run `cargo check --offline -p handfest-cli` once without `--locked`, then require that `git diff --numstat -- Cargo.lock` shows one added line and none removed. Any other difference means a dependency moved and is reviewed first.
+
+`round8_eof_behind_64_notifications_aborts_tools_call_in_o1_without_burning_quota` in `handfest-mcp` depends on load and belongs to HF-103. If it fails, record the output and name HF-103; do not change the test or repeat the gate to obtain a pass. The gate keeps temporary test files in memory, so a passing run says nothing about slow disks; HF-910 owns that.
 
 ```bash
 export CARGO_NET_OFFLINE=true
@@ -55,7 +59,7 @@ cargo +nightly llvm-cov --branch --workspace --all-features --locked \
     --json --output-path "$hf108_cov/coverage.json"
 ```
 
-The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence. The witnessed `check` tests exist only in a `witness-ots` build on Unix, and `ci.yml` enables no such feature, so the `-p handfest-cli --features witness-ots` run must list `hf108_check_witnessed_permit`, `hf108_check_witnessed_refusal` and `hf108_check_witnessed_forwards_revocations`. They put the disposable `ots` stub of `tests/common/fake_ots.rs` on `PATH`; no real `ots` client or calendar is used.
+The focused run must list the expected `hf108_` tests in each target; zero tests is missing evidence. The witnessed `check` tests exist only in a `witness-ots` build on Unix, and `ci.yml` enables no such feature, so the `-p handfest-cli --features witness-ots` run must list `hf108_check_witnessed_permit`, `hf108_check_witnessed_refusal`, `hf108_check_witnessed_forwards_revocations` and `hf108_check_witnessed_rollback_refused`. They put the disposable `ots` stub of `tests/common/fake_ots.rs` on `PATH`; no real `ots` client or calendar is used. The ledger's [witnessed write tests](plan.md#witnessed-write-steps) use their own recording witness and need no feature.
 
 ### 3. Operator walkthrough
 
@@ -71,7 +75,7 @@ Run `handfest check` with `--trust-policy`, then with another owner key, then wi
 
 ### 4. Documentation checks
 
-Run from the repository root on the candidate. Each command fails on the planning revision and must exit 0 after the [documentation corrections](plan.md#documentation-corrections). They detect stale statements only; read the rewritten text for accuracy.
+Run from the repository root on the candidate. Each command fails on the delivery revision and must exit 0 after the [documentation corrections](plan.md#documentation-corrections). They detect stale statements only; read the rewritten text for accuracy.
 
 ```bash
 ! grep -qF 'multi-tenant root allowlists and minimum' docs/security-model.md
@@ -150,7 +154,7 @@ It prints each link whose target text differs. A link is listed legitimately onl
 | Walkthrough | Permit; `untrusted_owner_root`; `unmet_evidence … requirement=user_presence`; `trust_choice_missing` with no ledger change |
 | Candidate commands | All exit 0 |
 | Documentation checks | Every command exits 0; the code loop names the first missing code |
-| Line link check | Five and twenty links, as on the planning revision; exit 0, or only links whose own target line this change edits |
+| Line link check | Five and twenty links, as on the delivery revision; exit 0, or only links whose own target line this change edits |
 | Coverage | Every changed decision line and branch hit, reported per file for `trust.rs`, `trust/decode.rs`, `gate.rs`, both ledger paths, `engine.rs`, `pep/src/trust.rs`, `check.rs`, `witness.rs`, both `proxy.rs` files and the binary `main.rs` files. Hook branches are traced to named cases, not measured by llvm-cov |
 
 ### Guard removal
@@ -195,8 +199,15 @@ Apply each change in a temporary copy, require the named test to fail by asserti
 | Ruling inside the transaction, no charge | `hf108_refusal_uncharged_atomic` |
 | Witnessed path applies the policy, one control each for `SyncStrict` and `BatchEvery` | `hf108_witnessed_refusal` |
 | Disabled witness delegates to the policy method, replaced by the policy-free method | `hf108_disabled_witness_refusal` |
+| [Pre-write check](plan.md#witnessed-write-steps) of the witnessed policy call: its hook loads and resolves the sidecar but skips the match and tail checks | `hf108_strict_rollback_refused` and `hf108_batch_rollback_refused` |
+| Sidecar requirement of that hook: a missing or empty sidecar is read as no records, with the other checks kept | `hf108_strict_sidecar_required` and `hf108_batch_sidecar_required` |
+| Due checkpoint on the witnessed policy call: its pre-commit hook stages nothing | `hf108_strict_checkpoint_due` and `hf108_batch_checkpoint_due` |
+| Commit of the staged checkpoint on that call: the staged write is dropped instead | `hf108_strict_checkpoint_due` and `hf108_batch_checkpoint_due` |
+| `check --witness ots` hands its helper the witnessed ledger, replaced by the bare `SqliteLedger` | `hf108_check_witnessed_permit` and `hf108_check_witnessed_rollback_refused`, run with `--features witness-ots` |
 | `check --witness ots` applies the binding, replaced by the policy-free call | `hf108_check_witnessed_refusal`, run with `--features witness-ots` |
 | Policy dispatch in `GateEngine::authorize_at_ruled`, replaced by the policy-free ledger call | `hf108_engine_shared_cases`, on `other_owner` |
+| Binding installed by `GateEngine::with_trust_policy`, replaced by returning the engine unchanged | `hf108_engine_shared_cases`, on `other_owner` |
+| Usage given by the policy transaction to the rule and by the rule to the gate, one control each for replacing it with an empty snapshot | `hf108_engine_shared_cases`, on `limit_used` |
 | Binding installed by `McpProxy::with_trust_policy`, discarded | `hf108_mcp_shared_cases`, on `other_owner` through the library proxy |
 | Binding installed by `HttpProxy::with_trust_policy`, discarded | `hf108_http_shared_cases`, on `other_owner` through the library proxy |
 | Binding installed by `check.rs` for `check` without a witness, removed | `hf108_check_shared_cases`, on `other_owner` |

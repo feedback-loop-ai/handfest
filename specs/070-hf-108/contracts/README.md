@@ -101,7 +101,7 @@ McpProxy::with_trust_policy(self, TrustBinding) -> Self
 HttpProxy::with_trust_policy(self, TrustBinding) -> Self
 ```
 
-`AnchoredLedger` applies the binding in every `WitnessPolicy`, `Disabled` included. Every `TrustPolicyLedger` implementation must rule through `TrustBinding::authorize` with revocations, usage and tip read inside the same atomic write, charge only on permit and fail closed. `authorize` and `authorize_at` on a configured engine apply the binding. A caller that writes through `ledger_mut` with the policy-free ledger methods makes a policy-free decision; the rustdoc says so.
+`AnchoredLedger` applies the binding in every `WitnessPolicy`, `Disabled` included. Under `SyncStrict` and `BatchEvery` its policy call makes every check and write that the policy-free call makes. Before the insert, and whatever the policy would rule, a ledger behind or unlike its checkpoints and a required but missing or empty sidecar are `LedgerError::Integrity`, with no receipt, charge or checkpoint. A permit writes a checkpoint when one is due. Every `TrustPolicyLedger` implementation must rule through `TrustBinding::authorize` with revocations, usage and tip read inside the same atomic write, charge only on permit and fail closed. `authorize` and `authorize_at` on a configured engine apply the binding. A caller that writes through `ledger_mut` with the policy-free ledger methods makes a policy-free decision; the rustdoc says so.
 
 A trusted embedding server serving several tenants holds one binding per tenant and chooses from its own authenticated context.
 

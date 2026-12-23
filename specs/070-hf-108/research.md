@@ -1,6 +1,6 @@
 # HF-108 design research
 
-Planning revision `66c296fc5c576d98834a63d4e45ac88495b1d6da`, which contains main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`. The source facts below were read again on it.
+Delivery revision `98be79908159a39ff5a58b351b131c2d61ab1dfb`, which merges main `874c7a7547d9f02f287d8737d0e2ba544aa1bf7b`. The source facts below were read again on it.
 
 ## Decision
 
@@ -20,7 +20,7 @@ Put the rule in core as a wrapper around the existing gate, and add ledger exten
 
 The evidence for the constraint is in the source. `AtomicEvalRequest` has all-public fields, so a new field breaks existing struct literals. `ReceiptLedger` is a public trait, so a new required method breaks implementers. `evaluate_and_record_atomic` in `crates/handfest-ledger/src/sqlite.rs` is where revocations, usage and the receipt tip are read, so a ruling made outside it cannot be atomic.
 
-Compile-level details such as storing the trait method as a function pointer in `GateEngine` are unverified, since no toolchain ran here. If that does not compile cleanly, a private one-method trait object in the engine gives the same property.
+Compile-level details such as storing the trait method as a function pointer in `GateEngine` are unverified, since nothing was compiled for the design. If that does not compile cleanly, a private one-method trait object in the engine gives the same property.
 
 ## Alternatives
 
@@ -85,7 +85,7 @@ The specification now requires binding on every hop, a policy in every witness s
 | Room for the new `check` flags | A `CheckCliArgs` struct in `check.rs`, the pattern `Init`, `Request` and `Revoke` use | A wrapper that only shortens `run` leaves `main.rs` at 797 of 800 lines |
 | Stub for the witnessed `check` tests | Move the existing script to `tests/common/fake_ots.rs` | A second copy in the new test file duplicates about sixty lines of proof format |
 
-The binding pass costs one retained-projection comparison per hop on each permit. It buys refusal of an altered grant that no rule happens to select, as [house rules §7](../../docs/house-rules.md) asks. It reads evidence through the HF-107 interface. RA-1 holds on the planning revision and is checked again on the delivery parent.
+The binding pass costs one retained-projection comparison per hop on each permit. It buys refusal of an altered grant that no rule happens to select, as [house rules §7](../../docs/house-rules.md) asks. It reads evidence through the HF-107 interface. RA-1 holds on the delivery revision and is checked again on the delivery parent.
 
 ### Choices added after review at bbf8807
 
@@ -94,3 +94,16 @@ The binding pass costs one retained-projection comparison per hop on each permit
 | Proving the hook's own refusal | Point the hook at a stand-in that records each call and permits | Assert the code against the candidate binary: simpler, but the binary answers with the same code, so the assertion cannot fail. Run against a previous release: needs a second build kept in step |
 | Line links shifted by the change | Move the `#L` numbers and compare the target text | Pin the links to the tested revision: they would never shift again, but it rewrites links in records of other changes and depends on a hosted URL. Leave them: they would point at unrelated code |
 | Rules that differ only in list order | Identical, refused as `Duplicate` | Compare as written: one derived equality, and no ruling would change, but a reordered copy, which says nothing new, would load while an exact copy is refused |
+
+### Choices added after review at 49b7baf
+
+The policy call of the witnessed ledger uses another inner method, so it needs the checkpoint hooks of the policy-free call.
+
+| Option | Consequence |
+| --- | --- |
+| **Chosen: two call sites that pass the same two named functions, each tested** | One definition of validation and anchoring. The policy-free closure body moves into a function without change. The second call site still has to be proved, since it could pass something else |
+| Copy the closure into `anchored_trust.rs` | No edit of the existing path, but two definitions of a security check that can drift, against [house rules §4](../../docs/house-rules.md) |
+| One call site, through a wrapper ledger that injects the binding into `evaluate_and_record_atomic` | No second sequence to prove. The wrapper has to implement three ledger traits, and the typed cause could only leave it as hidden state, which is why a wrapper was rejected above |
+| Move the validation into `SqliteLedger` | Checkpoint policy and sidecar storage belong to the decorator. The inner ledger would have to know about witnessing |
+
+The tradeoff of the chosen option is a small edit to a shipped witnessed path, which the existing rollback tests cover, and tests of its own for the policy call.
