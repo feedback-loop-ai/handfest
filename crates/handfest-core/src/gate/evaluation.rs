@@ -3,6 +3,7 @@
 
 mod predicate;
 mod quota;
+mod scope;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -13,10 +14,10 @@ use crate::ast::{
     is_valid_field_path, is_valid_ident, is_valid_quoted_str, is_valid_timestamp, HandfestAst,
     KeyId, MandateId,
 };
-use crate::gate::{ActionRequest, QuotaSnapshot, VerifiedFacts, VerifiedMandate};
+use crate::gate::{ActionRequest, QuotaSnapshot, RefusalCause, VerifiedFacts, VerifiedMandate};
 use crate::gate_errors::{ChainStructureError, ProofMetaError, ProofShapeError, RuntimeChainError};
 use crate::gate_format::{
-    format_action, format_resource, write_escaped_receipt_quoted, write_escaped_receipt_token,
+    format_action, write_escaped_receipt_quoted, write_escaped_receipt_token,
 };
 use crate::lattice::{subsumes_with_parent_id, NarrowError};
 use crate::profile::{
@@ -29,8 +30,10 @@ use crate::receipt::EvaluatedRefusalCode;
 use crate::revocation::{
     check_chain_revocations_observed, ActiveRevocationDeny, RevocationSnapshot,
 };
+use crate::trust::TrustDenial;
 
 pub(crate) use predicate::evaluate_predicate_if_known;
+pub(crate) use scope::check_profiled_scope;
 
 pub(crate) struct EvalContext<'a> {
     pub(crate) request: &'a ActionRequest,
@@ -46,6 +49,16 @@ pub(crate) trait EvalSink {
     fn evidence(&mut self) -> Option<&mut EvidenceRecorder>;
     fn charges(&mut self) -> Option<&mut ChargeAccumulator>;
     fn fail(&self, code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure;
+
+    /// Reports a failed proof or an active revocation. Only profile-aware decisions keep `cause`.
+    fn fail_precondition(
+        &self,
+        _cause: RefusalCause,
+        code: EvaluatedRefusalCode,
+        reason: impl FnOnce() -> String,
+    ) -> Self::Failure {
+        self.fail(code, reason)
+    }
 
     /// Reports a failed signed grant term. Only profile-aware decisions publish `term`.
     fn fail_term(
@@ -110,7 +123,7 @@ pub(crate) struct ProfiledDenial {
     pub(crate) code: EvaluatedRefusalCode,
     /// Complete version 1 reason: the ordinary text of a precondition, or exactly the refusal code.
     pub(crate) reason: String,
-    pub(crate) refusal: Option<ProfileRefusal>,
+    pub(crate) cause: Box<RefusalCause>,
 }
 
 impl From<ProfileRefusal> for ProfiledDenial {
@@ -118,7 +131,17 @@ impl From<ProfileRefusal> for ProfiledDenial {
         Self {
             code: refusal.code.to_v2_refusal_code(),
             reason: refusal.to_string(),
-            refusal: Some(refusal),
+            cause: Box::new(RefusalCause::Profile(refusal)),
+        }
+    }
+}
+
+impl From<TrustDenial> for ProfiledDenial {
+    fn from(denial: TrustDenial) -> Self {
+        Self {
+            code: EvaluatedRefusalCode::TrustPolicy,
+            reason: denial.to_string(),
+            cause: Box::new(RefusalCause::Trust(denial)),
         }
     }
 }
@@ -145,10 +168,20 @@ impl EvalSink for ProfiledSink<'_> {
     }
 
     fn fail(&self, code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure {
+        // Only the check of the request's syntax reports here: every other one names its cause.
+        self.fail_precondition(RefusalCause::Operation, code, reason)
+    }
+
+    fn fail_precondition(
+        &self,
+        cause: RefusalCause,
+        code: EvaluatedRefusalCode,
+        reason: impl FnOnce() -> String,
+    ) -> Self::Failure {
         ProfiledDenial {
             code,
             reason: reason(),
-            refusal: None,
+            cause: Box::new(cause),
         }
     }
 
@@ -276,7 +309,8 @@ fn check_runtime_and_revocations<S: EvalSink>(
         ctx.now,
         collector.evidence(),
     ) {
-        return Err(collector.fail(err.to_v2_refusal_code(), || err.to_string()));
+        let (code, reason) = (err.to_v2_refusal_code(), err.to_string());
+        return Err(collector.fail_precondition(RefusalCause::Proof(err), code, || reason));
     }
 
     if let Err(deny) = check_chain_revocations_observed(
@@ -290,7 +324,9 @@ fn check_runtime_and_revocations<S: EvalSink>(
             ActiveRevocationDeny::MandateRevoked { .. } => EvaluatedRefusalCode::RevokedMandate,
             ActiveRevocationDeny::KeyRevoked { .. } => EvaluatedRefusalCode::RevokedKey,
         };
-        return Err(collector.fail(code, || deny.into_deny_reason().to_string()));
+        let deny = deny.into_deny_reason();
+        let reason = deny.to_string();
+        return Err(collector.fail_precondition(RefusalCause::Revoked(deny), code, || reason));
     }
     Ok(())
 }
@@ -355,43 +391,7 @@ fn evaluate_mandate<S: EvalSink>(
     ctx: &EvalContext<'_>,
     collector: &mut S,
 ) -> Result<(), S::Failure> {
-    if !vm
-        .ast
-        .allow()
-        .iter()
-        .any(|pat| pat.matches(&ctx.request.action))
-    {
-        return Err(collector.fail_term(
-            Term {
-                hop,
-                field: None,
-                code: ProfileRefusalCode::ActionNotAllowed,
-            },
-            EvaluatedRefusalCode::ActionOutsideMandate,
-            || format!("hop {hop}: action '{}' not allowed", ctx.request.action),
-        ));
-    }
-    if !vm
-        .ast
-        .on()
-        .iter()
-        .any(|sel| sel.kind() == ctx.request.resource_kind && sel.matches(&ctx.request.resource_id))
-    {
-        return Err(collector.fail_term(
-            Term {
-                hop,
-                field: None,
-                code: ProfileRefusalCode::ResourceNotMatched,
-            },
-            EvaluatedRefusalCode::ResourceOutsideMandate,
-            || {
-                format!(
-                    "hop {hop}: resource '{}' not matched",
-                    format_resource(&ctx.request.resource_kind, &ctx.request.resource_id)
-                )
-            },
-        ));
-    }
+    scope::check_scope(hop, vm, ctx.request, collector)?;
     for (ordinal, pred) in vm.ast.where_clauses().iter().enumerate() {
         predicate::evaluate_predicate(hop, ordinal, pred, ctx.facts, ctx.now, collector)?;
     }

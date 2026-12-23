@@ -27,6 +27,8 @@ use crate::{
     LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
 };
 
+#[path = "write_resource.rs"]
+mod resource;
 #[path = "write_select.rs"]
 mod select;
 
@@ -73,9 +75,9 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
             .map(|ruling| (ruling.verdict, ruling.receipt))
     }
 
-    /// The one evaluation transaction: authenticates every stored revocation, rules on `eval`,
-    /// under `binding` when there is one, records the receipt with its reason and applies the
-    /// receipt's own charges.
+    /// The one transaction of the `evaluate_and_record` calls: authenticates every stored
+    /// revocation, rules on `eval`, under `binding` when there is one, records the receipt with its
+    /// reason and applies the receipt's own charges. A selection and a resource gate have their own.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -310,19 +312,11 @@ fn record_ruling(
     usage: &QuotaSnapshot,
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
-    let receipt = &ruling.receipt;
-    let updates = compute_quota_updates(receipt.charges(), usage)?;
     let detail = match &ruling.verdict {
         Verdict::Permit => None,
         Verdict::Deny { reason } => Some(reason.as_str()),
     };
-    let entry = append_decision(tx, receipt, detail, previous_entry)?;
-    #[cfg(test)]
-    faults::check(Step::EntryInserted)?;
-    apply_quota_updates(tx, &updates)?;
-    #[cfg(test)]
-    faults::check(Step::CountersApplied)?;
-    Ok(entry)
+    append_and_charge(tx, &ruling.receipt, detail, previous_entry, usage)
 }
 
 fn commit(tx: &Transaction<'_>) -> Result<(), LedgerError> {
@@ -369,14 +363,36 @@ fn append_denial(
     now: i64,
     reason: &str,
 ) -> Result<ReceiptV2, LedgerError> {
-    let invalid =
-        |err: &dyn fmt::Display| LedgerError::Integrity(format!("invalid denial receipt: {err}"));
     let tip = load_tip(tx)?;
-    check_receipt_timestamp(now).map_err(|err| invalid(&err))?;
+    check_receipt_timestamp(now).map_err(|err| invalid_receipt(&err))?;
     let receipt = build_denial_receipt_v2(chain_ids, request, now, tip.receipt_hash)
-        .map_err(|err| invalid(&err))?;
+        .map_err(|err| invalid_receipt(&err))?;
     append_decision(tx, &receipt, Some(reason), tip.entry_hash)?;
     Ok(receipt)
+}
+
+/// A denial that no receipt can carry, because of its time.
+fn invalid_receipt(err: &dyn fmt::Display) -> LedgerError {
+    LedgerError::Integrity(format!("invalid denial receipt: {err}"))
+}
+
+/// Appends a decision with its reason after `previous_entry` and applies exactly the charges of its receipt
+/// to the `usage` it was judged on.
+fn append_and_charge(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    previous_entry: MandateId,
+    usage: &QuotaSnapshot,
+) -> Result<InsertedEntry, LedgerError> {
+    let updates = compute_quota_updates(receipt.charges(), usage)?;
+    let entry = append_decision(tx, receipt, detail, previous_entry)?;
+    #[cfg(test)]
+    faults::check(Step::EntryInserted)?;
+    apply_quota_updates(tx, &updates)?;
+    #[cfg(test)]
+    faults::check(Step::CountersApplied)?;
+    Ok(entry)
 }
 
 /// Appends a frame with the reason of its own evaluation, linked to the entry before it.

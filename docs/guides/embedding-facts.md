@@ -1,12 +1,14 @@
 # Decide in Your Own Server with Your Own Facts
 
-A resource server knows things about a request that the caller must not be able to state: how large an object is, who the recipient of a message is, whether a build passed. This guide shows how such a server decides a request on a grant that pins a [domain profile](domain-profiles.md), with facts it read from its own state.
+A resource server knows things about a request that the caller must not be able to state: how large an object is, who the recipient of a message is, whether a build passed. This guide shows how such a server decides a request on a grant that pins a [domain profile](domain-profiles.md), with facts it read from its own state, and how it [enforces the decision](#9-enforce-on-your-own-resource) on a resource of its own.
 
 ## 1. Is this a supported use?
 
 **Deciding is supported.** A server may link `handfest-core` and `handfest-pep` and be the source of the facts that decide a request.
 
-**Enforcing a profiled grant is not supported yet.** The decision call records no receipt, charges no quota and does not hold the resource still between the observation and its use. It also does not check who may own the resource. HF-203 is the story for that contract. Until it is delivered, a permit from this call is an answer to a question and not an enforced permission.
+**The decision call alone enforces nothing.** `decide_profiled` records no receipt, charges no quota and does not hold the resource still between the observation and its use. It also does not check who may own the resource. A permit from this call is an answer to a question and not an enforced permission.
+
+**Enforcement goes through the resource gate.** `ResourceGate` decides before your server opens the resource, records and charges the decision, and only then runs your use of it. [Section 9](#9-enforce-on-your-own-resource) has its order, your duties and what it leaves unproved.
 
 **The shipped commands refuse profiled grants.** `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request` and `handfest-approver` have no profile definitions and refuse such a chain. Nothing in this guide changes that.
 
@@ -51,9 +53,9 @@ let evaluation = decide_profiled(&resolved, &request, &mut source, &SystemClock,
 
 The result holds the verdict, a sealed [version 2 receipt](../reference/decision-receipts.md), the typed refusal if there is one, and the observations that were used. The decision time is the timestamp of the receipt.
 
-Implement `FactProvider` for your source. The Rust documentation of the trait has a complete example. For a field your source cannot establish, call `insert_unknown`. For a claim you could not authenticate, call `insert_unverified`. If the source fails as a whole, return `FactsUnavailable`: every field the grants need is then unknown. It carries no text, so log the cause yourself.
+Implement `FactProvider` for your source. The Rust documentation of the trait has a complete example. For a field your source cannot establish, call `insert_unknown`. For a claim you could not authenticate, call `insert_unverified`. If the source fails as a whole, return `FactsUnavailable`: every field the grants need is then unknown, and the request is refused. **Grants that need no field are decided as if the source had answered.** It carries no text, so log the cause yourself.
 
-If your code already has the facts, or wants to replay a decision, call `authorize_profiled_v2` in `handfest-core`. `refuse_before_observations` is its first part alone. If that returns `None`, nothing has been permitted.
+If your code already has the facts, or wants to replay a decision of `decide_profiled`, call `authorize_profiled_v2` in `handfest-core`. A decision of the resource gate is replayed with [other functions](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). `refuse_before_observations` is its first part alone. If that returns `None`, nothing has been permitted.
 
 ## 3. What an observation states
 
@@ -76,13 +78,15 @@ Types keep other values out. A `VerifiedFacts` map, a bare value, a request fiel
 
 ## 4. Your duties
 
+These hold for `decide_profiled`. With the resource gate, those about the source, its values, the lookup and the blinding value hold too. The gate takes over the others: it reads usage and stored revocations itself, asks a trust policy who may own the resource, and enforces its permit. [Section 9](#9-enforce-on-your-own-resource) adds the duties that it brings.
+
 * **Authenticate the source** before you name it.
 * **Read values from your own authoritative state,** never from the caller.
 * **Bind each value to the resource you read it for,** and use one stable form of its ID.
 * **State an honest time** of observation, and a limit that fits how fast the value changes.
 * **Ask every source you rely on,** not only the one whose answer you prefer.
 * **Treat identifiers in the request as untrusted** when you look them up.
-* **Let a lookup change nothing and reveal nothing to the caller.** The signed `ALLOW` and `ON` terms are judged after the observations, so your source can be asked about a request that the grant does not allow.
+* **Let a lookup change nothing and reveal nothing to the caller.** `decide_profiled` judges the signed `ALLOW` and `ON` terms after the observations, so your source can be asked about a request that the grant does not allow. The resource gate judges them first.
 * **Pass current, authenticated revocations and true prior usage.** The call uses the ones you passed in before the lookup. A revocation that arrives during the lookup is not seen.
 * **Accept only chains whose root signers you trust.** The loader and the decision do not check who may own the resource.
 * **Do not treat a permit as enforced.** Two decisions on the same prior usage can both permit.
@@ -116,10 +120,127 @@ For a grant without a profile, facts travel as `VerifiedFacts`. **No type separa
 
 ## 8. Reproduce a decision later
 
-Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). They reproduce the receipt byte for byte, with no clock, source or network. They hold confidential values, so protect them as such. Handfest does not store them for you.
+Keep the inputs listed in the [receipt reference](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). For a decision of `decide_profiled` they reproduce the receipt byte for byte, with no clock, source or network. A decision of the resource gate needs the further inputs that the same section lists. They hold confidential values, so protect them as such. Handfest does not store them for you.
 
 The proof runs offline with disposable keys:
 
 ```bash
 cargo test --offline --locked -p handfest-pep --test profiled_embedding_tests --test profiled_replay_tests
+```
+
+## 9. Enforce on your own resource
+
+`ResourceGate` in `handfest-pep` is for a server that owns the resource: it reads the message, returns the object or merges the branch itself.
+
+```rust
+use handfest_core::receipt::EvidenceBlinding;
+use handfest_pep::{verify_mandate_envelopes, GateCall, GateOutcome, ResourceGate, SystemClock};
+
+// Once: the operator's policy, the one definition you implement, and the ledger all writers share.
+let mut gate = ResourceGate::new(policy, reference, definition_bytes, ledger, SystemClock)?;
+
+// For each call: who asks comes from your own authentication, what they ask from the request.
+let Ok(chain) = verify_mandate_envelopes(&signed_mandates) else {
+    let refused = gate.refuse_unverified(&caller, &operation)?;
+    return Ok(deny(refused));
+};
+let call = GateCall {
+    chain: &chain,
+    caller: &caller,
+    operation: &operation,
+    blinding: EvidenceBlinding::new(fresh_random_bytes),
+};
+let outcome = gate.enforce(
+    call,
+    |operation| {
+        let tenant = caller.tenant.as_ref();
+        store.lock(tenant, &operation.resource_id).ok_or(ViewUnavailable)
+    },
+    |view, permit| view.read(&permit.operation().action),
+)?;
+match outcome {
+    GateOutcome::Permitted { used, record } => { /* `used` is what your use returned */ }
+    GateOutcome::Refused(refused) => { /* match on `refused.refusal.cause` */ }
+}
+```
+
+The view that you open is also the source of the facts: it implements `FactProvider`. The gate asks nothing else, and your use gets that same view.
+
+### The order
+
+| Step | What happens |
+| --- | --- |
+| 1. Judge without the resource | The caller's tenant, the grants, the clock, the proofs, the actor's key, revocations, the request, the definition's vocabulary, the signed `ALLOW` and `ON` terms of every grant, and the trust policy, in this order. The first that fails is recorded, and **the resource is not opened** |
+| 2. Open | Your first function returns the view |
+| 3. Observe | The view is asked once for the fields the grants need |
+| 4. Commit | One ledger transaction authenticates the stored revocations, reads usage and your clock, judges everything again from the start with the observations, records the receipt and applies its charges |
+| 5. Use | Your second function runs once, **only after a permit is known to be committed** |
+| 6. Release | The view is dropped, whatever the outcome |
+
+The gate holds no ledger lock while your code opens, observes or uses the resource.
+
+### Your duties to the gate
+
+The gate cannot check any of these.
+
+* **Hold the resource still.** Open a view that makes a change impossible, by holding a lock, or irrelevant, by reading and using one immutable version.
+* **Write conditionally.** A change to the resource needs that lock, or a write that takes effect only on the version you observed. If the condition fails, the use has failed.
+* **Give the gate a verified chain only.** Use `verify_mandate_envelopes`, or `verify_mandate_envelopes_with` for your own verifier. Report a call whose envelopes fail with `refuse_unverified`.
+* **Give one chain for each call.** The gate judges exactly that chain and never chooses among several. The [choice of one grant among several chains](../reference/cli.md#several-candidate-chains) refuses every profiled grant.
+* **Attach the authenticator of stored revocations** to the ledger handle.
+* **Write a witnessed ledger through its witness.** Give the gate an `AnchoredLedger`, never the plain handle of a witnessed file.
+* **Look the resource up within the caller's tenant,** under one stable form of its ID.
+* **Observe from the view alone.** A value read elsewhere can be of another moment.
+* **Bound every wait** in opening, observing and using.
+* **Never wait inside the ledger's transaction.** Your clock, the revocation authenticator and, on a witnessed ledger, the witness run inside it while you hold the view. Each must finish within a bounded time and must never wait, on its own thread or through another, for a view, a lock on a resource or this ledger through any handle. One that does blocks the call with the ledger locked, and every other writer fails.
+* **Do exactly what was decided.** Perform the action of the permit on the resource of the permit, and return only what that action covers.
+* **Take the actor's key and the tenant from your own authentication,** through a mapping that you control, and never from the request.
+* **Draw a fresh blinding value for each call.**
+* **Keep one ledger for all writers of a grant.** Limits count only what that ledger holds.
+* **Control every other path to the resource.** The gate cannot see a read that does not go through it.
+* **Register only a definition whose meanings your code implements.** One gate enforces one definition. A new revision needs a second gate.
+
+### What each outcome means
+
+| Outcome | Recorded | Charged | Your use |
+| --- | --- | --- | --- |
+| `Refused` | The denial, with its reason. It names every grant you gave, or none for an unverified envelope | Nothing | Did not run |
+| `Permitted`, `used` is `Ok` | The permit | As the receipt says | Ran once |
+| `Permitted`, `used` is `Err` | The permit | As the receipt says. **There is no refund** | Ran and failed |
+| Your use panics | The permit | As the receipt says | Ran and failed. The view is released |
+| Opening or observing panics | Nothing | Nothing | Did not run |
+| `ViewUnavailable` | A denial with the reason `resource_unavailable`, or an earlier one that arose in between | Nothing | Did not run |
+| `FactsUnavailable`, and the grants need a field | A denial: each needed field is unknown, or an earlier reason that arose in between | Nothing | Did not run |
+| `FactsUnavailable`, and the grants need no field | The decision, as if the source had answered. **It can be a permit** | As the receipt says | Runs once after a permit |
+| `LedgerError` | **Unknown.** An error during or after a commit does not say that nothing was recorded | Unknown | Did not run |
+
+Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop them. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
+
+A second call is a new decision with a new charge. Match on the cause of a refusal and do not parse its reason. The gate records no text of your view, your source or your use, and shows none of what the use returns.
+
+### Which ledger
+
+The gate writes the ledger that the shipped commands write, with no change to its layout. A revocation that `handfest revoke` records refuses the next call, and `handfest audit` verifies the gate's receipts and charges. The [shipped commands still refuse profiled grants](#1-is-this-a-supported-use) and record that with code 30.
+
+* **Shared.** Several gates and programs may write one ledger, each with its own handle. A writer that finds it locked waits for a bounded time and then fails.
+* **Witnessed.** A permit of the gate is checkpointed under the same policy as every other permit. If the witness fails, nothing is recorded. If only the publication fails, the permit is recorded and the call is an error.
+* **Version 1.** Such a ledger does not open. Run `handfest transition-ledger` first. An earlier program cannot verify a ledger that holds [codes 30 to 47](../reference/decision-receipts.md#closed-refusal-code-table).
+
+### What stays unproved
+
+[Section 5](#5-what-handfest-cannot-show) holds for the gate too, except that a view which keeps its duty also keeps the resource unchanged until the use has ended. In addition, a permit does not show:
+
+* that the view held the resource still,
+* that your server used only the resource and the action of the permit,
+* that no other path reached the resource,
+* that a use took effect, or took effect only once,
+* that your authentication named the right caller.
+
+### Example
+
+[`examples/resource_server`](../../crates/handfest-pep/examples/resource_server/main.rs) is a complete server over synthetic messages. A narrowed grant lets an agent read the sign-in code of a message and not its headers or its text. A REST-shaped and an MCP-shaped adapter call one core. It opens no connection.
+
+```bash
+cargo run --offline --locked -p handfest-pep --example resource_server
+cargo test --offline --locked -p handfest-pep --test resource_gate_tests --test resource_gate_order_tests --test resource_example_tests
 ```

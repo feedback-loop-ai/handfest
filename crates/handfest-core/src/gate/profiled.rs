@@ -12,6 +12,7 @@ use super::evaluation::{
     check_before_observations, evaluate_profiled, EvalContext, ProfiledDenial, ProfiledRecording,
     ProfiledSink,
 };
+use super::resource::{RefusedResource, ResourceRefusal, ResourceRuling};
 use super::{build_receipt, ActionRequest, DecisionReceipt, QuotaSnapshot, VerifiedFacts};
 
 /// Profile-aware decision: the ordinary receipt plus typed detail for profile-level refusals.
@@ -57,7 +58,7 @@ pub fn authorize_profiled(
             Verdict::Deny {
                 reason: denial.reason,
             },
-            denial.refusal,
+            denial.cause.into_profile_refusal(),
         ),
     };
     let receipt = build_receipt(
@@ -102,6 +103,19 @@ pub struct ProfiledDecisionV2 {
     pub refusal: Option<ProfileRefusal>,
 }
 
+impl From<RefusedResource> for ProfiledDecisionV2 {
+    fn from(refused: RefusedResource) -> Self {
+        let RefusedResource { receipt, refusal } = refused;
+        Self {
+            verdict: Verdict::Deny {
+                reason: refusal.reason,
+            },
+            receipt,
+            refusal: refusal.cause.into_profile_refusal(),
+        }
+    }
+}
+
 /// Deterministically evaluates a profile-bound chain and seals a version 2 receipt.
 ///
 /// The checks, the first refusal and the charges are those of [`authorize_profiled`]. The one
@@ -115,6 +129,22 @@ pub fn authorize_profiled_v2(
     resolved: &ResolvedProfiledChain<'_>,
     inputs: &ProfiledInputs<'_>,
 ) -> ProfiledDecisionV2 {
+    match evaluate_and_seal(resolved, inputs) {
+        ResourceRuling::Permit(receipt) => ProfiledDecisionV2 {
+            verdict: Verdict::Permit,
+            receipt,
+            refusal: None,
+        },
+        ResourceRuling::Refused(refused) => refused.into(),
+    }
+}
+
+/// The permit of one complete evaluation, or its first refusal. Every version 2 permit of a
+/// profiled request comes from here.
+pub(super) fn evaluate_and_seal(
+    resolved: &ResolvedProfiledChain<'_>,
+    inputs: &ProfiledInputs<'_>,
+) -> ResourceRuling {
     let mut recorders = Recorders::new();
     let outcome = evaluate_profiled(
         resolved,
@@ -122,7 +152,26 @@ pub fn authorize_profiled_v2(
         inputs.facts,
         &mut recorders.sink(inputs.blinding),
     );
-    recorders.seal(resolved, inputs, outcome)
+    if let Err(denial) = outcome {
+        return ResourceRuling::Refused(recorders.seal_denial(resolved, inputs, denial));
+    }
+    let charges = recorders.charges.finalize_permit(resolved.chain_ids());
+    let evidence = recorders.evidence.seal();
+    let outcome = SealOutcome::EvaluatedPermit { charges, evidence };
+    ResourceRuling::Permit(seal(resolved, inputs, outcome))
+}
+
+/// Runs `check`, which reads no observation, and seals its refusal if it has one.
+pub(super) fn refuse_by(
+    resolved: &ResolvedProfiledChain<'_>,
+    inputs: &ProfiledInputs<'_>,
+    check: impl FnOnce(&EvalContext<'_>, &mut ProfiledSink<'_>) -> Result<(), ProfiledDenial>,
+) -> Option<RefusedResource> {
+    let mut recorders = Recorders::new();
+    let facts = VerifiedFacts::new();
+    let mut sink = recorders.sink(inputs.blinding);
+    let denial = check(&context(inputs, &facts), &mut sink).err()?;
+    Some(recorders.seal_denial(resolved, inputs, denial))
 }
 
 /// Returns the denial of the first failing check that precedes the observations: runtime proof,
@@ -132,20 +181,17 @@ pub fn authorize_profiled_v2(
 /// bytes included, so a host can stop before it asks a source for anything.
 ///
 /// `None` is **not** a permit: neither the observations nor the signed grants have been judged.
-/// Only [`authorize_profiled_v2`] permits.
+/// This function never permits: only [`authorize_profiled_v2`] or the resource gate's judgment,
+/// [`authorize_resource`](super::authorize_resource), does.
 #[must_use]
 pub fn refuse_before_observations(
     resolved: &ResolvedProfiledChain<'_>,
     inputs: &ProfiledInputs<'_>,
 ) -> Option<ProfiledDecisionV2> {
-    let mut recorders = Recorders::new();
-    let denial = check_before_observations(
-        resolved,
-        &context(inputs, &VerifiedFacts::new()),
-        &mut recorders.sink(inputs.blinding),
-    )
-    .err()?;
-    Some(recorders.seal(resolved, inputs, Err(denial)))
+    refuse_by(resolved, inputs, |ctx, sink| {
+        check_before_observations(resolved, ctx, sink)
+    })
+    .map(Into::into)
 }
 
 fn context<'a>(inputs: &ProfiledInputs<'a>, facts: &'a VerifiedFacts) -> EvalContext<'a> {
@@ -180,44 +226,44 @@ impl Recorders {
         }))
     }
 
-    fn seal(
+    fn seal_denial(
         self,
         resolved: &ResolvedProfiledChain<'_>,
         inputs: &ProfiledInputs<'_>,
-        outcome: Result<(), ProfiledDenial>,
-    ) -> ProfiledDecisionV2 {
-        let chain_ids = resolved.chain_ids().to_vec();
+        denial: ProfiledDenial,
+    ) -> RefusedResource {
+        let ProfiledDenial {
+            code,
+            reason,
+            cause,
+        } = denial;
         let evidence = self.evidence.seal();
-        let (verdict, refusal, outcome) = match outcome {
-            Ok(()) => {
-                let charges = self.charges.finalize_permit(&chain_ids);
-                let outcome = SealOutcome::EvaluatedPermit { charges, evidence };
-                (Verdict::Permit, None, outcome)
-            }
-            Err(ProfiledDenial {
-                code,
+        let outcome = SealOutcome::EvaluatedDenial { code, evidence };
+        RefusedResource {
+            receipt: seal(resolved, inputs, outcome),
+            refusal: ResourceRefusal {
+                code: code.into_refusal_code(),
                 reason,
-                refusal,
-            }) => {
-                let outcome = SealOutcome::EvaluatedDenial { code, evidence };
-                (Verdict::Deny { reason }, refusal, outcome)
-            }
-        };
-        let request = inputs.request;
-        let receipt = seal_receipt_v2(SealInput {
-            prev_receipt_hash: inputs.prev_receipt_hash,
-            chain_ids,
-            actor_key: request.actor_key.clone(),
-            action: request.action.clone(),
-            resource_kind: request.resource_kind.clone(),
-            resource_id: request.resource_id.clone(),
-            timestamp: inputs.now,
-            outcome,
-        });
-        ProfiledDecisionV2 {
-            verdict,
-            receipt,
-            refusal,
+                cause: *cause,
+            },
         }
     }
+}
+
+fn seal(
+    resolved: &ResolvedProfiledChain<'_>,
+    inputs: &ProfiledInputs<'_>,
+    outcome: SealOutcome,
+) -> ReceiptV2 {
+    let request = inputs.request;
+    seal_receipt_v2(SealInput {
+        prev_receipt_hash: inputs.prev_receipt_hash,
+        chain_ids: resolved.chain_ids().to_vec(),
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource_kind: request.resource_kind.clone(),
+        resource_id: request.resource_id.clone(),
+        timestamp: inputs.now,
+        outcome,
+    })
 }

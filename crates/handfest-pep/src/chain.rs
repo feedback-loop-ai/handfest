@@ -21,7 +21,7 @@ pub fn verify_mandate_chain_with<V: AnchorVerifier + ?Sized>(
     verifier: &V,
     signed: &[SignedMandate],
 ) -> Result<Vec<VerifiedMandate>, PepError> {
-    let verified = verify_envelopes(verifier, signed)?;
+    let verified = verify_mandate_envelopes_with(verifier, signed)?;
     let _ = validate_verified_chain(&verified)?;
     Ok(verified)
 }
@@ -37,7 +37,7 @@ pub fn verify_profiled_mandate_chain_with<V: AnchorVerifier + ?Sized>(
     verifier: &V,
     signed: &[SignedMandate],
 ) -> Result<Vec<VerifiedMandate>, PepError> {
-    let verified = verify_envelopes(verifier, signed)?;
+    let verified = verify_mandate_envelopes_with(verifier, signed)?;
     let _ = verify_chain_structure(&verified).map_err(PepError::ChainStructure)?;
     Ok(verified)
 }
@@ -49,8 +49,14 @@ pub fn verify_profiled_mandate_chain(
     verify_profiled_mandate_chain_with(&AnchorRegistry::default_registry(), signed)
 }
 
-/// Verifies each envelope of a non-empty chain and what its verifier returned for it.
-fn verify_envelopes<V: AnchorVerifier + ?Sized>(
+/// Verifies each envelope of a non-empty chain and what its verifier returned for it, and **not**
+/// the structure of the chain: parents, delegation and narrowing are unchecked, and so is who may
+/// own the resource.
+///
+/// Give the result to a [`ResourceGate`](crate::ResourceGate), which judges the structure itself and
+/// records a chain that does not hold. Every other use must check it, as
+/// [`verify_mandate_chain_with`] and [`verify_profiled_mandate_chain_with`] do.
+pub fn verify_mandate_envelopes_with<V: AnchorVerifier + ?Sized>(
     verifier: &V,
     signed: &[SignedMandate],
 ) -> Result<Vec<VerifiedMandate>, PepError> {
@@ -76,6 +82,13 @@ fn verify_envelopes<V: AnchorVerifier + ?Sized>(
     Ok(verified)
 }
 
+/// Convenience wrapper verifying envelopes alone via [`AnchorRegistry::default_registry`].
+pub fn verify_mandate_envelopes(
+    signed: &[SignedMandate],
+) -> Result<Vec<VerifiedMandate>, PepError> {
+    verify_mandate_envelopes_with(&AnchorRegistry::default_registry(), signed)
+}
+
 /// Convenience wrapper verifying a mandate chain via [`AnchorRegistry::default_registry`].
 pub fn verify_mandate_chain(signed: &[SignedMandate]) -> Result<Vec<VerifiedMandate>, PepError> {
     verify_mandate_chain_with(&AnchorRegistry::default_registry(), signed)
@@ -99,8 +112,9 @@ pub fn verify_revocations(signed: &[SignedRevocation]) -> Result<RevocationSnaps
 /// Validates structural chain invariants (root parent absence, parent digest linking, and
 /// monotonic lattice narrowing) and returns the ordered [`MandateId`] list.
 ///
-/// Enforcement points have no trusted profile definitions, so an otherwise valid chain that pins a
-/// profile is refused at its first profiled hop.
+/// The shipped enforcement points have no trusted profile definitions, so an otherwise valid chain
+/// that pins a profile is refused at its first profiled hop. A [`ResourceGate`](crate::ResourceGate)
+/// is given one, and its chain comes from [`verify_mandate_envelopes_with`] instead.
 pub fn validate_verified_chain(verified: &[VerifiedMandate]) -> Result<Vec<MandateId>, PepError> {
     verify_legacy_chain_structure(verified).map_err(PepError::ChainStructure)
 }

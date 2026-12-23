@@ -29,6 +29,9 @@ pub struct FactQuery<'a> {
 
 /// The source as a whole could not answer. It carries no detail, so that nothing the source holds
 /// can reach a receipt or a message: log the cause on your own side.
+///
+/// Every field the grants need is then unknown, and the request is refused. Grants that need no field
+/// are decided as if the source had answered, so this alone does not stop their permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FactsUnavailable;
 
@@ -44,7 +47,9 @@ impl std::error::Error for FactsUnavailable {}
 ///
 /// Take each value from state the server controls and never from the caller, name the source you
 /// authenticated, and bind the value to the resource you read it for. A lookup must change nothing
-/// and reveal nothing to the caller: the signed grant terms are judged only after it.
+/// and reveal nothing to the caller: [`decide_profiled`] judges the signed grant terms only after
+/// it, and a [`ResourceGate`](crate::ResourceGate) judges `ALLOW` and `ON` before it and conditions
+/// and limits after it.
 ///
 /// ```
 /// use handfest_core::ast::Scalar;
@@ -111,7 +116,7 @@ pub struct ProfiledEvaluation {
 /// The call reads the clock and applies every check that needs no fact. If one fails, it returns
 /// that refusal and asks the source nothing. Otherwise it asks the source once, reads the clock
 /// again and decides from the start at that second reading. If the source fails, every field the
-/// grants need is unknown.
+/// grants need is unknown; see [`FactsUnavailable`] for grants that need none.
 ///
 /// **A permit is not an enforced permit.** This call records no receipt, charges no quota and
 /// holds nothing still. Usage and revocations are those passed in, so it does not see a revocation
@@ -130,15 +135,7 @@ pub fn decide_profiled<P: FactProvider + ?Sized, C: Clock + ?Sized>(
     if let Some(decision) = refuse_before_observations(resolved, &first) {
         return ProfiledEvaluation { decision, facts };
     }
-    let fields: Vec<_> = resolved.required_fields().collect();
-    let query = FactQuery {
-        request,
-        profile: resolved.reference(),
-        fields: &fields,
-    };
-    facts = provider
-        .observe(&query)
-        .unwrap_or_else(|FactsUnavailable| all_unknown(&fields));
+    facts = observe_required(resolved, request, provider);
     let second = inputs(request, &facts, &state, clock.now_unix());
     let decision = authorize_profiled_v2(resolved, &second);
     ProfiledEvaluation { decision, facts }
@@ -159,6 +156,23 @@ fn inputs<'a>(
         blinding: state.blinding,
         now,
     }
+}
+
+/// Asks `provider` once for the fields the grants need. If it fails, each of them is unknown.
+pub(crate) fn observe_required<P: FactProvider + ?Sized>(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    provider: &mut P,
+) -> ProfileFacts {
+    let fields: Vec<_> = resolved.required_fields().collect();
+    let query = FactQuery {
+        request,
+        profile: resolved.reference(),
+        fields: &fields,
+    };
+    provider
+        .observe(&query)
+        .unwrap_or_else(|FactsUnavailable| all_unknown(&fields))
 }
 
 fn all_unknown(fields: &[&str]) -> ProfileFacts {
