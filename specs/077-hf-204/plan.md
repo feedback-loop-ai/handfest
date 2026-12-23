@@ -161,13 +161,14 @@ on the collection and matches every `RefusalCause` without a wildcard:
 
 A clear screen returns a `ListClear` with the resolved chain, the starting position and the judged
 actions of a row, each once: the actions of the asked fields in asked order, the action of the
-order field, then the list action when a grant has a condition on a field other than
-`context.time`. It also says whether any fact of a row is asked for at all, which is so when the
-chain's required fields hold one other than the row-count field. The row functions take it, so the
-chain is resolved once per screen and not once per row. Rows 11 and 12
-are `refuse_list_source`, which repeats rows 1 to 10 first. `authorize_list` screens again, itself
-refuses more than 1,000 candidates, so a caller of core cannot skip the bound, and then runs
-`admit_row` and `judge_row` for every candidate at the decision time.
+order field, then the list action when a grant has a condition on a field other than `context.time`.
+It also says whether any fact of a row is asked for at all, which is so when the chain's required
+fields hold one other than the row-count field. The row functions take it, so the chain is resolved
+once per screen and not once per row. Rows 11 and 12 are `refuse_list_source`, which repeats rows 1
+to 10 first and takes which fault occurred, `ListSourceFault::Unavailable` (row 11) or
+`ListSourceFault::TooManyCandidates` (row 12). `authorize_list` screens again, itself refuses more
+than 1,000 candidates, so a caller of core cannot skip the bound, and then runs `admit_row` and
+`judge_row` for every candidate at the decision time.
 
 **Row check (FR-003, FR-019).** `admit_row` judges what needs no fact: the row ID form and then,
 for each field action that the call reads, the vocabulary, `ALLOW`, `ON` and the policy on the row.
@@ -402,13 +403,15 @@ Proposed tests, checks and records: `crates/handfest-core/tests/single_action_fr
 Found by searching all tracked Markdown, Rust sources, examples and scripts for the resource
 gate's names, "only", "every version 2 permit", blinding, evidence, replay, per-row and list wording
 and `HF-204`. Searched again for the wording about the fact source: a refused request, asking once,
-"of the request", a decision that needs a field, and the lists of added stories. Line numbers are
-those of the planning base. The implementing tasks repeat the search on the finished tree. The
+"of the request", a decision that needs a field, and the lists of added stories. Searched a third
+time for what a digest covers, who adds the blinding value, receipts for each ruling and every
+header that names added stories. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
 document check holds each false sentence as false, and requires the added text where a sentence is
 incomplete and stays.
 
 | Place | Statement today | Change |
 |---|---|---|
+| `docs/reference/decision-receipts.md:3` | Receipts are emitted "for every authorization ruling" | Incomplete. Add that a list call has one receipt and that no row judgment has one of its own |
 | `docs/reference/decision-receipts.md:7` | Only the resource gate's ledger methods record a profile-aware decision; the producer list names no list function | False. Restate with both gates and add the list functions |
 | `docs/reference/decision-receipts.md:15` | The resource functions bullet is the only embedding write path | Add the list functions |
 | `docs/reference/decision-receipts.md:16` | The trust policy bullet names the producers of a policy refusal | Add the list functions |
@@ -423,6 +426,7 @@ incomplete and stays.
 | `docs/reference/decision-receipts.md:291` | Excluded data: an amount is public only as the summed field of the decided resource | False. A list receipt publishes the page total, also of a field the caller may not read |
 | `docs/reference/decision-receipts.md:292` | Offline comparison needs no "network access or gate re-execution" | False for lists: the derived value is rebuilt with the list function |
 | `docs/reference/decision-receipts.md:293-294` | Linkability, and the host's blinding value for profiled decisions | Add that a list receipt's value is derived from the call secret |
+| `docs/reference/decision-receipts.md:295` | For a profiled decision the digest "covers the source and the time that the host stated" | Incomplete. For a list, those of a row's facts are covered only through the derived blinding value. State it |
 | `docs/reference/trust-policy.md:5` | A policy "can only turn a permit into a denial" | Incomplete. In a list a row rule removes rows |
 | `docs/reference/trust-policy.md:146` | No rule applies: the request is denied | Incomplete. A list row is left out |
 | `docs/reference/trust-policy.md:156,175` | Order of checks and enforcement through the resource gate | Add the list gate |
@@ -446,11 +450,14 @@ incomplete and stays.
 | `docs/security-model.md:3` | The header lists, of the stories added since `ef40b08`, HF-202 only | Incomplete. Add HF-204 |
 | `docs/security-model.md:149,150` | Embedding enforcement ends at the resource gate | Add an HF-204 bullet with the limits |
 | `docs/status.md:3,14,70` | The header lists the stories added since `ef40b08`; the crate row and feature rows name one gate | Incomplete. Add HF-204 to line 3 and the list gate to the rows |
+| `ARCHITECTURE.md:3` | The header names, of the stories added since `ef40b08`, HF-201 only | Incomplete. Add HF-204 |
 | `ARCHITECTURE.md:48,50,51,131,158,169` | Component and write path lists; "beside it a gate" | False at 169. Add the list judgment, write path and `ListGate`; keep the sentences HF-203's check requires |
 | `crates/handfest-core/src/gate/profiled.rs:142-143` | Every version 2 permit of a profiled request comes from `evaluate_and_seal` | False. Name `seal_ruling` and both callers |
 | `crates/handfest-core/src/gate/profiled.rs:184-185` | Only two functions permit | False. Add `authorize_list` |
 | `crates/handfest-core/src/gate/resource.rs:1` | "The one judgment" of an embedding server | False. Say it judges one action |
 | `crates/handfest-core/src/receipt/mod.rs:210-211` | As `decision-receipts.md:199` | Name the list gate |
+| `crates/handfest-core/src/receipt/evidence.rs:19,48,59` | The digest commits to the complete evaluated evidence set, to "every observation reached" or to "all evaluated observations" | False for lists: the facts of rows enter it only through the derived blinding value. State it at each |
+| `crates/handfest-core/src/receipt/evidence.rs:63` | A "Secret 32-byte value the host adds to the evidence" of one decision | False for a list: the host's secret never enters the evidence. Say that the list judgment derives two values from it and adds those |
 | `crates/handfest-core/src/receipt/evidence.rs:68` | "There is no default and no accessor" | False. Say no public accessor and that the list judgment derives from it |
 | `crates/handfest-pep/src/lib.rs:3-4` | "beside it the gate" of an embedding server | False. Two gates |
 | `crates/handfest-pep/src/facts.rs:21` | `FactQuery::request` is "The request to decide. Its identifiers come from the caller, so treat them as untrusted" | False for a row question: the caller made no such request and gave no row ID. Say both cases |
@@ -464,7 +471,9 @@ incomplete and stays.
 Searched and left unchanged: `README.md`, `docs/reference/cli.md`, the quickstart and folder
 guides and the plugins (their `calls` wording stays true), `crates/handfest-ledger/src/resource.rs:55`
 (it speaks of the resource gate only), `crates/handfest-ledger/src/write.rs:80`,
-`crates/handfest-pep/src/resource.rs:279` (true as written), the table of the resource gate's
+`crates/handfest-pep/src/resource.rs:279` (true as written), `ARCHITECTURE.md:125` (a list replays
+from its call record), `crates/handfest-core/src/receipt/evidence.rs:141,397` (they speak of what
+the recorder holds), the table of the resource gate's
 order at `docs/guides/embedding-facts.md:175` (the resource gate asks once), and the delivery records of earlier stories, which are history.
 
 Left stale on purpose, refreshed once before the release rehearsal. Neither file is edited:
@@ -488,7 +497,7 @@ The refs are unmerged and were read as they stood at planning. No code is copied
 |---|---|---|
 | HF-103 | theirs: `crates/handfest-http/tests/hf903_http_tests.rs`; ours: `write_list_tests.rs`, `list_ledger_tests.rs`, `list_gate_tests.rs`, `list_action_facts_tests.rs`, `list_order_tests.rs`, `list_paired_tests.rs`, `list_example_tests.rs`, `list_audit_cli_tests.rs` | No ref. It owns the load-sensitive HTTP tests. Repeat the concurrent and busy-ledger list tests under its deadline changes |
 | HF-206 | theirs: core `ast/mandate.rs` (declares `Quota::sum_key`), `ast/window_length.rs`, `window.rs`, `profile/validation.rs` (uses `sum_key`), `gate.rs` (`QuotaSnapshot.windows`), `gate/evaluation/quota.rs`; ledger `lib.rs`, `window.rs`, `write.rs`, `write_select.rs`; pep `select.rs`; docs `embedding-facts.md`, `decision-receipts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md`. Ours: `write_resource.rs`, `write_list.rs`, `list.rs`, `list/record.rs`, `profile/validation.rs` | At `560f952`, all its tasks marked. It adds `Quota::WindowCalls` and `WindowSum`, and reads window usage with `load_window_usage` in `crates/handfest-ledger/src/window.rs`, after the lifetime snapshot, in `write.rs` and `write_select.rs`. Its base `7853add` precedes HF-203, so it has no resource gate and no `write_resource.rs`. Recheck: the list totals match both new variants; `write_list.rs` and `write_resource.rs` run the same derivation with the decision time read inside the transaction before it judges, or window limits refuse every list; no append charges without the window check; the call record and replay carry window usage; the sum keys name the fields totalled and the fields that must agree across sets; no document calls quotas lifetime only. No signed limit may be ignored |
-| HF-207 | theirs: core `operation.rs`, `lib.rs`, `trust.rs`, `receipt/codec.rs`, `receipt/evidence.rs`; ledger `lib.rs`, `write.rs`, `write_select.rs`, `write_operation.rs`, `anchored.rs`, `anchored_operation.rs`, `operations.rs`, `operation_read.rs`, `schema.rs`, `history.rs`, `audit.rs`, `reconcile.rs`, `transition.rs`, `upgrade.rs`; pep `lib.rs`, `operation.rs`; cli `upgrade.rs`, `main.rs`, `witness.rs`. Ours: `write_list.rs`, `list.rs`, `receipt/codec.rs`, `receipt/evidence.rs` | At `19a578c`. **Present in the ref:** the core module with a private `hmac_sha256`; the operations table layout and `SqliteLedger::upgrade`; the `upgrade-ledger` command; identified calls and fresh checks in the library, whose write path is `crates/handfest-ledger/src/write_operation.rs`; a record step in `write.rs` split into `record_ruling_under` and `insert_entry`; a shared `choose` in `write_select.rs`; wider codec writers and a crate-visible `encode_scalar`. **Open there:** its delivery record, gates and coverage (tasks T046 to T048). Its base precedes HF-203, and neither the resource gate nor a list call takes an identity. Recheck: compare `write_list.rs` with `write_operation.rs`; keep one `hmac_sha256`; compile the list append against the split record step; `write_list.rs` accepts the upgraded layout; audit and reconcile pass list receipts and charges |
+| HF-207 | theirs: core `operation.rs`, `lib.rs`, `trust.rs`, `receipt/codec.rs`, `receipt/evidence.rs`; ledger `lib.rs`, `write.rs`, `write_select.rs`, `write_operation.rs`, `anchored.rs`, `anchored_operation.rs`, `operations.rs`, `operation_read.rs`, `schema.rs`, `history.rs`, `audit.rs`, `reconcile.rs`, `transition.rs`, `upgrade.rs`; pep `lib.rs`, `operation.rs`; cli `upgrade.rs`, `main.rs`, `witness.rs`; docs `ARCHITECTURE.md`, `decision-receipts.md`, `trust-policy.md`, `security-model.md`, `status.md`. Ours: `write_list.rs`, `list.rs`, `receipt/codec.rs`, `receipt/evidence.rs` and the same five documents | At `19a578c`. **Present in the ref:** the core module with a private `hmac_sha256`; the operations table layout and `SqliteLedger::upgrade`; the `upgrade-ledger` command; identified calls and fresh checks in the library, whose write path is `crates/handfest-ledger/src/write_operation.rs`; a record step in `write.rs` split into `record_ruling_under` and `insert_entry`; a shared `choose` in `write_select.rs`; wider codec writers and a crate-visible `encode_scalar`. In the shared documents it edits the header lines `ARCHITECTURE.md:3`, `security-model.md:3` and `status.md:3`, the first sentence and the history list of `decision-receipts.md` and the "Library use" part of `trust-policy.md`. **Open there:** its delivery record, gates and coverage (tasks T046 to T048). Its base precedes HF-203, and neither the resource gate nor a list call takes an identity. Recheck: compare `write_list.rs` with `write_operation.rs`; keep one `hmac_sha256`; compile the list append against the split record step; `write_list.rs` accepts the upgraded layout; audit and reconcile pass list receipts and charges; the header lines, the first sentence of `decision-receipts.md` with its history list, and "Library use" keep the text of both stories |
 | HF-208 | pep `list.rs`; core `gate/list.rs`, `gate/list/`, `gate/resource.rs` | No ref. A wait or stream must not treat a cursor, returned page, fact set or verdict as authority. A recheck of a page must ask and judge every judged action of each row again, and must not charge. This story adds no event |
 | HF-211 | pep `list.rs`, `resource.rs` | No ref. A broker must decide lists through `ListGate` or refuse them, never through `ResourceGate`, which filters no row |
 | HF-212 | theirs: ledger `lib.rs`, `reads.rs`, `replay_read.rs`, `anchored_reads.rs`, `write.rs`, `anchored.rs`, `revocations.rs`, `sqlite.rs`, `sqlite_trust.rs`; pep `lib.rs`, `capture.rs`, `engine.rs`, `error.rs`, `trust.rs`, `record/`, `replay/`; cli `check.rs`, `check_candidates.rs`, `main.rs`, `replay.rs`, `revoke.rs`, `witness.rs`; docs `decision-replay.md`, `decision-replay-delivery.md`, `cli.md`, `decision-receipts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md`, `specs/architecture.md`; `scripts/check-hf212-documents.py`. Ours: `write_list.rs`, `list.rs`, `list/record.rs` | At `1250612`, on a base with HF-203. It commits the decision first and then writes a record file; a permit is withheld if the record fails. It captures no resource gate decision, and its `decision-replay.md` says so under "Who captures". Recheck: add list decisions to that bullet (replay would report `no_record`, `no_profiled_record` or `pre_gate_denial`), or capture them with call record, secret and cursor key, redacted, keeping each fact set under its action; its `ARCHITECTURE.md` sentence that `--capture` keeps each evaluated decision's inputs must not be read to cover the gates; `write_list.rs` compiles with its changed revocation load; status line 3 and the crate rows of `ARCHITECTURE.md` are edited by both |

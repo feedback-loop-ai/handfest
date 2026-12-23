@@ -27,6 +27,9 @@ impl<'a> ListClear<'a> {
 `judge_row` requires one set under each judged action and judges each for that action alone. A
 `Candidate` carries the same map. A set under an action that is not judged is read by no check.
 
+`ListSourceFault` is `Unavailable` (row 11) or `TooManyCandidates` (row 12). The call record keeps
+which one occurred.
+
 `ListRuling` is `Permit { receipt, page, left_out }` or `Refused { refused, left_out }`.
 The three judgment functions are pure and are the replay functions: `screen_list` for rows 1 to
 10, `refuse_list_source` for rows 11 and 12, `authorize_list` for permits, row 13 and refusals that

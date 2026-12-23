@@ -15,10 +15,10 @@ below are in memory or returned to the server.
 | `ListPage` | core | Returned rows (ID, asked fields in asked order), next cursor | Redacted |
 | `LeftOut` | core | Row ID and `RowCause` | Cause only |
 | `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `Condition` and `NegativeSum` name the judged action | Field and action names and hops only |
-| `ListSourceFault` | core | The collection could not be opened or its candidates produced | No detail |
+| `ListSourceFault` | core | Which fault of the source occurred: `Unavailable` (the collection could not be opened or its candidates produced, row 11) or `TooManyCandidates` (more than 1,000 candidates, row 12) | The variant only |
 | `ListCause` | core | `Gate(RefusalCause)`, `InvalidRequest`, `CursorMismatch`, `TooManyCandidates` | No caller values |
 | `CursorKey` | core | 32 secret bytes | Never printed |
-| `ListRecord` | pep | Receipt, candidates with their sets by action, source fault if any, left-out rows, revocations, usage | Receipt only |
+| `ListRecord` | pep | Receipt, candidates with their sets by action, which source fault occurred if one did, left-out rows, revocations, usage | Receipt only |
 
 `OutsideGrant` and `Policy` are denials. `MissingSet`, `Fact`, `SumDisagrees`, `Unreadable`,
 `ValueTooLong`, `OrderTooLong`, `NegativeSum`, `InvalidId` and `DuplicateId` are defects.
@@ -27,7 +27,8 @@ below are in memory or returned to the server.
 
 The call record with the server's own inputs (grants, definition, description, policy, caller,
 query, call secret, cursor key) is what replay needs. The cursor key is needed to check the
-position; it grants nothing by itself.
+position; it grants nothing by itself. For rows 11 and 12 the record keeps which of the two source
+faults occurred, and `refuse_list_source` gives that row's reason from it.
 
 ## Fact sets and actions
 
