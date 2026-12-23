@@ -65,9 +65,9 @@ fn assert_choice_refused(output: &Output, code: &str) {
     assert_eq!(found, Some(code), "{report}");
 }
 
-/// Requires the typed startup refusal and nothing on stdout.
+/// Requires the typed startup refusal of the layout of `fixture` and nothing on stdout.
 #[track_caller]
-fn assert_refused(output: &Output, ledger: &Path) {
+fn assert_refused(output: &Output, ledger: &Path, fixture: &str) {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -79,14 +79,22 @@ fn assert_refused(output: &Output, ledger: &Path) {
     let Err(refusal) = SqliteLedger::open(ledger) else {
         panic!("the ledger opened");
     };
-    match &refusal {
-        LedgerError::TransitionRequired(_) => assert!(
+    if fixture == "v1_calls.sqlite" {
+        assert!(
+            matches!(refusal, LedgerError::TransitionRequired(_)),
+            "{refusal:?}"
+        );
+        assert!(
             report
                 .to_string()
                 .contains("handfest transition-ledger --ledger"),
             "{report}"
-        ),
-        other => assert!(matches!(other, LedgerError::PreRevocation(_)), "{other:?}"),
+        );
+    } else {
+        assert!(
+            matches!(refusal, LedgerError::PreRevocation(_)),
+            "{refusal:?}"
+        );
     }
     let message = report["message"]
         .as_str()
@@ -131,7 +139,7 @@ fn v1_ledger_stops_the_proxy_before_its_upstream() {
             let ledger = old_ledger(dir.path(), fixture, name);
             let before = fs::read(&ledger).unwrap();
             for trust in [unpinned(), pinned.clone()] {
-                assert_refused(&run(dir.path(), &ledger, &[trust]), &ledger);
+                assert_refused(&run(dir.path(), &ledger, &[trust]), &ledger, fixture);
                 assert_eq!(fs::read(&ledger).unwrap(), before);
             }
             // The choice comes before the ledger is opened.
