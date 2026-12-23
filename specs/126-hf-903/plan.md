@@ -32,7 +32,13 @@ The exact list is [repos.yaml](repos.yaml).
 - **Existing, changed**: core, anchors and ledger `lib.rs`; ledger `revocations.rs`, `sqlite.rs`, `audit.rs` (new loader shape) and `anchored.rs` (bounds); pep `engine.rs` and MCP `proxy.rs` (documentation); CLI `main.rs`, `witness.rs`, `revoke.rs`, `init.rs`; the three host `main.rs` files; `paper2_bench.rs`; the existing tests named below; `docs/security-model.md`, `docs/status.md` and the CLI, verified-evidence and field-encoding references.
 - **Proposed, new**: `handfest-core/src/revocation_auth.rs`, `handfest-anchors/src/revocation_authenticator.rs`, `handfest-ledger/src/sqlite_rows.rs`, `handfest-ledger/tests/support/unverified_stand_in.rs`, `handfest-cli/src/hf903_classifier_tests.rs`, one `hf903_*` test file per affected crate, `handfest-cli/examples/hf903_revocation_cost.rs` and `docs/reference/revocation-authentication.md`.
 
-The two statements in `revocation-field-encoding.md` that leave verifier selection open for HF-903 (lines 81 and 619) and its consumer map are updated.
+### Statements the change makes stale
+
+Line numbers are those of the prepared revision.
+
+- [revocation-field-encoding.md](../../docs/reference/revocation-field-encoding.md) leaves verifier selection open for HF-903 in three places: line 24 (the criterion 1 outcome, "Met. Verifier selection stays open for HF-903."), line 81 (the A31 limitation, which C8 takes over) and line 619 (limits). Each keeps its HF-902 record and gains that HF-903 settles it, with a link to the new reference. The C8 limitation and line 618, on rows that load without authentication, gain that structural reads still do not authenticate while `load_revocations` and enforcing operations now do. The quoted review observations stay as quoted.
+- The consumer map in the same file changes in two rows. The ledger row adds `StoredRevocation::with_envelope_fields` as a writer of both labels. The CLI `revoke.rs` row keeps its `--by-kind` read and loses the label write, because `verify_stored_revocations_signatures` now takes its fields from that method. The anchor adapter copies label text unchanged and needs no row. A note under the map says that these two rows describe the code after HF-903; the rest was read on the earlier revision the record names.
+- [verified-evidence.md](../../docs/reference/verified-evidence.md) says at lines 37 and 61 that callers of `SqliteLedger` and `SqliteLedger::open` continue unchanged. Both gain the exception: a caller that enforces against stored revocations must attach an authenticator.
 
 ### The five design questions
 
@@ -95,6 +101,15 @@ Nothing was built or measured in design: this seat has no Rust toolchain. The de
 
 In `sqlite_tests.rs`, keep the existing assertions. A `busy_handler` installed only on the worker connection, with its channels in a thread local, signals "blocked" on the first busy call and waits at most 5 s for "committed"; later calls sleep briefly within the same bound. The main thread takes `BEGIN IMMEDIATE`, waits for "blocked", records and commits the revocation, then signals. The worker returns its `Result` over a channel; the main thread uses `recv_timeout`, then joins. Add a check that the stored row is the one committed and that the authenticator saw exactly it. The same pattern covers early denial and discovery (for discovery the writer holds an exclusive transaction so the reader blocks). Control, on a disposable copy: read revocations before `BEGIN EXCLUSIVE`; the test must fail on the missing-revocation assertion, ordered first.
 
+### Test authenticators
+
+Both kinds live in test files only, and `handfest-ledger` gets no anchor dev-dependency, so neither verifies a signature.
+
+- The **stand-in** (`tests/support/unverified_stand_in.rs`) accepts every row as written. It keeps existing tests with placeholder signatures running and proves no refusal. The contention tests wrap it to record what it was given.
+- The **listed-pair authenticator** (in `hf903_authentication_tests.rs`) holds an explicit list of accepted pairs of envelope fields (all seven) and signature text, each with the value to return. It records every call and refuses any other input with `RevocationAuthError::Refused` around a test error type. So each altered-signature, altered-target and altered-window case first records the unaltered pair in a fresh ledger and shows that the operation passes, then records the altered one, which differs in that respect alone, and expects the refusal. A forged row and an unrelated bad row are pairs that are not listed. An authenticator that refused everything would fail the first step.
+
+Proof that real signatures are checked comes from the anchor, CLI, engine, MCP, HTTP and exec test files, which use genuine envelopes and the real adapter.
+
 ### Existing tests that need a test-only stand-in
 
 Tests that store placeholder signatures and then decide (`revocation_tests.rs`, `witness_tests.rs`, `hf902_encoding_tests.rs`, `sqlite_tests.rs`) attach a small authenticator from one new test support file; `revocation_mcp_tests.rs` has genuine signatures and attaches the real adapter. Only ledger construction and its type annotations change; no assertion, expectation or timeout does. `witness_rollback_tests.rs` is listed in case a run shows a stored row reaching a decision there. `paper2_bench.rs` records genuine revocations and attaches the adapter. `tests/common/` is not used, since HF-110 adds it.
@@ -109,7 +124,7 @@ None is copied or merged. Because the structural loader no longer yields a snaps
 | HF-110 (`refs/operator/hf-110`) | `write.rs` (decision and early denial snapshot); `sqlite.rs` (`read_revocations` and `LoadedRevocations.snapshot` removed, impls); `transition.rs` (its caller-supplied revocation check must be this contract); `witness_audit.rs`; CLI `revoke.rs` (`open_present_ledger`), `witness.rs`, `transition.rs`, `repair.rs`, `check.rs`; new error variants in the doc snippet and classifiers; `reconcile.rs` stays structural. Check whether authenticated evidence changes its v2 evidence digests; stop and report if a format would change |
 | HF-910 (`refs/operator/hf-910`) | `sqlite_read.rs` (`load_revocations`; read-only open stays without authenticator); `sqlite.rs` decision, early denial, impls; `anchored.rs`; CLI `witness.rs`; its busy handler `wait_for_lock` against the test hook; its read wait budget excludes verification time, so re-measure |
 
-Rechecks: HF-201 (any new decision or discovery path); HF-904 (overlap with installed guidance and plugin text); HF-907 and HF-911 (files both touch; keep their fixes intact). The delivery record re-lists HF-108, HF-110 and HF-910 as they then stand on main.
+Rechecks: HF-201 (any new decision or discovery path); HF-904 (overlap with installed guidance and plugin text); HF-907 and HF-911 (files both touch; keep their fixes intact). The delivery record re-lists HF-108, HF-110 and HF-910 as they then stand on main, and names the revision it read. This checkout's local `main` is `f49a673`, older than the prepared revision, so it cannot by itself show that a story is unmerged: where no newer main is available, the record says so and lists the story as its `refs/operator` ref has it.
 
 ### Product brief rows made stale (not edited here)
 
