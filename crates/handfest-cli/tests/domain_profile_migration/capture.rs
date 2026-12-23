@@ -53,9 +53,14 @@ fn a_partial_signer_copy_is_refused_and_removed() {
 fn a_working_directory_without_the_exact_mode_is_refused_and_removed() {
     let mut bench = Bench::new(chain(1));
     // The first mask leaves a directory that cannot be opened, the second one that cannot be
-    // written. The outcome file is made before the mask, so the trial can still read it.
+    // written. The outcome file, and the profile file of a coverage build, are made before the
+    // mask, so they stay readable.
+    let profile = r#"if [ "${LLVM_PROFILE_FILE:-}" ]; then
+        export LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE%%\%*}$$.profraw"; touch "$LLVM_PROFILE_FILE"
+    fi"#;
     for mask in ["777", "277"] {
-        bench.process = format!("touch '{}'; umask {mask}", bench.text("side/outcome"));
+        let outcome = bench.text("side/outcome");
+        bench.process = format!("{profile}; touch '{outcome}'; umask {mask}");
         bench.both_refused("release failed");
     }
     bench.process = "umask 077".into();
