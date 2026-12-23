@@ -1,21 +1,25 @@
 # HF-106 requirements quality
 
-These marks cover requirement wording, traceability to the design and tasks, and facts that could be confirmed by reading this checkout. They are not implementation progress or proof. All delivery tasks remain open. Nothing was built or run with Cargo in this phase, which has no Cargo toolchain.
+These marks cover requirement wording, traceability to the design and tasks, and facts that could be confirmed by reading this checkout. They are not implementation progress or proof. Nothing was built or run with Cargo while writing them.
 
-- [X] FR-001 names the five criteria and what counts as audit, portability and licensing evidence. T010 and T011 cover the current verifier and both release lines.
-- [X] FR-002 separates primitive, adapter and revocation results and keeps both gaps at low. Reading the fixtures confirmed 60 selected NIST values of 32 bytes with no leading zero byte. T010 covers it.
-- [X] FR-003 lists the effects of adoption to be stated and requires unverified marks where they are not demonstrated. The seven P256Error variants it depends on were read in the source, as were the two P-256 entries in the default registry. The design leaves the verify-only selection and the companion upgrade unjudged, as unverified effects. T011 covers it, including the lost typed reasons.
-- [X] FR-004 gives three outcomes for a recheck and requires an open decision. The design makes the recommendation's conditions observable against two baselines, judges one additive change for each line and compares primitive cases by status. Reading the corpus confirmed that all 21 signatures of the wrong width are labelled invalid. T009, T012 and T013 cover it.
-- [X] FR-005 defines distinguishable claim classes, a command or source for each unverified claim and the ban on calling internal work an audit. T005, T016 and T018 cover both documents.
-- [X] FR-006 enumerates the packet's contents and the blank report fields. All 29 reviewed paths in the data model exist at the base revision. T004 and T008 cover it.
-- [X] FR-007 has observable pass, fail and not-run outcomes, and the contract binds the block, rule and file inventory that the runner alone would not. The clone and checkout steps precede the runner, so T008 exercises them by hand and T001, T002, T003, T006 and T007 cover the runner.
-- [X] FR-008 lists the excluded content. T001 and T019 cover test identities and the added lines. The quickstart scan showed no hit on the lines added so far.
-- [X] FR-009 names all four absent stories and asserts no conflict. T015 covers it.
-- [X] SC-001 is countable from five criteria, three subjects, one recommendation and one decision line. T010, T012, T013 and T014 cover it.
-- [X] SC-002 figures for both corpora match the tracked fixture manifest. They remain expectations until T008 replays them, and T010 and T014 carry them into the record.
-- [X] SC-003 lists each earlier statement and a diff that can be checked. T009 and T014 cover it.
-- [X] SC-004 defines both umasks, the offline set, the failing cases and the restored pass. The design fixes eight offline and five network blocks, three damaged full runs and four damaged inventories. T004, T006, T007 and T008 cover it.
-- [X] SC-005 is bounded to added lines and tracked links. T019 covers it with a scan and a read.
-- [X] SC-006 is a review of both documents with external review shown as outstanding. T005 and T018 cover it.
-- [X] SC-007 names each gate and requires a gate that cannot run to be reported as not run. T017 covers it.
-- [X] SC-008 requires an entry for each of four stories with an action. T015 and T018 cover it.
+- [X] FR-001 names the five criteria, what counts as audit, portability and licensing evidence and the yanked ecdsa 0.17.0. T014 covers the current verifier and both release lines.
+- [X] FR-002 separates primitive, adapter and revocation results and keeps both gaps at low. The fixtures are unchanged since the earlier basis. T014 covers it.
+- [X] FR-003 lists the effects of adoption and requires unverified marks where they are not demonstrated. T015 rereads them against HF-107.
+- [X] FR-004 fixes the decision's text, attribution, date, scope and limits, and three outcomes for a recheck. T004, T012, T015 and T016 cover it.
+- [X] FR-005 defines the claim classes, a command or source for each unverified claim and the ban on calling internal work an audit. T019 covers both documents.
+- [X] FR-006 states the packet's contents and a rule for the reviewed set. The 41 paths of the data model exist in this checkout and equal the base revision. T008 and T009 cover it.
+- [X] FR-007 has observable pass, fail, not-run and refusal outcomes. The tracked tree holds no symbolic link today. T001 to T003, T007 and T011 cover it.
+- [X] FR-008 lists the excluded content. T001 and T022 cover test identities and added lines.
+- [X] FR-009 names HF-107 and six absent stories and asserts no conflict. T018 covers it.
+- [X] FR-010 names the figures to recheck and both advisory states. The locked versions in the research match the lockfile and the two update commits it cites exist. T010 and T013 cover it.
+- [X] FR-011 requires one count, revision and decision and no stale header. T021 covers it.
+- [X] SC-001 is countable from five criteria, three subjects, one recommendation and one decision. T005, T006, T014 and T017 cover it.
+- [X] SC-002 states the corpus and adapter figures. Their fixtures and test functions are unchanged since the earlier basis. They remain expectations until T011 replays them, and T014 carries them into the record.
+- [X] SC-003 lists each earlier statement and a diff that can be checked. That diff is empty today. T012 and T017 cover it.
+- [X] SC-004 defines both umasks, the offline set, the failing cases and the restored pass. The design fixes ten offline and five network blocks. T001, T007 and T011 cover it.
+- [X] SC-005 is bounded to added lines and tracked links. T022 covers it with a scan and a read.
+- [X] SC-006 is a review of both documents with external review shown as outstanding. T019 covers it.
+- [X] SC-007 names each gate, keeps earlier failures and requires a gate that cannot run to be reported as not run. T020 covers it.
+- [X] SC-008 requires a result for HF-107 and an entry with an action for each of six stories. T018 covers it.
+- [X] SC-009 requires each stated figure to match the base revision, carry its own revision or be unverified. T010, T013 and T017 cover it.
+- [X] SC-010 is countable from one list and the headers. T007 and T021 cover it.
