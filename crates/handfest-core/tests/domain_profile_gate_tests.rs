@@ -323,6 +323,11 @@ fn malformed_requests_keep_their_ordinary_reason_in_action_kind_id_order() {
             "invalid resource kind 'bad.kind'",
         ),
         (
+            ("", "mailbox", "org/a"),
+            "mailbox \"org/a\"",
+            "invalid concrete action ''",
+        ),
+        (
             ("mail.*", "mailbox", "org/a"),
             "mailbox \"org/a\"",
             "invalid concrete action 'mail.*'",

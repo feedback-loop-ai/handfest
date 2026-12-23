@@ -49,6 +49,19 @@ fn a_partial_signer_copy_is_refused_and_removed() {
     bench.issued();
 }
 
+#[test]
+fn a_working_directory_without_the_exact_mode_is_refused_and_removed() {
+    let mut bench = Bench::new(chain(1));
+    // The first mask leaves a directory that cannot be opened, the second one that cannot be
+    // written. The outcome file is made before the mask, so the trial can still read it.
+    for mask in ["777", "277"] {
+        bench.process = format!("touch '{}'; umask {mask}", bench.text("side/outcome"));
+        bench.both_refused("release failed");
+    }
+    bench.process = "umask 077".into();
+    bench.issued();
+}
+
 /// Lists mode, links, owner, identity and name of every private file at the first lookup.
 const LISTING: &str =
     r#"stat -c '%a %h %u %d:%i %n' "${key%/*}" "${key%/*}"/* > "$root/side/listing""#;
