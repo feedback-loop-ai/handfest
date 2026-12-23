@@ -252,7 +252,9 @@ cargo test --offline --locked -p handfest-pep --test resource_gate_tests --test 
 A caller who waits for a message, reads a stream or has a send queued is allowed at the start and can lose the grant before anything happens. **One permit is never enough for what comes later.** `WaitGate` in `handfest-pep` takes a `ResourceGate` for itself and decides every event anew.
 
 ```rust
-use handfest_pep::{Attempt, Event, Outcome, ServerRevocations, SystemMonotonicClock, WaitGate, WaitLimits};
+use handfest_pep::{
+    Attempt, Event, Outcome, Registering, ServerRevocations, SystemMonotonicClock, WaitGate, WaitLimits,
+};
 
 // Once: the numbers and the lifetime have no default. The maximum revocation age is one second.
 let limits = WaitLimits::new(10_000, 20, 3_600)?;
@@ -260,7 +262,11 @@ let monotonic = SystemMonotonicClock::new();
 let mut waits = WaitGate::new(gate, monotonic, limits, ServerRevocations::StoredOnly);
 
 // The caller starts to wait. `call` names the watched resource, here `mailbox/pilot/inbox/`.
-let id = waits.register(call).outcome?;
+let Registering { outcome, ended } = waits.register(call);
+wake(ended);
+let Ok(id) = outcome else {
+    return Ok(deny());
+};
 
 // For each event that arrives for this registration:
 let event = Event { resource_id: "mailbox/pilot/inbox/17", blinding };
