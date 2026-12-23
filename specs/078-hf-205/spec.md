@@ -84,7 +84,7 @@ Given a candidate set of one chain, when it is decided, then the receipt and the
 | A negative or corrupt stored counter of any mandate of any candidate | Ledger corruption, also when another candidate would be chosen first |
 | A needed checkpoint repair or lost record on a witnessed write | As today |
 | The chosen candidate cannot be recorded or charged | No fall-through |
-| A decision time outside the supported range, for a set of two or more | A no match could not be recorded. A set of one does what the single-chain path does |
+| A decision time outside the supported range, for a set of two or more | A no match could not be recorded. A set of one does what the single-chain path does, except that a request of another actor is refused with this typed error, where the single-chain engine reports an invalid denial receipt. Both record nothing |
 | An actor key for the set that is not well formed | As `GateEngine::new` refuses it |
 
 **One candidate is skipped**, and listed on a no match, when the gate or the policy refuses it alone:
