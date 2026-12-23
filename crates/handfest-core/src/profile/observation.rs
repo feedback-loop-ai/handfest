@@ -536,19 +536,15 @@ pub(super) fn judge(
     if is_duplicated(items) {
         return Err(ProfileRefusalCode::DuplicateObservation);
     }
-    if items.contains(&Supplied::Unverified) {
-        return Err(ProfileRefusalCode::FactUnverified);
-    }
-    if items.contains(&Supplied::Unknown) {
-        return Err(ProfileRefusalCode::FactUnknown);
-    }
-    let observed: Vec<_> = items
+    // An unverified claim is now the only item, and at most one answer is unknown.
+    let observed = items
         .iter()
-        .filter_map(|item| match item {
-            Supplied::Observed(observation) => Some(observation),
-            Supplied::Unverified | Supplied::Unknown => None,
+        .map(|item| match item {
+            Supplied::Observed(observation) => Ok(observation),
+            Supplied::Unverified => Err(ProfileRefusalCode::FactUnverified),
+            Supplied::Unknown => Err(ProfileRefusalCode::FactUnknown),
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let first = observed.first().ok_or(ProfileRefusalCode::FactMissing)?;
     for (code, fails) in CHECKS {
         if observed.iter().any(|seen| fails(seen, expected)) {
