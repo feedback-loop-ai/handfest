@@ -1041,31 +1041,37 @@ mod linux {
         assert_eq!(stored_bytes(&db), before);
     }
 
-    /// A read-only connection to a ledger, and the gate over a lock table that a test rewrites before
-    /// each lookup. The real lookup reads it, for the real file identity.
+    /// A read-only connection to a ledger, and the gate over lock tables that a test chooses from
+    /// before each lookup. The real lookup reads them, for the real file identity.
+    ///
+    /// The tables are written beforehand. Written during a call, they made it wait for the test's own
+    /// disk writes: one such lookup took 2.2 s beside synced writers.
     struct SuppliedTable {
         gate: ReadGate,
         conn: Connection,
-        table: PathBuf,
-        source: LockSource,
+        tables: Vec<(String, LockSource)>,
         file: Option<(u64, u64)>,
     }
 
     impl SuppliedTable {
-        fn new(dir: &TempDir, db: &Path, name: &str) -> Self {
-            let table = dir.path().join(format!("{name}-table"));
-            let link = format!("{name}-link");
-            let source = source(dir, &link, "pid:[4026531836]", &table);
+        fn new(dir: &TempDir, db: &Path, name: &str, tables: &[&str]) -> Self {
+            let written = tables.iter().enumerate().map(|(i, content)| {
+                let table = dir.path().join(format!("{name}-table-{i}"));
+                fs::write(&table, content).unwrap();
+                let link = format!("{name}-link-{i}");
+                let source = source(dir, &link, "pid:[4026531836]", &table);
+                (content.to_string(), source)
+            });
+            let tables: Vec<_> = written.collect();
             let meta = fs::metadata(db).unwrap();
             let file = Some((meta.dev(), meta.ino()));
             let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
             let conn = Connection::open_with_flags(db, flags).unwrap();
             conn.busy_timeout(Duration::ZERO).unwrap();
             Self {
-                gate: ReadGate::new(db, file, source.clone()),
+                gate: ReadGate::new(db, file, tables[0].1.clone()),
                 conn,
-                table,
-                source,
+                tables,
                 file,
             }
         }
@@ -1077,8 +1083,9 @@ mod linux {
             mut next_table: impl FnMut() -> &'t str,
         ) -> Result<i64, LedgerError> {
             let tx = self.gate.begin_with(&self.conn, caller, |shared_held| {
-                fs::write(&self.table, next_table()).unwrap();
-                self.source.writer_of(self.file, shared_held)
+                let next = next_table();
+                let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
+                source.writer_of(self.file, shared_held)
             })?;
             Ok(tx.query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))?)
         }
@@ -1099,8 +1106,9 @@ mod linux {
         assert_eq!(before.1[..8], [0; 8]);
         for (caller, name) in CALLERS {
             for miss_first in [true, false] {
-                let supplied = SuppliedTable::new(&dir, &db, &format!("{name}-{miss_first}"));
                 let tables = [&own_lock, ""];
+                let name = format!("{name}-{miss_first}");
+                let supplied = SuppliedTable::new(&dir, &db, &name, &tables);
                 let mut tables = tables.iter().cycle().skip(usize::from(miss_first));
                 let mut lookups = 0;
                 let started = Instant::now();
@@ -1133,7 +1141,7 @@ mod linux {
             .expect("the table must list a lock that is held throughout");
         let before = stored_bytes(&db);
         for (caller, name) in CALLERS {
-            let supplied = SuppliedTable::new(&dir, &db, name);
+            let supplied = SuppliedTable::new(&dir, &db, name, &[&own_lock, "", &listed]);
             // The first two tables omit the writer: one lists the reader and one lists nothing.
             let mut tables = [&own_lock[..], "", "", &listed].into_iter();
             let rows = supplied.read(caller, || tables.next().expect("the writer is listed"));
@@ -1168,8 +1176,9 @@ mod linux {
         let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
         Peer::start(&db, UNSYNCED_WRITE).kill();
         let before = stored_bytes(&db);
-        let late = SuppliedTable::new(&dir, &db, "late");
-        let once = CALLERS.map(|(caller, name)| (caller, SuppliedTable::new(&dir, &db, name)));
+        let supplied = |name| SuppliedTable::new(&dir, &db, name, &[&own_lock, ""]);
+        let late = supplied("late");
+        let once = CALLERS.map(|(caller, name)| (caller, supplied(name)));
         // One proof, and then only misses.
         let read_with_one_proof = |(caller, supplied): (ReadCaller, SuppliedTable)| {
             let mut proof = Some(&own_lock[..]);
