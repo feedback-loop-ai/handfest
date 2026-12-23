@@ -24,8 +24,8 @@ use handfest_ledger::{
     WitnessPolicy, WitnessProof,
 };
 use handfest_pep::{
-    verify_mandate_envelopes, Clock, DecisionRecord, FactProvider, FactQuery, FactsUnavailable,
-    GateOutcome, Operation, Permit, RefusedCall, ResourceGate, ViewUnavailable,
+    verify_mandate_envelopes, Clock, FactProvider, FactQuery, FactsUnavailable, GateOutcome,
+    GateRecord, Operation, Permit, RefusedCall, ResourceGate, ViewUnavailable,
 };
 
 #[expect(
@@ -245,7 +245,7 @@ impl Server {
     }
 
     /// The calls and the cost that `record` read as spent under each grant.
-    fn spent(&self, record: &DecisionRecord) -> Vec<(u64, String)> {
+    fn spent(&self, record: &GateRecord) -> Vec<(u64, String)> {
         let usage = &record.usage;
         let of = |id| {
             let sum = usage.sum_for(id, "USD", "m.cost").to_string();
@@ -290,9 +290,7 @@ fn refused<T, E>(outcome: Result<GateOutcome<T, E>, LedgerError>) -> RefusedCall
 }
 
 #[track_caller]
-fn permitted<T, E>(
-    outcome: Result<GateOutcome<T, E>, LedgerError>,
-) -> (Result<T, E>, DecisionRecord) {
+fn permitted<T, E>(outcome: Result<GateOutcome<T, E>, LedgerError>) -> (Result<T, E>, GateRecord) {
     match outcome.unwrap() {
         GateOutcome::Permitted { used, record } => (used, record),
         GateOutcome::Refused(refused) => panic!("{refused:?}"),
@@ -1049,7 +1047,7 @@ fn no_observed_value_blinding_value_or_result_of_the_use_is_recorded_or_shown() 
         };
         assert_silent(name, &record.receipt.encode());
         // The whole debug form of a record: neither an observation nor a usage total.
-        let shown = format!("DecisionRecord {{ receipt: {:?}, .. }}", record.receipt);
+        let shown = format!("GateRecord {{ receipt: {:?}, .. }}", record.receipt);
         assert_eq!(format!("{record:?}"), shown);
     }
     assert_eq!(kinds, [0, 0, 38, 19, 1]);

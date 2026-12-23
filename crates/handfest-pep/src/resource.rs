@@ -207,7 +207,7 @@ impl Permit<'_> {
 ///
 /// Observations and usage are confidential. The debug form shows the receipt alone.
 #[derive(Clone)]
-pub struct DecisionRecord {
+pub struct GateRecord {
     pub receipt: ReceiptV2,
     /// Everything the view supplied, or nothing when it was not asked.
     pub facts: ProfileFacts,
@@ -218,9 +218,9 @@ pub struct DecisionRecord {
     pub usage: QuotaSnapshot,
 }
 
-impl fmt::Debug for DecisionRecord {
+impl fmt::Debug for GateRecord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DecisionRecord")
+        f.debug_struct("GateRecord")
             .field("receipt", &self.receipt)
             .finish_non_exhaustive()
     }
@@ -231,7 +231,7 @@ impl fmt::Debug for DecisionRecord {
 pub struct RefusedCall {
     /// Why, as a type. Match on its cause instead of reading its text.
     pub refusal: ResourceRefusal,
-    pub record: DecisionRecord,
+    pub record: GateRecord,
 }
 
 impl RefusedCall {
@@ -239,7 +239,7 @@ impl RefusedCall {
         let RefusedResource { receipt, refusal } = recorded.outcome;
         Self {
             refusal,
-            record: DecisionRecord {
+            record: GateRecord {
                 receipt,
                 facts,
                 revocations: recorded.revocations,
@@ -257,7 +257,7 @@ pub enum GateOutcome<T, E> {
     /// The permit was committed and charged, and the use ran once. A failed use keeps its charge.
     Permitted {
         used: Result<T, E>,
-        record: DecisionRecord,
+        record: GateRecord,
     },
 }
 
@@ -416,7 +416,7 @@ impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
                     call: PhantomData,
                 };
                 let used = use_view(&mut view, permit);
-                let record = DecisionRecord {
+                let record = GateRecord {
                     receipt,
                     facts,
                     revocations,

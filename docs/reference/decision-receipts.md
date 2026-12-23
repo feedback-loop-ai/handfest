@@ -261,7 +261,7 @@ Keep all of these to reproduce a decision of `authorize_profiled_v2` or `decide_
 
 Verify the envelopes with the same anchor verification policy as at decision time. For WebAuthn that is the relying party and the origins. The recorded inputs hold confidential values and the blinding value, so protect them. Storing them is HF-212.
 
-**A decision of the resource gate** also needs the exact bytes of the trust policy, the tenant for which the policy was bound, and the tenant of the caller. `DecisionRecord` returns the observations, revocations and usage that its judgment read. The time and the previous hash are in the receipt. The outcome tells which function reproduces it:
+**A decision of the resource gate** also needs the exact bytes of the trust policy, the tenant for which the policy was bound, and the tenant of the caller. `GateRecord` returns the observations, revocations and usage that its judgment read. The time and the previous hash are in the receipt. The outcome tells which function reproduces it:
 
 | Decision | Reproduce with |
 | --- | --- |

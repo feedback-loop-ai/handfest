@@ -46,7 +46,7 @@ A witnessed ledger also gets the checkpoint its policy requires for a permit. A 
 | `ResourceState` | usage, revocations, previous receipt hash, now | Read inside one transaction and never carried into another. No `Debug` that prints usage. |
 | `UnverifiedCall` | policy, caller tenant, request, clock | No chain, no blinding and no revocations. |
 | `Permit<'call>` | owned copies of the committed receipt and the operation; a lifetime marker | Private members, no `Clone`; cannot leave the use. |
-| `DecisionRecord` | receipt, observations, revocations, usage | What the last judgment read; the receipt holds its previous hash and decision time. Redacted `Debug`. |
+| `GateRecord` | receipt, observations, revocations, usage | What the last judgment read; the receipt holds its previous hash and decision time. Redacted `Debug`. |
 
 A record from a refusal before the view holds no observation and no usage, because none was read. A record of an unverified chain holds only the receipt. The existing `LedgerError` texts for corrupt counters quote stored totals, which are sums of charges that receipts already publish; this story leaves them.
 

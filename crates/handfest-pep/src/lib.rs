@@ -43,7 +43,7 @@ pub use facts::{
 pub use handfest_core::Verdict;
 pub use handfest_ledger::{ReceiptLedger, SelectError, SelectionLedger};
 pub use resource::{
-    Caller, DecisionRecord, GateCall, GateOutcome, Operation, Permit, RefusedCall, ResourceGate,
+    Caller, GateCall, GateOutcome, GateRecord, Operation, Permit, RefusedCall, ResourceGate,
     ViewUnavailable,
 };
 #[cfg(unix)]

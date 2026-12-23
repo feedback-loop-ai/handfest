@@ -23,7 +23,7 @@ use handfest_core::trust::{TrustBinding, TrustCause, TrustDenial, TrustPolicy};
 use handfest_ledger::LedgerError;
 use handfest_pep::{
     verify_mandate_envelopes, verify_mandate_envelopes_with, verify_profiled_mandate_chain, Caller,
-    Clock, DecisionRecord, FactProvider, FactQuery, GateOutcome, Operation, PepError, RefusedCall,
+    Clock, FactProvider, FactQuery, GateOutcome, GateRecord, Operation, PepError, RefusedCall,
     ResourceGate, ViewUnavailable,
 };
 
@@ -639,7 +639,7 @@ fn a_gate_is_not_made_from_another_definition_than_the_reference_names() {
 
 /// Judges a recorded decision again with the pure functions of core, from the returned record and
 /// the server's own inputs alone.
-fn replay(call: &Call, record: &DecisionRecord) -> ResourceRuling {
+fn replay(call: &Call, record: &GateRecord) -> ResourceRuling {
     let registry = ProfileRegistry::build(&[(reference(), DEFINITION.as_bytes())]).unwrap();
     let request = call.request();
     let question = ResourceQuestion {
@@ -665,7 +665,7 @@ fn replay(call: &Call, record: &DecisionRecord) -> ResourceRuling {
 }
 
 /// What the pre-gate builder gives for a refusal that carries no evidence.
-fn built(call: &Call, ids: Vec<MandateId>, record: &DecisionRecord) -> ReceiptV2 {
+fn built(call: &Call, ids: Vec<MandateId>, record: &GateRecord) -> ReceiptV2 {
     let receipt = &record.receipt;
     let previous = receipt.prev_receipt_hash();
     build_denial_receipt_v2(ids, &call.request(), receipt.timestamp(), previous).unwrap()
@@ -694,12 +694,12 @@ fn every_early_refusal_is_reproduced_byte_for_byte_from_its_record() {
 }
 
 /// Runs `call` on `site` with the facts that `size` bytes give, and returns its record.
-fn decided(call: &Call, site: &Site, size: i64) -> DecisionRecord {
+fn decided(call: &Call, site: &Site, size: i64) -> GateRecord {
     decided_while(call, site, size, || ())
 }
 
 /// As [`decided`], with something that happens while the resource is opened.
-fn decided_while(call: &Call, site: &Site, size: i64, meanwhile: impl Fn()) -> DecisionRecord {
+fn decided_while(call: &Call, site: &Site, size: i64, meanwhile: impl Fn()) -> GateRecord {
     struct Sized(i64);
     impl FactProvider for Sized {
         fn observe(&mut self, query: &FactQuery<'_>) -> support::Answer {
