@@ -196,8 +196,15 @@ impl Server {
         self.request("GET", case, "")
     }
 
-    /// Waits until the program ends by itself.
+    /// Waits until the program ends by itself, which one that still answers would not do.
     fn ended(mut self) -> Output {
+        let answer = TcpStream::connect(self.address).and_then(|mut stream| {
+            stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer)?;
+            Ok(answer)
+        });
+        assert!(answer.is_err() || answer.is_ok_and(|bytes| bytes.is_empty()));
         let status = self.child.wait().unwrap();
         self.output(status)
     }
