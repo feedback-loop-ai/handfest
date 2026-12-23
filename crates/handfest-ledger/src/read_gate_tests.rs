@@ -1,0 +1,1448 @@
+use std::cell::{Cell, RefCell};
+use std::fs;
+
+use tempfile::TempDir;
+
+use super::*;
+
+/// A journal that SQLite itself wants rolled back. The database is unchanged by it.
+const SYNCED_JOURNAL: &[u8] = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7crashed-hot-journal-header";
+
+/// A real database with one row, opened read-only the way a ledger handle is.
+struct Fixture {
+    dir: TempDir,
+    db: PathBuf,
+    conn: Connection,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("gate.sqlite");
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);")
+            .unwrap();
+        let db = fs::canonicalize(&db).unwrap();
+        let conn =
+            Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        conn.busy_timeout(Duration::ZERO).unwrap();
+        Self { dir, db, conn }
+    }
+
+    fn journal(&self) -> PathBuf {
+        append_suffix(&self.db, "-journal")
+    }
+
+    fn write_journal(&self, bytes: &[u8]) {
+        fs::write(self.journal(), bytes).unwrap();
+    }
+
+    fn gate(&self) -> ReadGate {
+        let missing = self.dir.path().join("missing");
+        let source = LockSource {
+            pid_namespace: missing.clone(),
+            lock_table: missing,
+        };
+        ReadGate::new(&self.db, None, source)
+    }
+
+    /// Runs the gate with scripted lock evidence and reads the committed rows.
+    fn rows(
+        &self,
+        caller: ReadCaller,
+        lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
+    ) -> Result<i64, LedgerError> {
+        let gate = self.gate();
+        let tx = gate.begin_with(&self.conn, caller, &SYSTEM_TIMING, lookup)?;
+        Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
+    }
+}
+
+/// Header with zeroed magic, as a writer leaves it before its first sync.
+fn unsynced_journal(nonce: u8) -> Vec<u8> {
+    let mut journal = vec![0; 600];
+    journal[12..28].fill(nonce);
+    journal
+}
+
+fn assert_requires_recovery<T: std::fmt::Debug>(res: Result<T, LedgerError>, journal: &Path) {
+    let expected = format!(
+        "hot rollback journal '{}' requires recovery before read-only audit",
+        journal.display()
+    );
+    assert!(
+        matches!(&res, Err(LedgerError::Integrity(m)) if *m == expected),
+        "expected Integrity '{expected}', got: {res:?}"
+    );
+}
+
+#[test]
+fn journal_that_clears_within_the_grace_is_accepted_and_a_stuck_one_is_refused() {
+    let fx = Fixture::new();
+    for caller in [ReadCaller::Open, ReadCaller::Reader] {
+        fx.write_journal(SYNCED_JOURNAL);
+        let mut lookups = 0;
+        let rows = fx.rows(caller, |shared_held| {
+            assert!(!shared_held, "SQLite refused SHARED for this journal");
+            lookups += 1;
+            // The first pass has seen the journal abandoned. It clears before the second can decide,
+            // so a slow machine cannot use up the grace.
+            if lookups == 2 {
+                fs::remove_file(fx.journal()).unwrap();
+            }
+            Ok(WriterLock::Unprovable)
+        });
+        assert_eq!(rows.unwrap(), 1);
+        assert_eq!(
+            lookups, 2,
+            "the journal must have been seen before it cleared"
+        );
+
+        fx.write_journal(SYNCED_JOURNAL);
+        let started = Instant::now();
+        assert_requires_recovery(
+            fx.rows(caller, |_| Ok(WriterLock::Unprovable)),
+            &fx.journal(),
+        );
+        assert!(started.elapsed() >= RECOVERY_GRACE);
+        assert_eq!(fs::read(fx.journal()).unwrap(), SYNCED_JOURNAL);
+        fs::remove_file(fx.journal()).unwrap();
+    }
+}
+
+#[test]
+fn listed_writer_excuses_its_journal_even_after_a_recovery_observation() {
+    let fx = Fixture::new();
+    fx.write_journal(&unsynced_journal(7));
+    for caller in [ReadCaller::Open, ReadCaller::Reader] {
+        let mut answers = [WriterLock::Absent, WriterLock::Held].into_iter();
+        let rows = fx.rows(caller, |shared_held| {
+            assert!(shared_held);
+            Ok(answers.next().unwrap())
+        });
+        assert_eq!(rows.unwrap(), 1);
+        assert_eq!(
+            answers.next(),
+            None,
+            "both observations must have been made"
+        );
+    }
+}
+
+#[test]
+fn listed_writer_is_waited_for_when_sqlite_asks_for_a_rollback() {
+    let fx = Fixture::new();
+    fx.write_journal(SYNCED_JOURNAL);
+    let mut lookups = 0;
+    let rows = fx.rows(ReadCaller::Reader, |_| {
+        lookups += 1;
+        match lookups {
+            1 => {}
+            // The same journal has now been there for the whole grace.
+            2 => std::thread::sleep(RECOVERY_GRACE),
+            _ => fs::remove_file(fx.journal()).unwrap(),
+        }
+        Ok(WriterLock::Held)
+    });
+    assert_eq!(rows.unwrap(), 1);
+    assert_eq!(lookups, 3);
+}
+
+#[test]
+fn journal_replaced_or_removed_during_the_lookup_is_not_refused() {
+    let fx = Fixture::new();
+    for replacement in [Some(unsynced_journal(8)), None] {
+        fx.write_journal(&unsynced_journal(7));
+        let mut lookups = 0;
+        let rows = fx.rows(ReadCaller::Open, |_| {
+            lookups += 1;
+            match lookups {
+                1 => {}
+                // The first journal has now looked abandoned for the whole grace, and changes
+                // before the pass that would report it can probe it again.
+                2 => {
+                    std::thread::sleep(RECOVERY_GRACE);
+                    match &replacement {
+                        Some(journal) => fx.write_journal(journal),
+                        None => fs::remove_file(fx.journal()).unwrap(),
+                    }
+                }
+                _ => fs::remove_file(fx.journal()).unwrap(),
+            }
+            Ok(WriterLock::Absent)
+        });
+        assert_eq!(rows.unwrap(), 1);
+        assert_eq!(lookups, if replacement.is_some() { 3 } else { 2 });
+    }
+}
+
+#[test]
+fn lookup_and_unexpected_sqlite_errors_leave_the_gate_on_first_occurrence() {
+    let fx = Fixture::new();
+    fx.write_journal(&unsynced_journal(7));
+    let mut lookups = 0;
+    let err = fx.rows(ReadCaller::Reader, |_| {
+        lookups += 1;
+        Err(LedgerError::Storage("evidence failed".to_string()))
+    });
+    assert!(matches!(err, Err(LedgerError::Storage(ref m)) if m == "evidence failed"));
+    assert_eq!(lookups, 1);
+    fs::remove_file(fx.journal()).unwrap();
+
+    let outer = fx.conn.unchecked_transaction().unwrap();
+    let started = Instant::now();
+    let err = fx.rows(ReadCaller::Reader, |_| unreachable!("no hot journal"));
+    assert!(
+        matches!(&err, Err(LedgerError::Storage(m)) if m.contains("within a transaction")),
+        "expected SQLite's nested transaction error, got: {err:?}"
+    );
+    assert!(started.elapsed() < WRITER_WAIT);
+    drop(outer);
+
+    let not_a_database = fx.dir.path().join("noise.sqlite");
+    fs::write(&not_a_database, [7; 4096]).unwrap();
+    let conn = Connection::open(&not_a_database).unwrap();
+    let err = ReadGate::new(&not_a_database, None, LockSource::system())
+        .begin(&conn, ReadCaller::Open)
+        .unwrap_err();
+    assert!(
+        matches!(err, LedgerError::Integrity(_)),
+        "expected Integrity for a file that is no database, got: {err:?}"
+    );
+}
+
+thread_local! {
+    static BLOCKER: Cell<Option<Connection>> = const { Cell::new(None) };
+    static BLOCKED_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ATTEMPTS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Busy handler of a reader: counts the attempt and releases the writer once `after` has passed
+/// since the first one. Never lets SQLite wait itself.
+fn count_and_release(after: Duration) -> bool {
+    ATTEMPTS.set(ATTEMPTS.get() + 1);
+    let since = BLOCKED_SINCE.get().unwrap_or_else(Instant::now);
+    BLOCKED_SINCE.set(Some(since));
+    if since.elapsed() >= after {
+        BLOCKER.set(None);
+    }
+    false
+}
+
+fn read_past_blocker(fx: &mut Fixture, caller: ReadCaller, handler: fn(i32) -> bool) -> u32 {
+    let writer = Connection::open(&fx.db).unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+    BLOCKER.set(Some(writer));
+    BLOCKED_SINCE.set(None);
+    ATTEMPTS.set(0);
+    fx.conn.busy_handler(Some(handler)).unwrap();
+    let rows = fx.rows(caller, |_| unreachable!("the writer holds no journal"));
+    assert_eq!(rows.unwrap(), 1);
+    ATTEMPTS.get()
+}
+
+#[test]
+fn reader_retries_a_busy_ledger_until_the_writer_releases_it() {
+    let mut fx = Fixture::new();
+    for caller in [ReadCaller::Open, ReadCaller::Reader] {
+        let attempts = read_past_blocker(&mut fx, caller, |_| count_and_release(Duration::ZERO));
+        assert_eq!(attempts, 1, "the writer released on the first busy answer");
+    }
+}
+
+#[test]
+fn wal_ledger_is_refused_once_the_writer_that_hid_its_mode_releases_it() {
+    let mut fx = Fixture::new();
+    let writer = Connection::open(&fx.db).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;",
+        )
+        .unwrap();
+    BLOCKER.set(Some(writer));
+    BLOCKED_SINCE.set(None);
+    ATTEMPTS.set(0);
+    let release: fn(i32) -> bool = |_| count_and_release(Duration::ZERO);
+    fx.conn.busy_handler(Some(release)).unwrap();
+    let res = fx.rows(ReadCaller::Open, |_| unreachable!("no rollback journal"));
+    assert_eq!(
+        ATTEMPTS.get(),
+        1,
+        "the writer released on the first busy answer"
+    );
+    let expected = format!(
+        "read-only ledger '{}' uses WAL mode; rollback-journal mode required",
+        fx.db.display()
+    );
+    assert!(
+        matches!(&res, Err(LedgerError::Integrity(m)) if *m == expected),
+        "expected Integrity '{expected}', got: {res:?}"
+    );
+}
+
+#[test]
+fn reader_polls_often_enough_to_meet_short_gaps_between_writers() {
+    let mut fx = Fixture::new();
+    let attempts = read_past_blocker(&mut fx, ReadCaller::Reader, |_| {
+        count_and_release(Duration::from_millis(200))
+    });
+    assert!(attempts >= 10, "only {attempts} attempts in 200 ms");
+}
+
+fn stamp(nonce: u8) -> JournalStamp {
+    let fx_dir = TempDir::new().unwrap();
+    let journal = fx_dir.path().join("stamp.sqlite-journal");
+    fs::write(&journal, unsynced_journal(nonce)).unwrap();
+    match probe_rollback_journal(&journal, ReadCaller::Open).unwrap() {
+        JournalProbe::Hot(stamp) => stamp,
+        JournalProbe::Clean => panic!("a non-zero header is a hot journal"),
+    }
+}
+
+/// A pass on which SQLite required a rollback and nothing proved that no writer exists.
+fn unheld(before: JournalStamp, after: JournalStamp) -> Pass<()> {
+    Pass::Unheld {
+        before,
+        after: JournalProbe::Hot(after),
+        granted: false,
+        answer: WriterLock::NoReadLock,
+    }
+}
+
+/// A pass on which SQLite granted the read and the lookup proved that no writer exists.
+fn absent(before: JournalStamp, after: JournalStamp) -> Pass<()> {
+    Pass::Unheld {
+        before,
+        after: JournalProbe::Hot(after),
+        granted: true,
+        answer: WriterLock::Absent,
+    }
+}
+
+fn unasked(stamp: JournalStamp, granted: bool) -> Pass<()> {
+    Pass::Unasked { stamp, granted }
+}
+
+fn unproven<T>(tx: T, stamp: JournalStamp, answer: WriterLock) -> Pass<T> {
+    Pass::UnprovenShared { tx, stamp, answer }
+}
+
+/// A call that no lookup has told anything, with this record.
+fn recorded(record: Option<RecoveryRecord>) -> Progress {
+    Progress {
+        record,
+        ..Progress::START
+    }
+}
+
+fn shown(shown: Shown, record: Option<RecoveryRecord>) -> Progress {
+    Progress { shown, record }
+}
+
+#[test]
+fn recovery_needs_one_journal_abandoned_on_every_pass_for_the_whole_grace() {
+    let (journal, other) = (stamp(1), stamp(2));
+    let start = Instant::now();
+    let deadline = start + WRITER_WAIT;
+    let at = |ms| start + Duration::from_millis(ms);
+    let next = |pass, record, now| decide(pass, ReadCaller::Open, recorded(record), now, deadline);
+    let seen = |stamp, ms| {
+        Some(RecoveryRecord {
+            stamp,
+            since: at(ms),
+        })
+    };
+
+    assert_eq!(
+        next(unheld(journal, journal), None, start),
+        Decision::Retry(recorded(seen(journal, 0)))
+    );
+    assert_eq!(
+        next(unheld(journal, journal), seen(journal, 0), at(499)),
+        Decision::Retry(recorded(seen(journal, 0)))
+    );
+    assert_eq!(
+        next(unheld(journal, journal), seen(journal, 0), at(500)),
+        Decision::Refuse(Refusal::RecoveryRequired)
+    );
+    // Another journal starts a new record, and one that changed during the pass clears it.
+    assert_eq!(
+        next(unheld(other, other), seen(journal, 0), at(900)),
+        Decision::Retry(recorded(seen(other, 900)))
+    );
+    assert_eq!(
+        next(unheld(journal, other), seen(journal, 0), at(900)),
+        Decision::Retry(recorded(None))
+    );
+    let gone = Pass::<()>::Unheld {
+        before: journal,
+        after: JournalProbe::Clean,
+        granted: false,
+        answer: WriterLock::NoReadLock,
+    };
+    assert_eq!(
+        next(gone, seen(journal, 0), at(900)),
+        Decision::Retry(recorded(None))
+    );
+    // Any pass that does not see the journal abandoned clears the record, so a later one that
+    // does starts the grace again.
+    for (pass, seen_by_lookup) in [
+        (Pass::CleanBusy, Shown::Nothing),
+        (Pass::CleanRollback, Shown::Nothing),
+        (Pass::HotBusy, Shown::Nothing),
+        (Pass::ListedRollback, Shown::Writer),
+        (
+            unproven((), journal, WriterLock::Unprovable),
+            Shown::Nothing,
+        ),
+    ] {
+        assert_eq!(
+            next(pass, seen(journal, 0), at(700)),
+            Decision::Retry(shown(seen_by_lookup, None))
+        );
+    }
+    assert_eq!(
+        next(unheld(journal, journal), None, at(701)),
+        Decision::Retry(recorded(seen(journal, 701)))
+    );
+}
+
+#[test]
+fn deadline_reports_what_the_last_pass_saw_and_never_shortens_recovery() {
+    let (journal, other) = (stamp(1), stamp(2));
+    let start = Instant::now();
+    let deadline = start + WRITER_WAIT;
+    let young = Some(RecoveryRecord {
+        stamp: journal,
+        since: deadline - Duration::from_millis(499),
+    });
+    let old = Some(RecoveryRecord {
+        stamp: journal,
+        since: start,
+    });
+    let just_before = deadline - Duration::from_nanos(1);
+
+    for caller in [ReadCaller::Open, ReadCaller::Reader] {
+        for (label, pass, record) in [
+            ("young record", unheld(journal, journal), young),
+            ("no record", unheld(journal, journal), None),
+            ("changed stamp", unheld(journal, other), old),
+            ("clean, rollback required", Pass::CleanRollback, old),
+            ("clean, busy", Pass::CleanBusy, old),
+            (
+                "listed writer, rollback required",
+                Pass::ListedRollback,
+                old,
+            ),
+            ("busy after an older record", Pass::HotBusy, old),
+        ] {
+            assert_eq!(
+                decide(pass, caller, recorded(record), deadline, deadline),
+                Decision::Refuse(Refusal::Busy),
+                "{label}"
+            );
+        }
+        for (label, pass, record) in [
+            ("young record", absent(journal, journal), young),
+            ("no record", absent(journal, journal), None),
+            ("changed stamp", absent(journal, other), old),
+            ("no lookup due", unasked(journal, true), old),
+        ] {
+            assert_eq!(
+                decide(pass, caller, recorded(record), deadline, deadline),
+                Decision::Refuse(Refusal::WriterNotEstablished),
+                "granted: {label}"
+            );
+        }
+        assert_eq!(
+            decide(
+                unasked(journal, false),
+                caller,
+                recorded(old),
+                deadline,
+                deadline
+            ),
+            Decision::Refuse(Refusal::Busy)
+        );
+        for pass in [unheld(journal, journal), absent(journal, journal)] {
+            assert_eq!(
+                decide(pass, caller, recorded(old), deadline, deadline),
+                Decision::Refuse(Refusal::RecoveryRequired)
+            );
+        }
+        for pass in [Pass::CleanShared(1), Pass::ListedShared(1)] {
+            assert_eq!(
+                decide(pass, caller, recorded(old), deadline, deadline),
+                Decision::Accept(1)
+            );
+        }
+    }
+    let unproven = |caller, now| {
+        let pass = unproven(1, journal, WriterLock::Unprovable);
+        decide(pass, caller, recorded(old), now, deadline)
+    };
+    assert_eq!(
+        unproven(ReadCaller::Open, just_before),
+        Decision::Retry(recorded(None))
+    );
+    assert_eq!(
+        unproven(ReadCaller::Open, deadline),
+        Decision::Refuse(Refusal::WriterNotEstablished)
+    );
+    assert_eq!(unproven(ReadCaller::Reader, deadline), Decision::Accept(1));
+
+    let fx = Fixture::new();
+    let busy = fx.gate().refusal_error(Refusal::Busy);
+    let expected = format!(
+        "ledger busy: '{}' could not be read within the 5 s wait for writers",
+        fx.db.display()
+    );
+    assert!(matches!(busy, LedgerError::Storage(m) if m == expected));
+}
+
+#[test]
+fn a_waiting_call_looks_up_the_writer_at_most_once_per_millisecond() {
+    let fx = Fixture::new();
+    for wait in [RECOVERY_GRACE, WRITER_WAIT] {
+        fx.write_journal(&unsynced_journal(7));
+        let (mut lookups, mut longest) = (0_u32, Duration::ZERO);
+        let started = Instant::now();
+        let mut last = None;
+        let rows = fx.rows(ReadCaller::Open, |_| {
+            lookups += 1;
+            let previous = last.replace(started.elapsed());
+            longest = longest.max(started.elapsed() - previous.unwrap_or_default());
+            if wait < WRITER_WAIT && started.elapsed() >= wait {
+                fs::remove_file(fx.journal()).unwrap();
+            }
+            Ok(WriterLock::Unprovable)
+        });
+        let elapsed = started.elapsed();
+        println!("{lookups} lookups in {elapsed:?}, longest time between two {longest:?}");
+        assert_eq!(rows.is_ok(), wait < WRITER_WAIT, "{rows:?}");
+        assert!(elapsed >= wait);
+        assert!(lookups > 1, "the call must ask again");
+        assert!(
+            u128::from(lookups) <= elapsed.as_millis() + 1,
+            "{lookups} lookups in {elapsed:?}"
+        );
+    }
+}
+
+/// The pauses are recorded and not slept, so the machine's scheduling cannot change what is seen.
+#[test]
+fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_is_due() {
+    assert_eq!(POLL_INTERVAL, Duration::from_micros(50));
+    let fx = Fixture::new();
+    let gate = fx.gate();
+    let started = Instant::now();
+    let pauses = RefCell::new(Vec::new());
+    let timing = Timing {
+        now: &|| started + pauses.borrow().iter().sum::<Duration>(),
+        pause: &|pause| pauses.borrow_mut().push(pause),
+    };
+
+    // The first lookup removes the journal, and the call returns after a single pause.
+    fx.write_journal(&unsynced_journal(7));
+    let tx = gate.begin_with(&fx.conn, ReadCaller::Open, &timing, |_| {
+        assert_eq!(
+            *pauses.borrow(),
+            [],
+            "one lookup is made, on the first pass"
+        );
+        fs::remove_file(fx.journal()).unwrap();
+        Ok(WriterLock::Unprovable)
+    });
+    drop(tx.unwrap());
+    assert_eq!(*pauses.borrow(), [POLL_INTERVAL]);
+
+    // Between two lookups the passes go on at the same interval.
+    pauses.borrow_mut().clear();
+    fx.write_journal(&unsynced_journal(7));
+    let mut passes_before = Vec::new();
+    let tx = gate.begin_with(&fx.conn, ReadCaller::Open, &timing, |_| {
+        passes_before.push(pauses.borrow().len());
+        if passes_before.len() == 3 {
+            fs::remove_file(fx.journal()).unwrap();
+        }
+        Ok(WriterLock::Unprovable)
+    });
+    drop(tx.unwrap());
+    assert_eq!(passes_before, [0, 20, 40]);
+    assert_eq!(*pauses.borrow(), [POLL_INTERVAL; 41]);
+
+    // Production really sleeps for the pause it is given.
+    let before = Instant::now();
+    (SYSTEM_TIMING.pause)(LOOKUP_SPACING);
+    assert!((SYSTEM_TIMING.now)() >= before + LOOKUP_SPACING);
+}
+
+/// One wait ends when the journal goes, and another connection's exclusive lock starts the next one
+/// before the reader can get in between.
+#[test]
+fn two_waits_that_follow_one_another_share_one_bound() {
+    let fx = Fixture::new();
+    fx.write_journal(&unsynced_journal(7));
+    let connect = |wait| {
+        let conn = Connection::open(&fx.db).unwrap();
+        conn.busy_timeout(wait).unwrap();
+        conn
+    };
+    std::thread::scope(|scope| {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let mut held_back = Some((connect(WRITER_WAIT * 6), released));
+        let third = connect(Duration::ZERO);
+        let entered = Instant::now();
+        let res = fx.rows(ReadCaller::Open, |_| {
+            if entered.elapsed() < Duration::from_secs(2) {
+                return Ok(WriterLock::Unprovable);
+            }
+            let (writer, released) = held_back.take().expect("the journal is gone");
+            fs::remove_file(fx.journal()).unwrap();
+            scope.spawn(move || {
+                writer.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+                let _ = released.recv();
+            });
+            // The gate still holds SHARED, so the writer waits with the lock that keeps others out.
+            let asked = Instant::now();
+            while third
+                .query_row("SELECT count(*) FROM t", [], |_| Ok(()))
+                .is_ok()
+            {
+                assert!(asked.elapsed() < WRITER_WAIT, "the writer must be waiting");
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Ok(WriterLock::Unprovable)
+        });
+        let elapsed = entered.elapsed();
+        drop(release);
+        assert!(held_back.is_none(), "the first wait must have ended");
+        assert!(
+            matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with("ledger busy: ")),
+            "expected ledger busy, got: {res:?}"
+        );
+        assert!(
+            (WRITER_WAIT..WRITER_WAIT + Duration::from_secs(1)).contains(&elapsed),
+            "expected one 5 s bound for both waits, waited {elapsed:?}"
+        );
+    });
+}
+
+/// Without a free descriptor SQLite requires a rollback of journals that it reads through otherwise.
+/// The process still holds a descriptor of the journal, so only the gate's own check can notice.
+#[cfg(unix)]
+mod shortage {
+    use std::process::Command;
+
+    use super::*;
+    use crate::SqliteLedger;
+
+    const CHILD_ENV: &str = "HANDFEST_GATE_SHORTAGE";
+
+    /// Runs the named test of this module again in a process with 64 descriptors. False in that
+    /// process.
+    fn ran_in_a_child_with_few_descriptors(test: &str) -> bool {
+        if std::env::var_os(CHILD_ENV).is_some() {
+            return false;
+        }
+        let output = Command::new("sh")
+            .args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("read_gate::tests::shortage::{test}")])
+            .env(CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        true
+    }
+
+    fn assert_shortage_is_reported(caller: ReadCaller, journal: &[u8]) {
+        let fx = Fixture::new();
+        // An idle writable handle holds no lock, and makes the probe retain its descriptor.
+        let _idle = SqliteLedger::open(fx.dir.path().join("idle.sqlite")).unwrap();
+        fx.write_journal(journal);
+        let read = || fx.rows(ReadCaller::Reader, |_| Ok(WriterLock::Unprovable));
+        assert_eq!(read().unwrap(), 1);
+
+        let taken: Vec<_> = std::iter::from_fn(|| fs::File::open("/dev/null").ok()).collect();
+        assert!(!taken.is_empty());
+        let started = Instant::now();
+        let refused = fx.rows(caller, |_| Ok(WriterLock::Unprovable));
+        let elapsed = started.elapsed();
+        drop(taken);
+        let expected = format!(
+            "no file descriptor is free to open rollback journal '{}': ",
+            fx.journal().display()
+        );
+        assert!(
+            matches!(&refused, Err(LedgerError::Storage(m)) if m.starts_with(&expected)),
+            "expected Storage starting '{expected}', got after {elapsed:?}: {refused:?}"
+        );
+        assert!(elapsed < RECOVERY_GRACE, "must not wait, took {elapsed:?}");
+        assert_eq!(fs::read(fx.journal()).unwrap(), journal);
+        assert_eq!(read().unwrap(), 1);
+    }
+
+    #[test]
+    fn zeroed_magic_journal_is_not_reported_as_recovery_when_no_descriptor_is_free() {
+        let name = "zeroed_magic_journal_is_not_reported_as_recovery_when_no_descriptor_is_free";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Reader, &unsynced_journal(7));
+        }
+    }
+
+    #[test]
+    fn zero_bytes_journal_is_not_reported_as_busy_when_no_descriptor_is_free() {
+        let name = "zero_bytes_journal_is_not_reported_as_busy_when_no_descriptor_is_free";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Reader, &[0; 28]);
+        }
+    }
+
+    #[test]
+    fn new_open_reports_the_shortage_beside_a_zeroed_magic_journal() {
+        let name = "new_open_reports_the_shortage_beside_a_zeroed_magic_journal";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Open, &unsynced_journal(7));
+        }
+    }
+
+    #[test]
+    fn new_open_reports_the_shortage_beside_a_zero_bytes_journal() {
+        let name = "new_open_reports_the_shortage_beside_a_zero_bytes_journal";
+        if !ran_in_a_child_with_few_descriptors(name) {
+            assert_shortage_is_reported(ReadCaller::Open, &[0; 28]);
+        }
+    }
+}
+
+#[test]
+fn open_reader_reads_past_a_hot_journal_only_where_the_evidence_is_permanently_unavailable() {
+    use WriterLock::{NoReadLock, OwnLockMissed, Unprovable};
+
+    let journal = stamp(1);
+    let start = Instant::now();
+    let deadline = start + WRITER_WAIT;
+    let at = |ms| start + Duration::from_millis(ms);
+    let missed = Shown::MissedSince(start);
+    let next = |caller, answer, before, ms| {
+        let pass = unproven("rows", journal, answer);
+        decide(pass, caller, shown(before, None), at(ms), deadline)
+    };
+    let reader = |answer, before, ms| next(ReadCaller::Reader, answer, before, ms);
+    let retry = |shown_now| Decision::Retry(shown(shown_now, None));
+
+    // The environment rules out a proof: at once, unless this very call has made one.
+    for before in [Shown::Nothing, missed, Shown::Writer] {
+        assert_eq!(reader(Unprovable, before, 0), Decision::Accept("rows"));
+    }
+    assert_eq!(
+        reader(Unprovable, Shown::Absence, 4999),
+        retry(Shown::Absence)
+    );
+    // A missed own lock counts only once misses alone have filled the grace.
+    assert_eq!(reader(OwnLockMissed, Shown::Nothing, 0), retry(missed));
+    assert_eq!(reader(OwnLockMissed, missed, 499), retry(missed));
+    assert_eq!(reader(OwnLockMissed, missed, 500), Decision::Accept("rows"));
+    for before in [Shown::Writer, Shown::Absence] {
+        assert_eq!(reader(OwnLockMissed, before, 4999), retry(before));
+    }
+    // A lookup without the read lock never counts, and a new open never reads past the journal.
+    for before in [Shown::Nothing, missed] {
+        assert_eq!(reader(NoReadLock, before, 4999), retry(before));
+        for answer in [Unprovable, NoReadLock] {
+            let opened = next(ReadCaller::Open, answer, before, 4999);
+            assert_eq!(opened, retry(before));
+        }
+        let opened = next(ReadCaller::Open, OwnLockMissed, before, 5000);
+        assert_eq!(opened, Decision::Refuse(Refusal::WriterNotEstablished));
+    }
+}
+
+#[test]
+fn what_a_call_has_shown_never_moves_back() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(1);
+    let missed = Shown::MissedSince(now);
+    for (before, answer, after) in [
+        (Shown::Nothing, None, Shown::Nothing),
+        (Shown::Nothing, Some(WriterLock::Unprovable), Shown::Nothing),
+        (Shown::Nothing, Some(WriterLock::NoReadLock), Shown::Nothing),
+        (Shown::Nothing, Some(WriterLock::Held), Shown::Writer),
+        (Shown::Nothing, Some(WriterLock::Absent), Shown::Absence),
+        (missed, Some(WriterLock::OwnLockMissed), missed),
+        (missed, Some(WriterLock::Held), Shown::Writer),
+        (missed, Some(WriterLock::Absent), Shown::Absence),
+        (
+            Shown::Writer,
+            Some(WriterLock::OwnLockMissed),
+            Shown::Writer,
+        ),
+        (Shown::Writer, Some(WriterLock::Absent), Shown::Absence),
+        (
+            Shown::Absence,
+            Some(WriterLock::OwnLockMissed),
+            Shown::Absence,
+        ),
+        (Shown::Absence, Some(WriterLock::Held), Shown::Absence),
+        (Shown::Absence, None, Shown::Absence),
+    ] {
+        assert_eq!(before.after(answer, later), after, "{before:?}, {answer:?}");
+    }
+}
+
+#[test]
+fn inconclusive_pass_keeps_a_record_only_after_a_proof_and_never_reports_it() {
+    let (journal, other) = (stamp(1), stamp(2));
+    let start = Instant::now();
+    let deadline = start + WRITER_WAIT;
+    let now = start + Duration::from_millis(900);
+    let old = Some(RecoveryRecord {
+        stamp: journal,
+        since: start,
+    });
+    type MakePass<'a> = &'a dyn Fn() -> Pass<()>;
+    let miss = |stamp| unproven((), stamp, WriterLock::OwnLockMissed);
+    let missed = Shown::MissedSince(now);
+    let granted = || unasked(journal, true);
+    let refused = || unasked(journal, false);
+    let cases: [(&str, MakePass, Shown, _); 7] = [
+        ("miss after a proof", &|| miss(journal), Shown::Absence, old),
+        ("miss, other journal", &|| miss(other), Shown::Absence, None),
+        ("granted after a proof", &granted, Shown::Absence, old),
+        ("granted without a proof", &granted, Shown::Nothing, None),
+        ("granted, once listed", &granted, Shown::Writer, None),
+        ("refused", &refused, Shown::Nothing, old),
+        (
+            "refused, other journal",
+            &|| unasked(other, false),
+            Shown::Absence,
+            None,
+        ),
+    ];
+    for (label, pass, before, kept) in cases {
+        for caller in [ReadCaller::Open, ReadCaller::Reader] {
+            let progress = shown(before, old);
+            let decided = decide(pass(), caller, progress, now, deadline);
+            assert_eq!(decided, Decision::Retry(shown(before, kept)), "{label}");
+        }
+    }
+    // SQLite granted the read, which contradicts a record of its rollback answers alone.
+    let decided = decide(
+        miss(journal),
+        ReadCaller::Open,
+        recorded(old),
+        now,
+        deadline,
+    );
+    assert_eq!(decided, Decision::Retry(shown(missed, None)));
+}
+
+/// Writers in separate processes, with lock evidence supplied or withheld through [`LockSource`].
+/// Supplying the initial namespace is sound here: every writer is a child of the test or dead.
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::{symlink, MetadataExt};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+    use super::*;
+    use crate::preflight::{defer_fd_for_test, deferred_fd_count};
+    use crate::SqliteLedger;
+
+    const WRITER_DB_ENV: &str = "HANDFEST_GATE_WRITER_DB";
+    const FULL_CAP_ENV: &str = "HANDFEST_GATE_FULL_CAP";
+    const READY: &str = "HANDFEST_GATE_WRITER_READY";
+    const UNSYNCED_WRITE: &str =
+        "BEGIN IMMEDIATE; INSERT INTO quota_calls VALUES ('uncommitted', 1);";
+    /// Overflows the page cache, so the journal header is synced and readers are blocked.
+    const SPILLED_WRITE: &str = "PRAGMA cache_size = 5; BEGIN IMMEDIATE; \
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) \
+        INSERT INTO quota_calls SELECT printf('uncommitted-%0100d', i), 1 FROM n;";
+
+    /// Another process with its own connection. Every batch has completed when a call returns.
+    struct Peer {
+        child: Child,
+        stdin: ChildStdin,
+        stdout: BufReader<ChildStdout>,
+    }
+
+    impl Peer {
+        fn start(db: &Path, sql: &str) -> Self {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "read_gate::tests::linux::peer_helper"])
+                .arg("--nocapture")
+                .env(WRITER_DB_ENV, db)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdin = child.stdin.take().unwrap();
+            let stdout = BufReader::new(child.stdout.take().unwrap());
+            let mut peer = Self {
+                child,
+                stdin,
+                stdout,
+            };
+            peer.execute(sql);
+            peer
+        }
+
+        fn execute(&mut self, sql: &str) {
+            writeln!(self.stdin, "{sql}").unwrap();
+            let mut line = String::new();
+            while !line.contains(READY) {
+                line.clear();
+                assert_ne!(self.stdout.read_line(&mut line).unwrap(), 0, "peer ended");
+            }
+        }
+
+        fn kill(mut self) {
+            self.child.kill().unwrap();
+            self.child.wait().unwrap();
+        }
+    }
+
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// Runs only as the child of [`Peer::start`].
+    #[test]
+    fn peer_helper() {
+        let Some(db) = std::env::var_os(WRITER_DB_ENV) else {
+            return;
+        };
+        let conn = Connection::open(db).unwrap();
+        for sql in std::io::stdin().lines() {
+            conn.execute_batch(&sql.unwrap()).unwrap();
+            println!("{READY}");
+        }
+    }
+
+    /// An empty ledger, so every committed snapshot has zero receipts and no quota rows.
+    fn ledger(dir: &TempDir) -> PathBuf {
+        let db = dir.path().join("ledger.sqlite");
+        drop(SqliteLedger::open(&db).unwrap());
+        fs::canonicalize(&db).unwrap()
+    }
+
+    /// Database and journal bytes, read by another process so that no descriptor of the database
+    /// is closed here, which would drop this process's locks on it.
+    fn stored_bytes(db: &Path) -> (Vec<u8>, Vec<u8>) {
+        let read = |path: &Path| {
+            let output = Command::new("cat").arg(path).output().unwrap();
+            assert!(output.status.success(), "{} must exist", path.display());
+            output.stdout
+        };
+        (read(db), read(&append_suffix(db, "-journal")))
+    }
+
+    fn source(dir: &TempDir, name: &str, namespace: &str, lock_table: &Path) -> LockSource {
+        let pid_namespace = dir.path().join(name);
+        symlink(namespace, &pid_namespace).unwrap();
+        LockSource {
+            pid_namespace,
+            lock_table: lock_table.to_path_buf(),
+        }
+    }
+
+    /// The system's table as it was while this process held SQLite's SHARED lock on `db` and no
+    /// writer existed. A copy is used because the kernel can omit any entry from one read of a table
+    /// that is longer than a page and changes meanwhile, which other tests' locks cause.
+    fn proven(dir: &TempDir, db: &Path) -> LockSource {
+        let reader = SqliteLedger::open_read_only(db).unwrap();
+        let own_lock = format!(":{} 1073741826 1073742335", fs::metadata(db).unwrap().ino());
+        let table = reader
+            .with_read_snapshot(|_| {
+                Ok((0..100)
+                    .map(|_| fs::read_to_string("/proc/locks").unwrap())
+                    .find(|table| table.contains(&own_lock)))
+            })
+            .unwrap()
+            .expect("the table must list a lock that is held throughout");
+        let copy = dir.path().join("locks");
+        fs::write(&copy, table).unwrap();
+        source(dir, "proven", "pid:[4026531836]", &copy)
+    }
+
+    fn no_table(dir: &TempDir) -> LockSource {
+        let missing = dir.path().join("missing");
+        source(dir, "no-table", "pid:[4026531836]", &missing)
+    }
+
+    fn assert_storage_at_bound<T: std::fmt::Debug>(
+        read: impl FnOnce() -> Result<T, LedgerError>,
+        prefix: &str,
+    ) {
+        let started = Instant::now();
+        let res = read();
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with(prefix)),
+            "expected Storage starting '{prefix}', got: {res:?}"
+        );
+        assert!(
+            elapsed >= WRITER_WAIT && elapsed < WRITER_WAIT + Duration::from_secs(1),
+            "expected the 5 s bound, waited {elapsed:?}"
+        );
+    }
+
+    fn open(db: &Path, source: &LockSource) -> Result<SqliteLedger, LedgerError> {
+        SqliteLedger::open_read_only_with(db, source.clone())
+    }
+
+    #[test]
+    fn killed_writer_requires_recovery_where_its_absence_is_proven_or_sqlite_says_so() {
+        for (label, sql, magic) in [
+            ("zeroed magic", UNSYNCED_WRITE, 0),
+            ("synced magic", SPILLED_WRITE, 0xd9),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let db = ledger(&dir);
+            let journal = append_suffix(&db, "-journal");
+            let mut sources = vec![proven(&dir, &db)];
+            if magic != 0 {
+                sources.push(no_table(&dir));
+            }
+            let readers: Vec<_> = sources.iter().map(|s| open(&db, s).unwrap()).collect();
+            Peer::start(&db, sql).kill();
+            let before = stored_bytes(&db);
+            assert_eq!(before.1[0], magic, "{label}");
+
+            let mut second_reader = None;
+            for _ in 0..2 {
+                for (source, reader) in sources.iter().zip(&readers) {
+                    assert_requires_recovery(open(&db, source), &journal);
+                    assert_requires_recovery(reader.verify_integrity(), &journal);
+                }
+                // The second round runs beside another process's read lock. That connection could
+                // recover the journal, so it starts reading while the journal is out of its way.
+                second_reader.get_or_insert_with(|| {
+                    let aside = dir.path().join("aside");
+                    fs::rename(&journal, &aside).unwrap();
+                    let peer = Peer::start(&db, "BEGIN; SELECT count(*) FROM sqlite_master;");
+                    fs::rename(&aside, &journal).unwrap();
+                    peer
+                });
+            }
+            assert_eq!(stored_bytes(&db), before, "{label}");
+        }
+    }
+
+    #[test]
+    fn killed_writer_is_not_established_without_proof_that_no_writer_exists() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let meta = fs::metadata(&db).unwrap();
+        let other_device = dir.path().join("other-device");
+        let own_lock = format!(
+            "1: POSIX  ADVISORY  READ {} fff:fff:{} 1073741826 1073742335\n",
+            std::process::id(),
+            meta.ino()
+        );
+        fs::write(&other_device, own_lock).unwrap();
+        let empty = dir.path().join("empty");
+        fs::write(&empty, "").unwrap();
+        let initial = "pid:[4026531836]";
+        let system_table = Path::new("/proc/locks");
+        let sources = [
+            no_table(&dir),
+            source(&dir, "other-namespace", "pid:[4026531837]", system_table),
+            source(&dir, "other-device-link", initial, &other_device),
+            source(&dir, "empty-link", initial, &empty),
+        ];
+        let readers = sources.each_ref().map(|s| open(&db, s).unwrap());
+        Peer::start(&db, UNSYNCED_WRITE).kill();
+        let before = stored_bytes(&db);
+
+        for reader in &readers {
+            assert_eq!(reader.verify_integrity().unwrap(), 0);
+        }
+        std::thread::scope(|scope| {
+            for source in &sources {
+                let db = &db;
+                scope.spawn(move || {
+                    let expected = format!(
+                        "writer not established: rollback journal '{}-journal' may need recovery",
+                        db.display()
+                    );
+                    assert_storage_at_bound(|| open(db, source), &expected);
+                });
+            }
+        });
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    /// A read-only connection to a ledger, and the gate over lock tables that a test chooses from
+    /// before each lookup. The real lookup reads them, for the real file identity.
+    ///
+    /// The tables are written beforehand. Written during a call, they made it wait for the test's own
+    /// disk writes: one such lookup took 2.2 s beside synced writers.
+    struct SuppliedTable {
+        gate: ReadGate,
+        conn: Connection,
+        tables: Vec<(String, LockSource)>,
+        file: Option<(u64, u64)>,
+    }
+
+    impl SuppliedTable {
+        fn new(dir: &TempDir, db: &Path, name: &str, tables: &[&str]) -> Self {
+            let written = tables.iter().enumerate().map(|(i, content)| {
+                let table = dir.path().join(format!("{name}-table-{i}"));
+                fs::write(&table, content).unwrap();
+                let link = format!("{name}-link-{i}");
+                let source = source(dir, &link, "pid:[4026531836]", &table);
+                (content.to_string(), source)
+            });
+            let tables: Vec<_> = written.collect();
+            let meta = fs::metadata(db).unwrap();
+            let file = Some((meta.dev(), meta.ino()));
+            let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+            let conn = Connection::open_with_flags(db, flags).unwrap();
+            conn.busy_timeout(Duration::ZERO).unwrap();
+            Self {
+                gate: ReadGate::new(db, file, tables[0].1.clone()),
+                conn,
+                tables,
+                file,
+            }
+        }
+
+        /// One call. `next_table` gives the table that each of its lookups reads.
+        fn read<'t>(
+            &self,
+            caller: ReadCaller,
+            next_table: impl FnMut() -> &'t str,
+        ) -> Result<i64, LedgerError> {
+            self.read_timed(caller, &SYSTEM_TIMING, next_table)
+        }
+
+        fn read_timed<'t>(
+            &self,
+            caller: ReadCaller,
+            timing: &Timing<'_>,
+            mut next_table: impl FnMut() -> &'t str,
+        ) -> Result<i64, LedgerError> {
+            let tx = self
+                .gate
+                .begin_with(&self.conn, caller, timing, |shared_held| {
+                    let next = next_table();
+                    let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
+                    source.writer_of(self.file, shared_held)
+                })?;
+            Ok(tx.query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))?)
+        }
+    }
+
+    const CALLERS: [(ReadCaller, &str); 2] = [
+        (ReadCaller::Open, "new-open"),
+        (ReadCaller::Reader, "open-reader"),
+    ];
+
+    #[test]
+    fn abandoned_journal_requires_recovery_however_misses_and_proofs_of_absence_fall() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
+        Peer::start(&db, UNSYNCED_WRITE).kill();
+        let before = stored_bytes(&db);
+        assert_eq!(before.1[..8], [0; 8]);
+        for (caller, name) in CALLERS {
+            for miss_first in [true, false] {
+                let tables = [&own_lock, ""];
+                let name = format!("{name}-{miss_first}");
+                let supplied = SuppliedTable::new(&dir, &db, &name, &tables);
+                let mut tables = tables.iter().cycle().skip(usize::from(miss_first));
+                let mut lookups = 0;
+                let started = Instant::now();
+                let res = supplied.read(caller, || {
+                    lookups += 1;
+                    tables.next().unwrap()
+                });
+                let elapsed = started.elapsed();
+                assert_requires_recovery(res, &append_suffix(&db, "-journal"));
+                assert!(elapsed >= RECOVERY_GRACE && elapsed < WRITER_WAIT);
+                assert!(lookups > 2, "misses and proofs must have been mixed");
+            }
+        }
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    #[test]
+    fn live_writer_that_a_table_omits_is_not_reported_as_recovery_and_is_read_once_listed() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
+        let _writer = Peer::start(&db, UNSYNCED_WRITE);
+        let reserved = format!(
+            ":{} 1073741825 1073741825",
+            fs::metadata(&db).unwrap().ino()
+        );
+        let listed = (0..100)
+            .map(|_| fs::read_to_string("/proc/locks").unwrap())
+            .find(|table| table.contains(&reserved))
+            .expect("the table must list a lock that is held throughout");
+        let before = stored_bytes(&db);
+        for (caller, name) in CALLERS {
+            let supplied = SuppliedTable::new(&dir, &db, name, &[&own_lock, "", &listed]);
+            // The first two tables omit the writer: one lists the reader and one lists nothing.
+            let mut tables = [&own_lock[..], "", "", &listed].into_iter();
+            let rows = supplied.read(caller, || tables.next().expect("the writer is listed"));
+            assert_eq!(rows.unwrap(), 0, "only the committed snapshot is read");
+            assert_eq!(tables.next(), None);
+        }
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    #[test]
+    fn own_lock_that_is_never_listed_admits_an_open_reader_only_after_the_grace() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let empty = dir.path().join("empty");
+        fs::write(&empty, "").unwrap();
+        let never_listed = source(&dir, "empty-link", "pid:[4026531836]", &empty);
+        let reader = open(&db, &never_listed).unwrap();
+        let _writer = Peer::start(&db, UNSYNCED_WRITE);
+        let started = Instant::now();
+        assert_eq!(reader.verify_integrity().unwrap(), 0);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= RECOVERY_GRACE && elapsed < WRITER_WAIT,
+            "waited {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn proof_of_absence_without_a_confirmed_grace_is_writer_not_established_at_the_bound() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let own_lock = fs::read_to_string(proven(&dir, &db).lock_table).unwrap();
+        Peer::start(&db, UNSYNCED_WRITE).kill();
+        let before = stored_bytes(&db);
+        let supplied = |name| SuppliedTable::new(&dir, &db, name, &[&own_lock, ""]);
+        let late = supplied("late");
+        let once = CALLERS.map(|(caller, name)| (caller, supplied(name)));
+        // One proof, and then only misses.
+        let read_with_one_proof = |(caller, supplied): (ReadCaller, SuppliedTable)| {
+            let mut proof = Some(&own_lock[..]);
+            let read = || supplied.read(caller, || proof.take().unwrap_or(""));
+            assert_storage_at_bound(read, "writer not established: ");
+        };
+        // Misses until much less than the grace remains, and then only proofs. The clock stops at the
+        // bound, so a last pass that the machine delays, however long, cannot find the journal
+        // abandoned for the whole grace.
+        let late_proof = WRITER_WAIT - RECOVERY_GRACE / 5;
+        let started = Instant::now();
+        let bound = std::cell::OnceCell::new();
+        let until_bound = || {
+            let now = Instant::now();
+            now.min(*bound.get_or_init(|| now + WRITER_WAIT))
+        };
+        let timing = Timing {
+            now: &until_bound,
+            pause: &std::thread::sleep,
+        };
+        let table_now = || [&own_lock, ""][usize::from(started.elapsed() < late_proof)];
+        std::thread::scope(|scope| {
+            for call in once {
+                scope.spawn(move || read_with_one_proof(call));
+            }
+            let read = || late.read_timed(ReadCaller::Open, &timing, table_now);
+            assert_storage_at_bound(read, "writer not established: ");
+        });
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    #[test]
+    fn short_journal_of_zero_bytes_requires_recovery_where_absence_is_proven() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let proven = proven(&dir, &db);
+        let reader = open(&db, &proven).unwrap();
+        let journal = append_suffix(&db, "-journal");
+        fs::write(&journal, [0; 10]).unwrap();
+        let before = stored_bytes(&db);
+        assert_requires_recovery(open(&db, &proven), &journal);
+        assert_requires_recovery(reader.verify_integrity(), &journal);
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    #[test]
+    fn unreadable_lock_evidence_is_storage_at_once_for_a_new_open_and_an_open_reader() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let evidence = source(&dir, "directory", "pid:[4026531836]", dir.path());
+        let reader = open(&db, &evidence).unwrap();
+        assert_eq!(
+            reader.verify_integrity().unwrap(),
+            0,
+            "no journal, no lookup"
+        );
+        fs::write(append_suffix(&db, "-journal"), unsynced_journal(7)).unwrap();
+        let before = stored_bytes(&db);
+        let started = Instant::now();
+        let results = [
+            reader.verify_integrity().map(drop),
+            open(&db, &evidence).map(drop),
+        ];
+        assert!(started.elapsed() < WRITER_WAIT);
+        let expected = format!("cannot read lock evidence '{}': ", dir.path().display());
+        for res in results {
+            assert!(
+                matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with(&expected)),
+                "expected Storage starting '{expected}', got: {res:?}"
+            );
+        }
+        assert_eq!(stored_bytes(&db), before);
+    }
+
+    /// The reader goes on reading the file it opened. The journal at the path is judged by the lock
+    /// evidence about that file, so it is refused only where absence can be proven.
+    #[test]
+    fn open_reader_whose_file_was_replaced_judges_the_journal_for_the_file_it_holds() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let journal = append_suffix(&db, "-journal");
+        let provable = open(&db, &proven(&dir, &db)).unwrap();
+        let unprovable = open(&db, &no_table(&dir)).unwrap();
+
+        let other = dir.path().join("other.sqlite");
+        let key = handfest_core::ast::KeyId::parse(&format!("ed25519:{}", "b".repeat(64)));
+        let request = handfest_core::gate::ActionRequest {
+            actor_key: key.unwrap(),
+            action: "pay.transfer".to_string(),
+            resource_kind: "account".to_string(),
+            resource_id: "ops-main".to_string(),
+        };
+        let mut writer = SqliteLedger::open(&other).unwrap();
+        let denied = writer.record_denial(Vec::new(), &request, 1, "x".to_string());
+        denied.unwrap();
+        drop(writer);
+        fs::rename(&other, &db).unwrap();
+        fs::write(&journal, unsynced_journal(7)).unwrap();
+        let before = stored_bytes(&db);
+
+        let started = Instant::now();
+        assert_requires_recovery(provable.verify_integrity(), &journal);
+        assert!(started.elapsed() >= RECOVERY_GRACE);
+        assert_eq!(unprovable.verify_integrity().unwrap(), 0);
+        assert_eq!(stored_bytes(&db), before);
+
+        fs::remove_file(&journal).unwrap();
+        for reader in [&provable, &unprovable] {
+            assert_eq!(reader.verify_integrity().unwrap(), 0, "the held file");
+        }
+        assert_eq!(
+            SqliteLedger::open_read_only(&db)
+                .unwrap()
+                .verify_integrity()
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn live_writer_without_a_lock_table_is_never_reported_as_recovery() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let source = no_table(&dir);
+        let reader = open(&db, &source).unwrap();
+        let mut writer = Peer::start(&db, UNSYNCED_WRITE);
+        let before = stored_bytes(&db);
+        assert_eq!(reader.verify_integrity().unwrap(), 0);
+        assert_storage_at_bound(|| open(&db, &source), "writer not established: ");
+        assert_eq!(stored_bytes(&db), before);
+
+        // The writer ends while a new open waits for its journal.
+        let conn =
+            Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        conn.busy_timeout(Duration::ZERO).unwrap();
+        let mut lookups = 0;
+        let gate = ReadGate::new(&db, None, source.clone());
+        let tx = gate.begin_with(&conn, ReadCaller::Open, &SYSTEM_TIMING, |shared_held| {
+            lookups += 1;
+            if lookups == 3 {
+                writer.execute("ROLLBACK;");
+            }
+            source.writer_of(None, shared_held)
+        });
+        drop(tx.unwrap());
+        assert_eq!(lookups, 3);
+        assert_eq!(reader.verify_integrity().unwrap(), 0);
+    }
+
+    #[test]
+    fn blocking_writer_with_a_journal_is_busy_without_a_lock_table() {
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let source = no_table(&dir);
+        let reader = open(&db, &source).unwrap();
+        let mut writer = Peer::start(&db, SPILLED_WRITE);
+        let before = stored_bytes(&db);
+        std::thread::scope(|scope| {
+            scope.spawn(|| assert_storage_at_bound(|| open(&db, &source), "ledger busy: "));
+            assert_storage_at_bound(|| reader.verify_integrity(), "ledger busy: ");
+        });
+        assert_eq!(stored_bytes(&db), before);
+        writer.execute("ROLLBACK;");
+        assert_eq!(reader.verify_integrity().unwrap(), 0);
+        assert_eq!(open(&db, &source).unwrap().verify_integrity().unwrap(), 0);
+    }
+
+    /// The test fills the process-wide descriptor registry, so its body runs in a child process.
+    #[test]
+    fn full_descriptor_cap_refuses_a_new_open_but_not_an_open_reader() {
+        if std::env::var_os(FULL_CAP_ENV).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg("read_gate::tests::linux::full_descriptor_cap_refuses_a_new_open_but_not_an_open_reader")
+                .env(FULL_CAP_ENV, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "child failed:\n{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let dir = TempDir::new().unwrap();
+        let db = ledger(&dir);
+        let uncached = dir.path().join("uncached.sqlite");
+        drop(SqliteLedger::open(&uncached).unwrap());
+        let _writable = SqliteLedger::open(dir.path().join("writable.sqlite")).unwrap();
+        let reader = SqliteLedger::open_read_only(&db).unwrap();
+        for i in deferred_fd_count()..64 {
+            let path = dir.path().join(format!("fill-{i}"));
+            fs::write(&path, "x").unwrap();
+            let meta = fs::metadata(&path).unwrap();
+            defer_fd_for_test((meta.dev(), meta.ino()), fs::File::open(&path).unwrap());
+        }
+
+        let mut writer = Peer::start(&db, "SELECT 1;");
+        for _ in 0..3 {
+            writer.execute(UNSYNCED_WRITE);
+            assert_ne!(stored_bytes(&db).1, b"");
+            assert_eq!(reader.verify_integrity().unwrap(), 0);
+            writer.execute("ROLLBACK;");
+        }
+        assert_eq!(deferred_fd_count(), 64);
+        let err = SqliteLedger::open_read_only(&uncached).unwrap_err();
+        assert!(
+            matches!(&err, LedgerError::Storage(m) if m.contains("deferred raw-open fd cap (64)")),
+            "expected the cap error, got: {err:?}"
+        );
+    }
+}

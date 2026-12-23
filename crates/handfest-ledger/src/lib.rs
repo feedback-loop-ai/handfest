@@ -12,11 +12,13 @@ mod ots;
 mod preflight;
 mod preflight_open;
 mod quotas;
+mod read_gate;
 mod revocations;
 mod schema;
 mod sqlite;
 mod sqlite_rows;
 mod witness;
+mod writer_lock;
 
 use std::fmt;
 
