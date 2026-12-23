@@ -16,6 +16,7 @@ use crate::log_files::faults::{self, Step};
 use crate::quotas::load_quota_snapshot;
 use crate::revocations::load_authenticated_revocations;
 use crate::schema::LedgerLayout;
+use crate::window::load_window_usage;
 use crate::{
     CommitOutcome, LedgerError, LoadChainHashes, Recorded, ResourceCall, ResourceLedger,
     RevocationAuthenticator, Screening, SqliteLedger, TransactionalResourceLedger, UnverifiedCall,
@@ -203,7 +204,9 @@ impl<A: RevocationAuthenticator> TransactionalResourceLedger for SqliteLedger<A>
             |tx, load_hashes, authenticator| {
                 let ids: Vec<MandateId> = call.question.chain.iter().map(mandate_id).collect();
                 let usage = load_quota_snapshot(tx, &ids)?;
-                let read = Read::take(tx, authenticator, &call, usage)?;
+                let mut read = Read::take(tx, authenticator, &call, usage)?;
+                // What still counts in a period depends on the decision time.
+                load_window_usage(tx, [call.question.chain], read.now, &mut read.usage)?;
                 let ruling = authorize_resource(&call.question, facts, &read.state())
                     .map_err(|err| invalid_receipt(&err))?;
                 let (receipt, reason) = match &ruling {

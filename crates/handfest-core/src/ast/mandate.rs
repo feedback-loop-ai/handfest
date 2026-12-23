@@ -1,16 +1,17 @@
 //! Scalar values, predicates, quotas, and the validated `HandfestAst` mandate representation.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::num::NonZeroU64;
 
 use crate::cnl::{render_canonical, try_render_canonical};
 use crate::profile::ProfileRef;
 
 use super::{
     is_valid_field_path, is_valid_ident, is_valid_timestamp, validate_quoted_str, ActionPat,
-    ActorDecl, AstError, Decimal, MandateId, ResourceSel,
+    ActorDecl, AstError, Decimal, MandateId, ResourceSel, WindowLength,
 };
 
 /// Discriminant tag for scalar values, used for strict type checking.
@@ -210,6 +211,10 @@ impl Predicate {
 }
 
 /// Resource consumption quota bound enforced across the mandate chain.
+///
+/// `Calls` and `Sum` count over the whole life of the mandate. `WindowCalls` and `WindowSum` hold in
+/// every period of their length. The order of the variants and of their fields is the order of the
+/// canonical `LIMIT` lines.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Quota {
     Calls(u64),
@@ -217,6 +222,16 @@ pub enum Quota {
         max: Decimal,
         unit: String,
         field: String,
+    },
+    WindowCalls {
+        window: WindowLength,
+        max: NonZeroU64,
+    },
+    WindowSum {
+        window: WindowLength,
+        unit: String,
+        field: String,
+        max: Decimal,
     },
 }
 
@@ -236,22 +251,60 @@ impl Quota {
         Ok(quota)
     }
 
+    /// Creates a validated [`Quota::WindowCalls`].
+    pub(crate) fn window_calls(window: WindowLength, max: u64) -> Result<Self, AstError> {
+        let max = NonZeroU64::new(max).ok_or_else(zero_window_bound)?;
+        Ok(Self::WindowCalls { window, max })
+    }
+
+    /// Creates a validated [`Quota::WindowSum`].
+    pub(crate) fn window_sum(
+        window: WindowLength,
+        max: Decimal,
+        unit: String,
+        field: String,
+    ) -> Result<Self, AstError> {
+        let quota = Self::WindowSum {
+            window,
+            unit,
+            field,
+            max,
+        };
+        quota.validate()?;
+        Ok(quota)
+    }
+
+    /// Returns the unit and the field of a sum, whatever period it counts over.
+    #[must_use]
+    pub fn sum_key(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Calls(_) | Self::WindowCalls { .. } => None,
+            Self::Sum { unit, field, .. } | Self::WindowSum { unit, field, .. } => {
+                Some((unit, field))
+            }
+        }
+    }
+
+    /// Returns the length of a limit over a period of time, and `None` for a lifetime limit.
+    #[must_use]
+    pub const fn window(&self) -> Option<WindowLength> {
+        match self {
+            Self::Calls(_) | Self::Sum { .. } => None,
+            Self::WindowCalls { window, .. } | Self::WindowSum { window, .. } => Some(*window),
+        }
+    }
+
     /// Validates all lexical and numeric invariants of this quota.
     pub fn validate(&self) -> Result<(), AstError> {
         match self {
-            Self::Calls(_) => Ok(()),
-            Self::Sum { max, unit, field } => {
-                max.validate()?;
-                if max.is_negative() {
-                    return Err(AstError::InvalidQuota(
-                        "sum quota bound must be non-negative".to_string(),
-                    ));
-                }
-                if !is_valid_ident(unit) {
-                    return Err(AstError::InvalidIdent(unit.clone()));
-                }
-                if !is_valid_field_path(field) {
-                    return Err(AstError::InvalidFieldPath(field.clone()));
+            Self::Calls(_) | Self::WindowCalls { .. } => Ok(()),
+            Self::Sum { max, unit, field } => validate_sum(max, unit, field),
+            Self::WindowSum {
+                max, unit, field, ..
+            } => {
+                validate_sum(max, unit, field)?;
+                if *max == Decimal::ZERO {
+                    return Err(zero_window_bound());
                 }
                 Ok(())
             }
@@ -259,10 +312,47 @@ impl Quota {
     }
 
     fn canonicalize(&mut self) {
-        if let Self::Sum { max, .. } = self {
+        if let Self::Sum { max, .. } | Self::WindowSum { max, .. } = self {
             *max = max.canonical();
         }
     }
+}
+
+fn validate_sum(max: &Decimal, unit: &str, field: &str) -> Result<(), AstError> {
+    max.validate()?;
+    if max.is_negative() {
+        return Err(AstError::InvalidQuota(
+            "sum quota bound must be non-negative".to_string(),
+        ));
+    }
+    if !is_valid_ident(unit) {
+        return Err(AstError::InvalidIdent(unit.to_string()));
+    }
+    if !is_valid_field_path(field) {
+        return Err(AstError::InvalidFieldPath(field.to_string()));
+    }
+    Ok(())
+}
+
+fn zero_window_bound() -> AstError {
+    AstError::InvalidQuota("limit over a period must be above zero".to_string())
+}
+
+/// Refuses two bounds for one measure and length, of which only the smaller would have an effect.
+fn validate_window_bounds(limits: &[Quota]) -> Result<(), AstError> {
+    let mut bounds = BTreeMap::new();
+    for quota in limits {
+        let Some(window) = quota.window() else {
+            continue;
+        };
+        let earlier = bounds.insert((window, quota.sum_key()), quota);
+        if earlier.is_some_and(|earlier| earlier != quota) {
+            return Err(AstError::InvalidQuota(format!(
+                "two different limits for one measure in any {window}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Unvalidated draft used to build a validated [`HandfestAst`].
@@ -354,7 +444,7 @@ impl HandfestAst {
         for quota in &self.limits {
             quota.validate()?;
         }
-        Ok(())
+        validate_window_bounds(&self.limits)
     }
 
     /// Returns the optional `PROFILE` reference pinning this mandate's domain vocabulary.

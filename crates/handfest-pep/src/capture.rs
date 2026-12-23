@@ -474,6 +474,7 @@ pub fn profiled_record<V: AnchorVerifier + ?Sized>(
     let held: Vec<_> = held.collect();
     let revocations = supplied_envelopes(&scope, &held, inputs.revocations)?;
     let usage = inputs.usage.per_mandate.iter();
+    let windows = inputs.usage.windows.iter();
     let items = inputs.facts.iter();
     let record = DecisionRecord {
         receipt_hash: sources.receipt.receipt_hash(),
@@ -489,6 +490,10 @@ pub fn profiled_record<V: AnchorVerifier + ?Sized>(
         revocations: revocations.into_iter().map(Redactable::Value).collect(),
         usage: QuotaSnapshot {
             per_mandate: usage
+                .filter(|(id, _)| scope.mandates.contains(id))
+                .map(|(id, row)| (*id, row.clone()))
+                .collect(),
+            windows: windows
                 .filter(|(id, _)| scope.mandates.contains(id))
                 .map(|(id, row)| (*id, row.clone()))
                 .collect(),

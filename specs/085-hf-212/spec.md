@@ -127,7 +127,7 @@ HF-904 and HF-907 were read at `refs/operator` (`cc90a34`, `09dfeb0`) and are no
 | HF-911 | Not started. This story changes no prompt code. Keep its statements in the security model, status page, CLI reference and `ARCHITECTURE.md` as they are. |
 | HF-103 | It owns the load-sensitive `hf903_http_tests` of `handfest-http`. The HTTP tests added here must not depend on time or order, and a failure of the older ones is recorded under HF-103. |
 
-HF-206 and HF-207 are later: windowed quotas and operation identity change what a decision reads, so each needs a new record version and a recheck of the running totals.
+HF-206 and HF-207 are later: windowed quotas and operation identity change what a decision reads. HF-206 was joined before the first release, so its usage is an optional member of version 1. HF-207 needs a new record version. Both need a recheck of the running totals.
 
 ## Stale documents
 
