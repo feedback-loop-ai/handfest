@@ -13,6 +13,7 @@
         "crates/handfest-core/src/gate/evaluation/scope.rs",
         "crates/handfest-core/src/gate/profiled.rs",
         "crates/handfest-core/src/trust.rs",
+        "crates/handfest-core/src/receipt/mod.rs",
         "crates/handfest-core/tests/resource_judgment_tests.rs",
         "crates/handfest-ledger/src/lib.rs",
         "crates/handfest-ledger/src/resource.rs",

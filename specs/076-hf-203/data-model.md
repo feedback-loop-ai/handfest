@@ -29,8 +29,9 @@ A witnessed ledger also gets the checkpoint its policy requires for a permit. A 
 | --- | --- |
 | `TrustBinding` | Required; the tenant of every call must equal its tenant. |
 | Registry | Exactly one definition, built from the given reference and bytes. |
-| Ledger handle | One per gate; all writers of a grant use the same file. |
+| Ledger handle | One per gate; all writers of a grant use the same file. Its revocation authenticator, and its witness when witnessed, run inside transactions. |
 | `Clock` | Read once inside each transaction. |
+| Clock, authenticator, witness | Server duty, unchecked: each finishes within a bounded time and never waits for a view, a lock on a resource or this ledger. |
 | Extra revocations | Apply beside stored ones; empty by default. |
 
 ### Held for one call
@@ -44,7 +45,7 @@ A witnessed ledger also gets the checkpoint its policy requires for a permit. A 
 | `ResourceQuestion` | chain, registry, policy, caller tenant, request, blinding | Fixed for the call. The request's actor is the caller's key. |
 | `ResourceState` | usage, revocations, previous receipt hash, now | Read inside one transaction and never carried into another. No `Debug` that prints usage. |
 | `UnverifiedCall` | policy, caller tenant, request, clock | No chain, no blinding and no revocations. |
-| `Permit<'call>` | the committed receipt and the operation | Private members; exists only while the use runs. |
+| `Permit<'call>` | owned copies of the committed receipt and the operation; a lifetime marker | Private members, no `Clone`; cannot leave the use. |
 | `DecisionRecord` | receipt, observations, revocations, usage | What the last judgment read; the receipt holds its previous hash and decision time. Redacted `Debug`. |
 
 A record from a refusal before the view holds no observation and no usage, because none was read. A record of an unverified chain holds only the receipt. The existing `LedgerError` texts for corrupt counters quote stored totals, which are sums of charges that receipts already publish; this story leaves them.
@@ -58,7 +59,7 @@ A record from a refusal before the view holds no observation and no usage, becau
 | Opening | the server opens the view; unlocked | success → Observing; `ViewUnavailable` → Recording unavailability |
 | Recording unavailability | rows 1 to 8 again, else row 9; locked | **Refused** |
 | Observing | `observe` once with the pinned reference and required fields; `FactsUnavailable` marks every required field unknown; unlocked | Deciding |
-| Deciding | rows 1 to 8, 10 and 11 from the start; append and charge; locked | refusal → **Refused**; committed permit → Using |
+| Deciding | rows 1 to 8, 10 and 11 from the start; append and charge; locked, while the view is held | refusal → **Refused**; committed permit → Using |
 | Using | the use, with the view and the permit; unlocked | **Permitted**, holding the use's value or error |
 
 Any ledger error ends the call with that error and no use. A panic before the commit leaves nothing recorded by the deciding transaction; a screen that was clear has written nothing. A panic in the use leaves receipt and charge. There is no resume and no retry: a second call starts at Screening and charges again.
@@ -70,4 +71,5 @@ Any ledger error ends the call with that error and no use. A panic before the co
 * A refusal charges nothing.
 * Every gate receipt is appended by a `ResourceLedger` method, inside the transaction that judged it.
 * No server code but the clock, the revocation authenticator and the witness runs inside a transaction.
+* The lock order is view, then ledger. It holds only while those three wait for neither a view, a resource nor this ledger. If one does, it blocks with the ledger lock held until it gives up, and other writers fail at their bounded wait.
 * A clock reading outside the receipt range gives an error on rows 1 and 2 and for an unverified envelope, and the evaluator's recorded `InvalidTime` denial on row 3. Row 3 judges the same reading before row 9, so no row 9 refusal carries such a time.
