@@ -15,7 +15,7 @@ The decision is for one release, v0.1. It closes no gap, accepts no library and 
 * **Compared libraries:** `p256` 0.14.0 and `p256` 0.13.2, the last release of line 0.13 in the index copy named below (`checked`).
 * **Library results:** none. No library was built, run or tested here, so how either one behaves is `unverified U1`.
 * **Independent review:** open. No report on the current verifier was located in this repository (`checked`). Whether one exists elsewhere is `unverified U16`.
-* **Evaluation of `p256` in a disposable copy:** open. None of its [items](#library-evaluation) has been run (`unverified U1`, `unverified U2`, `unverified U13` and `unverified U14`).
+* **Evaluation of `p256` in a disposable copy:** open. None of its [items](#library-evaluation) has been run on a library (`unverified U1`, `unverified U2`, `unverified U13` and `unverified U14`).
 
 Every claim has one class:
 
@@ -27,7 +27,7 @@ Every claim has one class:
 | `external` | Evidence from a party independent of the project. No entry exists today |
 | `unverified U<n>` | Not established. The [register](#unverified-claims) holds the command or source. Numbers are local to this record |
 
-Copies of public material, all taken on 20 December 2026 and compared here on 22 December 2026. The digests of the index entries other than `p256` were added on 23 December 2026:
+The table names copies of public material. All were taken on 20 December 2026, and all eight matched these digests again on 23 December 2026 (`checked`):
 
 | Copy | Public source | SHA-256 of the copy |
 | --- | --- | --- |
@@ -44,14 +44,14 @@ Copies of public material, all taken on 20 December 2026 and compared here on 22
 
 ## Recommendation
 
-**Interim: keep the current verifier, change nothing yet, and do not describe it as reviewed.** Close two gaps before treating the choice as settled:
+**Interim: keep the current verifier, change nothing yet, and do not describe it as reviewed.** The project owner answered this recommendation with the [decision for v0.1](#status). Two gaps stay open before the choice is treated as final:
 
 1. An independent review of the current verifier and its adapters, using the [packet](p256-review-packet.md).
 2. The evaluation of `p256` described [below](#library-evaluation), in a disposable clone.
 
 The reasons:
 
-* The current verifier passes both public corpora (`internal`), but passing tests is not a review. No outside review was located (`checked`).
+* The current verifier passes both public corpora (`internal`), but passing tests is not a review. No outside review was located in this repository (`checked`).
 * Switching today buys no located audit. Upstream says the arithmetic of 0.14.0 has never been independently audited (`upstream`). For 0.13.2 nothing was located and its own text is `unverified U7`.
 * 0.14.0 adds seven duplicate versions to the lockfile, under a policy that denies them. 0.13.2 adds none ([offline resolution](#offline-resolution), `checked`), but its last release in the index copy dates from April 2023 (`checked`) and its maintenance is `unverified U8`.
 
@@ -61,17 +61,19 @@ The evidence does not settle the choice. It leaves open whether the current arit
 
 ## What would change it
 
-Any of these observations opens adoption of a maintained library:
+The decision for v0.1 is not a permanent choice. Any of these observations reopens it and puts adoption of a maintained library back on the table:
 
 1. The current verifier disagrees with a reference on any input, or the outside reviewer reports a finding of medium severity or higher in its arithmetic or point validation.
 2. A dated independent audit is located that covers the curve arithmetic of the exact release and features to be used.
 3. The owner declines to fund the review or to maintain the arithmetic.
 
-None is enough alone. The recommendation changes to adoption only for a `p256` line that also passes the evaluation. If no line passes, the verifier stays, and this record then names the item that failed.
+None is enough alone to adopt a library. The recommendation changes to adoption only for a `p256` line that also passes the evaluation. If no line passes, the verifier stays, and this record then names the item that failed.
 
 A false accept in the current verifier is a separate matter. It is fixed at once in its own change, without waiting for the evaluation, and does not by itself permit adoption.
 
 ### Library evaluation
+
+The owner decision leaves this evaluation open. Nothing below has been run on a library. This record states neither that it blocks v0.1 nor that it is waived, and the same holds for the independent review.
 
 One change is judged per line: `p256` is added at that exact version, with default features off and `ecdsa` requested. No workspace requirement and no locked version may change. If the resolver cannot do that, the line fails the policy item.
 
@@ -79,32 +81,40 @@ It runs in a disposable clone and a throwaway crate, never in this workspace. Th
 
 #### Baselines
 
-Both ran on a clean clone of the compared revision, with workspace and lockfile unchanged. They record how things stand before any library is added.
+Both ran on 23 December 2026 on a clean clone of the compared revision, with workspace and lockfile unchanged. They record how things stand before any library is added.
 
 | Baseline | Command and version | Result | Class |
 | --- | --- | --- | --- |
 | Policy | `cargo deny --offline check`, cargo-deny 0.20.2 | **Fails**, exit 3. `licenses ok`, `sources ok`, `bans FAILED`, `advisories FAILED` | `internal` |
-| Toolchain | `cargo +1.88.0 check --workspace --locked --offline`, cargo 1.88.0 (873a06493 2025-05-10) | Passes, exit 0. Rust 1.88 warns about an unused variable in `crates/handfest-core/src/json_num.rs` | `internal` |
+| Toolchain | `cargo +1.89.0 check --workspace --locked --offline`, cargo 1.89.0 (c24e10642 2025-06-23) | Passes, exit 0. Rust 1.89 warns about an unused variable in `crates/handfest-core/src/json_num.rs` | `internal` |
 
-The policy failures belong to the workspace, not to any library. This story does not fix them.
+The policy failures belong to the workspace, not to any library. This story does not fix them. The violations and warnings of that run (`internal`):
 
 | Check and code | Crate and version |
 | --- | --- |
-| bans, `duplicate` | `getrandom` 0.2.17 and 0.4.3 |
 | bans, `duplicate` | `syn` 2.0.119 and 3.0.10 |
 | advisories, `vulnerability` | `curve25519-dalek` 4.1.3, RUSTSEC-2026-0620 |
-| advisories, `vulnerability` | `libsqlite3-sys` 0.30.1, RUSTSEC-2026-0459 |
-| advisories, `vulnerability` | `serde_json` 1.0.154, RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 |
-| advisories, `yanked`, warning | `serde`, `serde_core` and `serde_derive` 1.0.229 |
-| licenses, `license-not-encountered`, warning | `ISC`, `MIT-0` and `Zlib` are allowed but unused |
+| licenses, `license-not-encountered`, warning | `BSD-2-Clause`, `ISC` and `MIT-0` are allowed but unused |
 
-The advisories come from a local copy of the RustSec database at commit `c5d0516f42507460e57f18636b3dccc07e4344cb` of 19 December 2026. Later advisories are `unverified U4`. No workflow in this repository runs `cargo deny` (`checked`).
+`getrandom` is also locked twice, at 0.2.17 and 0.4.3, but `cargo deny` does not report it. At this revision 0.4.3 comes in only through the dev-dependency `tempfile`, and the check skips such duplicates by default. With `multiple-versions-include-dev = true` in a disposable copy of [deny.toml](../../deny.toml) it reports both names (`internal`).
+
+The advisories come from a local copy of the RustSec database at commit `29d9e4e844651b31bd6068413007e75158cdb6e4` of 22 December 2026. Later advisories are `unverified U4`. No workflow in this repository runs `cargo deny` (`checked`).
+
+| Advisory | State at the compared revision | Source |
+| --- | --- | --- |
+| RUSTSEC-2026-0459, SQLite | **Resolved on `main`.** `libsqlite3-sys` is locked at 0.39.1, and the check no longer reports it | [Cargo.lock](../../Cargo.lock) and commit `bcba1b2` (`checked`), the policy baseline (`internal`) |
+| RUSTSEC-2026-0620, `curve25519-dalek` | **Open.** Version 4.1.3 is locked. The project owner leaves the update until after v0.1. That deferral does not close the advisory | The policy baseline (`internal`), [Cargo.lock](../../Cargo.lock) (`checked`). The deferral is a ruling of the project owner |
+| RUSTSEC-2026-0649, 0650 and 0659, `serde_json` | No longer reported. `serde_json` is locked at 1.0.157 | The policy baseline (`internal`), [Cargo.lock](../../Cargo.lock) and commit `4713425` (`checked`) |
+
+RUSTSEC-2026-0620 concerns Ed25519 arithmetic. The P-256 verifier has no registry dependency (`checked`).
+
+**History.** At the earlier basis `552f6662922a54398e3e20124a4b0cbf60648f4e` the same check also reported `getrandom` as a duplicate, `libsqlite3-sys` 0.30.1 under RUSTSEC-2026-0459, `serde_json` 1.0.154 under the three advisories above, and yanked `serde` crates at 1.0.229. Rust 1.88.0 was the declared minimum there and passed `cargo check` (`internal`, 22 December 2026).
 
 The baseline above is bound to that database. A later database can add advisories for crates that are locked today, and those are not the library's fault. The commands under [adding a library](#commands-that-add-a-library) therefore fetch the database once and run the check before and after the change.
 
 #### Offline resolution
 
-On 23 December 2026 `cargo add`, with Cargo 1.98.0 and the arguments below, ran offline in one disposable clone of the compared revision per line. It used the index copy, the local Cargo index cache for packages without an entry in the copy, and an empty package cache. Only metadata was resolved. No package of either library was available, so nothing was built and `cargo deny` did not run on the result.
+On 23 December 2026 `cargo add`, with Cargo 1.98.0 and the arguments below, ran offline in one disposable clone of the compared revision per line. The counts are the same as at the earlier basis (`checked`). It used the index copy, the local Cargo index cache for packages without an entry in the copy, and an empty package cache. Only metadata was resolved. No package of either library was available, so nothing was built and `cargo deny` did not run on the result.
 
 | Line | Packages added to `Cargo.lock` | Names locked at a further version | Existing versions or requirements moved | Class |
 | --- | --- | --- | --- | --- |
@@ -126,7 +136,7 @@ The adapter and the harness for the corpora pass all bytes unaltered, with one p
 | Primitive corpora | Each selected HF-105 case goes to the library's own key parser and verifier, with the key, digest and signature bytes that `observe` in [p256_conformance.rs](../../crates/handfest-anchors/tests/p256_conformance.rs) uses | Every `accept` case is accepted and every `refuse` case is refused. Only the status is compared, not the error. No wrong-width signature is accepted |
 | Adapter and revocation | `cargo test -p handfest-anchors --lib p256_conformance` and `cargo test -p handfest-mcp --test p256_revocation_conformance` in the clone | All three tests pass unedited, with the [diagnostics below](#diagnostics-to-keep) |
 | Policy | The baseline command and version, with `deny.toml` unchanged. Run the baseline again first, in the same clone and with the same advisory database, and compare with that run | No violation or exception beyond the baseline, compared by check, code, crate and version. A further version of an already duplicated name counts as new |
-| Declared Rust | `cargo +1.88.0 check` of the throwaway crate, at the versions the clone selects | The library and every package it adds build |
+| Declared Rust | `cargo +1.89.0 check` of the throwaway crate, at the versions the clone selects | The library and every package it adds build |
 | Maintenance | A cited and dated upstream source | The line is the current release line, or upstream states that it still receives security fixes |
 
 A line passes only if every item passes. A line cannot pass an item whose baseline was not run. Both baselines were run.
@@ -204,13 +214,13 @@ Limits of these results:
 | No selected NIST `Qx`, `Qy`, `R` or `S` value is shorter than 32 bytes. All 60 have 32 bytes and none starts with a zero byte | low | open | `checked` in the [fixture](../../crates/handfest-anchors/tests/fixtures/p256/nist-cavp-fips186-4-sigver.rsp) |
 | The fixture loader `parse_corpus` treats every suite other than NIST as Wycheproof | low | open | `checked` in the [source](../../crates/handfest-anchors/tests/p256_conformance.rs) |
 
-The 21 unsupported signatures never reach the verifier. A redundant zero byte, high-S under WebAuthn and trailing bytes are refused by the adapters, not by the arithmetic. The [HF-105 record](p256-conformance.md) holds every case.
+The 21 unsupported signatures never reach the verifier. A redundant zero byte, high-S under WebAuthn and trailing bytes are refused by the adapters, not by the arithmetic (`checked` in the sources and tests). The [HF-105 record](p256-conformance.md) holds every case.
 
 ### Audit evidence
 
 | Subject | Authors | Code covered | Release | Features | Limitations | Date | Class |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Current verifier | none located | none located | none located | none located | Searched the tracked `docs/`, `specs/`, `backlog/`, `README.md` and `ARCHITECTURE.md` | none located | `checked` |
+| Current verifier | none located | none located | none located | none located | Searched the tracked `docs/`, `specs/`, `backlog/`, `README.md` and `ARCHITECTURE.md` at the compared revision | none located | `checked` |
 | `p256` 0.14.0 | none located | none located | none located | none located | Its README says: "The elliptic curve arithmetic contained in this crate has never been independently audited!" It adds that constant-time behavior of the generated code was not thoroughly assessed. Searched the README and manifest copies only | none located | `upstream`. Other places are `unverified U6` |
 | `p256` 0.13.2 | none located | none located | none located | none located | Searched the index copy only, which carries no audit text | none located | `unverified U7` |
 
@@ -220,13 +230,13 @@ HF-105's tests and the Brokkr reviews of this repository are internal and do not
 
 | Subject | Declared | Built | Tested | Class |
 | --- | --- | --- | --- | --- |
-| Current verifier | Rust 1.88. The crate uses the standard library and 64-bit limbs without platform-specific code in `p256.rs` | Linux x86_64 with Rust 1.98.0, debug and release. Rust 1.88.0 passes `cargo check`. The [release workflow](../../.github/workflows/release.yml) builds Linux and macOS on x86_64 and arm64, but no result of it was seen here | Linux x86_64 only, debug and release, Rust 1.98.0. [CI](../../.github/workflows/ci.yml) also tests on Linux only | Declared: `checked`. Built and tested: `internal`. Other platforms: `unverified U5` |
-| `p256` 0.14.0 | Rust 1.85, category `no-std`. Its manifest declares no supported platform or word size. Packages selected with it in the small example declare up to Rust 1.88 (`sha2` 0.11.3) | not run | not run | Declared: `upstream`. Rest: `unverified U13` and `unverified U5` |
+| Current verifier | Rust 1.89. The crate uses the standard library and 64-bit limbs without platform-specific code in `p256.rs` | Linux x86_64 with Rust 1.98.0, debug and release. Rust 1.89.0 passes `cargo check`. The [release workflow](../../.github/workflows/release.yml) builds Linux and macOS on x86_64 and arm64, but no result of it was seen here | Linux x86_64 only, debug and release, Rust 1.98.0. [CI](../../.github/workflows/ci.yml) also tests on Linux only | Declared: `checked`. Built and tested: `internal`. Other platforms: `unverified U5` |
+| `p256` 0.14.0 | Rust 1.85, category `no-std`. Its manifest declares no supported platform or word size. Packages selected with it in the small example declare up to Rust 1.88 (`sha2` 0.11.3), below the workspace minimum of 1.89 | not run | not run | Declared: `upstream`. Rest: `unverified U13` and `unverified U5` |
 | `p256` 0.13.2 | Rust 1.65 | not run | not run | Declared: `upstream`. Rest: `unverified U13` and `unverified U5` |
 
 ### Licensing
 
-[deny.toml](../../deny.toml) allows permissive licenses only, including `MIT` and `Apache-2.0`.
+[deny.toml](../../deny.toml) allows permissive licenses only, including `MIT` and `Apache-2.0` (`checked`).
 
 | Subject | Declared direct license | Checked transitive licenses | Added packages | Class |
 | --- | --- | --- | --- | --- |
@@ -239,10 +249,10 @@ HF-105's tests and the Brokkr reviews of this repository are internal and do not
 | Subject | What the project owns | What it follows | Signs of upkeep | Class |
 | --- | --- | --- | --- | --- |
 | Current verifier | A 713-line module and 274 lines of unit tests, the two corpora with their loader, and the answer to every arithmetic defect. It also has to pay for an outside review | Nothing upstream. No advisory feed covers this code | Two commits, on 27 and 30 November 2026 | `checked` |
-| `p256` 0.14.0 | The adapters, the encoding and low-S rules, a policy exception or a wider upgrade, and the corpora as regression tests | Releases and advisories for 29 more packages | Released 3 July 2026, more than three years after 0.13.2. `ecdsa` 0.17.1 followed on 9 December 2026 | Dates and count: `checked` in the index copy. Exception: `unverified U2` |
+| `p256` 0.14.0 | The adapters, the encoding and low-S rules, a policy exception or a wider upgrade, and the corpora as regression tests | Releases and advisories for 29 more packages | Released 3 July 2026, more than three years after 0.13.2. It needs `ecdsa` 0.17, whose first release 0.17.0 of 2 July 2026 is **yanked** in the retained index copy. That leaves 0.17.1 of 9 December 2026, which declares Rust 1.87 | Dates, yank and count: `checked` in the index copy. Exception: `unverified U2` |
 | `p256` 0.13.2 | The adapters, the encoding and low-S rules, the corpora, and a later move to a newer line | Releases and advisories for 14 more packages | Last release 15 April 2023. Its companions `ecdsa` 0.16.9 and `elliptic-curve` 0.13.8 date from November 2023 | Dates and count: `checked` in the index copy. Maintenance: `unverified U8` |
 
-Following upstream has a cost today: five advisories already apply to locked versions in this workspace ([baselines](#baselines), `internal`).
+Following upstream has a cost today: one open advisory applies to a locked version in this workspace, and four more did until `main` updated SQLite and `serde_json` ([baselines](#baselines), `internal`).
 
 ## What adopting would change
 
@@ -262,7 +272,8 @@ For both lines, in tracked source (`checked`):
 
 * **HF-105 expectations.** The [manifest](../../crates/handfest-anchors/tests/fixtures/p256/manifest.json) and the primitive tests name typed outcomes such as `verify:PointAtInfinity`. They change unless the adapter keeps its own checks. The WebAuthn tests also compare the text of `InvalidSignatureScalar` and `NotOnCurve`.
 * **Rules that stay in-house.** `normalize_low_s` enforces low-S for WebAuthn. `decode_minimal_positive_be_u256` enforces minimal SSH mpints and DER integers. Both live in `p256.rs` and are not arithmetic a library replaces.
-* **Public exports.** [lib.rs](../../crates/handfest-anchors/src/lib.rs) exports `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN`. `SshSkP256PublicKey::public_key` and `webauthn_p256_key_id` carry `P256PublicKey` in their signatures.
+* **Public exports.** [lib.rs](../../crates/handfest-anchors/src/lib.rs) exports `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN`, unchanged by HF-107. `SshSkP256PublicKey::public_key` and `webauthn_p256_key_id` carry `P256PublicKey` in their signatures.
+* **Proof fields.** `VerifiedAnchorProof` has six fields, and none holds a P-256 type. `VerifiedMandate` and `VerifiedRevocation` also carry a private evidence attachment since HF-107. The evidence layer uses no P-256 type either, so a library behind `verify_prehash` leaves it as it is.
 * **Direct callers.** All are in the anchors crate: [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs), [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs) and [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs). No other crate names `P256PublicKey` or `P256Error`.
 * **Consumers of the adapters.** [keyid.rs](../../crates/handfest-cli/src/keyid.rs) uses `SshSkAnyPublicKey` and `WebauthnP256Credential`. The approver's [signer.rs](../../crates/handfest-approver/src/signer.rs) uses `SshSkAnySigner` and `WebauthnP256Signer`. The benchmark example [paper2_bench.rs](../../crates/handfest-cli/examples/paper2_bench.rs) calls `verify_webauthn_p256`, and Clippy with `--all-targets` builds it.
 * **Default registry.** `AnchorRegistry::default_registry` registers both P-256 verifiers. The CLI, PEP, MCP, HTTP and exec crates verify through it.
@@ -275,19 +286,19 @@ Two variants are not judged by the evaluation, and their effects are not known:
 
 ## Earlier statements rechecked
 
-An earlier comparison of 20 December 2026 used an HF-105 candidate. Each of its statements was compared again on 22 December 2026.
+An earlier comparison of 20 December 2026 used an HF-105 candidate. Each of its statements was compared again on 23 December 2026, with the compared revision and with the copies [named above](#status).
 
 | # | Statement | Outcome | Compared with |
 | --- | --- | --- | --- |
 | 1 | Upstream says the curve arithmetic of 0.14.0 lacks an independent audit | **Confirmed** against the copy | README copy, digest above |
-| 2 | 0.14.0 declares Rust 1.85 and `Apache-2.0 OR MIT`, which fits Handfest's Rust 1.88 | **Corrected.** The crate declares both. Packages selected with it declare more: `ecdsa` 0.17.1 and `elliptic-curve` 0.14.3 Rust 1.87, `sha2` 0.11.3 Rust 1.88. The example fits 1.88 with nothing to spare | Manifest and index copies, [Cargo.toml](../../Cargo.toml) |
-| 3 | `ecdsa` enables SHA-256 and pulls in `sha2` 0.11, against 0.10.9 here and a policy that denies duplicates | **Corrected.** The feature link and versions are right. The policy is not met today: `getrandom` and `syn` are already locked twice and `cargo deny` fails | Manifest copy, [Cargo.lock](../../Cargo.lock), [deny.toml](../../deny.toml), the policy baseline |
-| 4 | The small examples select 26 and 55 registry packages | **Confirmed** as an observation of 20 December 2026 | Both lockfile copies, SHA-256 `2de2f16f80384e737821ab00c526bb7e44e49d3857000b008a88d4025135ec01` and `45d3f5296ded141c8f13a6abbbbf6f4431b615821ca17777bf0cb2241834db08` |
+| 2 | 0.14.0 declares Rust 1.85 and `Apache-2.0 OR MIT`, which fits Handfest's Rust 1.88 | **Corrected.** The crate declares both. Handfest now declares Rust 1.89. Packages selected with it declare more than 1.85: `ecdsa` 0.17.1 and `elliptic-curve` 0.14.3 Rust 1.87, `sha2` 0.11.3 Rust 1.88. All are below 1.89. Whether they build there is `unverified U13` | Manifest and index copies, [Cargo.toml](../../Cargo.toml) |
+| 3 | `ecdsa` enables SHA-256 and pulls in `sha2` 0.11, against 0.10.9 here and a policy that denies duplicates | **Corrected.** The feature link and versions are right. The policy is not met today: `getrandom` and `syn` are locked twice, and `cargo deny` fails on `syn` | Manifest copy, [Cargo.lock](../../Cargo.lock), [deny.toml](../../deny.toml), the policy baseline |
+| 4 | The small examples select 26 and 55 registry packages | **Confirmed** as an observation of 20 December 2026, and repeated on 23 December 2026 with `rust-version = "1.89"` | Both lockfile copies, SHA-256 `2de2f16f80384e737821ab00c526bb7e44e49d3857000b008a88d4025135ec01` and `45d3f5296ded141c8f13a6abbbbf6f4431b615821ca17777bf0cb2241834db08` |
 | 5 | Seven names resolve twice: `block-buffer`, `cpufeatures`, `crypto-common`, `digest`, `rand_core`, `sha2` and `signature` | **Confirmed**, same date and limit | The second lockfile copy |
-| 6 | Repeating the resolution offline gives identical lockfiles | **Confirmed** against the copy. Two new runs per example with `cargo +1.98.0 generate-lockfile --offline` gave the digests of row 4 each time | A disposable copy of the index entries of 20 December 2026. A current index may select other versions, `unverified U15` |
+| 6 | Repeating the resolution offline gives identical lockfiles | **Confirmed** against the copy. Two new runs per example with `cargo +1.98.0 generate-lockfile` offline, on 23 December 2026 and with `rust-version = "1.89"`, gave the digests of row 4 each time | A disposable copy of the index entries of 20 December 2026. A current index may select other versions, `unverified U15` |
 | 7 | The registry checksum of 0.14.0 is `d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a` | **Confirmed** against the copy. No archive was downloaded | Index copy, and the second lockfile copy |
 
-The examples are two manifests, not this workspace. The first pins `sha2`, `ed25519-dalek` and `rand_core` at the versions locked here. The second adds `p256` 0.14.0 with only `ecdsa`. Both are given in full under [repeating the small examples](#commands-that-repeat-the-small-examples).
+The examples are two manifests, not this workspace. The first pins `sha2`, `ed25519-dalek` and `rand_core` at the versions locked here. The second adds `p256` 0.14.0 with only `ecdsa`. Both are given in full (`checked` against the retained copies) under [repeating the small examples](#commands-that-repeat-the-small-examples).
 
 [Issue 19](https://github.com/feedback-loop-ai/handfest/issues/19) also calls the existing `ed25519-dalek` and `sha2` dependencies audited. This repository holds no evidence for that (`unverified U12`).
 
@@ -301,25 +312,27 @@ The examples are two manifests, not this workspace. The first pins `sha2`, `ed25
 
 ## Unresolved questions
 
+The decision for v0.1 answers none of these.
+
 For the owner:
 
 1. Will the project fund an independent review of the current verifier, and who commissions it?
 2. Who maintains the P-256 arithmetic, and who approves policy exceptions? This record names nobody, because no source does.
 3. If 0.14.0 fails the policy item as predicted, is an exception or a wider upgrade that includes Ed25519 acceptable?
 4. Does house rule 11's "audited" require a named audit of the exact release? Neither side has one.
-5. Who fixes the `cargo deny` failures of today's workspace, and should CI run it?
+5. Who fixes the `cargo deny` failures of today's workspace, and should CI run it? The `curve25519-dalek` update is deferred until after v0.1. No source names an owner for the duplicate `syn`.
 6. Which platforms must be tested before a release relies on this verifier?
 
-For the reviewer, the packet lists eight [open questions](p256-review-packet.md#open-questions) on arithmetic, exceptional points, `x_R` at or above `n`, validation, encodings, the two S forms of SSH-SK, the constant-time comment and the signed transcripts.
+For the reviewer, the packet lists nine [open questions](p256-review-packet.md#open-questions) on arithmetic, exceptional points, `x_R` at or above `n`, validation, encodings, the two S forms of SSH-SK, the constant-time comment, the signed transcripts and the returned evidence.
 
 ## Review evidence still needed
 
-**External independent review is outstanding** (`unverified U16`). Nothing in this record replaces it.
+**External independent review is outstanding** (`unverified U16`). Nothing in this record replaces it, and the owner decision does not close it.
 
 | Evidence | From whom | State |
 | --- | --- | --- |
 | Report on the current verifier and adapters, with the [packet's report fields](p256-review-packet.md#reviewer-report) | A party independent of the project | outstanding |
-| Answers to the packet's eight open questions | The same | outstanding |
+| Answers to the packet's nine open questions | The same | outstanding |
 | A dated audit of a library's curve arithmetic for an exact release and features, if a library is to be adopted | The library's auditor | none located |
 | The evaluation of each `p256` line | The project. This would be an internal result | not run |
 
@@ -330,7 +343,7 @@ For the reviewer, the packet lists eight [open questions](p256-review-packet.md#
 | U1 | How either library treats the HF-105 corpora, including the 21 wrong-width signatures | No harness exists. Write a throwaway crate outside the workspace. Its inputs are the two tracked corpora in `crates/handfest-anchors/tests/fixtures/p256/` and the crate archive, with the checksum in the packet block `crate-archives` |
 | U2 | What each line resolves to in this workspace with a current index, and whether it adds policy violations | [Adding a library](#commands-that-add-a-library) |
 | U3 | Transitive licenses of either line | The same, `cargo deny check licenses` |
-| U4 | Advisories published after 19 December 2026 | `cargo deny check advisories`, with network |
+| U4 | Advisories published after 22 December 2026 | `cargo deny check advisories`, with network |
 | U5 | Results on platforms other than Linux x86_64 | Current verifier: `python3 scripts/check-review-packet.py` on each Linux target, and the packet's blocks by hand elsewhere. A library: its harness from U1 on each target |
 | U6 | That upstream serves the copied text today, and that no audit is published elsewhere | The packet block `upstream-statements`. Then the current text at `https://github.com/RustCrypto/elliptic-curves/tree/master/p256` |
 | U7 | License and audit statement of 0.13.2 | [Reading 0.13.2](#commands-that-read-0132) |
@@ -339,12 +352,12 @@ For the reviewer, the packet lists eight [open questions](p256-review-packet.md#
 | U10 | Effects of a verify-only selection | [Adding a library](#commands-that-add-a-library), with `ecdsa` added directly and only its verification features |
 | U11 | Effects of upgrading `ed25519-dalek`, `sha2` and `rand_core` together | The same clone, with the three workspace requirements raised, then `cargo deny check` and all Ed25519 tests |
 | U12 | That `ed25519-dalek` and `sha2` are audited, as issue 19 says | No report is named. Start at `https://github.com/dalek-cryptography/curve25519-dalek` and `https://github.com/RustCrypto/hashes` |
-| U13 | That either line builds on Rust 1.88 with what it adds | `cargo +1.88.0 check` in the throwaway crate from U1, at the versions from U2 |
+| U13 | That either line builds on Rust 1.89 with what it adds | `cargo +1.89.0 check` in the throwaway crate from U1, at the versions from U2 |
 | U14 | That the adapter and revocation tests pass with a library behind `verify_prehash` | The disposable adapter in the clone from U2, then the two commands of the adapter item |
 | U15 | That a current index gives the counts of the small examples | [Repeating the small examples](#commands-that-repeat-the-small-examples) |
 | U16 | That an independent party has reviewed the current verifier | No command exists. It needs an outside report |
-| U17 | That HF-904 changes nothing here | See [below](#statements-bound-to-this-revision) |
-| U18 | That the workspace tests pass on slow storage | See HF-910 [below](#statements-bound-to-this-revision) |
+| U17 | That HF-904 changes nothing here | `git diff --name-only` of its merge, compared with the reviewed files. See [below](#statements-bound-to-this-revision) |
+| U18 | That the workspace tests pass on slow storage | `cargo test --workspace --locked` with `TMPDIR` on such a disk, under umask 0022 and 0002. See HF-910 [below](#statements-bound-to-this-revision) |
 
 ### Commands that add a library
 
@@ -354,7 +367,7 @@ Run them in a new empty directory, never in a working checkout. They need the ne
 set -euo pipefail
 git clone https://github.com/feedback-loop-ai/handfest.git clone
 cd clone
-git checkout --detach 552f6662922a54398e3e20124a4b0cbf60648f4e
+git checkout --detach 0be4a6717802d36d081f94afcf433a07ac9ec063
 cargo fetch --locked
 cargo deny fetch db
 cargo deny --offline check > ../before.txt 2>&1 || echo "before: exit $?"
@@ -381,7 +394,7 @@ name = "metadata-only"
 version = "0.0.0"
 publish = false
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 [lib]
 path = "empty.rs"
 [dependencies]
@@ -400,7 +413,7 @@ for example in before proposed; do
 done
 ```
 
-On 23 December 2026 these lines ran offline (`CARGO_NET_OFFLINE=true`) with the index copy (`checked`). They gave 26 and 55 packages, no name twice in the first example, the seven names of row 5 in the second, and both digests of row 4. The package name and version are part of the lockfile, so other values change its digest. The `fallback` setting is the one used on 20 December. Leaving it out gave the same digests with this copy, but may not with a current index, which can also select newer versions.
+On 23 December 2026 these lines ran offline (`CARGO_NET_OFFLINE=true`) with the index copy (`checked`). They gave 26 and 55 packages, no name twice in the first example, the seven names of row 5 in the second, and both digests of row 4. The declared Rust version is not part of the lockfile, and 1.88 gave the same two digests. The package name and version are part of it, so other values change the digest. The `fallback` setting is the one used on 20 December. Leaving it out gave the same digests with this copy, but may not with a current index, which can also select newer versions.
 
 ### Commands that read 0.13.2
 
@@ -454,18 +467,41 @@ The second table holds the earlier workspace test runs: at `62e03cfc2509e311d750
 
 The two [baselines](#baselines) and the release-mode tests in the [packet](p256-review-packet.md#environment) are internal results too.
 
+## HF-107 recheck
+
+HF-107, separate evidence for identity, signature, seal and authenticator, is part of the compared revision. The changes since the earlier basis were read on 23 December 2026 in `git diff 552f666 0be4a67` and in the sources. Every finding in the table is `checked` there unless it says otherwise. The reading is not a review.
+
+| Subject | Finding |
+| --- | --- |
+| Verifier | [p256.rs](../../crates/handfest-anchors/src/p256.rs) and its unit tests are unchanged |
+| Adapters, signature check | The checks in [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs) and `verify_assertion` in [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs) are unchanged. The SSH-SK check now also returns the signed flags byte |
+| Adapters, signed bytes | The payload builder moved to `build_v1_signing_payload` in core [envelope.rs](../../crates/handfest-core/src/envelope.rs), with the same prefixes and field order. The decoders in [lower_hex.rs](../../crates/handfest-anchors/src/lower_hex.rs) call validators there. The pre-signed revocation fixture is unchanged and still passes, which shows the same bytes for that one case (`internal`) |
+| Adapters, results | The HF-105 figures are the same as at the earlier basis (`internal`). One WebAuthn test helper, `assert_p256_mandate`, now builds its expected value with `VerifiedMandate::legacy` |
+| Evidence | SSH-SK records user presence as verified, and user verification as claimed only if flag `0x04` is set. WebAuthn requires both flags and records both as verified. Neither records an identity, a human signature or a seal |
+| Binding | Both adapters go through anchors [evidence.rs](../../crates/handfest-anchors/src/evidence.rs). It checks the postconditions, seals the result with core [evidence.rs](../../crates/handfest-core/src/evidence.rs) and binds a SHA-256 digest of the envelope fields and the signature text |
+| Proof fields | `VerifiedAnchorProof` keeps its six fields. `VerifiedMandate` and `VerifiedRevocation` gained a private evidence attachment. Code outside core builds them with `legacy`. Comparison ignores the attachment, and debug output hides the value when one is present |
+| Refusals | `AnchorError::EvidenceBinding` is new |
+| Exports | Core has two new public modules, `envelope` and `evidence`. The anchors crate has a new public `evidence` module with four functions that authenticate and attach evidence. The three P-256 exports are unchanged |
+| Callers | No crate outside anchors names `P256PublicKey` or `P256Error`. The key identifiers in the CLI, the approver's signer and the benchmark example are unchanged. The ledger checks an attached binding before it writes a revocation. The approver client and the ledger have a new error for a failed binding, and the CLI has one for revocation files. No production code calls `satisfies` yet |
+| Reviewed set | It grew from 30 files to 42. HF-107 added four of the 12: anchors `evidence.rs`, and core `envelope.rs`, `evidence.rs` and `evidence/properties.rs`. It changed three that already defined the returned types: core `lib.rs`, `gate.rs` and `revocation.rs`. The other five did not change, and the earlier list lacked them: the public-API WebAuthn test, `gate/evaluation.rs`, `gate_errors.rs` and the core and MCP manifests |
+| Effect on this comparison | None on the choice. The new layer uses no P-256 type |
+
+No security gap was seen in this reading. The reviewer gets the evidence question as number 9 in the packet.
+
 ## Statements bound to this revision
 
-The comparison holds for the content of `552f6662922a54398e3e20124a4b0cbf60648f4e`. None of the four stories below is in this checkout, so nothing is said about conflicts or compatibility with them.
+The comparison holds for the content of `0be4a6717802d36d081f94afcf433a07ac9ec063`. None of the six stories below is merged into it (`checked` in its history), so nothing is said about conflicts or compatibility with them.
 
-| Story | Statement bound to this revision | Recheck at integration |
+| Story | Statement bound to this revision | Recheck when it merges |
 | --- | --- | --- |
-| HF-107, separate evidence for identity, signature, seal and authenticator | The reviewed digests, the adapter results and proof fields, the public exports and the list of callers | Run `python3 scripts/check-review-packet.py` and `python3 scripts/test-review-packet.py` on the integrated revision. A digest failure names each changed file. Reread the callers, then reissue the packet with new digests |
-| HF-910, ledger timing. It has no story file here. The [HF-105 record](p256-conformance.md#failed-attempts) assigns the defect to it | The workspace results under [internal test results](#internal-test-results) | Run `cargo test --workspace --locked` with `TMPDIR` on a disk. The result on slow storage is `unverified U18`. Nothing else is said about HF-910 |
-| HF-904, installed guidance and the selected home | None is expected to be affected. Its [brief](../../backlog/stories/HF-904.md) names no verifier or dependency file (`unverified U17`) | Compare its `git diff --name-only` with the packet's reviewed files, then run `python3 scripts/check-review-packet.py` |
-| HF-907, popup confirmation | The approver's use of `SshSkAnySigner` and `WebauthnP256Signer` among the adoption effects | Reread [signer.rs](../../crates/handfest-approver/src/signer.rs) and other uses of those two types, then run `python3 scripts/check-review-packet.py` |
+| HF-910, ledger timing. It has no story file here. The [HF-105 record](p256-conformance.md#failed-attempts) assigns the defect to it | The workspace results under [internal test results](#internal-test-results), obtained with temporary files in memory | Run `cargo test --workspace --locked` with `TMPDIR` on a disk, under umask 0022 and 0002. The result on slow storage is `unverified U18`. Nothing else is said about HF-910 |
+| HF-904, installed guidance and the selected home. [Brief](../../backlog/stories/HF-904.md) | None is expected to be affected, because the brief names no verifier or dependency file (`unverified U17`) | Compare its `git diff --name-only` with the packet's reviewed files, then run the runner and its tests |
+| HF-907, popup confirmation. [Brief](../../backlog/stories/HF-907.md) | The approver's use of `SshSkAnySigner` and `WebauthnP256Signer` among the adoption effects | Reread [signer.rs](../../crates/handfest-approver/src/signer.rs) and other uses of those two types, then run the runner and its tests |
+| HF-108, pinned roots and required evidence. [Brief](../../backlog/stories/HF-108.md) | The evidence each adapter records, the statement that no production code calls `satisfies`, and the packet's statement that what a verified signer may do is decided elsewhere | Run the runner. Reread how the gate uses `satisfies` and what each adapter records, then reissue the packet |
+| HF-110, totals from receipts and checkpoints. [Brief](../../backlog/stories/HF-110.md) | The ledger as a consumer of an attached revocation binding, and the workspace results | Reread `record_revocation_tx` in [revocations.rs](../../crates/handfest-ledger/src/revocations.rs), then run the workspace tests and the runner |
+| HF-201, versioned domain vocabulary. [Brief](../../backlog/stories/HF-201.md) | The signed bytes, the canonical text the adapters bind, and the grammar that the packet names as out of scope | Run the runner. Reread open question 8 and both exclusion lists in the packet, then reissue it |
 
-**No default gate runs the packet.** CI, the release workflow and `cargo test` stay green when a reviewed file changes. The runner alone does not notice a block that was removed from the packet. Its tests do. Run both whenever the packet or a reviewed file changes:
+**No default gate runs the packet.** CI, the release workflow and `cargo test` stay green when a reviewed file changes (`checked` in the workflows). The runner alone does not notice a block that was removed from the packet. Its tests do. A story that commits a symbolic link anywhere makes the runner refuse the repository. Run both whenever the packet or a reviewed file changes:
 
 ```bash
 python3 scripts/check-review-packet.py

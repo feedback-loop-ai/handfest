@@ -29,7 +29,7 @@ git checkout --detach "$revision"
 ```
 
 * The query leaves out a later commit that changes only `scripts/test-review-packet.py` or the decision record. The record in that checkout can therefore lack later corrections and test results. Read the current one with `git show origin/HEAD:docs/reference/p256-dependency-decision.md`.
-* Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=10 failed=0 not_verified=5`, the revision and the umask (`internal`). It refuses a revision that holds a committed symbolic link anywhere, because a link could bring in content from outside the clone. The base revision holds none (`checked` with `git ls-files --stage`).
+* Run the `fetch` block once, with network access. Then `python3 scripts/check-review-packet.py` clones the checked-out commit again and runs every offline block below. It exits 0 and ends with `passed=10 failed=0 not_verified=5`, the revision and the umask (`internal`). It refuses a revision that holds a committed symbolic link anywhere, because a link could bring in content from outside the clone. The base revision holds none (`checked` with `git ls-tree -r`).
 * The runner alone does not notice a block or file that was removed from this packet. `python3 scripts/test-review-packet.py` does. It also damages disposable clones to show that the runner fails (`internal`).
 * The runner is a convenience. To run a block by hand, save its lines to a file outside the clone and run `bash -euo pipefail <file>` from the repository root. Without these options a failed comparison in the middle of a block can go unnoticed. An `expect` line `<count> <prefix>` means that exactly `count` output lines start with `prefix`.
 
@@ -51,7 +51,7 @@ git checkout --detach "$revision"
 
 `json_num.rs` scans the numbers in WebAuthn client data for `exact_json.rs`.
 
-**Called on the path and out of scope.** Both adapters run this code, but the packet asks for no opinion on it:
+**Called on the path and out of scope.** The adapters run this code (`checked` in the source), but the packet asks for no opinion on it:
 
 * `crates/handfest-core/src/ast/`: `KeyId::parse`, the actor and mandate types, timestamp and quoted-text validation, and the decimal type that the JSON number scanner uses.
 * `crates/handfest-core/src/cnl.rs`: `parse_canonical`, `try_render_canonical` and `render_canonical` for mandate text.
@@ -117,7 +117,7 @@ The public functions `authenticate_mandate_evidence` and `authenticate_revocatio
 | `p256-0.14.0.crate` | [crates.io](https://static.crates.io/crates/p256/p256-0.14.0.crate) | `d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a` |
 | `p256-0.13.2.crate` | [crates.io](https://static.crates.io/crates/p256/p256-0.13.2.crate) | `c9863ad85fa8f4460f9c48cb909d38a0d689dba1f6f6988a5e3e0d31071bcd4b` |
 
-The digests of the three retained fixtures were compared with the tracked files (`checked`). The NIST archive digest is repeated from the [HF-105 record](p256-conformance.md#sources) (`internal`). The two `p256` files were compared with copies taken on 20 December 2026, and the two archive checksums with a copy of the registry index of that date (`checked`). Nothing was downloaded for this packet. Whether upstream serves the same bytes today is `unverified U1` and `unverified U2`.
+The digests of the three retained fixtures were compared with the tracked files (`checked`). The NIST archive digest is repeated from the [HF-105 record](p256-conformance.md#sources) (`internal`). On 23 December 2026 the two `p256` files were compared again with copies taken on 20 December 2026, and the two archive checksums with a copy of the registry index of that date (`checked`). Nothing was downloaded for this packet. Whether upstream serves the same bytes today is `unverified U1` and `unverified U2`.
 
 If a source cannot be reached, this stays unreproduced:
 
@@ -423,7 +423,7 @@ DIGESTS
 ## What the commands do not cover
 
 * Any input outside the two corpora, the ten adapter cases, the two evidence tests, the one revocation and the five unit tests.
-* Most tests in the reviewed set. The commands run only part of them. None runs [webauthn_p256_tests.rs](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs), the public-API test of the WebAuthn adapter, or the signer tests. `cargo test --offline --locked -p handfest-anchors` runs all tests of that crate.
+* Many tests in the reviewed set. The commands run only part of them (`checked`). None runs [webauthn_p256_tests.rs](../../crates/handfest-anchors/tests/webauthn_p256_tests.rs), the public-API test of the WebAuthn adapter, or the signer tests. `cargo test --offline --locked -p handfest-anchors` runs all tests of that crate, and the workspace results in the decision record include them.
 * Any library in place of the verifier. No library has been run against these corpora.
 * Timing, power or other side channels, and the compiled code (`unverified U4`).
 * Slow disks. No packet command tests storage.
