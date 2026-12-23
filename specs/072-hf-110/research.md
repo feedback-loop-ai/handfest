@@ -46,7 +46,7 @@ The bundled library is now SQLite 3.54.1, through `rusqlite` 0.41.1 and `libsqli
 Run with Python's SQLite 3.46.1 on disposable files holding the two counter tables and two views named `receipts` and `revocations`. They show SQLite behavior, not Handfest behavior.
 
 - The old selects and inserts failed with `no such column` or `cannot modify ... because it is a view`; the file digest did not change.
-- The `04f08b8` statements changed header bytes 18 and 19 from 1 to 2 and failed at the index statement. This is why the new layout has no index of that name.
+- The `04f08b8` statements changed header bytes 18 and 19 from 1 to 2, raised the change counter and the version-valid-for number, and failed at the index statement. A program with another SQLite version also changes the writer version. The next rollback-journal open restores 18 and 19 only. This is why the new layout has no index of that name.
 - Reading `sqlite_master` of a write-ahead-log file with an empty log left its bytes unchanged.
 - With frames left by a killed writer, an ordinary open, read and close changed the main file, because closing checkpoints. With `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` set it stayed byte-identical.
 - While one write-ahead-log connection was open, `PRAGMA journal_mode=DELETE` on a second one failed with `database is locked`.

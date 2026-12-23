@@ -2,7 +2,7 @@
 
 ## Design Invariants
 
-1. **Functional core, imperative shell:** `handfest-core` performs no I/O, no clock reads, no randomness, and no network access. Timestamps, trust-anchor snapshots, verified facts, and prior quota counts enter as pure arguments so every authorization ruling replays byte-for-byte.
+1. **Functional core, imperative shell:** `handfest-core` performs no I/O, no clock reads, no randomness, and no network access. Timestamps, trust-anchor snapshots, verified facts, and prior quota counts enter as pure arguments, so the same original inputs always give the same ruling and receipt, byte for byte. A stored receipt does not contain those inputs. Repeating a recorded decision also needs the signed chain, policy, trust evidence, facts, evaluation time, revocation state and prior usage. Binding them to the decision for offline replay is proposed in [HF-212](../backlog/stories/HF-212.md).
 2. **Canonical WYSIWYS bijection:** Every `HandfestAst` has one canonical Controlled-English rendering (`HANDFEST v1`), and `render(parse(canon)) == canon`. Signers always sign the exact canonical text whose digest locks the AST.
 3. **Monotonic lattice attenuation:** Every sub-mandate (`PARENT sha256:...`) must satisfy `subsumes(parent, child)`:
    - `child.from.key == parent.to.key`
@@ -10,11 +10,13 @@
    - `child.allow <= parent.allow` and `child.on <= parent.on`
    - Every `parent.where` predicate is implied by `child.where`
    - `child.limit <= parent.limit`, with runtime usage incremented atomically across every mandate in the chain.
-4. **Interchangeable trust anchors:** External identity and signature systems (Ed25519/OpenSSH, crypto wallets, Passkeys, EUDI `SD-JWT VC`/`mdoc`, eIDAS ETSI TS 119 612 QES) live in `handfest-anchors` and normalize into `VerifiedAnchorProof`.
-5. **Verifiable track record:** Every `Permit` or `Deny` ruling produces a hash-chained `DecisionReceipt` in `handfest-ledger`, enabling deterministic audit replay and actor track-record projections.
-6. **Cryptographic grant revocation (`HANDFEST REVOKE v1`):** Revocations use a bijective WYSIWYS grammar (`render(parse(canon)) == canon`), domain-separated trust-anchor signing (`b"handfest-v1-revoke\0"`, strictly disjoint from mandate signing), pure `#![no_std]` cascading chain evaluation (`RevocationSnapshot` -> typed `DenyReason::MandateRevoked` / `DenyReason::KeyRevoked`), and hash-chained tamper-evident persistence inside the same SQLite transaction as authorization and quota updates.
+4. **Interchangeable trust anchors:** Signature schemes live in `handfest-anchors` behind the `AnchorVerifier` trait and normalize into `VerifiedAnchorProof`. The [default registry](../crates/handfest-anchors/src/lib.rs#L301-L311) holds seven verifiers: `ed25519`, `ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519` and `webauthn-p256`. Crypto wallets, EUDI `SD-JWT VC`/`mdoc` and eIDAS ETSI TS 119 612 QES are proposed adapters with no verifier today.
+5. **Verifiable track record:** Every `Permit` or `Deny` ruling produces a hash-chained `DecisionReceipt` in `handfest-ledger`. Plain and witnessed `handfest audit` verify the receipt and revocation hash chains, reconcile call counters with permits, check the structure of sum counters and authenticate stored revocations before reporting success. For a selected actor the track record gives decision, permit and denial counts, distinct leaf mandates and the earliest and latest recorded decision times. An audit checks the record and does not evaluate the decisions again.
+6. **Cryptographic grant revocation (`HANDFEST REVOKE v1`):** Revocations use a bijective WYSIWYS grammar (`render(parse(canon)) == canon`), domain-separated trust-anchor signing (`b"handfest-v1-revoke\0"`, strictly disjoint from mandate signing), pure `#![no_std]` cascading chain evaluation (`RevocationSnapshot` -> typed `DenyReason::MandateRevoked` / `DenyReason::KeyRevoked`), and hash-chained tamper-evident persistence. The [SQLite ledger](../crates/handfest-ledger/src/sqlite.rs#L223-L490) uses a separate exclusive transaction for each write: one for a decision with its receipt and any permit quota update, one for a verified revocation insert and one for each pre-gate denial. A decision reads the stored revocations inside its own transaction.
 
 ## Roadmap
+
+These four early slices are historical. They record the first plan and do not describe current support. The [product brief](../docs/product-brief.md#milestones) lists the five current milestones and what is delivered.
 
 - **Slice 1 (`v0.1`):** `handfest-core` (parser, canonical formatter, lattice checker, chain evaluator, receipt types), `handfest-ledger` (SQLite/JSONL), Ed25519/OpenSSH anchor, `handfest-cli`.
 - **Slice 2 (`v0.2`):** `handfest-mcp` proxy/middleware + Brokkr capability broker integration.
