@@ -10,7 +10,7 @@ Everything below was read or compared at design time. Nothing was built, and no 
 
 | Subject | At `552f666` | At `0be4a67` (compared here) | Recheck in delivery |
 | --- | --- | --- | --- |
-| Reviewed digests | 30 files | 12 of the 30 differ. 12 files join the set, one of them unchanged since `552f666` and left out of the earlier list | Take all 42 from the base objects |
+| Reviewed digests | 30 files | 12 of the 30 differ. 12 files join the set, five of them unchanged since `552f666` and left out of the earlier list (named under [HF-107 recheck](#hf-107-recheck)) | Take all 42 from the base objects |
 | Verifier | 713 lines, 274 test lines, two commits | Unchanged | None beyond the digest |
 | Declared Rust | 1.88 | 1.89. The toolchain file still pins 1.98.0 | `cargo +1.89.0 check --workspace --locked --offline`, or unverified |
 | Lockfile | SHA-256 in the packet | Changed: `serde` 1.0.230, `serde_json` 1.0.157, `rusqlite` 0.41.1, `libsqlite3-sys` 0.39.1 | New digest. `sha2` 0.10.9, `digest` 0.10.7, `signature` 2.2.0, `rand_core` 0.6.4, `ed25519-dalek` 2.2.0 and `curve25519-dalek` 4.1.3 are unchanged |
@@ -20,7 +20,7 @@ Everything below was read or compared at design time. Nothing was built, and no 
 | `cargo deny` baseline | Failed on duplicates and five advisories | Not run. The advisory entries for `libsqlite3-sys` and `serde_json` should be gone | Rerun with a named database revision, or unverified |
 | Release-mode anchors tests | 143 passed | The test files changed, so the figure is stale | Rerun, or remove the figure and mark unverified |
 | Workspace test counts | 963 | Stale | New results. Old tables stay as dated history |
-| HF-105 figures | See the packet | The tests that print them are unchanged | Replayed by the packet |
+| HF-105 figures | See the packet | The test functions that print them are unchanged. One WebAuthn helper, `assert_p256_mandate`, changed with HF-107 | Replayed by the packet |
 
 **Advisories.** RUSTSEC-2026-0459 is resolved on `main` as the project records it: commit `bcba1b2` names the fix and `libsqlite3-sys` 0.39.1 is locked. RUSTSEC-2026-0620 is open, with `curve25519-dalek` 4.1.3 locked, and the project owner leaves the update until after v0.1. Commit `4713425` states that `serde_json` 1.0.157 fixes RUSTSEC-2026-0649, 0650 and 0659. Each is a project statement until `cargo deny check advisories` runs against a named database revision.
 
@@ -39,6 +39,7 @@ Read in `git diff 552f666 0be4a67` and in the current sources. These are the fac
 | Exports | New public `envelope` and `evidence` modules in core's [lib.rs](../../crates/handfest-core/src/lib.rs). New public `evidence` module and four attach and authenticate functions in anchors' [lib.rs](../../crates/handfest-anchors/src/lib.rs). `P256PublicKey`, `P256Error` and `P256_UNCOMPRESSED_KEY_LEN` are unchanged |
 | Callers | No crate outside anchors names `P256PublicKey` or `P256Error`. The CLI key identifiers, the approver signer and the benchmark example are unchanged. CLI revocation loading now returns typed errors, and the ledger checks an attached binding before it writes a revocation |
 | Effect on adoption | The evidence layer uses no P-256 type. A library behind `verify_prehash` would not change it |
+| Reviewed set | 12 files join the 30. HF-107 added four: anchors `evidence.rs` and core `envelope.rs`, `evidence.rs` and `evidence/properties.rs`. It changed three that the earlier list lacked, although they already defined the returned types at `552f666`: core `lib.rs`, `gate.rs` and `revocation.rs`. The other five are byte-identical at both revisions, so the earlier list simply lacked them: `crates/handfest-anchors/tests/webauthn_p256_tests.rs`, `crates/handfest-core/src/gate/evaluation.rs`, `crates/handfest-core/src/gate_errors.rs`, `crates/handfest-core/Cargo.toml` and `crates/handfest-mcp/Cargo.toml` |
 
 No security gap was seen in this reading. It is not a review, and the reviewer gets the evidence question below.
 

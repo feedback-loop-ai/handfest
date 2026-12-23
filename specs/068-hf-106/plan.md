@@ -6,7 +6,7 @@ Refresh the four delivered files on the new base. Do not rewrite them. No Rust s
 
 | Path | State | What changes |
 | --- | --- | --- |
-| `docs/reference/p256-dependency-decision.md` | on this branch since `eea207e`, not on `main` | New basis, the owner decision, the HF-107 recheck, seven integration entries, rechecked numbers, two corrected claims |
+| `docs/reference/p256-dependency-decision.md` | on this branch since `eea207e`, not on `main` | New basis, the owner decision, the HF-107 recheck, six integration entries, rechecked numbers, two corrected claims |
 | `docs/reference/p256-review-packet.md` | same | New reviewed set of 42 files in one list, new scope and question, two new offline blocks |
 | `scripts/check-review-packet.py` | same | Refuses committed symbolic links |
 | `scripts/test-review-packet.py` | same | Tests for that refusal, the new inventory, a dropped reviewed file and a damaged owner decision |
@@ -37,7 +37,7 @@ Keeping the verifier means owning a 713-line module that no located outside part
 
 ### The main tradeoff
 
-The reviewed set grows from 30 files to 42. HF-107 put signed-transcript framing, evidence sealing and binding into files the old list did not hold, the proof both adapters return is defined in core, and the old list left out the public-API test of the WebAuthn adapter. A wider set means that more later changes fail the runner and need a new packet revision, and that a reviewer gets large files of which only parts are in scope. A narrow set would be cheaper to maintain and would let the code that builds what a caller receives change unnoticed. The [rule and the files](data-model.md#reviewed-files) are written down, so the owner can ask for a different line.
+The reviewed set grows from 30 files to 42. HF-107 added four of the 12 new entries, which hold signed-transcript framing, evidence sealing and binding and their properties. It changed three more, the core files that define what both adapters return, which the old list did not hold. The other five are unchanged since `552f666` and the old list lacked them: the public-API test of the WebAuthn adapter, the proof-shape check and its errors, and the core and MCP manifests. A wider set means that more later changes fail the runner and need a new packet revision, and that a reviewer gets large files of which only parts are in scope. A narrow set would be cheaper to maintain and would let the code that builds what a caller receives change unnoticed. The [rule and the files](data-model.md#reviewed-files) are written down, so the owner can ask for a different line.
 
 ### Functional requirements
 
@@ -60,7 +60,7 @@ The reviewed set grows from 30 files to 42. HF-107 put signed-transcript framing
 | Criterion | Evidence |
 | --- | --- |
 | SC-001 | Five sections with three rows each, one recommendation, observable conditions, the decision lines. The `owner-decision` block is the documented check, and a runner test damages the text, date and scope. |
-| SC-002 | The `corpora`, `adapter-ssh-sk` and `adapter-webauthn` expectations keep their figures, and the record repeats them. The tests they run are unchanged since the earlier basis. A different observed figure is reported upstream. |
+| SC-002 | The `corpora`, `adapter-ssh-sk` and `adapter-webauthn` expectations keep their figures, and the record repeats them. The three conformance test functions are unchanged since the earlier basis. One helper that the WebAuthn test calls, `assert_p256_mandate`, now builds its expected value with `VerifiedMandate::legacy` because of HF-107. A different observed figure is reported upstream. |
 | SC-003 | The seven recheck rows, and `git diff` from `0be4a67` showing no dependency, lock, policy, toolchain, workflow or production change. The only code is the runner and its test. |
 | SC-004 | Under both umasks, runner exit 0 with `passed=10 failed=0 not_verified=5`. A failing command, an altered file, a wrong expected result, a dropped digest line and a linked parent directory each fail by name, and the restored clone passes. |
 | SC-005 | The scan of added lines and the tracked-link check in [quickstart](quickstart.md). |
