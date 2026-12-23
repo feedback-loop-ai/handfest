@@ -13,12 +13,15 @@ A grant without a `PROFILE` clause keeps its original meaning, bytes and results
 | `handfest fmt` | Prints the canonical text, or refuses text that is unsafe to review |
 | `handfest profile-preflight` | Checks unsigned drafts against the definition, without a signer |
 | `handfest sign`, `handfest verify` | Require the exact pinned definition with `--profile` |
-| `resolve_profiled_chain`, `authorize_profiled` (Rust, offline) | Decide a request with typed observations |
+| `resolve_profiled_chain`, `authorize_profiled` (Rust, offline) | Decide a request with typed observations and a version 1 receipt |
+| `authorize_profiled_v2` (Rust, offline) | Makes the same decision with a version 2 receipt, whose digest covers the definition and the observations |
+| `refuse_before_observations` (Rust, offline) | Returns the refusal of the checks that need no observation, or `None`, which is not a permit |
+| `decide_profiled` (Rust, `handfest-pep`) | Asks your server's own source for the observations and decides. It records, charges and holds nothing. See [Decide in Your Own Server](embedding-facts.md) |
 | `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest-ledger` | Refuse, because they have no trusted definition yet. The reason is `profile_context_required` when every grant pins the same definition and the time window, the actor key and the revocations raise no earlier refusal. It is an attenuation mismatch when only some grants are pinned or two pins differ. A ledger caller that records a denial before the grants are judged keeps its own reason |
-| `authorize_v2` and its variants (Rust) | Refuse with `InvalidMandate` when every grant pins the same definition and no such earlier refusal applies; version 2 receipts have no code of their own for this yet. A chain with missing or different pins fails the structure check first and gives `Attenuation` |
+| `authorize_v2` and its variants (Rust) | Refuse with code 30, `ProfileContextRequired`, when every grant pins the same definition and no such earlier refusal applies. A chain with missing or different pins fails the structure check first and gives `Attenuation` |
 | `handfest request`, `handfest-approver` | Refuse with `invalid_mandate` and `profile_context_required` before any prompt |
 
-So a profiled chain can be reviewed, signed, verified and decided offline today. It cannot yet be enforced by the policy enforcement points. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
+So a profiled chain can be reviewed, signed, verified and decided today, offline or inside your own server. An embedder can decide on a profiled grant, and no shipped command enforces one. The policy enforcement points refuse it. They need `--trust-policy` or `--unpinned` to start, but neither [choice](../reference/trust-policy.md) makes them accept a profiled grant.
 
 ## 2. Write a definition
 
@@ -27,6 +30,7 @@ So a profiled chain can be reviewed, signed, verified and decided offline today.
 * The object is closed: `schema`, `id`, `actions`, `resources` and `facts`, with no other or repeated members at any level.
 * Each action has a `meaning` and the `resource_kinds` it applies to. Each resource kind has a `meaning` and an `id_scope`, the widest selector a grant may use.
 * Each fact has a `meaning`, a `type` (`str`, `int`, `decimal`, `bool` or `timestamp`), a `unit` or `null`, and the `producers` whose observations count.
+* A fact may also have `max_age_seconds`, a whole number from 1 to 9223372036854775807. An observation as old as that, or older, is refused. The server that supplies the observation states its own limit too, and the smaller one applies. `context.time` cannot have one. The member is part of the digest that a grant signs, so a definition that gains it needs new grants. A verifier from before this member refuses such a definition with `profile_invalid_definition`.
 * `context.time` is the gate's own clock. If a grant uses it, declare it as a `timestamp` with `null` unit and the only producer `handfest.clock`.
 
 The digest covers the exact bytes of the file. The `.gitattributes` file beside the examples keeps Git from changing line endings; do the same for your own definitions.
@@ -89,10 +93,10 @@ Profile failures of the CLI exit 1 with one JSON object on stderr, `{"code":…,
 | Finding the definition | `profile_context_required`, `profile_binding_required`, `profile_unknown_id`, `profile_unknown_revision`, `profile_mismatch` |
 | Grant against definition | `profile_undeclared_action`, `profile_undeclared_resource_kind`, `profile_incompatible_action_resource`, `profile_selector_out_of_scope`, `profile_undeclared_field`, `profile_predicate_type`, `profile_sum_type_or_unit`, `profile_unsafe_review_text` |
 | Request | `profile_undeclared_action`, `profile_undeclared_resource_kind`, `profile_incompatible_action_resource`, `profile_resource_out_of_scope` |
-| Observations | `profile_fact_missing`, `profile_fact_unverified`, `profile_fact_producer`, `profile_fact_type`, `profile_fact_value`, `profile_fact_unit` |
+| Observations, in the order of the checks | `profile_fact_missing`, `profile_duplicate_observation`, `profile_fact_unverified`, `profile_fact_unknown`, `profile_fact_producer`, `profile_fact_profile`, `profile_fact_resource`, `profile_fact_value`, `profile_fact_type`, `profile_fact_unit`, `profile_fact_future`, `profile_fact_stale`, `profile_fact_conflict` |
 | Signed terms | `profile_action_not_allowed`, `profile_resource_not_matched`, `profile_predicate_failed`, `profile_calls_exhausted`, `profile_calls_overflow`, `profile_sum_exceeded`, `profile_sum_overflow`, `profile_sum_negative_limit`, `profile_sum_negative_delta`, `profile_sum_negative_usage` |
 
-Signatures, chain structure and active revocations are settled before any of these.
+Signatures, chain structure and active revocations are settled before any of these. The [receipt reference](../reference/decision-receipts.md#closed-refusal-code-table) has the version 2 code of each reason.
 
 ## 5. Move an existing chain to a profile
 
@@ -249,7 +253,15 @@ Unprofiled grants keep their behavior, but code that builds against the crates m
 * `ChainStructureError::ProfileContextRequired { hop }` is new. Exhaustive matches need an arm; it is returned by `verify_legacy_chain_structure`.
 * `handfest_anchors::map_proof_shape_error` is now public, so that a caller can report a bad proof window before it opens a signer.
 
-These are source-breaking changes for the next release notes. Signed files and the ledger format do not change.
+Decisions with observations changed again after that:
+
+* `ProfileObservation` has five new required members: `resource_kind`, `resource_id`, `observed_at`, `max_age_seconds` and `profile`. `authorize_profiled` checks them too. It now refuses an observation of another resource, of another definition, from the future or too old.
+* `FactDefinition` has a new public field, `max_age_seconds`. Set it to `None` in struct literals.
+* `ProfileRefusalCode`, `RefusalCode` and `DefinitionError` have new variants. Exhaustive matches need arms.
+* `authorize_v2` and its variants return code 30 where they returned `InvalidMandate` for a chain that is pinned to one definition. The evidence digest of that refusal stays the same.
+* A second item for one field is no longer dropped. Before, code that ignored `DuplicateObservation` was decided on the first item alone. Now a second item from the same source refuses the request with `profile_duplicate_observation`. An observation from a second source is accepted on insertion and judged with the first: both must pass every check and agree.
+
+These are source-breaking changes for the next release notes. Existing signed files, definitions and receipts and the ledger format do not change.
 
 ## 7. Reproduce the proof
 
@@ -257,6 +269,8 @@ Everything runs offline with disposable keys:
 
 ```bash
 cargo test --offline --locked -p handfest-core --test domain_profile_tests --test domain_profile_gate_tests
+cargo test --offline --locked -p handfest-core --test profiled_observation_tests --test profiled_receipt_v2_tests
 cargo test --offline --locked -p handfest-pep --test domain_profile_delivery_tests --test domain_profile_legacy_tests
+cargo test --offline --locked -p handfest-pep --test profiled_embedding_tests --test profiled_replay_tests
 cargo test --offline --locked -p handfest-cli --test domain_profile_cli_tests --test domain_profile_migration
 ```
