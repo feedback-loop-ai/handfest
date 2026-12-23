@@ -171,9 +171,10 @@ def skill_paths(fake_home: str) -> dict[str, Path]:
 
 
 def proxy_operands(entry: dict[str, object]) -> dict[str, object]:
+    """Read the operands of one template. Only a template of an older installation has no trust policy, so its field is then missing."""
     args = entry["args"]
-    flags = {"chain": "--chain", "ledger": "--ledger", "actor": "--actor-key", "policy": "--policy-map"}
-    return {"command": entry["command"], "args": args, **{name: args[args.index(flag) + 1] for name, flag in flags.items()}}
+    flags = {"chain": "--chain", "ledger": "--ledger", "actor": "--actor-key", "policy": "--policy-map", "trust": "--trust-policy"}
+    return {"command": entry["command"], "args": args, **{name: args[args.index(flag) + 1] for name, flag in flags.items() if name != "trust" or flag in args}}
 
 
 def decode_templates(hf_home: str) -> dict[str, object]:
@@ -363,7 +364,7 @@ REVIEWED_AGENT = "ed25519:" + "22" * 32
 def proxy_vector(root: Path, chain: str = "root.signed.json", policy: str = "policy-map.json",
                  tail: tuple[str, ...] = ("@modelcontextprotocol/server-github",)) -> list[str]:
     return ["handfest-mcp", "--chain", f"{root}/mandates/{chain}", "--ledger", f"{root}/state/handfest-ledger.sqlite", "--actor-key", REVIEWED_AGENT,
-            "--policy-map", f"{root}/{policy}", "--", "npx", "-y", *tail]
+            "--policy-map", f"{root}/{policy}", "--trust-policy", f"{root}/trust-policy.json", "--", "npx", "-y", *tail]
 
 
 def run_tasks(title: str, tasks: list[Callable[[], None]]) -> int:

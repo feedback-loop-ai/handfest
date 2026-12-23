@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::AnchorRegistry;
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_exec::{
@@ -16,7 +16,8 @@ use handfest_exec::{
 };
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    load_signed_mandates_files, load_signed_revocations_files, PepError, RuntimeClock,
+    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_mode, PepError,
+    RuntimeClock, TrustConfigError, TrustFlags, TrustMode,
 };
 
 #[derive(Debug, Parser)]
@@ -50,6 +51,18 @@ struct Cli {
     #[arg(long = "revocation")]
     revocations: Vec<PathBuf>,
 
+    /// Trust policy JSON file naming who owns each resource and what evidence an action needs.
+    #[arg(long)]
+    trust_policy: Option<PathBuf>,
+
+    /// Tenant to apply a multi-tenant trust policy for.
+    #[arg(long)]
+    tenant: Option<String>,
+
+    /// Run without a trust policy: no owner binding and no evidence requirement.
+    #[arg(long, default_value_t = false)]
+    unpinned: bool,
+
     /// Logical command name defined in the CliPolicyMap.
     #[arg(long)]
     command: String,
@@ -71,6 +84,7 @@ enum CliError {
     SecretLoad(String),
     ExecFailed(String),
     RuntimeError(String),
+    TrustConfig { code: &'static str, message: String },
 }
 
 impl CliError {
@@ -85,6 +99,7 @@ impl CliError {
             Self::SecretLoad(_) => "secret_load",
             Self::ExecFailed(_) => "exec_failed",
             Self::RuntimeError(_) => "runtime_error",
+            Self::TrustConfig { code, .. } => code,
         }
     }
 
@@ -98,7 +113,8 @@ impl CliError {
             | Self::LedgerOpen(msg)
             | Self::SecretLoad(msg)
             | Self::ExecFailed(msg)
-            | Self::RuntimeError(msg) => msg,
+            | Self::RuntimeError(msg)
+            | Self::TrustConfig { message: msg, .. } => msg,
         }
     }
 
@@ -119,6 +135,15 @@ impl fmt::Display for CliError {
 }
 
 impl std::error::Error for CliError {}
+
+impl From<TrustConfigError> for CliError {
+    fn from(err: TrustConfigError) -> Self {
+        Self::TrustConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -177,9 +202,20 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
     }
 }
 
+/// The ledger this program decides on. It authenticates every stored revocation with the default
+/// registry, the same selection that verifies the startup files; there is no flag to change it.
+type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
+
 fn build_proxy(
     cli: &Cli,
-) -> Result<ExecProxy<RuntimeClock, SqliteLedger, OsCommandExecutor>, CliError> {
+) -> Result<ExecProxy<RuntimeClock, HostLedger, OsCommandExecutor>, CliError> {
+    // First of all, so that a refusal opens no ledger, runs no command and loads no credential.
+    let trust = resolve_trust_mode(&TrustFlags {
+        trust_policy: cli.trust_policy.clone(),
+        tenant: cli.tenant.clone(),
+        unpinned: cli.unpinned,
+    })?;
+
     let signed_chain = load_signed_mandates_files(&cli.chain).map_err(map_envelope_load_error)?;
     let verifier = AnchorRegistry::default_registry();
     let verified_chain = verify_mandate_chain_with(&verifier, &signed_chain).map_err(|err| {
@@ -212,15 +248,21 @@ fn build_proxy(
         ))
     })?;
 
-    let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        CliError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
-    })?;
+    let ledger = SqliteLedger::open(&cli.ledger)
+        .map_err(|err| {
+            CliError::LedgerOpen(format!(
+                "failed to open ledger '{}': {err}",
+                cli.ledger.display()
+            ))
+        })?
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
     let engine = GateEngine::new(verified_chain, actor_key, ledger, clock)
         .map(|engine| engine.with_revocations(verified_revocations))
+        .map(|engine| match trust {
+            TrustMode::Unpinned => engine,
+            TrustMode::Pinned(binding) => engine.with_trust_policy(binding),
+        })
         .map_err(|err| CliError::ChainInvalid(format!("failed to initialize GateEngine: {err}")))?;
 
     Ok(ExecProxy::new(engine, policy_map, OsCommandExecutor))
@@ -301,6 +343,15 @@ mod tests {
         assert_eq!(
             err_obj.get("message"),
             Some(&ExactJson::Str("missing secret".to_string()))
+        );
+    }
+
+    #[test]
+    fn trust_config_error_keeps_the_exec_envelope() {
+        let err = CliError::from(TrustConfigError::ChoiceMissing);
+        assert_eq!(
+            err.to_json_line(),
+            r#"{"error":"exec_error","code":"trust_choice_missing","message":"choose one of --trust-policy <PATH> and --unpinned; neither was given"}"#
         );
     }
 

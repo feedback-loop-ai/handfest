@@ -20,7 +20,7 @@ The installer, each installed skill and the printed handoff carry the same two a
    # Or select a custom directory:
    ./plugins/install.sh --handfest-home "../custom home"
    ```
-   This installs the `/handfest` skills into `~/.gemini/config/skills/handfest/SKILL.md` (`agy`), `~/.claude/skills/handfest/SKILL.md` (Claude Code) and `~/.codex/skills/handfest/SKILL.md` (Codex), installs `pre-tool-use.sh` (`0755`), seeds `policy-map.json` only for a first installation, and writes seven localized templates under `"$handfest_home/templates/"`.
+   This installs the `/handfest` skills into `~/.gemini/config/skills/handfest/SKILL.md` (`agy`), `~/.claude/skills/handfest/SKILL.md` (Claude Code) and `~/.codex/skills/handfest/SKILL.md` (Codex), installs `pre-tool-use.sh` (`0755`), seeds `policy-map.json` only for a first installation, and writes seven localized templates and an example trust policy under `"$handfest_home/templates/"`.
 
 2. **Reader provisioning (human terminal, once).** Load the two assignments and the reader in a clean Bash. Loading performs no action. Follow [printable path transfer and provisioning](../docs/guides/quickstart.md#printable-path-transfer): `handfest_encode_path`, `handfest_receive_path binary`, `handfest_capture_identity`, your own comparison of all six fields, then `handfest_provision`. Keep readers stopped until it succeeds. The skills cannot read the profile before that.
 
@@ -55,6 +55,8 @@ The installer, each installed skill and the printed handoff carry the same two a
 
 6. **Legacy upgrade (skills without `handfest_home` and `handfest_root_id`).** Load the definitions from `plugins/profile-reader.bash` of the trusted checkout, then the [checked operator procedure](../docs/guides/quickstart.md#checked-operator-procedure) and the [adoption checks](../docs/guides/quickstart.md#adoption-checks), which define `handfest_refresh`. Receive the previous directory with `handfest_receive_path home` and set `handfest_home="$handfest_path"`. Never guess it from the environment, the working directory or a default. Then run the three commands above and provision the reader.
    If the installer refuses with `installer.reader-name.occupied`, an older installation has a file of yours at the reserved name. It was not opened or changed. Move it to another private location yourself, update your own references to it and run the upgrade again. If it was your signer, give the new location explicitly from then on, as with `handfest_choose_signer --ssh-key "$moved_file"`. Do not edit the profile.
+
+7. **Write your trust policy before live use.** The MCP templates name `"$handfest_home/trust-policy.json"`, and `handfest-mcp` refuses to start without it. The installer never creates or changes that file. [Section 5](../docs/guides/quickstart.md#write-a-trust-policy) publishes one with your complete principal key as the owner. See the [trust policy reference](../docs/reference/trust-policy.md).
 
 `handfest_anchor_file` refuses every route to the reserved name before an agent or signer file is used. It checks at that moment only. If you move files or change links afterwards, check again.
 
@@ -99,6 +101,14 @@ The installer, each installed skill and the printed handoff carry the same two a
     `"$handfest_bin" audit --ledger "$ledger_path" [--actor-key "$agent_key_id"]`
 ```
 
+## Trust Policy or `--unpinned`
+
+Every decision needs an explicit choice. `handfest-mcp` takes `--trust-policy <PATH>` or `--unpinned`, and the Claude Code hook takes `HANDFEST_TRUST_POLICY` or `HANDFEST_UNPINNED=1`. With neither or both, the proxy does not start and the hook blocks the call. `--tenant` and `HANDFEST_TENANT` go with a multi-tenant policy.
+
+The [trust policy](../docs/reference/trust-policy.md) says which keys may give authority over each resource and what evidence their grants must carry. Running unpinned checks neither: a chain rooted in any key is accepted if its own terms allow the call.
+
+**Updating an existing setup.** Installed templates and hooks are copies. After an update, rebuild the binaries and [refresh the installation](#selected-home-onboarding-refresh--upgrade) together, because an old hook gives the new binary no choice and a new hook passes flags that an old binary rejects. Then add `--trust-policy` to each configuration that you saved from a template and adopt it again. `handfest_prepare_hook` sets the hook's variable.
+
 ## Shared `ToolPolicyMap` Configuration
 
 Both `handfest-mcp --policy-map` and `pre-tool-use.sh` (`HANDFEST_POLICY_MAP`) consume one canonical, schema-validated JSON format ([`policy-map.example.json`](policy-map.example.json)):
@@ -129,8 +139,8 @@ Project files never contain a credential value.
 ### Claude Code ([`plugins/claude-code/`](claude-code/))
 
 - **Non-MCP Hook (`PreToolUse`):** Requires **Python 3.10+** (`python3 -I`) on `PATH`. Merge `"$handfest_home/templates/claude-settings.json"` into `.claude/settings.json` and keep `matcher` to explicit non-MCP tools such as `"Write"`, never `".*"`. Then follow the [quickstart sequence](../docs/guides/quickstart.md#claude-code). `handfest_prepare_hook` checks the edited private copy before it is published and the published file before the start. It prepares the complete environment and `handfest_start_client claude` starts the client with it:
-  - `HANDFEST_BIN`, `HANDFEST_POLICY_MAP`, `HANDFEST_LEDGER`, `HANDFEST_CHAIN` and `HANDFEST_ACTOR_KEY` come from the checked installation, and `HANDFEST_ALLOW_CREATE_LEDGER` is `0`.
-  - A practice clock (`HANDFEST_NOW`) is removed. If one remains, the client does not start.
+  - `HANDFEST_BIN`, `HANDFEST_POLICY_MAP`, `HANDFEST_TRUST_POLICY`, `HANDFEST_LEDGER`, `HANDFEST_CHAIN` and `HANDFEST_ACTOR_KEY` come from the checked installation, and `HANDFEST_ALLOW_CREATE_LEDGER` and `HANDFEST_UNPINNED` are `0`.
+  - A practice clock (`HANDFEST_NOW`) and a tenant (`HANDFEST_TENANT`) are removed. If one remains, the client does not start.
   - A chain path with a colon is refused because the hook separates files by colons. MCP argument arrays keep such paths.
 - **MCP proxy (`.mcp.json`):** Start from `"$handfest_home/templates/claude-mcp.json"` and leave out `GITHUB_PERSONAL_ACCESS_TOKEN`.
 

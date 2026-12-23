@@ -256,7 +256,8 @@ def check_hook_operands(bench: Bench, settings: Path, policy: Path, chain: Path)
 def test_hook_environment(base: Path, real: str) -> None:
     """The published hook sequence starts the client only with the complete checked environment."""
     bench = Bench(base, real)
-    root, policy = bench.root, bench.root / "claude-write-policy-map.json"
+    root, policy, trust = bench.root, bench.root / "claude-write-policy-map.json", bench.root / "trust-policy.json"
+    trust.write_text("{}\n")
     policy.write_text('{"tools":{"Write":{"action":"fs.file.write","resource_kind":"path","resource_id_arg":"file_path"}}}\n')
     chain = bench.mandates / "claude-write.signed.json"
     chain.write_text("{}\n")
@@ -267,9 +268,11 @@ def test_hook_environment(base: Path, real: str) -> None:
     sequence = guide_block("handfest_start_client claude")
     published = 'claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3") private_files=("$4")\nhandfest_load_public || exit 1\n' + sequence
     operands, one = (settings, IDS[0], bench.project, bench.home.signer), rule("verify", None, ONE_HOP)
-    stale = {"HANDFEST_NOW": "2020-01-01T00:00:00Z", "HANDFEST_ALLOW_CREATE_LEDGER": "1", "HANDFEST_BIN": "/decoy/handfest", "HANDFEST_LEDGER": "/decoy"}
+    stale = {"HANDFEST_NOW": "2020-01-01T00:00:00Z", "HANDFEST_ALLOW_CREATE_LEDGER": "1", "HANDFEST_BIN": "/decoy/handfest", "HANDFEST_LEDGER": "/decoy",
+             "HANDFEST_TRUST_POLICY": "/decoy", "HANDFEST_UNPINNED": "1", "HANDFEST_TENANT": "acme"}
     expected = {"HANDFEST_BIN": str(bench.home.adapter), "HANDFEST_ALLOW_CREATE_LEDGER": "0", "HANDFEST_POLICY_MAP": str(policy),
-                "HANDFEST_LEDGER": str(bench.ledger), "HANDFEST_CHAIN": str(chain), "HANDFEST_ACTOR_KEY": AGENT}
+                "HANDFEST_TRUST_POLICY": str(trust), "HANDFEST_UNPINNED": "0", "HANDFEST_LEDGER": str(bench.ledger),
+                "HANDFEST_CHAIN": str(chain), "HANDFEST_ACTOR_KEY": AGENT}
 
     def started() -> list[dict[str, str]]:
         return [entry["env"] for entry in bench.home.log() if entry["key"] == "claude"]
@@ -289,6 +292,7 @@ def test_hook_environment(base: Path, real: str) -> None:
         moment, = [word.removeprefix("--now=") for word in call if word.startswith("--now=")]
         seconds = calendar.timegm(time.strptime(moment, "%Y-%m-%dT%H:%M:%SZ"))
         joined = "\n".join(call).replace("=", "\n").split("\n")
+        assert f"--trust-policy={trust}" in call and "--unpinned" not in call and not any(word.startswith("--tenant") for word in call), call
         assert joined.count("--require-existing-ledger") == 1 and {AGENT, str(chain), str(bench.ledger), str(policy)} <= set(joined), call
         assert (low - 1 <= seconds <= time.time() + 1) != fixed and (moment == stale["HANDFEST_NOW"]) == fixed
     # Omitting the clock removal, or bringing the clock back, stops at the receiving environment.
@@ -296,12 +300,18 @@ def test_hook_environment(base: Path, real: str) -> None:
     for change in ("", removal + "  HANDFEST_NOW=again\n", "  readonly HANDFEST_NOW\n" + removal):
         bench.do(published, operands, rules=(one,), extra=stale, changes=((removal, change),))
         assert not started(), "a surviving clock must stop the start"
+    # The same for a tenant, which would turn the single-tenant policy into a refusal of every call.
+    removal = "  unset HANDFEST_TENANT && ["
+    for change in ("  HANDFEST_TENANT=again && [", "  readonly HANDFEST_TENANT\n" + removal):
+        found = bench.do(published, operands, rules=(one,), extra=stale, changes=((removal, change),))
+        assert "adoption.hook.tenant" in found.refusal.split("\n") and not started(), found.refusal
     failures = [("adoption.hook.settings", lambda: settings.write_text(json.dumps({**document, "env": {"HANDFEST_NOW": "x"}}))),
                 ("adoption.hook.settings", lambda: settings.write_text(json.dumps(document, ensure_ascii=False).replace(str(root), "/decoy"))),
-                ("adoption.hook.policy", lambda: policy.write_text("{")), ("operator.input.invalid", chain.unlink),
+                ("adoption.hook.policy", lambda: policy.write_text("{")), ("adoption.hook.policy", lambda: trust.write_text("{")),
+                ("adoption.hook.policy", trust.unlink), ("operator.input.invalid", chain.unlink),
                 ("reader.ledger.missing", lambda: bench.ledger.rename(bench.home.base / "kept")),
                 ("adoption.source.invalid", lambda: (root / "hooks" / "pre-tool-use.sh").chmod(0o644))]
-    kept = {path: (path.read_bytes(), path.stat().st_mode) for path in (settings, policy, chain, bench.ledger, root / "hooks" / "pre-tool-use.sh")}
+    kept = {path: (path.read_bytes(), path.stat().st_mode) for path in (settings, policy, trust, chain, bench.ledger, root / "hooks" / "pre-tool-use.sh")}
     for code, damage in failures:
         damage()
         bench.stops(code, published, operands, rules=(one,), extra=stale)
@@ -325,6 +335,37 @@ def test_hook_environment(base: Path, real: str) -> None:
     policy.write_bytes(kept[policy][0])
     check_hook_operands(bench, settings, policy, chain)
     ok("SC-005 published hook environment, current clock, stale clock controls, every upstream failure and colon or trimmed paths")
+
+
+def test_trust_policy(base: Path, real: str) -> None:
+    """The published trust policy names the reviewed principal for the physical shared folder, and the real gate reads it."""
+    bench = Bench(base, real)
+    shared, trust = bench.home.base / 'shared "x" & y', bench.root / "trust-policy.json"
+    shared.mkdir()
+    published = 'STAGING_DIR=$1 private_files=("$2")\n' + guide_block("trust-policy.json new <<")
+    operands = (shared, bench.home.signer)
+    bench.stops("adoption.consent.missing", published, operands, answers=[b"no\n"])
+    assert not trust.exists()
+    bench.passes(published, operands)
+    owned = {"owners": [PRINCIPAL], "require": []}
+    assert json.loads(trust.read_bytes()) == {"schema": "handfest.trust-policy/v1", "tenancy": "single", "rules": [
+        {"resource_kind": "path", "resource_pattern": f"{shared}/*", "actions": ["fs.file.read", "fs.file.write"], **owned},
+        {"resource_kind": "repo", "resource_pattern": "handfest-staging", "actions": ["git.pr.merge"], **owned}]}
+    kept = trust.read_bytes()
+    bench.stops("operator.destination.refused", published, operands)
+    assert trust.read_bytes() == kept and trust.stat().st_mode & 0o777 == 0o600
+    bench.passes(published.replace("trust-policy.json new", "trust-policy.json replace"), operands)
+
+    def gate(*choice: str) -> str:
+        """The first refusal of the real gate, which reads the trust policy before the missing chain."""
+        words = ["check", "--require-existing-ledger", "--ledger", str(base / "none"), "--chain", str(base / "none"), "--actor-key", AGENT, "--action",
+                 "fs.file.read", "--resource-kind", "path", "--resource-id", f"{shared}/a", "--now", START]
+        return subprocess.run([real, *words, *choice], capture_output=True, timeout=30, text=True).stderr
+
+    assert gate("--trust-policy", str(trust)).startswith(f"error: failed to read '{base / 'none'}'"), "the gate accepts the published policy"
+    trust.write_bytes(kept.replace(b"handfest.trust-policy/v1", b"handfest.trust-policy/v0"))
+    assert '"code":"trust_policy_version"' in gate("--trust-policy", str(trust)) and '"code":"trust_choice_missing"' in gate()
+    ok("SC-008 published trust policy: exact rules, consent, no silent replacement, and accepted by the real gate")
 
 
 OTHER_COMMANDS = ("ExecCondition", "ExecStartPre", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost")
@@ -460,7 +501,7 @@ def test_other_spellings(base: Path, real: str) -> None:
         listed = json.dumps([{"name": name, "enabled": True, "transport": {"type": "stdio", **entry}} for name, entry in servers.items()])
         for kind, after, earlier, server in [("project", *pair, "github-handfest")
                                              for pair in client_files(bench).values()] + [("codex", listed, "[]", "github_handfest")]:
-            assert after.count(f"{spelled}/") == 3 and spelled != str(bench.root)
+            assert after.count(f"{spelled}/") == 4 and spelled != str(bench.root)
             before.write_text(earlier)
             for text, code in ((after, ""), (after.replace(spelled, str(bench.root)), ""),
                                (after.replace(spelled, f"{bench.home.base}/other"), "adoption.client.command"),
@@ -468,7 +509,7 @@ def test_other_spellings(base: Path, real: str) -> None:
                 edited.write_text(text)
                 assert bench.do('handfest_check_client "$@"', (kind, edited, before, server, *vector)).refusal == code, (selection, kind, text)
         policy, settings, chain = bench.root / "claude-write-policy-map.json", bench.project / "settings.json", bench.mandates / "claude-write.signed.json"
-        for path in (policy, chain):
+        for path in (policy, chain, bench.root / "trust-policy.json"):
             path.write_text("{}\n")
         settings.write_text((bench.root / "templates" / "claude-settings.json").read_text().replace("Bash|Write|Edit", "Write"))
         published = ('claude_settings=$1 reviewed_write_id=$2 writable_roots=("$3") private_files=("$4")\nhandfest_load_public || exit 1\n'
@@ -699,7 +740,7 @@ def test_client_account(base: Path, real: str) -> None:
 
 def main() -> int:
     return proof.run_trials("OPERATOR-ADOPTION", (
-        test_client_configurations, test_destinations, test_sources_and_sockets, test_live_mandates, test_hook_environment,
+        test_client_configurations, test_destinations, test_sources_and_sockets, test_live_mandates, test_trust_policy, test_hook_environment,
         test_service_adoption, test_codex_configurations, test_other_spellings,
         test_placement_matrix, test_search_path_settings, test_client_account))
 

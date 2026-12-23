@@ -11,6 +11,7 @@ usage() {
 Usage: plugins/install.sh [--handfest-home <dir>] [--help]
 Installs /handfest SKILL.md (agy, Claude Code, Codex), pre-tool-use.sh (0755),
 policy-map.json (if absent), and localized templates into ${HANDFEST_HOME}/templates/.
+Never writes ${HANDFEST_HOME}/trust-policy.json, which the templates name: the operator creates it.
 Environment: HANDFEST_HOME (default: ${HOME}/.handfest)
 USAGE
 }
@@ -251,7 +252,7 @@ preflight_handfest_home() {
     done
     for leaf in \
       "${root}/policy-map.json" "${root}/profile.json" "${root}/hooks/pre-tool-use.sh" \
-      "${root}/templates/policy-map.example.json" "${root}/templates/agy-mcp.json" \
+      "${root}/templates/policy-map.example.json" "${root}/templates/trust-policy.example.json" "${root}/templates/agy-mcp.json" \
       "${root}/templates/claude-mcp.json" "${root}/templates/claude-settings.json" \
       "${root}/templates/codex-config.toml" "${root}/templates/dsh-mcp.json" \
       "${root}/templates/handfest-approver.service"; do
@@ -537,6 +538,8 @@ if [[ ! -e "${HANDFEST_HOME}/policy-map.json" ]]; then
   install_static_file "${SCRIPT_DIR}/policy-map.example.json" "${HANDFEST_HOME}/policy-map.json" 0644
 fi
 install_static_file "${SCRIPT_DIR}/policy-map.example.json" "${HANDFEST_HOME}/templates/policy-map.example.json" 0644
+# The operator's trust-policy.json is never written here: only the operator names owners.
+install_static_file "${SCRIPT_DIR}/trust-policy.example.json" "${HANDFEST_HOME}/templates/trust-policy.example.json" 0644
 
 install_sed_template "${SCRIPT_DIR}/agy/mcp.example.json" "${HANDFEST_HOME}/templates/agy-mcp.json" "/path/to/handfest-config" "$HANDFEST_HOME_JSON_ESC"
 install_sed_template "${SCRIPT_DIR}/claude-code/mcp.example.json" "${HANDFEST_HOME}/templates/claude-mcp.json" "/path/to/handfest-config" "$HANDFEST_HOME_JSON_ESC"
@@ -570,6 +573,7 @@ Installed Handfest skills, hook, and localized templates (file installation comp
     - ${_HF_DISP_PRE}/templates/codex-config.toml'
     - ${_HF_DISP_PRE}/templates/dsh-mcp.json'
     - ${_HF_DISP_PRE}/templates/policy-map.example.json'
+    - ${_HF_DISP_PRE}/templates/trust-policy.example.json'
     - ${_HF_DISP_PRE}/templates/handfest-approver.service'
 
 Selected installation binding (copy verbatim into your human terminal):
@@ -591,6 +595,8 @@ and inode match. Retire the binding before removal or recovery. Stop readers bef
 4. Only after approval run handfest_provision "$handfest_path" "$confirmed_id".
 5. Run handfest_load_public. Public prefill is ready only when it succeeds.
 Stop on any refusal. Keep readers stopped until the readback succeeds.
+Before live use name who owns each resource in "$handfest_home/trust-policy.json". Section 5
+of the quickstart shows how. Until that file exists the MCP servers refuse to start.
 HANDOFF_TAIL
 print_setup_step
 cat <<'SERVICE_TAIL'

@@ -326,7 +326,9 @@ handfest_sign demo-draft.hf demo-root.signed.json --by-kind human \
 ```
 
 ### 4.3 Verify & Run a Deterministic Gate Check
-Set `reviewed_root_id` from your own review of the mandate ID. The function audits the ledger, checks the file and verifies the chain. The check runs only after that, and never creates a ledger:
+Set `reviewed_root_id` from your own review of the mandate ID. The function audits the ledger, checks the file and verifies the chain. The check runs only after that, and never creates a ledger.
+
+`handfest check` needs a trust choice. This practice mandate uses `--unpinned`, which establishes no owner binding and no evidence requirement: a chain signed by any key is accepted. [Section 5](#write-a-trust-policy) writes a [trust policy](../reference/trust-policy.md) for live use.
 
 ```bash
 handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_root_id" &&
@@ -340,7 +342,8 @@ handfest_verified_chain 1 --chain demo-root.signed.json --chain-id "$reviewed_ro
   --resource-kind repo \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
-  --now 2026-11-28T09:00:00Z
+  --now 2026-11-28T09:00:00Z \
+  --unpinned
 ```
 
 ### 4.4 First Ledger or Policy Outside `init`
@@ -353,7 +356,7 @@ Only for an installation that you have supervised without a gap and that never h
 handfest_inspect_policy && handfest_publish_first_policy
 ```
 
-For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_evaluation ledger "$reviewed_agent_key_id"` then takes the remaining operands of one ordinary `check`: the chain you checked with `"$handfest_bin" verify`, `--actor-key` with the same reviewed key, `--policy-map "$handfest_home/policy-map.json"`, `--tool-name`, `--tool-input`, `--now`, each `--revocation` and `--witness none`. That evaluation creates the ledger, records a receipt even for a denial and uses up a call on a permit. Whatever it returns, inspect the ledger with `handfest_load_audited` before anything else. Never repeat it automatically.
+For the ledger, `handfest_inspect_ledger` reports the state. `handfest_first_evaluation ledger "$reviewed_agent_key_id"` then takes the remaining operands of one ordinary `check`: the chain you checked with `"$handfest_bin" verify`, `--actor-key` with the same reviewed key, `--policy-map "$handfest_home/policy-map.json"`, `--tool-name`, `--tool-input`, `--now`, `--trust-policy "$handfest_home/trust-policy.json"` (or `--unpinned`), each `--revocation` and `--witness none`. That evaluation creates the ledger, records a receipt even for a denial and uses up a call on a permit. Whatever it returns, inspect the ledger with `handfest_load_audited` before anything else. Never repeat it automatically.
 
 ### 4.5 Audit and Optional External Witnessing
 Audit the selected ledger for the complete agent key:
@@ -379,6 +382,7 @@ handfest_first_evaluation witness "$agent_key_id" \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
   --now 2026-11-28T09:05:00Z \
+  --unpinned \
   --witness ots &&
 
 witnessed_ledger="$handfest_first_path" &&
@@ -416,6 +420,8 @@ handfest_revoke agent.revoked.json --target-key "$agent_key_id" \
   --by-kind human --by-name-token "$principal_name_q" --by-key "$principal_key_id" \
   --effective "$revoke_at" --reason='Agent key retired' --record
 ```
+
+**One bad stored record stops everything.** Every decision checks the signature of every revocation in the ledger. If one fails, whatever it concerns, nothing is decided, and the audit refuses too. `handfest_revoke --record` audits first, so it stops as well. Recording another revocation would not unblock the ledger. See [what an operator can do](../reference/cli.md#a-ledger-refused-because-of-a-stored-revocation).
 
 The signed file and the ledger entry are separate outcomes. If the function reports `operator.ledger.unreconciled` or `operator.publication.uncertain`, inspect both before any retry.
 
@@ -472,6 +478,25 @@ handfest_request live-fs-draft.hf live-fs.signed.json --by-kind human --socket "
 
 To renew this mandate later, repeat both commands with `--replace`. Do the same if the draft did not format, because it is already in place. `handfest-mcp` reloads the chain only after the complete new file is in place.
 
+### Write a Trust Policy
+
+A signed grant shows who signed it, not who owns the resource. The [trust policy](../reference/trust-policy.md) says whose signature counts for each resource. The installed MCP templates name `trust-policy.json` in your selected home and refuse to start until you create it. The installer never writes it. This one names your complete principal key for the shared folder and, if you use the GitHub mandate below, for that repository:
+
+```bash
+handfest_load_public &&
+handfest_check_staging "$STAGING_DIR" '*' "${private_files[@]}" &&
+
+handfest_publish_file "$handfest_home" trust-policy.json new <<HANDFEST_POLICY
+{ "schema": "handfest.trust-policy/v1", "tenancy": "single", "rules": [
+    { "resource_kind": "path", "resource_pattern": $handfest_resource_q, "actions": ["fs.file.read", "fs.file.write"],
+      "owners": ["$principal_key_id"], "require": [] },
+    { "resource_kind": "repo", "resource_pattern": "handfest-staging", "actions": ["git.pr.merge"],
+      "owners": ["$principal_key_id"], "require": [] } ] }
+HANDFEST_POLICY
+```
+
+An action or resource that no rule covers is denied. If your key is a security key, you can also require `{ "evidence": "user_presence", "hop": "root" }`. To change the policy later, publish the complete new text with `replace` in place of `new`, then restart a running `handfest-mcp`. These steps use a single-tenant policy. A multi-tenant one needs its own reviewed vectors with `--tenant`.
+
 #### Optional: Dedicated Live GitHub `merge_pull_request` Mandate
 
 For a staging-confined `@modelcontextprotocol/server-github` with your active `"$policy_map_path"`, mint a separate mandate. Take `VALID_FROM` and `VALID_UNTIL` as above.
@@ -503,7 +528,7 @@ Adopt it with the client steps below, `--policy-map "$policy_map_path"` and `"$m
 
 ### Shared Pre-Adoption Checks (All Six Consumers)
 
-Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `private_files` is the list of the staging check. `client_path` is the search path of the client that will start the programs: `"$PATH"` when you start the client from this shell, otherwise the value from the client's own environment. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds there. The policy map, ledger, state directory, mandates, hook and executables, and every directory entry on the way to your home and to those executables, must all lie outside those roots. If you do not know every root or the search path, stop.
+Run these before every adoption, including a decision to keep using a saved entry. `writable_roots` holds every directory that the agent can write on this host, including extra mounts. `private_files` is the list of the staging check. `client_path` is the search path of the client that will start the programs: `"$PATH"` when you start the client from this shell, otherwise the value from the client's own environment. `handfest_mcp_bin` is the trusted absolute path that the command `handfest-mcp` finds there. The policy map, trust policy, ledger, state directory, mandates, hook and executables, and every directory entry on the way to your home and to those executables, must all lie outside those roots. If you do not know every root or the search path, stop.
 
 ```bash
 unset live_chain expected_proxy
@@ -512,7 +537,8 @@ live_chain=("${handfest_published[@]}") &&
 handfest_check_placement "${writable_roots[@]}" -- mcp "$client_path" "$handfest_mcp_bin" -- "${private_files[@]}" &&
 
 expected_proxy=(handfest-mcp --chain "${live_chain[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" \
-  --policy-map "$handfest_home/staging-fs-policy-map.json" -- npx -y @modelcontextprotocol/server-filesystem "$handfest_staging")
+  --policy-map "$handfest_home/staging-fs-policy-map.json" --trust-policy "$handfest_home/trust-policy.json" \
+  -- npx -y @modelcontextprotocol/server-filesystem "$handfest_staging")
 ```
 
 A chain with more hops names each file and its reviewed ID in root-to-leaf order. The audit runs when you make this decision. A later automatic restart of the client does not repeat it. An empty or relative entry of the search path ahead of a program refuses.
@@ -562,6 +588,8 @@ Placement also refuses when no private file is listed and when one does not reso
 - **E13.** A view of the directory that holds a link on a route, or of a directory above it, in which the link cannot be seen, such as a second mount that shows a directory above a disk without what is mounted there, where no other named rule refuses it. The staging check accepts it as the shared directory, and without a mount table also as an entry inside it.
 
 ### Saving a Client Configuration
+
+A file that you saved before trust policies existed lacks `--trust-policy`, so its server refuses to start. Add the two arguments and adopt it again.
 
 Prepare the complete new file in private, starting from the current one. Change only the reviewed server and replace the whole `ed25519:<agent-public-key-hex>` slot with `"$agent_key_id"`. Compare first, then publish, then compare the published file again. `before` is a private copy of the current file, or empty for a new one.
 
@@ -634,7 +662,7 @@ handfest_prepare_hook "$claude_settings" "$handfest_home/claude-write-policy-map
 handfest_start_client claude
 ```
 
-`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not) and settings that set `PATH`, any `HANDFEST_` variable or `disableAllHooks`. Exactly one `PreToolUse` entry may name `pre-tool-use.sh`, and it must be the unchanged command under the matcher `"Write"`. Your other hook entries are not checked. It reads only the file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
+`handfest_prepare_hook` refuses an executable path that the hook would trim, a chain path with a colon (the hook separates files by colons, MCP arrays do not) and settings that set `PATH`, any `HANDFEST_` variable or `disableAllHooks`. Exactly one `PreToolUse` entry may name `pre-tool-use.sh`, and it must be the unchanged command under the matcher `"Write"`. Your other hook entries are not checked. It also refuses when the trust policy of your home is missing or no JSON, and it sets that policy as the hook's trust choice, so an inherited `HANDFEST_UNPINNED=1` has no effect. The hook blocks every call that no rule of the policy covers. It reads only the settings file you name, so keep the same settings out of `.claude/settings.local.json` and your user settings. `handfest_start_client` sets the hook variables only for that client, removes a practice clock (`HANDFEST_NOW`) and a tenant (`HANDFEST_TENANT`) and refuses to start if one remains. Your own shell keeps its variables. Start a new client session after every change.
 
 ### Codex
 Choose `~/.codex/config.toml` or the project's `.codex/config.toml` and leave the other one alone. Run `handfest_check_sources codex` and start from `"$handfest_home/templates/codex-config.toml"`. Add its table to a private copy of your current file, or change only the approved values of an existing table.
@@ -663,7 +691,7 @@ Finally run `codex mcp list --json` once where you will use Codex and compare th
 Run `handfest_check_sources dsh` and start from `"$handfest_home/templates/dsh-mcp.json"`. Save it to your `dsh` MCP configuration with the steps above. See the [dsh instructions](../../plugins/dsh/README.md).
 
 ### Qoder & Other Standard Stdio MCP Clients
-`handfest-mcp` speaks standard MCP stdio JSON-RPC 2.0 with zero harness-specific Rust code. Replace all five slots with JSON strings and save the file with the steps above, using the server name `staging-fs-handfest`:
+`handfest-mcp` speaks standard MCP stdio JSON-RPC 2.0 with zero harness-specific Rust code. Replace all six slots with JSON strings and save the file with the steps above, using the server name `staging-fs-handfest`:
 
 ```json
 {
@@ -675,6 +703,7 @@ Run `handfest_check_sources dsh` and start from `"$handfest_home/templates/dsh-m
         "--ledger", "<SELECTED_LEDGER_PATH>",
         "--actor-key", "<SELECTED_AGENT_KEY_ID>",
         "--policy-map", "<SELECTED_STAGING_POLICY_MAP>",
+        "--trust-policy", "<SELECTED_TRUST_POLICY>",
         "--",
         "npx", "-y", "@modelcontextprotocol/server-filesystem", "<SELECTED_STAGING_DIR>"
       ]
@@ -687,6 +716,7 @@ Run `handfest_check_sources dsh` and start from `"$handfest_home/templates/dsh-m
 - `"<SELECTED_LEDGER_PATH>"` -> `"$ledger_path"`
 - `"<SELECTED_AGENT_KEY_ID>"` -> `"$agent_key_id"`
 - `"<SELECTED_STAGING_POLICY_MAP>"` -> `"$handfest_home/staging-fs-policy-map.json"`
+- `"<SELECTED_TRUST_POLICY>"` -> `"$handfest_home/trust-policy.json"`
 - `"<SELECTED_STAGING_DIR>"` -> `"$handfest_staging"`, the physical directory of the reviewed mandate
 
 ---
@@ -1404,7 +1434,7 @@ IFS= read -r -d '' _HF_ADOPT_PY <<'HANDFEST_ADOPT_PY' || :
 import base64, tempfile
 SOURCES = {"agy": "agy-mcp.json", "claude": "claude-mcp.json", "codex": "codex-config.toml", "dsh": "dsh-mcp.json",
            "settings": "claude-settings.json", "service": "handfest-approver.service", "policy": "policy-map.example.json"}
-HOME_FILES = ("staging-fs-policy-map.json", "claude-write-policy-map.json", "biometric.json")
+HOME_FILES = ("staging-fs-policy-map.json", "claude-write-policy-map.json", "biometric.json", "trust-policy.json")
 SSH_TYPES = ("sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
 MANAGED = ("state", "mandates", "hooks", "templates", "public")
 MOUNT_TABLE = "/proc/self/mountinfo"
@@ -1746,6 +1776,7 @@ def hook(stack, args):
         name, policy = os.path.basename(policy), in_home(home, policy)
         require(policy == home.join(name) and name in (POLICY, *HOME_FILES[:2]))
         strict_json(read_file(home.fd, name, LIMIT))
+        strict_json(read_file(home.fd, HOME_FILES[3], LIMIT))
     with check("adoption.hook.settings"):
         saved = strict_json(open(settings, "rb").read())
         require(not any(name.startswith("HANDFEST_") or name == "PATH" for name in saved.get("env", {})))
@@ -1755,6 +1786,7 @@ def hook(stack, args):
         (group, item), = [entry for entry in entries if "pre-tool-use.sh" in json.dumps(entry[1])]
         require(group.keys() == {"matcher", "hooks"} and group["matcher"] == "Write" and item == {"type": "command", "command": script})
     return ["HANDFEST_BIN=" + chosen, "HANDFEST_ALLOW_CREATE_LEDGER=0", "HANDFEST_POLICY_MAP=" + policy,
+            "HANDFEST_TRUST_POLICY=" + home.join(HOME_FILES[3]), "HANDFEST_UNPINNED=0",
             "HANDFEST_LEDGER=" + ledger, "HANDFEST_CHAIN=" + ":".join(chain), "HANDFEST_ACTOR_KEY=" + actor]
 
 def socket_path(stack, args):
@@ -2042,15 +2074,16 @@ handfest_prepare_hook() {
   settings="$1" policy="$2"
   shift 2
   handfest_load_audited || return 1
-  _hf_adopt_bound 6 hook "$settings" "$policy" "$ledger_path" "$agent_key_id" "$@" || return 1
+  _hf_adopt_bound 8 hook "$settings" "$policy" "$ledger_path" "$agent_key_id" "$@" || return 1
   handfest_hook_env=("${_hf_lines[@]}")
 }
 # Start one client in its own environment. Your shell keeps its variables unchanged.
 handfest_start_client() (
-  [[ -n "${handfest_hook_env+set}" && ${#handfest_hook_env[@]} == 6 && $# -ge 1 ]] ||
+  [[ -n "${handfest_hook_env+set}" && ${#handfest_hook_env[@]} == 8 && $# -ge 1 ]] ||
     { _hf_refuse adoption.hook.environment; exit 1; }
   unset HANDFEST_NOW || { _hf_refuse adoption.hook.clock; exit 1; }
   [[ -z "${HANDFEST_NOW+set}" ]] || { _hf_refuse adoption.hook.clock; exit 1; }
+  unset HANDFEST_TENANT && [[ -z "${HANDFEST_TENANT+set}" ]] || { _hf_refuse adoption.hook.tenant; exit 1; }
   for pair in "${handfest_hook_env[@]}"; do export "$pair" || exit 1; done
   exec "$@"
 )

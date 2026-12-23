@@ -311,14 +311,34 @@ No file outside `specs/127-hf-904` differs from `186f17c`, and no source has cha
 | HF-106 | The manifest keeps its twenty-seven paths, so the packet observation above holds. No symbolic link is committed. |
 | FR-018, SC-017 | The section check reports exactly the First provisioning or deliberate upgrade, Checked operator procedure and Adoption checks sections, and exits 1. |
 
+#### Observed again with main `89f3662`
+
+The operator merged main `89f3662` (HF-108, HF-902 and HF-903) on 2026-12-23. The observations used debug programs built from the merged tree, a CLI built from `git archive f49a673`, disposable homes in temporary storage and generated software keys.
+
+| Row | Observation |
+| --- | --- |
+| FR-008, SC-006 | A fresh ledger from `init` gave status `ok`, count 0. A missing ledger exited 1. The merged CLI audited a ledger that the `f49a673` CLI had written with one receipt: status `ok`, count 1, exit 0, bytes unchanged. |
+| FR-009, SC-007 `check` vector and files | A `check` without a trust choice exits 1 with `trust_choice_missing`. The published vectors now carry `--unpinned` in Section 4 and `--trust-policy` in live use. With `--require-existing-ledger --unpinned` one check returned `permit`. Afterwards only the database lay in the directory. The checkpoint of `--witness ots` stays bound by the workspace tests with all features. |
+| Ledger compatibility | One `check` by the merged CLI on that earlier ledger returned `permit`. Both CLIs then audited two receipts. |
+| FR-007, SC-005 | Mandate and revocation envelopes each have the same eight fields. For a mandate target and a key target, with a reason that holds quotes and a backslash, the preview's bytes equal the signed text, so the HF-902 encoding holds in both. `verify` returns `status`, `hops` and `chain_ids`. A refused timestamp exits 1 and an unknown flag 2. |
+| FR-009, SC-007, FR-010 profile | A fresh `init` wrote the ten fields. |
+| FR-012 | `init` keeps its record names and location rules. HF-108 adds one operator file to the home, `trust-policy.json`. No program writes it. |
+| Lines, pin, gates | `main.rs` has 448 lines. The procedure block is unchanged and its SHA-256 equals the pin. The gates of the merge are in the operator's record. |
+| Candidate patch | Still superseded. |
+| FR-002, FR-005, FR-011 | No new consumer. HF-108 adds one installed template and one private location, both under the [trust choice](contracts/README.md#trust-choice-at-adoption). |
+| HF-106 | The review packet names no manifest path, and no symbolic link is committed. |
+| FR-018, SC-017 | The section check reports exactly the First provisioning or deliberate upgrade, Checked operator procedure and Adoption checks sections, and exits 1. |
+| HF-903 | One stored revocation that does not authenticate stops every decision and the audit, and another revocation does not unblock the ledger. Section 4.6 says so. |
+| Historical trials | On `git archive f49a673 plugins`: 9 passed and 1 passed, none not run. An older template has no trust policy, which the shared template reader now accepts for that installation only. |
+
+Line fragments under this feature were moved to the merged lines. Where the named text no longer exists, the fragment points at what replaced it.
+
 These stories are not merged. Recheck each when it lands. A change to an approved path, interface or acceptance statement returns to planning and analysis.
 
 | Not merged | Recheck |
 | --- | --- |
-| HF-108 | `check` operands, hook environment and adoption under FR-008, FR-011 and FR-013, including the `python3` and `bash` the hook starts. |
 | HF-110 | Audit response and ledger and checkpoint files under SC-006 and SC-007. |
 | HF-201 | Mandate text and drafts under FR-007. |
-| HF-902 | Revocation encoding under the preview and writer, and the blocks of FR-015. |
 | HF-907 | Its notes under FR-018 and SC-017. |
 | HF-910 | Ledger failures that reach the audit handoffs. |
 
@@ -377,7 +397,7 @@ Use the [public preparation contract](contracts/README.md#public-revocation-prev
 
 ## Read-only preview and proof boundaries
 
-Route `preview-revocation` in `crates/handfest-cli/src/main.rs` and implement its public argument conversion in `crates/handfest-cli/src/revoke_preview.rs`. Add focused process and conversion checks in `crates/handfest-cli/tests/revoke_preview_tests.rs`. Reuse the [existing core renderer](../../crates/handfest-core/src/revocation.rs#L205) for FR-007. The [operator protocol](contracts/README.md#installed-preview-interface) exposes no signing, configuration or storage capability. Use cohesive typed inputs, keep the current writer untouched and check the production and published block ceilings. Review all seventeen paths together before implementation. Add one `Commands` variant holding the argument record from `revoke_preview.rs` and a one-line arm in `run`. The house function ceiling is the `too_many_lines` threshold in `clippy.toml`, which skips blank and comment lines and the signature and closing brace. `run` has 98 counted lines on the planning base and 99 with the arm, and `main.rs` stays within 800 lines with the module declaration, variant and arm. Any further line in `run` belongs in the preview module. SC-005 checks all three selectors in both modes. Keep the [modeled success fixtures](quickstart.md#fixture-origins) separate from the real installed recovery checks under SC-007. SC-009 restores the [pinned CI checks](../../.github/workflows/ci.yml#L16) and full workflow suite.
+Route `preview-revocation` in `crates/handfest-cli/src/main.rs` and implement its public argument conversion in `crates/handfest-cli/src/revoke_preview.rs`. Add focused process and conversion checks in `crates/handfest-cli/tests/revoke_preview_tests.rs`. Reuse the [existing core renderer](../../crates/handfest-core/src/revocation.rs#L206) for FR-007. The [operator protocol](contracts/README.md#installed-preview-interface) exposes no signing, configuration or storage capability. Use cohesive typed inputs, keep the current writer untouched and check the production and published block ceilings. Review all seventeen paths together before implementation. Add one `Commands` variant holding the argument record from `revoke_preview.rs` and a one-line arm in `run`. The house function ceiling is the `too_many_lines` threshold in `clippy.toml`, which skips blank and comment lines and the signature and closing brace. `run` has 98 counted lines on the planning base and 99 with the arm, and `main.rs` stays within 800 lines with the module declaration, variant and arm. Any further line in `run` belongs in the preview module. SC-005 checks all three selectors in both modes. Keep the [modeled success fixtures](quickstart.md#fixture-origins) separate from the real installed recovery checks under SC-007. SC-009 restores the [pinned CI checks](../../.github/workflows/ci.yml#L16) and full workflow suite.
 
 ## Resolution of the analyses at 126c0b8
 

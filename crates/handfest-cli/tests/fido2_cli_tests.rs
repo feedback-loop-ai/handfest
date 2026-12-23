@@ -266,6 +266,7 @@ fn assert_verify_check_and_audit(signed_path: &Path, ledger_path: &Path, actor_k
         Command::new(env!("CARGO_BIN_EXE_handfest"))
             .args([
                 "check",
+                "--unpinned",
                 "--ledger",
                 ledger_path.to_str().unwrap(),
                 "--chain",
@@ -473,6 +474,7 @@ fn cli_fido2_explicit_device_and_mixed_delegation_chain() {
     let check_out = Command::new(env!("CARGO_BIN_EXE_handfest"))
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             ledger_path.to_str().unwrap(),
             "--chain",

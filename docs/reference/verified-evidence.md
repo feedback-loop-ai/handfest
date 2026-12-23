@@ -34,11 +34,13 @@ The table applies to human and organization actors on both acts. All seven schem
 
 ### Consumers and binding
 
-* **Legacy callers** use `authorize`, `authorize_with_revocations`, `SqliteLedger` and `handfest verify` with the original v1 rulings, receipts, hashes and cutoffs. When the same revocation is supplied more than once, the copy with the earliest cutoff decides and keeps its own evidence. Equal cutoffs keep the first copy. The ledger rejects mismatched attached revocations on write. Reopened v1 rows have no attachment. Fresh verification of the stored signatures recovers evidence in memory.
+* **Legacy callers** use `authorize`, `authorize_with_revocations`, `SqliteLedger` and `handfest verify` with the original v1 rulings, receipts, hashes and cutoffs. `authorize`, `authorize_with_revocations` and the `SqliteLedger` methods that take no [trust policy](trust-policy.md) establish no owner binding and no evidence requirement. A caller that enforces against stored revocations must attach an authenticator to its `SqliteLedger`, or the ledger refuses as soon as it holds one ([HF-903](revocation-authentication.md)). When the same revocation is supplied more than once, the copy with the earliest cutoff decides and keeps its own evidence. Equal cutoffs keep the first copy. The ledger rejects mismatched attached revocations on write. Reopened v1 rows have no attachment. Fresh verification of the stored signatures recovers evidence in memory.
 * **Evidence readers** call `inspect` and `satisfies` and handle binding errors from both. Only `Verified` gives `Satisfied`. Both `ClaimedOnly { source }` and `Absent` give `Unsatisfied`. An ordinary or qualified human signature satisfies `HumanSignature`. Only a qualified one satisfies `QualifiedHumanSignature`. Identity, UP and UV never satisfy either signature requirement or a seal.
 * **Binding checks** use `check_mandate_binding` or `check_revocation_binding` with a checked view of the original signed act. The first three schemes return unattached results. All inquiries then report absence and the explicit binding check returns `Unattached`. The last four schemes attach evidence. Their own view succeeds. A different valid assertion on the same payload gives `WrongEnvelope`.
 
 The private binding is SHA-256 over `handfest-v1-verified-evidence\0`, the length-prefixed v1 signing payload and the length-prefixed exact ASCII bytes of `signature_hex`. Lengths are unsigned 64-bit big-endian byte counts. Cloning preserves attachments. Attached values have opaque debug output. Structural equality still compares only the AST and proof. Use the binding checks for assertion identity.
+
+To require evidence for an action on a resource, name it in a [trust policy](trust-policy.md#evidence-and-the-shipping-schemes). The policy also refuses any chain with a grant whose attached evidence does not bind to it.
 
 ## 3. What remains external
 
@@ -58,7 +60,7 @@ These are outside the v0.1 verifiers' conclusions. External checks include ident
 
 > **Versioning note:** Rust crate SemVer and release-numbering choices for these additive/source-migrating API changes are left to the release owner.
 
-Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, `SqliteLedger::open`, or `handfest verify` continue to work without wire or database changes. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
+Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, `SqliteLedger::open`, or `handfest verify` continue to work without wire or database changes. The exception is a caller that decides, denies early or loads revocations on a ledger with stored revocations: since HF-903 it must attach an authenticator with `with_revocation_authenticator`. Recording and structural reads need none. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
 
 ### Legacy Constructor Migration
 
@@ -231,6 +233,9 @@ fn classify_ledger_error(err: &handfest_ledger::LedgerError) -> &'static str {
         handfest_ledger::LedgerError::Integrity(_) => "integrity",
         handfest_ledger::LedgerError::RevocationEvidenceBindingMismatch => {
             "revocation_evidence_binding_mismatch"
+        }
+        handfest_ledger::LedgerError::RevocationAuthentication { .. } => {
+            "revocation_authentication"
         }
         handfest_ledger::LedgerError::QuotaAccounting(_) => "quota_accounting",
         handfest_ledger::LedgerError::Witness(_) => "witness",

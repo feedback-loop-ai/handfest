@@ -11,8 +11,9 @@ use handfest_core::ast::KeyId;
 use handfest_core::gate::{
     evaluate_predicate_if_known, ActionRequest, RevocationSnapshot, VerifiedMandate,
 };
+use handfest_core::trust::TrustBinding;
 pub use handfest_ledger::ReceiptLedger;
-use handfest_ledger::SqliteLedger;
+use handfest_ledger::{SqliteLedger, TrustPolicyLedger};
 use handfest_pep::{GateDecision, GateEngine, PepError};
 
 pub use crate::adapters::{
@@ -39,6 +40,11 @@ pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 pub const HANDFEST_DENIED_ERROR_CODE: i32 = -32001;
 
 /// Fail-closed MCP stdio JSON-RPC 2.0 proxy enforcing a verified `HANDFEST v1` mandate chain.
+///
+/// The proxy adds no verifier of its own for stored revocations. A verifier given to
+/// [`Self::from_chain_files_with_verifier`] verifies the chain files; the caller must also bind it
+/// to the ledger passed here (`SqliteLedger::with_revocation_authenticator`). An unbound
+/// [`SqliteLedger`] that holds a stored revocation refuses calls and `tools/list`.
 pub struct McpProxy<C: Clock, L: ReceiptLedger = SqliteLedger> {
     pub(crate) engine: GateEngine<C, L>,
     pub(crate) policy_map: CompiledPolicyMap,
@@ -62,6 +68,9 @@ impl<C: Clock, L: ReceiptLedger> fmt::Debug for McpProxy<C, L> {
 
 impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
     /// Constructs a validated [`McpProxy`] over a verified mandate chain and [`ReceiptLedger`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn new(
         verified_chain: Vec<VerifiedMandate>,
         actor_key: KeyId,
@@ -83,6 +92,9 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
 
     /// Atomically loads, verifies, and constructs a hot-reloading [`McpProxy`] directly from
     /// on-disk `--chain` files using [`AnchorRegistry::default_registry`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn from_chain_files(
         chain_paths: Vec<PathBuf>,
         actor_key: KeyId,
@@ -102,6 +114,9 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
 
     /// Atomically loads, verifies, and constructs a hot-reloading [`McpProxy`] directly from
     /// on-disk `--chain` files using a custom [`AnchorVerifier`].
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn from_chain_files_with_verifier<V: AnchorVerifier + Send + 'static>(
         chain_paths: Vec<PathBuf>,
         verifier: V,
@@ -121,6 +136,17 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
     #[must_use]
     pub fn with_revocations(mut self, revocations: RevocationSnapshot) -> Self {
         self.engine = self.engine.with_revocations(revocations);
+        self
+    }
+
+    /// Installs an operator trust policy, which then also rules on every `tools/call` and hides
+    /// from `tools/list` each tool that it is certain to refuse. It survives a chain reload.
+    #[must_use]
+    pub fn with_trust_policy(mut self, binding: TrustBinding) -> Self
+    where
+        L: TrustPolicyLedger,
+    {
+        self.engine = self.engine.with_trust_policy(binding);
         self
     }
 
@@ -440,6 +466,13 @@ impl<C: Clock, L: ReceiptLedger> McpProxy<C, L> {
         let Some(static_facts) = self.policy_map.static_facts_for(tool_name) else {
             return false;
         };
+        if self.engine.trust_forecloses(
+            &policy.action,
+            &policy.resource_kind,
+            policy.static_resource_id.as_deref(),
+        ) {
+            return false;
+        }
         self.engine.verified_chain().iter().all(|vm| {
             let action_allowed = vm.ast.allow().iter().any(|pat| pat.matches(&policy.action));
             let resource_allowed = match policy.static_resource_id.as_deref() {

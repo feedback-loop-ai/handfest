@@ -1,5 +1,6 @@
 //! Reference CLI for formatting, signing, verifying, checking, and auditing `handfest` mandates.
 
+mod check;
 mod facts;
 mod init;
 mod keyid;
@@ -18,29 +19,21 @@ use std::time::SystemTime;
 
 use clap::{Parser, Subcommand};
 use handfest_anchors::{verify_chain, Ed25519Keypair, SignedMandate};
-use handfest_core::ast::{is_valid_timestamp, parse_rfc3339_utc, KeyId};
+use handfest_core::ast::{is_valid_timestamp, parse_rfc3339_utc};
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
-use handfest_core::gate::{check_chain_revocations, ActionRequest, RevocationSnapshot};
+use handfest_core::gate::check_chain_revocations;
 use handfest_core::lattice::subsumes;
-use handfest_core::Verdict;
-use handfest_ledger::{LedgerError, SqliteLedger};
 use serde_json::json;
 
-use crate::facts::parse_facts_arg;
+use crate::check::{run_check_cli, CheckCliArgs};
 use crate::init::{run_init_cli, InitCliArgs};
 use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
-use crate::policy_check::resolve_policy_map_request;
 use crate::request::{run_request_cli, RequestCliArgs};
-use crate::revoke::{
-    load_and_verify_revocations, run_revoke_cli, utc_unix_seconds,
-    verify_stored_revocations_signatures, RevokeCliArgs,
-};
+use crate::revoke::{load_verify_revocations, run_revoke_cli, utc_unix_seconds, RevokeCliArgs};
 use crate::revoke_preview::{run_preview_revocation_cli, PreviewRevocationArgs};
 use crate::secret_file::write_secret_file;
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
-use crate::witness::{
-    cmd_audit, evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
-};
+use crate::witness::cmd_audit;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -181,62 +174,7 @@ enum Commands {
     },
     /// Evaluates a request against a mandate chain, records receipt & quotas in SQLite,
     /// and exits 0 on Permit or non-zero on Deny.
-    Check {
-        /// Path to the SQLite ledger database file.
-        #[arg(long)]
-        ledger: PathBuf,
-        /// Ordered signed mandate JSON files (root first, leaf last).
-        #[arg(long, required = true, num_args = 1..)]
-        chain: Vec<PathBuf>,
-        /// Concrete requesting actor KeyId (e.g. ed25519:<hex>).
-        #[arg(long)]
-        actor_key: String,
-        /// Concrete action identifier (e.g. git.pr.merge). Mutually exclusive with --policy-map.
-        #[arg(
-            long,
-            required_unless_present = "policy_map",
-            conflicts_with = "policy_map"
-        )]
-        action: Option<String>,
-        /// Concrete resource kind (e.g. repo). Mutually exclusive with --policy-map.
-        #[arg(
-            long,
-            required_unless_present = "policy_map",
-            conflicts_with = "policy_map"
-        )]
-        resource_kind: Option<String>,
-        /// Concrete resource identifier (e.g. feedback-loop-ai/handfest). Mutually exclusive with --policy-map.
-        #[arg(
-            long,
-            required_unless_present = "policy_map",
-            conflicts_with = "policy_map"
-        )]
-        resource_id: Option<String>,
-        /// Gate-verified facts as a JSON object string (or @file / path to JSON file).
-        #[arg(long, default_value = "{}", conflicts_with = "policy_map")]
-        facts: String,
-        /// Path to a ToolPolicyMap JSON file (shared schema with handfest-mcp).
-        #[arg(long, requires = "tool_name")]
-        policy_map: Option<PathBuf>,
-        /// Concrete tool name to resolve against --policy-map.
-        #[arg(long, requires = "policy_map")]
-        tool_name: Option<String>,
-        /// Tool arguments JSON object (or '-' to read raw UTF-8 JSON from stdin).
-        #[arg(long, default_value = "{}", requires = "policy_map")]
-        tool_input: String,
-        /// Explicit evaluation UTC timestamp in RFC 3339 format (YYYY-MM-DDTHH:MM:SSZ).
-        #[arg(long)]
-        now: String,
-        /// Fail closed unless the ledger already exists and has a valid initialized schema.
-        #[arg(long, default_value_t = false)]
-        require_existing_ledger: bool,
-        /// Optional signed revocation JSON files to enforce alongside ledger revocations (repeatable).
-        #[arg(long = "revocation")]
-        revocations: Vec<PathBuf>,
-        /// Optional external checkpoint witness backend (`none` default, or `ots` with feature `witness-ots`).
-        #[arg(long, value_enum, default_value_t = WitnessMode::None)]
-        witness: WitnessMode,
-    },
+    Check(CheckCliArgs),
     /// Verifies ledger hash-chain integrity and optionally prints an actor's TrackRecord.
     Audit {
         /// Path to the SQLite ledger database file.
@@ -317,42 +255,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             ledger,
             now,
         } => cmd_verify(&signed, &revocations, ledger.as_deref(), now.as_deref()),
-        Commands::Check {
-            ledger,
-            chain,
-            actor_key,
-            action,
-            resource_kind,
-            resource_id,
-            facts,
-            policy_map,
-            tool_name,
-            tool_input,
-            now,
-            require_existing_ledger,
-            revocations,
-            witness,
-        } => {
-            let source = resolve_check_source(
-                policy_map,
-                tool_name,
-                tool_input,
-                action,
-                resource_kind,
-                resource_id,
-                facts,
-            )?;
-            cmd_check(&CheckArgs {
-                ledger,
-                chain,
-                actor_key,
-                source,
-                now,
-                require_existing_ledger,
-                revocations,
-                witness,
-            })
-        }
+        Commands::Check(args) => run_check_cli(args),
         Commands::Audit {
             ledger,
             actor_key,
@@ -365,56 +268,6 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             expected_checkpoint.as_deref(),
         ),
     }
-}
-
-fn resolve_check_source(
-    policy_map: Option<PathBuf>,
-    tool_name: Option<String>,
-    tool_input: String,
-    action: Option<String>,
-    resource_kind: Option<String>,
-    resource_id: Option<String>,
-    facts: String,
-) -> Result<CheckSource, String> {
-    match (policy_map, tool_name) {
-        (Some(policy_map), Some(tool_name)) => Ok(CheckSource::PolicyMap {
-            policy_map,
-            tool_name,
-            tool_input,
-        }),
-        (None, None) => Ok(CheckSource::Direct {
-            action: action.ok_or_else(|| "missing --action".to_string())?,
-            resource_kind: resource_kind.ok_or_else(|| "missing --resource-kind".to_string())?,
-            resource_id: resource_id.ok_or_else(|| "missing --resource-id".to_string())?,
-            facts,
-        }),
-        _ => Err("--policy-map and --tool-name must be supplied together".to_string()),
-    }
-}
-
-enum CheckSource {
-    Direct {
-        action: String,
-        resource_kind: String,
-        resource_id: String,
-        facts: String,
-    },
-    PolicyMap {
-        policy_map: PathBuf,
-        tool_name: String,
-        tool_input: String,
-    },
-}
-
-struct CheckArgs {
-    ledger: PathBuf,
-    chain: Vec<PathBuf>,
-    actor_key: String,
-    source: CheckSource,
-    now: String,
-    require_existing_ledger: bool,
-    revocations: Vec<PathBuf>,
-    witness: WitnessMode,
 }
 
 #[expect(
@@ -554,145 +407,6 @@ fn verify_with_clock(
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
-    validate_witness_mode(args.witness)?;
-    let actor_key = KeyId::parse(&args.actor_key)
-        .map_err(|err| format!("invalid --actor-key '{}': {err}", args.actor_key))?;
-    let now = parse_rfc3339_utc(&args.now)
-        .map_err(|err| format!("invalid --now '{}': {err}", args.now))?;
-
-    let (request, facts) = match &args.source {
-        CheckSource::Direct {
-            action,
-            resource_kind,
-            resource_id,
-            facts,
-        } => {
-            let parsed_facts = parse_facts_arg(facts)?;
-            let req = ActionRequest {
-                actor_key,
-                action: action.clone(),
-                resource_kind: resource_kind.clone(),
-                resource_id: resource_id.clone(),
-            };
-            (req, parsed_facts)
-        }
-        CheckSource::PolicyMap {
-            policy_map,
-            tool_name,
-            tool_input,
-        } => match resolve_policy_map_request(policy_map, &actor_key, tool_name, tool_input) {
-            Ok(resolved) => resolved,
-            Err(err) => {
-                err.emit_stderr();
-                return Ok(ExitCode::FAILURE);
-            }
-        },
-    };
-
-    let signed = load_signed_mandates(&args.chain)?;
-    let verified =
-        verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-    let extra_revocations =
-        load_and_verify_revocations(&args.revocations).map_err(|err| err.to_string())?;
-
-    let ledger = if args.require_existing_ledger {
-        match SqliteLedger::open_existing(&args.ledger) {
-            Ok(ledger) => ledger,
-            Err(err) => {
-                emit_existing_ledger_open_error(&args.ledger, &err);
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-    } else {
-        SqliteLedger::open(&args.ledger)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", args.ledger.display()))?
-    };
-    let eval_ctx = WitnessedEvalContext {
-        ledger_path: &args.ledger,
-        witness_mode: args.witness,
-        verified: &verified,
-        request: &request,
-        facts: &facts,
-        extra_revocations: &extra_revocations,
-        now,
-    };
-    let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)?;
-
-    match verdict {
-        Verdict::Permit => {
-            let output = json!({
-                "verdict": "permit",
-                "receipt_hash": receipt.receipt_hash.to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::SUCCESS)
-        }
-        Verdict::Deny { reason } => {
-            let output = json!({
-                "verdict": "deny",
-                "reason": reason,
-                "receipt_hash": receipt.receipt_hash.to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::FAILURE)
-        }
-    }
-}
-
-fn load_verify_revocations(
-    revocation_paths: &[PathBuf],
-    ledger_path: Option<&Path>,
-) -> Result<RevocationSnapshot, String> {
-    let mut revocations =
-        load_and_verify_revocations(revocation_paths).map_err(|err| err.to_string())?;
-    if let Some(lp) = ledger_path {
-        let ledger = SqliteLedger::open_read_only(lp)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
-        let stored = ledger
-            .list_stored_revocations()
-            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
-        let freshly_verified =
-            verify_stored_revocations_signatures(&stored).map_err(|err| err.to_string())?;
-        for (revocation_id, verified) in freshly_verified {
-            revocations
-                .insert(verified)
-                .map_err(|err| format!("invalid stored revocation {revocation_id}: {err}"))?;
-        }
-    }
-    Ok(revocations)
-}
-
-fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
-    match err {
-        LedgerError::NotFound(_) => "missing_ledger",
-        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
-            "invalid_ledger"
-        }
-        LedgerError::Witness(_) => "witness_error",
-        LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
-            "storage_error"
-        }
-    }
-}
-
-fn emit_existing_ledger_open_error(path: &Path, err: &LedgerError) {
-    let code = classify_existing_ledger_open_error(err);
-    let message = format!("failed to open ledger '{}': {err}", path.display());
-    let payload = json!({
-        "error": "ledger_open_failed",
-        "code": code,
-        "message": message,
-    });
-    eprintln!("{payload}");
-}
-
 fn load_signed_mandates(paths: &[PathBuf]) -> Result<Vec<SignedMandate>, String> {
     let mut mandates = Vec::with_capacity(paths.len());
     for path in paths {
@@ -726,6 +440,8 @@ pub(crate) fn parse_timestamp_arg(flag: &str, raw: &str) -> Result<i64, String> 
 use crate::sign::{resolve_signer, sign_canonical_with_signer};
 #[cfg(test)]
 use handfest_anchors::MandateSigner;
+#[cfg(test)]
+use handfest_ledger::SqliteLedger;
 
 #[cfg(test)]
 #[path = "main_tests.rs"]

@@ -68,7 +68,7 @@ def test_gate_sequence(base: Path, real: str) -> None:
     chain = f"{bench.mandates}/demo-root.signed.json"
     expected = ["check", "--require-existing-ledger", "--ledger", str(bench.ledger), "--chain", chain, "--actor-key", AGENT, "--action", "git.pr.merge",
                 "--resource-kind", "repo", "--resource-id", "feedback-loop-ai/handfest", "--facts", '{"resource.environment":"staging"}', "--now",
-                "2026-11-28T09:00:00Z"]
+                "2026-11-28T09:00:00Z", "--unpinned"]
     bench.passes(published, (IDS[0],), rules=(one,))
     assert [entry["key"] for entry in bench.home.log() if entry["key"] in ("audit", "verify", "check")] == ["audit", "verify", "check"]
     assert bench.acted("check") == [expected] and bench.acted("audit") == [["audit", "--ledger", str(bench.ledger)]]
@@ -99,7 +99,7 @@ def test_witnessed_first_use(base: Path, real: str) -> None:
     before = snapshot_tree(bench.root)
     found = bench.passes(published, (IDS[0],), rules=(one,))
     call, = bench.acted("check")
-    assert call[:3] == ["check", "--ledger", str(target)] and call[-2:] == ["--witness", "ots"] and "--require-existing-ledger" not in call
+    assert call[:3] == ["check", "--ledger", str(target)] and call[-3:] == ["--unpinned", "--witness", "ots"] and "--require-existing-ledger" not in call
     assert call[call.index("--now") + 1] == "2026-11-28T09:05:00Z" and call.count("--ledger") == 1 and b"never existed here" in found.shown
     found = bench.do(published, (IDS[0],), rules=(one,), answers=[b"NO\n"])
     assert found.refusal == "adoption.consent.missing" and not bench.acted("check"), "lost, unknown or foreign history ends here"

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::AnchorRegistry;
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_http::{
@@ -17,7 +17,8 @@ use handfest_http::{
 };
 use handfest_ledger::SqliteLedger;
 use handfest_pep::{
-    load_signed_mandates_files, load_signed_revocations_files, PepError, RuntimeClock,
+    load_signed_mandates_files, load_signed_revocations_files, resolve_trust_mode, PepError,
+    RuntimeClock, TrustConfigError, TrustFlags, TrustMode,
 };
 
 #[derive(Debug, Parser)]
@@ -58,6 +59,18 @@ struct Cli {
     /// Optional fixed UTC evaluation timestamp in RFC 3339 format (YYYY-MM-DDTHH:MM:SSZ).
     #[arg(long)]
     now: Option<String>,
+
+    /// Trust policy JSON file naming who owns each resource and what evidence an action needs.
+    #[arg(long)]
+    trust_policy: Option<PathBuf>,
+
+    /// Tenant to apply a multi-tenant trust policy for.
+    #[arg(long)]
+    tenant: Option<String>,
+
+    /// Run without a trust policy: no owner binding and no evidence requirement.
+    #[arg(long, default_value_t = false)]
+    unpinned: bool,
 }
 
 /// Typed startup and runtime errors emitted as structured single-line JSON on `stderr`.
@@ -71,6 +84,7 @@ enum StartupError {
     LedgerOpen(String),
     BindFailed(String),
     RuntimeError(String),
+    TrustConfig { code: &'static str, message: String },
 }
 
 impl StartupError {
@@ -84,6 +98,7 @@ impl StartupError {
             Self::LedgerOpen(_) => "ledger_open",
             Self::BindFailed(_) => "bind_failed",
             Self::RuntimeError(_) => "runtime_error",
+            Self::TrustConfig { code, .. } => code,
         }
     }
 
@@ -96,7 +111,8 @@ impl StartupError {
             | Self::PolicyInvalid(msg)
             | Self::LedgerOpen(msg)
             | Self::BindFailed(msg)
-            | Self::RuntimeError(msg) => msg,
+            | Self::RuntimeError(msg)
+            | Self::TrustConfig { message: msg, .. } => msg,
         }
     }
 
@@ -117,6 +133,15 @@ impl fmt::Display for StartupError {
 }
 
 impl std::error::Error for StartupError {}
+
+impl From<TrustConfigError> for StartupError {
+    fn from(err: TrustConfigError) -> Self {
+        Self::TrustConfig {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -168,9 +193,20 @@ fn parse_loopback_bind(raw: &str) -> Result<SocketAddr, StartupError> {
     Ok(addr)
 }
 
+/// The ledger this program decides on. It authenticates every stored revocation with the default
+/// registry, the same selection that verifies the startup files; there is no flag to change it.
+type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
+
 fn build_proxy(
     cli: &Cli,
-) -> Result<HttpProxy<RuntimeClock, SqliteLedger, AutoUpstreamTransport>, StartupError> {
+) -> Result<HttpProxy<RuntimeClock, HostLedger, AutoUpstreamTransport>, StartupError> {
+    // First of all, so that a refusal opens no ledger, starts no listener and loads no credential.
+    let trust = resolve_trust_mode(&TrustFlags {
+        trust_policy: cli.trust_policy.clone(),
+        tenant: cli.tenant.clone(),
+        unpinned: cli.unpinned,
+    })?;
+
     if cli.timeout_secs == 0 {
         return Err(StartupError::CliArgs(
             "--timeout-secs must be >= 1".to_string(),
@@ -207,12 +243,14 @@ fn build_proxy(
         ))
     })?;
 
-    let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        StartupError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
-    })?;
+    let ledger = SqliteLedger::open(&cli.ledger)
+        .map_err(|err| {
+            StartupError::LedgerOpen(format!(
+                "failed to open ledger '{}': {err}",
+                cli.ledger.display()
+            ))
+        })?
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
     let transport = AutoUpstreamTransport::with_timeout_secs(cli.timeout_secs)
         .map_err(|err| StartupError::CliArgs(err.to_string()))?;
@@ -226,6 +264,10 @@ fn build_proxy(
         transport,
     )
     .map(|proxy| proxy.with_revocations(verified_revocations))
+    .map(|proxy| match trust {
+        TrustMode::Unpinned => proxy,
+        TrustMode::Pinned(binding) => proxy.with_trust_policy(binding),
+    })
     .map_err(|err| match err {
         HttpProxyError::Policy(policy_err) => {
             StartupError::PolicyInvalid(format!("failed to initialize HTTP proxy: {policy_err}"))
@@ -269,6 +311,10 @@ mod tests {
             (StartupError::LedgerOpen("locked".into()), "ledger_open"),
             (StartupError::BindFailed("in use".into()), "bind_failed"),
             (StartupError::RuntimeError("boom".into()), "runtime_error"),
+            (
+                StartupError::from(TrustConfigError::ChoiceMissing),
+                "trust_choice_missing",
+            ),
         ];
         for (err, expected_code) in cases {
             let line = err.to_json_line();
@@ -409,6 +455,9 @@ mod tests {
                 revocations: Vec::new(),
                 timeout_secs: 5,
                 now: None,
+                trust_policy: None,
+                tenant: None,
+                unpinned: true,
             }
         }
     }

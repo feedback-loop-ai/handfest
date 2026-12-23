@@ -21,8 +21,8 @@ use handfest_anchors::{
     format_fido2_ed25519_key_id, openpgp_ed25519_key_id, piv_ed25519_key_id, sign_mandate_with,
     signing_payload, verify_ed25519, verify_fido2_ed25519, verify_openpgp_ed25519,
     verify_piv_ed25519, verify_revocation_ed25519, verify_ssh_sk_ed25519, verify_webauthn_p256,
-    AnchorError, CommandOutput, CommandRunner, Ed25519Keypair, Fido2AssertionEnvelope,
-    HostPlatform, SignedMandate, WebauthnBridge, WebauthnP256Credential,
+    AnchorError, AnchorRevocationAuthenticator, CommandOutput, CommandRunner, Ed25519Keypair,
+    Fido2AssertionEnvelope, HostPlatform, SignedMandate, WebauthnBridge, WebauthnP256Credential,
     WebauthnP256CredentialFile, WebauthnP256Signer, DEFAULT_FIDO2_RP_ID,
     DEFAULT_MACOS_BIOMETRIC_HELPER, FIDO2_FLAG_UP, MIN_AUTH_DATA_LEN, SSHSIG_NAMESPACE,
     SSH_SK_ED25519_SCHEME, SSH_SK_ED25519_SSH_TYPE,
@@ -585,7 +585,9 @@ fn bench_ledger_revocations(
     out: &mut Vec<BenchRow>,
 ) {
     let rev_path = dir.path().join("rev.sqlite");
-    let mut rev_ledger = SqliteLedger::open(&rev_path).expect("open rev ledger");
+    let mut rev_ledger = SqliteLedger::open(&rev_path)
+        .expect("open rev ledger")
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let root_kp = keypair_from_seed(10);
     let from_ts = ts("2026-11-24T00:00:00Z");
     let until_ts = ts("2026-12-01T00:00:00Z");

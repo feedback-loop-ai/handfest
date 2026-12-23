@@ -1,0 +1,13 @@
+{
+  "schema": "handfest.trust-policy/v1",
+  "tenancy": "single",
+  "rules": [
+    {
+      "resource_kind": "repo",
+      "resource_pattern": "feedback-loop-ai/*",
+      "actions": ["git.pr.merge"],
+      "owners": ["ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc"],
+      "require": []
+    }
+  ]
+}

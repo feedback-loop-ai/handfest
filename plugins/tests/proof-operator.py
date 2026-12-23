@@ -803,7 +803,8 @@ class Stage(World):
                        **{client: readme_block(client) for client in ("codex", "dsh")}}
         self.turns, self.table = itertools.cycle(("guide", "codex", "dsh")), None
         root, project = self.bench.root, self.bench.project
-        (root / "claude-write-policy-map.json").write_text("{}\n")
+        for name in ("claude-write-policy-map.json", "trust-policy.json"):
+            (root / name).write_text("{}\n")
         for name in ("live-fs", "claude-write"):
             (root / "mandates" / f"{name}.signed.json").write_text("{}\n")
         self.edited, self.settings = self.at("edited.json"), project / ".claude" / "settings.json"

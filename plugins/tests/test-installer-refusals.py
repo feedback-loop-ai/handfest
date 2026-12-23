@@ -81,7 +81,7 @@ def test_t008_compatibility_modes_and_refusals() -> None:
         assert stat.S_IMODE(os.lstat(custom / "hooks" / "pre-tool-use.sh").st_mode) == 0o755
         modes = {path.name: stat.S_IMODE(os.lstat(path).st_mode) for path in (custom / "templates").iterdir()}
         assert modes == dict.fromkeys(("agy-mcp.json", "claude-mcp.json", "claude-settings.json", "codex-config.toml", "dsh-mcp.json",
-                                       "policy-map.example.json", "handfest-approver.service"), 0o644)
+                                       "policy-map.example.json", "trust-policy.example.json", "handfest-approver.service"), 0o644)
 
         # Repeat install after editing policy-map.json and writing profile.json
         edited_policy = '{"tools":{"custom_edited":true}}\n'

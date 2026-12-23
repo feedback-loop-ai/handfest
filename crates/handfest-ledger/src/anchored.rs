@@ -26,6 +26,9 @@ use crate::{
     TransactionalLedger,
 };
 
+#[path = "anchored_trust.rs"]
+mod trust;
+
 #[derive(Debug)]
 enum CheckpointStorage {
     InMemory(Vec<StoredCheckpoint>),
@@ -197,49 +200,15 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
             |load_pre_hashes| {
                 load_and_validate_existing_for_write(storage, active_policy, load_pre_hashes)
             },
-            |mut pre_state, verdict, receipt, _load_post_hashes| {
-                if *verdict != Verdict::Permit {
-                    return Ok(None);
-                }
-
-                pre_state
-                    .pre_hashes
-                    .receipt_hashes
-                    .push(*receipt.receipt_hash.as_bytes());
-                let receipt_seq = u64::try_from(pre_state.pre_hashes.receipt_hashes.len())
-                    .map_err(|_| LedgerError::Integrity("receipt_seq overflow".to_string()))?;
-                pre_state.pre_hashes.last_permit_seq = Some(receipt_seq);
-
-                let should_anchor = match active_policy {
-                    WitnessPolicy::Disabled => false,
-                    WitnessPolicy::SyncStrict => true,
-                    WitnessPolicy::BatchEvery {
-                        every_n_receipts, ..
-                    } => {
-                        let last_seq = pre_state
-                            .existing
-                            .last()
-                            .map_or(0, |r| r.checkpoint.receipt_seq);
-                        let delta = receipt_seq.checked_sub(last_seq).ok_or_else(|| {
-                            LedgerError::Integrity(format!(
-                                "ledger rollback detected under BatchEvery: local receipt_seq {receipt_seq} < last anchored receipt_seq {last_seq}"
-                            ))
-                        })?;
-                        delta >= every_n_receipts
-                    }
-                };
-
-                if should_anchor {
-                    Ok(Some(anchor_with_validated_existing(
-                        storage,
-                        witness,
-                        &pre_state.existing,
-                        &pre_state.pre_hashes,
-                        receipt.timestamp,
-                    )?))
-                } else {
-                    Ok(None)
-                }
+            |pre_state, verdict, receipt, _load_post_hashes| {
+                stage_permit_checkpoint(
+                    storage,
+                    witness,
+                    active_policy,
+                    pre_state,
+                    verdict,
+                    receipt,
+                )
             },
         )?;
 
@@ -404,7 +373,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReadSnapshotLedger for Anchor
 /// `sidecar_path` against `ledger`'s verified receipt/revocation hash chains and `registry`.
 ///
 /// Acquires the ledger's synchronized read lock FIRST ([`ReadSnapshotLedger::with_read_snapshot`])
-/// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock.
+/// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock. Structural:
+/// stored revocation signatures are not checked.
 pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
     ledger: &L,
     sidecar_path: &Path,
@@ -433,8 +403,11 @@ pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
 /// Atomically captures a single consistent [`AuditSnapshot`] from `ledger` while holding SQLite's
 /// `SHARED` read lock, reads `sidecar_path` INSIDE that open read transaction, and verifies all
 /// persisted witness checkpoints against that exact snapshot.
-pub fn verify_audit_snapshot_with_witness(
-    ledger: &SqliteLedger,
+///
+/// Structural: checkpoints attest history, not signatures, and stored revocation signatures are not
+/// checked here.
+pub fn verify_audit_snapshot_with_witness<A>(
+    ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
     sidecar_path: &Path,
     registry: &WitnessRegistry,
@@ -646,6 +619,59 @@ fn verify_policy_tail_coverage(
             }
             Ok(())
         }
+    }
+}
+
+/// Pre-commit step of an evaluation: anchors a permit when `active_policy` makes a checkpoint due.
+fn stage_permit_checkpoint<W: CheckpointWitness>(
+    storage: &CheckpointStorage,
+    witness: &W,
+    active_policy: WitnessPolicy,
+    mut pre_state: PreWriteState,
+    verdict: &Verdict,
+    receipt: &DecisionReceipt,
+) -> Result<Option<StagedCheckpointWrite>, LedgerError> {
+    if *verdict != Verdict::Permit {
+        return Ok(None);
+    }
+
+    pre_state
+        .pre_hashes
+        .receipt_hashes
+        .push(*receipt.receipt_hash.as_bytes());
+    let receipt_seq = u64::try_from(pre_state.pre_hashes.receipt_hashes.len())
+        .map_err(|_| LedgerError::Integrity("receipt_seq overflow".to_string()))?;
+    pre_state.pre_hashes.last_permit_seq = Some(receipt_seq);
+
+    let should_anchor = match active_policy {
+        WitnessPolicy::Disabled => false,
+        WitnessPolicy::SyncStrict => true,
+        WitnessPolicy::BatchEvery {
+            every_n_receipts, ..
+        } => {
+            let last_seq = pre_state
+                .existing
+                .last()
+                .map_or(0, |r| r.checkpoint.receipt_seq);
+            let delta = receipt_seq.checked_sub(last_seq).ok_or_else(|| {
+                LedgerError::Integrity(format!(
+                    "ledger rollback detected under BatchEvery: local receipt_seq {receipt_seq} < last anchored receipt_seq {last_seq}"
+                ))
+            })?;
+            delta >= every_n_receipts
+        }
+    };
+
+    if should_anchor {
+        Ok(Some(anchor_with_validated_existing(
+            storage,
+            witness,
+            &pre_state.existing,
+            &pre_state.pre_hashes,
+            receipt.timestamp,
+        )?))
+    } else {
+        Ok(None)
     }
 }
 

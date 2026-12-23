@@ -123,6 +123,7 @@ def test_t006_selection_escaping_and_provisioning(handfest_bin: str) -> None:
                 assert t[name]["chain"] == f"{expected}/mandates/root.signed.json"
                 assert t[name]["ledger"] == f"{expected}/state/handfest-ledger.sqlite"
                 assert t[name]["policy"] == f"{expected}/policy-map.json"
+                assert t[name]["trust"] == f"{expected}/trust-policy.json" and not Path(expected, "trust-policy.json").exists()
             assert t["claude-settings.json"]["hook_argv"] == [f"{expected}/hooks/pre-tool-use.sh"]
             assert t["handfest-approver.service"]["socket"] == f"{expected}/state/approver.sock"
             assert t["handfest-approver.service"]["signer"] == f"{expected}/human.key.json"
@@ -330,7 +331,7 @@ def test_published_handoff(handfest_bin: str) -> None:
 
 
 def check_qoder_slots(guide: str) -> None:
-    """The five published Qoder slots fill one exact proxy vector, and each decoy changes it."""
+    """The six published Qoder slots fill one exact proxy vector, and each decoy changes it."""
     qoder, = [json.loads(text) for text in re.findall(r"```json\n(.*?)^```$", guide, re.M | re.S) if "staging-fs-handfest" in text]
     entry, slots = qoder["mcpServers"]["staging-fs-handfest"], dict(re.findall(r'^- `"(<SELECTED_[A-Z_]+>)"` -> `"([^"]+)"`', guide, re.M))
     values = {"$mandates_dir": "/h/mandates", "$ledger_path": "/h/state/handfest-ledger.sqlite", "$agent_key_id": REVIEWED_AGENT, "$handfest_home": "/h",

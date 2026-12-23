@@ -15,6 +15,7 @@ mod clock;
 mod engine;
 mod error;
 mod secret;
+mod trust;
 
 pub use chain::{
     load_signed_mandates_files, load_signed_revocations_files, parse_signed_mandate_json,
@@ -32,3 +33,4 @@ pub use secret::{
     decode_credential_source, is_valid_env_var_name, validate_absolute_clean_path,
     CredentialSource, SecretError, SecretString,
 };
+pub use trust::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};

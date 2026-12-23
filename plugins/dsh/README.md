@@ -37,9 +37,13 @@ This plugin wraps upstream MCP servers in `dsh` behind the direct packaged `hand
    handfest_check_sources dsh &&
    handfest_verified_chain 1 --chain root.signed.json --chain-id "$reviewed_root_id" &&
    handfest_check_placement "${writable_roots[@]}" -- mcp "$client_path" "$handfest_mcp_bin" -- "${private_files[@]}" &&
-   expected_proxy=(handfest-mcp --chain "${handfest_published[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" --policy-map "$policy_map_path" -- npx -y @modelcontextprotocol/server-github)
+   expected_proxy=(handfest-mcp --chain "${handfest_published[@]}" --ledger "$ledger_path" --actor-key "$agent_key_id" --policy-map "$policy_map_path" --trust-policy "$handfest_home/trust-policy.json" -- npx -y @modelcontextprotocol/server-github)
    ```
+   `"$handfest_home/trust-policy.json"` is your [trust policy](../../docs/reference/trust-policy.md), which names the owner of each resource. [Section 5](../../docs/guides/quickstart.md#write-a-trust-policy) publishes it. `handfest-mcp` refuses to start without it, and the installer never writes it. The alternative, `--unpinned`, checks neither the owner of a resource nor the evidence of a signature.
+
    Replace the **entire** `"ed25519:<agent-public-key-hex>"` value with `"$agent_key_id"`. Another upstream or a longer chain needs its own reviewed vector, with the chain files in root-to-leaf order and every argument after `--`. The vector is for comparison only. Never run it to test the configuration. Keep credential values out of project files.
+
+Installed templates are copies. After an update rebuild the binaries, refresh the installation as the onboarding section shows, add the `--trust-policy` lines to a configuration that you saved earlier and adopt it again.
 
 ## Out-of-Band Kill Switch & Audit
 

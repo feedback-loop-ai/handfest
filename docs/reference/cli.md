@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`), except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`), with the trust policy options (`--trust-policy`, `--tenant`, `--unpinned`) added since by HF-108, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -155,11 +155,34 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `--by-name <NAME>` — revoking actor display name (inferred or defaults to signer `KeyId`).
 * `<SIGNER_FLAG>` — one of the 6 shared signer interfaces.
 * `--valid-from <TS>` (default: `--effective`), `--valid-until <TS>` (default: `9999-12-31T23:59:59Z`), `--anchor-id <ID>`.
-* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger.
+* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger. Records already stored are not authenticated.
 * `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>` (refuses to overwrite ledger or sidecar files).
 * `--witness <none|ots>` — external checkpoint witness backend (default: `none`; `ots` requires `--ledger` and `--features witness-ots`).
 * **Stdout:** With `--out`, prints a JSON recording summary (`{"recorded_in_ledger":true|false,"revocation_id":"sha256:...","status":"revoked"}`); without `--out`, prints the full `SignedRevocation` JSON envelope.
 * **Exit codes:** `0` on success; `1` on error.
+
+#### A ledger refused because of a stored revocation
+
+`handfest check`, `handfest-mcp`, `handfest-http` and `handfest-exec` authenticate every stored revocation with the default registry before each decision and early denial, and before a tool listing that offers any tool. They have no flag to choose another verifier or to skip one. If a record fails, nothing is decided, recorded or charged, whether or not the record concerns the request. The refusal names the record:
+
+```text
+error: ledger evaluation failed: ledger integrity error: stored revocation sha256:<id> at seq <n> failed authentication: <reason>
+```
+
+`handfest verify --ledger`, `handfest audit` and `handfest init` refuse the same ledger as `stored revocation sha256:<id> failed cryptographic verification: <reason>`. The structural reads of the library still work on it. See [authentication of stored revocations](revocation-authentication.md).
+
+`handfest revoke --ledger` checks its own new signature, but it does not authenticate the records already stored. Recording another revocation therefore succeeds and does not unblock the ledger. A denial recorded because no mandate chain is available reads no stored revocation, so it still appends a receipt.
+
+**What an operator can do, in this order:**
+
+1. Keep the database and the signed files as evidence. `handfest audit` refuses the ledger and names the record.
+2. If the cause is a wrong or missing verifier, or a key scheme that the installed version lacks, run a version with the right one. Nothing in the ledger needs to change.
+3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since.
+4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** Record them all again, and consider revoking and reissuing the affected grants.
+
+There is no command that repairs a record or deletes it.
+
+**A running host.** `handfest-mcp` and `handfest-http` answer the first request that meets the record with an error (`-32603`, or `500` with `ledger_error`) and then exit with a failure. A restart succeeds, and the program exits again at the next enforcing request, until the ledger or the verifier is changed. One bad record therefore stops the whole host, for every grant and every caller. `handfest-exec` runs once per command and refuses each one.
 
 ### `handfest preview-revocation`
 
@@ -199,7 +222,7 @@ Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures
 * `--now <TS>` — optional UTC timestamp used strictly to evaluate revocation timing (`effective_at <= now` and revocation proof `valid_from <= now`; defaults to current UTC time when revocations are present). Because `verify` does not check whether `now` falls inside each mandate's `[valid_from, valid_until)` proof window or `WHERE context.time` predicates, it can report `verified` for an expired envelope; use `handfest check` (or a PEP) to evaluate current authorization.
 * **Exit codes:** `0` if structurally valid, narrowed, and unrevoked at `--now`; `1` on any signature, narrowing, or revocation failure.
 
-### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) [OPTIONS]`
+### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
 * `--ledger <PATH>` — SQLite ledger path.
 * `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last).
@@ -207,6 +230,10 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
 * `--now <TS>` — explicit RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
 * **Direct mode** (mutually exclusive with `--policy-map`): `--action <ACTION>`, `--resource-kind <KIND>`, `--resource-id <ID>`, optional `--facts <JSON_OR_FILE>` (default `"{}"`).
 * **Policy-map mode** (shared schema with `handfest-mcp`): `--policy-map <PATH>`, `--tool-name <NAME>`, optional `--tool-input <JSON_OR_MINUS>` (`"-"` reads raw UTF-8 JSON from `stdin`; default `"{}"`).
+* Trust choice, **exactly one** required:
+  * `--trust-policy <PATH>` — apply the [trust policy](trust-policy.md) in this JSON file, with `--tenant <ID>` if it is multi-tenant.
+  * `--unpinned` — run without one: no owner binding and no evidence requirement.
+  * Neither, both or an unusable policy prints `{"error":"trust_config_failed","code":"...","message":"..."}` on `stderr` before the ledger is opened. See the [startup codes](trust-policy.md#startup-codes).
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
@@ -248,7 +275,7 @@ handfest-approver --socket <PATH> <SIGNER_FLAG> [OPTIONS]
 Drop-in fail-closed MCP stdio JSON-RPC 2.0 proxy with automatic fd-bound chain hot-reload.
 
 ```text
-handfest-mcp --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map <PATH> [OPTIONS] -- <UPSTREAM_CMD> [ARGS...]
+handfest-mcp --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map <PATH> (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS] -- <UPSTREAM_CMD> [ARGS...]
 ```
 
 | Flag | Default | Description |
@@ -257,12 +284,15 @@ handfest-mcp --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map
 | `--ledger <PATH>` | *(required)* | SQLite receipt & quota ledger path |
 | `--actor-key <KEY_ID>` | *(required)* | Concrete requesting actor `KeyId` |
 | `--policy-map <PATH>` | *(required)* | `ToolPolicyMap` JSON file |
+| `--trust-policy <PATH>` | *(one of these two is required)* | [Trust policy](trust-policy.md) JSON file applied to every decision |
+| `--unpinned` | *(one of these two is required)* | Run without a trust policy: no owner binding and no evidence requirement |
+| `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
 | `-- <UPSTREAM_CMD>...` | *(required)* | Upstream MCP server executable and arguments |
 
 * **Wire errors:** Denied `tools/call` returns JSON-RPC error `-32001` with `receipt_hash`; parse/protocol/internal errors return `-32700`, `-32600`, `-32601`, or `-32603`.
-* **Startup/runtime errors:** Single-line JSON on `stderr`: `{"error":"startup_failed","code":"cli_args|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|upstream_spawn|runtime_error","message":"..."}`.
+* **Startup/runtime errors:** Single-line JSON on `stderr`: `{"error":"startup_failed","code":"cli_args|trust_choice_missing|trust_choice_conflict|trust_tenant_forbidden|trust_tenant_invalid|trust_policy_unreadable|trust_policy_too_large|trust_policy_version|trust_policy_invalid|trust_tenant_required|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|upstream_spawn|runtime_error","message":"..."}`.
 * **Exit codes:** `0` on clean session EOF; `1` on startup or fatal runtime/transport error.
 
 ---
@@ -272,7 +302,7 @@ handfest-mcp --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map
 Fail-closed, shell-free CLI Policy Enforcement Point spawning allowlisted binaries directly via `std::process::Command` with `.env_clear()` (no shell) and buffering output until child exit.
 
 ```text
-handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map <PATH> --command <NAME> [OPTIONS] -- [CALLER_ARGS...]
+handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-map <PATH> --command <NAME> (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS] -- [CALLER_ARGS...]
 ```
 
 | Flag | Default | Description |
@@ -282,6 +312,9 @@ handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-ma
 | `--actor-key <KEY_ID>` | *(required)* | Concrete requesting actor `KeyId` |
 | `--policy-map <PATH>` | *(required)* | `CliPolicyMap` JSON file |
 | `--command <NAME>` | *(required)* | Logical command name defined in `CliPolicyMap` |
+| `--trust-policy <PATH>` | *(one of these two is required)* | [Trust policy](trust-policy.md) JSON file applied to every decision |
+| `--unpinned` | *(one of these two is required)* | Run without a trust policy: no owner binding and no evidence requirement |
+| `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
 | `-- [CALLER_ARGS...]` | *(empty)* | Caller flags passed strictly after `--` |
@@ -289,7 +322,7 @@ handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-ma
 * **Outputs & exit codes:**
   * On `Permit`: buffers child `stdout`/`stderr` until the wrapped binary exits, relays them verbatim, and exits with the wrapped binary's exit code (`0..=255` directly; Unix signal termination mapped to `128 + signal`, e.g. `SIGTERM` → `143`; fallback exit code `1` if the child exit status is unavailable or unrepresentable as a `u8`).
   * On `Deny`: writes structured denial JSON (`reason`, `receipt_hash`) to `stderr` without executing the target binary and exits `1`.
-  * On startup/config/secret/exec error: writes single-line JSON `{"error":"exec_error","code":"cli_args|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|secret_load|exec_failed|runtime_error","message":"..."}` to `stderr` and exits `1`.
+  * On startup/config/secret/exec error: writes single-line JSON `{"error":"exec_error","code":"cli_args|trust_choice_missing|trust_choice_conflict|trust_tenant_forbidden|trust_tenant_invalid|trust_policy_unreadable|trust_policy_too_large|trust_policy_version|trust_policy_invalid|trust_tenant_required|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|secret_load|exec_failed|runtime_error","message":"..."}` to `stderr` and exits `1`.
 
 ---
 
@@ -298,7 +331,7 @@ handfest-exec --chain <FILE>... --ledger <PATH> --actor-key <KEY_ID> --policy-ma
 Fail-closed, loopback-only HTTP/1.1 REST proxy with typed fact extraction and credential injection.
 
 ```text
-handfest-http --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --policy-map <PATH> [OPTIONS]
+handfest-http --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --policy-map <PATH> (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]
 ```
 
 | Flag | Default | Description |
@@ -308,10 +341,13 @@ handfest-http --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --policy-ma
 | `--chain <FILE>...` | *(required)* | Ordered signed mandate JSON files |
 | `--actor-key <KEY_ID>` | *(required)* | Concrete requesting actor `KeyId` |
 | `--policy-map <PATH>` | *(required)* | `HttpPolicyMap` JSON file |
+| `--trust-policy <PATH>` | *(one of these two is required)* | [Trust policy](trust-policy.md) JSON file applied to every decision |
+| `--unpinned` | *(one of these two is required)* | Run without a trust policy: no owner binding and no evidence requirement |
+| `--tenant <ID>` | *(none)* | Tenant to apply a multi-tenant trust policy for |
 | `--revocation <PATH>` | *(none)* | Extra signed revocation JSON files (repeatable) |
 | `--timeout-secs <N>` | `30` | Upstream connect/request timeout in seconds (must be `>= 1`) |
 | `--now <TS>` | *(system UTC clock)* | Optional fixed RFC 3339 UTC timestamp |
 
 * **HTTP responses:** `Permit` relays the upstream response; `Deny` returns HTTP `403` JSON with `reason` and `receipt_hash` without contacting upstream; HTTP/1.1 framing, method, size, and version refusals return `400` (Bad Request), `405` (Method Not Allowed), `413` (Payload Too Large), `431` (Request Header Fields Too Large), or `505` (HTTP Version Not Supported); credential/ledger/internal proxy errors return `500`; upstream transport failures return `502`.
-* **Startup/runtime errors:** Single-line JSON on `stderr`: `{"error":"startup_failed","code":"cli_args|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|bind_failed|runtime_error","message":"..."}`.
+* **Startup/runtime errors:** Single-line JSON on `stderr`: `{"error":"startup_failed","code":"cli_args|trust_choice_missing|trust_choice_conflict|trust_tenant_forbidden|trust_tenant_invalid|trust_policy_unreadable|trust_policy_too_large|trust_policy_version|trust_policy_invalid|trust_tenant_required|chain_io|chain_invalid|policy_io|policy_invalid|ledger_open|bind_failed|runtime_error","message":"..."}`.
 * **Exit codes:** `0` on clean exit; `1` on startup or fatal listener error.

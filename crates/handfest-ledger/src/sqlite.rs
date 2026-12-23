@@ -11,10 +11,9 @@ use handfest_core::gate::{
     RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::revocation::RevocationId;
+use handfest_core::revocation_auth::{NoRevocationAuthenticator, RevocationAuthenticator};
 use handfest_core::Verdict;
-use rusqlite::{
-    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::audit::{
     collect_verified_chain_hashes_in_conn, run_audit_tx, run_full_audit_tx, run_full_audit_tx_with,
@@ -26,13 +25,20 @@ use crate::preflight_open::{
     map_open_existing_error, map_read_only_canonicalize_error, validate_file_path,
 };
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
-use crate::revocations::{record_revocation_tx, verify_and_load_revocations};
+use crate::revocations::{
+    load_authenticated_revocations, record_revocation_tx, verify_and_load_revocations,
+};
 use crate::schema::{initialize_or_verify_schema, verify_existing_schema, verify_schema_integrity};
+use crate::sqlite_rows::{insert_receipt, load_latest_receipt_hash};
 use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, AuditSnapshot,
     LedgerChainHashes, LedgerError, ReadSnapshotLedger, ReceiptLedger, StoredRevocation,
     TrackRecord, TransactionalLedger,
 };
+
+#[path = "sqlite_eval.rs"]
+mod eval;
+use eval::evaluate_in_transaction;
 
 const BUSY_TIMEOUT_MS: u64 = 5_000;
 pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
@@ -43,21 +49,27 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// Uses standard SQLite rollback-journal mode (`PRAGMA journal_mode = DELETE`,
 /// `PRAGMA synchronous = FULL`) so read-only auditing works natively on `0444` files in `0555`
 /// directories and across concurrent OS processes with zero `-wal`/`-shm` sidecars.
-pub struct SqliteLedger {
+///
+/// `A` says who verifies stored revocation signatures. Every constructor returns the default,
+/// [`NoRevocationAuthenticator`]: such a ledger records and audits, and decides while it holds no
+/// revocation, but refuses every enforcing operation once one is stored. Attach a verifier with
+/// [`Self::with_revocation_authenticator`] to enforce against stored revocations.
+pub struct SqliteLedger<A = NoRevocationAuthenticator> {
     // Field order matters: `conn` drops before `_handle_guard` so the in-process handle entry,
     // active-writer count, and any deferred raw header fds remain registered until SQLite finishes
     // closing the connection and releasing POSIX locks.
     conn: Connection,
     _handle_guard: Option<ActiveHandleGuard>,
+    authenticator: A,
 }
 
-impl fmt::Debug for SqliteLedger {
+impl<A> fmt::Debug for SqliteLedger<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SqliteLedger").finish_non_exhaustive()
     }
 }
 
-impl SqliteLedger {
+impl SqliteLedger<NoRevocationAuthenticator> {
     /// Opens (or creates) a rollback-journal SQLite ledger at `path`.
     ///
     /// Rejects empty or `":memory:"` paths (use [`Self::open_in_memory`] for ephemeral execution),
@@ -106,6 +118,7 @@ impl SqliteLedger {
         let ledger = Self {
             conn,
             _handle_guard: Some(handle_guard),
+            authenticator: NoRevocationAuthenticator,
         };
         ledger
             .conn
@@ -143,6 +156,7 @@ impl SqliteLedger {
         let mut ledger = Self {
             conn,
             _handle_guard: handle_guard,
+            authenticator: NoRevocationAuthenticator,
         };
         ledger
             .conn
@@ -171,116 +185,22 @@ impl SqliteLedger {
         }
         Ok(ledger)
     }
+}
 
-    /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize`,
-    /// persists the hash-chained `DecisionReceipt`, and on `Permit` increments quotas across
-    /// every `MandateId` in `chain`.
-    pub fn evaluate_and_record(
-        &mut self,
-        chain: &[VerifiedMandate],
-        request: &ActionRequest,
-        facts: &VerifiedFacts,
-        now: i64,
-    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
-        self.evaluate_and_record_with_revocations(
-            chain,
-            request,
-            facts,
-            &RevocationSnapshot::new(),
-            now,
-        )
-    }
-
-    /// Atomically loads persisted revocations (verifying their integrity), merges
-    /// `extra_revocations`, loads prior quotas, evaluates `chain` via
-    /// `handfest_core::gate::authorize_with_revocations`, persists the hash-chained
-    /// `DecisionReceipt`, and on `Permit` increments quotas across every `MandateId` in `chain`.
-    pub fn evaluate_and_record_with_revocations(
-        &mut self,
-        chain: &[VerifiedMandate],
-        request: &ActionRequest,
-        facts: &VerifiedFacts,
-        extra_revocations: &RevocationSnapshot,
-        now: i64,
-    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
-        self.evaluate_and_record_atomic(
-            AtomicEvalRequest {
-                chain,
-                request,
-                facts,
-                extra_revocations,
-                now,
-            },
-            |_| Ok(()),
-            |(), _, _, _| Ok(()),
-        )
-        .map(|(res, ())| res)
-    }
-
-    /// Executes [`Self::evaluate_and_record_with_revocations`] inside a `BEGIN EXCLUSIVE`
-    /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
-    /// committing. Drops `G` inside the exclusive lock if `COMMIT` fails.
-    pub fn evaluate_and_record_atomic<P, G, FPre, FPost>(
-        &mut self,
-        eval: AtomicEvalRequest<'_>,
-        before_insert: FPre,
-        before_commit: FPost,
-    ) -> Result<((Verdict, DecisionReceipt), G), LedgerError>
-    where
-        FPre: FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<P, LedgerError>,
-        FPost: FnOnce(
-            P,
-            &Verdict,
-            &DecisionReceipt,
-            &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
-        ) -> Result<G, LedgerError>,
-    {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-
-        verify_schema_integrity(&tx)?;
-        let load_hashes = || collect_verified_chain_hashes_in_conn(&tx);
-        let pre_state = before_insert(&load_hashes)?;
-
-        let prev_receipt_hash = load_latest_receipt_hash(&tx)?;
-        let chain_ids: Vec<MandateId> = eval.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
-        let usage = load_quota_snapshot(&tx, &chain_ids)?;
-        let (_, mut revocations) = verify_and_load_revocations(&tx)?;
-        revocations.extend_from(eval.extra_revocations);
-
-        let (verdict, receipt) = authorize_with_revocations(
-            eval.chain,
-            eval.request,
-            eval.facts,
-            &usage,
-            &revocations,
-            eval.now,
-            prev_receipt_hash,
-        );
-
-        let quota_updates = if verdict == Verdict::Permit {
-            Some(compute_quota_updates(
-                eval.chain, &chain_ids, eval.facts, &usage,
-            )?)
-        } else {
-            None
-        };
-
-        insert_receipt(
-            &tx,
-            &receipt,
-            &eval.request.resource_kind,
-            &eval.request.resource_id,
-        )?;
-
-        if let Some(updates) = quota_updates {
-            apply_quota_updates(&tx, &updates)?;
+/// Operations that do not depend on a verifier. The reads and audits here are structural: they
+/// check encoding, ordering and the unkeyed hash chain, and do not verify stored revocation
+/// signatures. They keep working on a ledger that the enforcing operations refuse.
+impl<A> SqliteLedger<A> {
+    /// Replaces the verifier that enforcing operations use for stored revocation signatures.
+    pub fn with_revocation_authenticator<B: RevocationAuthenticator>(
+        self,
+        authenticator: B,
+    ) -> SqliteLedger<B> {
+        SqliteLedger {
+            conn: self.conn,
+            _handle_guard: self._handle_guard,
+            authenticator,
         }
-
-        let guard = before_commit(pre_state, &verdict, &receipt, &load_hashes)?;
-        let guard = commit_tx_or_rollback_guard(tx, guard)?;
-        Ok(((verdict, receipt), guard))
     }
 
     /// Atomically persists a verified revocation into the tamper-evident `revocations` hash chain
@@ -324,22 +244,12 @@ impl SqliteLedger {
         Ok((revocation_id, guard))
     }
 
-    /// Loads and integrity-verifies all persisted revocations as a [`RevocationSnapshot`] inside
-    /// a single read transaction.
-    pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
-        let tx = self.conn.unchecked_transaction()?;
-        verify_schema_integrity(&tx)?;
-        let (_, snapshot) = verify_and_load_revocations(&tx)?;
-        tx.commit()?;
-        Ok(snapshot)
-    }
-
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records inside a single
-    /// read transaction.
+    /// read transaction. Structural: signatures are not checked.
     pub fn list_stored_revocations(&self) -> Result<Vec<StoredRevocation>, LedgerError> {
         let tx = self.conn.unchecked_transaction()?;
         verify_schema_integrity(&tx)?;
-        let (stored, _) = verify_and_load_revocations(&tx)?;
+        let stored = verify_and_load_revocations(&tx)?;
         tx.commit()?;
         Ok(stored)
     }
@@ -347,14 +257,14 @@ impl SqliteLedger {
     /// Verifies receipt `seq` contiguity (`1..=count`), hash-chain continuity from genesis
     /// (`None`) to tip, every `DecisionReceipt` hash, `sqlite_sequence` high-water mark,
     /// `quota_calls` consistency, and `quota_sums` structural validity inside a single read
-    /// transaction.
+    /// transaction. Structural: stored revocation signatures are not checked.
     pub fn verify_integrity(&self) -> Result<usize, LedgerError> {
         self.audit_snapshot(None).map(|(count, _)| count)
     }
 
     /// Atomically builds a pre-gate denial [`DecisionReceipt`] via
     /// `handfest_core::gate::build_denial_receipt`, persists it linked to the current hash-chain
-    /// tip without modifying quotas, and returns the persisted receipt.
+    /// tip without modifying quotas, and returns the persisted receipt. Reads no stored revocations.
     pub fn record_denial(
         &mut self,
         chain_ids: Vec<MandateId>,
@@ -405,10 +315,162 @@ impl SqliteLedger {
         Ok(receipt)
     }
 
-    /// Atomically verifies schema and persisted revocations, merges `extra_revocations`, resolves
-    /// the effective pre-gate denial reason (`verify_chain_runtime` error > active revocation >
-    /// `fallback_reason`), and persists the hash-chained denial receipt inside a single
-    /// `BEGIN EXCLUSIVE` transaction without modifying quota counters.
+    /// Computes an integrity-verified [`TrackRecord`] projection for `actor_key` from persisted
+    /// receipts inside a single consistent read snapshot.
+    ///
+    /// [`TrackRecord::distinct_mandates`] counts distinct leaf mandates (`chain_ids.last()`)
+    /// across all `Permit` and `Deny` receipts for `actor_key` (excluding intermediate delegator
+    /// and root mandates).
+    pub fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
+        run_verified_track_record(&self.conn, actor_key)
+    }
+
+    /// Runs [`Self::verify_integrity`] and an optional [`Self::track_record`] projection inside a
+    /// single read transaction so concurrent writers cannot split the verified receipt count and
+    /// the actor projection across two snapshots. Structural: signatures are not checked.
+    pub fn audit_snapshot(
+        &self,
+        actor_key: Option<&KeyId>,
+    ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
+        run_audit_tx(&self.conn, actor_key, || {})
+    }
+
+    /// Integrity-verifies the entire ledger and returns all persisted [`DecisionReceipt`] records
+    /// in ascending `seq` order inside a single consistent read transaction.
+    pub fn list_receipts(&self) -> Result<Vec<DecisionReceipt>, LedgerError> {
+        run_verified_list_receipts(&self.conn)
+    }
+
+    /// Integrity-verifies the entire ledger inside a single consistent read snapshot and returns
+    /// the ordered 32-byte receipt hashes (`seq = 1..=N`) and revocation entry hashes
+    /// (`seq = 1..=M`).
+    pub fn verified_chain_hashes(&self) -> Result<LedgerChainHashes, LedgerError> {
+        run_verified_chain_hashes(&self.conn)
+    }
+
+    /// Integrity-verifies the entire ledger inside a single read transaction (`SHARED` lock) and
+    /// invokes `with_hashes` before committing/releasing the read lock.
+    pub fn with_read_snapshot<T, F>(&self, with_hashes: F) -> Result<T, LedgerError>
+    where
+        F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
+    {
+        run_verified_chain_hashes_with(&self.conn, with_hashes)
+    }
+
+    /// Structurally verifies the entire ledger and returns verified receipt count, optional actor
+    /// [`TrackRecord`], stored revocations, and optional [`LedgerChainHashes`] inside a single
+    /// consistent read transaction. Stored revocation signatures are not checked.
+    pub fn audit_full_snapshot(
+        &self,
+        actor_key: Option<&KeyId>,
+        include_chain_hashes: bool,
+    ) -> Result<AuditSnapshot, LedgerError> {
+        run_full_audit_tx(&self.conn, actor_key, include_chain_hashes)
+    }
+
+    pub(crate) fn audit_full_snapshot_in_read_tx<T, F>(
+        &self,
+        actor_key: Option<&KeyId>,
+        include_chain_hashes: bool,
+        inside_tx: F,
+    ) -> Result<(AuditSnapshot, T), LedgerError>
+    where
+        F: FnOnce() -> Result<T, LedgerError>,
+    {
+        run_full_audit_tx_with(&self.conn, actor_key, include_chain_hashes, inside_tx)
+    }
+}
+
+/// Enforcing operations. Each authenticates every stored revocation, on the rows its own
+/// transaction read, and refuses with [`LedgerError::RevocationAuthentication`] if one fails.
+impl<A: RevocationAuthenticator> SqliteLedger<A> {
+    /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize`,
+    /// persists the hash-chained `DecisionReceipt`, and on `Permit` increments quotas across
+    /// every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+    pub fn evaluate_and_record(
+        &mut self,
+        chain: &[VerifiedMandate],
+        request: &ActionRequest,
+        facts: &VerifiedFacts,
+        now: i64,
+    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+        self.evaluate_and_record_with_revocations(
+            chain,
+            request,
+            facts,
+            &RevocationSnapshot::new(),
+            now,
+        )
+    }
+
+    /// Atomically loads persisted revocations (verifying integrity and signatures), merges
+    /// `extra_revocations`, loads prior quotas, evaluates `chain` via
+    /// `handfest_core::gate::authorize_with_revocations`, persists the hash-chained
+    /// `DecisionReceipt`, and on `Permit` increments quotas across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+    pub fn evaluate_and_record_with_revocations(
+        &mut self,
+        chain: &[VerifiedMandate],
+        request: &ActionRequest,
+        facts: &VerifiedFacts,
+        extra_revocations: &RevocationSnapshot,
+        now: i64,
+    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+        self.evaluate_and_record_atomic(
+            AtomicEvalRequest {
+                chain,
+                request,
+                facts,
+                extra_revocations,
+                now,
+            },
+            |_| Ok(()),
+            |(), _, _, _| Ok(()),
+        )
+        .map(|(res, ())| res)
+    }
+
+    /// Executes [`Self::evaluate_and_record_with_revocations`] inside a `BEGIN EXCLUSIVE`
+    /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
+    /// committing. Drops `G` inside the exclusive lock if `COMMIT` fails.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
+    pub fn evaluate_and_record_atomic<P, G, FPre, FPost>(
+        &mut self,
+        eval: AtomicEvalRequest<'_>,
+        before_insert: FPre,
+        before_commit: FPost,
+    ) -> Result<((Verdict, DecisionReceipt), G), LedgerError>
+    where
+        FPre: FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<P, LedgerError>,
+        FPost: FnOnce(
+            P,
+            &Verdict,
+            &DecisionReceipt,
+            &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
+        ) -> Result<G, LedgerError>,
+    {
+        evaluate_in_transaction(self, eval, None, before_insert, before_commit)
+            .map(|(ruling, guard)| ((ruling.verdict, ruling.receipt), guard))
+    }
+
+    /// Loads, integrity-verifies and authenticates all persisted revocations as a
+    /// [`RevocationSnapshot`] inside a single read transaction.
+    pub fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
+        let tx = self.conn.unchecked_transaction()?;
+        verify_schema_integrity(&tx)?;
+        let snapshot = load_authenticated_revocations(&tx, &self.authenticator)?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    /// Atomically verifies the schema, authenticates persisted revocations, merges
+    /// `extra_revocations`, resolves the effective pre-gate denial reason (`verify_chain_runtime`
+    /// error > active revocation > `fallback_reason`), and persists the hash-chained denial receipt
+    /// inside a single `BEGIN EXCLUSIVE` transaction without modifying quota counters.
     pub fn record_denial_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -451,7 +513,7 @@ impl SqliteLedger {
         let load_hashes = || collect_verified_chain_hashes_in_conn(&tx);
         before_insert(&load_hashes)?;
 
-        let (_, mut revocations) = verify_and_load_revocations(&tx)?;
+        let mut revocations = load_authenticated_revocations(&tx, &self.authenticator)?;
         revocations.extend_from(denial.extra_revocations);
         let reason = resolve_pre_gate_denial_reason(
             denial.chain,
@@ -488,74 +550,9 @@ impl SqliteLedger {
         tx.commit()?;
         Ok((reason, receipt))
     }
-
-    /// Computes an integrity-verified [`TrackRecord`] projection for `actor_key` from persisted
-    /// receipts inside a single consistent read snapshot.
-    ///
-    /// [`TrackRecord::distinct_mandates`] counts distinct leaf mandates (`chain_ids.last()`)
-    /// across all `Permit` and `Deny` receipts for `actor_key` (excluding intermediate delegator
-    /// and root mandates).
-    pub fn track_record(&self, actor_key: &KeyId) -> Result<TrackRecord, LedgerError> {
-        run_verified_track_record(&self.conn, actor_key)
-    }
-
-    /// Runs [`Self::verify_integrity`] and an optional [`Self::track_record`] projection inside a
-    /// single read transaction so concurrent writers cannot split the verified receipt count and
-    /// the actor projection across two snapshots.
-    pub fn audit_snapshot(
-        &self,
-        actor_key: Option<&KeyId>,
-    ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
-        run_audit_tx(&self.conn, actor_key, || {})
-    }
-
-    /// Integrity-verifies the entire ledger and returns all persisted [`DecisionReceipt`] records
-    /// in ascending `seq` order inside a single consistent read transaction.
-    pub fn list_receipts(&self) -> Result<Vec<DecisionReceipt>, LedgerError> {
-        run_verified_list_receipts(&self.conn)
-    }
-
-    /// Integrity-verifies the entire ledger inside a single consistent read snapshot and returns
-    /// the ordered 32-byte receipt hashes (`seq = 1..=N`) and revocation entry hashes
-    /// (`seq = 1..=M`).
-    pub fn verified_chain_hashes(&self) -> Result<LedgerChainHashes, LedgerError> {
-        run_verified_chain_hashes(&self.conn)
-    }
-
-    /// Integrity-verifies the entire ledger inside a single read transaction (`SHARED` lock) and
-    /// invokes `with_hashes` before committing/releasing the read lock.
-    pub fn with_read_snapshot<T, F>(&self, with_hashes: F) -> Result<T, LedgerError>
-    where
-        F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
-    {
-        run_verified_chain_hashes_with(&self.conn, with_hashes)
-    }
-
-    /// Integrity-verifies the entire ledger and returns verified receipt count, optional actor
-    /// [`TrackRecord`], stored revocations, and optional [`LedgerChainHashes`] inside a single
-    /// consistent read transaction.
-    pub fn audit_full_snapshot(
-        &self,
-        actor_key: Option<&KeyId>,
-        include_chain_hashes: bool,
-    ) -> Result<AuditSnapshot, LedgerError> {
-        run_full_audit_tx(&self.conn, actor_key, include_chain_hashes)
-    }
-
-    pub(crate) fn audit_full_snapshot_in_read_tx<T, F>(
-        &self,
-        actor_key: Option<&KeyId>,
-        include_chain_hashes: bool,
-        inside_tx: F,
-    ) -> Result<(AuditSnapshot, T), LedgerError>
-    where
-        F: FnOnce() -> Result<T, LedgerError>,
-    {
-        run_full_audit_tx_with(&self.conn, actor_key, include_chain_hashes, inside_tx)
-    }
 }
 
-impl ReceiptLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> ReceiptLedger for SqliteLedger<A> {
     fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -636,7 +633,7 @@ impl ReceiptLedger for SqliteLedger {
     }
 }
 
-impl ReadSnapshotLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> ReadSnapshotLedger for SqliteLedger<A> {
     fn with_read_snapshot<T, F>(&self, with_hashes: F) -> Result<T, LedgerError>
     where
         F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
@@ -645,7 +642,7 @@ impl ReadSnapshotLedger for SqliteLedger {
     }
 }
 
-impl TransactionalLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> TransactionalLedger for SqliteLedger<A> {
     fn evaluate_and_record_atomic<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -729,59 +726,6 @@ pub(crate) fn commit_tx_or_rollback_guard<G>(
         return Err(LedgerError::from(err));
     }
     Ok(guard)
-}
-
-fn load_latest_receipt_hash(tx: &Transaction<'_>) -> Result<Option<MandateId>, LedgerError> {
-    let raw: Option<String> = tx
-        .query_row(
-            "SELECT receipt_hash FROM receipts ORDER BY seq DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match raw {
-        None => Ok(None),
-        Some(s) => MandateId::parse(&s)
-            .map(Some)
-            .map_err(|err| LedgerError::Integrity(format!("corrupt latest receipt_hash: {err}"))),
-    }
-}
-
-fn insert_receipt(
-    tx: &Transaction<'_>,
-    receipt: &DecisionReceipt,
-    resource_kind: &str,
-    resource_id: &str,
-) -> Result<(), LedgerError> {
-    let prev_str = receipt.prev_receipt_hash.map(|id| id.to_string());
-    let hash_str = receipt.receipt_hash.to_string();
-    let chain_id_strings: Vec<String> = receipt.chain_ids.iter().map(ToString::to_string).collect();
-    let chain_ids_json = serde_json::to_string(&chain_id_strings)?;
-    let actor_key_str = receipt.actor_key.to_string();
-    let (verdict_str, deny_reason) = match &receipt.verdict {
-        Verdict::Permit => ("permit", None),
-        Verdict::Deny { reason } => ("deny", Some(reason.as_str())),
-    };
-
-    tx.execute(
-        "INSERT INTO receipts (
-            prev_receipt_hash, receipt_hash, chain_ids_json, actor_key,
-            action, resource_kind, resource_id, timestamp, verdict, deny_reason
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            prev_str,
-            hash_str,
-            chain_ids_json,
-            actor_key_str,
-            receipt.action,
-            resource_kind,
-            resource_id,
-            receipt.timestamp,
-            verdict_str,
-            deny_reason,
-        ],
-    )?;
-    Ok(())
 }
 
 #[cfg(test)]

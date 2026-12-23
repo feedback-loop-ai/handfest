@@ -5,6 +5,7 @@
 
 set -euo pipefail
 unset HANDFEST_ALLOW_CREATE_LEDGER
+unset HANDFEST_TRUST_POLICY HANDFEST_TENANT HANDFEST_UNPINNED
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 HOOK="$REPO_ROOT/plugins/claude-code/hooks/pre-tool-use.sh"
@@ -214,6 +215,7 @@ export HANDFEST_LEDGER="$TMP_DIR/ledger.sqlite"
 export HANDFEST_CHAIN="$ROOT_SIGNED"
 export HANDFEST_ACTOR_KEY="$AGENT_KEY"
 export HANDFEST_NOW="2026-11-24T18:30:00Z"
+export HANDFEST_UNPINNED=1
 
 # Test 1: Permitted call #1 via pre-tool-use.sh (initial ledger bootstrap) -> exit 0 + Permit receipt
 HANDFEST_ALLOW_CREATE_LEDGER=1 run_hook '{"hook_event_name":"PreToolUse","tool_name":"merge_pull_request","tool_input":{"owner":"feedback-loop-ai","repo":"handfest","pullNumber":10}}'
@@ -436,6 +438,7 @@ import json, os, re, sys
 root = sys.argv[1]
 json_files = [
     "plugins/policy-map.example.json",
+    "plugins/trust-policy.example.json",
     "plugins/claude-code/settings.example.json",
     "plugins/claude-code/mcp.example.json",
     "plugins/dsh/mcp.example.json",
@@ -514,10 +517,10 @@ assert_all_paths_safe(cc_settings, "settings.example.json")
 
 import datetime
 
-MCP_REQUIRED_FLAGS = {"--chain", "--ledger", "--policy-map", "--actor-key"}
+MCP_REQUIRED_FLAGS = {"--chain", "--ledger", "--policy-map", "--trust-policy", "--actor-key"}
 MCP_OPTIONAL_FLAGS = {"--now"}
-MCP_SINGLETON_FLAGS = {"--ledger", "--policy-map", "--actor-key", "--now"}
-MCP_PATH_FLAGS = {"--chain", "--ledger", "--policy-map"}
+MCP_SINGLETON_FLAGS = {"--ledger", "--policy-map", "--trust-policy", "--actor-key", "--now"}
+MCP_PATH_FLAGS = {"--chain", "--ledger", "--policy-map", "--trust-policy"}
 MCP_ALLOWED_FLAGS = MCP_REQUIRED_FLAGS | MCP_OPTIONAL_FLAGS
 RFC3339_UTC_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z\Z", re.ASCII)
 
@@ -618,6 +621,7 @@ base_valid = [
     "--ledger=/path/to/handfest-config/state/handfest-ledger.sqlite",
     "--actor-key=ed25519:abcd1234",
     "--policy-map", "/path/to/handfest-config/policy-map.json",
+    "--trust-policy", "/path/to/handfest-config/trust-policy.json",
     "--", "npx", "-y", "@modelcontextprotocol/server-github",
 ]
 assert_mcp_args_safe(base_valid, "self-test-valid")
@@ -628,6 +632,7 @@ assert_mcp_args_safe([
     "--ledger", "/path/to/handfest-config/state/handfest-ledger.sqlite",
     "--actor-key", "ed25519:abcd1234",
     "--policy-map", "/path/to/handfest-config/policy-map.json",
+    "--trust-policy", "/path/to/handfest-config/trust-policy.json",
     "--", "npx", "-y", "@modelcontextprotocol/server-github",
 ], "self-test-multi-value-chain")
 assert_mcp_args_safe(
@@ -642,6 +647,12 @@ assert_mcp_args_safe(
     base_valid[:8] + ["--now=2024-02-29T18:00:00Z"] + base_valid[8:],
     "self-test-now-leap-day",
 )
+sep = base_valid.index("--")
+# Lists that one particular guard must refuse, by its exact text.
+expected_refusals = {
+    "missing-now-value": "self-test-missing-now-value missing value after --now",
+    "unpinned": "self-test-unpinned unexpected positional token or unknown flag before '--': '--unpinned'",
+}
 for bad_label, bad_args in (
     ("dup-ledger", base_valid[:6] + ["--ledger", "/path/to/handfest-config/state/other.sqlite"] + base_valid[6:]),
     ("dup-now", base_valid[:8] + ["--now=2026-11-24T18:00:00Z", "--now", "2026-11-24T19:00:00Z"] + base_valid[8:]),
@@ -651,7 +662,10 @@ for bad_label, bad_args in (
     ("invalid-date-now", base_valid[:8] + ["--now=2026-02-29T18:00:00Z"] + base_valid[8:]),
     ("offset-now", base_valid[:8] + ["--now=2026-11-24T18:00:00+00:00"] + base_valid[8:]),
     ("whitespace-now", base_valid[:8] + ["--now=2026-11-24 18:00:00Z"] + base_valid[8:]),
-    ("missing-now-value", base_valid[:8] + ["--now"] + base_valid[8:]),
+    ("missing-now-value", base_valid[:sep] + ["--now"] + base_valid[sep:]),
+    ("missing-trust-policy", base_valid[:8] + base_valid[sep:]),
+    ("dup-trust-policy", base_valid[:8] + ["--trust-policy=/path/to/handfest-config/other.json"] + base_valid[8:]),
+    ("unpinned", base_valid[:sep] + ["--unpinned"] + base_valid[sep:]),
     ("actor-key-whitespace", base_valid[:5] + ["--actor-key=ed25519:not a key"] + base_valid[6:]),
     ("actor-key-empty-value", base_valid[:5] + ["--actor-key=ed25519:"] + base_valid[6:]),
     ("actor-key-invalid-scheme", base_valid[:5] + ["--actor-key=123bad:abcd1234"] + base_valid[6:]),
@@ -668,6 +682,7 @@ for bad_label, bad_args in (
         "--ledger=/path/to/handfest-config/state/handfest-ledger.sqlite",
         "--actor-key=ed25519:abcd1234",
         "--policy-map=/path/to/handfest-config/policy-map.json",
+        "--trust-policy=/path/to/handfest-config/trust-policy.json",
         "--", "npx",
     ]),
     ("empty-chain-before-flag", [
@@ -675,6 +690,7 @@ for bad_label, bad_args in (
         "--ledger=/path/to/handfest-config/state/handfest-ledger.sqlite",
         "--actor-key=ed25519:abcd1234",
         "--policy-map=/path/to/handfest-config/policy-map.json",
+        "--trust-policy=/path/to/handfest-config/trust-policy.json",
         "--", "npx",
     ]),
     ("unknown-flag", ["--unknown=value"] + base_valid),
@@ -686,6 +702,7 @@ for bad_label, bad_args in (
         "--ledger=/path/to/handfest-config/state/handfest-ledger.sqlite",
         "--actor-key=ed25519:abcd1234",
         "--policy-map=/path/to/handfest-config/policy-map.json",
+        "--trust-policy=/path/to/handfest-config/trust-policy.json",
         "--", "npx",
     ]),
     ("bad-eq-ledger", [
@@ -693,13 +710,15 @@ for bad_label, bad_args in (
         f"--ledger={root_norm}/ledger.sqlite",
         "--actor-key=ed25519:abcd1234",
         "--policy-map=/path/to/handfest-config/policy-map.json",
+        "--trust-policy=/path/to/handfest-config/trust-policy.json",
         "--", "npx",
     ]),
 ):
     try:
         assert_mcp_args_safe(bad_args, f"self-test-{bad_label}")
-    except AssertionError:
-        pass
+    except AssertionError as exc:
+        expected = expected_refusals.get(bad_label, str(exc))
+        assert str(exc) == expected, f"{bad_label} was refused by another guard: {exc}"
     else:
         raise AssertionError(f"assert_mcp_args_safe unexpectedly accepted {bad_label}: {bad_args!r}")
 
@@ -719,6 +738,7 @@ for ws_label, ws_chain_path in (
                 "--ledger=/path/to/handfest-config/state/handfest-ledger.sqlite",
                 "--actor-key=ed25519:abcd1234",
                 "--policy-map=/path/to/handfest-config/policy-map.json",
+                "--trust-policy=/path/to/handfest-config/trust-policy.json",
                 "--", "npx",
             ],
             f"self-test-{ws_label}",
@@ -1761,6 +1781,7 @@ assert_json "policy map with empty tool name stderr" "$(cat "$TMP_DIR/stderr.txt
 # Cross-binary parity: exercise real handfest-mcp startup directly against the exact same policy maps.
 MCP_RC=0
 "$HANDFEST_MCP_BIN" \
+  --unpinned \
   --chain "$ROOT_SIGNED" \
   --ledger "$CTRL_TOOL_LEDGER" \
   --actor-key "$AGENT_KEY" \
@@ -1771,6 +1792,7 @@ assert_eq "handfest-mcp accepts unused newline/tab tool name rc" "$MCP_RC" "0"
 
 MCP_RC=0
 "$HANDFEST_MCP_BIN" \
+  --unpinned \
   --chain "$ROOT_SIGNED" \
   --ledger "$CTRL_TOOL_LEDGER" \
   --actor-key "$AGENT_KEY" \
@@ -1790,5 +1812,8 @@ for module in installed-guidance installed-reader installer-refusals reserved-re
   HANDFEST_BIN="$HANDFEST_BIN" python3 -I "$REPO_ROOT/plugins/tests/test-$module.py"
   pass "plugins/tests/test-$module.py passed all its trials"
 done
+
+# HF-108 trust policy cases
+. "$REPO_ROOT/plugins/tests/test-hooks-trust.sh"
 
 echo "ALL $PASS_COUNT HOOK & PLUGIN TESTS PASSED."
