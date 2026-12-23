@@ -75,7 +75,7 @@ sequenceDiagram
 The strength of the out-of-band approval boundary depends on how the agent, prompt surface, and signing key are isolated at the OS layer:
 
 > [!WARNING]
-> The `tmux` popup approves only on one clear answer and denies ambiguous input. A popup that is closed from outside, or that cannot be confirmed closed, keeps its place: after two of them the process refuses further `tmux` prompts, and the error says to restart it. This applies to every topology below that confirms in a `tmux` popup. `--prompt auto` can select the popup on Linux.
+> The `tmux` popup approves only on one clear answer and denies ambiguous input. A popup that is closed from outside, interrupted with Ctrl-C while it is still opening, or cannot be confirmed closed for another reason keeps its place: after two of them the process refuses further `tmux` prompts, and the error says to restart it. This applies to every topology below that confirms in a `tmux` popup. `--prompt auto` can select the popup on Linux.
 
 * **Same-UID `tmux` + software `human.key.json` (convenience guardrail, NOT a hard adversarial boundary):** Running an unsandboxed AI agent under the *same* Linux UID as your `tmux` server and a local `0600` `human.key.json` prevents accidental or prompt-injected tool misuse, but is **not** a hard boundary against a compromised agent shell — any same-UID process can reach the `tmux` server socket (or read `0600` files owned by that UID).
 * **Physical YubiKey touch (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`):** Hardware touch / PIN enforcement raises the bar substantially because software on the host cannot physically press the YubiKey touch sensor, **but cryptographic proof of touch differs by anchor**:

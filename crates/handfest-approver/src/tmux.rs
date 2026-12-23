@@ -438,9 +438,10 @@ mod caller {
 ///
 /// At most two popups may be open or unaccounted for in one process. A popup whose end leaves no
 /// proof that its job is gone keeps its place until the process ends: a custom runner that returns
-/// an error or a timeout, a popup that is closed from outside, or a client that detaches or cannot
-/// show the popup. After two of them every later prompt is refused until the process is restarted,
-/// and the error says so.
+/// an error or a timeout, a popup that is closed from outside or interrupted from the keyboard while
+/// its program still starts, a client that detaches or cannot show the popup, or a stall around the
+/// deadline. After two of them every later prompt is refused until the process is restarted, and the
+/// error says so.
 #[derive(Debug, Clone)]
 pub struct TmuxPrompt<R: BoundedCommandRunner = SystemCommandRunner> {
     runner: R,
