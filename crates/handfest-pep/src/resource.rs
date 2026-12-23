@@ -381,14 +381,17 @@ impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
             extra_revocations: &self.revocations,
             clock: &|| self.clock.now_unix(),
         };
-        run_order(
-            &mut self.ledger,
-            resource_call,
-            call.operation,
-            open,
-            use_view,
-        )
+        let use_view = |view: &mut V, permit: Permit<'_>, _: Committed<'_>| use_view(view, permit);
+        let ledger = &mut self.ledger;
+        run_order(ledger, resource_call, call.operation, open, use_view)
     }
+}
+
+/// What the transaction that committed a permit judged on, beside the question and its clock.
+pub(crate) struct Committed<'a> {
+    pub(crate) facts: &'a ProfileFacts,
+    pub(crate) usage: &'a QuotaSnapshot,
+    pub(crate) revocations: &'a RevocationSnapshot,
 }
 
 /// The one order of a call on a server's own resource, as [`ResourceGate::enforce`] states it.
@@ -397,7 +400,7 @@ pub(crate) fn run_order<L, V, T, E>(
     call: ResourceCall<'_>,
     operation: &Operation,
     open: impl FnOnce(&Operation) -> Result<V, ViewUnavailable>,
-    use_view: impl for<'call> FnOnce(&mut V, Permit<'call>) -> Result<T, E>,
+    use_view: impl for<'call> FnOnce(&mut V, Permit<'call>, Committed<'_>) -> Result<T, E>,
 ) -> Result<GateOutcome<T, E>, LedgerError>
 where
     L: ResourceLedger,
@@ -436,7 +439,12 @@ where
                 operation: operation.clone(),
                 call: PhantomData,
             };
-            let used = use_view(&mut view, permit);
+            let committed = Committed {
+                facts: &facts,
+                usage: &usage,
+                revocations: &revocations,
+            };
+            let used = use_view(&mut view, permit, committed);
             let record = GateRecord {
                 receipt,
                 facts,

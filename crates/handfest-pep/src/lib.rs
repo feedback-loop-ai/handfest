@@ -27,6 +27,7 @@ mod resource;
 mod secret;
 mod select;
 mod trust;
+mod wait;
 
 pub use chain::{
     load_signed_mandates_files, load_signed_revocations_files, parse_signed_mandate_json,
@@ -54,3 +55,9 @@ pub use secret::{
 };
 pub use select::authorize_candidates;
 pub use trust::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};
+pub use wait::{
+    Attempt, Cancelled, Canceller, CheckReport, EndCause, Ended, Event, LimitsError,
+    MonotonicClock, NotAttempted, NotRegistered, Outcome, Registering, RegistrationId,
+    RevocationSource, RevocationSourceUnavailable, ServerRevocations, SourceFault, SourceReading,
+    SystemMonotonicClock, WaitGate, WaitLimits, Withholding,
+};
