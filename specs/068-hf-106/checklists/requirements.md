@@ -16,7 +16,7 @@ These marks cover requirement wording, traceability to the design and tasks, and
 - [X] SC-001 is countable from five criteria, three subjects, one recommendation and one decision. T005, T006, T014 and T019 cover it.
 - [X] SC-002 states the corpus and adapter figures. Their fixtures and test functions are unchanged since the earlier basis. They remain expectations until T011 replays them, and T014 carries them into the record.
 - [X] SC-003 lists each earlier statement and a diff that can be checked. That diff is empty today. T012 and T019 cover it.
-- [X] SC-004 defines both umasks, the offline set, the failing cases and the restored pass. The design fixes ten offline and five network blocks. T001, T007 and T011 cover it.
+- [X] SC-004 defines both umasks, the offline set, the failing cases and the restored pass. The design fixes ten offline and five network blocks. A trial with the delivered runner on 42 copies showed that a plain digest check cannot name an altered file among the first three, and that printing the failing lines last does. T001, T007, T008 and T011 cover it.
 - [X] SC-005 is bounded to added lines and tracked links. T022 covers it with a scan and a read.
 - [X] SC-006 is a review of both documents with external review shown as outstanding. T018 covers it and T021 reads every hit.
 - [X] SC-007 names each gate, keeps earlier failures and requires a gate that cannot run to be reported as not run. T020 covers it.
