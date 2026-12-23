@@ -246,7 +246,7 @@ handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:0
 **Refused requests.** Every other fault refuses the whole request, whichever chain it is on. Nothing is then decided, recorded or charged, and no other chain is tried:
 
 * there are more than 16 candidates, or more than 64 mandates in all, counted with repeats. The files are counted before one is read;
-* two candidates are the same sequence of mandate IDs, as when one file is given twice;
+* two candidates are the same sequence of mandate IDs, as when one file is given twice, or a renewed envelope beside the old one;
 * a file cannot be read, or an envelope is malformed or does not verify;
 * a chain is unsound: its first mandate has a parent, or a later one widens or does not link. `--chain` records a denial for such a chain, and `--candidate` does not. Two roots in one `--candidate` are refused for the same reason;
 * a mandate has a `PROFILE` clause;
