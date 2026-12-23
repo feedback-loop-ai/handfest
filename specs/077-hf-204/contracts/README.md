@@ -32,7 +32,12 @@ follows from the chain ([below](#the-row-count)).
 `ListSourceFault` is `Unavailable` (row 11) or `TooManyCandidates` (row 12). The call record keeps
 which one occurred.
 
-`ListRuling` is `Permit { receipt, page, left_out }` or `Refused { refused, left_out }`.
+`ListRuling` is `Permit { receipt, page, left_out }` or `Refused { refused, left_out }`. A left-out
+row holds its ID and a typed `RowCause`. A `Fact` cause holds the judged action and the existing
+`ProfileRefusal` of the required-fact check, so the operator can tell a failed source
+(`profile_fact_unknown`) from stale or conflicting facts
+([members](../data-model.md#row-causes)). No cause reaches the caller.
+
 The three judgment functions are pure and are the replay functions: `screen_list` for rows 1 to
 10, `refuse_list_source` for rows 11 and 12, `authorize_list` for permits, row 13 and refusals that
 arise at the commit. `ListQuestion` takes the call secret as an
@@ -42,10 +47,24 @@ small named structs; the inputs and outcomes are the contract.
 
 ### handfest-ledger
 
-`ListCall { question, extra_revocations, clock }`, `trait ListLedger` with `screen_list`,
-`record_list_fault` and `record_list_decision`, and `TransactionalListLedger` with the same calls
-and commit hooks, implemented for `SqliteLedger` and `AnchoredLedger`. Unverified envelopes use the
-existing `ResourceLedger::record_resource_unverified`.
+```rust
+pub struct ListCall<'a> { question, extra_revocations, clock }   // as ResourceCall
+pub enum ListScreening<'a> { Clear(ListClear<'a>), Refused(Recorded<RefusedList>) }
+pub trait ListLedger {
+    fn screen_list<'a>(&mut self, call: ListCall<'a>) -> Result<ListScreening<'a>, LedgerError>;
+    fn record_list_fault(&mut self, call: ListCall<'_>, fault: ListSourceFault)
+        -> Result<Recorded<RefusedList>, LedgerError>;
+    fn record_list_decision(&mut self, call: ListCall<'_>, candidates: &[Candidate])
+        -> Result<Recorded<ListRuling>, LedgerError>;
+}
+```
+
+`Recorded<T>` is the existing type of the resource seam. Its `usage` holds that of every grant for
+`record_list_decision`, whatever it decides, and nothing for the other two methods.
+`TransactionalListLedger` has the same three calls with the commit hooks of
+`TransactionalResourceLedger`; its `before_commit` of a decision sees the `ListRuling`. Both traits
+are implemented for `SqliteLedger` and `AnchoredLedger`. Unverified envelopes use the existing
+`ResourceLedger::record_resource_unverified`.
 
 ### handfest-pep
 

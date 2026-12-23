@@ -14,6 +14,7 @@
         "crates/handfest-core/src/receipt/mod.rs",
         "crates/handfest-core/src/receipt/codec.rs",
         "crates/handfest-core/src/profile/observation.rs",
+        "crates/handfest-core/src/profile/mod.rs",
         "crates/handfest-core/src/profile/validation.rs",
         "crates/handfest-core/src/gate/list.rs",
         "crates/handfest-core/src/gate/list/description.rs",

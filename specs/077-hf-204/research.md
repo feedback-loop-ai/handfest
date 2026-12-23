@@ -141,6 +141,10 @@ be proven.
 | Bounded candidates and partitions | Scan windows with a continuation cursor | Empty windows and cursors reveal hidden rows |
 | Server gives `order_value` for one permitted value | A direction flag and the gate's comparison | A flag adds a second order to prove; a value mapping covers newest first and typed keys |
 | View supplies facts per row | A `FactProvider` over the whole store | Facts must come from the same consistent state as the rows |
+| A fact cause keeps the `ProfileRefusal` of the required-fact check | It names the judged action alone | The operator could not tell a failed source from stale or conflicting facts, which leaving rows out relies on. The price is three comments of `profile/mod.rs` to correct |
+| The same | A new enum of row fault kinds | A second list of the same faults, with a mapping to keep in step |
+| `take` of the private resource read delegates to a second function that takes the revocations and the clock | Change the signature of `take` and edit its three callers | It edits resource code paths, one of which HF-206 changes |
+| The same | The list write path reads for itself | A second home for the order of revocations, tip and clock |
 | New `ListCause` wrapping `RefusalCause` | Add variants to `RefusalCause` | It changes a public enum that others match exhaustively |
 | HMAC over `sha2` | A MAC crate | A new dependency for under one screen of code |
 

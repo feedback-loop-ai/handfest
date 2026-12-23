@@ -69,6 +69,8 @@ call per row, publishes one receipt per row and charges per row. Both are compar
    no other action's set fills it. The call record lists the row with a typed cause that separates a
    defect (set absent, fact unknown, stale or contradictory, a row count that is not one, summed
    values that differ, field unreadable, duplicate ID) from a denial and, where facts decided, names the judged action. A
+   fact cause also keeps the typed fault of the required-fact check, with its field, so that a
+   failed source (`FactUnknown`) reads differently from stale or conflicting facts. A
    summed value that differs names its field and the two judged actions whose sets differ, never a
    value. The caller sees nothing of it.
 5. **Projection.** A row is its ID and exactly the asked fields. A field outside `ALLOW`, or not
@@ -281,7 +283,7 @@ read, and `Judged` removes the difference.
 
 ### Write path in handfest-ledger (proposed, FR-009, FR-010)
 
-New `src/list.rs` (seam: `ListCall`, `ListLedger`, `TransactionalListLedger`), new
+New `src/list.rs` (seam: `ListCall`, `ListLedger`, `ListScreening`, `TransactionalListLedger`), new
 `src/write_list.rs` declared inside the existing `src/write_resource.rs` so that it reuses the
 private read of revocations, tip, usage and clock and the one append and charge of `write.rs`, and
 new `src/anchored_list.rs` declared inside `src/anchored_resource.rs`. `src/lib.rs` gains the
@@ -290,6 +292,20 @@ field code runs inside it. Screening writes nothing when clear. A version 1 ledg
 screening. Permits are anchored like resource permits. The transaction judges up to 1,000
 candidates with up to 18 sets each, so other writers wait for it and can reach the existing 5 s
 busy limit.
+
+**Return types.** `ListLedger` answers a screen with `ListScreening`, `Clear(ListClear)` or
+`Refused(Recorded<RefusedList>)`, a source fault with `Recorded<RefusedList>` and a decision with
+`Recorded<ListRuling>` ([contract](contracts/README.md#handfest-ledger)). `Recorded<T>` is the
+existing type of `src/resource.rs`, which the reused `Read::record` builds. Its `usage` holds that
+of every grant for a list decision and nothing for the other two methods, so the comment on that
+member changes, as does the module text that calls this file *the* ledger seam of a server.
+
+**One code change in the resource write path.** The private `Read::take` of `write_resource.rs`
+takes a `&ResourceCall`, and a `ListCall` holds a `ListQuestion`. Its body moves into a second
+associated function, `Read::take_with(tx, authenticator, extra_revocations, clock, usage)`, which
+reads in the same order (the stored revocations, then the extra ones, the tip and the clock last),
+and `take` delegates to it. Its three callers and `Read::record` are not edited, and no resource
+behavior changes: the existing tests of the resource write path pass unchanged.
 
 ### Entry point in handfest-pep (proposed, FR-001, FR-005, FR-006, FR-009, FR-012, FR-013, FR-019)
 
@@ -421,8 +437,10 @@ existing `profile_action_not_allowed` with code 14. `RowCause` has `CountNotOne`
 that a condition reads and that is not one; like every left-out cause it reaches no caller. Code 1 carries `invalid_list_request`,
 `cursor_mismatch`, `resource_unavailable` and `too_many_candidates`. Ledger failures are
 `LedgerError` as in HF-203 and release no row. New typed causes are `ListCause`, `RowCause`,
-`ListRequestError` and `ListDescriptionError`; they hold declared field and action names and hop
-numbers, never caller or row values. `RefusalCause` is not changed. A panic in server code records, charges
+`ListRequestError` and `ListDescriptionError`; they hold declared field and action names, hop
+numbers and fault codes, never caller or row values. `RowCause::Fact` holds the judged action and
+the `ProfileRefusal` that `check_required_facts` returned: the code, the hop and the field of the
+first fact that failed ([members](data-model.md#row-causes)). `RefusalCause` is not changed. A panic in server code records, charges
 and returns nothing.
 
 ### Compatibility and migration
@@ -443,8 +461,11 @@ Existing files: additive edits, visibility changes and comments.
   `crates/handfest-core/src/profile/validation.rs` (comments)
 - `crates/handfest-core/src/profile/observation.rs` (a comment and the crate-private copy without
   one field)
-- `crates/handfest-ledger/src/lib.rs`, `crates/handfest-ledger/src/write_resource.rs`,
-  `crates/handfest-ledger/src/anchored_resource.rs` (module lines and exports)
+- `crates/handfest-core/src/profile/mod.rs` (comments)
+- `crates/handfest-ledger/src/lib.rs`, `crates/handfest-ledger/src/anchored_resource.rs` (module
+  lines and exports)
+- `crates/handfest-ledger/src/write_resource.rs` (module lines, and the body of its private read
+  moved into `take_with`)
 - `crates/handfest-pep/src/lib.rs`, `crates/handfest-pep/src/chain.rs` (exports and comments)
 - `crates/handfest-pep/src/facts.rs` (comments only, the one inside its example included)
 - `crates/handfest-pep/src/resource.rs`, `crates/handfest-ledger/src/resource.rs` (comments only)
@@ -492,7 +513,9 @@ fourth analysis, by reading every prose comment of the core gate, profile, recei
 and of `handfest-pep` and the write and read paths of `handfest-ledger`, instead of by words. A
 comment belongs in the table where a list makes it false, or where it stands on an item that a list
 itself returns, takes, records or seals through and says who uses the item, who supplies a value or
-what a value means, so that it now leaves a list out. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
+what a value means, so that it now leaves a list out. Searched a sixth time, after the fifth
+analysis, under the same rule, for the comments on the ledger seam that a list records through and
+on the types that a row cause keeps. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
 document check holds as false the text named for each false place under
 [Text held as false](#text-held-as-false), and requires the added text where a sentence is
 incomplete and stays.
@@ -554,6 +577,11 @@ incomplete and stays.
 | `crates/handfest-core/src/receipt/evidence.rs:19,48,59` | The digest commits to the complete evaluated evidence set, to "every observation reached" or to "all evaluated observations" | False for lists: the facts of rows enter it only through the derived blinding value. State it at each |
 | `crates/handfest-core/src/receipt/evidence.rs:63` | A "Secret 32-byte value the host adds to the evidence" of one decision | False for a list: the host's secret never enters the evidence. Say that the list judgment derives two values from it and adds those |
 | `crates/handfest-core/src/receipt/evidence.rs:68` | "There is no default and no accessor" | False. Say no public accessor and that the list judgment derives from it |
+| `crates/handfest-ledger/src/resource.rs:1` | "The ledger seam of a server that enforces a profiled grant on its own resource" | False. A list has a seam of its own. Say that this one is the seam of the resource gate and name `ListLedger` |
+| `crates/handfest-ledger/src/resource.rs:36-38` | `Recorded::usage` is that of every grant in `record_resource_decision` and none in the other methods | False. `record_list_decision` returns the same type with the usage of every grant. Name it beside the resource method |
+| `crates/handfest-core/src/profile/mod.rs:322` | `ProfileRefusalCode` is the "Closed set of reasons a profile-aware decision refuses a request" | False for a list, where such a code also says why a row is left out and the call can be permitted. Say both |
+| `crates/handfest-core/src/profile/mod.rs:355` | `as_str` returns the code "which is also the complete receipt reason" | False for a code that only leaves a listed row out: no receipt holds it. Say that it is the reason where a receipt records the refusal |
+| `crates/handfest-core/src/profile/mod.rs:390` | `ProfileRefusal` is "returned beside a profiled denial receipt" | False for a list. A `RowCause` keeps one in the call record, also beside the receipt of a permitted call. Say both |
 | `crates/handfest-ledger/src/resource.rs:55` | `ResourceLedger` "Judges and records the calls of a resource gate" | Incomplete. Add that the list gate records its unverified envelopes through `record_resource_unverified` |
 | `crates/handfest-pep/src/resource.rs:1` | "The gate of a server" that enforces profiled grants on its own resource | False. There are two gates. Say that this one gates one operation on one resource, and name `ListGate` for rows |
 | `crates/handfest-pep/src/resource.rs:101` | On `ViewUnavailable`: "The resource could not be opened" | Incomplete. Add that a list gate takes it also from `candidates`, where the rows of the collection cannot be produced |
@@ -603,6 +631,11 @@ marks. Each correction therefore changes these words. A sentence added after the
 | `receipt/evidence.rs:59` | digest over all evaluated observations. |
 | `receipt/evidence.rs:63` | Secret 32-byte value the host adds to the evidence of one profile-aware decision. |
 | `receipt/evidence.rs:68` | There is no default and no accessor, |
+| `handfest-ledger/src/resource.rs:1` | The ledger seam of a server that enforces a profiled grant on its own resource |
+| `handfest-ledger/src/resource.rs:36-38` | that of every grant in [`ResourceLedger::record_resource_decision`], whatever it decides, and none in the other methods. |
+| `profile/mod.rs:322` | Closed set of reasons a profile-aware decision refuses a request. |
+| `profile/mod.rs:355` | Returns the stable wire code, which is also the complete receipt reason. |
+| `profile/mod.rs:390` | Typed refusal detail returned beside a profiled denial receipt. |
 | `handfest-pep/src/lib.rs:3-4` | beside it the gate of a server |
 | `handfest-pep/src/resource.rs:1` | The gate of a server that enforces profiled grants on its own resource |
 | `facts.rs:21` | The request to decide. Its identifiers come from the caller, |
@@ -642,6 +675,13 @@ and `crates/handfest-pep/src/facts.rs:100` (they speak of the resource gate and 
 `specs/grammar.ebnf`, and `specs/README.md`, `specs/coverage.md`, `specs/assurance.md` and the
 numbered directories under `specs/`, which describe a snapshot or one delivery.
 
+Read in the sixth search and left unchanged: the other comments of
+`crates/handfest-ledger/src/resource.rs` and `crates/handfest-core/src/profile/mod.rs`, which are
+true of what a list records, or speak of the resource gate's own types and trait, or of definitions
+and registries; and the module texts of `crates/handfest-ledger/src/write_resource.rs` and
+`crates/handfest-ledger/src/anchored_resource.rs`, whose own code stays that of the resource gate,
+the list writes being in files of their own.
+
 Read in the fifth search and left unchanged: `crates/handfest-core/src/gate.rs:171` (the version 1
 receipt, which no list produces), `crates/handfest-core/src/trust.rs:3-4` (it speaks of
 `TrustBinding::authorize`, which no list calls), `crates/handfest-core/src/gate/evaluation/scope.rs:56-57`
@@ -660,8 +700,9 @@ Left stale on purpose, refreshed once before the release rehearsal. Neither file
   `crates/handfest-core/src/gate.rs#L247`. The implementing tasks check every `#L` link into a
   touched file and report each that moved.
 - `docs/reference/p256-review-packet.md` checksum rows for `crates/handfest-core/src/gate.rs` (lines
-  172 and 218) and `crates/handfest-core/src/gate/evaluation.rs` (lines 173 and 219). The packet
-  lists no other file this story changes.
+  172 and 218) and `crates/handfest-core/src/gate/evaluation.rs` (lines 173 and 219). It has no
+  checksum row for any other file this story changes. Its lines 59 and 63 name
+  `profile/mod.rs`, and stay true.
 
 ### Recheck list
 
@@ -671,7 +712,7 @@ names. No code is copied from them.
 | Story | Files both touch or must agree on | What the ref does today, and the recheck |
 |---|---|---|
 | HF-103 | theirs: `crates/handfest-http/tests/hf903_http_tests.rs`; ours: `write_list_tests.rs`, `list_ledger_tests.rs`, `list_gate_tests.rs`, `list_action_facts_tests.rs`, `list_order_tests.rs`, `list_paired_tests.rs`, `list_example_tests.rs`, `list_audit_cli_tests.rs` | No ref. It owns the load-sensitive HTTP tests. Repeat the concurrent and busy-ledger list tests under its deadline changes |
-| HF-206 | theirs: core `ast/mandate.rs` (declares `Quota::sum_key`), `ast/window_length.rs`, `window.rs`, `profile/validation.rs` (uses `sum_key`), `gate.rs` (`QuotaSnapshot.windows`), `gate/evaluation/quota.rs`; ledger `lib.rs`, `window.rs`, `write.rs`, `write_resource.rs`, `write_select.rs`; pep `lib.rs`, `select.rs` and the files of HF-212, which it holds; docs `embedding-facts.md`, `decision-receipts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md`, `specs/architecture.md`; `scripts/check-hf206-documents.py`. Ours: `write_resource.rs`, `write_list.rs`, `list.rs`, `list/record.rs`, `profile/validation.rs`, `gate/list/` and the same documents | At `3546176c`, all its tasks marked. It holds this story's base, so HF-203, and HF-212 at `163e0abd`. It adds `Quota::WindowCalls` and `WindowSum`, and reads window usage with `load_window_usage` in `crates/handfest-ledger/src/window.rs`, after the lifetime snapshot, in `write.rs`, `write_resource.rs` and `write_select.rs`; in `write_resource.rs` with the decision time read inside the transaction, before `authorize_resource` judges. Recheck: the list totals match both new variants; `write_list.rs` runs the same derivation at the same place, or window limits refuse every list; no append charges without the window check; the call record and replay carry window usage; the sum keys name the fields totalled and the fields that must agree across sets, and `RowCount` takes "a sum limit reads the field" from them, so that a sum over a period counts; no document calls quotas lifetime only; its check requires a sentence of line 5 of `specs/architecture.md` and its line 12 is rewritten there, so the list sentence is added after what line 5 says and keeps that sentence. No signed limit may be ignored |
+| HF-206 | theirs: core `ast/mandate.rs` (declares `Quota::sum_key`), `ast/window_length.rs`, `window.rs`, `profile/validation.rs` (uses `sum_key`), `gate.rs` (`QuotaSnapshot.windows`), `gate/evaluation/quota.rs`; ledger `lib.rs`, `window.rs`, `write.rs`, `write_resource.rs`, `write_select.rs`; pep `lib.rs`, `select.rs` and the files of HF-212, which it holds; docs `embedding-facts.md`, `decision-receipts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md`, `specs/architecture.md`; `scripts/check-hf206-documents.py`. Ours: `write_resource.rs`, `write_list.rs`, `list.rs`, `list/record.rs`, `profile/validation.rs`, `gate/list/` and the same documents | At `3546176c`, all its tasks marked. It holds this story's base, so HF-203, and HF-212 at `163e0abd`. It adds `Quota::WindowCalls` and `WindowSum`, and reads window usage with `load_window_usage` in `crates/handfest-ledger/src/window.rs`, after the lifetime snapshot, in `write.rs`, `write_resource.rs` and `write_select.rs`; in `write_resource.rs` with the decision time read inside the transaction, before `authorize_resource` judges. There it edits a caller of `Read::take`; this story moves the body of `take` into `take_with` and leaves that caller alone. Recheck: the window read still follows the read and the resource record step still compiles; the list totals match both new variants; `write_list.rs` runs the same derivation at the same place, or window limits refuse every list; no append charges without the window check; the call record and replay carry window usage; the sum keys name the fields totalled and the fields that must agree across sets, and `RowCount` takes "a sum limit reads the field" from them, so that a sum over a period counts; no document calls quotas lifetime only; its check requires a sentence of line 5 of `specs/architecture.md` and its line 12 is rewritten there, so the list sentence is added after what line 5 says and keeps that sentence. No signed limit may be ignored |
 | HF-207 | theirs: core `operation.rs`, `lib.rs`, `trust.rs`, `receipt/codec.rs`, `receipt/evidence.rs`; ledger `lib.rs`, `write.rs`, `write_select.rs`, `write_operation.rs`, `anchored.rs`, `anchored_operation.rs`, `operations.rs`, `operation_read.rs`, `schema.rs`, `history.rs`, `audit.rs`, `reconcile.rs`, `transition.rs`, `upgrade.rs`; pep `lib.rs`, `operation.rs`; cli `upgrade.rs`, `main.rs`, `witness.rs`; docs `ARCHITECTURE.md`, `decision-receipts.md`, `trust-policy.md`, `security-model.md`, `status.md`, `specs/architecture.md`; `scripts/check-hf207-documents.py`. Ours: `write_list.rs`, `list.rs`, `receipt/codec.rs`, `receipt/evidence.rs` and the same six documents | At `cd4c2cde`. **Present in the ref:** the core module with a private `hmac_sha256`; the operations table layout and `SqliteLedger::upgrade`; the `upgrade-ledger` command; identified calls and fresh checks in the library, whose write path is `crates/handfest-ledger/src/write_operation.rs`; a record step in `write.rs` split into `record_ruling_under` and `insert_entry`; a shared `choose` in `write_select.rs`; wider codec writers and a crate-visible `encode_scalar`. In the shared documents it edits the header lines `ARCHITECTURE.md:3`, `security-model.md:3` and `status.md:3`, the first sentence and the history list of `decision-receipts.md` and the "Library use" part of `trust-policy.md`. In `specs/architecture.md` it edits line 14, the first sentence of which gains the check for fresh authority, and line 15, the kinds of write transaction. Its delivery record is `docs/reference/operation-delivery.md`. **Open there:** no task; it is not merged. Its base `7853add` precedes HF-203, and neither the resource gate nor a list call takes an identity. Recheck: compare `write_list.rs` with `write_operation.rs`; keep one `hmac_sha256`; compile the list append against the split record step; `write_list.rs` accepts the upgraded layout; audit and reconcile pass list receipts and charges; the header lines, the first sentence of `decision-receipts.md` with its history list, line 14 of `specs/architecture.md` and "Library use" keep the text of both stories, and line 15 there stays true of a list commit |
 | HF-208 | pep `list.rs`; core `gate/list.rs`, `gate/list/`, `gate/resource.rs` | No ref. A wait or stream must not treat a cursor, returned page, fact set or verdict as authority. A recheck of a page must ask and judge every judged action of each row again, and must not charge. This story adds no event |
 | HF-211 | pep `list.rs`, `resource.rs` | No ref. A broker must decide lists through `ListGate` or refuse them, never through `ResourceGate`, which filters no row |
@@ -736,7 +777,7 @@ use their own `CARGO_TARGET_DIR` and are deleted. Concurrency uses barriers and 
 | FR-010 | Current layout, plain and witnessed, version 1 refused at screening | `list_ledger_tests`, `list_audit_cli_tests` |
 | FR-011 | Keyed tag over caller, grants, query and position; 2,048 bytes at row 5; constant-time compare | `list_statement_tests` |
 | FR-012 | Each page is a full call | `list_order_tests`, `list_gate_tests` |
-| FR-013 | Typed `RowCause`, with the judged action where facts decided, in the call record; redacted debug forms | `list_gate_tests` canaries |
+| FR-013 | Typed `RowCause`, with the judged action where facts decided and the required-fact fault where one failed, in the call record; redacted debug forms | `list_judgment_tests` for a missing, unknown, stale and conflicting fact with code, field and hop, `list_gate_tests` canaries |
 | FR-014 | Query value for rows 6 to 9, full value for permits and row 13 | unit tests in `statement.rs`, `list_statement_tests` |
 | FR-015 | `screen_list`, `refuse_list_source` and `authorize_list` as replay functions | `list_statement_tests`, `list_ledger_tests` |
 | FR-016 | `examples/list_server` | `list_example_tests` |
@@ -754,7 +795,7 @@ use their own `CARGO_TARGET_DIR` and are deleted. Concurrency uses barriers and 
 | SC-005 | Exact charges for full, partial and empty pages on both hops; where no condition reads the row count, no answer of the server for it changes the count; smallest overflow refuses without charge, smaller limit passes; hidden large values have no effect. Guard: totals over returned rows |
 | SC-006 | One call or unit left while a second call completes inside the first one's observation; revocation, time and aged fact between observe and commit; failure after each write step and at commit yields no page or cursor; version 1 unchanged; audit and witness accept. Guard: rejudging in the transaction |
 | SC-007 | Traversal visits each visible row once, ties included; each binding changed, a byte changed and another key give row 10; an overlong cursor gives row 5; a revoked grant with a good cursor gives row 4; hidden inserts and removals change nothing; a visible insert after the position appears. Guard: each tag input and the size bound |
-| SC-008 | Every left-out cause in the record with an unchanged answer, a failing fact source and duplicate IDs among them; canaries absent from receipts, reasons, errors, display and debug. Guard: each cause and redaction |
+| SC-008 | Every left-out cause in the record with an unchanged answer, a failing fact source and duplicate IDs among them, the fact cause with its fault code for a missing, unknown, stale and conflicting fact; canaries absent from receipts, reasons, errors, display and debug. Guard: each cause and redaction |
 | SC-009 | Permits, each kind of evaluated denial and rows 5, 10, 11 and 12 reproduced byte for byte with their reason from the record. Unit tests of `statement.rs` alter each member, a fact of one set, the action a set was asked for, outcome, row order and next position included; integration tests alter each input. A refusal at rows 6 to 9 changes with the query. Two secrets differ at rows 6 to 9, 13 and permits, and not at rows 3 and 4. Guard: each statement member |
 | SC-010 | The reference adapter and its tests run offline and open no socket |
 | SC-011 | Frozen receipt bytes, reasons and charges from the planning base; existing tests unchanged |

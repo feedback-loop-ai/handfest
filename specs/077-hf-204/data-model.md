@@ -15,20 +15,38 @@ below are in memory or returned to the server.
 | `Candidate` | core | Row ID, supplied facts as a map from action to set, prepared values (one per field read, order value, match) or a preparation fault | Redacted |
 | `ListPage` | core | Returned rows (ID, asked fields in asked order), next cursor | Redacted |
 | `LeftOut` | core | Row ID and `RowCause` | Cause only |
-| `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `CountNotOne`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `CountNotOne`, `Condition` and `NegativeSum` name the judged action; `SumDisagrees` names the field and two judged actions | Field and action names and hops only |
+| `RowCause` | core | Why one candidate was left out; [members](#row-causes) | Field and action names, hops and fault codes only |
 | `ListSourceFault` | core | Which fault of the source occurred: `Unavailable` (the collection could not be opened or its candidates produced, row 11) or `TooManyCandidates` (more than 1,000 candidates, row 12) | The variant only |
 | `ListCause` | core | `Gate(RefusalCause)`, `InvalidRequest`, `CursorMismatch`, `TooManyCandidates` | No caller values |
+| `ListScreening` | ledger | `Clear(ListClear)` or `Refused(Recorded<RefusedList>)`. The other ledger methods return the existing `Recorded<T>`, with revocations and, for a decision, the usage of every grant | No debug form |
 | `CursorKey` | core | 32 secret bytes | Never printed |
 | `ListRecord` | pep | Receipt, candidates with their sets by action, which source fault occurred if one did, left-out rows, revocations, usage | Receipt only |
 
-`OutsideGrant` and `Policy` are denials. `MissingSet`, `Fact`, `SumDisagrees`, `Unreadable`,
-`ValueTooLong`, `OrderTooLong`, `NegativeSum`, `CountNotOne`, `InvalidId` and `DuplicateId` are
-defects. `CountNotOne` is an accepted answer other than one for a row count that a condition reads;
-a missing or unknown answer is `Fact`.
-`SumDisagrees` names no value: the first summed field, in ascending order, that differs between
-sets, the first judged action and the first in judged order whose value differs from it.
-`Condition` is a signed term that is false. `VisibleOnlyLater` marks a row that became visible after match and order had run.
-`ValueTooLong` is the bound on the read values of one row together.
+## Row causes
+
+| Variant | Members | Meaning |
+|---|---|---|
+| `InvalidId` | None | Defect: the row ID is not well formed, is too long or is outside the declared scope of the row kind |
+| `OutsideGrant` | None | Denial: a grant's `ALLOW` or `ON` does not admit a field action on the row |
+| `Policy` | None | Denial: the trust policy does not admit it |
+| `MissingSet` | Judged action | Defect: a judged action has no set |
+| `Fact` | Judged action, and the `ProfileRefusal` of `check_required_facts`: code, hop and field | Defect: a required fact is not usable |
+| `CountNotOne` | Judged action | Defect: an accepted answer other than one for a row count that a condition reads; a missing or unknown answer is `Fact` |
+| `Condition` | Judged action | Denial: a signed condition is false |
+| `NegativeSum` | Judged action | Defect: a summed value is negative |
+| `SumDisagrees` | Field and two judged actions | Defect: the first summed field, in ascending order, that differs between sets, the first judged action and the first in judged order whose value differs from it. No value |
+| `Unreadable` | None | Defect: a field the call reads cannot be read |
+| `ValueTooLong` | None | Defect: the read values of one row together pass their bound |
+| `OrderTooLong` | None | Defect: the order value passes its bound |
+| `VisibleOnlyLater` | None | The row became visible only after match and order had run |
+| `DuplicateId` | None | Defect: two otherwise visible and prepared candidates share the ID |
+
+The code in `Fact` is that of the first failed field in the first judged action that fails:
+`FactMissing`, `DuplicateObservation`, `FactUnverified`, `FactUnknown`, `FactProducer`,
+`FactProfile`, `FactResource`, `FactValue`, `FactType`, `FactUnit`, `FactFuture`, `FactStale` or
+`FactConflict`. A failed question gives `FactUnknown`, as does a source that answers unknown. The
+type is the one that a single decision returns, so no second list of faults exists. It holds no
+observed value, producer or total.
 
 The call record with the server's own inputs (grants, definition, description, policy, caller,
 query, call secret, cursor key) is what replay needs. The cursor key is needed to check the
@@ -76,6 +94,8 @@ Lists carry their length.
 
 Supplied facts are written per field in ascending field order with the existing observation
 encoding (`encode_supplied`, with the definition's age limit), items sorted by their encoded bytes.
+The outcome tag is the cause's variant alone, or visible. A cause's members follow from the bound
+sets and the chain, so a replay derives them again and compares them with the call record.
 
 Query value = HMAC-SHA-256(call secret, statement of stages 1 and 2 with the query tag). Full
 value = the same over 1 to 3 with the full tag. The call secret is never written, and only these
