@@ -204,6 +204,8 @@ Besides the new behavior, these passages of listed files become false and are co
 | `plugins/codex/README.md`, line 12 | It says a `DecisionReceipt` is appended |
 | `docs/status.md`, line 65 | It calls per-receipt sum-charge commitments planned. They work today for new and transitioned ledgers; the amounts of carried v1 records are not reconstructed |
 | The command lists in `docs/status.md` line 15, `docs/reference/cli.md` line 14, `ARCHITECTURE.md` line 56, `packaging/README.md` line 6 and `plugins/README.md` line 6 | They omit `transition-ledger`, which T047 adds, and `repair-checkpoint`, which T059 adds once it exists |
+| `docs/reference/cli.md`, line 5 | It names three commands whose runtime errors are structured JSON and lists the commands that print JSON on stdout. `transition-ledger`, which T047 adds to both, and `repair-checkpoint`, which T059 adds to both, do the same |
+| `docs/reference/decision-receipts.md`, lines 7 and 13 | They call the v2 evaluators opt-in and list them without `authorize_v2_with_reason`. The shipped SQLite writers record v2 through it |
 
 | Proposed path | Responsibility |
 | --- | --- |
