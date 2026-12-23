@@ -289,10 +289,15 @@ fn bad_key() -> AnchorError {
 }
 
 /// The evidence views read signature text with the canonical syntax rule.
-fn bad_bound_signature() -> AnchorError {
+fn invalid_digit(offset: usize) -> AnchorError {
     AnchorError::EvidenceBinding(EvidenceBindingError::InvalidSignatureHex(
-        SignatureHexError::InvalidDigit { offset: 1 },
+        SignatureHexError::InvalidDigit { offset },
     ))
+}
+
+/// Their refusal of [`BAD_SIGNATURE`].
+fn bad_bound_signature() -> AnchorError {
+    invalid_digit(1)
 }
 
 #[test]
@@ -317,6 +322,7 @@ fn hf902_envelope_check_order() {
             AnchorError::UnsupportedKeyScheme("nope".to_string()),
             "{act:?}"
         );
+        assert_eq!(level.registry(), bad_level(), "{act:?}");
         assert_eq!(level.with_kind(BAD_KIND).registry(), bad_kind(), "{act:?}");
     }
 }
@@ -551,6 +557,15 @@ fn hf902_binding_check_order() {
             Err(bad_bound_signature()),
             "{act:?}"
         );
+        // Whitespace is an invalid digit, not trimmed: `00` alone passes this syntax check.
+        assert_eq!(authenticate(&valid.with_signature("00")), Ok(()), "{act:?}");
+        for (padded, offset) in [(" 00 ", 0), ("  00", 0), ("00\n\n", 2)] {
+            assert_eq!(
+                authenticate(&valid.with_signature(padded)),
+                Err(invalid_digit(offset)),
+                "{act:?} {padded:?}"
+            );
+        }
 
         // The postconditions read it only for a result that carries an attachment.
         let token = valid

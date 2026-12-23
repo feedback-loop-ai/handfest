@@ -345,6 +345,10 @@ fn hf902_exact_length_signature_schemes() {
                 "0".repeat(130),
                 // Length is reported ahead of the invalid digit.
                 format!("{}g", "0".repeat(125)),
+                // The valid signature, which would verify if the whitespace were trimmed.
+                format!(" {valid} "),
+                format!("  {valid}"),
+                format!("{valid}\n\n"),
             ] {
                 let expected = format!("expected 128 lowercase hex chars, got {}", text.len());
                 let row = format!("{scheme} {act:?} {text}");
@@ -429,6 +433,10 @@ fn hf902_variable_length_signature_schemes() {
             refused("0G0", odd_length(3));
             refused("0A", invalid_signature(DIGITS_ONLY));
             refused("0g", invalid_signature(DIGITS_ONLY));
+            // Canonical text if the whitespace were trimmed.
+            for padded in [" 00 ", "  00", "00\n\n"] {
+                refused(padded, invalid_signature(DIGITS_ONLY));
+            }
 
             let Some((limit, at_limit)) = scheme.limit else {
                 continue;

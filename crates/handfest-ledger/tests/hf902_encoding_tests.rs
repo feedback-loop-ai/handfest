@@ -53,9 +53,11 @@ const BAD_ASSURANCES: [&str; 10] = [
     "human",
 ];
 
-/// Empty, odd, uppercase, non-hex, surrounding whitespace and multibyte text.
-const BAD_SIGNATURES: [&str; 12] = [
-    "", "0", "000", "0A", "AB", "0g", "0G", " 0a0", "0a0 ", "0a0\n", "0\u{e9}0", "\u{e9}0",
+/// Empty, odd, uppercase, non-hex, surrounding whitespace and multibyte text. The last three rows
+/// would be accepted if the whitespace were trimmed.
+const BAD_SIGNATURES: [&str; 15] = [
+    "", "0", "000", "0A", "AB", "0g", "0G", " 0a0", "0a0 ", "0a0\n", "0\u{e9}0", "\u{e9}0", " 00 ",
+    "  00", "00\n\n",
 ];
 
 const SIGNATURE_REFUSAL: &str =
