@@ -655,13 +655,14 @@ fn hf205_each_skip_row() {
     }
 }
 
-/// A request that no grant can match, and a policy without a rule for it, refuse every candidate.
+/// A request that no grant can match, and one that the grants allow but no policy rule covers, refuse
+/// every candidate.
 #[test]
 fn hf205_request_faults_refuse_every_candidate() {
     let chains = ["one", "two"].map(|name| vec![root(ROOT, LEAF, name, ONCE)]);
     let site = Site::new();
-    let assert_both = |inputs: &Inputs, code| {
-        let (_, refused) = no_match(inputs.select(&mut site.plain(), &chains).unwrap());
+    let assert_both = |inputs: &Inputs, chains: &[Chain], code| {
+        let (_, refused) = no_match(inputs.select(&mut site.plain(), chains).unwrap());
         assert_eq!(
             refused.iter().map(|one| one.code).collect::<Vec<_>>(),
             [code; 2]
@@ -669,13 +670,16 @@ fn hf205_request_faults_refuse_every_candidate() {
     };
     let mut inputs = Inputs::new();
     inputs.request.action = "not an action".into();
-    assert_both(&inputs, RefusalCode::InvalidAction);
+    assert_both(&inputs, &chains, RefusalCode::InvalidAction);
     let mut inputs = Inputs::new();
     inputs.request.resource_id = "line\nbreak".into();
-    assert_both(&inputs, RefusalCode::InvalidResourceId);
+    assert_both(&inputs, &chains, RefusalCode::InvalidResourceId);
     let mut inputs = Inputs::under(Some(policy(ROOT, "")));
     inputs.request.resource_id = "dev-1".into();
-    assert_both(&inputs, RefusalCode::ResourceOutsideMandate);
+    assert_both(&inputs, &chains, RefusalCode::ResourceOutsideMandate);
+    let scope = "ALLOW pay.transfer\nON account \"dev-*\"\n";
+    let wide = ["three", "four"].map(|name| vec![root_over(ROOT, LEAF, name, scope, ONCE)]);
+    assert_both(&inputs, &wide, RefusalCode::TrustPolicy);
     assert!(counters(&site.ledger).is_empty());
 }
 

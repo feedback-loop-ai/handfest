@@ -310,7 +310,7 @@ fn no_match_reason(refused: &[RefusedCandidate]) -> String {
             write_json_string(&id.to_string(), out);
         });
         out.push_str(",\"code\":");
-        write_json_string(&format!("{:?}", candidate.code), out);
+        write_json_string(candidate.code.name(), out);
         if let Some(denial) = &candidate.denial {
             out.push_str(",\"denial\":");
             write_json_string(&denial.to_string(), out);

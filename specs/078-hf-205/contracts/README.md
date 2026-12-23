@@ -57,7 +57,7 @@ pub trait TransactionalSelectionLedger: TransactionalLedger + SelectionLedger {
 }
 ```
 
-The contract of `SelectionLedger`: rule only through `handfest_core::select::select`; in one exclusive write, authenticate stored revocations as `ReceiptLedger` requires, read the usage of every mandate of every candidate, record one receipt with its reason and apply that receipt's charges; record nothing on an error; never try another candidate after a failed record. `SqliteLedger<A: RevocationAuthenticator>` implements both traits, and `AnchoredLedger<L, W>` implements them over such a ledger. A backend that implements neither is unaffected.
+The contract of `SelectionLedger`: rule only through `handfest_core::select::select`; in one exclusive write, authenticate stored revocations as `ReceiptLedger` requires, read the usage of every mandate of every candidate, record one receipt with its reason and apply that receipt's charges; record nothing on an error; never try another candidate after a failed record. `SqliteLedger<A: RevocationAuthenticator>` implements both traits. `AnchoredLedger<L, W>` implements `SelectionLedger` over such a ledger and not `TransactionalSelectionLedger`, because it has no `TransactionalLedger` to build on. A backend that implements neither is unaffected.
 
 ### Library
 

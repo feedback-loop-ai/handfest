@@ -219,7 +219,7 @@ fn ids_json(ids: &[MandateId]) -> Value {
 fn refused_json(refused: &RefusedCandidate) -> Value {
     let mut entry = json!({
         "chain_ids": ids_json(&refused.chain_ids),
-        "code": format!("{:?}", refused.code),
+        "code": refused.code.name(),
     });
     if let Some(denial) = &refused.denial {
         entry["denial"] = json!(denial.to_string());

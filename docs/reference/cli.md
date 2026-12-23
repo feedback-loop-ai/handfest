@@ -237,7 +237,7 @@ Checks unsigned mandates (root first, leaf last) as one chain against their [dom
 * `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local definition (repeatable).
 * **Exit codes:** `0` if every draft is valid; `1` with `{"code":...,"message":...}` on `stderr` on any failure.
 
-### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
+### `handfest check --ledger <PATH> (--chain <FILE>... | --candidate <FILE>...)... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
 * `--ledger <PATH>` — SQLite ledger path.
 * `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last). A repeated `--chain` extends the same chain.
