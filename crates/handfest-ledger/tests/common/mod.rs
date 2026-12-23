@@ -18,12 +18,12 @@ use handfest_core::receipt::{ReceiptV2, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
-    checkpoint_staged_paths, default_checkpoint_sidecar_path, repair_checkpoint,
-    verify_audit_snapshot_with_witness, AnchoredLedger, AuditSnapshot, CheckpointStagedPaths,
-    CheckpointWitness, LedgerCheckpoint, LedgerCoverage, LedgerError, ReceiptLedger,
-    RecordedDecision, RepairOutcome, RepairRefusal, SqliteLedger, TransitionRequest,
-    WitnessAuditFailure, WitnessCoverage, WitnessError, WitnessPolicy, WitnessProof,
-    WitnessRegistry,
+    audit_snapshot_with_checkpoint_path, checkpoint_staged_paths, default_checkpoint_sidecar_path,
+    repair_checkpoint, verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints,
+    AnchoredLedger, AuditSnapshot, CheckpointFilesReport, CheckpointStagedPaths, CheckpointWitness,
+    LedgerCheckpoint, LedgerCoverage, LedgerError, ReceiptLedger, RecordedDecision, RepairOutcome,
+    RepairRefusal, SqliteLedger, TransitionRequest, WitnessAuditFailure, WitnessCoverage,
+    WitnessError, WitnessPolicy, WitnessProof, WitnessRegistry,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -596,4 +596,48 @@ pub(crate) fn each_write(writer: &mut Writer, known: &str) -> Vec<Result<(), Led
         revoke(writer, "a new one").map(|_| ()),
         revoke(writer, known).map(|_| ()),
     ]
+}
+
+impl Site {
+    /// The count and each of the three witnessed verifiers, under `policy` where they take one.
+    pub(crate) fn verifiers(&self, policy: WitnessPolicy) -> Vec<Result<usize, LedgerError>> {
+        let writer = self.writer(policy);
+        let read = SqliteLedger::open_read_only(&self.ledger).expect("open ledger");
+        let registry = self.registry();
+        let audit =
+            verify_audit_snapshot_with_witness(&read, None, &self.log, &registry, false, None);
+        vec![
+            writer.checkpoint_count(),
+            writer.verify_witness_checkpoints(),
+            verify_ledger_witness_checkpoints(&read, &self.log, &registry, false, false, None),
+            audit
+                .map(|(_, coverage)| coverage.checkpoints)
+                .map_err(|failure| failure.error),
+        ]
+    }
+
+    /// What audit without witness verification reports about the files beside the log.
+    pub(crate) fn report(&self) -> CheckpointFilesReport {
+        let ledger = SqliteLedger::open_read_only(&self.ledger).expect("open ledger");
+        audit_snapshot_with_checkpoint_path(&ledger, None, &self.log)
+            .expect("plain audit")
+            .1
+    }
+
+    /// Requires that writes, verifiers and the witnessed audit all accept the files.
+    #[track_caller]
+    pub(crate) fn assert_goes_on(&self) {
+        permit(&mut self.strict(), 80).expect("witnessed write");
+        self.audit().expect("witnessed audit");
+        for result in self.verifiers(WitnessPolicy::SyncStrict) {
+            result.expect("verifier");
+        }
+    }
+}
+
+/// Appends bytes to a file as an operator would with `cat >>`.
+pub(crate) fn append(path: &Path, bytes: &[u8]) {
+    let mut all = fs::read(path).unwrap_or_default();
+    all.extend_from_slice(bytes);
+    fs::write(path, all).expect("append");
 }

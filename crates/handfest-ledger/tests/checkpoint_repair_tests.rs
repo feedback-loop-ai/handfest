@@ -9,18 +9,17 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
 
 use handfest_core::Verdict;
 use handfest_ledger::{
-    audit_snapshot_with_checkpoint_path, repair_checkpoint, verify_ledger_witness_checkpoints,
-    LedgerError, ReceiptLedger, RepairRefusal, RepairStatus, SqliteLedger, StagedKind,
-    StagedRecordFault, StoredCheckpoint, UnpublishedCheckpoint, WitnessCoverage, WitnessPolicy,
+    audit_snapshot_with_checkpoint_path, repair_checkpoint, CheckpointWitness, LedgerError,
+    ReceiptLedger, RepairRefusal, RepairStatus, SqliteLedger, StagedKind, StagedRecordFault,
+    StoredCheckpoint, UnpublishedCheckpoint, WitnessCoverage, WitnessPolicy,
 };
 
 use common::{
-    copy_fixture, each_write, every_second, listing, outside_request, permit, published_copies,
-    raw, request, revoke, rows, upgrade, MockWitness, Site, NOW,
+    append, copy_fixture, each_write, every_second, file_digest, outside_request, permit,
+    published_copies, revoke, upgrade, MockWitness, Site, NOW,
 };
 
 fn with_revocation(seed: &str) -> Site {
@@ -175,7 +174,6 @@ fn edit_staged(site: &Site, edit: impl FnOnce(&mut StoredCheckpoint)) {
     let path = site.staged().pending;
     let mut record: StoredCheckpoint = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     edit(&mut record);
-    use handfest_ledger::CheckpointWitness;
     record.proof = MockWitness::default().anchor(&record.checkpoint).unwrap();
     record.record_hash = StoredCheckpoint::compute_record_hash(
         record.seq,
@@ -294,4 +292,242 @@ fn repair_publishes_below_later_unwitnessed_records() {
     assert_eq!(outcome.through_seq, 2);
     assert!(outcome.uncovered_tail);
     assert_eq!(site.log_lines().len(), 2);
+}
+
+#[test]
+fn repair_sets_aside_partly_staged_record_unasked() {
+    let site = Site::with_permit();
+    let record = site.log_lines().remove(0);
+    for part in [&record[..0], &record[..record.len() / 2]] {
+        let log = site.log_lines();
+        fs::write(site.staged().pending, part).unwrap();
+        let outcome = site.repair(false).unwrap();
+        assert_eq!(outcome.status, RepairStatus::SetAside);
+        assert_eq!(outcome.record_hash, None);
+        let kept = outcome.retained_file.unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), part);
+        let digest = file_digest(&kept);
+        assert!(
+            kept.to_str()
+                .unwrap()
+                .ends_with(&format!(".set-aside-{digest}")),
+            "{} does not end in {digest}",
+            kept.display()
+        );
+        assert_eq!(site.log_lines(), log);
+        permit(&mut site.strict(), 1).unwrap();
+        site.audit().unwrap();
+    }
+}
+
+#[test]
+fn repair_refuses_partly_appended_record_missing_from_ledger() {
+    let site = Site::with_permit();
+    let older = site.save_ledger();
+    permit(&mut site.strict(), 1).unwrap();
+    let staged = site.unpublish_last(false);
+    append(&site.log, &staged[..staged.len() / 2]);
+    site.restore_ledger(&older);
+    assert_refused(&site, not_in_ledger);
+}
+
+#[test]
+fn repair_refusals_change_no_file() {
+    // A log that does not verify.
+    let site = Site::with_permit();
+    permit(&mut site.strict(), 1).unwrap();
+    site.unpublish_last(true);
+    append(&site.log, b"{\"torn");
+    assert_refused(&site, |refusal| {
+        matches!(refusal, RepairRefusal::InvalidLog(_))
+    });
+
+    // A log that is ahead of the ledger, with nothing staged.
+    let site = Site::with_permit();
+    let older = site.save_ledger();
+    permit(&mut site.strict(), 1).unwrap();
+    site.restore_ledger(&older);
+    assert_refused(&site, |refusal| {
+        matches!(refusal, RepairRefusal::InvalidLog(_))
+    });
+
+    // Each fault of the staged file.
+    let site = Site::with_permit();
+    permit(&mut site.strict(), 1).unwrap();
+    let record = site.unpublish_last(true);
+    let staged = site.staged();
+    fs::write(&staged.pending, &record).unwrap();
+    assert_refused(&site, |refusal| {
+        matches!(
+            refusal,
+            RepairRefusal::InvalidStagedRecord(StagedRecordFault::BothPresent { pending, committed })
+                if *pending == staged.pending && *committed == staged.committed
+        )
+    });
+    fs::remove_file(&staged.pending).unwrap();
+    fs::write(&staged.committed, &record[..record.len() - 1]).unwrap();
+    assert_refused(&site, |refusal| {
+        matches!(
+            refusal,
+            RepairRefusal::InvalidStagedRecord(StagedRecordFault::Unreadable(path))
+                if *path == staged.committed
+        )
+    });
+
+    // The name for a set-aside file is taken by other bytes.
+    fs::remove_file(&staged.committed).unwrap();
+    permit(&mut site.plain(), 2).unwrap();
+    let site = Site::with_permit();
+    let staged = site.staged();
+    fs::write(&staged.pending, b"").unwrap();
+    let kept = site.repair(false).unwrap().retained_file.unwrap();
+    fs::write(&kept, b"other bytes").unwrap();
+    fs::write(&staged.pending, b"").unwrap();
+    assert_refused(&site, |refusal| {
+        matches!(
+            refusal,
+            RepairRefusal::InvalidStagedRecord(StagedRecordFault::SetAsideNameTaken(path))
+                if *path == kept
+        )
+    });
+}
+
+#[test]
+fn repair_twice_changes_nothing() {
+    let site = Site::with_permit();
+    permit(&mut site.strict(), 1).unwrap();
+    site.unpublish_last(true);
+    assert_eq!(site.repair(false).unwrap().status, RepairStatus::Published);
+    let repaired = site.state();
+    for set_aside in [false, true] {
+        let outcome = site.repair(set_aside).unwrap();
+        assert_eq!(outcome.status, RepairStatus::NothingToRepair);
+        assert_eq!((outcome.record_hash, outcome.retained_file), (None, None));
+        assert_eq!((outcome.through_seq, outcome.uncovered_tail), (2, false));
+        assert_eq!(site.state(), repaired);
+    }
+}
+
+#[test]
+fn audit_reports_every_unpublished_state() {
+    let site = Site::with_permit();
+    let without = site.save_ledger();
+    permit(&mut site.strict(), 1).unwrap();
+    let with = site.save_ledger();
+    let record = site.unpublish_last(false);
+    let half = &record[..record.len() / 2];
+    let unended = &record[..record.len() - 1];
+    let staged = site.staged();
+    let log = fs::read(&site.log).unwrap();
+    let cases: [(Option<&[u8]>, Option<&[u8]>, StagedKind, bool); 7] = [
+        (Some(&record), None, StagedKind::Pending, true),
+        (None, Some(&record), StagedKind::Committed, true),
+        (Some(half), None, StagedKind::Partial, false),
+        (Some(&record), Some(&record), StagedKind::Both, false),
+        (Some(b"no record\n"), None, StagedKind::Unreadable, false),
+        (None, Some(b""), StagedKind::Unreadable, false),
+        (None, Some(unended), StagedKind::Unreadable, false),
+    ];
+    for (pending, committed, kind, known) in cases {
+        for (path, bytes) in [(&staged.pending, pending), (&staged.committed, committed)] {
+            fs::remove_file(path).ok();
+            if let Some(bytes) = bytes {
+                fs::write(path, bytes).unwrap();
+            }
+        }
+        for (ledger, holds) in [(&with, true), (&without, false)] {
+            site.restore_ledger(ledger);
+            let before = site.state();
+            let expected = UnpublishedCheckpoint {
+                staged: kind,
+                in_ledger: known.then_some(holds),
+            };
+            assert_eq!(site.report().unpublished, Some(expected));
+            assert_eq!(site.audit().unwrap_err().unpublished, Some(expected));
+            for has_log in [true, false] {
+                if !has_log {
+                    fs::remove_file(&site.log).unwrap();
+                }
+                for result in &site.verifiers(WitnessPolicy::SyncStrict)[1..] {
+                    assert!(result.is_err(), "{kind:?} {holds} {has_log}: {result:?}");
+                }
+            }
+            fs::write(&site.log, &log).unwrap();
+            assert_eq!(site.state(), before);
+        }
+    }
+
+    // The empty file is the only fault: every verifier names the repair and gives no coverage.
+    fs::remove_file(&staged.committed).unwrap();
+    fs::write(&staged.pending, b"").unwrap();
+    site.restore_ledger(&without);
+    for result in &site.verifiers(WitnessPolicy::SyncStrict)[1..] {
+        assert!(matches!(result, Err(LedgerError::RepairRequired { log }) if *log == site.log));
+    }
+    let failure = site.audit().unwrap_err();
+    assert!(matches!(failure.error, LedgerError::RepairRequired { .. }));
+    assert_eq!(failure.coverage, None);
+
+    // The error of the log comes first, without coverage.
+    append(&site.log, b"{\"torn");
+    let failure = site.audit().unwrap_err();
+    assert!(
+        matches!(failure.error, LedgerError::Integrity(ref text) if text.contains("line")),
+        "{failure:?}"
+    );
+    assert_eq!(failure.coverage, None);
+
+    // An uncovered permit gives the truncation with the covered position.
+    fs::write(&site.log, &log).unwrap();
+    permit(&mut site.plain(), 2).unwrap();
+    let failure = site.audit().unwrap_err();
+    assert!(
+        matches!(failure.error, LedgerError::Integrity(ref text) if text.contains("tail-truncation")),
+        "{failure:?}"
+    );
+    assert_eq!(
+        failure.coverage,
+        Some(WitnessCoverage {
+            checkpoints: 1,
+            through_seq: 1,
+            through_revocation_seq: 0,
+            includes_boundary: true,
+        })
+    );
+}
+
+#[test]
+fn batch_every_interrupted_write_refuses_all_writes_then_resumes() {
+    let site = Site::new();
+    let policy = every_second(true);
+    permit(&mut site.writer(policy), 0).unwrap();
+    permit(&mut site.writer(policy), 1).unwrap();
+    assert_eq!(site.log_lines().len(), 1);
+    site.unpublish_last(false);
+    assert_blocked(&site, policy);
+    assert_eq!(site.repair(false).unwrap().status, RepairStatus::Published);
+    let mut writer = site.writer(policy);
+    permit(&mut writer, 2).unwrap();
+    let (denied, _) = writer
+        .evaluate_and_record(&[], &outside_request(), &Default::default(), NOW)
+        .unwrap();
+    assert!(matches!(denied, Verdict::Deny { .. }));
+    assert_eq!(site.log_lines().len(), 1);
+    permit(&mut writer, 3).unwrap();
+    assert_eq!(site.log_lines().len(), 2);
+}
+
+#[test]
+fn empty_log_path_is_refused() {
+    let site = Site::with_permit();
+    let before = site.state();
+    let empty = std::path::Path::new("");
+    let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
+    for error in [
+        repair_checkpoint(&site.ledger, empty, false).unwrap_err(),
+        audit_snapshot_with_checkpoint_path(&ledger, None, empty).unwrap_err(),
+    ] {
+        assert!(matches!(error, LedgerError::Storage(_)), "{error:?}");
+    }
+    assert_eq!(site.state(), before);
 }
