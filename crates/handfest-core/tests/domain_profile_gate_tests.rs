@@ -586,6 +586,11 @@ fn every_signed_restriction_refuses_at_its_own_hop_with_its_own_code() {
     assert!(
         handfest_core::ast::Quota::sum(Decimal::parse("-1.00").unwrap(), "USD", "a.b").is_err()
     );
+    // No signed limit reaches this code, so only its spelling can be checked.
+    assert_eq!(
+        Code::SumNegativeLimit.as_str(),
+        "profile_sum_negative_limit"
+    );
 }
 
 #[test]
@@ -826,6 +831,52 @@ fn legacy_reason(case: &Case, facts: &VerifiedFacts) -> Option<String> {
         independent_hash(&receipt, reason.as_deref())
     );
     reason
+}
+
+#[test]
+fn the_unprofiled_gate_names_the_types_it_expected_and_got() {
+    let text = || Scalar::Str("abc".into());
+    let unlike = "type mismatch on 'm.size': expected Int, got Str";
+    let unordered = "invalid ordered comparison on 'm.size': expected Int, got Str";
+    let sum = "LIMIT 9.00 USD sum(a.amount)";
+    for (terms, field, good, wrong, detail) in [
+        ("WHERE m.size == 1", "m.size", size(1), text(), unlike),
+        ("WHERE m.size > 0", "m.size", size(1), text(), unordered),
+        (
+            "WHERE m.name PREFIX \"a\"",
+            "m.name",
+            text(),
+            size(1),
+            "type mismatch on 'm.name': PREFIX requires Str, got Int",
+        ),
+        (
+            "WHERE m.size IN {1, 2}",
+            "m.size",
+            size(1),
+            text(),
+            "type mismatch on 'm.size': IN set has no Str elements",
+        ),
+        (
+            sum,
+            "a.amount",
+            usd("1.00"),
+            size(1),
+            "type mismatch for sum quota fact 'a.amount': expected Decimal, got Int",
+        ),
+    ] {
+        let mut case = Case::new(&[SEND]);
+        case.chain = chain(None, &[&format!("{SEND}\n{terms}")]);
+        let quota = (terms == sum).then(|| case.id(0));
+        let hop = quota.map_or("hop 0: ".to_string(), |id| format!("hop 0 ({id}): "));
+        let with = |value| legacy_reason(&case, &VerifiedFacts::new().with(field, value));
+        assert_eq!(with(good), None);
+        assert_eq!(with(wrong), Some(format!("{hop}{detail}")));
+        let absent = match quota {
+            None => format!("{hop}missing required verified fact '{field}'"),
+            Some(_) => format!("{hop}missing required fact '{field}' for sum quota"),
+        };
+        assert_eq!(legacy_reason(&case, &VerifiedFacts::new()), Some(absent));
+    }
 }
 
 #[test]

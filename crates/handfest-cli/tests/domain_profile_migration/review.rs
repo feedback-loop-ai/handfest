@@ -713,6 +713,33 @@ fn each_action_member_lists_all_its_matches_in_the_definition() {
 }
 
 #[test]
+fn every_restricted_field_is_shown_with_its_declared_type() {
+    let facts = "\"facts\": {";
+    let more = r#""facts": {
+    "change.count": {"meaning": "Changed files", "type": "int", "unit": "files", "producers": ["review.host"]},
+    "change.ready": {"meaning": "Checks passed", "type": "bool", "unit": null, "producers": ["review.host"]},
+    "change.when": {"meaning": "Time of the change", "type": "timestamp", "unit": null, "producers": ["review.host"]},"#;
+    let mut hops = chain(1);
+    hops[0].draft = "ALLOW review.write\nON repository \"feedback-loop-ai/*\"\nWHERE change.count <= 3\n  AND change.ready == true\n  AND change.region == \"eu\"\n  AND change.when <= 2026-11-26T18:00:00Z\nLIMIT 9.0 USD sum(billing.total)\n".into();
+    hops[0].source = edit(
+        &edit(&hops[0].draft, "review.write", "git.pr.merge"),
+        "repository",
+        "repo",
+    );
+    hops[0].mapping = straight(&[
+        "depth", "merge", "where", "count", "ready", "eu", "when", "sum",
+    ]);
+    let review = Bench::with(hops, &edit(DEFINITION, facts, more)).accepted();
+    let fields = "  billing.total: Measured item total (type decimal, unit USD, produced by billing.audit, billing.primary)
+  change.count: Changed files (type int, unit files, produced by review.host)
+  change.ready: Checks passed (type bool, unit none, produced by review.host)
+  change.region: Region of the change (type str, unit none, produced by review.host)
+  change.when: Time of the change (type timestamp, unit none, produced by review.host)
+";
+    assert!(review.contains(fields), "{review}");
+}
+
+#[test]
 fn every_proof_operand_is_compared_at_review_and_at_issue() {
     let key = |index: u8| actor(index).key_id().to_string();
     let anchor = "/hops/1/anchor_id";

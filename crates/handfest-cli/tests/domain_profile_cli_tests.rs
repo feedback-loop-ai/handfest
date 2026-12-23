@@ -1053,6 +1053,52 @@ fn profiled_verify_applies_authenticated_revocations_from_files_and_ledger() {
 }
 
 #[test]
+fn verify_judges_revocations_at_the_present_when_no_time_is_given() {
+    let bench = Bench::new();
+    let good = operand(&mail_pin(), "mail.json");
+    let hops = [mail(1, TERMS), mail(0, TERMS)];
+    let chain = bench.put_chain("c", &hops);
+    let root = MandateId::sha256(words(&hops)[0].as_bytes());
+    // The present time decides: long after one onset and long before the other.
+    for (name, effective, until, revoked) in [
+        (
+            "past.json",
+            "2001-01-01T00:00:00Z",
+            "2002-01-01T00:00:00Z",
+            true,
+        ),
+        (
+            "future.json",
+            "9998-01-01T00:00:00Z",
+            "9999-01-01T00:00:00Z",
+            false,
+        ),
+    ] {
+        let window = ("2000-01-01T00:00:00Z", until);
+        let statement = Statement {
+            effective,
+            window,
+            signer: 0,
+            reason: name,
+        };
+        let id = statement
+            .write(&bench, name, RevocationTarget::Mandate(root))
+            .id;
+        let run = bench.run(&[
+            "verify",
+            &chain[0],
+            &chain[1],
+            "--profile",
+            &good,
+            "--revocation",
+            name,
+        ]);
+        assert_eq!(run.code, Some(i32::from(revoked)), "{}", run.stderr);
+        assert_eq!(run.stderr.contains(&id), revoked, "{}", run.stderr);
+    }
+}
+
+#[test]
 fn one_invalid_revocation_discards_the_whole_collection() {
     let bench = Bench::new();
     let good = operand(&mail_pin(), "mail.json");

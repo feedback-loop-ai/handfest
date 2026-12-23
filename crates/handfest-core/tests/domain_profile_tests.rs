@@ -237,6 +237,10 @@ fn malformed_duplicate_and_displaced_profile_clauses_do_not_parse() {
             syntax(3, "expected 'FROM'"),
         ),
     ];
+    assert_eq!(
+        parse_mandate("HANDFEST v1\n"),
+        Err(syntax(2, "expected 'FROM' clause, found end of input"))
+    );
     for (clause, expected) in cases {
         assert_eq!(
             parse_mandate(&canonical(&clause)),
@@ -517,6 +521,7 @@ fn definitions_with_correct_pins_still_need_the_exact_schema() {
     let shapes = [
         ("[]".to_string(), E::MemberType),
         (edit_section(OPS, "actions", "{}"), E::EmptyVocabulary),
+        (edit_section(OPS, "resources", "{}"), E::EmptyVocabulary),
         (
             edit_section(&edit_section(OPS, "actions", "{}"), "resources", "{}"),
             E::EmptyVocabulary,
@@ -535,6 +540,10 @@ fn definitions_with_correct_pins_still_need_the_exact_schema() {
             "{body}"
         );
     }
+    assert_eq!(
+        E::EmptyVocabulary.to_string(),
+        "actions and resources must not be empty"
+    );
     build_pinned(&edit_section(OPS, "facts", "{}")).unwrap();
 }
 
