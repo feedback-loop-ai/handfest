@@ -1654,33 +1654,48 @@ fn make_signed_revocation(
     signed
 }
 
-// The revocation counterpart of `assert_counter_is_authenticated`, with the same byte layout.
-fn assert_revocation_counter_is_authenticated() {
-    let sk = SigningKey::from_bytes(&[0x62; 32]);
-    let mut spec = SshSigSpec::valid(&sk, "ssh:");
+fn flags_five_counter_seven(spec: &mut SshSigSpec<'_>) {
     spec.flags = 0x05;
     spec.counter = 7;
-    let signed = make_signed_revocation(&sk, |s| {
-        s.flags = spec.flags;
-        s.counter = spec.counter;
-    });
-    handfest_anchors::verify_revocation_ssh_sk_ed25519(&signed).expect("valid revocation");
+}
 
-    let mut bytes = hex::decode(&signed.signature_hex).unwrap();
+// Changes only the counter of an assertion made with `flags_five_counter_seven` and
+// returns the refusal that strict verification gives the result. The byte layout is
+// that of `assert_counter_is_authenticated`.
+fn change_signed_counter(
+    sk: &SigningKey,
+    payload: &[u8],
+    signature_hex: &mut String,
+) -> AnchorError {
+    let mut spec = SshSigSpec::valid(sk, "ssh:");
+    flags_five_counter_seven(&mut spec);
+    let mut bytes = hex::decode(&*signature_hex).unwrap();
+    assert_eq!(bytes, sign_sk_sshsig(sk, payload, &spec));
     let end = bytes.len();
     let signature = ed25519_dalek::Signature::from_slice(&bytes[end - 69..end - 5]).unwrap();
+    let key = sk.verifying_key();
+    key.verify_strict(&fixture_signed_data(payload, &spec), &signature)
+        .unwrap();
+
     spec.counter += 1;
     bytes[end - 4..].copy_from_slice(&spec.counter.to_be_bytes());
-    let payload = handfest_anchors::revocation_signing_payload(&signed);
-    let expected = sk
-        .verifying_key()
-        .verify_strict(&fixture_signed_data(&payload, &spec), &signature)
+    *signature_hex = hex::encode(bytes);
+    let error = key
+        .verify_strict(&fixture_signed_data(payload, &spec), &signature)
         .expect_err("the original signature cannot validate the new counter");
-    let mut changed = signed;
-    changed.signature_hex = hex::encode(bytes);
+    AnchorError::InvalidSignature(error.to_string())
+}
+
+fn assert_revocation_counter_is_authenticated() {
+    let sk = SigningKey::from_bytes(&[0x62; 32]);
+    let mut signed = make_signed_revocation(&sk, flags_five_counter_seven);
+    handfest_anchors::verify_revocation_ssh_sk_ed25519(&signed).expect("valid revocation");
+
+    let payload = handfest_anchors::revocation_signing_payload(&signed);
+    let refusal = change_signed_counter(&sk, &payload, &mut signed.signature_hex);
     assert_eq!(
-        handfest_anchors::verify_revocation_ssh_sk_ed25519(&changed),
-        Err(AnchorError::InvalidSignature(expected.to_string()))
+        handfest_anchors::verify_revocation_ssh_sk_ed25519(&signed),
+        Err(refusal)
     );
 }
 
@@ -1777,4 +1792,25 @@ fn ssh_sk_revocation_propagates_strict_verification_errors() {
     };",
     );
     assert_revocation_mutant_refused(source, &revocation_swallowed);
+}
+
+// Callers reach both entries through the registry, so its dispatch must keep the refusal.
+#[test]
+fn ssh_sk_registry_propagates_strict_verification_errors() {
+    let sk = SigningKey::from_bytes(&[0x63; 32]);
+    let registry = AnchorRegistry::default_registry();
+
+    let mut grant = make_signed_mandate(&sk, flags_five_counter_seven);
+    registry.verify(&grant).expect("valid grant");
+    let payload = signing_payload(&grant);
+    let refusal = change_signed_counter(&sk, &payload, &mut grant.signature_hex);
+    assert_eq!(registry.verify(&grant), Err(refusal));
+
+    let mut revocation = make_signed_revocation(&sk, flags_five_counter_seven);
+    registry
+        .verify_revocation(&revocation)
+        .expect("valid revocation");
+    let payload = handfest_anchors::revocation_signing_payload(&revocation);
+    let refusal = change_signed_counter(&sk, &payload, &mut revocation.signature_hex);
+    assert_eq!(registry.verify_revocation(&revocation), Err(refusal));
 }
