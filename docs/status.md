@@ -12,7 +12,7 @@ This inventory covers the nine-crate workspace at `0be4a67`. The [product brief]
 | `handfest-anchors` | **Working today** | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, 7 verified schemes |
 | `handfest-ledger` | **Working today** | `SqliteLedger` (atomic quotas in an exclusive transaction + hash chain + revocations + audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `--features witness-ots` |
 | `handfest-pep` | **Working today** | Shared `GateEngine`, `Clock`, chain/revocation loaders, `CredentialSource` / `SecretString` |
-| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit` |
+| `handfest` (`handfest-cli`) | **Working today** | `fmt`, `keygen`, `keyid`, `init`, `sign`, `request`, `revoke`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint` |
 | `handfest-approver` | **Working today** | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`, `desktop`, `tmux`, `tty`) |
 | `handfest-mcp` | **Working today** | MCP stdio JSON-RPC 2.0 proxy, `tools/list` filtering, wire hardening, fail-closed fd-bound `ChainReloader` hot-reload |
 | `handfest-exec` | **Working today** | Shell-free CLI PEP (spawns executable directly with `.env_clear()`, buffers and relays output verbatim) with `CliPolicyMap` and `Permit`-only credential injection |
@@ -58,14 +58,14 @@ This inventory covers the nine-crate workspace at `0be4a67`. The [product brief]
 | Capability | Status | Notes |
 | --- | --- | --- |
 | `HANDFEST REVOKE v1` (mandate & key kill switch) | **Working today** | Canonical WYSIWYS grammar, `handfest-v1-revoke\0` domain separation, cascading evaluation |
-| SQLite atomic quotas & hash chain | **Working today** | A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions. Persisted receipts are version 1. `DELETE` rollback journal, normalized DDL check, `PRAGMA integrity_check`, `sqlite_sequence` guard |
-| `CheckpointWitness` & `AnchoredLedger<L, W>` | **Working today** | Opt-in privacy-preserving public digest checkpoints (`<ledger>.checkpoints.jsonl`) |
+| SQLite atomic quotas & hash chain | **Working today** | A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions. New receipts are version 2, with exact call and sum charges. A version 1 ledger takes no write until `handfest transition-ledger` has run, and amounts recorded before that are carried, not reconstructed. `DELETE` rollback journal, normalized DDL check, `PRAGMA integrity_check`, `sqlite_sequence` guard |
+| `CheckpointWitness` & `AnchoredLedger<L, W>` | **Working today** | Opt-in privacy-preserving public digest checkpoints (`<ledger>.checkpoints.jsonl`). An interrupted witnessed write stops later witnessed writes until `handfest repair-checkpoint` has run. A log that lacks a saved record refuses witnessed writes and audit until [investigated](reference/cli.md#lost-saved-checkpoint-record) |
 | OpenTimestamps adapter (`--features witness-ots`) | **Working today** | `--witness ots` on `check`/`revoke`; `handfest audit --verify-witness [--expected-checkpoint ...]` |
 | Distributed / Postgres ledger backend | Proposed (HF-304, HF-305) | No adapter installed. `SqliteLedger` is the only decision ledger |
 | Writable JSONL ledger | Undecided (HF-306) | The checkpoint sidecar is JSONL and stores no decisions |
 | Verified evidence for each signed act (HF-107) | **Working today (library only)** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. No gate requires evidence ([HF-108](../backlog/stories/HF-108.md)), and reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
-| Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today (opt-in library codec)** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. No shipped writer, audit or checkpoint uses version 2. [Reference](reference/decision-receipts.md) |
-| Persisted sum-charge commitments | Proposed ([HF-110](../backlog/stories/HF-110.md)) | Until then, sum totals sit outside the persisted receipt chain and the witness checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
+| Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. The SQLite writers record version 2, and audit reads both. [Reference](reference/decision-receipts.md) |
+| Persisted sum-charge commitments (HF-110) | **Working today** | Audit reconciles every call and sum charged since the ledger's version 2 start. Amounts carried over a transition are bound to its boundary but not proven, and denials and the transition write no checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 
 ---
 

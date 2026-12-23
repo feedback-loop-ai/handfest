@@ -457,3 +457,41 @@ fn revocation_signed_before_the_transition_is_recorded_after_it() {
         "{signed}"
     );
 }
+
+fn page(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(name);
+    fs::read_to_string(path).unwrap_or_else(|err| panic!("{name}: {err}"))
+}
+
+/// Each page that gives a build or install step warns above the first one.
+#[test]
+fn upgrade_warning_precedes_install_step() {
+    let warning = "Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`.";
+    for name in [
+        "README.md",
+        "docs/guides/quickstart.md",
+        "docs/guides/folder.md",
+        "plugins/README.md",
+        "plugins/codex/README.md",
+        "plugins/dsh/README.md",
+        "packaging/README.md",
+    ] {
+        let text = page(name);
+        let steps = ["cargo build", "cargo install", "README.md#install"];
+        let step = text
+            .lines()
+            .position(|line| steps.iter().any(|step| line.contains(step)))
+            .unwrap_or_else(|| panic!("{name} has no install step"));
+        let warned = text.lines().position(|line| line.contains(warning));
+        assert!(warned.is_some_and(|line| line < step), "{name}: {warned:?}");
+    }
+    let html = warning
+        .replacen('`', "<code>", 1)
+        .replacen('`', "</code>", 1);
+    let name = "packaging/pages/index.html";
+    let text = page(name);
+    let step = text.find("<h2>Debian / Ubuntu (APT)</h2>").expect(name);
+    assert!(text.find(&html).is_some_and(|at| at < step), "{name}");
+}

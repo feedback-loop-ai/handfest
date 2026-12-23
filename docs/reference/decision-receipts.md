@@ -3,14 +3,14 @@
 Handfest emits deterministic, hash-chained decision receipts for every authorization ruling.
 `handfest-core` supports two receipt formats under a single mixed-version verification boundary:
 
-- **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling.
-- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) produced by the opt-in pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`) and pre-gate builder (`gate::build_denial_receipt_v2`).
+- **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling. A ledger holds them only from before its transition.
+- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) recorded by every shipped SQLite writer. It is produced by the pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`, `gate::authorize_v2_with_reason`) and pre-gate builder (`gate::build_denial_receipt_v2`).
 
 ---
 
 ## 1. Public API & Mixed-Version Verification
 
-- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`.
+- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`. `authorize_v2_with_reason` also returns the verdict with its reason, from the same evaluation.
 - **Pre-gate denials:** `build_denial_receipt_v2(chain_ids, request, timestamp, prev_receipt_hash)` produces a `RefusalCode::PreGate` denial with zero charge groups and `EvidenceState::NotEvaluated`, rejecting out-of-range timestamps with `ReceiptError::InvalidReceiptField(ReceiptField::Timestamp)`. It accepts no free-form diagnostic string.
 - **Codec & cursor:**
   - `ReceiptV2::encode(&self) -> Vec<u8>` produces the canonical body followed by its 32-byte SHA-256 trailer.
@@ -43,7 +43,7 @@ The binary receipt preserves the exact request fields, including invalid input o
 
 The reference mixed chain verified in `crates/handfest-ledger/tests/receipt_version_compatibility_tests.rs` extends the frozen two-record `v1` SQLite prefix from `hf109_v1_receipts.json` with an asymmetric two-hop `v2` permit (`mixed_asymmetric_permit`, 519 bytes, in `hf109_v2_reference.txt`):
 
-1. **Frozen `v1` prefix (from `SqliteLedger::list_receipts`):**
+1. **Frozen `v1` prefix (from `SqliteLedger::list_receipts`, with `receipt().as_v1()` of each recorded decision):**
    - Receipt 1 (`v1` permit): `sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191`
    - Receipt 2 (`v1` denial linked to Receipt 1): `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`
    - Appending both `v1` projections into a fresh `ReceiptCursor` confirms `ReceiptVersion::V1`, `ChargeKnowledge::Unavailable`, `EvidenceKnowledge::Unavailable`, and tip `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`.
@@ -102,8 +102,8 @@ fn extend_and_verify_mixed_chain(
 
 ### Migration & Persistence Boundary (HF-110 / HF-202 / HF-212)
 
-- **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. Shipped SQLite writers remain on `v1`.
-- **HF-110:** SQLite schema migration, atomic `v2` persistence and quota counter mutation/reconciliation, and witness checkpoint coverage over `v2` receipts.
+- **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. The SQLite writers record `v2` since HF-110.
+- **HF-110 (delivered):** Atomic `v2` persistence with its quota counters, reconciliation in audit and checkpoint coverage of the whole mixed chain. A `v1` ledger is refused by every writer until [`handfest transition-ledger`](cli.md#handfest-transition-ledger---ledger-path) has run. The transition keeps each `v1` row and hash and binds them, with the counters they led to, in one boundary entry that the first `v2` receipt follows. `v1` receipts do not record amounts, so sums carried over the boundary are reported as not reconstructed.
 - **HF-202:** External fact sourcing, freshness, and provenance attestation.
 - **HF-212:** Evidence retention storage and offline decision replay.
 

@@ -34,7 +34,7 @@ The table applies to human and organization actors on both acts. All seven schem
 
 ### Consumers and binding
 
-* **Legacy callers** use `authorize`, `authorize_with_revocations`, `SqliteLedger` and `handfest verify` with the original v1 rulings, receipts, hashes and cutoffs. When the same revocation is supplied more than once, the copy with the earliest cutoff decides and keeps its own evidence. Equal cutoffs keep the first copy. The ledger rejects mismatched attached revocations on write. Reopened v1 rows have no attachment. Fresh verification of the stored signatures recovers evidence in memory.
+* **Legacy callers** use `authorize`, `authorize_with_revocations` and `handfest verify` with the original v1 rulings, receipts, hashes and cutoffs. `SqliteLedger` makes the same rulings and records them as v2 receipts. An existing v1 ledger needs `handfest transition-ledger` before any write, and its stored v1 receipts stay readable. When the same revocation is supplied more than once, the copy with the earliest cutoff decides and keeps its own evidence. Equal cutoffs keep the first copy. The ledger rejects mismatched attached revocations on write. Reopened v1 rows have no attachment. Fresh verification of the stored signatures recovers evidence in memory.
 * **Evidence readers** call `inspect` and `satisfies` and handle binding errors from both. Only `Verified` gives `Satisfied`. Both `ClaimedOnly { source }` and `Absent` give `Unsatisfied`. An ordinary or qualified human signature satisfies `HumanSignature`. Only a qualified one satisfies `QualifiedHumanSignature`. Identity, UP and UV never satisfy either signature requirement or a seal.
 * **Binding checks** use `check_mandate_binding` or `check_revocation_binding` with a checked view of the original signed act. The first three schemes return unattached results. All inquiries then report absence and the explicit binding check returns `Unattached`. The last four schemes attach evidence. Their own view succeeds. A different valid assertion on the same payload gives `WrongEnvelope`.
 
@@ -58,7 +58,7 @@ These are outside the v0.1 verifiers' conclusions. External checks include ident
 
 > **Versioning note:** Rust crate SemVer and release-numbering choices for these additive/source-migrating API changes are left to the release owner.
 
-Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, `SqliteLedger::open`, or `handfest verify` continue to work without wire or database changes. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
+Existing callers that only call `verify_ed25519`, `verify_chain`, `authorize`, or `handfest verify` continue to work without wire changes. `SqliteLedger::open` refuses an existing v1 ledger until `handfest transition-ledger` has run, and then records v2 receipts. Downstream Rust callers that construct `VerifiedMandate` / `VerifiedRevocation` directly or match exhaustively on `AnchorError`, `ClientError`, or `LedgerError` migrate as shown below.
 
 ### Legacy Constructor Migration
 

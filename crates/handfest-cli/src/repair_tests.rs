@@ -1,12 +1,17 @@
 //! The lines that `check` and `revoke` print for each outcome of a witnessed write.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use handfest_core::revocation::RevocationId;
-use handfest_ledger::{LedgerError, UnpublishedState};
+use handfest_ledger::{
+    default_checkpoint_sidecar_path, CheckpointWitness, LedgerCheckpoint, LedgerError, LostRecord,
+    RetainedCopyFault, UnpublishedState, WitnessError, WitnessProof, WitnessRegistry,
+};
 
 use super::{revoke_failure_message, with_repair_command};
 use crate::check::check_failure_message;
+use crate::transition::execute_transition;
 
 const STATES: [UnpublishedState; 4] = [
     UnpublishedState::Committed,
@@ -79,4 +84,67 @@ fn repair_refusal_replaces_the_library_text() {
 fn repair_command_quotes_the_ledger_path() {
     let line = with_repair_command("refused", Path::new("/nowhere/it's\nhere"));
     assert_eq!(line.lines().count(), 1, "{line}");
+}
+
+#[test]
+fn a_lost_record_is_named_without_a_failure_prefix() {
+    let ledger = Path::new("/nowhere/a\nfolder/ledger.sqlite");
+    let error = LedgerError::PublishedRecordLost {
+        records: vec![LostRecord {
+            path: PathBuf::from("/nowhere/a\nfolder/ledger.sqlite.checkpoints.jsonl.published-0"),
+            suffix: "0".into(),
+            fault: RetainedCopyFault::NotInLog,
+        }],
+    };
+    let id = RevocationId::sha256(b"revocation");
+    let line = check_failure_message(ledger, &error);
+    assert_eq!(revoke_failure_message(ledger, id, 0, &error), line);
+    assert!(line.starts_with("checkpoint copy "), "{line}");
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert!(line.contains("\"Lost saved checkpoint record\" in docs/reference/cli.md"));
+}
+
+/// Accepts the proofs of the mock logs beside the v1 fixtures.
+struct MockWitness;
+
+impl CheckpointWitness for MockWitness {
+    fn witness_kind(&self) -> &'static str {
+        "mock"
+    }
+
+    fn anchor(&self, _: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
+        panic!("the transition anchors nothing");
+    }
+
+    fn verify(&self, _: &LedgerCheckpoint, _: &WitnessProof) -> Result<(), WitnessError> {
+        Ok(())
+    }
+}
+
+/// The copy of a record that covers a revocation needs a name that a long ledger name leaves no
+/// room for.
+#[test]
+fn transition_needs_room_for_the_name_of_a_copy() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../handfest-ledger/tests/fixtures/hf110");
+    let mut registry = WitnessRegistry::new();
+    registry.register(MockWitness).unwrap();
+    for (length, code) in [(162, None), (163, Some("checkpoint_name_unavailable"))] {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("l".repeat(length));
+        let log = default_checkpoint_sidecar_path(&ledger);
+        for (name, target) in [
+            ("v1_revoked.sqlite", &ledger),
+            ("v1_revoked.sqlite.checkpoints.jsonl", &log),
+        ] {
+            fs::copy(fixtures.join(name), target).unwrap();
+        }
+        let before = [&ledger, &log].map(|path| fs::read(path).unwrap());
+        let failed = execute_transition(&ledger, &registry).err();
+        assert_eq!(failed.as_ref().map(|failure| failure.code), code);
+        if code.is_some() {
+            assert_eq!([&ledger, &log].map(|path| fs::read(path).unwrap()), before);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
 }

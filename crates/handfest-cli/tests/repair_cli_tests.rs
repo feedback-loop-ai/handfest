@@ -597,3 +597,149 @@ fn witnessed_check_and_revoke_name_a_repair_that_runs() {
         assert_eq!(success(&output)["status"], "set_aside");
     }
 }
+
+/// A name that leaves no room for a copy is refused before any commit and before any `ots` call.
+#[cfg(feature = "witness-ots")]
+#[test]
+fn witnessed_check_and_revoke_refuse_a_ledger_name_that_is_too_long() {
+    let site = Site::named(OsStr::new(&"l".repeat(163)));
+    drop(site.plain());
+    let commands = witnessed_commands(&site);
+    let before = site.state();
+    for (command, prefix) in commands.iter().zip([
+        "error: ledger evaluation failed: checkpoint file ",
+        "error: failed to record revocation in ledger: checkpoint file ",
+    ]) {
+        let args: Vec<_> = command.iter().map(OsString::as_os_str).collect();
+        let output = handfest(&args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let line = text(&output.stderr);
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert!(line.starts_with(prefix), "{line}");
+        assert!(line.contains("\"Checkpoint file name limit\" in docs/reference/cli.md"));
+    }
+    assert_eq!(site.state(), before);
+}
+
+/// Repair waits for no lock that another program keeps, and changes nothing.
+#[test]
+fn a_locked_ledger_is_a_storage_error() {
+    let site = Site::with_permit();
+    fs::write(site.staged().pending, b"").unwrap();
+    let before = site.state();
+    let mut child = Command::new("python3")
+        .args(["-Ic", "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1], isolation_level=None)\nc.execute('BEGIN EXCLUSIVE')\nprint('held', flush=True)\nsys.stdin.read()"])
+        .arg(&site.ledger)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut held = String::new();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut lines, &mut held).unwrap();
+    assert_eq!(held, "held\n");
+    let refused = repair(&site.ledger, false);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert_eq!(
+        failure(&refused, "checkpoint_repair_failed"),
+        "storage_error"
+    );
+    assert_eq!(site.state(), before);
+}
+
+fn page(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(name);
+    fs::read_to_string(path).unwrap_or_else(|err| panic!("{name}: {err}"))
+}
+
+/// The text under one heading, up to the next one.
+#[track_caller]
+fn section<'a>(page: &'a str, title: &str) -> &'a str {
+    let heading = format!("\n#### {title}\n");
+    let (_, text) = page.split_once(&heading).expect(title);
+    text.split("\n#").next().expect("a section")
+}
+
+/// Requires every part, each after the one before it.
+#[track_caller]
+fn assert_in_order(text: &str, parts: &[&str]) {
+    let mut rest = text;
+    for part in parts {
+        let (_, after) = rest.split_once(part).unwrap_or_else(|| panic!("{part}"));
+        rest = after;
+    }
+}
+
+/// The procedures that the refusals name exist under those headings, with every step.
+#[test]
+fn documentation_describes_lost_checkpoint() {
+    let reference = page("docs/reference/cli.md");
+
+    let lost = Site::with_permit();
+    let mut copy = lost.staged().published_prefix.into_os_string();
+    copy.push("0");
+    fs::write(copy, b"").unwrap();
+    let refused = failure(&repair(&lost.ledger, false), "checkpoint_repair_failed");
+    assert_eq!(refused, "published_record_lost");
+    let unreadable = Site::with_permit();
+    fs::write(unreadable.staged().pending, b"no record\n").unwrap();
+    let long = Site::named(OsStr::new(&"l".repeat(163)));
+    drop(long.plain());
+    fs::write(long.staged().pending, b"").unwrap();
+    let [lost, unreadable, limit] = [&lost, &unreadable, &long].map(|site| {
+        let output = repair(&site.ledger, false);
+        let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = report["message"].as_str().unwrap().to_string();
+        let title = message.split('"').nth(1).expect("a named heading");
+        section(&reference, title)
+    });
+
+    let permission = "correct the mode and owner of any file that cannot be read for want of them, giving no wider access than the log's";
+    assert_in_order(
+        lost,
+        &[
+            "1. Stop every program",
+            "Delete nothing.",
+            permission,
+            "2. Find out why the record is gone",
+            "3. Put the record back where possible.",
+            "append the copy's bytes to the log",
+            "4. Only where the record cannot be put back",
+            "Move the faulty copy, unchanged",
+            "still in the v1 format, run `handfest transition-ledger` now",
+            "record again every lost revocation",
+            "5. Confirm with `audit --verify-witness`",
+            "Run witnessed writes, `repair-checkpoint` and `transition-ledger` as the account that owns the log",
+            "It is owner-only, whatever the log's mode, where the log or the new file has an access list",
+        ],
+    );
+    assert_in_order(
+        unreadable,
+        &[
+            "1. Stop every program",
+            "correct its mode and owner first, giving no wider access than the log's",
+            "2. Confirm that `repair-checkpoint` refuses with `invalid_staged_record`.",
+            "3. Move the file, unchanged, into a new folder",
+            "4. Run `repair-checkpoint` again.",
+            "record again every revocation that the ledger lacks",
+            "5. Confirm with `audit --verify-witness`",
+        ],
+    );
+    assert_in_order(
+        limit,
+        &[
+            "162 bytes for the file name of a witnessed ledger",
+            "180 bytes for the log file name of a host with its own path",
+            "163 to 237 bytes",
+            "181 to 255 bytes",
+            "In the same directory rename the ledger file",
+            "each keeping what follows the old name",
+        ],
+    );
+    let security = page("docs/security-model.md");
+    assert!(security.contains("Deleting or renaming the copies removes the protection"));
+}

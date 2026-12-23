@@ -1088,6 +1088,15 @@ fn audit_verify_witness_detects_sidecar_tail_truncation_after_two_ots_permits() 
     let ok_json: Value = serde_json::from_slice(&ok_audit.stdout).unwrap();
     assert_eq!(ok_json["verified_receipts"], 2);
     assert_eq!(ok_json["verified_checkpoints"], 2);
+    let covered = |through_seq: i64| {
+        serde_json::json!({
+            "verified": true,
+            "through_seq": through_seq,
+            "through_revocation_seq": 0,
+            "includes_boundary": true,
+        })
+    };
+    assert_eq!(ok_json["external_coverage"], covered(2));
 
     // 2. Truncate `.checkpoints.jsonl` to line 1 while Permit #2 exists in SQLite -> MUST fail closed!
     fs::write(&f.sidecar_path, format!("{}\n", lines[0])).unwrap();
@@ -1118,6 +1127,7 @@ fn audit_verify_witness_detects_sidecar_tail_truncation_after_two_ots_permits() 
             .contains("tail-truncation"),
         "expected tail-truncation message, got: {err_json}"
     );
+    assert_eq!(err_json["external_coverage"], covered(1));
 }
 
 #[test]

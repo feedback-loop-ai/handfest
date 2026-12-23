@@ -152,9 +152,7 @@ fn signed_pairs_decide_alike_in_every_order_and_assignment() {
                 .map(|(recorded, supplied)| {
                     let dir = tempfile::tempdir().unwrap();
                     let ledger = dir.path().join("ledger.sqlite");
-                    if let Some(window) = recorded {
-                        story.revoke(by_key, window, ("--ledger", &ledger));
-                    }
+                    recorded.inspect(|window| story.revoke(by_key, *window, ("--ledger", &ledger)));
                     story.decide(&ledger, &supplied, now)
                 });
                 let code = if by_key {

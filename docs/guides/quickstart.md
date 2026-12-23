@@ -8,6 +8,8 @@ This guide walks from a fresh checkout on `main` to an out-of-band WYSIWYS appro
 
 Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.89+, `jq` and `python3` (Python 3.10+, standard library only — used for safe mandate string escaping and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
 
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
+
 ```bash
 # Install all 5 binaries into ~/.cargo/bin (omit --features witness-ots if you do not need OpenTimestamps)
 cargo install --path crates/handfest-cli --locked --features witness-ots

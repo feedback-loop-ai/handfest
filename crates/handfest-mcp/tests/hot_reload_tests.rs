@@ -309,16 +309,10 @@ fn hot_reload_fails_closed_records_audited_denials_and_recovers() {
         &h.chain_path,
         &serde_json::to_string_pretty(&tampered).unwrap(),
     );
-    expected_denial_hashes.push(h.assert_reload_denied(
-        2,
-        "mandate signature verification failed: chain hop 0: invalid anchor signature: signature error",
-        1,
-    ));
-    expected_denial_hashes.push(h.assert_reload_denied(
-        3,
-        "mandate signature verification failed: chain hop 0: invalid anchor signature: signature error",
-        1,
-    ));
+    let refused = "mandate signature verification failed: chain hop 0: invalid anchor signature: signature error";
+    for id in [2, 3] {
+        expected_denial_hashes.push(h.assert_reload_denied(id, refused, 1));
+    }
     assert_eq!(h.list_tools(4)["error"]["code"], HANDFEST_DENIED_ERROR_CODE);
 
     // Unmapped tool call and malformed params during reload failure also emit audited receipt_hash.

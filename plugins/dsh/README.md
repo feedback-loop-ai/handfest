@@ -10,6 +10,8 @@ This plugin wraps upstream MCP servers in `dsh` behind `handfest-mcp` so every t
 
 ## Setup
 
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](../../docs/reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
+
 1. Ensure `handfest` (`crates/handfest-cli`) and `handfest-mcp` (`crates/handfest-mcp`, built with `cargo build --release -p handfest-mcp`) are installed and on `PATH`.
 2. Install localized templates:
    ```bash

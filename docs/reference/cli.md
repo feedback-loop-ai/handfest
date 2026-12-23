@@ -2,7 +2,7 @@
 
 Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`). All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, and `handfest audit --verify-witness`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` on `main` (`0be4a67`)
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check, and audit mandates |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`) and repair an unpublished checkpoint (`repair-checkpoint`) |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |
@@ -112,6 +112,7 @@ Bootstraps an outside-workspace `0700` config directory (`~/.handfest` or `$HAND
 * `--agent-key <PATH>` — reuse an existing agent Ed25519 key JSON file instead of `<dir>/agent.key.json`.
 * `--allow-in-repo` — allow initializing inside a git working tree (default: `false`; unsafe for production agent workspaces).
 * Exactly one principal key flag: `--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256` (alias `--biometric-key`).
+* An existing v1 ledger is refused with the `transition-ledger` command. The ledger stays unchanged and no profile is written, but directories and the agent key may already have been created.
 * **Exit codes:** `0` on success; `1` on error (including refusal to initialize inside a git repository without `--allow-in-repo`).
 
 ### `handfest sign --mandate <FILE> <SIGNER_FLAG> --valid-from <TS> --valid-until <TS> [OPTIONS]`
@@ -141,7 +142,9 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 | Default (`--witness none`) | Signs and emits the envelope. Records nothing. | Signs the envelope, verifies it and records it in SQLite. Appends no witness checkpoint. |
 | `--witness ots` | Fails with `--witness requires --ledger`. The check runs before witness mode validation, signer resolution and signing. | Records a new revocation together with one OpenTimestamps checkpoint. If the witness fails, the ledger does not record the revocation. |
 
-**Order with `--ledger`.** Without `--out`, the command records the revocation first and prints the envelope only after recording succeeds. If recording fails, it prints no envelope. With `--out`, it writes that file before it opens the ledger and prints the summary after recording succeeds. Only the `--out` file is written before the ledger, so the file alone does not show that the revocation was recorded.
+**Order with `--ledger`.** The command first opens the ledger. One that cannot be opened, a v1 ledger included, stops it before the signing key or device is touched and before `--out` is written. It then signs. With `--out`, it writes that file before it records the revocation and prints the summary after recording succeeds, so the file alone does not show that the revocation was recorded. Without `--out`, it records first and prints the envelope only after recording succeeds. If recording fails, it prints no envelope.
+
+**Before a transition.** A revocation that arrives while a v1 ledger waits for its transition can still be signed: run `revoke` with `--out` and without `--ledger`. `verify --revocation` accepts the file, and nothing is permitted from the ledger meanwhile. No command imports a signed file. After the transition, and before work resumes, run `revoke --ledger` with the same target, `--effective` time and signer.
 
 **Recording the same envelope again.** If the ledger already holds an identical envelope (same canonical text, proof metadata and signature), recording it succeeds with the original revocation ID and adds no entry. In witnessed mode it also makes no further witness call and appends no further checkpoint, provided the existing checkpoint state is valid. Each run of the command signs again, so two runs can produce different envelopes. A different envelope under the same revocation ID is refused as a ledger integrity error.
 
@@ -156,7 +159,7 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `<SIGNER_FLAG>` — one of the 6 shared signer interfaces.
 * `--valid-from <TS>` (default: `--effective`), `--valid-until <TS>` (default: `9999-12-31T23:59:59Z`), `--anchor-id <ID>`.
 * `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger.
-* `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>` (refuses to overwrite ledger or sidecar files).
+* `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>`. With `--ledger`, it refuses the ledger, its SQLite sidecars, the checkpoint log and every staged, copied, retained or set-aside checkpoint file beside it, given directly, through a symbolic link or as a hard link, and it refuses when the log's directory cannot be listed.
 * `--witness <none|ots>` — external checkpoint witness backend (default: `none`; `ots` requires `--ledger` and `--features witness-ots`).
 * **Stdout:** With `--out`, prints a JSON recording summary (`{"recorded_in_ledger":true|false,"revocation_id":"sha256:...","status":"revoked"}`); without `--out`, prints the full `SignedRevocation` JSON envelope.
 * **Exit codes:** `0` on success; `1` on error.
@@ -188,7 +191,120 @@ Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chai
 * `--actor-key <KEY_ID>` — also compute and include a `track_record` projection.
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).
 * `--expected-checkpoint <sha256:...>` — optional independently retained operator checkpoint pin matching the latest `record_hash` or `checkpoint_digest` (requires `--verify-witness`; **required** to defend against joint rollback or whole-file replacement of *both* the SQLite database and its `.checkpoints.jsonl` sidecar).
-* **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, or verification error.
+* **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, an unpublished or lost checkpoint record with `--verify-witness`, or verification error.
+
+Audit changes no file. Beside `status`, `verified_receipts` and the other fields it reports:
+
+| Field | Meaning |
+| --- | --- |
+| `coverage.format`, `coverage.history` | `v1` or `v2`, and `complete` or `partial`. Only `complete` means that every charge was reconciled with a receipt. `status: "ok"` means that the checks passed, not that history is whole. |
+| `coverage.boundary` | Position and hash of the last v1 receipt of a transitioned ledger, or `null` |
+| `coverage.calls`, `coverage.sums` | For each counter the `carried` amount from before the transition, the `committed` amount of the v2 receipts and the `stored` total. A sum with v1 history is `carried_not_reconstructed`: v1 receipts do not record amounts, so its carried part is not proven. `null` is not zero. |
+| `external_coverage` | With `--verify-witness`, the last receipt (`through_seq`) and revocation (`through_revocation_seq`) that a verified checkpoint covers, and whether one carries the ledger tip (`includes_boundary`), which commits to the boundary of a transitioned ledger. Later denials do not fail the audit; a later permit or revocation does. |
+| `unpublished_checkpoint` | `null`, or the staged file found: `staged` is `pending`, `committed`, `partial`, `both` or `unreadable`, and `in_ledger` says whether the ledger holds its write. See `repair-checkpoint` below. |
+| `lost_checkpoints` | Every retained copy that fails its check, with its `fault`. `null` where audit cannot check. See [Lost saved checkpoint record](#lost-saved-checkpoint-record). |
+
+Plain `audit` reports an unpublished or lost record and still exits `0` when the ledger checks pass. With `--verify-witness` it exits `1`, with code `unpublished_checkpoint` or `published_record_lost` where nothing else fails.
+
+A file name in a JSON field is the exact name. A name that is not UTF-8 is written as one POSIX shell word, and its object then has `"encoding": "shell"`.
+
+### `handfest transition-ledger --ledger <PATH>`
+
+Moves a v1 ledger to the v2 format, in one transaction. Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. There is no automatic transition and no downgrade. Read-only `audit` and `verify --ledger` go on working on a v1 ledger, and every write is refused with one line that ends in the command to run.
+
+**Before the command.** Stop every program that uses the ledger, and copy the ledger with every file beside it. Install all five programs from one release. A ledger that fails its audit is refused. A checkpoint log that holds OpenTimestamps proofs needs a build with `--features witness-ots`. The log's directory must be writable. Sign revocations that arrive meanwhile with `revoke --out` and without `--ledger`, and record them after the command and before any agent resumes.
+
+**What it does.** Every v1 row, hash, sequence number, revocation and counter is kept. It audits the ledger, checks each stored revocation signature and verifies the canonical checkpoint log under the strict rule: a permit or revocation later than the last record refuses. It keeps a copy beside the log of each record that is the first to cover a revocation; a refused run leaves none. It writes no checkpoint. Nothing external covers the boundary until a later witnessed permit or revocation is retained, and no command only writes checkpoints. A new ledger starts usage at zero, so do not replace the ledger to avoid the transition.
+
+**Output.** `{"status":"transitioned","coverage":{...}}` and exit `0`, or `{"error":"ledger_transition_failed","code":"...","message":"..."}` on `stderr` and exit `1`, with every row and the log unchanged. A ledger that was in write-ahead-log mode may stay in rollback mode after a refusal.
+
+| Code | Cause |
+| --- | --- |
+| `missing_ledger` | No file at the path |
+| `already_transitioned` | The ledger is in the v2 format, as every new ledger is |
+| `pre_revocation_ledger` | The ledger has no revocation history and cannot be transitioned |
+| `invalid_ledger` | Unknown layout, failed audit or a checkpoint that disagrees with the ledger |
+| `uncovered_checkpoint_tail` | The log leaves a permit or revocation uncovered. The message gives both positions |
+| `published_record_lost` | A retained copy is not in the log. See [Lost saved checkpoint record](#lost-saved-checkpoint-record) |
+| `unpublished_checkpoint` | A staged checkpoint file is beside the log. The message gives the repair command |
+| `checkpoint_name_unavailable` | A needed copy has no room for its name. See [Checkpoint file name limit](#checkpoint-file-name-limit) |
+| `revocation_rejected` | A stored revocation signature fails |
+| `witness_error` | An unsupported, pending or invalid proof, or no verifier for it in this build |
+| `storage_error` | A lock, permission or I/O failure |
+
+**A short checkpoint log.** For a strictly witnessed ledger, first establish why the log is short. Then move the log aside together with every `<log>.published-*` file, into one folder, keep them and run the command again, which then claims no coverage. This is never the answer to `published_record_lost`.
+
+**Hosts that use the library.** A host that batches checkpoints under `BatchEvery` has a healthy log that leaves writes uncovered. It must transition through `SqliteLedger::transition` with its own policy and must keep its log. A host whose writers keep their log at another path must also transition through the library and name that log, since the command then claims no coverage and keeps no copy.
+
+### `handfest repair-checkpoint --ledger <PATH> [--set-aside-unconfirmed]`
+
+Finishes or sets aside the checkpoint of an interrupted witnessed write. A witnessed write stages its checkpoint beside the log before it commits and publishes it to the log afterwards. If it fails or is killed after its commit, the staged file stays and every later witnessed write is refused until this command has run. Nothing recovers on its own, and audit only reports the file. Writes without a witness are not affected.
+
+The refused `check` or `revoke` records nothing, prints nothing on `stdout` and exits `1` with this line:
+
+```text
+error: ledger '<path>' has an unpublished checkpoint; witnessed writes are refused until it is repaired; run: handfest repair-checkpoint --ledger '<path>'
+```
+
+With `--out`, a refused `revoke` has written the signed file; without it, sign again after the repair. The write that failed after its commit names what is known:
+
+| State | What a caller may conclude |
+| --- | --- |
+| Committed | The write is recorded. A revocation is stored and needs no new revoke unless the ledger is restored from an older copy |
+| Committed, with an error reported | The write is in the ledger and its durability is not confirmed. Audit after repair |
+| Committed, not marked | The write is in the ledger. After any restore of the ledger, revoke again |
+| Unknown | The ledger could not be read. Audit after repair, and revoke again if the revocation is absent or after any restore |
+
+**Output.** Exit `0` with one object: `status`, `record_hash`, `retained_file`, `through_seq`, `through_revocation_seq` and `uncovered_tail`. The `status` is `published` (the ledger holds the write and its record is now in the log), `already_published` (the log already held it), `set_aside` (the file was moved, not deleted) or `nothing_to_repair`. The command deletes no record: it keeps a copy of each one that it moves.
+
+A failure exits `1` with `{"error":"checkpoint_repair_failed","code":"...","message":"..."}` on `stderr`.
+
+| Code | What to do |
+| --- | --- |
+| `missing_ledger`, `invalid_ledger`, `invalid_log` | Restore the file from a copy that passes its audit |
+| `invalid_staged_record` | Follow [Unreadable unpublished checkpoint](#unreadable-unpublished-checkpoint) |
+| `committed_record_not_in_ledger` | The ledger lacks a write that committed. No option overrides this. Restore a ledger copy that holds the write. A revocation that cannot be restored must be recorded again before work resumes |
+| `ledger_restored_or_altered` | The ledger lacks more than the write itself, so it was restored or altered. No option overrides this. Restore a ledger copy that holds the write |
+| `unconfirmed_record_not_in_ledger` | The ledger lacks only the unconfirmed write. Establish that the ledger was not restored from an older copy, then use `--set-aside-unconfirmed` |
+| `published_record_lost` | Follow [Lost saved checkpoint record](#lost-saved-checkpoint-record) |
+| `checkpoint_name_unavailable` | Follow [Checkpoint file name limit](#checkpoint-file-name-limit) |
+| `storage_error` | Lock, permission or I/O failure. The staged file keeps its path |
+
+`--set-aside-unconfirmed` is offered only where the ledger lacks nothing but the unconfirmed write's own entry. On a ledger that was restored to just before that write, setting the record aside removes the only live sign that the write is gone. A write that an earlier program interrupted is not covered, and earlier programs ignore an unpublished record. Whoever can write the ledger's directory can delete it.
+
+#### Unreadable unpublished checkpoint
+
+No command clears a staged file that repair cannot read as one record. These steps are manual, keep the file and end only the refusal that it caused.
+
+1. Stop every program that uses the ledger. Copy the ledger, the log and every `<log>.*` file to a safe place. Delete nothing. Where the file cannot be read for want of permission or ownership, correct its mode and owner first, giving no wider access than the log's, and run `repair-checkpoint` again. Go on only if it still refuses once the file can be read.
+2. Confirm that `repair-checkpoint` refuses with `invalid_staged_record`. Never do this to a file that repair can read, which audit reports as `pending` or `committed`. Find out how the file was damaged.
+3. Move the file, unchanged, into a new folder beside the ledger, such as `<log>.investigated/`, with a note of the reason. Where both staged files exist, move only one that repair cannot read. Where both are readable records, both stay and there is no documented step.
+4. Run `repair-checkpoint` again. Before any caller resumes, record again every revocation that the ledger lacks.
+5. Confirm with `audit --verify-witness`, then restart the callers.
+
+Where the file was the only record of a committed permit or revocation, strict witnessed writes stay refused because that write is uncovered.
+
+#### Lost saved checkpoint record
+
+Handfest keeps a copy, `<log>.published-<sha256>`, of each published record that is the first to cover a revocation, and of each record that repair publishes. Witnessed writers, repair and the transition make them. If the log no longer holds the record of a copy, every witnessed write and witnessed audit is refused with a message that names the copy. The faults are `not_in_log` (the log lacks the record), `malformed` (the copy is damaged or misnamed), `unreadable` (the copy cannot be read) and `not_regular_file`.
+
+The cost is one small file for each such record, and each is read on every witnessed operation. Keep signed revocation files: a copy holds hashes, not the revocation. Whoever moves a log aside must move its copies with it.
+
+No command performs these steps.
+
+1. Stop every program that uses the ledger. Copy the ledger, the log and every `<log>.*` file to a safe place. Delete nothing. Before anything is moved, correct the mode and owner of any file that cannot be read for want of them, giving no wider access than the log's, and run `handfest audit` again. Only a file that still fails once it can be read takes the steps below.
+2. Find out why the record is gone: a failed sync, a restored older log or ledger, or an edit. `handfest audit` lists every faulty copy.
+3. Put the record back where possible. Restore a ledger and a log that hold it. Or, where the ledger holds the write and the log ends with the record just before the lost one, append the copy's bytes to the log, or the rest of them where the log ends in part of that line, and sync the log. The copy stays. Confirm with `audit --verify-witness`.
+4. Only where the record cannot be put back, give the protection up. Move the faulty copy, unchanged, into a new folder beside the ledger, such as `<log>.investigated/`, with a note of the reason. If the kept ledger is still in the v1 format, run `handfest transition-ledger` now, or the library transition naming that log: nothing can be recorded in or permitted from that ledger while the transition refuses it. Then, before any caller resumes, record again every lost revocation with the same target, effective time and signer.
+5. Confirm with `audit --verify-witness`, then restart the callers.
+
+**Account and access.** Run witnessed writes, `repair-checkpoint` and `transition-ledger` as the account that owns the log, or as one that may set its owner and group. The first witnessed write of a ledger decides the log's owner. A file written by another account keeps that account as owner and loses the group's access where it cannot take the log's group. Each new file takes the log's mode. It is owner-only, whatever the log's mode, where the log or the new file has an access list (a directory's default list included), on macOS, on NFSv4 where the server keeps lists and on a filesystem that cannot say whether a file has one. A reader of the log that is not the owner is then refused `unreadable` until someone grants access to the new files, no wider than the log's.
+
+#### Checkpoint file name limit
+
+The files beside the log add up to 93 bytes to a ledger's file name and 75 to a log's. Where a file name may have 255 bytes, the limits are 162 bytes for the file name of a witnessed ledger and 180 bytes for the log file name of a host with its own path. A smaller filesystem limit lowers both, and the whole path has its own limit. A ledger named with 163 to 237 bytes, and a host's own log named with 181 to 255 bytes, worked with a witness before this change and are now refused until renamed. Writes without a witness are not refused for a long name.
+
+To rename, stop every program that uses the ledger and copy its files. In the same directory rename the ledger file that `--ledger` resolves to, its `-journal`, `-wal` and `-shm` files where present, the log, and every file and folder whose name starts with the log's name followed by a dot, each keeping what follows the old name. A host with its own log path renames that log and the same set. Then point every caller at the new path, run `handfest audit --verify-witness` and restart. Leave no unpublished record, retained copy or set-aside record under the old name.
 
 ---
 

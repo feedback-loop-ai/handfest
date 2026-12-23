@@ -42,6 +42,8 @@ Let your assistant read files in one test folder up to five times over eight hou
 
 ## Install
 
+Upgrading stops every agent that uses a v1 ledger until you run `handfest transition-ledger`. [Back up the ledger first](docs/reference/cli.md#handfest-transition-ledger---ledger-path), and record revocations signed meanwhile before work resumes.
+
 On Linux, macOS or Windows with WSL2, install [Rust](rust-toolchain.toml) and run `cargo build --release --locked` from the repository root. Add the `target/release` directory to your `PATH` to use all five programs.
 
 The [quickstart](docs/guides/quickstart.md) covers installation with Cargo, hardware keys and remote setups. Check [distribution status](docs/status.md#6-distribution--packaging-channels) for other installation options.
