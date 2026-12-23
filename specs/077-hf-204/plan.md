@@ -303,7 +303,8 @@ outside grant or policy); for an admitted row one question for every judged acti
 also after one set will not hold; one clock reading after the last answer; `judge_row`; then read
 the fields the call reads, the order value and the match; commit; build the page from the committed
 permit. The view is held until the call returns. `src/lib.rs` gains exports and its module text;
-two comments in `src/chain.rs` name the list gate.
+two comments in `src/chain.rs` name the list gate, and so do two in `src/resource.rs`, whose code
+does not change.
 
 **Questions (FR-019).** `ListView::facts` takes a `FactQuery` of the form a single read asks: the
 caller as actor, one judged action, the row kind, the row ID, the pinned definition and the chain's
@@ -446,6 +447,7 @@ Existing files: additive edits, visibility changes and comments.
   `crates/handfest-ledger/src/anchored_resource.rs` (module lines and exports)
 - `crates/handfest-pep/src/lib.rs`, `crates/handfest-pep/src/chain.rs` (exports and comments)
 - `crates/handfest-pep/src/facts.rs` (comments only, the one inside its example included)
+- `crates/handfest-pep/src/resource.rs`, `crates/handfest-ledger/src/resource.rs` (comments only)
 - `scripts/check-hf203-documents.py` (one restated statement, see the exceptions)
 - the documents in the table below, `specs/architecture.md` among them
 
@@ -485,7 +487,12 @@ time for what a digest covers, who adds the blinding value, receipts for each ru
 header that names added stories. Searched a fourth time, after the third analysis, for comments on
 what a decision reads and what replays it, for a value said to come from a host or an authenticated
 source or to be that of the request, and over the pages under `specs/` that describe the present
-system, which are `specs/architecture.md` and `specs/grammar.ebnf`. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
+system, which are `specs/architecture.md` and `specs/grammar.ebnf`. Searched a fifth time, after the
+fourth analysis, by reading every prose comment of the core gate, profile, receipt and trust modules
+and of `handfest-pep` and the write and read paths of `handfest-ledger`, instead of by words. A
+comment belongs in the table where a list makes it false, or where it stands on an item that a list
+itself returns, takes, records or seals through and says who uses the item, who supplies a value or
+what a value means, so that it now leaves a list out. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
 document check holds as false the text named for each false place under
 [Text held as false](#text-held-as-false), and requires the added text where a sentence is
 incomplete and stays.
@@ -536,7 +543,9 @@ incomplete and stays.
 | `specs/architecture.md:5` | "Repeating a recorded decision also needs the signed chain, policy, trust evidence, facts, evaluation time, revocation state and prior usage" | Incomplete. Add at the end of the item that a list call also needs its query, its call record, its call secret and the gate's cursor key |
 | `specs/architecture.md:14` | "Every `Permit` or `Deny` ruling produces a hash-chained version 2 receipt (`ReceiptV2`)" | Incomplete. Add that a list call has one receipt and that no row judgment has one of its own |
 | `crates/handfest-core/src/gate/profiled.rs:76-79` | `ProfiledInputs` is everything a version 2 profile-aware decision reads; the host states every member, and an auditor who has them reproduces the receipt | False. A list call is sealed through these inputs with a request, facts and a blinding value that the list judgment states. Say which caller states every member, and that a list is replayed from its call record |
+| `crates/handfest-core/src/gate/profiled.rs:82` | `ProfiledInputs::facts` is everything the host supplied for this request, defective items included | False for a list. These are the facts that the list judgment states. The sets that a server supplied for the rows, defective ones included, are not there and enter only through the derived blinding value. Say which caller supplies what |
 | `crates/handfest-core/src/gate/profiled.rs:89` | The blinding value is "Fresh for each decision, unpredictable, and kept with the recorded inputs" | False for a list. A host draws its own; the list judgment derives this one from the call secret and the statement |
+| `crates/handfest-core/src/gate/resource.rs:37,58` | `RefusalCause` is why "a resource gate" refused; `ResourceUnavailable` is that the server "could not open its resource" | Incomplete. Add that a list carries the same causes, and that there `ResourceUnavailable` also means that the rows of the collection could not be produced |
 | `crates/handfest-core/src/gate/resource.rs:107` | The same of `ResourceQuestion::blinding` | False for a list, as above |
 | `crates/handfest-core/src/gate/profiled.rs:142-143` | Every version 2 permit of a profiled request comes from `evaluate_and_seal` | False. Name `seal_ruling` and both callers |
 | `crates/handfest-core/src/gate/profiled.rs:184-185` | Only two functions permit | False. Add `authorize_list` |
@@ -545,12 +554,16 @@ incomplete and stays.
 | `crates/handfest-core/src/receipt/evidence.rs:19,48,59` | The digest commits to the complete evaluated evidence set, to "every observation reached" or to "all evaluated observations" | False for lists: the facts of rows enter it only through the derived blinding value. State it at each |
 | `crates/handfest-core/src/receipt/evidence.rs:63` | A "Secret 32-byte value the host adds to the evidence" of one decision | False for a list: the host's secret never enters the evidence. Say that the list judgment derives two values from it and adds those |
 | `crates/handfest-core/src/receipt/evidence.rs:68` | "There is no default and no accessor" | False. Say no public accessor and that the list judgment derives from it |
+| `crates/handfest-ledger/src/resource.rs:55` | `ResourceLedger` "Judges and records the calls of a resource gate" | Incomplete. Add that the list gate records its unverified envelopes through `record_resource_unverified` |
+| `crates/handfest-pep/src/resource.rs:1` | "The gate of a server" that enforces profiled grants on its own resource | False. There are two gates. Say that this one gates one operation on one resource, and name `ListGate` for rows |
+| `crates/handfest-pep/src/resource.rs:101` | On `ViewUnavailable`: "The resource could not be opened" | Incomplete. Add that a list gate takes it also from `candidates`, where the rows of the collection cannot be produced |
 | `crates/handfest-pep/src/lib.rs:3-4` | "beside it the gate" of an embedding server | False. Two gates |
 | `crates/handfest-pep/src/facts.rs:21` | `FactQuery::request` is "The request to decide. Its identifiers come from the caller, so treat them as untrusted" | False for a row question: the caller made no such request and gave no row ID. Say both cases |
 | `crates/handfest-pep/src/facts.rs:33` | On `FactsUnavailable`: every needed field is unknown, "and the request is refused" | False in a list. The row is left out and the call can be permitted |
 | `crates/handfest-pep/src/facts.rs:50-51` | Says which of `decide_profiled` and `ResourceGate` judges the signed terms before the source is asked | Incomplete. Add the list gate: `ALLOW`, `ON` and policy before, conditions after |
 | `crates/handfest-pep/src/facts.rs:77` | Example comment: a second item "is an error here and refuses the request" | False in a list. A decision that needs the field refuses; a list leaves the row out |
-| `crates/handfest-core/src/profile/observation.rs:13,180` | A value's source is one that "the embedding host has authenticated"; `producer` is the "Authenticated source" | Incomplete. Add that the gate's own row count, stated only where no condition reads the field, names the first declared producer and that no source observed it |
+| `crates/handfest-core/src/profile/observation.rs:13,180,182,186,188,190` | A value's source is one that "the embedding host has authenticated"; `producer` is the "Authenticated source"; the other members say what the value "was read for", "When the source observed the value", "The host's freshness limit" and the definition it "was read" under | Incomplete. Add, once on the type, that the list judgment builds one such value itself, the row count, only where no condition reads the field, and that no source read it and no host supplied it: it holds the declared unit, the first declared producer, the row, the decision time, the greatest age limit and the pinned digest |
+| `crates/handfest-core/src/profile/observation.rs:226,229,237` | `Supplied` is "One item a host supplied for a field", `Observed` is "A value from an authenticated source", `ProfileFacts` is "Per-request observations supplied by trusted embedding code" | Incomplete. Add that core puts its row count, an observed item that no host supplied and no source answered, into its own copy of a list's set, never into the set that the server supplied |
 | `crates/handfest-core/src/profile/observation.rs:184` | `resource_id` names the resource "byte for byte as the request names it" | Incomplete. Add that in a list it is the row of the question |
 | `crates/handfest-core/src/receipt/evidence.rs:73` | `EvidenceBlinding::new` "Wraps a value the host drew for this one decision" | Incomplete. Add that the list judgment wraps the two values that it derives |
 | `crates/handfest-core/src/profile/observation.rs:203-204` | On `DuplicateObservation`: "a decision that needs the field refuses" | False in a list. Name the row that is left out |
@@ -582,6 +595,7 @@ marks. Each correction therefore changes these words. A sentence added after the
 | `gate/resource.rs:1` | The one judgment of a server |
 | `gate/resource.rs:107` | Fresh for each call, unpredictable, and kept with the recorded inputs. |
 | `gate/profiled.rs:76-79` | The host states every member: none has a default. |
+| `gate/profiled.rs:82` | Everything the host supplied for this request, defective items included. |
 | `gate/profiled.rs:89` | Fresh for each decision, unpredictable, and kept with the recorded inputs. |
 | `receipt/mod.rs:210-211` | to a permit of the unprofiled gate, or before any observation in the resource gate. |
 | `receipt/evidence.rs:19` | over the complete canonical evaluated evidence set. |
@@ -590,6 +604,7 @@ marks. Each correction therefore changes these words. A sentence added after the
 | `receipt/evidence.rs:63` | Secret 32-byte value the host adds to the evidence of one profile-aware decision. |
 | `receipt/evidence.rs:68` | There is no default and no accessor, |
 | `handfest-pep/src/lib.rs:3-4` | beside it the gate of a server |
+| `handfest-pep/src/resource.rs:1` | The gate of a server that enforces profiled grants on its own resource |
 | `facts.rs:21` | The request to decide. Its identifiers come from the caller, |
 | `facts.rs:33` | Every field the grants need is then unknown, and the request is refused. |
 | `facts.rs:77` | A second item for one source is an error here and refuses the request. |
@@ -613,8 +628,8 @@ and change the words before it:
 The third, `decision-receipts.md:7`, cannot keep its text and is exception 1 below.
 
 Searched and left unchanged: `README.md`, `docs/reference/cli.md`, the quickstart and folder
-guides and the plugins (their `calls` wording stays true), `crates/handfest-ledger/src/resource.rs:55`
-(it speaks of the resource gate only), `crates/handfest-ledger/src/write.rs:80`,
+guides and the plugins (their `calls` wording stays true), `crates/handfest-ledger/src/write.rs:80`
+and `crates/handfest-ledger/src/write_select.rs:3-4` (they speak of transactions that no list uses),
 `crates/handfest-pep/src/resource.rs:279` (true as written), `ARCHITECTURE.md:125` (a list replays
 from its call record), `crates/handfest-core/src/receipt/evidence.rs:141,397` (they speak of what
 the recorder holds), the table of the resource gate's
@@ -626,6 +641,14 @@ replay calls these functions again through the list functions),
 and `crates/handfest-pep/src/facts.rs:100` (they speak of the resource gate and `decide_profiled`),
 `specs/grammar.ebnf`, and `specs/README.md`, `specs/coverage.md`, `specs/assurance.md` and the
 numbered directories under `specs/`, which describe a snapshot or one delivery.
+
+Read in the fifth search and left unchanged: `crates/handfest-core/src/gate.rs:171` (the version 1
+receipt, which no list produces), `crates/handfest-core/src/trust.rs:3-4` (it speaks of
+`TrustBinding::authorize`, which no list calls), `crates/handfest-core/src/gate/evaluation/scope.rs:56-57`
+(a row outside a grant has no fact asked and no field read),
+`crates/handfest-core/src/profile/observation.rs:200-201,447-448` and `validation.rs:384` (true of
+the sets that a list judges), and `crates/handfest-pep/src/facts.rs:18,24-26,161` (a question of a
+list is one call for one resource, so each stays true of it).
 
 Left stale on purpose, refreshed once before the release rehearsal. Neither file is edited:
 
