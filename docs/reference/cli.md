@@ -193,6 +193,8 @@ Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chai
 * `--verify-witness` — verify all persisted witness proofs in `<canonical_ledger_path>.checkpoints.jsonl` and check consistency between the SQLite ledger and its sidecar against one atomic snapshot (catching ledger-only rollback or truncation; emits structured JSON `{"error":"witness_verification_failed","code":...}` on `stderr` if verification fails).
 * `--expected-checkpoint <sha256:...>` — optional independently retained operator checkpoint pin matching the latest `record_hash` or `checkpoint_digest` (requires `--verify-witness`; **required** to defend against joint rollback or whole-file replacement of *both* the SQLite database and its `.checkpoints.jsonl` sidecar).
 * **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, or verification error.
+* **Beside a writer:** a read waits about 5 seconds for a busy ledger and then reports it as busy. A slow disk can make a single file operation, and so the command, take longer. A ledger whose writer crashed before it finished is refused as needing recovery.
+* **Known limit:** if a writer crashes after the audit has opened the ledger, the audit looks for that writer in the system's lock table for half a second. The table can omit entries, and on a stalled disk or a very busy ledger the audit may look only twice. If both looks miss the audit's own lock, it reads the last committed and verified data and does not report that recovery is needed. It never reads uncommitted data. Decisions do not use this path.
 
 ---
 
