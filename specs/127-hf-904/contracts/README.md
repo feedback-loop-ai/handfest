@@ -659,17 +659,29 @@ To find a command, split `CLIENT_PATH` on `:` and take the directories in order.
 
 The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Every refusal is `adoption.placement.exposed`. The check reads metadata and link targets, writes nothing and starts nothing.
 
-The adopted text is unchanged: the hook command and template paths use the selected spelling. A `PATH` in the reviewed Claude settings `env` refuses with `adoption.hook.settings`, and a `PATH` in a private client entry's `env` refuses with `adoption.client.command`, because either would replace the search path that was checked.
+The adopted text is unchanged: the hook command and template paths use the selected spelling.
+
+A `PATH` in a reviewed setting would replace the search path that was checked, so it refuses before anything is published. These two refusals are not placement refusals and keep their own identifiers:
+
+| Setting | Refused by | Identifier |
+| --- | --- | --- |
+| `PATH` in the Claude settings `env` | The `hook` step, inside `handfest_prepare_hook` | `adoption.hook.settings` |
+| `PATH` in the reviewed entry's `env` of a `private` client file | The `client` step, inside `handfest_check_client` | `adoption.client.command` |
+
+A `project` or `codex` entry with any environment already refuses with `adoption.client.credential`. The private refusal comes from the first comparison, of the edited copy, so the destination keeps its bytes. `expected_proxy` stays set, because it is only the comparison vector and starts nothing.
 
 Published order, each step joined by `&&`:
 
 - MCP consumers, in the guide and the Codex and dsh READMEs: placement with `mcp` comes before the proposed server vector is assigned, so a refusal leaves it unset and the save block refuses.
-- Claude hook: a published settings block runs placement with `hook`, then `handfest_publish_file`, then sets `claude_settings`. The start block runs placement again before `handfest_prepare_hook` and `handfest_start_client`.
+- Claude hook, publication block: after the source check, the chain audit and placement with `hook`, run `handfest_prepare_hook` on the edited private copy `"$edited"`, then `handfest_publish_file "$config_base" .claude/settings.json replace <"$edited"` (`new` for an absent file), then set `claude_settings="$handfest_file"`. Every settings refusal, `PATH` included, therefore leaves the live settings file as it was.
+- Claude hook, start block: the source check, the chain audit, placement, `handfest_prepare_hook "$claude_settings"` and `handfest_start_client claude`. It checks the published file again before the start.
+- Both hook blocks begin with `unset handfest_hook_env`, so a refusal at any step leaves it unset, including one before `handfest_prepare_hook` runs. The trials select the start block by `handfest_start_client claude` and the publication block by its `handfest_publish_file` line.
 - A kept saved entry is adopted again by the same blocks.
 
 The guidance keeps `PATH` and the `HANDFEST_` settings out of `settings.local.json` and user settings, and states what the check cannot see:
 
 - A change made after the check, including by another account. Repeat adoption after any change.
+- The saved client and settings files, such as `.claude/settings.json`, `.mcp.json` or a Codex configuration, and the directories that hold them. Placement does not examine them. A file in a writable root, as in a project that the agent can write, can be changed by the agent, which can replace the hook or server entry itself. Protect it with the client's permissions, or repeat adoption, which compares the saved entry again.
 - A writable root or mount that was not listed, and a mount that shows part of a listed root under another path.
 - A second hard link to a listed program placed inside a writable root.
 - The interpreter and shell that run the check.
@@ -732,7 +744,7 @@ A new JSON file has no state before, so it must hold no top-level setting outsid
 | `test-operator-adoption.py` | Client configurations, destinations, sources and sockets, live mandates, hook environment, service, Codex, other spellings and SC-015. | handoffs and hook heredoc |
 | `test-operator-placement.py` | Isolation, SC-011 and SC-012. | handoffs |
 
-Every module is at most 1,200 lines and 160 columns, without joined statements. The move comes first and changes no behavior. Its [inventory comparison](../quickstart.md#split-inventory) lists every name, assertion and result message before and after, and names each difference that module loading requires.
+Every module is at most 1,200 lines and 160 columns, without joined statements. The move comes first, in its own commit, and changes no behavior. Its [split comparison](../quickstart.md#split-inventory) compares the complete syntax tree text of every function, class, table and top-level statement before and after, and lists each difference with its reason. A removed helper call or case row therefore shows, and the comparison is proven to fail on one.
 
 ### Secret file module
 

@@ -122,6 +122,15 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 
 **Proof layout.** The hook suite starts each test module in turn and each module keeps its own pool. One runner module that loads all others would keep a single entry point and would again tie every trial's names into one namespace and one process. Running the modules in parallel would be faster and would add a scheduling change to a move that must not change results.
 
+**Hook settings order.** Run the existing `handfest_prepare_hook` on the edited private copy before publishing it, and again on the published file before the start. It already holds every settings refusal, so nothing is added but the order.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Refuse `PATH` only at the start | One call fewer. The live settings file then already holds the setting that was refused, which contradicts a refusal before every edit. |
+| Give placement the settings file as an operand | One refusal identifier for both. Placement would become a second settings parser beside the `hook` step. |
+
+**Split proof.** Compare the syntax tree text of every function, class, table and top-level statement. The earlier design listed names, assertions and four result calls only. The analysis of `809940f` removed one helper call at a time in 63 runs and that list never changed. The full comparison prints more, and each difference needs a reason, which is the price of seeing a lost control. Design ran it on copies of the two modules and the hook suite: equal copies gave no difference, and removing one `refuses` call, one `staging` call and one case row each gave a new difference.
+
 **CLI ceiling.** Move the secret file writer. It is one subject with one caller and no test reference. Moving the ledger error classification would free more lines and would change what `main_tests.rs` imports.
 
 **Product brief.** Leave it out of the delivery paths. Its claims are pinned to an evidence revision where HF-904 is not delivered. Including it would mean renewing that pin from unverified work inside the story being verified.

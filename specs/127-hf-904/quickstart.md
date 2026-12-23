@@ -563,34 +563,53 @@ A removed guard means one change in a disposable copy of the published block or 
 
 ### Split inventory
 
-Split before changing behavior. Take the three sources at `b42b2d8089d321c8fb56b37241e249bedb988eee`, then the delivered ones, and compare the sorted output of this script. Run it on `test-installed-guidance.py`, `test-operator-handoffs.py` and `test-hooks.sh` before, and on every `plugins/tests/*.py` file and the hook suite after.
+Split before changing behavior, and commit the move alone. A list of names, assertions and result calls is not enough, because most controls are single calls to asserting helpers such as `refuses`, `refused`, `stopped`, `expect`, `staging` and `succeeds`, and many are rows of case tables. The comparison therefore covers the complete text of every top-level function, class and table, and every other top-level statement, as Python's syntax tree prints it:
 
 ```python
-import ast, collections, re, sys
+import ast, collections, difflib, re, sys
 from pathlib import Path
 
-counts = collections.Counter()
-for path in sys.argv[1:]:
-    text = Path(path).read_text(encoding="utf-8")
-    if path.endswith(".sh"):
-        found = re.search(r"<<'PY_ADOPTION'\n(.*?)^PY_ADOPTION$", text, re.M | re.S)
-        text = found[1] if found else ""
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-            counts["name " + node.name] += 1
-        elif isinstance(node, ast.Assert):
-            counts["assert " + ast.unparse(node)] += 1
-        elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("ok", "not_run", "stops", "passes"):
-            counts["call " + ast.unparse(node)] += 1
-for line, count in sorted(counts.items()):
-    print(count, " ".join(line.split()))
+def units(folder):
+    found = collections.defaultdict(collections.Counter)
+    for path in sorted(Path(folder).iterdir()):
+        if path.suffix not in (".py", ".sh"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".sh":
+            text = "".join(re.findall(r"<<'PY_ADOPTION'\n(.*?)^PY_ADOPTION$", text, re.M | re.S))
+        for node in ast.parse(text).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                key = node.name
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                targets = getattr(node, "targets", None) or [node.target]
+                key = " ".join(ast.unparse(target) for target in targets)
+            else:
+                key = "<module>"
+            found[key][ast.unparse(node)] += 1
+    return found
+
+before, after = units(sys.argv[1]), units(sys.argv[2])
+changed = 0
+for key in sorted(before.keys() | after.keys()):
+    if before[key] != after[key]:
+        changed = 1
+        old, new = ("\n".join(sorted(side[key].elements())).splitlines() for side in (before, after))
+        print(f"== {key}: {sum(before[key].values())} before, {sum(after[key].values())} after")
+        print("\n".join(difflib.unified_diff(old, new, "before", "after", lineterm="", n=1)))
+sys.exit(changed)
 ```
 
-At the move, no line of the earlier inventory may lose a count. Added lines are module loading, one entry point per module and copies of small helpers that two modules need, each listed with its reason. An assertion that must change its text to reach a moved name is listed old beside new and checks the same value. Then run the hook suite at the starting revision and after the move and compare the multisets of its passed and not-run lines, with digits normalized. Later changes to a trial's call form, such as the new placement operands, are listed separately and keep every assertion. Run `wc -l` and `awk 'length > 160'` over every module.
+The script takes two directories. Fill one new directory with `test-installed-guidance.py`, `test-operator-handoffs.py` and `test-hooks.sh` from `b42b2d8089d321c8fb56b37241e249bedb988eee`, and another with every `plugins/tests/*.py` file and `test-hooks.sh` of the move commit. Keep the script in a third. Run it with `python3 -I`, with the same interpreter for every run, and keep its output as `split-differences.txt`.
+
+A move keeps function bodies and tables unchanged by binding the loaded names at the top of each module. Every printed difference is listed with its reason. The only reasons are module loading, one entry point per module, copies of small helpers that two modules need, and a statement that must change its text to reach a moved name, listed old beside new with the same checked values. A removed or changed trial, control or case row is not an allowed reason. `git diff` of `test-hooks.sh` at the move must only remove the embedded block and add the module starts.
+
+Prove that the comparison sees a loss. In three disposable copies of the moved tree remove one `refuses` call, one `staging` call and one row of a case table. Each run must print a difference that the reviewed listing does not hold, so `cmp` of its output with `split-differences.txt` fails. Restore and require equal bytes.
+
+Run the hook suite at the starting revision and after the move and compare the multisets of its passed and not-run lines, with digits normalized. Run the same script again from the move commit to the delivered revision, and list each difference with its reason, such as a new trial or the new placement operands. No assertion, control or row of the move commit may be missing there. Run `wc -l` and `awk 'length > 160'` over every module.
 
 ### Placement matrix
 
-Each case starts from a passing adoption with every link and search directory outside the writable roots, then places one entry and runs the published blocks. A refusal prints `adoption.placement.exposed` with a nonzero status, starts no client, leaves `handfest_hook_env` or `expected_proxy` unset and leaves every destination's bytes unchanged. `agy` and Claude Code use the guide's Section 5 blocks. Codex and dsh use their README blocks.
+Each case starts from a passing adoption with every link and search directory outside the writable roots, then places one entry and runs the published blocks. A placement refusal prints `adoption.placement.exposed` with a nonzero status, starts no client, leaves `handfest_hook_env` or `expected_proxy` unset and leaves the bytes of every client setting and configuration file unchanged. The `PATH` rows are [observed separately](#search-path-settings). `agy` and Claude Code use the guide's Section 5 blocks. Codex and dsh use their README blocks.
 
 | Case | Hook | agy, Claude Code | Codex, dsh |
 | --- | --- | --- | --- |
@@ -606,7 +625,6 @@ Each case starts from a passing adoption with every link and search directory ou
 | `python3` behind a link, and behind a directory, in a writable root | Run | Not applicable: templates start no `python3` | Not applicable |
 | Installed hook script linked into a writable root | Run | Not applicable: templates use no hook | Not applicable |
 | `/bin/bash` under a declared root | Run | Not applicable | Not applicable |
-| `PATH` in Claude settings `env` or a private entry `env` | Settings `env` | Claude Code private entry `env` | Run where the entry is private |
 | Control: link whose entry and whole route lie outside every root | Accepted | Accepted | Accepted |
 
 For `/bin/bash`, declare its directory writable and pass a `CLIENT_PATH` holding a stand-in `python3` elsewhere, so no other walked entry can cause the refusal. Also require refusal for the earlier `-- PROGRAM` form, an unknown kind, no command on the search path and a stated program that is a different file from the one found. For the linked home, repeat the review's reproduction: the refused adoption leaves no hook command that a replaced link could redirect.
@@ -618,10 +636,22 @@ Removed guards, each breaking its own rows:
 - the ancestors of the holder in that test: the subdirectory row is accepted;
 - the walk of search directories before the holder: the writable directory ahead is accepted;
 - the absolute-entry requirement: the empty and relative rows are accepted;
-- the walk of `/bin/bash`: its row is accepted;
-- each `PATH` refusal: its row is accepted.
+- the walk of `/bin/bash`: its row is accepted.
 
 The reader's reserved record trials and the key setup location trials must still pass unchanged, which binds the shared walk for its other users.
+
+#### Search path settings
+
+Run the published blocks with `env` holding `PATH` in the edited copy, for a new and an existing destination.
+
+| Case | Required observation |
+| --- | --- |
+| Claude hook settings | The publication block prints `adoption.hook.settings`, the live settings file keeps its bytes or stays absent, no consent is asked, `claude_settings` is not set, `handfest_hook_env` is unset and no client starts. |
+| Published settings changed to add `PATH` | The start block prints `adoption.hook.settings`, `handfest_hook_env` is unset and no client starts. |
+| Private entry of agy, Claude Code and, where its entry is private, dsh | The first `handfest_check_client` prints `adoption.client.command`, the destination keeps its bytes, nothing is published and no client starts. `expected_proxy` stays set. |
+| Project entry and Codex entry with `PATH` | The existing environment refusal, with the destination unchanged. |
+
+Removing the `PATH` condition of either step accepts its rows. Removing `handfest_prepare_hook` from the publication block changes the live settings file in the first row, which must fail the trial.
 
 ### Staging trials
 
@@ -690,7 +720,7 @@ Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with t
 
 - one entry for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what stays unseen;
 - one entry for each of the twelve [findings of the review at `df3a162`](spec.md#findings-of-the-review-at-df3a162), naming its confirming trial and that trial's module after the split, and the earlier entries listed under [delivery evidence](#delivery-evidence);
-- the split inventory comparison;
+- the split comparison, its reviewed listing and its three removal proofs;
 - the [trial 10](#trials) run on the delivered revision;
 - both historical trials on `git archive f49a673035cf1cc217d08e74ba1a41781357225f plugins`, extracted into a new empty directory, with every line passed and none skipped;
 - formatting, Clippy, the whole workspace, the hook and packaging suites and the recipe's workflow run with `python3 scripts/test-spec-delivery.py`, reported as not run when the `brokkr` tool is missing;
