@@ -313,6 +313,9 @@ pub struct AuditSnapshot {
     pub stored_revocations: Vec<StoredRevocation>,
     pub chain_hashes: Option<LedgerChainHashes>,
     pub coverage: LedgerCoverage,
+    /// The number of decisions that have an operation identity. Zero on a ledger that was not
+    /// upgraded for them.
+    pub identified_operations: usize,
 }
 
 /// Actor track-record projection derived from the persisted decisions.
