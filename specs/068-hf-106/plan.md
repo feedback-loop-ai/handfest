@@ -2,92 +2,92 @@
 
 ## Approach
 
-Write two documents and one small runner. No Rust source, fixture, manifest, lockfile, `deny.toml`, toolchain or workflow file changes. The content under comparison is `552f6662922a54398e3e20124a4b0cbf60648f4e`, and HEAD differed from it only in this change's `spec.md` when this design was written.
+Refresh the four delivered files on the new base. Do not rewrite them. No Rust source, fixture, manifest, lockfile, `deny.toml`, toolchain or workflow file changes. The base and the content under comparison are `0be4a6717802d36d081f94afcf433a07ac9ec063`. Every reviewed path below is byte-identical between that commit and the revision this design was written on (compared with `git diff`).
 
-| Path | State | Role |
+| Path | State | What changes |
 | --- | --- | --- |
-| `docs/reference/p256-dependency-decision.md` | proposed | Decision record for the owner |
-| `docs/reference/p256-review-packet.md` | proposed | Packet for the outside reviewer. It is the only home of the commands and expected results |
-| `scripts/check-review-packet.py` | proposed | Clones committed content and runs the packet's own blocks |
-| `scripts/test-review-packet.py` | proposed | Refusal tests for the runner and the disposable-copy controls of SC-004 |
+| `docs/reference/p256-dependency-decision.md` | on this branch since `eea207e`, not on `main` | New basis, the owner decision, the HF-107 recheck, seven integration entries, rechecked numbers, two corrected claims |
+| `docs/reference/p256-review-packet.md` | same | New reviewed set of 41 files in one list, new scope and question, two new offline blocks |
+| `scripts/check-review-packet.py` | same | Refuses committed symbolic links |
+| `scripts/test-review-packet.py` | same | Tests for that refusal, the new inventory, a dropped reviewed file and a damaged owner decision |
 
-Existing inputs, all read-only: [p256.rs](../../crates/handfest-anchors/src/p256.rs), [ssh_sk_p256.rs](../../crates/handfest-anchors/src/ssh_sk_p256.rs), [webauthn_p256.rs](../../crates/handfest-anchors/src/webauthn_p256.rs), [webauthn_p256_signer.rs](../../crates/handfest-anchors/src/webauthn_p256_signer.rs), [p256_conformance.rs](../../crates/handfest-anchors/tests/p256_conformance.rs) and the [HF-105 record](../../docs/reference/p256-conformance.md).
+No new path is proposed. Read-only inputs are the [verifier](../../crates/handfest-anchors/src/p256.rs), the two adapters, the files listed in [reviewed files](data-model.md#reviewed-files) and the [HF-105 record](../../docs/reference/p256-conformance.md). The runner still holds no command of its own.
 
-The runner holds no command of its own, so it cannot drift from the packet. [Packet grammar and runner interface](contracts/README.md) · [Record contents and reviewed files](data-model.md) · [Evidence and alternatives](research.md) · [Verification](quickstart.md)
+[Packet grammar and runner interface](contracts/README.md) · [Record contents and reviewed files](data-model.md) · [Evidence and alternatives](research.md) · [Verification](quickstart.md)
 
-Order of work: the runner with its tests, then the packet, then the record. Commit before running the runner, because it reads committed content only. Record results last. Commits after the results may change only the record and the task marks.
+Order of work: the runner with its tests, then the record's `Status` lines, then the packet, then the rest of the record. Commit before running the runner, because it reads committed content only. Record results last. Commits after the results may change only the record and the task marks.
 
-### The recommendation the record states
+### The recommendation and the decision
 
-**Interim: keep the current verifier, change nothing yet, and do not describe it as reviewed.** Close two gaps before treating the choice as settled: an independent review of the current verifier and adapters, and a disposable evaluation of `p256` against the HF-105 corpora and the dependency policy. The owner decision stays `not made`.
+The recommendation the record states does not change. **Interim: keep the current verifier, change nothing yet, and do not describe it as reviewed.** The project owner answered it on 2026-12-23:
 
-Any of these observations opens adoption of a maintained library:
+> Keep Handfest's own P-256 verifier for v0.1. Do not describe it as independently reviewed. An independent review and an evaluation of p256 in a disposable copy stay open before the choice is treated as final.
+
+The record holds that text in [fixed lines](data-model.md#owner-decision-lines), and a packet block checks them. The decision is for v0.1 only. It closes no gap, accepts no library and is not evidence that the verifier is correct. The record states neither that the open review and evaluation block the release nor that they are waived.
+
+These observations still reopen the choice, and none is enough alone:
 
 1. The current verifier disagrees with a reference on any input, or the outside reviewer reports a finding of medium severity or higher in its arithmetic or point validation.
 2. A dated independent audit is located that covers the curve arithmetic of the exact release and features to be used.
 3. The owner declines to fund the review or to maintain the arithmetic.
 
-None of them is enough alone. Under every condition the recommendation changes to adoption only for a `p256` line that also passes the evaluation below. If no line passes, the verifier stays and the record says which item failed. A false accept in the current verifier is a separate matter: it is fixed at once in its own change, without waiting for the evaluation, and it does not by itself permit adoption.
+Adoption follows only for a `p256` line that also passes the [library evaluation](data-model.md#library-evaluation). If no line passes, the verifier stays and the record names the failed item. A false accept is fixed at once in its own change and does not by itself permit adoption.
 
-The [evaluation](data-model.md#library-evaluation) first records two baselines on the unchanged workspace: `cargo deny check` and a Rust 1.88.0 check. It judges one change per line: `p256` added with no other version change. A line then passes when:
+Keeping the verifier means owning a 713-line module that no located outside party has reviewed. Switching today buys no located audit either, since upstream says 0.14.0's curve arithmetic has none, and it adds duplicate versions under a policy that denies them (0.14.0) or takes a line whose last release in the retained index is from April 2023 (0.13.2). Those resolver results date from the earlier basis and are rechecked or marked unverified.
 
-- every primitive case matches on accept or refuse, whatever error the library returns, and none of the 21 wrong-width signatures is accepted;
-- the adapter and revocation tests pass unedited in a disposable clone, with their exact diagnostics;
-- it adds no `cargo deny` violation or exception beyond the baseline;
-- it builds with what it adds on the declared Rust 1.88, and upstream still fixes it.
+### The main tradeoff
 
-It has not been run, and neither have the baselines. 0.14.0 is expected to fail the policy item, because the retained example gained seven duplicated names. The owner may still grant an exception or ask for a wider upgrade to be evaluated. Both are theirs to decide.
-
-Typed refusal reasons are not a pass condition. A library that refuses the right inputs would otherwise fail for naming them differently. Losing `P256Error` detail is recorded as a cost of adoption.
-
-The baseline matters because the lockfile already holds two versions each of `getrandom` and `syn` while `deny.toml` denies duplicates with no skip. An absolute demand that `cargo deny` accept the graph might be one that no library could meet.
-
-The tradeoff: keeping the verifier means owning a 713-line verifier module that no located outside party has reviewed. Switching today buys no located audit either, since upstream says 0.14.0's curve arithmetic has none. It also adds duplicate versions under a policy that denies them (0.14.0), or takes a line whose last release in the retained index is from April 2023 (0.13.2).
+The reviewed set grows from 30 files to 41. HF-107 put signed-transcript framing, evidence sealing and binding into files the old list did not hold, and the proof both adapters return is defined in core. A wider set means that more later changes fail the runner and need a new packet revision, and that a reviewer gets large files of which only parts are in scope. A narrow set would be cheaper to maintain and would let the code that builds what a caller receives change unnoticed. The [rule and the files](data-model.md#reviewed-files) are written down, so the owner can ask for a different line.
 
 ### Functional requirements
 
 | Requirement | Design |
 | --- | --- |
-| FR-001 | Five criterion sections in the record, each with a row for the current verifier, 0.14.0 and 0.13.2. Audit rows carry authors, code, release, features, limitations and date, or `none located` with the places searched. Portability separates declared, built and tested. Licensing separates declared direct from checked transitive. |
-| FR-002 | The conformance section uses HF-105 figures only as replayed by the packet, in three separate tables: primitive corpora, adapters, revocation. Both test gaps appear as `open, low`. |
-| FR-003 | "What adopting would change" covers versions and exceptions, refusals including lost typed reasons, unjudged dependency variants, encodings, adapter rules, public exports, callers, test signers and ownership, per line. Undemonstrated effects cite an unverified entry. |
-| FR-004 | Seven recheck rows from [research](research.md#earlier-statements), each `confirmed`, `corrected` or `unverified` with what was compared. One recommendation, its conditions, unresolved questions, missing review evidence and `Owner decision: **not made**`. |
-| FR-005 | Every claim carries one of five classes. Each unverified claim cites a numbered entry that holds an exact command or source. See [claim classes](data-model.md#claim-classes). |
-| FR-006 | The packet lists reviewed files and digests, scope and questions, public sources with identifiers and checksums, toolchain, features, platforms, commands with expected results, exclusions and the required report fields. |
-| FR-007 | The runner clones committed content, runs every offline block, compares exit status and counted output lines, and reports each block it did not run. Its tests [bind the set](contracts/README.md#runner-tests) of blocks, reviewed files and rule counts, so none can drop out unnoticed. Runner and tests run under umask 0022 and 0002. |
-| FR-008 | Local run state is never cited by path. The added lines are scanned and then read. The runner's tests use temporary repositories and no key. |
-| FR-009 | "Statements bound to this revision" has one row each for HF-107, HF-910, HF-904 and HF-907, listed under [integration](data-model.md#integration-rows). |
+| FR-001 | The five criterion sections stay, each with a row for the current verifier, 0.14.0 and 0.13.2. The maintenance row now says that `ecdsa` 0.17.0 is yanked in the retained index copy. Declared Rust is compared with 1.89. |
+| FR-002 | Primitive, adapter and revocation figures come from the packet's replay on the new content, in three tables. Both test gaps stay `open, low`. |
+| FR-003 | "What adopting would change" is reread against HF-107: the adapters now attach evidence, the exports grew, and the P-256 types still do not leave the anchors crate. [Research](research.md#hf-107-recheck) has the facts. Undemonstrated effects keep their unverified entry. |
+| FR-004 | The seven earlier statements get a new outcome each, row 2 against 1.89. The record holds one recommendation, its conditions, the open questions, the missing evidence and the decision lines above. |
+| FR-005 | Every claim, including each `Status` bullet, carries one of five [classes](data-model.md#claim-classes). The quoted decision is a ruling with its attribution, not a claim. |
+| FR-006 | The packet's digest block is one here-document of 41 files with one rule each. `json_num.rs` moves into it. The rule for the set and the named exclusions are in the [data model](data-model.md#reviewed-files). |
+| FR-007 | The runner adds one refusal, for any committed symbolic link. Two packet blocks are added: `evidence` for the proof fields and `owner-decision` for the record. [Tests](contracts/README.md#runner-tests) fail without the refusal, without a digest line and on a damaged decision. |
+| FR-008 | No tracked line cites local run state. The added lines since the new base are scanned and then read. The owner is "the project owner" everywhere. |
+| FR-009 | The record gains an `HF-107 recheck` section and one [integration entry](data-model.md#integration-rows) each for HF-910, HF-904, HF-907, HF-108, HF-110 and HF-201. |
+| FR-010 | [Research](research.md#what-the-new-base-changes) lists every figure `main` changed or could have changed, with how to recheck it. Figures this design could not rerun are rerun by the implementer or recorded as unverified with the command. |
+| FR-011 | One count (41), one base, one decision across record, packet, planning files and tests. Task and checklist headers state no completion state at all. |
 
 ### Success criteria
 
 | Criterion | Evidence |
 | --- | --- |
-| SC-001 | Five sections with three rows each, no empty cell, one recommendation, observable conditions, open decision. |
-| SC-002 | The packet's `corpora`, `adapter-ssh-sk` and `adapter-webauthn` expectations hold the figures, and the record repeats the same ones. |
-| SC-003 | The seven recheck rows, and `git diff` from `552f666` showing no change to dependency, lock, policy, toolchain or production files. The only added code is the runner and its test. |
-| SC-004 | Under both umasks, runner exit 0 with `passed=8 failed=0 not_verified=5` and each network block listed. A failing command, an altered file and a wrong expected result fail by name, a removed block fails the inventory test, and the restored clone passes. |
+| SC-001 | Five sections with three rows each, one recommendation, observable conditions, the decision lines. The `owner-decision` block is the documented check, and a runner test damages the text, date and scope. |
+| SC-002 | The `corpora`, `adapter-ssh-sk` and `adapter-webauthn` expectations keep their figures, and the record repeats them. The tests they run are unchanged since the earlier basis. A different observed figure is reported upstream. |
+| SC-003 | The seven recheck rows, and `git diff` from `0be4a67` showing no dependency, lock, policy, toolchain, workflow or production change. The only code is the runner and its test. |
+| SC-004 | Under both umasks, runner exit 0 with `passed=10 failed=0 not_verified=5`. A failing command, an altered file, a wrong expected result, a dropped digest line and a linked parent directory each fail by name, and the restored clone passes. |
 | SC-005 | The scan of added lines and the tracked-link check in [quickstart](quickstart.md). |
-| SC-006 | A read of every mention of test, review and audit, with external review listed as outstanding. |
-| SC-007 | Gate results in the record with revision, temporary-file location and every failure. |
-| SC-008 | The four integration rows. |
+| SC-006 | A read of every mention of test, review and audit. External review is listed as outstanding. |
+| SC-007 | Gate results on the delivery revision, with temporary-file location, every failure and every gate not run. The disk limit stays open under HF-910, and earlier failures stay listed. |
+| SC-008 | The HF-107 result and six integration entries. |
+| SC-009 | Every digest, count, line number and version is compared at `0be4a67`, or carries the revision it came from, or is unverified with its command. |
+| SC-010 | The count check in [quickstart](quickstart.md) and the inventory test give 41. The header check finds no completion statement. |
+
+The findings of the last review are covered as follows: the linked parent directory by FR-007, `json_num.rs` by FR-006, the two counts by FR-011, the yanked release by FR-001, the headers by FR-011, the unclassed status bullet by FR-005 and the disk limit by SC-007.
 
 ## House rules
 
 The [house rules](../../docs/house-rules.md) apply as follows.
 
-- **Dependencies.** None is added. The runner uses the Python standard library, `git` and `bash`, which the repository's scripts already use. The packet's own blocks also use `cargo`, `sha256sum`, `awk`, `sort`, `uniq` and `paste`.
-- **Rule 11 and this decision.** The rule allows audited cryptographic primitives as dependencies. Neither side has a located audit of its P-256 curve arithmetic, so the record states that the rule does not settle the choice.
-- **Exception, coverage (rule 10).** The repository has no Python coverage tool. Each runner refusal is instead bound by a named test that asserts the exact message and fails when the guard is removed. Line and branch percentages are not claimed. Rust coverage is untouched.
-- **Fail closed.** Unknown fences, malformed blocks, an empty command set, uncommitted packets and missing tools never produce a pass.
-- **Complexity.** The scripts keep the repository ceilings: functions up to 100 lines and files up to 800.
+- **Dependencies.** None is added. The runner uses the Python standard library, `git` and `bash`. The packet blocks also use `cargo`, `sha256sum`, `awk`, `grep`, `sort`, `uniq` and `paste`.
+- **Rule 11.** The rule allows audited cryptographic primitives. Neither side has a located audit of its P-256 arithmetic, so the rule does not settle the choice. The owner decision does, for v0.1.
+- **Fail closed.** A committed link, an unknown fence, a malformed block, an empty command set, uncommitted content and a missing tool never produce a pass.
+- **Exception, coverage (rule 10).** The repository has no Python coverage tool. Each runner refusal is bound by a named test with the exact message. Line and branch percentages are not claimed. Rust coverage is untouched.
+- **No weakened test.** No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. Expected counts in the packet tests rise with the packet. The one case that removed the separate `json_num.rs` line now removes its line in the list and expects the same message.
+- **Complexity.** The scripts keep the repository ceilings.
 - **Evidence words.** Tests and Brokkr reviews are internal. Nothing in this change is an independent audit.
 
 ## Verification
 
-[Quickstart](quickstart.md) holds the commands: the runner and its tests under both umasks, the document checks, the scope diff, and `cargo fmt`, locked Clippy and the locked workspace tests under both umasks plus `witness-ots`. No optional feature is affected. `witness-ots` is run anyway because the CLI feature builds on the anchors crate.
+[Quickstart](quickstart.md) holds the commands: the runner and its tests under both umasks, the document checks, the scope diff, and `cargo fmt`, locked Clippy, the locked workspace tests under both umasks and `witness-ots`.
 
-Nothing was built or run while designing: this seat has no `cargo`, `rustc` or `cargo-deny`. Expected output lines were derived from the test sources, so the first real run is their proof. If an observed line differs, find out why before changing the expectation. A figure that differs from SC-002 returns to the specification.
+This design seat had no `cargo`, `rustc` or `cargo-deny`. Nothing was built, and no resolver or advisory check ran. The two new expected results were derived from the source, so the first real run is their proof. The implementation must run the runner with every offline tool present. A block that reports a missing tool leaves its task open.
 
-The runner alone passes a packet from which a whole block was removed. Only its tests catch that, so both are run whenever the packet changes. This story adds no gate to CI or to the default workspace tests. A later change to a reviewed file leaves those gates green and makes the runner fail by name, which is intended. Temporary files in memory give no evidence about slow disks. On a disk, the inherited ledger lock timeouts may fail the workspace tests. Record the failure as observed.
-
-This checkout cannot show HF-107, HF-910, HF-904 or HF-907. Integration must recheck the statements listed for them.
+The runner alone passes a packet from which a whole block was removed. Only its tests catch that, so both are run whenever the packet or a reviewed file changes. No gate in CI or in the default workspace tests runs the packet. A later change to a reviewed file leaves those gates green and makes the runner fail by name, which is intended. Temporary files in memory give no evidence about slow disks.
