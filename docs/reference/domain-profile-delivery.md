@@ -6,10 +6,10 @@ HF-201 lets a mandate pin a versioned domain vocabulary. The [guide](../guides/d
 | --- | --- |
 | Compatibility baseline, HF-905 | `fb754e0f003d5d3eb3245dfddefac0175f2a6125` |
 | Delivery base, main | `dbc2824a124df42f990b80e2edd42c78339e1576` |
-| Production code and packet content | `a5fadd82627fe6b41a3dfe00aec59f7898008591` |
-| Measured revision | `8f6458452b28ba2489f82da699db14a112f415a0` |
+| Review packet content | `a5fadd82627fe6b41a3dfe00aec59f7898008591` |
+| Production code and measured revision | `0316ea5ef5f6e274129bce3d65ba3ac6dd06f372` |
 
-Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Between the production and measured revisions only tests, the replay driver and the two P-256 documents changed. Later commits may change only this file and the task marks. The results are the implementer's. Independent review and verification had not run when this was written.
+Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Source reads were made at `8f6458452b28ba2489f82da699db14a112f415a0`, and the files they name have not changed since. None of the 42 files in the packet changed after its content revision. Later commits may change only this file and the task marks. The results are the implementer's. A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. No review of the present version had run when this was written.
 
 ## Result
 
@@ -20,7 +20,7 @@ Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observe
 | SC-003 | Met | `concrete_requests_must_use_the_declared_vocabulary`, `required_observations_need_trust_producer_value_type_and_unit`, `every_grant_term_must_fit_the_pinned_vocabulary` |
 | SC-004 | Met | `links_require_the_same_pin_id_digest_and_presence`, `each_link_checks_budget_then_pin_then_terms_and_links_run_root_first`, `authentic_delegation_keeps_one_pin_and_narrows_every_term` |
 | SC-005 | Met | [Both replays](#replays), the five filters on both revisions, the write and winner observations, and the workspace gates |
-| SC-006 | Met | The 63 tests of the `domain_profile_migration` target, and the system-call observation of a three-hop release |
+| SC-006 | Met | The 64 tests of the `domain_profile_migration` target, and the system-call observation of a three-hop release |
 | SC-007 | Met | [Entry points](#entry-points) |
 | SC-008 | Met | [Coverage](#coverage-of-changed-code) and [mutations](#mutations) |
 | SC-009 | Every row observed. One change of meaning needs independent review | [Integration rechecks](#integration-rechecks) |
@@ -43,11 +43,11 @@ All commands ran with `--locked --offline`, rustc 1.98.0 and temporary files in 
 | `cargo clippy --workspace --all-targets -- -D warnings`, default and `--all-features` | |
 | `cargo clippy -p handfest-core --all-targets --no-default-features -- -D warnings` | |
 | `cargo check -p handfest-core --no-default-features`, native and `thumbv7em-none-eabihf` | |
-| `cargo test --workspace` | 1265 |
-| `cargo test --workspace --all-features` | 1278 |
+| `cargo test --workspace` | 1266 |
+| `cargo test --workspace --all-features` | 1279 |
 | `cargo test -p handfest-core --no-default-features` | 268 |
 | `cargo test -p handfest-ledger --features witness-ots` | 201 |
-| `cargo test -p handfest-cli --features witness-ots` | 204 |
+| `cargo test -p handfest-cli --features witness-ots` | 205 |
 | `bash plugins/tests/test-hooks.sh` | 34 |
 
 A source copy without Git history or an old binary passed four profile suites, two in `handfest-pep` and two in `handfest-cli`. A checkout with `core.autocrlf` kept the four example files byte for byte. Removing any one of the four rules in `docs/examples/domain-profiles/.gitattributes` made the check of that file fail.
@@ -138,7 +138,7 @@ The trials are in the `domain_profile_*` suites of each crate and in the approve
 
 ## Integration rechecks
 
-Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merged-tree), with separate rows for the ledger audit and signing in place. The revision is `8f6458452b28ba2489f82da699db14a112f415a0` unless the row names another.
+Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merged-tree), with separate rows for the ledger audit and signing in place. The revision is `0316ea5ef5f6e274129bce3d65ba3ac6dd06f372` unless the row names another.
 
 | Row | Command or source read | Result |
 | --- | --- | --- |
@@ -152,10 +152,10 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 | Migration operands and anchors | `a_source_with_verified_evidence_is_refused_before_any_signature`, `Bench::released` in the migration suite | A source with evidence stops with `signer mismatch at hop 0` and no signing call. No released envelope carries evidence |
 | Signing in place | Read of `handfest-cli/src/sign.rs`, system-call observation of a release | Signing uses `fs::write` on the existing file. The only rename in the release was the final one of the directory |
 | `verify` and revocation loaders | Comparison of the 11 old format strings with the sources, `dbc2824` replay, `legacy_commands_reproduce_the_frozen_baseline_whatever_the_catalog`, `one_invalid_revocation_discards_the_whole_collection` | Each text has a replacement, and every compared output is equal. The old "failed to hash mandate" text of `verify` has no reachable case |
-| Paths, tests and line links | `git diff --name-only` from `dbc2824` against `repos.yaml`, `git ls-files -s`, comparison of test names | 91 changed paths, none unlisted, before this file was added. This file is listed. No symbolic link. No test function of `dbc2824` is missing. Two SSH tests of `48ec459` are gone because `33d1e71` replaced them. `main_tests.rs` declares both split test modules |
+| Paths, tests and line links | `git diff --name-only` from `dbc2824` against `repos.yaml`, `git ls-files -s`, comparison of test names | 92 changed paths, none unlisted. No symbolic link. No test function of `dbc2824` is missing. Two SSH tests of `48ec459` are gone because `33d1e71` replaced them. `main_tests.rs` declares both split test modules |
 | Toolchain and dependencies | `cargo +1.89.0 check --workspace --all-targets --all-features --locked --offline`, read of rusqlite 0.41.1 `src/hooks/mod.rs` | The build passed. `update_hook` takes `&mut self` and returns a `Result`, and the observer was built for that. Versions are under [replays](#replays) |
 | Merge commits | `git show --remerge-diff` for `9a5a308` and `c8a635d`, read of the resolved sources | No defect found. `c8a635d` has no manual resolution |
-| Reviewed set of HF-106 | `cargo test --release -p handfest-anchors`, `check-review-packet.py`, `test-review-packet.py` | Before the reissue exactly the seven files of this story failed. The [packet](p256-review-packet.md) now names `a5fadd82627fe6b41a3dfe00aec59f7898008591`, where 212 release tests passed. At `3dccd7d5753a3676fc91c37f7ef03886907fb0c8` the runner gave `passed=10 failed=0 not_verified=5` and its 37 tests passed |
+| Reviewed set of HF-106 | `cargo test --release -p handfest-anchors`, `check-review-packet.py`, `test-review-packet.py` | Before the reissue exactly the seven files of this story failed. The [packet](p256-review-packet.md) now names `a5fadd82627fe6b41a3dfe00aec59f7898008591`, where 212 release tests passed. At `3dccd7d5753a3676fc91c37f7ef03886907fb0c8` and at the measured revision the runner gave `passed=10 failed=0 not_verified=5` and its 37 tests passed. The 212 release tests also passed at the measured revision |
 
 ## Replays
 
@@ -165,9 +165,9 @@ Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merge
 | --- | --- | --- | --- |
 | `fb754e0` | 0.32.1 | 0.30.1 | 1.0.154 |
 | `dbc2824` | 0.41.1 | 0.39.1 | 1.0.157 |
-| `8f64584` | 0.41.1 | 0.39.1 | 1.0.157 |
+| `0316ea5` | 0.41.1 | 0.39.1 | 1.0.157 |
 
-Before running any binary, the driver refused each altered build record, a stale candidate and a base other than the two named ones. The third base was tried at `a5fadd8`.
+Before running any binary, the driver refused each altered build record, a stale candidate and a base other than the two named ones.
 
 ## Coverage of changed code
 
@@ -175,14 +175,14 @@ The measurement counts the production lines and branch arms that HF-201 added or
 
 | | Changed | Uncovered |
 | --- | --- | --- |
-| Lines | 2456 | 11 |
-| Branch arms | 304 | 2 |
+| Lines | 2450 | 11 |
+| Branch arms | 302 | 2 |
 
 | File | Line | Kind | Reason |
 | --- | --- | --- | --- |
-| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 111 | line | The insert that would fail here gets only records whose anchor just verified them, and that check covers everything the insert checks. |
-| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 112 | line | It wraps the error of the same insert, which cannot fail for a verified record. |
-| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 113 | line | It returns the error of the same insert, which cannot fail for a verified record. |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 111 | line | The ledger read already ran the same insert over the same words and proof fields of every stored record and stops at the first one it refuses. |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 112 | line | It wraps the error of the same insert, which every stored record has already passed in the ledger read. |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 113 | line | It returns the error of the same insert, which every stored record has already passed in the ledger read. |
 | [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 165 | line | Mandate validation refuses an empty `IN` set, so no built mandate reaches this refusal. |
 | [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 166 | line | It passes the term of the same refusal, which needs an empty `IN` set. |
 | [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 167 | line | It passes the version 2 code of the same refusal, which needs an empty `IN` set. |
@@ -194,19 +194,20 @@ The measurement counts the production lines and branch arms that HF-201 added or
 | [walkthrough/capture.rs](../../crates/handfest-cli/examples/domain_profile_migration/walkthrough/capture.rs) | 142 | arm (1,2) | Only another process that replaces the new directory between its opening and the comparison of its name takes this arm, and the design allows no hook there. |
 | [walkthrough/release.rs](../../crates/handfest-cli/examples/domain_profile_migration/walkthrough/release.rs) | 46 | arm (0,0) | Only another process that replaces the output parent between its opening and the comparison of its name takes this arm, and the design allows no hook there. |
 
-Of 3089 compiler regions on changed lines, 57 did not run. Apart from the lines above, most are the error exits of `?` on file calls that did not fail. SC-008 counts lines and arms, so they are not itemized here.
+Of 3084 compiler regions on changed lines, 57 did not run. Apart from the lines above, most are the error exits of `?` on file calls that did not fail. SC-008 counts lines and arms, so they are not itemized here.
 
 Older gaps in untouched code are a separate story after v0.2. They are not part of this change and are not a waived finding.
 
 ## Mutations
 
-Each edit removed or changed one guard in a disposable copy with the production code of `a5fadd8`. An edit is killed when a named test fails.
+Each edit removed or changed one guard in a disposable copy of `0316ea5`. An edit is killed when a named test fails.
 
 | Set | Edits | Killed |
 | --- | --- | --- |
 | Full set | 258 | 254 |
 | Guard removals for the entry points | 6 | 6 |
 | Added for changed and new checks | 20 | 19 |
+| Added after the first review | 16 | 16 |
 
 The five edits that survived:
 
@@ -220,7 +221,22 @@ The five edits that survived:
 - Until HF-202 adds a dedicated version 2 code and a profile-aware version 2 evaluator, a version 2 consumer cannot tell a missing profile context from an invalid mandate.
 - `verify_chain`, `verify_chain_structure` and `verify_chain_runtime` prove signatures, links and validity. Their success is not a permit.
 
-Not verified: a replay on another host, live and hardware signers, external witnesses and services, slow disks, and the independent review of the P-256 verifier.
+Not verified: the external replay that the earlier reports of this story mention, a replay on another host, live and hardware signers, external witnesses and services, slow disks, and the independent review of the P-256 verifier.
+
+## Review findings
+
+The review of `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e` found no security gap. None of its findings is waived.
+
+| Finding | Severity | Answer |
+| --- | --- | --- |
+| The walkthrough copied the escaping of quoted text from core | medium | Removed. `ResourceSel` now displays itself in core `cnl/render.rs`, and the canonical text and the walkthrough both use that. The walkthrough also takes the `DELEGATION` member from the signed words. `a_selector_is_shown_as_the_signed_text_spells_it` fails when either place skips the escaping |
+| Refusal checks without an exact error | low | The named checks and four more in the story's core and PEP tests now compare the error, code or kind |
+| Wrong coverage reason for `verify.rs` 111 to 113 | low | Corrected [above](#coverage-of-changed-code) |
+| The earlier external replay was missing from the unverified items | low | Added under [limits](#limits) |
+| The inventory in `docs/status.md` named an older revision | info | It now names HF-201, as do the CLI reference and `ARCHITECTURE.md` |
+| A meaning made only of invisible characters such as U+200B counts as text | info | Unchanged. This is the rule in the [data model](../../specs/074-hf-201/data-model.md), and a stricter one is a separate decision |
+| `validate_profiled_grant` checks terms and cannot notice another pinned revision | info | Unchanged and documented. Its three production callers resolve the exact pin first |
+| The HF-109 contract calls `InvalidMandate` a code that an honest gate never emits | info | That record stays as delivered. The [receipt reference](decision-receipts.md) states the current behavior, and HF-202 owns a dedicated code |
 
 ## Rechecks when other stories merge
 
