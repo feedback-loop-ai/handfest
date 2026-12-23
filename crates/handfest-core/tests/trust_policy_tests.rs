@@ -320,6 +320,10 @@ fn hf108_duplicate_entries_refused() {
     for (field, value) in [("resource_kind", "board"), ("resource_pattern", "acme/*")] {
         load(&with_copy(&|copy| copy[field] = json!(value))).unwrap();
     }
+    // Neither the evidence nor the hop of a requirement alone makes two rules equal.
+    for (field, value) in [("evidence", "user_verification"), ("hop", "every")] {
+        load(&with_copy(&|copy| copy["require"][0][field] = json!(value))).unwrap();
+    }
     let mut tenants = multi();
     let mut other = tenants["rules"][0].clone();
     other["tenant"] = json!("globex");
@@ -327,10 +331,10 @@ fn hf108_duplicate_entries_refused() {
     load(&tenants).unwrap();
 }
 
-/// Lists and rules as long as the size limit allows load, and a repeated entry at their end is
-/// still found.
+/// Long lists and many rules load, and a repeated entry at their end is still found. The documents
+/// stay below the size limit, and the test sets no bound on the time.
 #[test]
-fn hf108_full_size_document_checked_for_duplicates() {
+fn hf108_large_document_checked_for_duplicates() {
     let mut long = single();
     let actions = (0..80_000).map(|n| format!("a{n}"));
     long["rules"][0]["actions"] = actions.collect::<Vec<_>>().into();
