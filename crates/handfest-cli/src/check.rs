@@ -226,7 +226,8 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
             }
         }
     } else {
-        SqliteLedger::open(&args.ledger).map_err(|err| ledger_open_message(&args.ledger, &err))?
+        SqliteLedger::open(&args.ledger)
+            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
     };
     let eval_ctx = WitnessedEvalContext {
         ledger_path: &args.ledger,
@@ -310,19 +311,6 @@ pub(crate) fn check_failure_message(ledger: &Path, err: &LedgerError) -> String 
     }
 }
 
-/// The message for a ledger that did not open. A layout refusal names the ledger itself, so no
-/// other path stands ahead of it.
-pub(crate) fn ledger_open_message(path: &Path, err: &LedgerError) -> String {
-    if matches!(
-        err,
-        LedgerError::TransitionRequired(_) | LedgerError::PreRevocation(_)
-    ) {
-        err.to_string()
-    } else {
-        format!("failed to open ledger '{}': {err}", path.display())
-    }
-}
-
 pub(crate) fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
@@ -348,7 +336,7 @@ fn emit_existing_ledger_open_error(path: &Path, err: &LedgerError) {
     let payload = json!({
         "error": "ledger_open_failed",
         "code": classify_existing_ledger_open_error(err),
-        "message": ledger_open_message(path, err),
+        "message": err.open_message("failed to open ledger", path),
     });
     eprintln!("{payload}");
 }

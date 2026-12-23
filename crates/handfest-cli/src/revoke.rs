@@ -24,7 +24,6 @@ use handfest_ledger::{
 };
 use serde_json::json;
 
-use crate::check::ledger_open_message;
 use crate::parse_timestamp_arg;
 use crate::repair::revoke_failure_message;
 use crate::sign::{resolve_signer, SignerConfig};
@@ -168,7 +167,7 @@ pub(crate) fn cmd_revoke(args: &RevokeArgs) -> Result<ExitCode, String> {
 }
 
 fn open_ledger(path: &Path) -> Result<SqliteLedger, String> {
-    SqliteLedger::open(path).map_err(|err| ledger_open_message(path, &err))
+    SqliteLedger::open(path).map_err(|err| err.open_message("failed to open ledger", path))
 }
 
 /// Opens the ledger unless nothing is at its path. A missing one is created only after signing.

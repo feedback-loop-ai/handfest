@@ -9,10 +9,13 @@ use handfest_anchors::Ed25519Keypair;
 use handfest_ledger::{LedgerError, SqliteLedger};
 use serde_json::{json, Value};
 
-fn v1_ledger(dir: &Path) -> PathBuf {
+/// The second name would break a message that did not quote it over two lines.
+const LEDGER_NAMES: [&str; 2] = ["ledger.sqlite", "two\nlines.sqlite"];
+
+fn v1_ledger(dir: &Path, name: &str) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../handfest-ledger/tests/fixtures/hf110/v1_calls.sqlite");
-    let ledger = dir.join("ledger.sqlite");
+    let ledger = dir.join(name);
     fs::copy(fixture, &ledger).unwrap();
     ledger
 }
@@ -60,14 +63,13 @@ fn assert_refused(output: &Output, ledger: &Path) {
         .as_str()
         .or(report["error"]["message"].as_str())
         .unwrap();
-    assert!(message.contains(&refusal.to_string()), "{message}");
+    assert_eq!(message, refusal.to_string());
+    assert_eq!(message.lines().count(), 1, "{message}");
 }
 
 #[test]
 fn v1_ledger_stops_the_proxy_before_it_listens() {
     let dir = tempfile::tempdir().unwrap();
-    let ledger = v1_ledger(dir.path());
-    let before = fs::read(&ledger).unwrap();
     let (chain, agent) = signed_chain(dir.path());
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
     upstream.set_nonblocking(true).unwrap();
@@ -105,8 +107,12 @@ fn v1_ledger_stops_the_proxy_before_it_listens() {
             .output()
             .unwrap()
     };
-    assert_refused(&run(&ledger), &ledger);
-    assert_eq!(fs::read(&ledger).unwrap(), before);
+    for name in LEDGER_NAMES {
+        let ledger = v1_ledger(dir.path(), name);
+        let before = fs::read(&ledger).unwrap();
+        assert_refused(&run(&ledger), &ledger);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+    }
     let contacted = upstream.accept().map(|_| ()).unwrap_err();
     assert_eq!(contacted.kind(), std::io::ErrorKind::WouldBlock);
 

@@ -212,7 +212,7 @@ fn every_writer_refuses_a_v1_ledger_with_a_command_that_runs() {
 
 #[test]
 fn init_refuses_a_v1_ledger_and_writes_no_profile() {
-    for folder in ["it's a folder", "control \u{7} here"] {
+    for folder in ["it's a folder", "control \u{7} here", "two\nlines"] {
         let site = Site::new("v1_empty.sqlite");
         let home = site.dir.path().join(folder);
         let ledger = home.join("state/handfest-ledger.sqlite");
@@ -224,7 +224,13 @@ fn init_refuses_a_v1_ledger_and_writes_no_profile() {
         let output = handfest(&args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let library = library_refusal(&ledger);
-        assert!(text(&output.stderr).contains(&library), "{output:?}");
+        let stderr = text(&output.stderr);
+        let refusals: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains(&library))
+            .collect();
+        assert_eq!(refusals, [format!("error: {library}")], "{output:?}");
+        assert!(!stderr.contains("failed to verify"));
         assert_eq!(library.lines().count(), 1);
         assert_eq!(fs::read(&ledger).unwrap(), fs::read(&site.ledger).unwrap());
         assert!(!home.join("profile.json").exists());

@@ -282,10 +282,7 @@ fn build_proxy(cli: &Cli) -> Result<McpProxy<RuntimeClock, SqliteLedger>, Startu
             other => StartupError::PolicyInvalid(format!("failed to load --policy-map: {other}")),
         })?;
     let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        StartupError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
+        StartupError::LedgerOpen(err.open_message("failed to open ledger", &cli.ledger))
     })?;
 
     McpProxy::from_chain_files(cli.chain.clone(), actor_key, policy_map, ledger, clock)

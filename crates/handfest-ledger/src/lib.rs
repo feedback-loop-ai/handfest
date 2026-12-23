@@ -39,7 +39,7 @@ mod write;
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
@@ -162,6 +162,18 @@ impl fmt::Display for LedgerError {
             ),
             Self::RepairRefused(refusal) => refusal.fmt(f),
             Self::TransitionRefused(refusal) => refusal.fmt(f),
+        }
+    }
+}
+
+impl LedgerError {
+    /// The message for the ledger at `path` that did not open: `attempt`, the path and the error.
+    /// A layout refusal names the ledger itself, quoted, so it stands alone and stays on one line.
+    #[must_use]
+    pub fn open_message(&self, attempt: &str, path: &Path) -> String {
+        match self {
+            Self::TransitionRequired(_) | Self::PreRevocation(_) => self.to_string(),
+            _ => format!("{attempt} '{}': {self}", path.display()),
         }
     }
 }
@@ -662,6 +674,24 @@ mod tests {
         let source = std::error::Error::source(&unavailable).unwrap();
         let source = source.downcast_ref::<io::Error>().unwrap();
         assert_eq!(source.kind(), io::ErrorKind::InvalidFilename);
+    }
+
+    #[test]
+    fn layout_refusal_stands_alone_when_a_ledger_does_not_open() {
+        let path = PathBuf::from("/nowhere/two\nlines");
+        for refusal in [
+            LedgerError::TransitionRequired(path.clone()),
+            LedgerError::PreRevocation(path.clone()),
+        ] {
+            let message = refusal.open_message("failed to open ledger", &path);
+            assert_eq!(message, refusal.to_string());
+            assert_eq!(message.lines().count(), 1, "{message}");
+        }
+        let other = LedgerError::NotFound("gone".into());
+        assert_eq!(
+            other.open_message("failed to open ledger", Path::new("/nowhere/ledger")),
+            "failed to open ledger '/nowhere/ledger': ledger not found: gone"
+        );
     }
 
     #[test]

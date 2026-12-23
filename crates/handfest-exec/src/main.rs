@@ -245,10 +245,7 @@ fn build_proxy(
     })?;
 
     let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        CliError::LedgerOpen(format!(
-            "failed to open ledger '{}': {err}",
-            cli.ledger.display()
-        ))
+        CliError::LedgerOpen(err.open_message("failed to open ledger", &cli.ledger))
     })?;
 
     let engine = GateEngine::new(verified_chain, actor_key, ledger, clock)
