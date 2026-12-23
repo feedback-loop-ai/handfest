@@ -89,8 +89,15 @@ pub(crate) fn evaluate_quota<S: EvalSink>(
         } => {
             let delta = read_sum_fact(line, unit, field, facts, collector)?;
             let prior = usage.window_sum(&mid, unit, field, *window);
+            // The permit also joins the total of the grant, which no period empties. A total that
+            // cannot take it refuses, and is then the usage that the evidence states.
+            let full = lifetime_sum(usage, &mid, unit, field)
+                .filter(|total| prior.is_some() && total.checked_add(&delta).is_none());
             if let Some(ev) = collector.evidence() {
-                ev.observe_sum_prior(hop, ordinal, unit, field, prior);
+                ev.observe_sum_prior(hop, ordinal, unit, field, full.or(prior));
+            }
+            if full.is_some() {
+                return Err(sum_overflow(line, field, collector));
             }
             let Some(used) = prior else {
                 return Err(collector.fail_term(
@@ -149,16 +156,32 @@ fn evaluate_sum_quota<S: EvalSink>(
     }
 
     let delta = read_sum_fact(line, unit, field, facts, collector)?;
-    let prior_opt = usage
-        .per_mandate
-        .get(&mid)
-        .and_then(|entry| entry.sums.get(&(unit.to_string(), field.to_string())))
-        .copied();
+    let prior_opt = lifetime_sum(usage, &mid, unit, field);
     if let Some(ev) = collector.evidence() {
         ev.observe_sum_prior(hop, ordinal, unit, field, prior_opt);
     }
     let used = prior_opt.unwrap_or(Decimal::ZERO);
     charge_sum(line, spec, used, delta, collector)
+}
+
+/// The recorded total of a sum, whatever its time.
+fn lifetime_sum(
+    usage: &QuotaSnapshot,
+    mid: &MandateId,
+    unit: &str,
+    field: &str,
+) -> Option<Decimal> {
+    let sums = &usage.per_mandate.get(mid)?.sums;
+    sums.get(&(unit.to_string(), field.to_string())).copied()
+}
+
+fn sum_overflow<S: EvalSink>(line: Line, field: &str, collector: &mut S) -> S::Failure {
+    let Line { hop, mid, .. } = line;
+    collector.fail_term(
+        line.term(Some(field), ProfileRefusalCode::SumOverflow),
+        EvaluatedRefusalCode::SumOverflow,
+        || format!("hop {hop} ({mid}): sum quota arithmetic overflow"),
+    )
 }
 
 /// Reads the amount that this request adds to a sum.
@@ -222,11 +245,7 @@ fn charge_sum<S: EvalSink>(
         ));
     }
     let Some(next) = used.checked_add(&delta) else {
-        return Err(collector.fail_term(
-            line.term(Some(field), ProfileRefusalCode::SumOverflow),
-            EvaluatedRefusalCode::SumOverflow,
-            || format!("hop {hop} ({mid}): sum quota arithmetic overflow"),
-        ));
+        return Err(sum_overflow(line, field, collector));
     };
     if next > max {
         return Err(collector.fail_term(

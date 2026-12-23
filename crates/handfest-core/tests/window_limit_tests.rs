@@ -706,6 +706,46 @@ fn hf206_window_faults_have_the_lifetime_codes() {
     assert_eq!(code_of(&receipt), RefusalCode::CallCounterOverflow);
 }
 
+/// A permit is added to the total of the grant too, and that total empties in no period.
+#[test]
+fn hf206_a_total_that_cannot_grow_refuses() {
+    let host = Host::new(&format!("LIMIT 0.3 USD sum({FIELD}) in any 1 hour\n"));
+    let window = host.chain[0].ast.limits()[0].window().unwrap();
+    let largest = format!("{}.0", i128::MAX);
+    let reason = |detail: &str| denied(format!("hop 0 ({}): {detail}", host.id(0)));
+    let usage = |total: &str, counting: Option<&str>| {
+        let mut usage = QuotaSnapshot::new();
+        usage.set_sum(host.id(0), "USD", FIELD, dec(total));
+        if let Some(counting) = counting {
+            usage.set_window_sum(host.id(0), "USD", FIELD, window, dec(counting));
+        }
+        usage
+    };
+    let (verdict, receipt) = host.rule(&facts("0.1"), &usage(&largest, Some("0.0")));
+    assert_eq!(verdict, reason("sum quota arithmetic overflow"));
+    assert_eq!(code_of(&receipt), RefusalCode::SumOverflow);
+    // The evidence states the total that refused, and not what counts in the period.
+    let mut expected = IndepEvidence::default();
+    expected.add_valid_preamble(&host.chain, &host.request(), NOW, true);
+    let key = |scope| IndepEvidence::sum_key(scope, 0, 0, "USD", FIELD);
+    expected.put(key(19), IndepEvidence::val_dec("0.1"));
+    expected.put(key(20), IndepEvidence::val_dec(&largest));
+    let expected = EvidenceState::Evaluated(expected.seal().1);
+    assert_eq!(receipt.evidence(), expected);
+
+    let (verdict, receipt) = host.rule(&facts("0.1"), &usage(&largest, None));
+    assert_eq!(
+        verdict,
+        reason(&format!(
+            "sum quota usage for '{FIELD}' in any 1 hour unknown"
+        ))
+    );
+    assert_eq!(code_of(&receipt), RefusalCode::SumQuotaExceeded);
+    // A large total with room for the amount changes nothing.
+    let (verdict, _) = host.rule(&facts("0.1"), &usage("99999999999999999999.0", Some("0.2")));
+    assert_eq!(verdict, Verdict::Permit);
+}
+
 #[test]
 fn hf206_gate_refuses_unsupplied_usage() {
     let sums = Host::new(&format!("LIMIT 0.3 USD sum({FIELD}) in any 1 hour\n"));

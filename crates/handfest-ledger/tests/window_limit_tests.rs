@@ -19,7 +19,7 @@ use handfest_core::ast::{encode_lower_hex, MandateId};
 use handfest_core::gate::{
     authorize, authorize_v2_with_reason, QuotaSnapshot, RevocationSnapshot, VerifiedMandate,
 };
-use handfest_core::receipt::{ReceiptV2, RefusalCode};
+use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::select::{CandidateSet, Selection};
 use handfest_core::trust::TrustPolicy;
 use handfest_core::window::WindowTally;
@@ -645,6 +645,36 @@ fn hf206_selection_skips_full_and_unknown() {
     }
     recorded.dedup();
     assert_eq!(recorded.len(), 1, "the order of the offer has no effect");
+}
+
+/// The stored total of a sum over a period falls at no time. When it cannot take another amount, the
+/// request is refused and recorded, and a selection goes on to the next chain.
+#[test]
+fn hf206_a_total_that_cannot_grow_is_a_recorded_refusal() {
+    let limits = format!("LIMIT 1000000000.0 USD sum({FIELD}) in any 1 hour\n");
+    let mut chains = ["one", "two"].map(|name| vec![root(name, LEAF, &limits)]);
+    chains.sort_by_key(|chain| id(chain, 0));
+    let (site, first) = (Site::new(), &chains[0]);
+    // 28 places after the point leave room for a total of about 17 billion.
+    let least = "0.0000000000000000000000000001";
+    assert_eq!(ask(&site, first, TEN, least), Verdict::Permit);
+    let at = |round: i64| TEN + round * (HOUR + 1);
+    let most = "1000000000.0";
+    let permits =
+        (1..30).take_while(|round| ask(&site, first, at(*round), most) == Verdict::Permit);
+    assert_eq!(permits.count(), 17);
+    let reason = format!("hop 0 ({}): sum quota arithmetic overflow", id(first, 0));
+    let denied = Verdict::Deny { reason };
+    assert_eq!(ask(&site, first, at(19), most), denied);
+    let recorded = site.plain().list_receipts().unwrap();
+    assert_eq!(recorded.len(), 20, "both refusals are recorded");
+    let last = recorded.last().unwrap().receipt().as_v2().unwrap();
+    let overflow = VerdictV2::Deny(RefusalCode::SumOverflow);
+    assert_eq!(last.verdict(), overflow);
+
+    let selection = select(&mut site.plain(), &chains, at(20), most).unwrap();
+    assert_eq!(chosen(&selection), id(&chains[1], 0));
+    audited(&site.ledger).unwrap();
 }
 
 #[test]

@@ -86,6 +86,8 @@ hop 0 (sha256:…): sum quota exceeded for 'payment.amount' (60.0 USD > 50.0 USD
 
 **The first failing limit is reported.** Hops are judged from the root, and within a grant the limits in the order of its text. When a lifetime limit and a limit over a period both fail, the reason names the lifetime limit, because waiting will not help. No reason says when the next call becomes free.
 
+**A sum also needs room in the total of its grant.** The ledger adds every permit to a total that no period empties. If that total can no longer hold the amount as an exact decimal, the request is refused with `SumOverflow`. This takes a total of about 1.7 × 10³⁸ divided by ten for each decimal place in use. The total never falls, so such a grant stays refused for that amount. The remedy is a grant with a different text.
+
 **Unknown usage is refused.** A ledger that began as version 1 can carry call counters without the times and amounts behind them. If a carried counter names a grant with a limit over a period, that limit refuses every request with the reason `usage in any … unknown`. No shipped program can create this state, because every program that wrote version 1 receipts refuses the text of such a grant.
 
 ## Errors that decide nothing

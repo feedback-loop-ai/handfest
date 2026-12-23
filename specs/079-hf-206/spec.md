@@ -146,7 +146,7 @@ Independently of this rule, every permit charges every mandate of its chain, and
 | A window of calls would be exceeded | `CallQuotaExhausted` | hop, mandate, used calls and bound, length |
 | A window of a sum would be exceeded | `SumQuotaExceeded` | hop, mandate, field, would-be total and bound, unit, length |
 | A window limit whose usage is unknown because the carried call counters name the mandate, so it had a version 1 permit | the code of its measure | hop, mandate, length, and that usage is unknown |
-| A missing, mistyped or negative amount for a windowed sum, or arithmetic overflow | the codes that a lifetime sum gives | as for a lifetime sum |
+| A missing, mistyped or negative amount for a windowed sum, or arithmetic overflow, of the stored total of the grant included | the codes that a lifetime sum gives | as for a lifetime sum |
 
 Limits are judged in today's order: hops from the root, and within a mandate the canonical order of its lines. The first failure is reported. When a lifetime and a window limit of one mandate both fail, the lifetime limit is reported.
 
