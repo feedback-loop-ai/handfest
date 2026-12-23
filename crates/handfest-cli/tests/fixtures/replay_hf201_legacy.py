@@ -384,6 +384,9 @@ def legacy_commands():
         ["verify", "root.json"], ["verify", "root.json", "child.json"], ["verify", "child.json"],
         ["verify", "root.json", "forged.json"], ["verify", "absent"],
         ["verify", "root.json", "--now", "tomorrow"], ["verify", "root.json", "--ledger", "none"],
+        ["verify", "root.json", "wide.json"], ["verify", "root.hf"],
+        ["verify", "root.json", "--revocation", "absent"],
+        ["verify", "root.json", "--revocation", "root.json"],
     ]
 
 
@@ -394,6 +397,11 @@ def compare_commands(replay, home, profile):
     child["signature_hex"] = body + ("1" if last == "0" else "0")
     (cwd / "forged.json").write_text(json.dumps(child), encoding="utf-8")
     (cwd / "header.hf").write_text("HANDFEST v2\n", encoding="utf-8")
+    wide = grants()[1].replace("LIMIT 8 calls", "LIMIT 10 calls")
+    (cwd / "wide.hf").write_text(wide, encoding="utf-8")
+    replay.baseline(["sign", "--mandate", "wide.hf", "--key", "dispatch.key", "--valid-from",
+                     at(CHAIN_WINDOW[0]), "--valid-until", at(CHAIN_WINDOW[1]), "--out",
+                     "wide.json"], cwd)
     absent = ["--profile", profile[1].split("=", 1)[0] + "=absent.json"]
     for args in legacy_commands():
         expected = replay.run(replay.base, args, cwd)
