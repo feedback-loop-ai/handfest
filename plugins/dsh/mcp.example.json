@@ -11,6 +11,8 @@
         "ed25519:<agent-public-key-hex>",
         "--policy-map",
         "/path/to/handfest-config/policy-map.json",
+        "--trust-policy",
+        "/path/to/handfest-config/trust-policy.json",
         "--",
         "npx",
         "-y",

@@ -9,7 +9,8 @@ use std::time::Duration;
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedMandate};
-use handfest_ledger::{ReceiptLedger, SqliteLedger};
+use handfest_core::trust::TrustBinding;
+use handfest_ledger::{ReceiptLedger, SqliteLedger, TrustPolicyLedger};
 use handfest_pep::{Clock, GateDecision, GateEngine, PepError, SecretError};
 
 use crate::http1::{
@@ -123,6 +124,9 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> fmt::Debug for HttpProxy<
 impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
     /// Constructs a validated [`HttpProxy`] from a verified mandate chain, actor key, policy map,
     /// receipt ledger, clock, and upstream transport.
+    ///
+    /// Until [`Self::with_trust_policy`] installs a trust policy, the proxy establishes no owner
+    /// binding and no evidence requirement.
     pub fn new(
         verified_chain: Vec<VerifiedMandate>,
         actor_key: KeyId,
@@ -146,6 +150,16 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
     #[must_use]
     pub fn with_revocations(mut self, revocations: RevocationSnapshot) -> Self {
         self.engine = self.engine.with_revocations(revocations);
+        self
+    }
+
+    /// Installs an operator trust policy, which then also rules on every request.
+    #[must_use]
+    pub fn with_trust_policy(mut self, binding: TrustBinding) -> Self
+    where
+        L: TrustPolicyLedger,
+    {
+        self.engine = self.engine.with_trust_policy(binding);
         self
     }
 

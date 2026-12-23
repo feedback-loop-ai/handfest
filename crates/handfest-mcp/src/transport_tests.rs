@@ -383,7 +383,20 @@ fn poll_upstream_eof_detects_write_failure_behind_buffered_notification_in_fifo_
     ready_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("upstream notification queued first");
-    assert!(!transport.poll_upstream_eof());
+    // The reader signals before it returns the line, so wait until the notification has arrived.
+    // Otherwise the write failure could be queued ahead of it.
+    let arrival_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        assert!(!transport.poll_upstream_eof());
+        if !transport.buffered_events.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < arrival_deadline,
+            "upstream notification never reached the event queue"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
 
     transport
         .send_upstream(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string())

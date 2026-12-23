@@ -1,35 +1,9 @@
 use super::*;
 
-#[test]
-fn classify_existing_ledger_open_error_maps_all_variants() {
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::NotFound("missing".into())),
-        "missing_ledger"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Integrity("bad".into())),
-        "invalid_ledger"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Storage("cantopen".into())),
-        "storage_error"
-    );
-    let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Json(json_err)),
-        "storage_error"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::QuotaAccounting("overflow".into())),
-        "storage_error"
-    );
-    assert_eq!(
-        classify_existing_ledger_open_error(&LedgerError::Witness(
-            handfest_ledger::WitnessError::Backend("offline".into())
-        )),
-        "witness_error"
-    );
-}
+use handfest_core::ast::KeyId;
+use handfest_core::gate::ActionRequest;
+use handfest_core::Verdict;
+use handfest_ledger::LedgerError;
 
 #[test]
 fn cmd_audit_with_registry_verifies_witness_and_detects_rollback() {
@@ -1306,6 +1280,13 @@ mod hf107_cli_unit {
         }
     }
 
+    fn unpinned() -> handfest_pep::TrustFlags {
+        handfest_pep::TrustFlags {
+            unpinned: true,
+            ..Default::default()
+        }
+    }
+
     fn assert_cmd_check_refusal_paths(
         dir: &tempfile::TempDir,
         chain_p: &std::path::Path,
@@ -1315,12 +1296,12 @@ mod hf107_cli_unit {
                            now: &str,
                            chain: Vec<std::path::PathBuf>,
                            ledger: std::path::PathBuf|
-         -> crate::CheckArgs {
-            crate::CheckArgs {
+         -> crate::check::CheckArgs {
+            crate::check::CheckArgs {
                 ledger,
                 chain,
                 actor_key: actor_key.into(),
-                source: crate::CheckSource::Direct {
+                source: crate::check::CheckSource::Direct {
                     action: "git.read".into(),
                     resource_kind: "repo".into(),
                     resource_id: "org/app".into(),
@@ -1330,9 +1311,10 @@ mod hf107_cli_unit {
                 require_existing_ledger: false,
                 revocations: Vec::new(),
                 witness: crate::witness::WitnessMode::None,
+                trust: unpinned(),
             }
         };
-        let invalid_actor = crate::cmd_check(&direct_args(
+        let invalid_actor = crate::check::cmd_check(&direct_args(
             "NoColon",
             "2026-11-24T18:00:00Z",
             vec![chain_p.to_path_buf()],
@@ -1343,7 +1325,7 @@ mod hf107_cli_unit {
             invalid_actor,
             "invalid --actor-key 'NoColon': invalid key id: expected '<scheme>:<value>'"
         );
-        let invalid_now = crate::cmd_check(&direct_args(
+        let invalid_now = crate::check::cmd_check(&direct_args(
             valid_actor,
             "bad",
             vec![chain_p.to_path_buf()],
@@ -1359,7 +1341,7 @@ mod hf107_cli_unit {
             serde_json::from_slice(&fs::read(chain_p).unwrap()).unwrap();
         tampered.signature_hex = xor_last_byte(&tampered.signature_hex);
         fs::write(&tampered_p, serde_json::to_string(&tampered).unwrap()).unwrap();
-        let tampered_err = crate::cmd_check(&direct_args(
+        let tampered_err = crate::check::cmd_check(&direct_args(
             valid_actor,
             "2026-11-24T18:00:00Z",
             vec![tampered_p],
@@ -1372,7 +1354,7 @@ mod hf107_cli_unit {
         );
         let ledger_dir = dir.path().join("ledger-dir");
         fs::create_dir_all(&ledger_dir).unwrap();
-        let open_err = crate::cmd_check(&direct_args(
+        let open_err = crate::check::cmd_check(&direct_args(
             valid_actor,
             "2026-11-24T18:00:00Z",
             vec![chain_p.to_path_buf()],
@@ -1460,11 +1442,11 @@ mod hf107_cli_unit {
         fs::write(&chain_p, serde_json::to_string(&signed).unwrap()).unwrap();
         let missing_rev = dir.path().join("missing-revocation.json");
         assert_cmd_check_refusal_paths(&dir, &chain_p, &actor.key_id().to_string());
-        let args = crate::CheckArgs {
+        let args = crate::check::CheckArgs {
             ledger: dir.path().join("unused.sqlite"),
             chain: vec![chain_p],
             actor_key: actor.key_id().to_string(),
-            source: crate::CheckSource::Direct {
+            source: crate::check::CheckSource::Direct {
                 action: "git.read".into(),
                 resource_kind: "repo".into(),
                 resource_id: "org/app".into(),
@@ -1474,8 +1456,9 @@ mod hf107_cli_unit {
             require_existing_ledger: false,
             revocations: vec![missing_rev.clone()],
             witness: crate::witness::WitnessMode::None,
+            trust: unpinned(),
         };
-        let check_err = crate::cmd_check(&args).unwrap_err();
+        let check_err = crate::check::cmd_check(&args).unwrap_err();
         assert_eq!(
             check_err,
             format!(
@@ -1515,11 +1498,11 @@ mod hf107_cli_unit {
         let mm = LedgerError::RevocationEvidenceBindingMismatch;
         let ig = LedgerError::Integrity("corrupt".into());
         assert_eq!(
-            crate::classify_existing_ledger_open_error(&mm),
+            crate::check::classify_existing_ledger_open_error(&mm),
             "invalid_ledger"
         );
         assert_eq!(
-            crate::classify_existing_ledger_open_error(&ig),
+            crate::check::classify_existing_ledger_open_error(&ig),
             "invalid_ledger"
         );
         assert_eq!(

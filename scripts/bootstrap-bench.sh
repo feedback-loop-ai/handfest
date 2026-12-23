@@ -276,7 +276,8 @@ PERMIT_OUT="$("$HANDFEST_BIN" check \
   --resource-id "feedback-loop-ai/handfest" \
   --facts '{"resource.ci_status":"passing"}' \
   --now "$EVAL_NOW" \
-  --require-existing-ledger)"
+  --require-existing-ledger \
+  --unpinned)"
 
 python3 -I - "$PERMIT_OUT" <<'PY_PERMIT'
 import json, sys
@@ -296,7 +297,8 @@ DENY_OUT="$("$HANDFEST_BIN" check \
   --resource-id "untrusted-org/other-repo" \
   --facts '{"resource.ci_status":"passing"}' \
   --now "$EVAL_NOW" \
-  --require-existing-ledger)"
+  --require-existing-ledger \
+  --unpinned)"
 DENY_RC=$?
 set -e
 

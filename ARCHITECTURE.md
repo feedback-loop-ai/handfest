@@ -1,6 +1,6 @@
 # Handfest Engineering Architecture
 
-Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
+Engineering overview of the 9-crate Rust workspace on `main` (`0be4a67`). The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
 
 ---
 
@@ -28,8 +28,8 @@ flowchart LR
 
     subgraph ENFORCE["3. Deterministic Enforcement (Outside Model)"]
         PEP["3 PEPs via handfest-pep (mcp / exec / http)"]
-        LED["handfest-ledger (BEGIN IMMEDIATE: load quotas & revocations)"]
-        CORE["handfest-core::authorize (no_std, zero I/O, zero unsafe)"]
+        LED["handfest-ledger (exclusive transaction: load quotas & revocations)"]
+        CORE["handfest-core::authorize, then the configured trust policy (no_std, zero I/O, zero unsafe)"]
         COMMIT["Commit receipt + ancestor quotas"]
         UP["Dispatch to upstream ONLY on Permit"]
         WIT["Optional CLI CheckpointWitness (AnchoredLedger + witness-ots)"]
@@ -47,7 +47,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | [`crates/handfest-core`](crates/handfest-core) | `#![no_std]` lib | — | Mandate & revocation AST, 1:1 CNL parser/renderer, lossless `ExactJson` & `Decimal`, meet-semilattice narrowing (`subsumes`), pure `authorize()` gate, `ToolPolicyMap` schema |
 | [`crates/handfest-anchors`](crates/handfest-anchors) | lib | — | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, domain-separated envelope & revocation signing/verification across 7 schemes |
-| [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
+| [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (atomic quotas in an exclusive transaction + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
 | [`crates/handfest-pep`](crates/handfest-pep) | lib | — | Shared transport-agnostic PEP runtime: `GateEngine`, `Clock` (`SystemClock`/`FixedClock`/`RuntimeClock`), chain/revocation loaders, `CredentialSource` & `SecretString` |
 | [`crates/handfest-mcp`](crates/handfest-mcp) | lib + bin | `handfest-mcp` | Drop-in MCP stdio JSON-RPC 2.0 proxy with `tools/list` filtering, wire hardening, and fail-closed fd-bound `ChainReloader` hot-reload |
 | [`crates/handfest-exec`](crates/handfest-exec) | lib + bin | `handfest-exec` | Shell-free CLI wrapper (spawns executable directly with `.env_clear()`, buffers output until exit) with allowlisted `--flag` parsing (`CliPolicyMap`) and `Permit`-only credential injection |
@@ -86,6 +86,7 @@ flowchart TD
         CORE["handfest-core"]
     end
 
+    CLI --> PEP
     CLI --> APP
     CLI --> ANC
     CLI --> LED
@@ -121,12 +122,12 @@ flowchart TD
 
 ## 1. Pure Functional Core (`handfest-core`)
 
-`handfest-core` is strictly `#![no_std]` + `alloc` (only `sha2` and `serde`), with zero I/O, zero wall clock, zero RNG, and zero network access. Every authorization ruling replays byte-for-byte offline.
+`handfest-core` is strictly `#![no_std]` + `alloc` (only `sha2` and `serde`), with zero I/O, zero wall clock, zero RNG, and zero network access. Given the original inputs, every authorization ruling replays byte-for-byte offline. A stored receipt does not contain those inputs. [HF-212](backlog/stories/HF-212.md) proposes binding them to the decision.
 
 * **Canonical WYSIWYS bijection (`src/ast/`, `src/cnl.rs`, `src/revocation.rs`):** `HandfestAst` and `RevocationAst` encapsulate all fields behind validating constructors that forbid control characters, invalid identifiers, duplicate attributes, out-of-range timestamps, and negative quotas. Strict parsing (`parse_canonical`) accepts text iff `try_render_canonical(&ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` locks both human and machine readings with zero second-preimage injection paths.
 * **Exact numbers & JSON (`src/ast/decimal.rs`, `src/json_num.rs`, `src/exact_json.rs`):** Fixed-scale 28-fractional-digit decimal arithmetic prevents IEEE 754 float rounding bypasses. `ExactJson` preserves raw number tokens, rejects duplicate object keys at every depth, and caps nesting at `DEFAULT_MAX_JSON_DEPTH = 128`.
 * **Solver-free lattice narrowing (`src/lattice/`):** `subsumes(parent, child)` proves $[\![\text{child}]\!] \subseteq [\![\text{parent}]\!]$ in $O((n_P + n_C)^2)$ pure Rust without an SMT solver (where $n_P$ and $n_C$ are the parent and child canonical text lengths, covering child predicate normalization as well as parent comparisons per Proposition 3): parent digest & `child.from.key == parent.to.key`, strict hop decrement (`child.max_hops <= parent.max_hops - 1`), action pattern coverage, `*`-only resource glob coverage, per-field predicate domain implication, and equal-or-tighter quotas.
-* **Pure gate & cascading revocations (`src/gate.rs`):** `authorize()` validates every anchor proof window (`valid_from <= now < valid_until`; proofs expire at `valid_until`), `subsumes` on every hop, cascading `RevocationSnapshot` checks (`MandateRevoked` / `KeyRevoked` where `effective_at <= now` and `rev.proof.valid_from <= now` by an authorized revoker for the affected hop), conjunction of all chain policies, and chain-wide quota room across every ancestor.
+* **Pure gate & cascading revocations (`src/gate.rs`):** `authorize()` validates every anchor proof window (`valid_from <= now < valid_until`; proofs expire at `valid_until`), `subsumes` on every hop, cascading `RevocationSnapshot` checks (`MandateRevoked` / `KeyRevoked` where `effective_at <= now` and `rev.proof.valid_from <= now` by an authorized revoker for the affected hop), conjunction of all chain policies, and chain-wide quota room across every ancestor. `TrustBinding::authorize` (`src/trust.rs`) runs this gate first and then applies an operator [trust policy](docs/reference/trust-policy.md), which can only turn a permit into a denial. `authorize()` and the other evaluators in `src/gate.rs` take no policy and establish no owner binding and no evidence requirement.
 
 ---
 
@@ -146,13 +147,13 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 | `fido2-ed25519` | `yubikey-fido2` | `Passkey` | Direct FIDO2/CTAP2 Ed25519 (`COSE alg = -8`), checks `UP` flag |
 | `openpgp-ed25519` | `yubikey-openpgp` | `Passkey` | OpenPGP smartcard (`gpg`) signing + pure-Rust Ed25519 verification |
 | `piv-ed25519` | `yubikey-piv` | `Passkey` | PKCS#11 PIV slot (default `02` / slot 9c) Ed25519 SPKI PEM signing + pure-Rust verification |
-| `webauthn-p256` | `webauthn-p256` | `Passkey` | Pure-Rust WebAuthn NIST P-256 (`p256.rs`) with `UP` + `UV` biometric check, strict `clientDataJSON` binding, and macOS Secure Enclave / Windows Hello helper bridges |
+| `webauthn-p256` | `biometric-webauthn` | `Passkey` | Pure-Rust WebAuthn NIST P-256 (`p256.rs`) verification with `UP` + `UV` flags and strict `clientDataJSON` binding. Signing goes through macOS Secure Enclave / Windows Hello bridges that run an operator-supplied helper. No helper ships, and the bridges are tested with a mocked helper only |
 
 ---
 
 ## 3. Atomic SQLite Ledger & Optional Witnessing (`handfest-ledger`)
 
-* **`SqliteLedger` (`BEGIN IMMEDIATE`):** Loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize()`, appends the hash-chained `DecisionReceipt`, and strictly on `Permit` increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). Pre-gate denials record a receipt without touching quotas.
+* **`SqliteLedger` (exclusive transactions):** Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize()`, appends the hash-chained `DecisionReceipt`, and strictly on `Permit` increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). A verified revocation insert and each pre-gate denial use their own exclusive transactions. A pre-gate denial records a receipt without touching quotas. `evaluate_and_record_with_trust` rules under a trust policy inside the same transaction. The `evaluate_and_record` methods without a policy establish no owner binding and no evidence requirement.
 * **Hardening (`src/preflight.rs`, `src/audit.rs`):** Enforces `DELETE` rollback-journal mode via pre-open header inspection (with a per-process `(dev, ino)` registry so closing duplicate Unix fds never drops SQLite POSIX locks), compares whitespace-normalized `sqlite_master` DDL against the expected schema to block planted triggers or altered collations, runs full `PRAGMA integrity_check`, checks `sqlite_sequence` against receipt count (catching tail truncation), verifies receipt and revocation hash chains, reconciles `quota_calls` against persisted `Permit` rows, and returns an `AuditSnapshot` containing `stored_revocations`. The CLI audit layer (`handfest-cli`, which depends on `handfest-anchors`) then cryptographically re-verifies every stored revocation signature.
 * **External checkpoint witnessing (`src/witness.rs`, `src/anchored.rs`, `src/ots.rs`):**
   * `LedgerCheckpoint` contains strictly public digest/sequence metadata (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`), hashed under `b"handfest-v1-checkpoint\0"` — zero private receipt or mandate fields leave the host.
@@ -164,7 +165,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 ## 4. Shared PEP Runtime (`handfest-pep`)
 
 `handfest-pep` provides one audited enforcement kernel shared by all three PEPs:
-* **`GateEngine<C, L>`:** Owns verified chain, revocations, `Clock`, and `ReceiptLedger`; supports atomic `authorize` / `authorize_at`, `record_pre_gate_denial`, `record_chain_unavailable_denial`, and `replace_verified_chain`.
+* **`GateEngine<C, L>`:** Owns verified chain, revocations, `Clock`, and `ReceiptLedger`; supports atomic `authorize` / `authorize_at`, `record_pre_gate_denial`, `record_chain_unavailable_denial`, and `replace_verified_chain`. `with_trust_policy` installs a trust policy, which then rules on every decision, also after a chain replacement. An engine without one establishes no owner binding and no evidence requirement.
 * **`Clock` (`SystemClock`, `FixedClock`, `RuntimeClock`):** Supplies host UTC `context.time` that model inputs cannot spoof.
 * **`CredentialSource` & `SecretString`:** Fail-closed secret loading from environment variables or restricted absolute regular files (`O_NONBLOCK`, redacted `Debug`), resolved strictly on `Permit`.
 
@@ -173,7 +174,7 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 ## 5. The Three Policy Enforcement Points
 
 * **`handfest-mcp` (MCP stdio JSON-RPC 2.0 proxy):**
-  * Filters `tools/list` candidates using policy information available before a call (active/unrevoked chain, mapped action, resource kind / optional `static_resource_id`, and `WHERE` predicates decidable from `static_facts` and current time; a listed tool can still be denied at `tools/call` time based on call-time arguments, dynamic facts, or exhausted call/sum quotas). Intercepts `tools/call` via `ToolPolicyMap` (operator `static_facts` override `arg_facts`), commits receipts before forwarding to the prestarted upstream, and denies with `-32001` (`receipt_hash`) without touching upstream.
+  * Filters `tools/list` candidates using policy information available before a call (active/unrevoked chain, mapped action, resource kind / optional `static_resource_id`, `WHERE` predicates decidable from `static_facts` and current time, and the trust policy when one is configured; a listed tool can still be denied at `tools/call` time based on call-time arguments, dynamic facts, or exhausted call/sum quotas). Intercepts `tools/call` via `ToolPolicyMap` (operator `static_facts` override `arg_facts`), commits receipts before forwarding to the prestarted upstream, and denies with `-32001` (`receipt_hash`) without touching upstream.
   * **Fail-closed hot-reload (`ChainReloader`, `src/reloader.rs`):** Checks fd-bound fingerprints (`dev/ino/mode/uid/gid/len/mtime/ctime` on Unix; SHA-256 content digest on non-Unix) before `tools/list` and `tools/call`. Zero reads on unchanged files; on change, opens with `O_NONBLOCK`, verifies regular file `<= 4 MiB`, checks against symlink swaps before and after cryptographic verification, and checks leaf `TO == actor_key`. Any failure clears `last_fingerprint` and fails closed — never falling back to a stale chain.
   * **Wire hardening:** Rejects stray `\r`, frames `> 1 MiB`, duplicate JSON keys, non-ASCII or case-colliding tool argument keys, responses with both/neither `result`/`error`, and floods beyond 1,024 queued/canceled/interleaved messages.
 * **`handfest-exec` (Shell-free CLI PEP):**
@@ -209,4 +210,4 @@ sequenceDiagram
 ```
 
 * **`WysiwysPromptView`:** Recomputed inside the daemon; blocks control characters and Unicode Bidi overrides.
-* **Prompt modes (`--prompt`):** `auto` (default: on Linux checks `DISPLAY`/`WAYLAND_DISPLAY` per request -> `zenity --question --no-markup`, else finds an attached `tmux` client -> `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` with a private `0700` temp directory and `0600` display/result files, else fails closed; on macOS `auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS), plus explicit `desktop`, `tmux`, and `tty` (`/dev/tty`).
+* **Prompt modes (`--prompt`):** `auto` (default: on Linux checks `DISPLAY`/`WAYLAND_DISPLAY` per request -> `zenity --question --no-markup`, else finds an attached `tmux` client -> `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` with a private `0700` temp directory and `0600` display/result files, else fails closed; on macOS `auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS), plus explicit `desktop`, `tmux`, and `tty` (`/dev/tty`). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.

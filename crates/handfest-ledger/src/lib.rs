@@ -27,6 +27,7 @@ use handfest_core::gate::{
     RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::revocation::RevocationId;
+use handfest_core::trust::{TrustBinding, TrustRuling};
 use serde::{Deserialize, Serialize};
 
 pub use anchored::{
@@ -173,6 +174,8 @@ pub trait ReceiptLedger {
     /// Atomically evaluates `chain` against `request` and `facts` at timestamp `now`, records the
     /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
     /// across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record(
         &mut self,
         chain: &[VerifiedMandate],
@@ -193,6 +196,8 @@ pub trait ReceiptLedger {
     /// evaluates `chain` via `handfest_core::gate::authorize_with_revocations`, records the
     /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
     /// across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -327,6 +332,8 @@ pub trait TransactionalLedger: ReceiptLedger + ReadSnapshotLedger {
     /// Executes [`ReceiptLedger::evaluate_and_record_with_revocations`] inside an exclusive write
     /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
     /// `COMMIT`. Drops `G` inside the exclusive lock if `COMMIT` fails.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     fn evaluate_and_record_atomic<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -385,6 +392,42 @@ pub trait TransactionalLedger: ReceiptLedger + ReadSnapshotLedger {
     where
         FPre:
             FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<(), LedgerError>;
+}
+
+/// Evaluation under an operator trust policy, for [`ReceiptLedger`] backends that support one.
+///
+/// Every implementation must rule through [`TrustBinding::authorize`] inside the transaction of
+/// [`ReceiptLedger::evaluate_and_record_with_revocations`], with the same quotas and revocations.
+/// A refusal by the policy is recorded as a denial receipt and charges nothing.
+pub trait TrustPolicyLedger: ReceiptLedger {
+    /// Atomically rules on `eval` under `binding` and records the resulting [`DecisionReceipt`].
+    fn evaluate_and_record_with_trust(
+        &mut self,
+        eval: AtomicEvalRequest<'_>,
+        binding: &TrustBinding,
+    ) -> Result<TrustRuling, LedgerError>;
+}
+
+/// [`TransactionalLedger`] whose hooks can also run around a ruling under a trust policy.
+pub trait TransactionalTrustPolicyLedger: TransactionalLedger + TrustPolicyLedger {
+    /// Executes [`TrustPolicyLedger::evaluate_and_record_with_trust`] with the hooks and the
+    /// atomicity contract of [`TransactionalLedger::evaluate_and_record_atomic`]. `before_commit`
+    /// sees the verdict after the policy.
+    fn evaluate_and_record_atomic_with_trust<P, G, FPre, FPost>(
+        &mut self,
+        eval: AtomicEvalRequest<'_>,
+        binding: &TrustBinding,
+        before_insert: FPre,
+        before_commit: FPost,
+    ) -> Result<(TrustRuling, G), LedgerError>
+    where
+        FPre: FnOnce(&dyn Fn() -> Result<LedgerChainHashes, LedgerError>) -> Result<P, LedgerError>,
+        FPost: FnOnce(
+            P,
+            &Verdict,
+            &DecisionReceipt,
+            &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
+        ) -> Result<G, LedgerError>;
 }
 
 /// Resolves the effective pre-gate denial reason with strict fail-closed precedence:

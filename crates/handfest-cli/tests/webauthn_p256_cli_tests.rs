@@ -285,6 +285,7 @@ fn check(ledger: &str, chain: [&str; 2], now: &str) -> (bool, serde_json::Value)
     let out = handfest(
         &[
             "check",
+            "--unpinned",
             "--ledger",
             ledger,
             "--chain",

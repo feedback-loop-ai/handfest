@@ -33,6 +33,10 @@ use crate::{
     TrackRecord, TransactionalLedger,
 };
 
+#[path = "sqlite_eval.rs"]
+mod eval;
+use eval::evaluate_in_transaction;
+
 /// Longest time a writable handle waits for another connection's lock.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// Short enough to meet the gaps between back-to-back transactions of other writers.
@@ -172,6 +176,8 @@ impl SqliteLedger {
     /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize`,
     /// persists the hash-chained `DecisionReceipt`, and on `Permit` increments quotas across
     /// every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record(
         &mut self,
         chain: &[VerifiedMandate],
@@ -192,6 +198,8 @@ impl SqliteLedger {
     /// `extra_revocations`, loads prior quotas, evaluates `chain` via
     /// `handfest_core::gate::authorize_with_revocations`, persists the hash-chained
     /// `DecisionReceipt`, and on `Permit` increments quotas across every `MandateId` in `chain`.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
@@ -217,6 +225,8 @@ impl SqliteLedger {
     /// Executes [`Self::evaluate_and_record_with_revocations`] inside a `BEGIN EXCLUSIVE`
     /// transaction, invoking `before_insert` prior to any mutation and `before_commit` prior to
     /// committing. Drops `G` inside the exclusive lock if `COMMIT` fails.
+    ///
+    /// This call takes no trust policy: it establishes no owner binding and no evidence requirement.
     pub fn evaluate_and_record_atomic<P, G, FPre, FPost>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -232,52 +242,8 @@ impl SqliteLedger {
             &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
         ) -> Result<G, LedgerError>,
     {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-
-        verify_schema_integrity(&tx)?;
-        let load_hashes = || collect_verified_chain_hashes_in_conn(&tx);
-        let pre_state = before_insert(&load_hashes)?;
-
-        let prev_receipt_hash = load_latest_receipt_hash(&tx)?;
-        let chain_ids: Vec<MandateId> = eval.chain.iter().map(|vm| vm.ast.mandate_id()).collect();
-        let usage = load_quota_snapshot(&tx, &chain_ids)?;
-        let (_, mut revocations) = verify_and_load_revocations(&tx)?;
-        revocations.extend_from(eval.extra_revocations);
-
-        let (verdict, receipt) = authorize_with_revocations(
-            eval.chain,
-            eval.request,
-            eval.facts,
-            &usage,
-            &revocations,
-            eval.now,
-            prev_receipt_hash,
-        );
-
-        let quota_updates = if verdict == Verdict::Permit {
-            Some(compute_quota_updates(
-                eval.chain, &chain_ids, eval.facts, &usage,
-            )?)
-        } else {
-            None
-        };
-
-        insert_receipt(
-            &tx,
-            &receipt,
-            &eval.request.resource_kind,
-            &eval.request.resource_id,
-        )?;
-
-        if let Some(updates) = quota_updates {
-            apply_quota_updates(&tx, &updates)?;
-        }
-
-        let guard = before_commit(pre_state, &verdict, &receipt, &load_hashes)?;
-        let guard = commit_tx_or_rollback_guard(tx, guard)?;
-        Ok(((verdict, receipt), guard))
+        evaluate_in_transaction(self, eval, None, before_insert, before_commit)
+            .map(|(ruling, guard)| ((ruling.verdict, ruling.receipt), guard))
     }
 
     /// Atomically persists a verified revocation into the tamper-evident `revocations` hash chain

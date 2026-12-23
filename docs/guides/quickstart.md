@@ -18,7 +18,7 @@ cargo install --path crates/handfest-http --locked
 ```
 
 > [!NOTE]
-> Prebuilt release tarballs, Homebrew, APT, DNF, Nix, and AUR channels are *wired at the bench — ready for first tagged release* (see [`packaging/README.md`](../../packaging/README.md) and [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh), landing from the sibling packaging PR).
+> Build from source. The repository also holds definitions for release tarballs, Homebrew, APT, DNF, Nix, and AUR, but neither publication nor an installation from a published channel has been verified for any of them. See the [evidence needed for each channel](../../packaging/README.md#channel-status). [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh) runs a disposable local setup from this checkout.
 
 ---
 
@@ -129,7 +129,13 @@ cat ~/.handfest/profile.json
 * **`tmux`:** Always uses `tmux display-popup` on the most recently active eligible attached `tmux` client (excluding read-only and control-mode clients; with multiple attached clients, this can differ from the requester's pane).
 * **`tty`:** Prompts directly on `/dev/tty`.
 
+> [!WARNING]
+> The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+
 ### Run in the Foreground
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+
 `handfest init` sets `~/.handfest` to `0700`, but with a typical umask (`022`) creates `~/.handfest/state` as `0755`. Set `~/.handfest/state` to `0700` before starting `handfest-approver` (its default `--socket-mode 0600` refuses to bind inside a group/world-accessible directory), and match the signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`) to your chosen anchor:
 
 ```bash
@@ -177,7 +183,7 @@ systemctl --user status handfest-approver.service
 ```
 
 > [!NOTE]
-> * **Display environment:** If the service is already running when your desktop session starts (or after re-running `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`), run `systemctl --user restart handfest-approver.service` so the daemon picks up the updated environment. On a headless SSH host without `DISPLAY`/`WAYLAND_DISPLAY`, `--prompt auto` automatically uses an attached `tmux` client and fails closed if neither GUI nor `tmux` is available.
+> * **Display environment:** If the service is already running when your desktop session starts (or after re-running `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`), run `systemctl --user restart handfest-approver.service` so the daemon picks up the updated environment. On a headless SSH host without `DISPLAY`/`WAYLAND_DISPLAY`, `--prompt auto` automatically uses an attached `tmux` client and fails closed if neither GUI nor `tmux` is available. The popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 > * **Unlocking SSH-SK handles under `systemd --user`:** A background `systemd --user` service has no interactive terminal to prompt for an SSH key passphrase. For a passphrase-encrypted SSH-SK handle, either: (1) unlock it in your session's `ssh-agent` (`ssh-add "${SSH_SK_HANDLE}"`), run `systemctl --user import-environment SSH_AUTH_SOCK`, and restart `handfest-approver.service`; or (2) run a dedicated user `ssh-agent.service` listening on a fixed socket (for example `ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-agent.socket`), configure **`handfest-approver.service`** with `After=ssh-agent.service` and `Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket` (setting `Environment=` in `ssh-agent.service` alone does not configure the approver), and unlock the handle against that same socket (`SSH_AUTH_SOCK="${XDG_RUNTIME_DIR}/ssh-agent.socket" ssh-add "${SSH_SK_HANDLE}"`). Alternatively, enroll an unencrypted hardware-backed FIDO2 key handle (`ssh-keygen -t ed25519-sk -N "" -f ~/.ssh/id_ed25519_sk`, or `-t ecdsa-sk -N "" -f ~/.ssh/id_ecdsa_sk`), where signing security rests on physical YubiKey touch (and optional FIDO2 user-verification PIN) rather than a key-file passphrase.
 
 ---
@@ -213,7 +219,7 @@ handfest fmt draft.handfest
 ```
 
 ### 4.2 Request Out-of-Band Approval (`handfest request`) or Sign Directly (`handfest sign`)
-Request signing through the running `handfest-approver` daemon (your desktop dialog or `tmux` popup displays the canonical text, `MandateId`, and validity window for confirmation; the client independently re-verifies the returned signature). The daemon must be started with the signer flag matching your profile's `principal_key_id`:
+Request signing through the running `handfest-approver` daemon (your desktop dialog or `tmux` popup displays the canonical text, `MandateId`, and validity window for confirmation; the client independently re-verifies the returned signature). The daemon must be started with the signer flag matching your profile's `principal_key_id`. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)):
 
 ```bash
 handfest request \
@@ -240,6 +246,8 @@ handfest sign \
 ```
 
 ### 4.3 Verify & Run a Deterministic Gate Check
+`handfest check` needs a trust choice. The practice mandate here uses `--unpinned`, which establishes no owner binding and no evidence requirement: a chain signed by any key is accepted. [Section 5](#write-a-trust-policy) writes a [trust policy](../reference/trust-policy.md) for live use.
+
 ```bash
 # Verify signatures, canonical bijection, lattice narrowing, and revocations
 handfest verify ~/.handfest/mandates/demo-root.signed.json \
@@ -254,7 +262,8 @@ handfest check \
   --resource-kind repo \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
-  --now 2026-11-28T09:00:00Z
+  --now 2026-11-28T09:00:00Z \
+  --unpinned
 ```
 
 ### 4.4 Revoke Immediately (`handfest revoke`)
@@ -306,6 +315,7 @@ handfest check \
   --resource-id feedback-loop-ai/handfest \
   --facts '{"resource.environment":"staging"}' \
   --now 2026-11-28T09:05:00Z \
+  --unpinned \
   --witness ots
 
 # 2. Extract the latest checkpoint head digest and retain PINNED_HEAD independently
@@ -381,13 +391,45 @@ handfest request \
   --out ~/.handfest/mandates/live-fs.signed.json
 ```
 
+### Write a Trust Policy
+
+A signed grant shows who signed it, not who owns the resource. The [trust policy](../reference/trust-policy.md) says whose signature counts for each resource. The installed MCP templates name `~/.handfest/trust-policy.json` and refuse to start until you create it. This one names your principal key for the staging folder and, if you use the GitHub mandate below, for that repository:
+
+```bash
+[[ -f ~/.handfest/trust-policy.json ]] || jq -n \
+  --arg owner "$(jq -r .principal_key_id ~/.handfest/profile.json)" \
+  --arg folder "${STAGING_DIR}/*" \
+  '{
+    schema: "handfest.trust-policy/v1",
+    tenancy: "single",
+    rules: [
+      {
+        resource_kind: "path",
+        resource_pattern: $folder,
+        actions: ["fs.file.read", "fs.file.write"],
+        owners: [$owner],
+        require: []
+      },
+      {
+        resource_kind: "repo",
+        resource_pattern: "handfest-staging",
+        actions: ["git.pr.merge"],
+        owners: [$owner],
+        require: []
+      }
+    ]
+  }' > ~/.handfest/trust-policy.json
+```
+
+An action or resource that no rule covers is denied. If your key is a security key, you can also require `{ "evidence": "user_presence", "hop": "root" }`. Restart a running `handfest-mcp` after you edit the file.
+
 Then run the zero-dependency declarative plugin installer:
 
 ```bash
 ./plugins/install.sh
 ```
 
-This installs `/handfest` `SKILL.md` for `agy`, Claude Code, and Codex, installs `~/.handfest/hooks/pre-tool-use.sh` (`0755`), seeds `~/.handfest/policy-map.json` if absent, and renders localized templates into `~/.handfest/templates/`.
+This installs `/handfest` `SKILL.md` for `agy`, Claude Code, and Codex, installs `~/.handfest/hooks/pre-tool-use.sh` (`0755`), seeds `~/.handfest/policy-map.json` if absent, and renders localized templates and an example trust policy into `~/.handfest/templates/`. It never writes `~/.handfest/trust-policy.json`.
 
 > [!NOTE]
 > **Adapting the bundled `plugins/` templates for live calls:** The templates rendered by `./plugins/install.sh` default to `--chain .../root.signed.json`, `--policy-map .../policy-map.json`, and `npx -y @modelcontextprotocol/server-github`. Before launching a live harness session:
@@ -447,6 +489,7 @@ handfest request \
         "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
         "--actor-key", "ed25519:<agent-public-key-hex>",
         "--policy-map", "/home/you/.handfest/policy-map.json",
+        "--trust-policy", "/home/you/.handfest/trust-policy.json",
         "--",
         "npx", "-y", "@modelcontextprotocol/server-github"
       ],
@@ -468,6 +511,7 @@ args = [
   "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
   "--actor-key", "ed25519:<agent-public-key-hex>",
   "--policy-map", "/home/you/.handfest/policy-map.json",
+  "--trust-policy", "/home/you/.handfest/trust-policy.json",
   "--",
   "npx", "-y", "@modelcontextprotocol/server-github"
 ]
@@ -556,7 +600,10 @@ export HANDFEST_POLICY_MAP="$HOME/.handfest/claude-write-policy-map.json"
 export HANDFEST_LEDGER="$HOME/.handfest/state/handfest-ledger.sqlite"
 export HANDFEST_CHAIN="$HOME/.handfest/mandates/claude-write.signed.json"
 export HANDFEST_ACTOR_KEY="$(jq -r .agent_key_id ~/.handfest/profile.json)"
+export HANDFEST_TRUST_POLICY="$HOME/.handfest/trust-policy.json"
 ```
+
+Without `HANDFEST_TRUST_POLICY`, or the explicit choice `HANDFEST_UNPINNED=1`, the hook blocks every call. The policy's folder rule must cover the resolved path that Claude Code writes to. If `STAGING_DIR` resolved to a different path than the one in your policy, edit that rule.
 
 ### Codex
 Merge `~/.handfest/templates/codex-config.toml` (from [`plugins/codex/config.example.toml`](../../plugins/codex/config.example.toml)) into `~/.codex/config.toml` or `.codex/config.toml`, replace `"ed25519:<agent-public-key-hex>"` with `agent_key_id`, and apply the live `--chain` / `--policy-map` / upstream updates noted above. See [`plugins/codex/README.md`](../../plugins/codex/README.md).
@@ -577,6 +624,7 @@ Copy `~/.handfest/templates/dsh-mcp.json` (from [`plugins/dsh/mcp.example.json`]
         "--ledger", "/home/you/.handfest/state/handfest-ledger.sqlite",
         "--actor-key", "ed25519:<agent-public-key-hex>",
         "--policy-map", "/home/you/.handfest/staging-fs-policy-map.json",
+        "--trust-policy", "/home/you/.handfest/trust-policy.json",
         "--",
         "npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/you/handfest-staging"
       ]
@@ -623,9 +671,11 @@ handfest-approver \
 ```
 
 > [!NOTE]
-> On macOS, `--prompt auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable. If you SSH *into* a macOS machine, pass `--prompt tmux` or `--prompt tty` explicitly.
+> On macOS, `--prompt auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable. If you SSH *into* a macOS machine, pass `--prompt tmux` or `--prompt tty` explicitly. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 
 ### 6.2 Physical YubiKey on Linux Desktop
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 Use `systemd --user` with `--prompt auto` and import `DISPLAY`/`WAYLAND_DISPLAY` **before** enabling and starting the service so `handfest-approver` displays native `zenity` modals followed by physical YubiKey touch:
 
@@ -650,6 +700,9 @@ systemctl --user enable --now handfest-approver.service
 ### 6.3 Remote Linux Dev Box over SSH
 
 #### Mode 3a — SSH + `tmux` Popup (Approver on Remote Host)
+
+> [!WARNING]
+> This mode confirms in a `tmux` popup, and that confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 
 When running harnesses (`agy`, Claude Code, Codex, Qoder, `dsh`) inside a `tmux` session on a remote Linux dev box, run `handfest-approver --prompt auto` under `systemd --user` on the remote host (without `DISPLAY`/`WAYLAND_DISPLAY`). First complete the remote prerequisites — install the Handfest binaries (Section 1), initialize `~/.handfest` with your remote principal signer (`handfest init`, Section 2), run `./plugins/install.sh` to render `~/.handfest/templates/handfest-approver.service`, copy that unit into `~/.config/systemd/user/handfest-approver.service`, and edit its `ExecStart` binary path and signer flag to match your remote `handfest init` signer (importing `SSH_AUTH_SOCK` if using a passphrase-encrypted SSH-SK handle, as noted in Section 3). On each `handfest request`, the daemon queries `tmux list-clients` (ignoring read-only and control-mode clients) and floats a `tmux display-popup` confirmation dialog on the **most recently active eligible attached `tmux` client** — note that when multiple `tmux` clients are attached simultaneously, that client can differ from the pane that invoked `handfest request`:
 
@@ -767,7 +820,14 @@ Keep your physical YubiKey, principal signing-key handle, and WYSIWYS approval m
 
 ### 6.4 Windows via WSL2
 
-Run Handfest's Linux binaries inside WSL2 (build from source and install into `~/.local/bin` today, or use Linux `apt`/`dnf`/`nix`/tarball packages once tagged).
+Run Handfest's Linux binaries inside WSL2. Build them from source and install them into `~/.local/bin` as shown below. The Linux package channels are unverified. Use one only when both of its conditions are recorded:
+
+| Channel | Published | Installed on a compatible WSL2 target |
+| --- | --- | --- |
+| Tarball | The Linux asset for your platform and its `SHA256SUMS` entry | Checksum verified and all five binaries installed |
+| APT | Deployed packages and signed Release metadata | Repository authenticated and package installed |
+| DNF | Deployed packages and a signed `repomd.xml` | Repository authenticated and package installed |
+| Nix | A flake revision with the real digests of the published assets | Installed from that revision |
 
 1. **Build and install Handfest's Linux binaries inside WSL2** (from the Handfest repository root; add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` / `~/.zshrc` so new WSL2 terminals find the binaries automatically):
    ```bash
@@ -808,7 +868,7 @@ Run Handfest's Linux binaries inside WSL2 (build from source and install into `~
      chmod 700 ~/.handfest/state
      ```
 4. **Start `handfest-approver` inside WSL2** with the required `--socket` and signer flags (each block below carries `SSH_SK_HANDLE` from your environment or derives it from `~/.handfest/profile.json` so a fresh WSL2 terminal after P-256 enrollment uses `$HOME/.ssh/id_ecdsa_sk` rather than falling back to Ed25519):
-   * **Recommended — inside an attached `tmux` session on stock Windows 11 WSL2** (WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even when `zenity` is not installed, so `--prompt auto` attempts `zenity` and fails closed instead of falling back to `tmux`; pass `--prompt tmux` explicitly):
+   * **Inside an attached `tmux` session on stock Windows 11 WSL2** (WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even when `zenity` is not installed, so `--prompt auto` attempts `zenity` and fails closed instead of falling back to `tmux`; pass `--prompt tmux` explicitly). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)):
      ```bash
      # WSL2 Terminal 1 (inside or alongside an attached tmux session):
      export PATH="$HOME/.local/bin:$PATH"
@@ -821,7 +881,7 @@ Run Handfest's Linux binaries inside WSL2 (build from source and install into `~
        --ssh-key "${SSH_SK_HANDLE}" \
        --prompt tmux
      ```
-   * **Alternative — WSLg desktop modal** (requires `zenity` installed inside WSL2 via `sudo apt install zenity`):
+   * **With the WSLg desktop modal** (requires `zenity` installed inside WSL2 via `sudo apt install zenity`):
      ```bash
      # WSL2 Terminal 1 (WSLg with zenity installed):
      export PATH="$HOME/.local/bin:$PATH"
