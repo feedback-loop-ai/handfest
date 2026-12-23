@@ -1,8 +1,7 @@
-//! Deterministic chain evaluator and hash-chained `DecisionReceipt`.
+//! Deterministic chain evaluator and hash-chained `DecisionReceipt` / `ReceiptV2`.
 
 mod evaluation;
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -11,23 +10,21 @@ use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    is_valid_quoted_str, is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId, MandateId,
-    Predicate, Scalar,
+    is_valid_timestamp, AstError, Decimal, HandfestAst, KeyId, MandateId, Predicate, Scalar,
 };
-use crate::gate_errors::ProofMetaError;
 pub use crate::gate_errors::{ChainStructureError, ProofShapeError, RuntimeChainError};
 use crate::gate_format::{format_action, format_resource, hash_str};
-use crate::lattice::{subsumes_with_parent_id, NarrowError};
-use crate::profile::{
-    check_request, ProfileFacts, ProfileRefusal, ResolvedProfiledChain, PROFILE_CONTEXT_REQUIRED,
-};
+use crate::profile::{ProfileFacts, ProfileRefusal, ResolvedProfiledChain};
+use crate::receipt::codec::{seal_receipt_v2, ChargeAccumulator, SealInput, SealOutcome};
+use crate::receipt::evidence::EvidenceRecorder;
+use crate::receipt::{ReceiptError, ReceiptField, ReceiptV2};
 pub use crate::revocation::{
     check_chain_revocations, DenyReason, RevocationProofError, RevocationSnapshot,
     VerifiedRevocation,
 };
 use crate::{ActorKind, AssuranceLevel, Verdict};
 
-use evaluation::{check_request_syntax, evaluate_policy, evaluate_predicate};
+use evaluation::{evaluate_decision, evaluate_profiled, EvalContext, LegacySink, V2Sink};
 
 /// Intrinsic field whose only value is the explicit trusted evaluation time.
 pub(crate) const CONTEXT_TIME: &str = "context.time";
@@ -44,10 +41,11 @@ pub struct VerifiedAnchorProof {
 }
 
 /// A mandate paired with its verified trust-anchor signature proof.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct VerifiedMandate {
     pub ast: HandfestAst,
     pub proof: VerifiedAnchorProof,
+    pub(crate) evidence: Option<crate::evidence::MandateEvidenceAttachment>,
 }
 
 /// Concrete action request submitted to the deterministic gate.
@@ -250,26 +248,19 @@ pub fn authorize_with_revocations(
     now: i64,
     prev_receipt_hash: Option<MandateId>,
 ) -> (Verdict, DecisionReceipt) {
-    let mut chain_ids: Vec<MandateId> = Vec::with_capacity(chain.len());
-    let mut ast_error: Option<String> = None;
+    let ctx = EvalContext {
+        request,
+        facts,
+        usage,
+        revocations,
+        now,
+    };
+    let mut collector = LegacySink;
+    let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
 
-    for (i, vm) in chain.iter().enumerate() {
-        let mid = match vm.ast.try_mandate_id() {
-            Ok(id) => id,
-            Err(err) => {
-                ast_error = Some(format!("hop {i}: invalid mandate AST: {err}"));
-                break;
-            }
-        };
-        chain_ids.push(mid);
-    }
-
-    let verdict = match ast_error {
-        Some(reason) => Verdict::Deny { reason },
-        None => match evaluate_chain(chain, &chain_ids, request, facts, usage, revocations, now) {
-            Ok(()) => Verdict::Permit,
-            Err(reason) => Verdict::Deny { reason },
-        },
+    let verdict = match outcome {
+        Ok(()) => Verdict::Permit,
+        Err(reason) => Verdict::Deny { reason },
     };
 
     let receipt = build_receipt(
@@ -283,6 +274,134 @@ pub fn authorize_with_revocations(
     );
 
     (verdict, receipt)
+}
+
+/// Deterministically evaluates a full delegation chain and returns a sealed v2 decision receipt
+/// with exact quota charge and evaluated-evidence commitments (using an empty revocation snapshot).
+#[must_use]
+pub fn authorize_v2(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ReceiptV2 {
+    authorize_v2_with_revocations(
+        chain,
+        request,
+        facts,
+        usage,
+        &RevocationSnapshot::new(),
+        now,
+        prev_receipt_hash,
+    )
+}
+
+/// Deterministically evaluates a full delegation chain with verified revocations and returns a
+/// sealed v2 decision receipt committing exact quota deltas and one aggregate evidence digest.
+#[must_use]
+pub fn authorize_v2_with_revocations(
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ReceiptV2 {
+    let ctx = EvalContext {
+        request,
+        facts,
+        usage,
+        revocations,
+        now,
+    };
+    let mut evidence = EvidenceRecorder::new();
+    let mut charges = ChargeAccumulator::new();
+    let mut collector = V2Sink {
+        evidence: &mut evidence,
+        charges: &mut charges,
+    };
+
+    let (chain_ids, outcome) = evaluate_decision(chain, &ctx, &mut collector);
+    let evidence_digest = evidence.seal();
+
+    let seal_outcome = match outcome {
+        Ok(()) => SealOutcome::EvaluatedPermit {
+            charges: charges.finalize_permit(&chain_ids),
+            evidence: evidence_digest,
+        },
+        Err(code) => SealOutcome::EvaluatedDenial {
+            code,
+            evidence: evidence_digest,
+        },
+    };
+
+    seal_receipt_v2(SealInput {
+        prev_receipt_hash,
+        chain_ids,
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource_kind: request.resource_kind.clone(),
+        resource_id: request.resource_id.clone(),
+        timestamp: now,
+        outcome: seal_outcome,
+    })
+}
+
+/// Profile-aware decision: the ordinary receipt plus typed detail for profile-level refusals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfiledDecision {
+    /// Receipt in the existing format. A profile-level denial's reason is exactly its code.
+    pub receipt: DecisionReceipt,
+    /// Present only when the vocabulary, an observation or a signed grant term refused the
+    /// request. Runtime, revocation and request syntax denials keep their ordinary reason.
+    pub refusal: Option<ProfileRefusal>,
+}
+
+/// Deterministically evaluates a profile-bound chain against its pinned vocabulary.
+///
+/// Runtime proof, actor and revocation checks run first, then request syntax, the concrete
+/// request's vocabulary, every required observation, and finally each signed grant in root-first
+/// order. Without a resolved chain, [`authorize_with_revocations`] and
+/// [`authorize_v2_with_revocations`] deny profiled mandates.
+#[must_use]
+pub fn authorize_profiled(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> ProfiledDecision {
+    let ctx = EvalContext {
+        request,
+        facts: &VerifiedFacts::new(),
+        usage,
+        revocations,
+        now,
+    };
+    let (verdict, refusal) = match evaluate_profiled(resolved, &ctx, facts) {
+        Ok(()) => (Verdict::Permit, None),
+        Err(denial) => (
+            Verdict::Deny {
+                reason: denial.reason,
+            },
+            denial.refusal,
+        ),
+    };
+    let receipt = build_receipt(
+        resolved.chain_ids().to_vec(),
+        request.actor_key.clone(),
+        &request.action,
+        (&request.resource_kind, &request.resource_id),
+        now,
+        verdict,
+        prev_receipt_hash,
+    );
+    ProfiledDecision { receipt, refusal }
 }
 
 /// Builds a hash-chained denial [`DecisionReceipt`] for pre-gate refusals using the exact same
@@ -317,6 +436,32 @@ pub fn build_denial_receipt(
     ))
 }
 
+/// Builds a sealed v2 pre-gate denial receipt with fixed
+/// [`crate::receipt::RefusalCode::PreGate`], empty charge set, and
+/// [`crate::receipt::EvidenceState::NotEvaluated`].
+///
+/// Rejects out-of-range timestamps with [`ReceiptError::InvalidReceiptField`] (`Timestamp`).
+pub fn build_denial_receipt_v2(
+    chain_ids: Vec<MandateId>,
+    request: &ActionRequest,
+    timestamp: i64,
+    prev_receipt_hash: Option<MandateId>,
+) -> Result<ReceiptV2, ReceiptError> {
+    if !is_valid_timestamp(timestamp) {
+        return Err(ReceiptError::InvalidReceiptField(ReceiptField::Timestamp));
+    }
+    Ok(seal_receipt_v2(SealInput {
+        prev_receipt_hash,
+        chain_ids,
+        actor_key: request.actor_key.clone(),
+        action: request.action.clone(),
+        resource_kind: request.resource_kind.clone(),
+        resource_id: request.resource_id.clone(),
+        timestamp,
+        outcome: SealOutcome::PreGateDenial,
+    }))
+}
+
 fn build_receipt(
     chain_ids: Vec<MandateId>,
     actor_key: KeyId,
@@ -346,7 +491,7 @@ fn build_receipt(
 pub fn verify_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
-    verify_structure(&asts(chain))
+    evaluation::verify_chain_structure(chain)
 }
 
 /// Verifies the same invariants as [`verify_chain_structure`] on unsigned drafts. Proves nothing
@@ -354,7 +499,7 @@ pub fn verify_chain_structure(
 pub fn verify_draft_chain_structure(
     drafts: &[HandfestAst],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
-    verify_structure(&drafts.iter().collect::<Vec<_>>())
+    evaluation::verify_structure(&drafts.iter().collect::<Vec<_>>())
 }
 
 /// Verifies chain structure for a consumer without trusted profile context.
@@ -364,32 +509,10 @@ pub fn verify_legacy_chain_structure(
     chain: &[VerifiedMandate],
 ) -> Result<Vec<MandateId>, ChainStructureError> {
     let chain_ids = verify_chain_structure(chain)?;
-    match chain.iter().position(|vm| vm.ast.profile().is_some()) {
+    match evaluation::first_profiled_hop(chain) {
         Some(hop) => Err(ChainStructureError::ProfileContextRequired { hop }),
         None => Ok(chain_ids),
     }
-}
-
-fn asts(chain: &[VerifiedMandate]) -> Vec<&HandfestAst> {
-    chain.iter().map(|vm| &vm.ast).collect()
-}
-
-fn verify_structure(chain: &[&HandfestAst]) -> Result<Vec<MandateId>, ChainStructureError> {
-    let Some(root) = chain.first() else {
-        return Err(ChainStructureError::EmptyChain);
-    };
-    if root.parent().is_some() {
-        return Err(ChainStructureError::RootHasParent);
-    }
-    let mut chain_ids = Vec::with_capacity(chain.len());
-    for (hop, ast) in chain.iter().enumerate() {
-        let mid = ast
-            .try_mandate_id()
-            .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
-        chain_ids.push(mid);
-    }
-    verify_attenuation_with_ids(chain, Some(&chain_ids))?;
-    Ok(chain_ids)
 }
 
 /// Verifies runtime chain validity at `now` for `actor_key` in canonical evaluation order:
@@ -400,165 +523,7 @@ pub fn verify_chain_runtime(
     actor_key: &KeyId,
     now: i64,
 ) -> Result<(), RuntimeChainError> {
-    for (hop, vm) in chain.iter().enumerate() {
-        vm.ast
-            .validate()
-            .map_err(|source| ChainStructureError::InvalidMandateAst { hop, source })?;
-    }
-    verify_chain_runtime_prevalidated(chain, None, actor_key, now)
-}
-
-fn verify_chain_runtime_prevalidated(
-    chain: &[VerifiedMandate],
-    chain_ids: Option<&[MandateId]>,
-    actor_key: &KeyId,
-    now: i64,
-) -> Result<(), RuntimeChainError> {
-    if chain.is_empty() {
-        return Err(ChainStructureError::EmptyChain.into());
-    }
-    if !is_valid_timestamp(now) {
-        return Err(RuntimeChainError::InvalidTimestamp { timestamp: now });
-    }
-    if chain[0].ast.parent().is_some() {
-        return Err(ChainStructureError::RootHasParent.into());
-    }
-
-    verify_proofs(chain, now)?;
-    verify_attenuation_with_ids(&asts(chain), chain_ids)?;
-
-    let leaf = &chain[chain.len() - 1];
-    if leaf.ast.to().key() != actor_key {
-        return Err(RuntimeChainError::ActorKeyMismatch {
-            expected: leaf.ast.to().key().clone(),
-            actual: actor_key.clone(),
-        });
-    }
-    Ok(())
-}
-
-/// Checks every condition that precedes the request itself: proofs, attenuation, acting key and
-/// active revocations.
-fn check_runtime_and_revocations(
-    chain: &[VerifiedMandate],
-    chain_ids: &[MandateId],
-    actor_key: &KeyId,
-    revocations: &RevocationSnapshot,
-    now: i64,
-) -> Result<(), String> {
-    verify_chain_runtime_prevalidated(chain, Some(chain_ids), actor_key, now)
-        .map_err(|err| err.to_string())?;
-    crate::revocation::check_chain_revocations_with_ids(chain, chain_ids, revocations, now)
-        .map_err(|deny| deny.to_string())
-}
-
-fn evaluate_chain(
-    chain: &[VerifiedMandate],
-    chain_ids: &[MandateId],
-    request: &ActionRequest,
-    facts: &VerifiedFacts,
-    usage: &QuotaSnapshot,
-    revocations: &RevocationSnapshot,
-    now: i64,
-) -> Result<(), String> {
-    check_runtime_and_revocations(chain, chain_ids, &request.actor_key, revocations, now)?;
-    if chain.iter().any(|vm| vm.ast.profile().is_some()) {
-        return Err(PROFILE_CONTEXT_REQUIRED.to_string());
-    }
-    check_request_syntax(request)?;
-    evaluate_policy(chain, chain_ids, request, facts, usage, now).map_err(|denial| denial.message)
-}
-
-/// Profile-aware decision: the ordinary receipt plus typed detail for profile-level refusals.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfiledDecision {
-    /// Receipt in the existing format. A profile-level denial's reason is exactly its code.
-    pub receipt: DecisionReceipt,
-    /// Present only when the vocabulary, an observation or a signed grant term refused the
-    /// request. Runtime, revocation and request syntax denials keep their ordinary reason.
-    pub refusal: Option<ProfileRefusal>,
-}
-
-/// Deterministically evaluates a profile-bound chain against its pinned vocabulary.
-///
-/// Runtime proof, actor and revocation checks run first, then request syntax, the concrete
-/// request's vocabulary, every required observation, and finally each signed grant in root-first
-/// order. Without a resolved chain, [`authorize_with_revocations`] denies profiled mandates.
-#[must_use]
-pub fn authorize_profiled(
-    resolved: &ResolvedProfiledChain<'_>,
-    request: &ActionRequest,
-    facts: &ProfileFacts,
-    usage: &QuotaSnapshot,
-    revocations: &RevocationSnapshot,
-    now: i64,
-    prev_receipt_hash: Option<MandateId>,
-) -> ProfiledDecision {
-    let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
-    let precondition =
-        check_runtime_and_revocations(chain, chain_ids, &request.actor_key, revocations, now)
-            .and_then(|()| check_request_syntax(request));
-    let (verdict, refusal) = match precondition {
-        Err(reason) => (Verdict::Deny { reason }, None),
-        Ok(()) => match evaluate_profiled(resolved, request, facts, usage, now) {
-            Ok(()) => (Verdict::Permit, None),
-            Err(refusal) => (
-                Verdict::Deny {
-                    reason: refusal.to_string(),
-                },
-                Some(refusal),
-            ),
-        },
-    };
-    let receipt = build_receipt(
-        chain_ids.to_vec(),
-        request.actor_key.clone(),
-        &request.action,
-        (&request.resource_kind, &request.resource_id),
-        now,
-        verdict,
-        prev_receipt_hash,
-    );
-    ProfiledDecision { receipt, refusal }
-}
-
-fn evaluate_profiled(
-    resolved: &ResolvedProfiledChain<'_>,
-    request: &ActionRequest,
-    facts: &ProfileFacts,
-    usage: &QuotaSnapshot,
-    now: i64,
-) -> Result<(), ProfileRefusal> {
-    let facts = check_request(resolved, request, facts)?;
-    evaluate_policy(
-        resolved.chain(),
-        resolved.chain_ids(),
-        request,
-        &facts,
-        usage,
-        now,
-    )
-    .map_err(|denial| denial.refusal)
-}
-
-fn validate_proof_meta(
-    anchor_id: &str,
-    valid_from: i64,
-    valid_until: i64,
-) -> Result<(), ProofMetaError> {
-    if anchor_id.is_empty() {
-        return Err(ProofMetaError::EmptyAnchorId);
-    }
-    if !is_valid_quoted_str(anchor_id) {
-        return Err(ProofMetaError::InvalidAnchorIdChars);
-    }
-    if !is_valid_timestamp(valid_from) {
-        return Err(ProofMetaError::TimestampOutOfRange(valid_from));
-    }
-    if !is_valid_timestamp(valid_until) {
-        return Err(ProofMetaError::TimestampOutOfRange(valid_until));
-    }
-    Ok(())
+    evaluation::verify_chain_runtime(chain, actor_key, now)
 }
 
 /// Validates shared anchor proof shape invariants: non-empty control-free `anchor_id`,
@@ -568,95 +533,7 @@ pub fn validate_proof_shape(
     valid_from: i64,
     valid_until: i64,
 ) -> Result<(), ProofShapeError> {
-    validate_proof_meta(anchor_id, valid_from, valid_until)?;
-    if valid_from > valid_until {
-        return Err(ProofShapeError::InvertedValidityWindow {
-            valid_from,
-            valid_until,
-        });
-    }
-    Ok(())
-}
-
-fn verify_proofs(chain: &[VerifiedMandate], now: i64) -> Result<(), RuntimeChainError> {
-    for (i, vm) in chain.iter().enumerate() {
-        if &vm.proof.signer_key != vm.ast.from().key() {
-            return Err(RuntimeChainError::ProofSignerMismatch {
-                hop: i,
-                proof_key: vm.proof.signer_key.clone(),
-                mandate_key: vm.ast.from().key().clone(),
-            });
-        }
-        if vm.proof.actor_kind != vm.ast.from().kind() {
-            return Err(RuntimeChainError::ProofActorKindMismatch {
-                hop: i,
-                proof_kind: vm.proof.actor_kind,
-                mandate_kind: vm.ast.from().kind(),
-            });
-        }
-        if vm.proof.valid_from >= vm.proof.valid_until {
-            return Err(RuntimeChainError::InvalidProofValidityWindow {
-                hop: i,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            });
-        }
-        validate_proof_meta(
-            &vm.proof.anchor_id,
-            vm.proof.valid_from,
-            vm.proof.valid_until,
-        )
-        .map_err(|err| match err {
-            ProofMetaError::EmptyAnchorId | ProofMetaError::InvalidAnchorIdChars => {
-                RuntimeChainError::InvalidAnchorId { hop: i }
-            }
-            ProofMetaError::TimestampOutOfRange(_) => RuntimeChainError::ProofTimestampOutOfRange {
-                hop: i,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            },
-        })?;
-        if now < vm.proof.valid_from || now >= vm.proof.valid_until {
-            return Err(RuntimeChainError::OutsideProofValidityWindow {
-                hop: i,
-                now,
-                valid_from: vm.proof.valid_from,
-                valid_until: vm.proof.valid_until,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn verify_attenuation_with_ids(
-    chain: &[&HandfestAst],
-    chain_ids: Option<&[MandateId]>,
-) -> Result<(), ChainStructureError> {
-    for i in 0..chain.len().saturating_sub(1) {
-        let parent_id = match chain_ids {
-            Some(ids) => ids[i],
-            None => chain[i]
-                .try_mandate_id()
-                .map_err(|source| ChainStructureError::InvalidMandateAst { hop: i, source })?,
-        };
-        if let Err(err) = subsumes_with_parent_id(chain[i], parent_id, chain[i + 1]) {
-            return Err(match err {
-                NarrowError::HopOverflow {
-                    parent_max_hops,
-                    child_max_hops,
-                } => ChainStructureError::MaxHopsExceeded {
-                    hop: i,
-                    parent_max_hops,
-                    child_max_hops,
-                },
-                source => ChainStructureError::AttenuationFailed {
-                    hop: i,
-                    source: Box::new(source),
-                },
-            });
-        }
-    }
-    Ok(())
+    evaluation::validate_proof_shape(anchor_id, valid_from, valid_until)
 }
 
 /// Evaluates `pred` when its field is `context.time` or present in `facts`, returning `None` if
@@ -667,9 +544,5 @@ pub fn evaluate_predicate_if_known(
     facts: &VerifiedFacts,
     now: i64,
 ) -> Option<bool> {
-    if pred.field_path() == CONTEXT_TIME || facts.get(pred.field_path()).is_some() {
-        Some(evaluate_predicate(0, pred, facts, now).is_ok())
-    } else {
-        None
-    }
+    evaluation::evaluate_predicate_if_known(pred, facts, now)
 }

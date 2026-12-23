@@ -12,7 +12,7 @@ use crate::ast::{
     ResourceSel, Scalar,
 };
 use crate::profile::{ProfileDigest, ProfileRef};
-use crate::{ActorKind, MANDATE_VERSION};
+use crate::MANDATE_VERSION;
 
 mod render;
 
@@ -118,23 +118,32 @@ pub(crate) fn split_lines_with_header<'a>(
         .collect())
 }
 
+fn required_cursor<'a>(
+    lines: &[&'a str],
+    idx: usize,
+    missing_message: impl FnOnce() -> String,
+) -> Result<Cursor<'a>, ParseError> {
+    let line_no = idx + 1;
+    let Some(&line) = lines.get(idx) else {
+        return Err(ParseError::Syntax {
+            line: line_no,
+            message: missing_message(),
+        });
+    };
+    Ok(Cursor::new(line, line_no))
+}
+
 pub(crate) fn expect_exact_line(
     lines: &[&str],
     idx: &mut usize,
     expected: &str,
 ) -> Result<(), ParseError> {
-    let line_no = *idx + 1;
-    let Some(&line) = lines.get(*idx) else {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: format!("expected '{expected}', found end of input"),
-        });
-    };
+    let cur = required_cursor(lines, *idx, || {
+        format!("expected '{expected}', found end of input")
+    })?;
+    let line = cur.input;
     if line.trim_end_matches(' ') != expected {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: format!("expected '{expected}', found '{line}'"),
-        });
+        return Err(cur.syntax(format!("expected '{expected}', found '{line}'")));
     }
     *idx += 1;
     Ok(())
@@ -184,14 +193,9 @@ pub(crate) fn parse_actor_line(
     idx: &mut usize,
     keyword: &str,
 ) -> Result<ActorDecl, ParseError> {
-    let line_no = *idx + 1;
-    let Some(&line) = lines.get(*idx) else {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: format!("expected '{keyword}' clause, found end of input"),
-        });
-    };
-    let mut cur = Cursor::new(line, line_no);
+    let mut cur = required_cursor(lines, *idx, || {
+        format!("expected '{keyword}' clause, found end of input")
+    })?;
     cur.expect_str(keyword)?;
     cur.expect_spaces()?;
     let actor = parse_actor_decl(&mut cur)?;
@@ -202,14 +206,8 @@ pub(crate) fn parse_actor_line(
 
 fn parse_actor_decl(cur: &mut Cursor<'_>) -> Result<ActorDecl, ParseError> {
     let kind_tok = cur.take_ident()?;
-    let kind = match kind_tok {
-        "human" => ActorKind::Human,
-        "org" => ActorKind::Org,
-        "agent" => ActorKind::Agent,
-        "service" => ActorKind::Service,
-        other => {
-            return Err(cur.syntax(format!("unknown actor kind '{other}'")));
-        }
+    let Some(kind) = crate::envelope::parse_actor_kind(kind_tok) else {
+        return Err(cur.syntax(format!("unknown actor kind '{kind_tok}'")));
     };
     cur.expect_spaces()?;
     let name = cur.take_quoted()?;
@@ -246,14 +244,9 @@ fn parse_actor_decl(cur: &mut Cursor<'_>) -> Result<ActorDecl, ParseError> {
 }
 
 fn parse_delegation_line(lines: &[&str], idx: &mut usize) -> Result<u32, ParseError> {
-    let line_no = *idx + 1;
-    let Some(&line) = lines.get(*idx) else {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: "expected 'DELEGATION max ...' clause".into(),
-        });
-    };
-    let mut cur = Cursor::new(line, line_no);
+    let mut cur = required_cursor(lines, *idx, || {
+        "expected 'DELEGATION max ...' clause".into()
+    })?;
     cur.expect_str("DELEGATION")?;
     cur.expect_spaces()?;
     cur.expect_str("max")?;
@@ -270,14 +263,7 @@ fn parse_delegation_line(lines: &[&str], idx: &mut usize) -> Result<u32, ParseEr
 }
 
 fn parse_allow_line(lines: &[&str], idx: &mut usize) -> Result<Vec<ActionPat>, ParseError> {
-    let line_no = *idx + 1;
-    let Some(&line) = lines.get(*idx) else {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: "expected 'ALLOW' clause".into(),
-        });
-    };
-    let mut cur = Cursor::new(line, line_no);
+    let mut cur = required_cursor(lines, *idx, || "expected 'ALLOW' clause".into())?;
     cur.expect_str("ALLOW")?;
     cur.expect_spaces()?;
 
@@ -300,14 +286,7 @@ fn parse_allow_line(lines: &[&str], idx: &mut usize) -> Result<Vec<ActionPat>, P
 }
 
 fn parse_on_line(lines: &[&str], idx: &mut usize) -> Result<Vec<ResourceSel>, ParseError> {
-    let line_no = *idx + 1;
-    let Some(&line) = lines.get(*idx) else {
-        return Err(ParseError::Syntax {
-            line: line_no,
-            message: "expected 'ON' clause".into(),
-        });
-    };
-    let mut cur = Cursor::new(line, line_no);
+    let mut cur = required_cursor(lines, *idx, || "expected 'ON' clause".into())?;
     cur.expect_str("ON")?;
     cur.expect_spaces()?;
 

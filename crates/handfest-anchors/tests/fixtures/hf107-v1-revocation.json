@@ -1,0 +1,10 @@
+{
+  "canonical_words": "HANDFEST REVOKE v1\nBY human \"Élodie🌲\" (key: ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc)\nTARGET mandate sha256:36114a7dcd1818dfe0afbcffdf888726019136b8fa878ccfbd8a418bb5928efa\nEFFECTIVE 2026-11-24T18:00:00Z\nREASON \"hf107 baseline revocation\"\n",
+  "anchor_id": "hf107-anchor-é🌲",
+  "assurance": "local_key",
+  "actor_kind": "human",
+  "signer_key": "ed25519:31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
+  "valid_from": 1795543200,
+  "valid_until": 1795568400,
+  "signature_hex": "b01ffeeae887df5bc901e982fb08ea0845e4c2ea72c9b5a072e031fa3067cc60d85f511ff0689cd90960375f5842723ba001940b717bf4d5f0a58149a7710e02"
+}

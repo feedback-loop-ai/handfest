@@ -264,3 +264,38 @@ impl From<ProofMetaError> for ProofShapeError {
         }
     }
 }
+
+impl ChainStructureError {
+    pub(crate) const fn to_v2_refusal_code(&self) -> crate::receipt::EvaluatedRefusalCode {
+        use crate::receipt::EvaluatedRefusalCode;
+        match self {
+            Self::EmptyChain => EvaluatedRefusalCode::EmptyChain,
+            Self::RootHasParent => EvaluatedRefusalCode::InvalidRoot,
+            // The closed v2 table has no profile code. A grant whose signed vocabulary this gate
+            // cannot interpret is not a mandate it can evaluate.
+            Self::InvalidMandateAst { .. } | Self::ProfileContextRequired { .. } => {
+                EvaluatedRefusalCode::InvalidMandate
+            }
+            Self::MaxHopsExceeded { .. } | Self::AttenuationFailed { .. } => {
+                EvaluatedRefusalCode::Attenuation
+            }
+        }
+    }
+}
+
+impl RuntimeChainError {
+    pub(crate) const fn to_v2_refusal_code(&self) -> crate::receipt::EvaluatedRefusalCode {
+        use crate::receipt::EvaluatedRefusalCode;
+        match self {
+            Self::Structure(err) => err.to_v2_refusal_code(),
+            Self::InvalidTimestamp { .. } => EvaluatedRefusalCode::InvalidTime,
+            Self::InvalidAnchorId { .. }
+            | Self::ProofSignerMismatch { .. }
+            | Self::ProofActorKindMismatch { .. }
+            | Self::ProofTimestampOutOfRange { .. }
+            | Self::InvalidProofValidityWindow { .. }
+            | Self::OutsideProofValidityWindow { .. } => EvaluatedRefusalCode::InvalidProof,
+            Self::ActorKeyMismatch { .. } => EvaluatedRefusalCode::ActorMismatch,
+        }
+    }
+}

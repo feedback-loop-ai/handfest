@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv paper v2 ([`docs/paper/handfest-ricardian-mandates.pdf`](paper/handfest-ricardian-mandates.pdf)) describes the earlier 5-crate milestone at commit `344df89`; this table reflects the current 9-crate workspace.
+This inventory covers the nine-crate workspace at `38cb248`. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -82,6 +82,6 @@ Honest capability inventory for `main` (`38cb248`). Note that the compiled arXiv
 
 | Channel | Status | Reference |
 | --- | --- | --- |
-| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.88+, Linux & macOS |
+| Build from source (`cargo build` / `cargo install --path`) | **Working today** | Rust 1.89+, Linux & macOS |
 | Release tarballs + `SHA256SUMS` | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) & [`scripts/bootstrap-bench.sh`](../scripts/bootstrap-bench.sh) |
 | Homebrew, APT (`.deb`), DNF (`.rpm`), Nix, AUR | *Wired at the bench — ready for first tagged release* | [`packaging/README.md`](../packaging/README.md) (lands from sibling packaging PR) |

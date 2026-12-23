@@ -131,9 +131,9 @@ impl AnchorVerifier for PasskeyTestVerifier {
                 "passkey signature mismatch".to_string(),
             ));
         }
-        Ok(VerifiedMandate {
+        Ok(VerifiedMandate::legacy(
             ast,
-            proof: VerifiedAnchorProof {
+            VerifiedAnchorProof {
                 anchor_id: signed.anchor_id.clone(),
                 assurance: AssuranceLevel::Passkey,
                 signer_key,
@@ -141,7 +141,7 @@ impl AnchorVerifier for PasskeyTestVerifier {
                 valid_from: signed.valid_from,
                 valid_until: signed.valid_until,
             },
-        })
+        ))
     }
 }
 
@@ -479,9 +479,9 @@ impl AnchorVerifier for SpoofingVerifier {
         let (valid_from, valid_until) = self
             .spoof_window
             .unwrap_or((signed.valid_from, signed.valid_until));
-        Ok(VerifiedMandate {
+        Ok(VerifiedMandate::legacy(
             ast,
-            proof: VerifiedAnchorProof {
+            VerifiedAnchorProof {
                 anchor_id: self
                     .spoof_anchor_id
                     .clone()
@@ -492,7 +492,7 @@ impl AnchorVerifier for SpoofingVerifier {
                 valid_from,
                 valid_until,
             },
-        })
+        ))
     }
 }
 

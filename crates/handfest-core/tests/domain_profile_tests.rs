@@ -116,16 +116,18 @@ fn drafts(hops: &[Hop]) -> Vec<HandfestAst> {
 fn verified(drafts: &[HandfestAst]) -> Vec<VerifiedMandate> {
     drafts
         .iter()
-        .map(|ast| VerifiedMandate {
-            ast: ast.clone(),
-            proof: VerifiedAnchorProof {
-                anchor_id: "local-ed25519".into(),
-                assurance: AssuranceLevel::LocalKey,
-                signer_key: ast.from().key().clone(),
-                actor_kind: ast.from().kind(),
-                valid_from: 0,
-                valid_until: 100,
-            },
+        .map(|ast| {
+            VerifiedMandate::legacy(
+                ast.clone(),
+                VerifiedAnchorProof {
+                    anchor_id: "local-ed25519".into(),
+                    assurance: AssuranceLevel::LocalKey,
+                    signer_key: ast.from().key().clone(),
+                    actor_kind: ast.from().kind(),
+                    valid_from: 0,
+                    valid_until: 100,
+                },
+            )
         })
         .collect()
 }

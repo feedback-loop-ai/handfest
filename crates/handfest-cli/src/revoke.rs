@@ -13,7 +13,7 @@ use handfest_anchors::{
     verify_revocation, AnchorError, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{is_valid_timestamp, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP};
-use handfest_core::gate::{RevocationProofError, RevocationSnapshot};
+use handfest_core::gate::{RevocationProofError, RevocationSnapshot, VerifiedRevocation};
 use handfest_core::revocation::{
     render_canonical_revocation, try_render_canonical_revocation, RevocationAst, RevocationId,
     RevocationTarget,
@@ -194,13 +194,14 @@ fn resolve_target_and_actor(
 
 fn parse_effective_arg(raw: &str) -> Result<i64, String> {
     if raw == "now" {
-        return current_utc_unix_seconds();
+        return utc_unix_seconds(SystemTime::now());
     }
     parse_timestamp_arg("effective", raw)
 }
 
-pub(crate) fn current_utc_unix_seconds() -> Result<i64, String> {
-    let dur = SystemTime::now()
+/// Converts a host clock reading to Unix seconds, refusing readings no canonical timestamp can hold.
+pub(crate) fn utc_unix_seconds(clock: SystemTime) -> Result<i64, String> {
+    let dur = clock
         .duration_since(UNIX_EPOCH)
         .map_err(|err| format!("system clock before Unix epoch: {err}"))?;
     let ts = i64::try_from(dur.as_secs())
@@ -361,7 +362,8 @@ pub(crate) fn load_and_verify_revocations(paths: &[PathBuf]) -> Result<Revocatio
 
 pub(crate) fn verify_stored_revocations_signatures(
     stored: &[StoredRevocation],
-) -> Result<(), RevocationError> {
+) -> Result<Vec<(RevocationId, VerifiedRevocation)>, RevocationError> {
+    let mut verified_all = Vec::with_capacity(stored.len());
     for record in stored {
         let signed = SignedRevocation {
             canonical_words: render_canonical_revocation(&record.verified.ast),
@@ -373,12 +375,14 @@ pub(crate) fn verify_stored_revocations_signatures(
             valid_until: record.verified.proof.valid_until,
             signature_hex: record.signature_hex.clone(),
         };
-        verify_revocation(&signed).map_err(|source| RevocationError::StoredSignature {
-            id: record.revocation_id,
-            source: Box::new(source),
-        })?;
+        let verified =
+            verify_revocation(&signed).map_err(|source| RevocationError::StoredSignature {
+                id: record.revocation_id,
+                source: Box::new(source),
+            })?;
+        verified_all.push((record.revocation_id, verified));
     }
-    Ok(())
+    Ok(verified_all)
 }
 
 #[derive(Debug, clap::Args)]

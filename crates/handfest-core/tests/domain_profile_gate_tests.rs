@@ -3,15 +3,21 @@
 use std::collections::BTreeMap;
 
 use handfest_core::ast::{ActorDecl, Decimal, HandfestAst, KeyId, MandateId, Scalar};
-use handfest_core::cnl::parse_mandate;
+use handfest_core::cnl::{parse_mandate, render_canonical};
+use handfest_core::evidence::{
+    attach_mandate, seal_mandate_evidence, AuthenticatedClaims, CheckedMandateEnvelopeView,
+    EnvelopeProofView, EvidenceDecision, EvidenceRequirement, VerifiedProperties,
+};
 use handfest_core::gate::{
-    authorize_profiled, authorize_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot,
-    RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
+    authorize, authorize_profiled, authorize_v2, authorize_v2_with_revocations,
+    authorize_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot, RevocationSnapshot,
+    VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
     ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry,
 };
+use handfest_core::receipt::{EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use sha2::{Digest, Sha256};
@@ -76,7 +82,7 @@ fn chain(profile: Option<&ProfileRef>, terms: &[&str]) -> Vec<VerifiedMandate> {
         let ast: HandfestAst = parse_mandate(&text).unwrap_or_else(|err| panic!("{err}\n{text}"));
         parent = Some(ast.mandate_id());
         let proof = proof(ast.from().key(), START, END);
-        out.push(VerifiedMandate { ast, proof });
+        out.push(VerifiedMandate::legacy(ast, proof));
     }
     out
 }
@@ -741,10 +747,10 @@ fn revocation(
     until: i64,
 ) -> VerifiedRevocation {
     let actor = ActorDecl::new(ActorKind::Org, "A", key(by), BTreeMap::new()).unwrap();
-    VerifiedRevocation {
-        ast: RevocationAst::new(actor, target, effective, None).unwrap(),
-        proof: proof(&key(by), from, until),
-    }
+    VerifiedRevocation::legacy(
+        RevocationAst::new(actor, target, effective, None).unwrap(),
+        proof(&key(by), from, until),
+    )
 }
 
 fn snapshot(revocations: &[VerifiedRevocation]) -> RevocationSnapshot {
@@ -929,10 +935,133 @@ fn the_unprofiled_gate_refuses_profiled_grants_before_reading_the_request() {
     words.parent = Some(root[0].ast.mandate_id());
     let ast = words.build().unwrap();
     let signed = proof(ast.from().key(), START, END);
-    root.push(VerifiedMandate { ast, proof: signed });
+    root.push(VerifiedMandate::legacy(ast, signed));
     case.chain = root;
     let reason = legacy_reason(&case, &facts).unwrap();
     assert!(reason.starts_with("hop 0 -> 1: attenuation check failed: profile mismatch: parent pins no profile, child pins 'ops.v1 sha256:"), "{reason}");
+}
+
+/// The v2 receipt of the unprofiled gate, after a round trip through its wire form.
+fn v2_receipt(case: &Case, facts: &VerifiedFacts) -> ReceiptV2 {
+    let receipt = authorize_v2_with_revocations(
+        &case.chain,
+        &case.request,
+        facts,
+        &case.usage,
+        &case.revocations,
+        case.now,
+        Some(PREV),
+    );
+    if case.revocations.is_empty() {
+        let (chain, request) = (&case.chain, &case.request);
+        let short = authorize_v2(chain, request, facts, &case.usage, case.now, Some(PREV));
+        assert_eq!(short, receipt);
+    }
+    assert_eq!(ReceiptV2::decode(&receipt.encode()).unwrap(), receipt);
+    receipt
+}
+
+#[test]
+fn the_versioned_receipt_gate_refuses_profiled_grants_and_charges_nothing() {
+    let terms = format!("{SEND}\nWHERE m.size <= 64\nLIMIT 3 calls\n  AND 9.00 USD sum(a.amount)");
+    let facts = VerifiedFacts::new()
+        .with("m.size", size(1))
+        .with("a.amount", usd("1.00"));
+    // The digest of a denial that charges nothing.
+    let refused = |case: &Case, facts: &VerifiedFacts, code: RefusalCode| {
+        let receipt = v2_receipt(case, facts);
+        assert_eq!(receipt.verdict(), VerdictV2::Deny(code));
+        assert!(receipt.charges().is_empty());
+        assert_eq!(receipt.prev_receipt_hash(), Some(PREV));
+        let EvidenceState::Evaluated(digest) = receipt.evidence() else {
+            panic!("the gate evaluated this request");
+        };
+        digest
+    };
+    let context = RefusalCode::InvalidMandate;
+    for hops in 1..=3 {
+        let terms = vec![terms.as_str(); hops];
+        let case = Case::new(&terms);
+        let digest = refused(&case, &facts, context);
+        // Nothing after the runtime and revocation checks was read.
+        assert_eq!(refused(&case, &VerifiedFacts::new(), context), digest);
+        let mut other = case.clone();
+        other.request = request(hops + 1, "mail.*", "bad.kind", "line\nbreak");
+        other.usage.set_calls(case.id(0), 3);
+        assert_eq!(refused(&other, &facts, context), digest);
+        assert_ne!(refused(&case.clone().at(NOW + 1), &facts, context), digest);
+
+        // Runtime and revocation refusals keep their precedence.
+        refused(&case.clone().at(END), &facts, RefusalCode::InvalidProof);
+        let mut stranger = case.clone();
+        stranger.request.actor_key = key(9);
+        refused(&stranger, &facts, RefusalCode::ActorMismatch);
+        for (target, code) in [
+            (
+                RevocationTarget::Mandate(case.id(0)),
+                RefusalCode::RevokedMandate,
+            ),
+            (RevocationTarget::Key(key(1)), RefusalCode::RevokedKey),
+        ] {
+            let mut revoked = case.clone();
+            revoked.revocations = snapshot(&[revocation(1, target, 1_000, 1_000, 2_000)]);
+            refused(&revoked, &facts, code);
+        }
+
+        // The same words without the clause keep their permit and their charges.
+        let mut legacy = case.clone();
+        legacy.chain = chain(None, &terms);
+        let receipt = v2_receipt(&legacy, &facts);
+        assert_eq!(receipt.verdict(), VerdictV2::Permit);
+        assert_eq!(receipt.charges().len(), hops);
+
+        // A profiled child of an unprofiled parent fails its structure check instead.
+        if hops > 1 {
+            let mut words = case.chain[1].ast.clone().into_builder();
+            words.parent = Some(legacy.id(0));
+            let ast = words.build().unwrap();
+            let signed = proof(ast.from().key(), START, END);
+            legacy.chain.truncate(1);
+            legacy.chain.push(VerifiedMandate::legacy(ast, signed));
+            legacy.request.actor_key = key(3);
+            refused(&legacy, &facts, RefusalCode::Attenuation);
+        }
+    }
+}
+
+#[test]
+fn verified_evidence_on_a_profiled_grant_does_not_supply_profile_context() {
+    let mut case = Case::new(&[SEND]);
+    let grant = case.chain.remove(0);
+    let (words, proof) = (render_canonical(&grant.ast), grant.proof.clone());
+    let view = CheckedMandateEnvelopeView::new(&words, EnvelopeProofView::from_proof(&proof), "aa")
+        .unwrap();
+    let verified = VerifiedProperties {
+        user_presence: Some(grant.ast.from().clone()),
+        ..VerifiedProperties::default()
+    };
+    let token =
+        seal_mandate_evidence(&view, grant, verified, AuthenticatedClaims::default()).unwrap();
+    let grant = attach_mandate(&view, token).unwrap();
+    assert_eq!(
+        grant.satisfies(EvidenceRequirement::UserPresence),
+        Ok(EvidenceDecision::Satisfied)
+    );
+    case.chain.push(grant);
+
+    let facts = VerifiedFacts::new();
+    let required = "profile_context_required".to_string();
+    assert_eq!(legacy_reason(&case, &facts), Some(required.clone()));
+    let (verdict, _) = authorize(&case.chain, &case.request, &facts, &case.usage, NOW, None);
+    assert_eq!(verdict, Verdict::Deny { reason: required });
+    let receipt = v2_receipt(&case, &facts);
+    assert_eq!(
+        receipt.verdict(),
+        VerdictV2::Deny(RefusalCode::InvalidMandate)
+    );
+    assert!(receipt.charges().is_empty());
+    // With the pinned definition the same grant decides as it does without evidence.
+    case.permits();
 }
 
 #[test]

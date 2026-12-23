@@ -5,7 +5,9 @@ LaTeX source and compiled PDF of
 > *From Ricardian Mandates to Hardware-Backed Enforcement: Out-of-Band WYSIWYS Ceremonies, Cryptographic Revocation, and External Witnessing for Autonomous AI Agents*
 > Valentin Yanakiev
 
-intended for arXiv (`cs.CR`, cross-listed `cs.AI`). This companion paper describes the complete 9-crate Handfest system and empirical evaluation at frozen commit `33e9605`.
+This companion paper describes the nine-crate system and its evaluation at `33e9605`. We plan to submit to arXiv (`cs.CR`, with a cross-listing in `cs.AI`).
+
+This manuscript is not yet on arXiv. [We’re looking for an endorser](../../README.md#research).
 
 ## Building
 

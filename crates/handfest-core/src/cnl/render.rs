@@ -6,7 +6,7 @@ use core::fmt::Write;
 use crate::ast::{
     format_rfc3339_utc, ActorDecl, AstError, HandfestAst, Predicate, PredicateOp, Quota, Scalar,
 };
-use crate::{ActorKind, MANDATE_VERSION};
+use crate::MANDATE_VERSION;
 
 /// Validates `ast` and renders it into its unique canonical `HANDFEST v1` Controlled-English string.
 pub fn try_render_canonical(ast: &HandfestAst) -> Result<String, AstError> {
@@ -85,7 +85,7 @@ pub(crate) fn write_quoted(out: &mut String, value: &str) {
 }
 
 pub(crate) fn write_actor(out: &mut String, actor: &ActorDecl) {
-    out.push_str(actor_kind_str(actor.kind()));
+    out.push_str(crate::envelope::format_actor_kind(actor.kind()));
     out.push(' ');
     write_quoted(out, actor.name());
     let _ = write!(out, " (key: {}", actor.key());
@@ -96,15 +96,6 @@ pub(crate) fn write_actor(out: &mut String, actor: &ActorDecl) {
         write_scalar(out, v);
     }
     out.push(')');
-}
-
-fn actor_kind_str(kind: ActorKind) -> &'static str {
-    match kind {
-        ActorKind::Human => "human",
-        ActorKind::Org => "org",
-        ActorKind::Agent => "agent",
-        ActorKind::Service => "service",
-    }
 }
 
 fn write_scalar(out: &mut String, scalar: &Scalar) {

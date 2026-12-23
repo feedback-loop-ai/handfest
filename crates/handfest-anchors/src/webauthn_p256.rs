@@ -265,9 +265,10 @@ impl AnchorVerifier for WebauthnP256Verifier {
             WEBAUTHN_MANDATE_CHALLENGE_PREFIX,
             &signing_payload(signed),
         )?;
-        Ok(VerifiedMandate {
-            ast: header.ast,
-            proof: VerifiedAnchorProof {
+        crate::evidence::attach_authenticator_flags_mandate(
+            signed,
+            header.ast,
+            VerifiedAnchorProof {
                 anchor_id: signed.anchor_id.clone(),
                 assurance: header.assurance,
                 signer_key: header.signer_key,
@@ -275,7 +276,9 @@ impl AnchorVerifier for WebauthnP256Verifier {
                 valid_from: signed.valid_from,
                 valid_until: signed.valid_until,
             },
-        })
+            true,
+            false,
+        )
     }
 
     fn verify_revocation(
@@ -290,9 +293,10 @@ impl AnchorVerifier for WebauthnP256Verifier {
             WEBAUTHN_REVOCATION_CHALLENGE_PREFIX,
             &revocation_signing_payload(signed),
         )?;
-        Ok(VerifiedRevocation {
-            ast: header.ast,
-            proof: VerifiedAnchorProof {
+        crate::evidence::attach_authenticator_flags_revocation(
+            signed,
+            header.ast,
+            VerifiedAnchorProof {
                 anchor_id: signed.anchor_id.clone(),
                 assurance: header.assurance,
                 signer_key: header.signer_key,
@@ -300,7 +304,9 @@ impl AnchorVerifier for WebauthnP256Verifier {
                 valid_from: signed.valid_from,
                 valid_until: signed.valid_until,
             },
-        })
+            true,
+            false,
+        )
     }
 }
 

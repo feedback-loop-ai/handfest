@@ -14,6 +14,7 @@ use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 
 mod error;
+pub mod evidence;
 mod fido2;
 mod lower_hex;
 mod openpgp;
@@ -27,6 +28,10 @@ mod webauthn_p256;
 mod webauthn_p256_signer;
 
 pub use error::{AnchorError, ProofIdentitySource};
+pub use evidence::{
+    attach_mandate_evidence, attach_revocation_evidence, authenticate_mandate_evidence,
+    authenticate_revocation_evidence,
+};
 pub use fido2::{
     discover_fido2_device, format_fido2_ed25519_key_id, verify_fido2_ed25519,
     verify_revocation_fido2_ed25519, Fido2AssertionEnvelope, Fido2CredentialFile,
@@ -80,7 +85,7 @@ pub use webauthn_p256_signer::{
 
 /// Domain-separation prefix prepended to length-prefixed envelope metadata and canonical
 /// `HANDFEST v1` text before Ed25519 signing.
-pub const SIGNING_DOMAIN_PREFIX: &[u8] = b"handfest-v1-envelope\0";
+pub const SIGNING_DOMAIN_PREFIX: &[u8] = handfest_core::envelope::MANDATE_SIGNING_DOMAIN_PREFIX;
 
 /// JSON envelope carrying canonical `HANDFEST v1` text and a trust-anchor signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,6 +351,13 @@ impl AnchorVerifier for AnchorRegistry {
     }
 }
 
+/// Validated envelope header metadata returned by the postcondition and evidence boundaries.
+pub(crate) struct PostconditionHeader {
+    pub(crate) signer_key: KeyId,
+    pub(crate) actor_kind: ActorKind,
+    pub(crate) assurance: AssuranceLevel,
+}
+
 /// Enforces the Liskov substitution postconditions required of every [`AnchorVerifier`] output:
 /// proof identity, actor kind, assurance level, valid `anchor_id`, RFC 3339 validity window
 /// (`valid_from <= valid_until`) matching the signed envelope, and canonical AST equality.
@@ -353,19 +365,41 @@ pub fn verify_verifier_postconditions(
     signed: &SignedMandate,
     vm: &VerifiedMandate,
 ) -> Result<(), AnchorError> {
-    let expected_key = KeyId::parse(&signed.signer_key).map_err(|err| {
+    verify_verifier_postconditions_header(signed, vm).map(|_| ())
+}
+
+/// Enforces the grant postconditions and returns the validated header parsed once.
+pub(crate) fn verify_verifier_postconditions_header(
+    signed: &SignedMandate,
+    vm: &VerifiedMandate,
+) -> Result<PostconditionHeader, AnchorError> {
+    let signer_key = KeyId::parse(&signed.signer_key).map_err(|err| {
         AnchorError::InvalidPublicKey(format!("invalid KeyId '{}': {err}", signed.signer_key))
     })?;
-    enforce_proof_identity_postconditions(signed, &expected_key, vm)?;
+    let (actor_kind, assurance) = enforce_proof_identity_postconditions(signed, &signer_key, vm)?;
     enforce_proof_window_and_ast_postconditions(signed, vm)?;
-    Ok(())
+    let header = PostconditionHeader {
+        signer_key,
+        actor_kind,
+        assurance,
+    };
+    if vm.has_evidence_attachment() {
+        evidence::verify_attached_mandate_binding(
+            signed,
+            &header.signer_key,
+            header.actor_kind,
+            header.assurance,
+            vm,
+        )?;
+    }
+    Ok(header)
 }
 
 fn enforce_proof_identity_postconditions(
     signed: &SignedMandate,
     expected_key: &KeyId,
     vm: &VerifiedMandate,
-) -> Result<(), AnchorError> {
+) -> Result<(ActorKind, AssuranceLevel), AnchorError> {
     if &vm.proof.signer_key != expected_key {
         return Err(AnchorError::ProofSignerMismatch {
             source: ProofIdentitySource::Envelope,
@@ -414,7 +448,7 @@ fn enforce_proof_identity_postconditions(
             vm.proof.anchor_id, signed.anchor_id
         )));
     }
-    Ok(())
+    Ok((expected_actor_kind, expected_assurance))
 }
 
 fn enforce_proof_window_and_ast_postconditions(
@@ -569,10 +603,7 @@ pub(crate) fn verify_ed25519_for_scheme(
         valid_until: signed.valid_until,
     };
 
-    Ok(VerifiedMandate {
-        ast: header.ast,
-        proof,
-    })
+    Ok(VerifiedMandate::legacy(header.ast, proof))
 }
 
 /// Verifies every mandate in a chain using a pluggable [`AnchorVerifier`], enforcing
@@ -616,44 +647,13 @@ pub fn verify_chain(mandates: &[SignedMandate]) -> Result<Vec<VerifiedMandate>, 
 /// Binds `anchor_id`, `assurance`, `actor_kind`, `signer_key`, `valid_from`, `valid_until`,
 /// and `canonical_words` unambiguously so tampering with any envelope field invalidates the
 /// signature.
-pub(crate) struct EnvelopeFields<'a> {
-    pub(crate) anchor_id: &'a str,
-    pub(crate) assurance: &'a str,
-    pub(crate) actor_kind: &'a str,
-    pub(crate) signer_key: &'a str,
-    pub(crate) valid_from: i64,
-    pub(crate) valid_until: i64,
-    pub(crate) canonical_words: &'a str,
-}
-
-pub(crate) fn build_envelope_signing_payload(
-    domain_prefix: &[u8],
-    fields: EnvelopeFields<'_>,
-) -> Vec<u8> {
-    let capacity = domain_prefix.len()
-        + (8 * 7)
-        + fields.anchor_id.len()
-        + fields.assurance.len()
-        + fields.actor_kind.len()
-        + fields.signer_key.len()
-        + fields.canonical_words.len();
-    let mut payload = Vec::with_capacity(capacity);
-    payload.extend_from_slice(domain_prefix);
-    push_len_prefixed_str(&mut payload, fields.anchor_id);
-    push_len_prefixed_str(&mut payload, fields.assurance);
-    push_len_prefixed_str(&mut payload, fields.actor_kind);
-    push_len_prefixed_str(&mut payload, fields.signer_key);
-    payload.extend_from_slice(&fields.valid_from.to_be_bytes());
-    payload.extend_from_slice(&fields.valid_until.to_be_bytes());
-    push_len_prefixed_str(&mut payload, fields.canonical_words);
-    payload
-}
-
+/// Builds the domain-separated, length-prefixed payload signed by trust anchors for a
+/// [`SignedMandate`].
 #[must_use]
 pub fn signing_payload(signed: &SignedMandate) -> Vec<u8> {
-    build_envelope_signing_payload(
+    handfest_core::envelope::build_v1_signing_payload(
         SIGNING_DOMAIN_PREFIX,
-        EnvelopeFields {
+        handfest_core::envelope::RawEnvelopeFields {
             anchor_id: &signed.anchor_id,
             assurance: &signed.assurance,
             actor_kind: &signed.actor_kind,
@@ -665,56 +665,28 @@ pub fn signing_payload(signed: &SignedMandate) -> Vec<u8> {
     )
 }
 
-fn push_len_prefixed_str(buf: &mut Vec<u8>, value: &str) {
-    let len = u64::try_from(value.len()).expect("string byte length fits in u64");
-    buf.extend_from_slice(&len.to_be_bytes());
-    buf.extend_from_slice(value.as_bytes());
-}
-
 /// Parses an actor kind string (`"human" | "org" | "agent" | "service"`).
 pub fn parse_actor_kind(raw: &str) -> Result<ActorKind, AnchorError> {
-    match raw {
-        "human" => Ok(ActorKind::Human),
-        "org" => Ok(ActorKind::Org),
-        "agent" => Ok(ActorKind::Agent),
-        "service" => Ok(ActorKind::Service),
-        other => Err(AnchorError::InvalidActorKind(other.to_string())),
-    }
+    handfest_core::envelope::parse_actor_kind(raw)
+        .ok_or_else(|| AnchorError::InvalidActorKind(raw.to_string()))
 }
 
 /// Formats an [`ActorKind`] into its canonical wire string.
 #[must_use]
 pub const fn format_actor_kind(kind: ActorKind) -> &'static str {
-    match kind {
-        ActorKind::Human => "human",
-        ActorKind::Org => "org",
-        ActorKind::Agent => "agent",
-        ActorKind::Service => "service",
-    }
+    handfest_core::envelope::format_actor_kind(kind)
 }
 
 /// Parses an [`AssuranceLevel`] wire string.
 pub fn parse_assurance(raw: &str) -> Result<AssuranceLevel, AnchorError> {
-    match raw {
-        "local_key" => Ok(AssuranceLevel::LocalKey),
-        "crypto_wallet" => Ok(AssuranceLevel::CryptoWallet),
-        "passkey" => Ok(AssuranceLevel::Passkey),
-        "substantial_eidas" => Ok(AssuranceLevel::SubstantialEidas),
-        "qualified_qes" => Ok(AssuranceLevel::QualifiedQes),
-        other => Err(AnchorError::InvalidAssurance(other.to_string())),
-    }
+    handfest_core::envelope::parse_assurance(raw)
+        .ok_or_else(|| AnchorError::InvalidAssurance(raw.to_string()))
 }
 
 /// Formats an [`AssuranceLevel`] into its canonical wire string.
 #[must_use]
 pub const fn format_assurance(level: AssuranceLevel) -> &'static str {
-    match level {
-        AssuranceLevel::LocalKey => "local_key",
-        AssuranceLevel::CryptoWallet => "crypto_wallet",
-        AssuranceLevel::Passkey => "passkey",
-        AssuranceLevel::SubstantialEidas => "substantial_eidas",
-        AssuranceLevel::QualifiedQes => "qualified_qes",
-    }
+    handfest_core::envelope::format_assurance(level)
 }
 
 /// Converts a shared proof-shape failure into the [`AnchorError`] every signer and verifier reports.

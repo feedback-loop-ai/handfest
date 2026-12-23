@@ -1,4 +1,5 @@
 use super::*;
+use crate::verify::{collect_revocations, verify_with_clock};
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
 
 #[test]
@@ -530,9 +531,7 @@ fn cli_sign_flags_reject_conflict_or_missing_and_parse_keyid() {
     );
 }
 
-#[test]
-fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
+fn ssh_sk_public_fixture() -> (String, String) {
     let sk = ed25519_dalek::SigningKey::from_bytes(&[0x44; 32]);
     let mut blob = Vec::new();
     for field in [
@@ -546,24 +545,26 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     let pub_line = format!(
         "{} {} test@yubikey\n",
         handfest_anchors::SSH_SK_ED25519_SSH_TYPE,
-        encode_test_b64(&blob)
+        handfest_core::base64::encode_standard(&blob)
     );
-
-    let key_handle = dir.path().join("id_ed25519_sk");
-    let pub_path = dir.path().join("id_ed25519_sk.pub");
-    // Write deliberately unreadable/invalid private key placeholder so we prove it is not read.
-    fs::write(
-        &key_handle,
-        "-----BEGIN OPENSSH PRIVATE KEY-----\nDO-NOT-READ\n",
-    )
-    .unwrap();
-    fs::write(&pub_path, &pub_line).unwrap();
 
     let expected_key_id = format!(
         "{}:{}",
         handfest_anchors::SSH_SK_ED25519_SCHEME,
         hex::encode(sk.verifying_key().as_bytes())
     );
+
+    (pub_line, expected_key_id)
+}
+
+#[test]
+fn resolve_signer_loads_ssh_sk_pub_and_companion_pub() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let (pub_line, expected_key_id) = ssh_sk_public_fixture();
+    let key_handle = dir.path().join("id_ed25519_sk");
+    let pub_path = dir.path().join("id_ed25519_sk.pub");
+    fs::write(&key_handle, b"dummy handle").unwrap();
+    fs::write(&pub_path, pub_line).unwrap();
 
     let from_pub = resolve_signer(&SignerConfig::SshSk {
         key_path: pub_path.clone(),
@@ -585,9 +586,9 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
         handfest_anchors::AssuranceLevel::Passkey
     );
 
-    // Missing companion .pub fails closed without reading private key.
+    // This portable fixture checks selection. Read observation is a separate Unix test.
     let orphan = dir.path().join("orphan_key");
-    fs::write(&orphan, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+    fs::write(&orphan, b"dummy orphan").unwrap();
     let err = resolve_signer(&SignerConfig::SshSk { key_path: orphan })
         .err()
         .expect("missing companion .pub must fail");
@@ -595,28 +596,9 @@ fn resolve_signer_loads_ssh_sk_pub_and_companion_pub_without_reading_private_key
     assert!(err.contains("never reads private key"));
 }
 
-fn encode_test_b64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
+#[cfg(unix)]
+#[path = "ssh_sk_read_observer_tests.rs"]
+mod ssh_sk_read_observer;
 
 #[test]
 fn run_sign_rejects_missing_or_both_key_sources_defensively() {
@@ -981,511 +963,228 @@ fn audit_snapshot_with_witness_reports_storage_error_on_sidecar_path_permission_
     assert_eq!(err.code, "storage_error", "got: {err:?}");
 }
 
-/// Observers on the production dispatch of profile-aware commands (HF-201).
-mod profile_dispatch {
-    use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    use std::io;
-    use std::rc::Rc;
+#[expect(
+    dead_code,
+    reason = "issuer statements and bounded workers run in the anchors, MCP and approver targets"
+)]
+#[path = "../../handfest-anchors/tests/verified_evidence/shared_fixtures.rs"]
+mod shared_fixtures;
 
-    use handfest_anchors::{
-        sign_mandate_with, sign_revocation_with, verify_revocation, SignedRevocation,
-    };
-    use handfest_core::ast::{ActorDecl, MandateId};
-    use handfest_core::gate::check_chain_revocations;
-    use handfest_core::profile::{ProfileDigest, ProfileRef, ProfileRegistryError};
-    use handfest_core::revocation::{
-        render_canonical_revocation, RevocationAst, RevocationTarget, VerifiedRevocation,
-    };
-    use handfest_core::ActorKind;
+use self::shared_fixtures::cargo_artifacts::{
+    collect_rlib_dirs, current_test_unit, find_profile_dir, fixture_rlib_for_test,
+    write_build_fingerprint, write_build_rlib, write_fingerprint, write_synthetic_rlib, Layout,
+    TestUnit,
+};
 
-    use super::*;
-    use crate::revoke::RevocationError;
+#[path = "hf107_cli_unit_tests.rs"]
+mod hf107_cli_unit;
 
-    const MAIL: &str = include_str!("../../../docs/examples/domain-profiles/mail-v1.json");
-    const TERMS: &str =
-        "ALLOW mail.send\nON mailbox \"mailbox/dispatch\"\nWHERE message.size <= 64\nLIMIT 5 calls\n";
-    const BIDI: char = '\u{202E}';
-
-    /// What one dispatch did at each observed boundary.
-    #[derive(Default)]
-    struct Trace {
-        reads: Vec<String>,
-        signers: usize,
-        scans: Vec<Vec<VerifiedRevocation>>,
-    }
-
-    struct Bench {
-        dir: tempfile::TempDir,
-        /// Bytes that replace a path directly after its first read.
-        swap: RefCell<BTreeMap<String, String>>,
-    }
-
-    fn key(seed: u8) -> Ed25519Keypair {
-        Ed25519Keypair::from_secret_bytes([seed; 32])
-    }
-
-    fn pin(id: &str, body: &str) -> ProfileRef {
-        ProfileRef::new(id, ProfileDigest::sha256(body.as_bytes())).unwrap()
-    }
-
-    fn revision() -> String {
-        MAIL.replace("One sending mailbox", "One outgoing mailbox")
-    }
-
-    /// Root and child words under the given pins; the root is issued by 0x11 to 0x22.
-    fn words(pins: [Option<&ProfileRef>; 2]) -> [String; 2] {
-        let line =
-            |pin: Option<&ProfileRef>| pin.map_or(String::new(), |p| format!("PROFILE {p}\n"));
-        let keys = [0x11, 0x22, 0x33].map(|seed| key(seed).key_id());
-        let root = format!(
-            "HANDFEST v1\n{}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max 1 hop\n{TERMS}",
-            line(pins[0]), keys[0], keys[1]
-        );
-        let child = format!(
-            "HANDFEST v1\n{}PARENT {}\nFROM org \"B\" (key: {})\nTO org \"C\" (key: {})\nDELEGATION max 0 hops\n{TERMS}",
-            line(pins[1]), MandateId::sha256(root.as_bytes()), keys[1], keys[2]
-        );
-        [root, child]
-    }
-
-    impl Bench {
-        fn new() -> Self {
-            let bench = Self {
-                dir: tempfile::TempDir::new().unwrap(),
-                swap: RefCell::default(),
-            };
-            bench.put("mail.json", MAIL);
-            bench.put(
-                "key.json",
-                &serde_json::to_string(&key(0x11).to_key_file()).unwrap(),
-            );
-            bench
-        }
-
-        fn path(&self, name: &str) -> String {
-            format!("{}/{name}", self.dir.path().display())
-        }
-
-        fn put(&self, name: &str, text: &str) -> String {
-            fs::write(self.path(name), text).unwrap();
-            self.path(name)
-        }
-
-        fn operand(&self, pin: &ProfileRef, name: &str) -> String {
-            format!("{}@{}={}", pin.id(), pin.digest(), self.path(name))
-        }
-
-        fn put_chain(&self, pins: [Option<&ProfileRef>; 2]) -> [String; 2] {
-            let [root, child] = words(pins);
-            [("root.json", root, 0x11), ("child.json", child, 0x22)].map(|(name, text, seed)| {
-                let signed = sign_mandate_with(&key(seed), &text, "desk", 0, 1_000_000).unwrap();
-                self.put(name, &serde_json::to_string(&signed).unwrap())
-            })
-        }
-
-        /// Parses `args` with the real parser and runs the production dispatch once.
-        fn run<S: AsRef<str>>(&self, args: &[S]) -> (Result<ExitCode, CommandError>, Trace) {
-            let trace = Rc::new(RefCell::new(Trace::default()));
-            let (reads, signers, scans) = (trace.clone(), trace.clone(), trace.clone());
-            let swap = self.swap.borrow().clone();
-            let env = Environment {
-                read_profile: Box::new(move |path| -> io::Result<Vec<u8>> {
-                    reads.borrow_mut().reads.push(path.to_string());
-                    let bytes = fs::read(path);
-                    if let Some(next) = swap.get(path) {
-                        fs::write(path, next).unwrap();
-                    }
-                    bytes
-                }),
-                resolve_signer: Box::new(move |config| {
-                    signers.borrow_mut().signers += 1;
-                    resolve_signer(config)
-                }),
-                scan_revocations: Box::new(move |chain, revocations, now| {
-                    let seen = revocations.iter().map(|(_, one)| one.clone()).collect();
-                    scans.borrow_mut().scans.push(seen);
-                    check_chain_revocations(chain, revocations, now)
-                }),
-            };
-            let args = std::iter::once("handfest").chain(args.iter().map(AsRef::as_ref));
-            let result = run_with(Cli::try_parse_from(args).unwrap(), &env);
-            drop(env);
-            (result, Rc::try_unwrap(trace).ok().unwrap().into_inner())
-        }
-
-        fn sign(&self, draft: &str, extra: &[&str]) -> (Result<ExitCode, CommandError>, Trace) {
-            let (key, out) = (self.path("key.json"), self.path("out.json"));
-            let mut args = vec!["sign", "--mandate", draft, "--key", &key, "--out", &out];
-            for (flag, value) in [("--valid-from", "0"), ("--valid-until", "9")] {
-                if !extra.contains(&flag) {
-                    args.extend([flag, value]);
-                }
-            }
-            args.extend(extra);
-            self.run(&args)
-        }
-    }
-
-    fn code(result: Result<ExitCode, CommandError>) -> &'static str {
-        result.unwrap_err().code().unwrap_or("plain")
-    }
-
-    #[test]
-    fn unprofiled_and_undecided_commands_never_open_the_catalog() {
-        let bench = Bench::new();
-        let mail = pin("mail.delivery.v1", MAIL);
-        let option = bench.operand(&mail, "mail.json");
-        let malformed = option.replace("sha256:", "sha256-");
-        let [root, child] = words([None, None]);
-        let drafts = [bench.put("root.hf", &root), bench.put("child.hf", &child)];
-        let chain = bench.put_chain([None, None]);
-        let (result, trace) = bench.run(&[
-            "verify",
-            &chain[0],
-            &chain[1],
-            "--profile",
-            &option,
-            "--now",
-            "5",
-        ]);
-        assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-        assert_eq!((trace.reads.len(), trace.scans.len()), (0, 1));
-        let (result, trace) = bench.sign(&drafts[0], &["--profile", &option]);
-        assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-        assert_eq!((trace.reads.len(), trace.signers), (0, 1));
-
-        for profile in [&option, &malformed] {
-            for args in [
-                vec!["verify", "absent"],
-                vec![
-                    "sign",
-                    "--mandate",
-                    "absent",
-                    "--key",
-                    "absent",
-                    "--valid-from",
-                    "0",
-                    "--valid-until",
-                    "9",
-                ],
-                vec!["profile-preflight", "absent"],
-                vec!["profile-preflight", &drafts[0], &drafts[1]],
-            ] {
-                let mut args = args;
-                args.splice(1..1, ["--profile", profile]);
-                let (result, trace) = bench.run(&args);
-                assert!(result.is_err());
-                assert_eq!((trace.reads.len(), trace.signers), (0, 0), "{args:?}");
-            }
-        }
-        for pins in [[Some(&mail), None], [None, Some(&mail)]] {
-            let chain = bench.put_chain(pins);
-            let (result, trace) =
-                bench.run(&["verify", &chain[0], &chain[1], "--profile", &option]);
-            assert_eq!(code(result), "profile_mismatch");
-            assert_eq!((trace.reads.len(), trace.scans.len()), (0, 0));
-        }
-        let chain = bench.put_chain([Some(&mail), Some(&mail)]);
-        let mut forged: SignedMandate =
-            serde_json::from_str(&fs::read_to_string(&chain[1]).unwrap()).unwrap();
-        forged.anchor_id = "desk-2".into();
-        bench.put("child.json", &serde_json::to_string(&forged).unwrap());
-        let (result, trace) = bench.run(&["verify", &chain[0], &chain[1], "--profile", &option]);
-        assert_eq!(code(result), "signature_verification_failed");
-        assert!(trace.reads.is_empty());
-    }
-
-    #[test]
-    fn each_path_spelling_is_read_once_and_every_pin_checks_those_bytes() {
-        let bench = Bench::new();
-        let next = revision();
-        let (old, new) = (
-            pin("mail.delivery.v1", MAIL),
-            pin("mail.delivery.v1", &next),
-        );
-        for (first, second, body, replacement) in [
-            (&old, &new, MAIL, next.as_str()),
-            (&new, &old, next.as_str(), MAIL),
-        ] {
-            let draft = bench.put("root.hf", &words([Some(first), None])[0]);
-            let later = bench.put("later.hf", &words([Some(second), None])[0]);
-            let path = bench.path("shared.json");
-            let options = [
-                bench.operand(first, "shared.json"),
-                bench.operand(second, "shared.json"),
-            ];
-            let both = ["--profile", options[0].as_str(), "--profile", &options[1]];
-            for swapped in [true, false] {
-                bench.put("shared.json", body);
-                let swap = swapped.then(|| (path.clone(), replacement.to_string()));
-                *bench.swap.borrow_mut() = swap.into_iter().collect();
-                let (result, trace) = bench.sign(&draft, &both);
-                assert_eq!(code(result), "profile_digest_mismatch");
-                assert_eq!((trace.reads, trace.signers), (vec![path.clone()], 0));
-                assert!(!Path::new(&bench.path("out.json")).exists());
-            }
-            // A new invocation observes the file as it is now.
-            bench.swap.borrow_mut().clear();
-            bench.put("shared.json", replacement);
-            let (result, trace) = bench.sign(&later, &["--profile", &options[1]]);
-            assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-            assert_eq!(trace.reads, std::slice::from_ref(&path));
-            fs::remove_file(bench.path("out.json")).unwrap();
-
-            // Two spellings of one file are two inputs, whichever pin each carries.
-            let alias = "./shared.json";
-            let options = [
-                bench.operand(first, "shared.json"),
-                bench.operand(second, alias),
-            ];
-            bench.put("shared.json", body);
-            *bench.swap.borrow_mut() = [(path.clone(), replacement.to_string())].into();
-            let both = ["--profile", options[0].as_str(), "--profile", &options[1]];
-            for draft in [&draft, &later] {
-                bench.put("shared.json", body);
-                let (result, trace) = bench.sign(draft, &both);
-                assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-                assert_eq!(trace.reads, [path.clone(), bench.path(alias)]);
-                fs::remove_file(bench.path("out.json")).unwrap();
-            }
-            bench.swap.borrow_mut().clear();
-        }
-    }
-
-    #[test]
-    fn profiled_signing_and_preflight_resolve_no_signer_until_everything_fits() {
-        let bench = Bench::new();
-        let mail = pin("mail.delivery.v1", MAIL);
-        let option = bench.operand(&mail, "mail.json");
-        let extra = ["--profile", option.as_str()];
-        let [root, child] = words([Some(&mail), Some(&mail)]);
-        let draft = bench.put("root.hf", &root);
-        let second = bench.put("child.hf", &child);
-        for predicate in [
-            "message.size <= \"64\"",
-            "message.size IN {64, \"64\"}",
-            "message.size PREFIX \"6\"",
-        ] {
-            let bad = bench.put("bad.hf", &root.replace("message.size <= 64", predicate));
-            let (result, trace) = bench.sign(&bad, &extra);
-            assert_eq!(code(result), "profile_predicate_type", "{predicate}");
-            assert_eq!((trace.reads.len(), trace.signers), (1, 0));
-        }
-        let hidden = format!("desk{BIDI}");
-        for (flag, value, expected) in [
-            ("--valid-from", "soon", "invalid_timestamp_argument"),
-            ("--valid-until", "soon", "invalid_timestamp_argument"),
-            (
-                "--valid-until",
-                "253402300800",
-                "invalid_timestamp_argument",
-            ),
-            ("--valid-from", "10", "plain"),
-            ("--anchor-id", "", "plain"),
-            ("--anchor-id", "a\tb", "plain"),
-            ("--anchor-id", " ", "profile_unsafe_review_text"),
-            ("--anchor-id", hidden.as_str(), "profile_unsafe_review_text"),
-        ] {
-            let mut args = extra.to_vec();
-            args.extend([flag, value]);
-            let (result, trace) = bench.sign(&draft, &args);
-            assert_eq!(code(result), expected, "{flag} {value:?}");
-            assert_eq!((trace.reads.len(), trace.signers), (1, 0));
-        }
-        for (times, signers) in [(["9", "9"], 1), (["9", "8"], 0)] {
-            let mut args = extra.to_vec();
-            args.extend(["--valid-from", times[0], "--valid-until", times[1]]);
-            let (result, trace) = bench.sign(&draft, &args);
-            assert_eq!((result.is_ok(), trace.signers), (signers == 1, signers));
-        }
-        let duplicate = ["--profile", &option, "--profile", &option];
-        let (result, trace) = bench.sign(&draft, &duplicate);
-        assert_eq!(code(result), "profile_duplicate_reference");
-        assert_eq!((trace.reads.len(), trace.signers), (0, 0));
-        let (result, trace) = bench.run(&[
-            "profile-preflight",
-            "--profile",
-            &option,
-            "--",
-            &draft,
-            &second,
-        ]);
-        assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-        assert_eq!((trace.reads.len(), trace.signers), (1, 0));
-    }
-
-    /// One authentic statement signed with the given proof window.
-    fn statement(
-        target: &RevocationTarget,
-        signer: u8,
-        window: (i64, i64),
-    ) -> (SignedRevocation, VerifiedRevocation) {
-        let key = key(signer);
-        let by = ActorDecl::new(ActorKind::Org, "Desk", key.key_id(), BTreeMap::new()).unwrap();
-        let ast = RevocationAst::new(by, target.clone(), 100, None).unwrap();
-        let text = render_canonical_revocation(&ast);
-        let signed = sign_revocation_with(&key, &text, "desk", window.0, window.1).unwrap();
-        let verified = verify_revocation(&signed).unwrap();
-        (signed, verified)
-    }
-
-    /// Runs both file orders and both storage assignments of one tied pair of proofs.
-    fn assert_first_proof_wins(
-        bench: &Bench,
-        chain: &[String; 2],
-        profile: &str,
-        records: &[(SignedRevocation, VerifiedRevocation); 2],
-    ) {
-        let names = ["a.json", "b.json"].map(|name| bench.path(name));
-        for (name, (signed, _)) in names.iter().zip(records) {
-            fs::write(name, serde_json::to_string(signed).unwrap()).unwrap();
-        }
-        for first in [0, 1] {
-            let second = 1 - first;
-            let store = bench.path(&format!("{}.db", records[second].0.signature_hex));
-            SqliteLedger::open(Path::new(&store))
-                .unwrap()
-                .record_revocation(&records[second].1, &records[second].0.signature_hex)
-                .unwrap();
-            for later in [["--revocation", &names[second]], ["--ledger", &store]] {
-                let mut args = vec!["verify", &chain[0], &chain[1], "--now", "100"];
-                args.extend(["--profile", profile, "--revocation", &names[first]]);
-                args.extend(later);
-                let (result, trace) = bench.run(&args);
-                assert_eq!(result.unwrap_err().hop(), Some(0));
-                assert_eq!(trace.scans, [vec![records[first].1.clone()]]);
-            }
-        }
-    }
-
-    #[test]
-    fn the_verify_scan_sees_the_first_admitted_proof_on_equal_cutoffs() {
-        let mail = pin("mail.delivery.v1", MAIL);
-        // Both windows open no later than the statement's effect, so eligibility ties at 100.
-        let windows = [
-            [(100, 180), (100, 190)],
-            [(50, 180), (80, 190)],
-            [(80, 180), (50, 190)],
-        ];
-        for pins in [[None, None], [Some(&mail), Some(&mail)]] {
-            let bench = Bench::new();
-            let option = bench.operand(&mail, "mail.json");
-            let chain = bench.put_chain(pins);
-            let root = MandateId::sha256(words(pins)[0].as_bytes());
-            for target in [
-                RevocationTarget::Mandate(root),
-                RevocationTarget::Key(key(0x11).key_id()),
-            ] {
-                for pair in windows {
-                    let records = pair.map(|window| statement(&target, 0x11, window));
-                    assert_first_proof_wins(&bench, &chain, &option, &records);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_verify_scan_sees_the_earliest_cutoff_and_nothing_after_a_failed_occurrence() {
-        let bench = Bench::new();
-        let chain = bench.put_chain([None, None]);
-        let root = MandateId::sha256(words([None, None])[0].as_bytes());
-        let target = RevocationTarget::Mandate(root);
-        let (early, late) = (
-            statement(&target, 0x11, (90, 180)),
-            statement(&target, 0x11, (130, 190)),
-        );
-        let stranger = statement(&target, 0x44, (50, 180));
-        let names = [
-            ("early.json", &early),
-            ("late.json", &late),
-            ("other.json", &stranger),
-        ]
-        .map(|(name, one)| bench.put(name, &serde_json::to_string(&one.0).unwrap()));
-        let store = |name: &str, record: &VerifiedRevocation, signature: &str| {
-            let mut ledger = SqliteLedger::open(Path::new(&bench.path(name))).unwrap();
-            ledger.record_revocation(record, signature).unwrap();
-            bench.path(name)
-        };
-        let stored_early = store("early.db", &early.1, &early.0.signature_hex);
-        let stored_late = store("late.db", &late.1, &late.0.signature_hex);
-        let run = |sources: &[&str]| {
-            let mut args = vec!["verify", chain[0].as_str(), &chain[1], "--now", "110"];
-            args.extend(sources);
-            bench.run(&args)
-        };
-        for sources in [
-            ["--revocation", &names[0], "--revocation", &names[1]],
-            ["--revocation", &names[1], "--revocation", &names[0]],
-            ["--revocation", &names[0], "--ledger", &stored_late],
-            ["--revocation", &names[1], "--ledger", &stored_early],
-        ] {
-            let (result, trace) = run(&sources);
-            assert_eq!(code(result), "revocation_verification_failed");
-            assert_eq!(trace.scans, [vec![early.1.clone()]]);
-        }
-        let (result, trace) = run(&["--revocation", &names[2], "--revocation", &names[1]]);
-        assert_eq!(result.unwrap(), ExitCode::SUCCESS);
-        assert_eq!(trace.scans[0].len(), 2);
-        assert!([&stranger.1, &late.1]
-            .iter()
-            .all(|one| trace.scans[0].contains(one)));
-
-        // A stored duplicate is authenticated although the file already supplies the winner.
-        let forged = store("forged.db", &early.1, &late.0.signature_hex);
-        let (result, trace) = run(&["--revocation", &names[0], "--ledger", &forged]);
-        let error = result.unwrap_err();
-        let CommandError::Revocation(RevocationError::StoredSignature { source, .. }) = &error
-        else {
-            panic!("{error:?}");
-        };
-        assert!(
-            matches!(**source, handfest_anchors::AnchorError::InvalidSignature(_)),
-            "{source:?}"
-        );
-        assert!(trace.scans.is_empty());
-    }
-
-    #[test]
-    fn typed_failures_choose_their_category_and_position_before_any_text() {
-        use handfest_core::gate::ChainStructureError;
-        use handfest_core::profile::{ProfileChainError, ProfileGrantError};
-
-        let empty = CommandError::Structure(ChainStructureError::EmptyChain);
-        assert_eq!(
-            (empty.code(), empty.hop()),
-            (Some("attenuation_failed"), None)
-        );
-        let mail = pin("mail.delivery.v1", MAIL);
-        let duplicate = CommandError::Registry(ProfileRegistryError::DuplicateReference(mail));
-        assert_eq!(duplicate.code(), Some("profile_duplicate_reference"));
-        for hop in [0, 1, 7] {
-            let grant = CommandError::ProfileChain(ProfileChainError::Grant {
-                hop,
-                source: ProfileGrantError::UndeclaredField(format!("m.{BIDI}")),
-            });
-            assert_eq!(
-                grant.render(),
-                format!("{{\"code\":\"profile_undeclared_field\",\"message\":\"Unsafe diagnostic suppressed\",\"hop\":{hop}}}")
-            );
-            let render = CommandError::DraftRender {
-                source: handfest_core::ast::AstError::InvalidFieldPath(format!("m.{BIDI}")),
-                hop: Some(hop),
-            };
-            assert_eq!(render.hop(), Some(hop));
-            assert_eq!(
-                render.render(),
-                format!("{{\"code\":\"draft_render_failed\",\"message\":\"Unsafe diagnostic suppressed\",\"hop\":{hop}}}")
-            );
-        }
-        let render = CommandError::DraftRender {
-            source: handfest_core::ast::AstError::InvalidFieldPath("m..x".into()),
-            hop: None,
-        };
-        assert!(render.render().starts_with("error: render error: "));
-        assert_eq!(
-            CommandError::Plain(format!("m{BIDI}")).render(),
-            format!("error: m{BIDI}")
-        );
-    }
+fn current_ledger_rlib() -> std::path::PathBuf {
+    let profile = find_profile_dir();
+    let test = current_test_unit(&profile);
+    fixture_rlib_for_test(&profile, &test, "handfest_ledger", &["handfest_core"])
 }
+
+#[test]
+fn hf107_downstream_ledger_error_ignores_stale_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path();
+    let core_hash = 0x0102_0304_0506_0708u64;
+    let ledger_hash = 0x1112_1314_1516_1718u64;
+    let stale_ledger_hash = 0x2122_2324_2526_2728u64;
+    write_fingerprint(profile, "handfest_core", "aaaaaaaaaaaaaaaa", core_hash, &[]);
+    write_fingerprint(
+        profile,
+        "handfest_ledger",
+        "bbbbbbbbbbbbbbbb",
+        ledger_hash,
+        &[("handfest_core", core_hash)],
+    );
+    let ledger_rlib = write_synthetic_rlib(profile, "handfest_ledger", "bbbbbbbbbbbbbbbb");
+    write_fingerprint(
+        profile,
+        "handfest_ledger",
+        "cccccccccccccccc",
+        stale_ledger_hash,
+        &[("handfest_core", core_hash)],
+    );
+    let stale_rlib = write_synthetic_rlib(profile, "handfest_ledger", "cccccccccccccccc");
+    std::fs::File::options()
+        .write(true)
+        .open(&stale_rlib)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    let test = TestUnit::synthetic(
+        Layout::Legacy,
+        &[
+            ("handfest_core", core_hash),
+            ("handfest_ledger", ledger_hash),
+        ],
+    );
+    assert_eq!(
+        fixture_rlib_for_test(profile, &test, "handfest_ledger", &["handfest_core"]),
+        ledger_rlib,
+        "must use the current test build, not a newer cached ledger"
+    );
+}
+
+#[test]
+fn hf107_downstream_ledger_error_mixed_layout_uses_active_build_unit() {
+    // Mixed layout: the legacy deps directory must not suppress the active
+    // build-unit search paths, and a matching stale legacy fingerprint without
+    // its artifact must not win over the active build-unit artifact.
+    let mixed = tempfile::tempdir().unwrap();
+    let mixed_profile = mixed.path();
+    let legacy_deps = mixed_profile.join("deps");
+    std::fs::create_dir_all(&legacy_deps).unwrap();
+    let mixed_core_hash = 0x4142_4344_4546_4748u64;
+    let mixed_ledger_hash = 0x5152_5354_5556_5758u64;
+    let suffix = "1111111111111111";
+    let _legacy_ledger = write_fingerprint(
+        mixed_profile,
+        "handfest_ledger",
+        suffix,
+        mixed_ledger_hash,
+        &[("handfest_core", mixed_core_hash)],
+    );
+    let _unrelated = write_synthetic_rlib(mixed_profile, "unrelated_dep", "3333333333333333");
+    let _build_ledger = write_build_fingerprint(
+        mixed_profile,
+        "handfest_ledger",
+        suffix,
+        mixed_ledger_hash,
+        &[("handfest_core", mixed_core_hash)],
+    );
+    let built_ledger_rlib = write_build_rlib(mixed_profile, "handfest_ledger", suffix);
+    let mixed_test = TestUnit::synthetic(
+        Layout::BuildUnit,
+        &[
+            ("handfest_core", mixed_core_hash),
+            ("handfest_ledger", mixed_ledger_hash),
+        ],
+    );
+    let mixed_dirs = collect_rlib_dirs(mixed_profile);
+    assert!(mixed_dirs.contains(&legacy_deps));
+    assert!(mixed_dirs.contains(&built_ledger_rlib.parent().unwrap().to_path_buf()));
+    assert_eq!(
+        fixture_rlib_for_test(
+            mixed_profile,
+            &mixed_test,
+            "handfest_ledger",
+            &["handfest_core"]
+        ),
+        built_ledger_rlib
+    );
+    let legacy_ledger_rlib = write_synthetic_rlib(mixed_profile, "handfest_ledger", suffix);
+    assert_ne!(legacy_ledger_rlib, built_ledger_rlib);
+    assert_eq!(
+        fixture_rlib_for_test(
+            mixed_profile,
+            &mixed_test,
+            "handfest_ledger",
+            &["handfest_core"]
+        ),
+        built_ledger_rlib
+    );
+}
+#[test]
+fn hf107_downstream_ledger_error_example() {
+    let doc = include_str!("../../../docs/reference/verified-evidence.md");
+    let after = doc
+        .split_once("<!-- hf107-example: ledger-error -->")
+        .unwrap()
+        .1;
+    let body = after
+        .split_once("<!-- /hf107-example: ledger-error -->")
+        .unwrap()
+        .0;
+    let snippet = body
+        .split_once("```rust\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+
+    let profile = find_profile_dir();
+    let dirs = collect_rlib_dirs(&profile);
+    let ledger_rlib = current_ledger_rlib();
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |name: &str, code: &str| {
+        let rs = tmp.path().join(format!("{name}.rs"));
+        let out = tmp.path().join(format!("lib{name}.rlib"));
+        fs::write(&rs, code).unwrap();
+        let mut cmd =
+            std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+        cmd.args(["--edition=2021", "--crate-type=lib", "--emit=metadata"]);
+        for d in &dirs {
+            cmd.arg("-L").arg(format!("dependency={}", d.display()));
+        }
+        cmd.arg("--extern")
+            .arg(format!("handfest_ledger={}", ledger_rlib.display()))
+            .arg("-o")
+            .arg(&out)
+            .arg(&rs)
+            .output()
+            .unwrap()
+    };
+    let ok = compile("ok_ledger", snippet);
+    assert!(
+        ok.status.success(),
+        "verbatim ledger-error snippet must compile:\n{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let missing = snippet.replace(
+        "        handfest_ledger::LedgerError::RevocationEvidenceBindingMismatch => {\n            \"revocation_evidence_binding_mismatch\"\n        }\n",
+        "",
+    );
+    assert_ne!(missing, snippet);
+    let fail = compile("missing_ledger", &missing);
+    let stderr = String::from_utf8_lossy(&fail.stderr);
+    assert!(!fail.status.success());
+    assert!(
+        stderr.contains("E0004") && stderr.contains("RevocationEvidenceBindingMismatch"),
+        "got:\n{stderr}"
+    );
+}
+
+#[test]
+fn hf107_checked_empty_revocation_source_fails_before_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uninitialized ledger");
+    let missing = collect_revocations(&[], Some(&path))
+        .unwrap_err()
+        .to_string();
+    assert!(missing.starts_with(&format!("failed to open ledger '{}':", path.display())));
+    assert!(!path.exists());
+    drop(SqliteLedger::open(&path).unwrap());
+    assert!(collect_revocations(&[], Some(&path)).unwrap().is_empty());
+
+    // Use a disposable empty schema with the revocations table absent.
+    // Keep every name the same length so the read-only SQLite open still succeeds.
+    let mut schema = std::fs::read(&path).unwrap();
+    let name = b"revocations";
+    let mut replacements = 0;
+    for offset in 0..=schema.len() - name.len() {
+        if schema[offset..].starts_with(name) {
+            schema[offset] = b'x';
+            replacements += 1;
+        }
+    }
+    assert!(replacements > 0);
+    std::fs::write(&path, &schema).unwrap();
+    let uninitialized = collect_revocations(&[], Some(&path))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        uninitialized.starts_with("failed to load ledger revocations:"),
+        "{uninitialized}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), schema);
+}
+
+/// Observers on the production dispatch of profile-aware commands (HF-201).
+#[path = "profile_dispatch_tests.rs"]
+mod profile_dispatch;

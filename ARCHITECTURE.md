@@ -4,6 +4,43 @@ Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`
 
 ---
 
+## From signed text to a decision
+
+Adapted from Figure 3 of [*Executable Ricardian Mandates*](docs/paper/handfest-ricardian-mandates.pdf) for the nine-crate workspace.
+
+```mermaid
+flowchart LR
+    subgraph WYSIWYS["1. Ricardian Bow-Tie (1:1 Bijection)"]
+        H["Human Reading: Canonical HANDFEST v1 English"]
+        M["Machine Reading: Typed Lattice HandfestAst"]
+        K{"MandateId = SHA-256(canonical text)"}
+        H -- "parse (strict)" --> M
+        M -- "render (unique)" --> H
+        H -- "SHA-256" --> K
+    end
+
+    subgraph SIGN["2. Out-of-Band Signing & Attenuation"]
+        APP["handfest-approver (auto: desktop / tmux, explicit: tty)"]
+        ANC["handfest-anchors (7 schemes to VerifiedAnchorProof)"]
+        LAT["Monotonic Narrowing (subsumes M0 >= M1, O((n_P + n_C)^2), no SMT)"]
+        APP --> ANC --> LAT
+    end
+
+    subgraph ENFORCE["3. Deterministic Enforcement (Outside Model)"]
+        PEP["3 PEPs via handfest-pep (mcp / exec / http)"]
+        LED["handfest-ledger (BEGIN IMMEDIATE: load quotas & revocations)"]
+        CORE["handfest-core::authorize (no_std, zero I/O, zero unsafe)"]
+        COMMIT["Commit receipt + ancestor quotas"]
+        UP["Dispatch to upstream ONLY on Permit"]
+        WIT["Optional CLI CheckpointWitness (AnchoredLedger + witness-ots)"]
+        PEP --> LED --> CORE --> COMMIT --> UP
+        COMMIT -. "CLI --witness ots" .-> WIT
+    end
+
+    H --> APP
+    LAT --> PEP
+```
+
 ## Workspace Overview (9 Crates, 5 Binaries)
 
 | Crate | Type | Binary | Responsibility |

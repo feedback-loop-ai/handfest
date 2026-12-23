@@ -1,0 +1,202 @@
+# Decision Receipts Reference (`v1` and `v2`)
+
+Handfest emits deterministic, hash-chained decision receipts for every authorization ruling.
+`handfest-core` supports two receipt formats under a single mixed-version verification boundary:
+
+- **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling.
+- **`v2` (`HANDFEST-RECEIPT-v2\0`):** Canonical versioned binary frame (`receipt::ReceiptV2`) produced by the opt-in pure evaluators (`gate::authorize_v2`, `gate::authorize_v2_with_revocations`) and pre-gate builder (`gate::build_denial_receipt_v2`).
+
+---
+
+## 1. Public API & Mixed-Version Verification
+
+- **Evaluators:** `authorize_v2` and `authorize_v2_with_revocations` run the exact same authorization checks and first-refusal order as `authorize` / `authorize_with_revocations`, returning an immutable sealed `ReceiptV2`.
+- **Pre-gate denials:** `build_denial_receipt_v2(chain_ids, request, timestamp, prev_receipt_hash)` produces a `RefusalCode::PreGate` denial with zero charge groups and `EvidenceState::NotEvaluated`, rejecting out-of-range timestamps with `ReceiptError::InvalidReceiptField(ReceiptField::Timestamp)`. It accepts no free-form diagnostic string.
+- **Codec & cursor:**
+  - `ReceiptV2::encode(&self) -> Vec<u8>` produces the canonical body followed by its 32-byte SHA-256 trailer.
+  - `ReceiptV2::decode(bytes: &[u8]) -> Result<ReceiptV2, ReceiptError>` validates version, bounded framing, canonical domain shape, and trailer digest in that strict order.
+  - `ReceiptCursor` and `verify_receipt_chain` accept explicit typed `ReceiptInput::V1(&DecisionReceipt)` or `ReceiptInput::V2(&[u8])` entries. Failed appends never mutate cursor state (`last_hash`, `last_version`).
+  - `ReceiptCursor::verify_tip(expected_tip: Option<MandateId>)` checks exact equality against an independently trusted tip without mutating the cursor.
+
+### Version Boundaries & Availability Model
+
+| Capability | Historical `v1` projection | `v2` Permit | `v2` Evaluated Denial | `v2` Pre-Gate Denial |
+| --- | --- | --- | --- | --- |
+| Explicit wire version header | None (projected from unversioned row) | `HANDFEST-RECEIPT-v2\0` | `HANDFEST-RECEIPT-v2\0` | `HANDFEST-RECEIPT-v2\0` |
+| Charge commitment (`ChargeKnowledge`) | `Unavailable` | `Known(groups)` (non-empty) | `Known([])` (verified empty) | `Known([])` (verified empty) |
+| Evidence commitment (`EvidenceKnowledge`) | `Unavailable` | `Evaluated(digest)` | `Evaluated(digest)` | `NotEvaluated` |
+| Predecessor transitions allowed | Genesis or `v1 -> v1` | Genesis, `v1 -> v2`, or `v2 -> v2` | Genesis, `v1 -> v2`, or `v2 -> v2` | Genesis, `v1 -> v2`, or `v2 -> v2` |
+
+A `v1` record cannot follow a `v2` record (`ReceiptError::VersionRegression`). Reading, verifying, or extending a historical `v1` prefix with a `v2` suffix preserves every original `v1` field, raw SQLite cell, and hash verbatim.
+
+### Strict Verification Order & Redacted Diagnostics
+
+- **Header & version framing:** `ReceiptV2::decode` compares available prefix bytes against `HANDFEST-RECEIPT-v` before checking length (`ReceiptError::InvalidHeader` vs `ReceiptError::MalformedFraming(FramingError::Truncated)`), requires a canonical non-leading-zero decimal version before `\0` (`UnsupportedVersion` for canonical versions other than `2`, `InvalidHeader` for non-canonical syntax), and verifies exact body exhaustion (`FramingError::TrailingBytes`) before comparing the 32-byte SHA-256 trailer (`HashMismatch`).
+- **Pre-allocation bounds:** Every wire count and UTF-8 string length is checked against `usize` conversion, wire-width minimum bytes, remaining body bytes, and `core::alloc::Layout::array::<T>` before reserving or copying bytes (`FramingError::LengthOverflow` or `FramingError::Truncated`).
+- **Mixed-cursor `v1` precedence:** Appending a `v1` projection checks projection shape first (`EmptyPermitChain`), then `verify_hash()` (`HashMismatch`), then monotonicity (`VersionRegression` if the cursor already accepted a `v2` frame), and finally predecessor linkage (`PredecessorMismatch`). Failed appends never mutate `last_hash` or `last_version`.
+
+The binary receipt preserves the exact request fields, including invalid input on a denial. The mixed reader preserves a historical reason through `as_v1()`. Use typed accessors only where those values may be disclosed. Both Debug forms of receipt input, v2 receipts, verified views and their resource and verdict projections omit the payload. This leaves v1 serialization and hashes unchanged.
+
+- **Redacted error contract:** All `ReceiptError` variants — including `InvalidHeader`, `InvalidEvidencePresence`, `InvalidReceiptField`, `InvalidChargeKey`, and `InvalidChargeDecimal` — emit fixed typed diagnostics whose `Display` and `Debug` never echo raw untrusted input values and return `None` from `core::error::Error::source()`.
+
+### Worked Mixed-Chain Example (`v1` Prefix to `v2` Suffix)
+
+The reference mixed chain verified in `crates/handfest-ledger/tests/receipt_version_compatibility_tests.rs` extends the frozen two-record `v1` SQLite prefix from `hf109_v1_receipts.json` with an asymmetric two-hop `v2` permit (`mixed_asymmetric_permit`, 519 bytes, in `hf109_v2_reference.txt`):
+
+1. **Frozen `v1` prefix (from `SqliteLedger::list_receipts`):**
+   - Receipt 1 (`v1` permit): `sha256:15f6acc0e115ae32bb0c611c5bd3634c1eeabd9c0038d013b16aac5cd1d53191`
+   - Receipt 2 (`v1` denial linked to Receipt 1): `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`
+   - Appending both `v1` projections into a fresh `ReceiptCursor` confirms `ReceiptVersion::V1`, `ChargeKnowledge::Unavailable`, `EvidenceKnowledge::Unavailable`, and tip `sha256:4e453393f45c021a881cb260ea49de66cebb7134e82ab513ac943988eed4b070`.
+2. **Produce & append the linked `v2` permit:**
+   - Pass `Some(frozen_v1_tip)` (`4e453393...`) to `authorize_v2_with_revocations` using the two-hop `alice -> ops -> bot` chain (`payment.transfer` on `account "acct-1"`, `resource.amount = 2.0` USD, `resource.fee = 1.5` EUR, empty usage and revocation snapshots, timestamp `2026-11-24T18:01:30Z`).
+   - Encode the returned `ReceiptV2` (519 bytes) and append it as `ReceiptInput::V2(&v2_frame)`. The verified view exposes `prev_receipt_hash == Some(4e453393...)`, ordered `chain_ids`, `ChargeKnowledge::Known` with two mandate groups sorted by raw `MandateId` (`1` call + `2.0 USD` on root; `1` call + `1.5 EUR` and `2.0 USD` on child), and `EvidenceKnowledge::Evaluated`.
+3. **Verify against the independently pinned final tip and check rollback refusal:**
+   - Calling `cursor.verify_tip(Some(old_v1_tip))` with `4e453393...` returns `Err(ReceiptError::TipMismatch)` without modifying `cursor.last_hash()` or `cursor.last_version()`.
+   - Calling `cursor.verify_tip(Some(trusted_final_tip))` with the independently pinned `mixed_asymmetric_permit` tip `sha256:735c8b0f314a95fe9b38aa3f2edabcff133e46b04b4ac276fcc349104fc829e7` succeeds, and all historical `v1` SQLite rows and hashes remain byte-for-byte unchanged.
+
+```rust
+use handfest_core::ast::MandateId;
+use handfest_core::gate::{
+    authorize_v2_with_revocations, ActionRequest, DecisionReceipt, QuotaSnapshot,
+    RevocationSnapshot, VerifiedFacts, VerifiedMandate,
+};
+use handfest_core::receipt::{
+    ChargeKnowledge, EvidenceKnowledge, ReceiptCursor, ReceiptError, ReceiptInput, ReceiptVersion,
+};
+
+fn extend_and_verify_mixed_chain(
+    historical_v1_prefix: &[DecisionReceipt], // [15f6acc0..., 4e453393...]
+    chain: &[VerifiedMandate],
+    request: &ActionRequest,
+    facts: &VerifiedFacts,
+    usage: &QuotaSnapshot,
+    revocations: &RevocationSnapshot,
+    now: i64,
+    trusted_final_tip: MandateId, // pinned 735c8b0f... (never read from v2_frame)
+) -> Result<(), ReceiptError> {
+    let mut cursor = ReceiptCursor::new();
+    for v1 in historical_v1_prefix {
+        let view = cursor.append(ReceiptInput::V1(v1))?;
+        debug_assert_eq!(view.version(), ReceiptVersion::V1);
+        debug_assert_eq!(view.charges(), ChargeKnowledge::Unavailable);
+        debug_assert_eq!(view.evidence(), EvidenceKnowledge::Unavailable);
+    }
+    let frozen_v1_tip = historical_v1_prefix.last().map(|r| r.receipt_hash);
+    cursor.verify_tip(frozen_v1_tip)?;
+
+    let v2_receipt = authorize_v2_with_revocations(
+        chain, request, facts, usage, revocations, now, frozen_v1_tip,
+    );
+    let v2_frame = v2_receipt.encode(); // 519 bytes for mixed_asymmetric_permit
+    let v2_view = cursor.append(ReceiptInput::V2(&v2_frame))?;
+    debug_assert_eq!(v2_view.version(), ReceiptVersion::V2);
+    debug_assert_eq!(v2_view.prev_receipt_hash(), frozen_v1_tip);
+    debug_assert!(matches!(v2_view.charges(), ChargeKnowledge::Known(_)));
+    debug_assert!(matches!(v2_view.evidence(), EvidenceKnowledge::Evaluated(_)));
+
+    // Stale v1 tip is refused as TipMismatch without changing cursor state.
+    debug_assert_eq!(cursor.verify_tip(frozen_v1_tip), Err(ReceiptError::TipMismatch));
+    cursor.verify_tip(Some(trusted_final_tip))
+}
+```
+
+### Migration & Persistence Boundary (HF-110 / HF-202 / HF-212)
+
+- **HF-109 (this contract):** Pure `no_std` + `alloc` evaluator, canonical binary `v2` codec, evidence commitment, and mixed-version in-memory chain verification. Shipped SQLite writers remain on `v1`.
+- **HF-110:** SQLite schema migration, atomic `v2` persistence and quota counter mutation/reconciliation, and witness checkpoint coverage over `v2` receipts.
+- **HF-202:** External fact sourcing, freshness, and provenance attestation.
+- **HF-212:** Evidence retention storage and offline decision replay.
+
+---
+
+## 2. Canonical `v2` Binary Wire Format
+
+All multi-byte integers are big-endian. Strings are UTF-8 prefixed with a `u64` byte length. Keys encode `(scheme, value)` as two framed strings using `KeyId` grammar. Mandate IDs and digests are 32 raw bytes. Optional values use one tag byte (`0x00` absent, `0x01` present followed by payload). Decimals are length-framed canonical `Decimal::Display` ASCII strings (28-place precision, canonical zero `"0.0"`, nonnegative for charges).
+
+The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
+
+1. Exact 20-byte domain header: `HANDFEST-RECEIPT-v2\0`.
+2. Optional 32-byte `prev_receipt_hash` (`0x00` or `0x01 || [u8; 32]`).
+3. `u64` chain length followed by ordered root-to-leaf 32-byte `MandateId`s.
+4. `actor_key` (framed `scheme`, framed `value`).
+5. Raw UTF-8 framed `action`, `resource_kind`, and `resource_id` (no legacy escaping).
+6. Signed 64-bit Unix timestamp (`i64`, big-endian).
+7. Verdict: `0x00` for `Permit`, or `0x01 || code_u8` for `Deny`.
+8. `u64` charge group count followed by groups sorted strictly ascending by raw 32-byte `MandateId`:
+   - 32-byte `mandate_id`
+   - `u64` call increment (always `1` on permits)
+   - `u64` sum count followed by sum rows sorted strictly ascending by raw UTF-8 `(unit, field)` byte tuple:
+     - framed `unit` (`is_valid_ident`)
+     - framed `field` (`is_valid_field_path`)
+     - framed canonical nonnegative `Decimal` display string
+9. Optional 32-byte `EvidenceDigest` (`0x00` for `PreGate`, `0x01 || [u8; 32]` for permits and evaluated denials).
+
+### Charge Rules
+
+- A permitted chain commits one charge group per distinct `MandateId` on the chain (preserving `chain_ids` order separately), with `calls = 1` even when a hop declares no `Calls` limit.
+- Each distinct declared `(unit, field)` sum key evaluated on a mandate records the exact nonnegative decimal delta assessed for this decision (`0.0` when a declared sum evaluates to zero; absent when undeclared). Prior totals and quota limits are never substituted for increments.
+- Every denial — including late-hop failures after an earlier hop staged charges and pre-gate refusals — discards all staged charges and encodes zero charge groups.
+
+### Closed Refusal Code Table (`1..=28`)
+
+| Code | Name | Code | Name |
+| ---: | --- | ---: | --- |
+| 1 | `PreGate` | 15 | `ResourceOutsideMandate` |
+| 2 | `InvalidMandate` | 16 | `MissingPredicateFact` |
+| 3 | `EmptyChain` | 17 | `InvalidPredicateFactType` |
+| 4 | `InvalidTime` | 18 | `InvalidPredicateTimestamp` |
+| 5 | `InvalidRoot` | 19 | `PredicateFailed` |
+| 6 | `InvalidProof` | 20 | `CallCounterOverflow` |
+| 7 | `Attenuation` | 21 | `CallQuotaExhausted` |
+| 8 | `ActorMismatch` | 22 | `InvalidSumLimit` |
+| 9 | `RevokedMandate` | 23 | `MissingSumFact` |
+| 10 | `RevokedKey` | 24 | `InvalidSumFactType` |
+| 11 | `InvalidAction` | 25 | `NegativeSumFact` |
+| 12 | `InvalidResourceKind` | 26 | `NegativePriorSum` |
+| 13 | `InvalidResourceId` | 27 | `SumOverflow` |
+| 14 | `ActionOutsideMandate` | 28 | `SumQuotaExceeded` |
+
+Codes `0` and `29..=255` are rejected with `ReceiptError::InvalidRefusalCode`. `InvalidMandate` (2) and `InvalidSumLimit` (22) remain assigned in the wire table even though safe public AST constructors reject invalid mandates and negative sum bounds before evaluation. The gate also returns `InvalidMandate` for an otherwise valid, unrevoked chain that pins a [domain profile](../guides/domain-profiles.md), because it has no definition to interpret it with. That denial charges nothing.
+
+---
+
+## 3. Private Evaluated-Evidence Commitment (`HANDFEST-RECEIPT-EVIDENCE-v1\0`)
+
+Every evaluated `v2` decision (permit or evaluated denial) seals **exactly one** 32-byte SHA-256 digest over the complete set of inputs actually consulted through the decision's completion or first failing check. No per-item digest list, inclusion proof, or item count is published in the receipt.
+
+### Private Preimage Framing
+
+1. Exact domain header: `HANDFEST-RECEIPT-EVIDENCE-v1\0`.
+2. For each unique observation sorted in ascending lexical order of its complete encoded key bytes:
+   - `u64` key byte length, raw key bytes, then tagged value bytes.
+
+| Scope | Observation | Key components after 1-byte scope |
+| ---: | --- | --- |
+| 0 | Chain presence at runtime check | none |
+| 1 | Canonical mandate ID from validation | `hop: u64` |
+| 2 | Clock at runtime time check | none |
+| 3–7 | Proof `signer_key`, `actor_kind`, `valid_from`, `valid_until`, `anchor_id` | `hop: u64` |
+| 8–11 | Request `actor_key`, `action`, `resource_kind`, `resource_id` | none |
+| 12 | Revocation query match presence | `hop: u64`, `role: u8` (`0`=mandate, `1`=issuer, `2`=grantee), `subject` (32-byte ID or framed key) |
+| 13–15 | Revocation `effective_at`, `proof.valid_from`, `by.key` | query identity + 32-byte `RevocationId` |
+| 16–17 | Predicate fact lookup (`16`) or `context.time` clock (`17`) | `hop: u64`, `ordinal: u64`, framed `field` |
+| 18 | Call prior lookup | `hop: u64`, `ordinal: u64` |
+| 19–20 | Sum fact (`19`) or sum prior (`20`) lookup | `hop: u64`, `ordinal: u64`, framed `unit`, framed `field` |
+
+Value tags: `0` absent (no payload), `1` framed UTF-8 string, `2` `i64`, `3` timestamp `i64`, `4` framed canonical decimal string, `5` bool (`0x00`/`0x01`), `6` `u64`, `7` 32-byte digest, `8` framed `KeyId`, `9` `ActorKind` (`Human=0`, `Org=1`, `Agent=2`, `Service=3`).
+
+- For [presence checks](../../specs/071-hf-109/contracts/README.md), a nonempty chain (scope 0) or a revocation for the queried target (scope 12) uses Boolean true (`05 01`). An empty chain or a query with no matching target uses the absent tag (`00`, no payload). Neither check uses Boolean false. A matching target alone does not establish that the revocation applies.
+- An evaluated `EmptyChain` denial records only the scope 0 key and the absent tag. A `PreGate` denial skips evaluation and carries `NotEvaluated`.
+- A missing fact or prior row also uses the absent tag. An explicit zero retains its type (`u64(0)` or `Decimal("0.0")`). A skipped check contributes no entry.
+- For scope 20 in an existing usage row, a missing sum slot encodes the absent tag `00` with no payload. An explicit decimal zero encodes tag `04` followed by the big-endian eight-byte byte length `3` and the UTF-8 bytes `0.0`. Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count, and a skipped sum check contributes no scope 20 observation.
+- Empty revocation snapshots and snapshots containing only disjoint targets produce identical scope-12 absent observations when revocation evaluation is reached, and zero revocation observations if evaluation fails earlier.
+
+---
+
+## 4. Disclosure, Privacy & Trust Limitations
+
+- **Intentional disclosures:** A `v2` receipt publicly discloses version, predecessor hash, ordered `MandateId`s, actor `KeyId`, action, resource kind/ID, timestamp, verdict/closed refusal code, assessed charge keys (`unit`, `field`) and exact nonnegative decimal deltas, and the optional aggregate evidence digest.
+- **Excluded data:** Raw confidential fact values, credential material, anchor proof bodies/IDs, unused facts, unused prior counters, and unrelated revocation entries never enter the public `v2` receipt frame, `ReceiptV2` debug output, or `ReceiptError` diagnostic text.
+- **Offline comparison:** An auditor who possesses a candidate complete set of evaluated inputs encodes the private `HANDFEST-RECEIPT-EVIDENCE-v1\0` preimage in sorted key-byte order, hashes it once with SHA-256, and checks exact equality with the receipt's `EvidenceDigest` offline without network access or gate re-execution.
+- **Linkability & guessing:** Because the evidence digest is deterministic and unkeyed to support offline comparison, two decisions that consult the exact same complete evaluated set produce identical evidence digests (repeated-set linkability). An adversary who can narrow low-entropy evaluated inputs can perform offline dictionary guessing against the digest.
+- **Provenance & chain authenticity:** A matching evidence digest proves consistency with the supplied evidence set; it does not by itself prove who supplied a runtime fact or when it was fetched (owned by HF-202), nor does it provide offline evidence storage (owned by HF-212). Detecting history substitution or rollback requires comparing the verified cursor tip against an independently trusted tip or witness checkpoint.

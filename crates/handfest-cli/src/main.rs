@@ -578,7 +578,9 @@ fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
 fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
-        LedgerError::Integrity(_) => "invalid_ledger",
+        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
+            "invalid_ledger"
+        }
         LedgerError::Witness(_) => "witness_error",
         LedgerError::Storage(_) | LedgerError::Json(_) | LedgerError::QuotaAccounting(_) => {
             "storage_error"

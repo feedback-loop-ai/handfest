@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use handfest_anchors::verify_chain;
 use handfest_core::gate::{verify_chain_structure, RevocationSnapshot};
@@ -11,8 +12,7 @@ use serde_json::json;
 
 use crate::domain_profiles::{load_registry, parse_profile_operands, CommandError, Environment};
 use crate::revoke::{
-    admit_revocation_files, current_utc_unix_seconds, verify_stored_revocations_signatures,
-    RevocationError,
+    admit_revocation_files, utc_unix_seconds, verify_stored_revocations_signatures, RevocationError,
 };
 use crate::{load_signed_mandates, parse_timestamp};
 
@@ -36,6 +36,15 @@ pub(crate) struct VerifyArgs {
 }
 
 pub(crate) fn cmd_verify(args: &VerifyArgs, env: &Environment) -> Result<ExitCode, CommandError> {
+    verify_with_clock(args, env, SystemTime::now)
+}
+
+/// Verifies a chain, reading `clock` only when revocations must be judged and `--now` is absent.
+pub(crate) fn verify_with_clock(
+    args: &VerifyArgs,
+    env: &Environment,
+    clock: fn() -> SystemTime,
+) -> Result<ExitCode, CommandError> {
     let operands = parse_profile_operands(&args.profiles)?;
     let signed = load_signed_mandates(&args.signed).map_err(CommandError::Grant)?;
     let verified = verify_chain(&signed).map_err(CommandError::Signature)?;
@@ -53,7 +62,7 @@ pub(crate) fn cmd_verify(args: &VerifyArgs, env: &Environment) -> Result<ExitCod
     if !revocations.is_empty() || args.now.is_some() {
         let now = match args.now.as_deref() {
             Some(raw) => parse_timestamp("now", raw).map_err(CommandError::Timestamp)?,
-            None => current_utc_unix_seconds()?,
+            None => utc_unix_seconds(clock())?,
         };
         (env.scan_revocations)(&verified, &revocations, now).map_err(CommandError::Revoked)?;
     }
@@ -77,8 +86,9 @@ pub(crate) fn cmd_verify(args: &VerifyArgs, env: &Environment) -> Result<ExitCod
 }
 
 /// Collects the exact snapshot the revocation scan consumes: every file in argument order, then
-/// every stored record in ledger order. Any failed occurrence discards the whole result.
-fn collect_revocations(
+/// every stored record in ledger order. Stored records are admitted as freshly verified from their
+/// signatures. Any failed occurrence discards the whole result.
+pub(crate) fn collect_revocations(
     files: &[PathBuf],
     ledger: Option<&Path>,
 ) -> Result<RevocationSnapshot, RevocationError> {
@@ -94,12 +104,11 @@ fn collect_revocations(
     let stored = ledger
         .list_stored_revocations()
         .map_err(RevocationError::LedgerRead)?;
-    verify_stored_revocations_signatures(&stored)?;
-    for record in stored {
+    for (id, verified) in verify_stored_revocations_signatures(&stored)? {
         snapshot
-            .insert(record.verified)
+            .insert(verified)
             .map_err(|source| RevocationError::StoredProof {
-                id: record.revocation_id,
+                id,
                 source: Box::new(source),
             })?;
     }

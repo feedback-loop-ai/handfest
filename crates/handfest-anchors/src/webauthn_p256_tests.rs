@@ -879,3 +879,577 @@ fn revocations_verify_under_their_own_challenge_domain_only() {
         })
     );
 }
+
+mod hf107_webauthn_p256 {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use crate::{AnchorRegistry, AnchorVerifier, WebauthnP256Verifier};
+    use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, ResourceSel, Scalar};
+    use handfest_core::cnl::render_canonical;
+    use handfest_core::evidence::{
+        check_mandate_binding, check_revocation_binding, CheckedMandateEnvelopeView,
+        CheckedRevocationEnvelopeView, EnvelopeProofView, EvidenceBindingError, EvidenceDecision,
+        EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+    use handfest_core::ActorKind;
+
+    fn auth_data_counter(rp_id: &str, flags: u8, counter: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(37);
+        out.extend_from_slice(&sha256_bytes(rp_id.as_bytes()));
+        out.push(flags);
+        out.extend_from_slice(&counter.to_be_bytes());
+        out
+    }
+
+    fn mk_envelopes(
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        rp_id: &str,
+        origin: &str,
+        flags: u8,
+        counter: u32,
+    ) -> (ActorDecl, SignedMandate, SignedRevocation) {
+        let key = test_key_id();
+        let subj = ActorDecl::new(kind, "Signer", key.clone(), attrs).unwrap();
+        let agent = KeyId::parse(AGENT_KEY).unwrap();
+        let g_ast = HandfestAstBuilder {
+            profile: None,
+            parent: None,
+            from: subj.clone(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", agent, BTreeMap::new()).unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.read").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let r_ast = RevocationAst::new(
+            subj.clone(),
+            RevocationTarget::Mandate(g_ast.mandate_id()),
+            1_795_543_200,
+            None,
+        )
+        .unwrap();
+        let kind_str = handfest_core::envelope::format_actor_kind(kind);
+        let mut g = SignedMandate {
+            canonical_words: render_canonical(&g_ast),
+            anchor_id: "webauthn-hf107".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let g_ch = mandate_challenge(&g);
+        g.signature_hex = Parts {
+            rp_id: rp_id.into(),
+            auth_data: auth_data_counter(rp_id, flags, counter),
+            client_data_json: client_data("webauthn.get", &g_ch, origin),
+            der: None,
+        }
+        .into_hex();
+
+        let mut r = SignedRevocation {
+            canonical_words: render_canonical_revocation(&r_ast),
+            anchor_id: "webauthn-hf107".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let r_ch = webauthn_challenge(
+            WEBAUTHN_REVOCATION_CHALLENGE_PREFIX,
+            &revocation_signing_payload(&r),
+        );
+        r.signature_hex = Parts {
+            rp_id: rp_id.into(),
+            auth_data: auth_data_counter(rp_id, flags, counter),
+            client_data_json: client_data("webauthn.get", &r_ch, origin),
+            der: None,
+        }
+        .into_hex();
+        (subj, g, r)
+    }
+
+    #[test]
+    fn hf107_webauthn_decoded_size() {
+        let (_, good_g, good_r) =
+            mk_envelopes(ActorKind::Human, BTreeMap::new(), RP_ID, ORIGIN, 0x05, 1);
+        let (mut g_20816, mut r_20816) = (good_g.clone(), good_r.clone());
+        let (mut g_20817, mut r_20817) = (good_g.clone(), good_r.clone());
+        let hex_20816 = "00".repeat(20_816);
+        let hex_20817 = "00".repeat(20_817);
+        assert_eq!(hex_20816.len(), 41_632);
+        assert_eq!(hex_20817.len(), 41_634);
+        g_20816.signature_hex = hex_20816.clone();
+        r_20816.signature_hex = hex_20816;
+        g_20817.signature_hex = hex_20817.clone();
+        r_20817.signature_hex = hex_20817;
+
+        let def_v = WebauthnP256Verifier::default();
+        let def_reg = AnchorRegistry::default_registry();
+        let pinned =
+            WebauthnP256Verifier::pinned(WebauthnRelyingParty::new(RP_ID, ORIGIN).unwrap());
+        let mut pinned_reg = AnchorRegistry::new();
+        pinned_reg.register(
+            WEBAUTHN_P256_SCHEME,
+            WebauthnP256Verifier::pinned(WebauthnRelyingParty::new(RP_ID, ORIGIN).unwrap()),
+        );
+
+        let verify = || {
+            let expected_g = verify_webauthn_p256(&good_g).unwrap();
+            let expected_r = verify_revocation_webauthn_p256(&good_r).unwrap();
+            for entry in [
+                &def_v as &dyn AnchorVerifier,
+                &def_reg,
+                &pinned,
+                &pinned_reg,
+            ] {
+                assert_eq!(entry.verify(&good_g).unwrap(), expected_g);
+                assert_eq!(entry.verify_revocation(&good_r).unwrap(), expected_r);
+            }
+        };
+        verify();
+        let ver_err = AnchorError::InvalidSignature(
+            "unsupported WebAuthn assertion envelope version 0".into(),
+        );
+        let cap_err = AnchorError::InvalidSignature(
+            "hex payload length 20817 bytes exceeds maximum 20816 bytes".into(),
+        );
+        for err in [
+            verify_webauthn_p256(&g_20816).unwrap_err(),
+            def_v.verify(&g_20816).unwrap_err(),
+            def_reg.verify(&g_20816).unwrap_err(),
+            pinned.verify(&g_20816).unwrap_err(),
+            pinned_reg.verify(&g_20816).unwrap_err(),
+            verify_revocation_webauthn_p256(&r_20816).unwrap_err(),
+            def_v.verify_revocation(&r_20816).unwrap_err(),
+            def_reg.verify_revocation(&r_20816).unwrap_err(),
+            pinned.verify_revocation(&r_20816).unwrap_err(),
+            pinned_reg.verify_revocation(&r_20816).unwrap_err(),
+        ] {
+            assert_eq!(err, ver_err);
+        }
+        for err in [
+            verify_webauthn_p256(&g_20817).unwrap_err(),
+            def_v.verify(&g_20817).unwrap_err(),
+            def_reg.verify(&g_20817).unwrap_err(),
+            pinned.verify(&g_20817).unwrap_err(),
+            pinned_reg.verify(&g_20817).unwrap_err(),
+            verify_revocation_webauthn_p256(&r_20817).unwrap_err(),
+            def_v.verify_revocation(&r_20817).unwrap_err(),
+            def_reg.verify_revocation(&r_20817).unwrap_err(),
+            pinned.verify_revocation(&r_20817).unwrap_err(),
+            pinned_reg.verify_revocation(&r_20817).unwrap_err(),
+        ] {
+            assert_eq!(err, cap_err);
+        }
+        verify();
+    }
+
+    fn assert_webauthn_grant_evidence(
+        v: &dyn AnchorVerifier,
+        subj: &ActorDecl,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+    ) {
+        let vm = v.verify(ga).unwrap();
+        assert_eq!(vm.ast.from(), subj);
+        let va = CheckedMandateEnvelopeView::new(
+            &ga.canonical_words,
+            EnvelopeProofView::from_proof(&vm.proof),
+            &ga.signature_hex,
+        )
+        .unwrap();
+        let vb = CheckedMandateEnvelopeView::new(
+            &gb.canonical_words,
+            EnvelopeProofView::from_proof(&vm.proof),
+            &gb.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(check_mandate_binding(&va, &vm), Ok(()));
+        assert_eq!(
+            check_mandate_binding(&vb, &vm),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+        for req in [
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ] {
+            assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Verified));
+            assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Satisfied));
+        }
+    }
+
+    fn assert_webauthn_revocation_evidence(
+        v: &dyn AnchorVerifier,
+        subj: &ActorDecl,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+    ) {
+        let vr = v.verify_revocation(ra).unwrap();
+        assert_eq!(vr.ast.by(), subj);
+        let rva = CheckedRevocationEnvelopeView::new(
+            &ra.canonical_words,
+            EnvelopeProofView::from_proof(&vr.proof),
+            &ra.signature_hex,
+        )
+        .unwrap();
+        let rvb = CheckedRevocationEnvelopeView::new(
+            &rb.canonical_words,
+            EnvelopeProofView::from_proof(&vr.proof),
+            &rb.signature_hex,
+        )
+        .unwrap();
+        assert_eq!(check_revocation_binding(&rva, &vr), Ok(()));
+        assert_eq!(
+            check_revocation_binding(&rvb, &vr),
+            Err(EvidenceBindingError::WrongEnvelope)
+        );
+        for req in [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+        }
+        for req in [
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ] {
+            assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Verified));
+            assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Satisfied));
+        }
+    }
+
+    fn assert_verified_up_uv(
+        subj: &ActorDecl,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+        verifiers: &[&dyn AnchorVerifier],
+    ) {
+        for v in verifiers {
+            assert_webauthn_grant_evidence(*v, subj, ga, gb);
+            assert_webauthn_revocation_evidence(*v, subj, ra, rb);
+        }
+    }
+
+    fn assert_webauthn_flag_refusal(
+        verifiers: &[&dyn AnchorVerifier],
+        ga: &SignedMandate,
+        ra: &SignedRevocation,
+        expected: &AnchorError,
+    ) {
+        let pinned_default =
+            WebauthnP256Verifier::pinned(WebauthnRelyingParty::new(RP_ID, ORIGIN).unwrap());
+        let mut pinned_default_reg = AnchorRegistry::new();
+        pinned_default_reg.register(WEBAUTHN_P256_SCHEME, pinned_default.clone());
+        let mut errors = vec![
+            verify_webauthn_p256(ga).unwrap_err(),
+            verify_revocation_webauthn_p256(ra).unwrap_err(),
+            pinned_default.verify(ga).unwrap_err(),
+            pinned_default.verify_revocation(ra).unwrap_err(),
+            pinned_default_reg.verify(ga).unwrap_err(),
+            pinned_default_reg.verify_revocation(ra).unwrap_err(),
+        ];
+        for v in verifiers {
+            errors.push(v.verify(ga).unwrap_err());
+            errors.push(v.verify_revocation(ra).unwrap_err());
+        }
+        for err in errors {
+            assert_eq!(&err, expected);
+        }
+    }
+
+    #[test]
+    fn hf107_webauthn_human_org_attributed_pinned_custom_origin_and_flags() {
+        let def_v = WebauthnP256Verifier::default();
+        let def_reg = AnchorRegistry::default_registry();
+        let custom_rp = "login.example.com";
+        let custom_origin = "https://login.example.com:8443";
+        let pinned_custom = WebauthnP256Verifier::pinned(
+            WebauthnRelyingParty::new(custom_rp, custom_origin).unwrap(),
+        );
+        let mut pinned_reg = AnchorRegistry::new();
+        pinned_reg.register(
+            WEBAUTHN_P256_SCHEME,
+            WebauthnP256Verifier::pinned(
+                WebauthnRelyingParty::new(custom_rp, custom_origin).unwrap(),
+            ),
+        );
+        let attr_sets = [
+            BTreeMap::new(),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))]),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Str("true".into()))]),
+        ];
+        for kind in [ActorKind::Human, ActorKind::Org] {
+            for (a_idx, attrs) in attr_sets.iter().enumerate() {
+                let flag_list: &[u8] = if a_idx == 0 { &[0x05, 0x0d] } else { &[0x05] };
+                for &flags in flag_list {
+                    let (subj, ga, ra) = mk_envelopes(kind, attrs.clone(), RP_ID, ORIGIN, flags, 1);
+                    let (_, gb, rb) = mk_envelopes(kind, attrs.clone(), RP_ID, ORIGIN, flags, 2);
+                    assert_verified_up_uv(&subj, &ga, &gb, &ra, &rb, &[&def_v, &def_reg]);
+
+                    let (c_subj, cga, cra) =
+                        mk_envelopes(kind, attrs.clone(), custom_rp, custom_origin, flags, 1);
+                    let (_, cgb, crb) =
+                        mk_envelopes(kind, attrs.clone(), custom_rp, custom_origin, flags, 2);
+                    assert_verified_up_uv(
+                        &c_subj,
+                        &cga,
+                        &cgb,
+                        &cra,
+                        &crb,
+                        &[&pinned_custom, &pinned_reg],
+                    );
+                    // Default verifier refuses custom non-443 port origin on both acts
+                    assert!(matches!(
+                        verify_webauthn_p256(&cga),
+                        Err(AnchorError::InvalidSignature(_))
+                    ));
+                    assert!(matches!(
+                        verify_revocation_webauthn_p256(&cra),
+                        Err(AnchorError::InvalidSignature(_))
+                    ));
+                }
+            }
+            // Touch-only 0x01 / 0x09 (missing UV) & UP-clear 0x00 / 0x04 on both acts
+            for bad_flags in [0x00u8, 0x04u8, 0x01u8, 0x09u8] {
+                let (_, g_bad, r_bad) =
+                    mk_envelopes(kind, BTreeMap::new(), RP_ID, ORIGIN, bad_flags, 1);
+                let expected = if bad_flags & 0x01 == 0 {
+                    AnchorError::InvalidSignature(format!(
+                        "WebAuthn authenticatorData missing UP (user presence) flag (flags=0x{bad_flags:02x})"
+                    ))
+                } else {
+                    AnchorError::InvalidSignature(format!(
+                        "WebAuthn authenticatorData missing UV (user verification) flag: a touch without a biometric or PIN check is refused (flags=0x{bad_flags:02x})"
+                    ))
+                };
+                assert_webauthn_flag_refusal(&[&def_v, &def_reg], &g_bad, &r_bad, &expected);
+            }
+        }
+    }
+}
+
+/// Asserts every field of a verified mandate against the public envelope that carried it.
+fn assert_p256_mandate(signed: &SignedMandate, verified: &VerifiedMandate) {
+    let expected = VerifiedMandate::legacy(
+        handfest_core::cnl::parse_mandate(&signed.canonical_words).unwrap(),
+        VerifiedAnchorProof {
+            anchor_id: signed.anchor_id.clone(),
+            assurance: AssuranceLevel::Passkey,
+            signer_key: signed.signer_key.parse().unwrap(),
+            actor_kind: handfest_core::ActorKind::Human,
+            valid_from: signed.valid_from,
+            valid_until: signed.valid_until,
+        },
+    );
+    assert_eq!(verified, &expected);
+}
+
+/// Checks each adapter result exactly before recording it for the offline replay.
+pub(crate) struct AdapterRecorder {
+    check: &'static str,
+    records: Vec<serde_json::Value>,
+    accepted: usize,
+}
+
+impl AdapterRecorder {
+    pub(crate) fn new(check: &'static str) -> Self {
+        Self {
+            check,
+            records: Vec::new(),
+            accepted: 0,
+        }
+    }
+
+    /// `refusal` is the replay outcome and the exact diagnostic, or `None` for an acceptance.
+    pub(crate) fn record(
+        &mut self,
+        case: &'static str,
+        signed: &SignedMandate,
+        actual: Result<VerifiedMandate, AnchorError>,
+        refusal: Option<(&'static str, &str)>,
+    ) {
+        let check = self.check;
+        println!(
+            "HF105-ACTUAL {check} {case} signature_hex={} result={actual:?}",
+            signed.signature_hex
+        );
+        let (status, outcome) = match (&actual, refusal) {
+            (Ok(verified), None) => {
+                assert_p256_mandate(signed, verified);
+                self.accepted += 1;
+                ("accept", "VerifiedMandate")
+            }
+            (Err(error), Some((outcome, message))) => {
+                let expected = AnchorError::InvalidSignature(message.to_owned());
+                assert_eq!(error, &expected, "{check} {case}");
+                ("refuse", outcome)
+            }
+            _ => panic!("{check} {case}: expected refusal {refusal:?}, observed {actual:?}"),
+        };
+        self.records.push(serde_json::json!({
+            "check": check, "case": case, "status": status, "outcome": outcome
+        }));
+    }
+
+    /// Requires exactly the named cases in order, then prints them with their totals.
+    pub(crate) fn finish(self, inventory: &[&str]) {
+        let recorded: Vec<_> = self.records.iter().map(|row| &row["case"]).collect();
+        assert_eq!(recorded, inventory, "{} case inventory", self.check);
+        for row in &self.records {
+            println!("HF105 {row}");
+        }
+        let executed = self.records.len();
+        let counts = serde_json::json!({
+            "declared": executed,
+            "executed": executed,
+            "accepted": self.accepted,
+            "refused": executed - self.accepted,
+            "unsupported": 0
+        });
+        let summary = serde_json::json!({"check": self.check, "counts": counts});
+        println!("HF105 {summary}");
+    }
+}
+
+// Public pre-signed specimen, copied from the constants of the same name in
+// crates/handfest-cli/tests/webauthn_p256_cli_tests.rs. Every variation below edits these bytes.
+const KEY_ID: &str = "webauthn-p256:040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794";
+const DISPATCHER_KEY_ID: &str =
+    "ed25519:d759793bbc13a2819a827c76adb6fba8a49aee007f49f2d0992d99b825ad2c48";
+const AUTH_DATA_UP_UV_B64: &str = "qS9bfwm/tQcwEMkK6Zp+TyT38buIZEteFeoO35DOHiAFAAAABw==";
+const MANDATE_CLIENT_DATA_B64: &str = "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMHlQTlItcGtZTTZnTHB5ZmpzaTZQR2EyNlY5V3BGaVdDMW9uc1J2R3VaayIsIm9yaWdpbiI6Imh0dHBzOi8vaGFuZGZlc3QubG9jYWwiLCJjcm9zc09yaWdpbiI6ZmFsc2V9";
+const MANDATE_SIGNATURE_B64: &str = "MEQCICRkoviBPgBymbnAvu+cjW2NF0cLMrugMpwUXwz8YLaDAiBfonItLSUitq75XFH1B3uHenOI13JR8jtTRoSxg5amkw==";
+
+/// The mandate that `MANDATE_SIGNATURE_B64` signs, carrying `der` as its signature field.
+fn presigned_mandate(auth_data: &[u8], client_data_json: &str, der: Vec<u8>) -> SignedMandate {
+    let envelope =
+        WebauthnAssertionEnvelope::new(RP_ID, auth_data.to_vec(), client_data_json, der).unwrap();
+    SignedMandate {
+        canonical_words: format!(
+            "HANDFEST v1\n\
+             FROM human \"Valentin\" (key: {KEY_ID})\n\
+             TO agent \"Dispatcher\" (key: {DISPATCHER_KEY_ID})\n\
+             DELEGATION max 1 hop\n\
+             ALLOW git.pr.merge\n\
+             ON repo \"feedback-loop-ai/*\"\n"
+        ),
+        anchor_id: "biometric-webauthn".into(),
+        assurance: "passkey".into(),
+        actor_kind: "human".into(),
+        signer_key: KEY_ID.into(),
+        valid_from: 1_795_539_600,
+        valid_until: 1_795_568_400,
+        signature_hex: hex::encode(envelope.encode()),
+    }
+}
+
+/// Inserts one redundant sign byte into the DER INTEGER whose tag sits at `tag`.
+fn with_sign_byte(der: &[u8], tag: usize) -> Vec<u8> {
+    let mut der = der.to_vec();
+    assert_eq!(der[tag], 0x02);
+    der.insert(tag + 2, 0);
+    der[tag + 1] += 1;
+    der[1] += 1;
+    der
+}
+
+#[test]
+fn p256_conformance_webauthn() {
+    let decode = |b64| handfest_core::base64::decode_standard(b64).unwrap();
+    let auth_data = decode(AUTH_DATA_UP_UV_B64);
+    let client_data = String::from_utf8(decode(MANDATE_CLIENT_DATA_B64)).unwrap();
+    let low = decode(MANDATE_SIGNATURE_B64);
+    let (r, s) = parse_der_ecdsa_signature(&low).unwrap();
+    let twin = scalar_complement(&s);
+    let high = encode_der_ecdsa_signature(&r, &twin);
+    assert_eq!((low.len(), high.len()), (70, 71));
+
+    // Both S forms are valid at the primitive, so only WebAuthn policy separates them.
+    let key = hex::decode(KEY_ID.strip_prefix("webauthn-p256:").unwrap()).unwrap();
+    let key = P256PublicKey::from_sec1_uncompressed(&key).unwrap();
+    let client_hash = sha256_bytes(client_data.as_bytes());
+    let prehash = sha256_bytes(&[auth_data.as_slice(), &client_hash].concat());
+    for form in [s, twin] {
+        assert_eq!(key.verify_prehash(&prehash, &r, &form), Ok(()));
+    }
+
+    let mut outside = low.clone();
+    outside.push(0);
+    let mut inside = outside.clone();
+    inside[1] += 1;
+    let long_r = with_sign_byte(&low, 2);
+    let long_s = with_sign_byte(&low, 4 + usize::from(low[3]));
+    let mut records = AdapterRecorder::new("p256_conformance_webauthn");
+    let mut run = |case, der, refusal| {
+        let signed = presigned_mandate(&auth_data, &client_data, der);
+        let actual = verify_webauthn_p256(&signed);
+        records.record(case, &signed, actual, refusal);
+    };
+    run("low-s", low, None);
+    for (case, der, outcome, message) in [
+        (
+            "high-s",
+            high,
+            "InvalidSignature:high-s",
+            "WebAuthn ECDSA signature is not low-S (malleable high-S encoding)",
+        ),
+        (
+            "redundant-r",
+            long_r,
+            "InvalidSignature:redundant-r-der-integer",
+            "non-canonical leading zero byte in ECDSA r DER INTEGER",
+        ),
+        (
+            "redundant-s",
+            long_s,
+            "InvalidSignature:redundant-s-der-integer",
+            "non-canonical leading zero byte in ECDSA s DER INTEGER",
+        ),
+        (
+            "trailing-outside",
+            outside,
+            "InvalidSignature:der-sequence-length",
+            "ECDSA signature DER SEQUENCE length byte 0x44 does not match its 69 content byte(s)",
+        ),
+        (
+            "trailing-inside",
+            inside,
+            "InvalidSignature:der-trailing-bytes",
+            "ECDSA signature DER SEQUENCE has 1 trailing byte(s)",
+        ),
+    ] {
+        run(case, der, Some((outcome, message)));
+    }
+    records.finish(&[
+        "low-s",
+        "high-s",
+        "redundant-r",
+        "redundant-s",
+        "trailing-outside",
+        "trailing-inside",
+    ]);
+}

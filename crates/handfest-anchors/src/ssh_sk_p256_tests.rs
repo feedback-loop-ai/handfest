@@ -13,7 +13,8 @@ use crate::{
     sign_mandate_with, sign_revocation_with, verify_chain, verify_revocation, CommandOutput,
     Ed25519Keypair,
 };
-use handfest_core::base64::encode_standard;
+use handfest_core::base64::{decode_standard, encode_standard};
+use handfest_core::revocation::RevocationTarget;
 
 fn ts(s: &str) -> i64 {
     parse_rfc3339_utc(s).expect("valid RFC 3339 timestamp")
@@ -870,4 +871,646 @@ fn remaining_error_branches_and_any_signer_dispatch_coverage() {
         SshSkP256PublicKey::parse_openssh_pub(&bare_cr_eof),
         Err(AnchorError::InvalidPublicKey(m)) if m.contains("bare CR")
     ));
+}
+
+mod hf107_ssh_sk_p256 {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use crate::{
+        revocation_signing_payload, verify_revocation_ssh_sk_p256, AnchorRegistry, AnchorVerifier,
+        SignedRevocation, SSHSIG_REVOCATION_NAMESPACE,
+    };
+    use handfest_core::ast::{ActionPat, ActorDecl, HandfestAstBuilder, ResourceSel, Scalar};
+    use handfest_core::cnl::render_canonical;
+    use handfest_core::evidence::{
+        check_mandate_binding, check_revocation_binding, CheckedMandateEnvelopeView,
+        CheckedRevocationEnvelopeView, ClaimSource, EnvelopeProofView, EvidenceBindingError,
+        EvidenceDecision, EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+    use handfest_core::ActorKind;
+
+    const APP: &str = "ssh:";
+
+    fn mk_envelopes(
+        secret: &[u8; 32],
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        flags: u8,
+        counter: u32,
+        swap_ns: bool,
+    ) -> (ActorDecl, SignedMandate, SignedRevocation) {
+        let pub_line = format_openssh_p256_pub(secret, APP, None);
+        let key = SshSkP256PublicKey::parse_openssh_pub(&pub_line)
+            .unwrap()
+            .key_id();
+        let subj = ActorDecl::new(kind, "Signer", key.clone(), attrs).unwrap();
+        let agent = Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
+        let g_ast = HandfestAstBuilder {
+            profile: None,
+            parent: None,
+            from: subj.clone(),
+            to: ActorDecl::new(ActorKind::Agent, "Bot", agent, BTreeMap::new()).unwrap(),
+            max_hops: 0,
+            allow: vec![ActionPat::parse("git.read").unwrap()],
+            on: vec![ResourceSel::new("repo", "org/app").unwrap()],
+            where_clauses: vec![],
+            limits: vec![],
+        }
+        .build()
+        .unwrap();
+        let r_ast = RevocationAst::new(
+            subj.clone(),
+            RevocationTarget::Mandate(g_ast.mandate_id()),
+            1_795_543_200,
+            None,
+        )
+        .unwrap();
+        let kind_str = handfest_core::envelope::format_actor_kind(kind);
+        let mut g = SignedMandate {
+            canonical_words: render_canonical(&g_ast),
+            anchor_id: "ssh-sk-p256".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let mut g_spec = P256SshSigSpec::valid(
+            secret,
+            APP,
+            if swap_ns {
+                SSHSIG_REVOCATION_NAMESPACE
+            } else {
+                SSHSIG_NAMESPACE
+            },
+        );
+        g_spec.flags = flags;
+        g_spec.counter = counter;
+        g.signature_hex = hex::encode(sign_sk_p256_sshsig(secret, &signing_payload(&g), &g_spec));
+
+        let mut r = SignedRevocation {
+            canonical_words: render_canonical_revocation(&r_ast),
+            anchor_id: "ssh-sk-p256".into(),
+            assurance: "passkey".into(),
+            actor_kind: kind_str.into(),
+            signer_key: key.to_string(),
+            valid_from: 1_795_539_600,
+            valid_until: 1_795_626_000,
+            signature_hex: String::new(),
+        };
+        let mut r_spec = P256SshSigSpec::valid(
+            secret,
+            APP,
+            if swap_ns {
+                SSHSIG_NAMESPACE
+            } else {
+                SSHSIG_REVOCATION_NAMESPACE
+            },
+        );
+        r_spec.flags = flags;
+        r_spec.counter = counter;
+        r.signature_hex = hex::encode(sign_sk_p256_sshsig(
+            secret,
+            &revocation_signing_payload(&r),
+            &r_spec,
+        ));
+        (subj, g, r)
+    }
+
+    fn assert_grant_evidence(
+        reg: &AnchorRegistry,
+        ga: &SignedMandate,
+        gb: &SignedMandate,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
+    ) {
+        for vm in [verify_ssh_sk_p256(ga).unwrap(), reg.verify(ga).unwrap()] {
+            assert_eq!(vm.ast.from(), subj);
+            let va = CheckedMandateEnvelopeView::new(
+                &ga.canonical_words,
+                EnvelopeProofView::from_proof(&vm.proof),
+                &ga.signature_hex,
+            )
+            .unwrap();
+            let vb = CheckedMandateEnvelopeView::new(
+                &gb.canonical_words,
+                EnvelopeProofView::from_proof(&vm.proof),
+                &gb.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(check_mandate_binding(&va, &vm), Ok(()));
+            assert_eq!(
+                check_mandate_binding(&vb, &vm),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+            assert_eq!(
+                vm.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vm.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
+            );
+            assert_eq!(
+                vm.inspect(EvidenceRequirement::UserVerification),
+                Ok(uv_exp.clone())
+            );
+            assert_eq!(
+                vm.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+
+    fn assert_revocation_evidence(
+        reg: &AnchorRegistry,
+        ra: &SignedRevocation,
+        rb: &SignedRevocation,
+        subj: &ActorDecl,
+        uv_exp: &EvidenceStatus,
+    ) {
+        for vr in [
+            verify_revocation_ssh_sk_p256(ra).unwrap(),
+            reg.verify_revocation(ra).unwrap(),
+        ] {
+            assert_eq!(vr.ast.by(), subj);
+            let va = CheckedRevocationEnvelopeView::new(
+                &ra.canonical_words,
+                EnvelopeProofView::from_proof(&vr.proof),
+                &ra.signature_hex,
+            )
+            .unwrap();
+            let vb = CheckedRevocationEnvelopeView::new(
+                &rb.canonical_words,
+                EnvelopeProofView::from_proof(&vr.proof),
+                &rb.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(check_revocation_binding(&va, &vr), Ok(()));
+            assert_eq!(
+                check_revocation_binding(&vb, &vr),
+                Err(EvidenceBindingError::WrongEnvelope)
+            );
+            for req in [
+                EvidenceRequirement::Identity,
+                EvidenceRequirement::HumanSignature,
+                EvidenceRequirement::QualifiedHumanSignature,
+                EvidenceRequirement::OrganizationalSeal,
+            ] {
+                assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+            assert_eq!(
+                vr.inspect(EvidenceRequirement::UserPresence),
+                Ok(EvidenceStatus::Verified)
+            );
+            assert_eq!(
+                vr.satisfies(EvidenceRequirement::UserPresence),
+                Ok(EvidenceDecision::Satisfied)
+            );
+            assert_eq!(
+                vr.inspect(EvidenceRequirement::UserVerification),
+                Ok(uv_exp.clone())
+            );
+            assert_eq!(
+                vr.satisfies(EvidenceRequirement::UserVerification),
+                Ok(EvidenceDecision::Unsatisfied)
+            );
+        }
+    }
+
+    fn assert_pair(
+        reg: &AnchorRegistry,
+        sk: &[u8; 32],
+        kind: ActorKind,
+        attrs: BTreeMap<String, Scalar>,
+        flags: u8,
+        has_uv: bool,
+    ) {
+        let (subj, ga, ra) = mk_envelopes(sk, kind, attrs.clone(), flags, 1, false);
+        let (_, gb, rb) = mk_envelopes(sk, kind, attrs, flags, 2, false);
+        let uv_exp = if has_uv {
+            EvidenceStatus::ClaimedOnly {
+                source: ClaimSource::SignedAuthenticatorFlag {
+                    signer_key: subj.key().clone(),
+                    anchor_id: "ssh-sk-p256".into(),
+                },
+            }
+        } else {
+            EvidenceStatus::Absent
+        };
+        assert_grant_evidence(reg, &ga, &gb, &subj, &uv_exp);
+        assert_revocation_evidence(reg, &ra, &rb, &subj, &uv_exp);
+    }
+
+    #[test]
+    fn hf107_ssh_sk_p256_refuses_runner_output_and_malformed_envelopes() {
+        struct FixedOutput(Result<Vec<u8>, AnchorError>);
+        impl CommandRunner for FixedOutput {
+            fn run(&self, _: &str, _: &[&str], _: &[u8]) -> Result<CommandOutput, AnchorError> {
+                self.0.clone().map(|stdout| CommandOutput {
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let secret = [0x51u8; 32];
+        let (_, g, r) = mk_envelopes(&secret, ActorKind::Human, BTreeMap::new(), 1, 1, false);
+        let pub_line = format_openssh_p256_pub(&secret, APP, None);
+        let payload = signing_payload(&g);
+        let sign = |output| {
+            SshSkP256Signer::from_pub_str("id_ecdsa_sk.pub", &pub_line, FixedOutput(output))
+                .unwrap()
+                .sign_payload(&payload)
+        };
+        let raw = hex::decode(&g.signature_hex).unwrap();
+        assert_eq!(sign(Ok(wrap_sshsig_pem(&raw))), Ok(raw));
+        let failed = AnchorError::CommandFailed {
+            program: "ssh-keygen".into(),
+            status: Some(1),
+            stderr: "boom".into(),
+        };
+        assert_eq!(sign(Err(failed.clone())), Err(failed));
+        assert_eq!(
+            sign(Ok(b"no armor".to_vec())),
+            Err(AnchorError::InvalidSignature(
+                "invalid SSHSIG PEM armor delimiters".into()
+            ))
+        );
+        // Authentic output for the revocation act must not pass as this grant's signature.
+        let other_act = wrap_sshsig_pem(&hex::decode(&r.signature_hex).unwrap());
+        let refused = sign(Ok(other_act)).unwrap_err();
+        assert!(
+            matches!(refused, AnchorError::InvalidSignature(ref m) if m.contains("namespace")),
+            "{refused:?}"
+        );
+
+        let (mut bad_g, mut bad_r) = (g, r.clone());
+        bad_g.signature_hex = "zz".into();
+        bad_r.signature_hex = "zz".into();
+        let refusal = verify_ssh_sk_p256(&bad_g).unwrap_err();
+        assert!(matches!(refusal, AnchorError::InvalidSignature(ref m) if m.contains("hex")));
+        assert_eq!(verify_revocation_ssh_sk_p256(&bad_r).unwrap_err(), refusal);
+
+        let mut off_curve = r;
+        let key = off_curve.signer_key.clone();
+        let flipped = if key.ends_with('0') { '1' } else { '0' };
+        let moved = format!("{}{flipped}", &key[..key.len() - 1]);
+        off_curve.canonical_words = off_curve.canonical_words.replace(&key, &moved);
+        off_curve.signer_key = moved;
+        assert!(matches!(
+            verify_revocation_ssh_sk_p256(&off_curve),
+            Err(AnchorError::InvalidPublicKey(m)) if m.contains("not on curve")
+        ));
+    }
+
+    #[test]
+    fn hf107_ssh_sk_p256_human_org_attributed_flags_binding_and_namespaces() {
+        let secret = [0x62u8; 32];
+        let reg = AnchorRegistry::default_registry();
+        let attr_sets = [
+            BTreeMap::new(),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Bool(true))]),
+            BTreeMap::from([("reviewed".to_string(), Scalar::Str("true".into()))]),
+        ];
+        for kind in [ActorKind::Human, ActorKind::Org] {
+            for (flags, has_uv) in [
+                (0x01u8, false),
+                (0x09u8, false),
+                (0x05u8, true),
+                (0x0du8, true),
+            ] {
+                assert_pair(&reg, &secret, kind, attr_sets[0].clone(), flags, has_uv);
+            }
+            for attrs in &attr_sets[1..] {
+                for (flags, has_uv) in [(0x01u8, false), (0x05u8, true)] {
+                    assert_pair(&reg, &secret, kind, attrs.clone(), flags, has_uv);
+                }
+            }
+            for bad_flags in [0x00u8, 0x04u8] {
+                let (_, g_bad, r_bad) =
+                    mk_envelopes(&secret, kind, BTreeMap::new(), bad_flags, 1, false);
+                let expected = AnchorError::InvalidSignature(format!(
+                    "SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{bad_flags:02x})"
+                ));
+                for err in [
+                    verify_ssh_sk_p256(&g_bad).unwrap_err(),
+                    reg.verify(&g_bad).unwrap_err(),
+                    verify_revocation_ssh_sk_p256(&r_bad).unwrap_err(),
+                    reg.verify_revocation(&r_bad).unwrap_err(),
+                ] {
+                    assert_eq!(err, expected);
+                }
+            }
+            let (_, g_ns, r_ns) = mk_envelopes(&secret, kind, BTreeMap::new(), 0x05, 1, true);
+            assert!(
+                matches!(verify_ssh_sk_p256(&g_ns), Err(AnchorError::InvalidSignature(ref s)) if s.contains("namespace"))
+            );
+            assert!(
+                matches!(verify_revocation_ssh_sk_p256(&r_ns), Err(AnchorError::InvalidSignature(ref s)) if s.contains("namespace"))
+            );
+        }
+    }
+}
+
+// Public pre-signed specimens, copied from the constants of the same name in
+// crates/handfest-cli/tests/ssh_sk_p256_cli_tests.rs. Every variation below edits these bytes.
+const P256_KEY_ID: &str = "ssh-sk-p256:0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+const P256_PUB_LINE: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGD+1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p+2eQP+EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpkAAAAMc3NoOmhhbmRmZXN0 yubikey-p256@test\n";
+const MANDATE_SSHSIG_B64: &str = "U1NIU0lHAAAAAQAAAIcAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQAAAAxzc2g6aGFuZGZlc3QAAAAUaGFuZGZlc3QtdjEtZW52ZWxvcGUAAAAAAAAABnNoYTUxMgAAAHgAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAgAhfmF/C2RDkoJ4+WmZ5pojpPLBUr321s32bluAKC1O0AAAAhAMigBlpdCEGRgUq9eytWWtm42mC1ILJujs+uJuJDqHy8AQAAABE=";
+const REVOCATION_SSHSIG_B64: &str = "U1NIU0lHAAAAAQAAAIcAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQAAAAxzc2g6aGFuZGZlc3QAAAASaGFuZGZlc3QtdjEtcmV2b2tlAAAAAAAAAAZzaGE1MTIAAAB5AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABKAAAAIQDWWpOXfKo9GwgYUv9Xp55GXxZgV3MEuurVBd06SFic8wAAACEA8ivOq8+6eeCL8ZlcWvRvaPeebL4QdsBqi4kCyPqXXogFAAAAEg==";
+
+fn specimen_sshsig(b64: &str) -> Vec<u8> {
+    decode_standard(b64).unwrap()
+}
+
+/// The mandate that `MANDATE_SSHSIG_B64` signs: high-S, UP only, counter 17.
+fn presigned_mandate() -> SignedMandate {
+    let agent = "b".repeat(64);
+    SignedMandate {
+        canonical_words: format!(
+            "HANDFEST v1\n\
+             FROM human \"Valentin\" (key: {P256_KEY_ID})\n\
+             TO agent \"Claude\" (key: ed25519:{agent})\n\
+             DELEGATION max 0 hops\n\
+             ALLOW git.pr.merge\n\
+             ON repo \"feedback-loop-ai/handfest\"\n\
+             WHERE context.time >= 2026-11-24T17:00:00Z\n\
+             \x20 AND context.time < 2026-11-25T01:00:00Z\n\
+             \x20 AND resource.author == \"valentin\"\n\
+             LIMIT 2 calls\n"
+        ),
+        anchor_id: "yubikey-ssh-sk".into(),
+        assurance: "passkey".into(),
+        actor_kind: "human".into(),
+        signer_key: P256_KEY_ID.into(),
+        valid_from: 1_795_539_600,
+        valid_until: 1_795_568_400,
+        signature_hex: hex::encode(specimen_sshsig(MANDATE_SSHSIG_B64)),
+    }
+}
+
+/// The revocation that `REVOCATION_SSHSIG_B64` signs: UP+UV, counter 18.
+fn presigned_revocation() -> SignedRevocation {
+    SignedRevocation {
+        canonical_words: format!(
+            "HANDFEST REVOKE v1\n\
+             BY human \"Valentin\" (key: {P256_KEY_ID})\n\
+             TARGET mandate sha256:47641d53dd56806a770430f7e3af5f2d755fcc132ca20994af191486eb351207\n\
+             EFFECTIVE 2026-11-24T19:00:00Z\n\
+             REASON \"p256 compromised\"\n"
+        ),
+        anchor_id: "yubikey-ssh-sk".into(),
+        assurance: "passkey".into(),
+        actor_kind: "human".into(),
+        signer_key: P256_KEY_ID.into(),
+        valid_from: 1_795_546_800,
+        valid_until: 253_402_300_799,
+        signature_hex: hex::encode(specimen_sshsig(REVOCATION_SSHSIG_B64)),
+    }
+}
+
+/// Splits `N` length-prefixed SSH strings off `bytes` and returns them with the tail.
+fn split_ssh_strings<const N: usize>(mut bytes: &[u8]) -> ([&[u8]; N], &[u8]) {
+    let fields = std::array::from_fn(|_| {
+        let (len, rest) = bytes.split_first_chunk::<4>().unwrap();
+        let (field, tail) = rest.split_at(u32::from_be_bytes(*len) as usize);
+        bytes = tail;
+        field
+    });
+    (fields, bytes)
+}
+
+/// Returns the r and s mpint fields of an SSHSIG.
+fn sshsig_mpints(raw: &[u8]) -> [&[u8]; 2] {
+    let ([_, _, _, _, blob], _) = split_ssh_strings(&raw[10..]);
+    let ([_, inner], _) = split_ssh_strings(blob);
+    split_ssh_strings(inner).0
+}
+
+/// Rebuilds an SSHSIG around other mpint bytes, updating every enclosing length and nothing else.
+fn with_mpints(raw: &[u8], r: &[u8], s: &[u8]) -> Vec<u8> {
+    let ([key, namespace, reserved, hash, blob], []) = split_ssh_strings(&raw[10..]) else {
+        panic!("trailing SSHSIG bytes")
+    };
+    let ([sig_type, _], flags_and_counter) = split_ssh_strings(blob);
+    let (mut inner, mut blob, mut out) = (Vec::new(), Vec::new(), raw[..10].to_vec());
+    push_ssh_bytes(&mut inner, r);
+    push_ssh_bytes(&mut inner, s);
+    push_ssh_bytes(&mut blob, sig_type);
+    push_ssh_bytes(&mut blob, &inner);
+    blob.extend_from_slice(flags_and_counter);
+    for field in [key, namespace, reserved, hash, &blob] {
+        push_ssh_bytes(&mut out, field);
+    }
+    out
+}
+
+#[test]
+fn p256_conformance_ssh_sk() {
+    use crate::webauthn_p256::tests::{scalar_complement, AdapterRecorder};
+    let signed = presigned_mandate();
+    let raw = specimen_sshsig(MANDATE_SSHSIG_B64);
+    let [r, high] = sshsig_mpints(&raw);
+    assert_eq!(with_mpints(&raw, r, high), raw);
+    assert_eq!((high.len(), high[0]), (33, 0), "the specimen is high-S");
+    let low = scalar_complement(high[1..].try_into().unwrap());
+    assert!(low[0] < 0x80, "the twin is low-S");
+    let low = encode_mpint_positive(&low);
+    let sign_byte = |field: &[u8]| [&[0], field].concat();
+
+    let mut records = AdapterRecorder::new("p256_conformance_ssh_sk");
+    let mut run = |case, sshsig: Vec<u8>, refusal| {
+        let mut signed = signed.clone();
+        signed.signature_hex = hex::encode(sshsig);
+        let actual = verify_ssh_sk_p256(&signed);
+        records.record(case, &signed, actual, refusal);
+    };
+    run("low-s", with_mpints(&raw, r, &low), None);
+    run("high-s", raw.clone(), None);
+    run(
+        "redundant-r",
+        with_mpints(&raw, &sign_byte(r), &low),
+        Some((
+            "InvalidSignature:redundant-r-mpint",
+            "non-canonical leading zero byte in ECDSA r mpint",
+        )),
+    );
+    run(
+        "redundant-s",
+        with_mpints(&raw, r, &sign_byte(&low)),
+        Some((
+            "InvalidSignature:redundant-s-mpint",
+            "non-canonical leading zero byte in ECDSA s mpint",
+        )),
+    );
+    records.finish(&["low-s", "high-s", "redundant-r", "redundant-s"]);
+}
+
+#[test]
+fn ssh_sk_p256_presigned_revocation_emits_envelope() {
+    let signed = presigned_revocation();
+    let verified = verify_revocation_ssh_sk_p256(&signed).expect("verify public revocation");
+    assert_eq!(verified.proof.assurance, AssuranceLevel::Passkey);
+    assert_eq!(verified.proof.signer_key.to_string(), P256_KEY_ID);
+    assert_eq!(
+        verified.ast.revocation_id().to_string(),
+        "sha256:d594a48ecde02fbe6b07f4f25286b60b37c634f2c520f2b5a276c1fcfcd4c9e9"
+    );
+    let mandate = parse_mandate(&presigned_mandate().canonical_words).unwrap();
+    assert_eq!(
+        verified.ast.target(),
+        &RevocationTarget::Mandate(mandate.mandate_id())
+    );
+    assert_eq!(verify_revocation(&signed).unwrap(), verified);
+    println!(
+        "HF105-REVOCATION {}",
+        serde_json::to_string(&signed).unwrap()
+    );
+}
+
+/// Replays recorded `ssh-keygen` output for one expected namespace.
+struct ReplayRunner {
+    namespace: &'static str,
+    output: Result<Vec<u8>, AnchorError>,
+}
+
+impl CommandRunner for ReplayRunner {
+    fn run(&self, program: &str, args: &[&str], _: &[u8]) -> Result<CommandOutput, AnchorError> {
+        assert_eq!(program, "ssh-keygen");
+        assert_eq!(args[5], self.namespace);
+        self.output.clone().map(|stdout| CommandOutput {
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn ssh_p256_signer_checks_software_runner_results() {
+    for (namespace, payload, b64, flags) in [
+        (
+            SSHSIG_NAMESPACE,
+            signing_payload(&presigned_mandate()),
+            MANDATE_SSHSIG_B64,
+            0x01,
+        ),
+        (
+            SSHSIG_REVOCATION_NAMESPACE,
+            revocation_signing_payload(&presigned_revocation()),
+            REVOCATION_SSHSIG_B64,
+            0x05,
+        ),
+    ] {
+        let raw = specimen_sshsig(b64);
+        let replay = |output| {
+            let runner = ReplayRunner { namespace, output };
+            let signer = SshSkP256Signer::from_pub_str("fixture.pub", P256_PUB_LINE, runner);
+            let signer = signer.unwrap();
+            assert_eq!(signer.key_id().to_string(), P256_KEY_ID);
+            signer.sign_payload(&payload)
+        };
+        let refusal = |message: &str| Err(AnchorError::InvalidSignature(message.into()));
+        assert_eq!(replay(Ok(wrap_sshsig_pem(&raw))), Ok(raw.clone()));
+
+        let failure = AnchorError::CommandFailed {
+            program: "ssh-keygen".into(),
+            status: Some(1),
+            stderr: "fixture error".into(),
+        };
+        assert_eq!(replay(Err(failure.clone())), Err(failure));
+        assert_eq!(
+            replay(Ok(b"fixture".to_vec())),
+            refusal("invalid SSHSIG PEM armor delimiters")
+        );
+
+        // The blob ends with s, one flags byte and a four-byte counter.
+        let flags_at = raw.len() - 5;
+        assert_eq!(raw[flags_at], flags);
+        let mut absent = raw.clone();
+        absent[flags_at] &= !SSH_SK_USER_PRESENCE_FLAG;
+        assert_eq!(
+            replay(Ok(wrap_sshsig_pem(&absent))),
+            refusal(&format!(
+                "SSHSIG FIDO2 user-presence (UP) flag bit 0x01 is not set (flags=0x{:02x})",
+                flags - 1
+            ))
+        );
+        let mut mismatch = raw.clone();
+        mismatch[flags_at - 1] ^= 1;
+        assert_eq!(
+            replay(Ok(wrap_sshsig_pem(&mismatch))),
+            refusal("P-256 ECDSA signature verification failed")
+        );
+    }
+}
+
+#[test]
+fn ssh_p256_checks_revocation_fields_before_verification() {
+    let signed = presigned_revocation();
+    let refused = |candidate: &SignedRevocation| verify_revocation_ssh_sk_p256(candidate).err();
+    assert_eq!(refused(&signed), None);
+    let mut candidate = signed.clone();
+    let raw = specimen_sshsig(REVOCATION_SSHSIG_B64);
+    // Five strings follow the ten bytes of magic and version. The key is the first and the
+    // signature the last. Each trial cuts the input one byte before that string ends.
+    let mut offset = 10;
+    for field in ["publickey", "", "", "", "signature"] {
+        let len = u32::from_be_bytes(raw[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4 + len;
+        if !field.is_empty() {
+            candidate.signature_hex = hex::encode(&raw[..offset - 1]);
+            let message = format!(
+                "truncated SSHSIG {field}: needed {len} byte(s), {} remaining",
+                len - 1
+            );
+            assert_eq!(
+                refused(&candidate),
+                Some(AnchorError::InvalidSignature(message))
+            );
+        }
+    }
+    assert_eq!(offset, raw.len());
+    for malformed in ["xx".to_owned(), signed.signature_hex.to_uppercase()] {
+        candidate.signature_hex = malformed;
+        let message = "expected lowercase hexadecimal digits only".into();
+        assert_eq!(
+            refused(&candidate),
+            Some(AnchorError::InvalidSignature(message))
+        );
+    }
+    for (scheme, value, expected) in [
+        (
+            SSH_SK_P256_SCHEME,
+            "00".repeat(64),
+            "expected 130 lowercase hex chars, got 128",
+        ),
+        (
+            "ed25519",
+            "11".repeat(32),
+            "expected 'ssh-sk-p256' key scheme, got 'ed25519'",
+        ),
+    ] {
+        let mut candidate = signed.clone();
+        candidate.signer_key = KeyId::new(scheme, value).unwrap().to_string();
+        candidate.canonical_words = signed
+            .canonical_words
+            .replace(P256_KEY_ID, &candidate.signer_key);
+        assert_eq!(
+            refused(&candidate),
+            Some(AnchorError::InvalidPublicKey(expected.into()))
+        );
+    }
 }
