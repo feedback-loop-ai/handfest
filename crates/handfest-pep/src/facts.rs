@@ -31,7 +31,8 @@ pub struct FactQuery<'a> {
 /// can reach a receipt or a message: log the cause on your own side.
 ///
 /// Every field the grants need is then unknown, and the request is refused. Grants that need no field
-/// are decided as if the source had answered, so this alone does not stop their permit.
+/// are decided as if the source had answered, so this alone does not stop their permit. A
+/// [`WaitGate`](crate::WaitGate) then withholds the use of that permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FactsUnavailable;
 

@@ -1,8 +1,8 @@
 //! Transport-agnostic Policy Enforcement Point (PEP) runtime for `HANDFEST v1`.
 //!
 //! Provides one audited enforcement kernel shared by the MCP (`handfest-mcp`), CLI
-//! (`handfest-exec`), and HTTP/REST (`handfest-http`) adapters, and beside it the gate of a server
-//! that enforces profiled grants on its own resource:
+//! (`handfest-exec`), and HTTP/REST (`handfest-http`) adapters, and beside it the gates of a server
+//! that enforces profiled grants on its own resource, one for single calls and one for waits:
 //! - [`Clock`], [`SystemClock`], and [`FixedClock`] for deterministic UTC timestamps
 //! - [`verify_mandate_chain`], [`verify_mandate_chain_with`], [`verify_revocations`], and
 //!   [`verify_revocations_with`]
@@ -15,6 +15,10 @@
 //! - [`ResourceGate`] for an embedding server that enforces such grants, with
 //!   [`verify_mandate_envelopes`]: it decides before it opens the resource, records and charges the
 //!   decision, and only then runs the server's use; no adapter uses it
+//! - [`WaitGate`] for the callers of such a server who wait, for streams and for queued effects: it
+//!   decides each event anew through a [`ResourceGate`] and judges once more before the use; no
+//!   adapter uses it
+//! - [`MonotonicClock`] and [`SystemMonotonicClock`] for ages that no change of the wall clock moves
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
 //!   agent-writable workspaces
 

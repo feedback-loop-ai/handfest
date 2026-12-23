@@ -8,7 +8,7 @@ A resource server knows things about a request that the caller must not be able 
 
 **The decision call alone enforces nothing.** `decide_profiled` records no receipt, charges no quota and does not hold the resource still between the observation and its use. It also does not check who may own the resource. A permit from this call is an answer to a question and not an enforced permission.
 
-**Enforcement goes through the resource gate.** `ResourceGate` decides before your server opens the resource, records and charges the decision, and only then runs your use of it. [Section 9](#9-enforce-on-your-own-resource) has its order, your duties and what it leaves unproved.
+**Enforcement goes through the resource gate.** `ResourceGate` decides before your server opens the resource, records and charges the decision, and only then runs your use of it. [Section 9](#9-enforce-on-your-own-resource) has its order, your duties and what it leaves unproved. For a caller who waits, a stream or a queued effect, [section 10](#10-recheck-waits-streams-and-queued-effects) adds the wait gate.
 
 **The shipped commands refuse profiled grants.** `handfest check`, `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request` and `handfest-approver` have no profile definitions and refuse such a chain. Nothing in this guide changes that.
 
@@ -214,7 +214,9 @@ The gate cannot check any of these.
 | `FactsUnavailable`, and the grants need no field | The decision, as if the source had answered. **It can be a permit** | As the receipt says | Runs once after a permit |
 | `LedgerError` | **Unknown.** An error during or after a commit does not say that nothing was recorded | Unknown | Did not run |
 
-Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop them. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
+**These rows are for a single call.** In a [wait gate](#10-recheck-waits-streams-and-queued-effects) a committed permit does not yet mean that the use runs: a last judgment can still withhold it.
+
+Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop a single call; a wait gate delivery is withheld, and its permit and charge stand. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
 
 A second call is a new decision with a new charge. Match on the cause of a refusal and do not parse its reason. The gate records no text of your view, your source or your use, and shows none of what the use returns.
 
@@ -243,4 +245,134 @@ The gate writes the ledger that the shipped commands write, with no change to it
 ```bash
 cargo run --offline --locked -p handfest-pep --example resource_server
 cargo test --offline --locked -p handfest-pep --test resource_gate_tests --test resource_gate_order_tests --test resource_example_tests
+```
+
+## 10. Recheck waits, streams and queued effects
+
+A caller who waits for a message, reads a stream or has a send queued is allowed at the start and can lose the grant before anything happens. **One permit is never enough for what comes later.** `WaitGate` in `handfest-pep` takes a `ResourceGate` for itself and decides every event anew.
+
+```rust
+use handfest_pep::{Attempt, Event, Outcome, ServerRevocations, SystemMonotonicClock, WaitGate, WaitLimits};
+
+// Once: the numbers and the lifetime have no default. The maximum revocation age is one second.
+let limits = WaitLimits::new(10_000, 20, 3_600)?;
+let monotonic = SystemMonotonicClock::new();
+let mut waits = WaitGate::new(gate, monotonic, limits, ServerRevocations::StoredOnly);
+
+// The caller starts to wait. `call` names the watched resource, here `mailbox/pilot/inbox/`.
+let id = waits.register(call).outcome?;
+
+// For each event that arrives for this registration:
+let event = Event { resource_id: "mailbox/pilot/inbox/17", blinding };
+let Attempt { outcome, ended } = waits.deliver(id, event, open, use_view);
+wake(ended);
+match outcome {
+    Outcome::Used { used, record } => { /* `used` is what your use returned */ }
+    not_shown => log(not_shown),
+}
+
+// At least once in each maximum revocation age:
+wake(waits.check(|_| fresh_blinding()).ended);
+```
+
+`open` and `use_view` are those of [section 9](#9-enforce-on-your-own-resource). A registration permits nothing and charges nothing, and one that opens records nothing. It binds the caller, the chain, one action and one watched resource. A watched ID that ends in `/` covers every ID that begins with it, and any other covers itself alone. The grants and the trust policy must cover the watched ID itself: a grant `ON message "mailbox/pilot/inbox/*"` covers `mailbox/pilot/inbox/`.
+
+* **A wait or a stream** is one `deliver` for each event. Each has its own receipt and its own charge.
+* **A queued effect that cannot be taken back**, such as a send, is one `handoff`. It is attempted at most once.
+* **An idle caller** is rechecked by `check`, which discloses and charges nothing.
+
+### The order of a delivery
+
+| Step | What stops it | Recorded | Charged | The registration |
+| --- | --- | --- | --- | --- |
+| 1. Look up | The registration is unknown or has ended | Nothing | Nothing | |
+| 2. Clocks | Its lifetime has passed, or a clock went back | Nothing | Nothing | Ends. A clock that went back ends all |
+| 3. Watched resource | The event's resource is outside it | Nothing | Nothing | Stays |
+| 4. Revocation source | It cannot answer, or its answer is too old or states a later time than your wall clock | Nothing | Nothing | Stays |
+| 5. Resource gate | Any refusal in [its order](#the-order) | The denial | Nothing | Ends on a standing refusal, stays on an event refusal |
+| 6. Last judgment | See below | The permit | As the receipt says | Ends on a cancellation, its lifetime, a clock that went back or a standing refusal. Stays otherwise |
+| 7. Use | Nothing any more. It runs once | | | Stays |
+
+**The last judgment comes after the commit.** It withholds the use if the registration was cancelled, its lifetime has passed, a clock went back, a reading of the revocations has grown too old or your fact source failed. It also asks the gate's whole judgment once more, on exactly what the committing transaction read and at the present time. It records nothing: a refusal found here has no receipt in the ledger, and **the charge of the withheld permit stands**.
+
+A handoff follows the same order. It ends its registration as soon as the resource gate has been asked, whatever the outcome, and also if your code panics.
+
+### What each result means
+
+| Result | Recorded | Charged | Your use |
+| --- | --- | --- | --- |
+| `NotAttempted` | Nothing | Nothing | Did not run |
+| `Refused` | The denial, with its reason | Nothing | Did not run |
+| `LedgerUnknown` | **Unknown** | Unknown | Did not run |
+| `Withheld` | The permit | As the receipt says. There is no refund | Did not run |
+| `Used` | The permit | As the receipt says | Ran once, with its own success or error |
+
+**No receipt shows that anything was delivered or sent.** The ledger does not tell a withheld permit from a used one, or from one whose host stopped before the use.
+
+A refusal is of one of two kinds.
+
+* **A standing refusal ends the registration for good:** the tenant, the grants or their proofs, a revocation, the trust policy, or an exhausted limit on the number of calls.
+* **An event refusal leaves a wait open:** the event's resource, its facts, a condition, a limit on a sum, or a resource that could not be opened.
+
+**Every ending is reported once.** `register`, `deliver`, `handoff` and `check` each return every registration that has ended and was not yet reported, with the cause. `EndCause::Refused` has its denial in the ledger, and `EndCause::Unrecorded` has none that is known. A cancellation answers for itself and is not listed.
+
+### How soon a revocation counts
+
+* **Before the commit.** A revocation that is in effect and was recorded before the committing transaction took the ledger's lock refuses the delivery, at any configured age.
+* **At the use.** No use starts on a reading of the revocations that is older than the maximum revocation age. The default is one second, and no smaller value is accepted.
+* **A passed window.** No use starts when, at the last judgment, a grant has expired, a revocation that the transaction read has taken effect or an observation is no longer current.
+* **An idle wait** ends at the first check after the revocation is recorded and in effect. If you check at least once in each maximum revocation age, that is within this age and the duration of one check.
+
+These limits remain:
+
+* A revocation that is recorded after the committing transaction does not stop that delivery. The use still starts within the maximum revocation age. How long it runs is up to you.
+* A revocation that your revocation source learns of after it answered does not stop that delivery.
+* A revocation that nobody recorded or reported is not seen, and a wrong reading time from your source is believed.
+* A pause of the host between the last judgment and the first instruction of the use is not seen.
+* A wait gate serves one call at a time. While one observation or use runs, no other registration is checked.
+* The wall clock counts whole seconds, so across a suspend an age can be understated by less than one second.
+* Two wrong clocks that agree are not detected.
+
+### Clocks and contact
+
+**Age is the greater of two elapsed times,** one on the wall clock and one on the monotonic clock. A monotonic clock can stand still while the host is suspended, and the wall clock can be set. The age of the stored revocations counts from the clock reading inside the committing transaction. The age of your source's answer counts on the wall clock from the time that the answer states, and on the monotonic clock from the moment the wait gate asked. An elapsed time that cannot be computed is over every bound.
+
+**A clock that goes back ends every registration.** Nothing opens and nothing is used while a clock reads below the highest value seen.
+
+**Lost contact stops delivery and ends no wait.** A ledger error, a revocation source that cannot answer, a resource that cannot be opened and a fact source that fails each prevent the use. Unlike a single call, a delivery is withheld when the fact source fails also where no grant needs a fact. The registration stays open until its lifetime ends it. The wait gate keeps no event and delivers nothing later: offer the event again, and it is decided and charged from the start.
+
+**A revocation from your source is remembered.** A revocation is permanent, so every one that an answer has given stays in force for the life of the wait gate. This includes one from an answer that was refused as too old. A later answer that leaves it out restores nothing.
+
+**A check goes on without the source.** It reads the stored revocations once, without the ledger's exclusive lock, and judges on what it could read. It reports a failed source and a failed ledger in two fields. If the stored revocations cannot be read, it judges nothing. If a denial cannot be recorded, the registration ends all the same.
+
+### The point of no return
+
+**Once the use has started, nothing in Handfest can stop it or take it back.** A cancellation that arrives then says so with `use_may_be_running`. Only your server can know whether the effect of a handoff happened. If your host stops during the use, the ledger does not tell, and Handfest repeats nothing.
+
+`Canceller` cancels from any thread. It does not wait for the ledger or for a delivery in progress, and it writes no record. A caller can cancel only what they registered. For another caller's registration they get the answer for an unknown one.
+
+### Your duties to the wait gate
+
+The [duties to the gate](#your-duties-to-the-gate) hold for every delivery. These come on top, and the wait gate cannot check them.
+
+* **Check at least once in each maximum revocation age,** and at once after a suspend. `next_due` gives the time on your monotonic clock.
+* **Bound every observation and every use,** so that checks can run.
+* **Cancel a registration when its session ends** or its authentication does.
+* **Wake the callers whose registrations ended.** Every call returns them.
+* **Offer only events of the watched resource,** and one event in each delivery. Disclose that event and no other.
+* **Show the caller no difference between a withheld event and none.** The difference would tell them that something arrived.
+* **Never disclose a withheld event without a new delivery.**
+* **Answer from the revocation source with its whole set,** authenticated by you, and never only with the news.
+* **State the time of the original reading,** also for an answer from a cache.
+* **Supply two honest clocks** that return at once and never wait for the view or the ledger. Both run inside the ledger's transaction.
+* **Keep the whole effect of a handoff inside its use.**
+* **Build a new wait gate after a change** of the trust policy or the definition, and have callers register again.
+
+### Example of a waiting caller
+
+[`examples/wait_server`](../../crates/handfest-pep/examples/wait_server/main.rs) shows two deliveries, a revocation before the third event, a check that ends an idle wait and a queued send that stays unsent. It opens no connection and prints no item.
+
+```bash
+cargo run --offline --locked -p handfest-pep --example wait_server
+cargo test --offline --locked -p handfest-pep --test wait_example_tests
 ```

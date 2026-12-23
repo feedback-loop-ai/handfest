@@ -1,6 +1,6 @@
 # Decision Receipts Reference (`v1` and `v2`)
 
-Handfest emits deterministic, hash-chained decision receipts for every authorization ruling.
+Handfest emits deterministic, hash-chained decision receipts for every recorded authorization decision.
 `handfest-core` supports two receipt formats under a single mixed-version verification boundary:
 
 - **`v1` (`HANDFEST-RECEIPT-v1\0`):** Unversioned historical projection (`gate::DecisionReceipt`) reconstructed from SQLite columns. Preserved intact without re-encoding or backfilling. A ledger holds them only from before its transition.
