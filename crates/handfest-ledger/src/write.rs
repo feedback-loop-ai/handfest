@@ -310,19 +310,35 @@ fn record_ruling(
     usage: &QuotaSnapshot,
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
+    let receipt_hash = ruling.receipt.receipt_hash();
+    let entry_hash = entry_hash(previous_entry, receipt_hash, recorded_reason(ruling));
+    record_ruling_under(tx, ruling, usage, entry_hash)
+}
+
+/// The record step of [`record_ruling`] under an entry hash that the caller computed.
+fn record_ruling_under(
+    tx: &Transaction<'_>,
+    ruling: &TrustRuling,
+    usage: &QuotaSnapshot,
+    entry_hash: MandateId,
+) -> Result<InsertedEntry, LedgerError> {
     let receipt = &ruling.receipt;
     let updates = compute_quota_updates(receipt.charges(), usage)?;
-    let detail = match &ruling.verdict {
-        Verdict::Permit => None,
-        Verdict::Deny { reason } => Some(reason.as_str()),
-    };
-    let entry = append_decision(tx, receipt, detail, previous_entry)?;
+    let entry = insert_entry(tx, receipt, recorded_reason(ruling), entry_hash)?;
     #[cfg(test)]
     faults::check(Step::EntryInserted)?;
     apply_quota_updates(tx, &updates)?;
     #[cfg(test)]
     faults::check(Step::CountersApplied)?;
     Ok(entry)
+}
+
+/// The reason that the ledger keeps beside the receipt of `ruling`.
+fn recorded_reason(ruling: &TrustRuling) -> Option<&str> {
+    match &ruling.verdict {
+        Verdict::Permit => None,
+        Verdict::Deny { reason } => Some(reason),
+    }
 }
 
 fn commit(tx: &Transaction<'_>) -> Result<(), LedgerError> {
@@ -387,6 +403,15 @@ pub(crate) fn append_decision(
     previous_entry: MandateId,
 ) -> Result<InsertedEntry, LedgerError> {
     let entry_hash = entry_hash(previous_entry, receipt.receipt_hash(), detail);
+    insert_entry(tx, receipt, detail, entry_hash)
+}
+
+fn insert_entry(
+    tx: &Transaction<'_>,
+    receipt: &ReceiptV2,
+    detail: Option<&str>,
+    entry_hash: MandateId,
+) -> Result<InsertedEntry, LedgerError> {
     tx.execute(
         "INSERT INTO receipts_v2 (frame, detail, entry_hash) VALUES (?1, ?2, ?3)",
         params![receipt.encode(), detail, entry_hash.to_string()],
