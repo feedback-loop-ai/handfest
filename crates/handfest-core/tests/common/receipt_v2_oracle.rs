@@ -205,7 +205,7 @@ pub(crate) mod wire {
     }
 
     impl OracleEvValue {
-        fn encode(&self) -> Vec<u8> {
+        pub(crate) fn encode(&self) -> Vec<u8> {
             let mut buf = Vec::new();
             match self {
                 Self::Absent => buf.push(0),
@@ -612,11 +612,15 @@ pub(crate) mod wire {
     }
 }
 
+#[path = "receipt_v2_codes.rs"]
+pub(crate) mod codes;
+
 /// Typed test inputs, kept outside the production-independent wire encoder.
 pub(crate) mod fixtures {
     extern crate std;
     use self::std::{collections::BTreeMap, format, string::ToString, vec, vec::Vec};
     use super::super::fixture_types as handfest_core;
+    pub(crate) use super::codes::REFUSAL_TABLE;
     use super::wire as oracle;
     use handfest_core::ast::{parse_rfc3339_utc, Decimal, HandfestAst, KeyId, MandateId, Scalar};
     use handfest_core::cnl::parse_mandate;
@@ -629,58 +633,6 @@ pub(crate) mod fixtures {
     };
     use handfest_core::revocation::{RevocationAst, RevocationId};
     use handfest_core::{ActorKind, AssuranceLevel};
-
-    // The test inputs specify the wire assignment. Never derive it from a receipt.
-    pub(crate) const REFUSAL_TABLE: [(u8, RefusalCode, &str); 28] = [
-        (1, RefusalCode::PreGate, "PreGate"),
-        (2, RefusalCode::InvalidMandate, "InvalidMandate"),
-        (3, RefusalCode::EmptyChain, "EmptyChain"),
-        (4, RefusalCode::InvalidTime, "InvalidTime"),
-        (5, RefusalCode::InvalidRoot, "InvalidRoot"),
-        (6, RefusalCode::InvalidProof, "InvalidProof"),
-        (7, RefusalCode::Attenuation, "Attenuation"),
-        (8, RefusalCode::ActorMismatch, "ActorMismatch"),
-        (9, RefusalCode::RevokedMandate, "RevokedMandate"),
-        (10, RefusalCode::RevokedKey, "RevokedKey"),
-        (11, RefusalCode::InvalidAction, "InvalidAction"),
-        (12, RefusalCode::InvalidResourceKind, "InvalidResourceKind"),
-        (13, RefusalCode::InvalidResourceId, "InvalidResourceId"),
-        (
-            14,
-            RefusalCode::ActionOutsideMandate,
-            "ActionOutsideMandate",
-        ),
-        (
-            15,
-            RefusalCode::ResourceOutsideMandate,
-            "ResourceOutsideMandate",
-        ),
-        (
-            16,
-            RefusalCode::MissingPredicateFact,
-            "MissingPredicateFact",
-        ),
-        (
-            17,
-            RefusalCode::InvalidPredicateFactType,
-            "InvalidPredicateFactType",
-        ),
-        (
-            18,
-            RefusalCode::InvalidPredicateTimestamp,
-            "InvalidPredicateTimestamp",
-        ),
-        (19, RefusalCode::PredicateFailed, "PredicateFailed"),
-        (20, RefusalCode::CallCounterOverflow, "CallCounterOverflow"),
-        (21, RefusalCode::CallQuotaExhausted, "CallQuotaExhausted"),
-        (22, RefusalCode::InvalidSumLimit, "InvalidSumLimit"),
-        (23, RefusalCode::MissingSumFact, "MissingSumFact"),
-        (24, RefusalCode::InvalidSumFactType, "InvalidSumFactType"),
-        (25, RefusalCode::NegativeSumFact, "NegativeSumFact"),
-        (26, RefusalCode::NegativePriorSum, "NegativePriorSum"),
-        (27, RefusalCode::SumOverflow, "SumOverflow"),
-        (28, RefusalCode::SumQuotaExceeded, "SumQuotaExceeded"),
-    ];
 
     pub(crate) fn expected_code(code: RefusalCode) -> u8 {
         REFUSAL_TABLE

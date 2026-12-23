@@ -19,7 +19,7 @@ use crate::ast::{
 
 pub use decode::DefinitionError;
 pub use observation::{DuplicateObservation, ProfileFacts, ProfileObservation, Supplied};
-pub(crate) use validation::check_request;
+pub(crate) use validation::{check_request_vocabulary, check_required_facts};
 pub use validation::{
     preflight_profiled_drafts, resolve_profiled_chain, validate_profiled_grant, ProfileChainError,
     ProfileGrantError, ResolvedProfiledChain,
@@ -89,6 +89,10 @@ impl ProfileDigest {
         parse_sha256_digest(input)
             .map(Self)
             .map_err(|detail| ProfileDigestError { detail })
+    }
+
+    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 

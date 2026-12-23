@@ -13,6 +13,7 @@ use crate::gate::{
     verify_chain_structure, verify_draft_chain_structure, ActionRequest, ChainStructureError,
     VerifiedFacts, VerifiedMandate, CONTEXT_TIME,
 };
+use crate::receipt::evidence::EvidenceRecorder;
 
 use super::observation::{judge, Expected};
 use super::{
@@ -341,38 +342,19 @@ fn validate_predicate(
     Ok(())
 }
 
-/// Checks a syntactically valid request against the vocabulary, then every observation the chain
-/// requires, and projects the accepted scalars for the ordinary policy checks.
-pub(crate) fn check_request(
+/// Checks a syntactically valid request against the pinned vocabulary.
+pub(crate) fn check_request_vocabulary(
     resolved: &ResolvedProfiledChain<'_>,
     request: &ActionRequest,
-    facts: &ProfileFacts,
-    now: i64,
-) -> Result<VerifiedFacts, ProfileRefusal> {
-    check_request_vocabulary(resolved.definition, request).map_err(|code| ProfileRefusal {
+) -> Result<(), ProfileRefusal> {
+    judge_vocabulary(resolved.definition, request).map_err(|code| ProfileRefusal {
         code,
         hop: None,
         field: None,
-    })?;
-    let mut projected = VerifiedFacts::new();
-    for (field, hop) in required_fields(resolved.chain) {
-        let expected = Expected {
-            declared: &resolved.definition.facts[field],
-            request,
-            profile: resolved.reference.digest(),
-            now,
-        };
-        let value = judge(facts.items(field), &expected).map_err(|code| ProfileRefusal {
-            code,
-            hop: Some(hop),
-            field: Some(field.into()),
-        })?;
-        projected.insert(field, value);
-    }
-    Ok(projected)
+    })
 }
 
-fn check_request_vocabulary(
+fn judge_vocabulary(
     definition: &ProfileDefinition,
     request: &ActionRequest,
 ) -> Result<(), ProfileRefusalCode> {
@@ -391,6 +373,38 @@ fn check_request_vocabulary(
         return Err(ProfileRefusalCode::ResourceOutOfScope);
     }
     Ok(())
+}
+
+/// Records and judges everything supplied for each field the chain requires, up to the first
+/// refused one, and projects the agreed scalars for the ordinary policy checks.
+pub(crate) fn check_required_facts(
+    resolved: &ResolvedProfiledChain<'_>,
+    request: &ActionRequest,
+    facts: &ProfileFacts,
+    now: i64,
+    mut evidence: Option<&mut EvidenceRecorder>,
+) -> Result<VerifiedFacts, ProfileRefusal> {
+    let mut projected = VerifiedFacts::new();
+    for (field, hop) in required_fields(resolved.chain) {
+        let declared = &resolved.definition.facts[field];
+        let items = facts.items(field);
+        if let Some(evidence) = evidence.as_deref_mut() {
+            evidence.observe_supplied(field, items, declared.max_age_seconds);
+        }
+        let expected = Expected {
+            declared,
+            request,
+            profile: resolved.reference.digest(),
+            now,
+        };
+        let value = judge(items, &expected).map_err(|code| ProfileRefusal {
+            code,
+            hop: Some(hop),
+            field: Some(field.into()),
+        })?;
+        projected.insert(field, value);
+    }
+    Ok(projected)
 }
 
 /// Every field any hop reads, in ascending path order, with the earliest hop that reads it. The

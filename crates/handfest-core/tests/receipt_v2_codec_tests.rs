@@ -1390,6 +1390,12 @@ fn t006_all_five_display_contracts() {
     for (code, expected) in expected_codes {
         assert_eq!(code.to_string(), expected);
     }
+    // The wire table states the names of the codes that profiled decisions added.
+    let added = support::codes::REFUSAL_TABLE[expected_codes.len()..].iter();
+    assert_eq!(added.len(), 18);
+    for (byte, code, expected) in added {
+        assert_eq!(code.to_string(), *expected, "{byte}");
+    }
     for (field, expected) in [
         (ReceiptField::ActorScheme, "actor scheme"),
         (ReceiptField::ActorValue, "actor value"),

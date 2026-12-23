@@ -4,13 +4,15 @@
 use handfest_core::ast::{Decimal, HandfestAst, KeyId, MandateId, Scalar};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{
-    authorize_profiled, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof,
+    authorize_profiled, authorize_profiled_v2, refuse_before_observations, ActionRequest,
+    ProfiledDecisionV2, ProfiledInputs, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof,
     VerifiedMandate,
 };
 use handfest_core::profile::{
     resolve_profiled_chain, ProfileDigest, ProfileFacts, ProfileObservation, ProfileRef,
     ProfileRefusal, ProfileRefusalCode as Code, ProfileRegistry, ResolvedProfiledChain, Supplied,
 };
+use handfest_core::receipt::EvidenceBlinding;
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 
 pub(crate) const OPS: &str = r#"{
@@ -261,6 +263,32 @@ impl Case {
         assert!(decision.receipt.verify_hash());
         (decision.receipt.verdict, decision.refusal)
     }
+
+    fn with_inputs<T>(
+        &self,
+        decide: impl FnOnce(&ResolvedProfiledChain<'_>, &ProfiledInputs<'_>) -> T,
+    ) -> T {
+        let facts = self.facts();
+        let inputs = ProfiledInputs {
+            request: &self.request,
+            facts: &facts,
+            usage: &self.usage,
+            revocations: &self.revocations,
+            prev_receipt_hash: self.prev,
+            blinding: EvidenceBlinding::new(self.blinding),
+            now: self.now,
+        };
+        self.resolved(|resolved| decide(resolved, &inputs))
+    }
+
+    pub(crate) fn decide_v2(&self) -> ProfiledDecisionV2 {
+        self.with_inputs(authorize_profiled_v2)
+    }
+
+    /// The refusal that needs no observation, if there is one.
+    pub(crate) fn refuse_early(&self) -> Option<ProfiledDecisionV2> {
+        self.with_inputs(refuse_before_observations)
+    }
 }
 
 /// One expected refusal: reason, version 2 byte and position.
@@ -392,5 +420,51 @@ pub(crate) fn fact_defects() -> Vec<Defect> {
     let mut out = placed(early, Some(0), Some("m.size"));
     out.extend(placed(value, Some(0), Some("m.name")));
     out.extend(placed(late, Some(0), Some("m.size")));
+    out
+}
+
+/// Signed-term refusals a built mandate can reach. `m.size` fails at the root, all others at the
+/// child, whose checks are the two predicates, the calls and the sum.
+pub(crate) fn signed_defects() -> Vec<Defect> {
+    let control = Case::control;
+    let calls = |used| {
+        let mut case = control();
+        let id = case.id(1);
+        case.usage.set_calls(id, used);
+        case
+    };
+    let sum = |delta: &str, used: Decimal| {
+        let bare = control().without("a.amount");
+        let mut case = bare.seen("a.amount", usd(delta), "billing");
+        let id = case.id(1);
+        case.usage.set_sum(id, "USD", "a.amount", used);
+        case
+    };
+    let dec = |text: &str| Decimal::parse(text).unwrap();
+    let largest = Decimal::new(i128::MAX, 3).unwrap();
+    let archive = control().asking("mail.archive", "mailbox", "org/a");
+    let other = control().asking("mail.send", "mailbox", "org/b");
+    let narrowed = vec![
+        ("action not allowed", Code::ActionNotAllowed, 14, archive),
+        ("resource not matched", Code::ResourceNotMatched, 15, other),
+    ];
+    let large = control().alter("m.size", |seen| seen.value = size(65));
+    let failed = vec![("predicate failed", Code::PredicateFailed, 19, large)];
+    let counted = vec![
+        ("calls overflow", Code::CallsOverflow, 20, calls(u64::MAX)),
+        ("calls exhausted", Code::CallsExhausted, 21, calls(3)),
+    ];
+    let (delta, usage) = (sum("-0.01", Decimal::ZERO), sum("1.50", dec("-0.01")));
+    let (overflow, exceeded) = (sum("1.50", largest), sum("1.50", dec("7.51")));
+    let summed = vec![
+        ("negative delta", Code::SumNegativeDelta, 25, delta),
+        ("negative usage", Code::SumNegativeUsage, 26, usage),
+        ("sum overflow", Code::SumOverflow, 27, overflow),
+        ("sum exceeded", Code::SumExceeded, 28, exceeded),
+    ];
+    let mut out = placed(narrowed, Some(1), None);
+    out.extend(placed(failed, Some(0), Some("m.size")));
+    out.extend(placed(counted, Some(1), None));
+    out.extend(placed(summed, Some(1), Some("a.amount")));
     out
 }

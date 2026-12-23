@@ -20,11 +20,11 @@ use crate::gate_format::{
 };
 use crate::lattice::{subsumes_with_parent_id, NarrowError};
 use crate::profile::{
-    check_request, ProfileFacts, ProfileRefusal, ProfileRefusalCode, ResolvedProfiledChain,
-    PROFILE_CONTEXT_REQUIRED,
+    check_request_vocabulary, check_required_facts, ProfileFacts, ProfileRefusal,
+    ProfileRefusalCode, ResolvedProfiledChain, PROFILE_CONTEXT_REQUIRED,
 };
 use crate::receipt::codec::ChargeAccumulator;
-use crate::receipt::evidence::EvidenceRecorder;
+use crate::receipt::evidence::{EvidenceBlinding, EvidenceRecorder};
 use crate::receipt::EvaluatedRefusalCode;
 use crate::revocation::{
     check_chain_revocations_observed, ActiveRevocationDeny, RevocationSnapshot,
@@ -107,7 +107,8 @@ impl EvalSink for V2Sink<'_> {
 
 /// Denial of a profile-aware decision.
 pub(crate) struct ProfiledDenial {
-    /// Complete receipt reason: the ordinary text of a precondition, or exactly the refusal code.
+    pub(crate) code: EvaluatedRefusalCode,
+    /// Complete version 1 reason: the ordinary text of a precondition, or exactly the refusal code.
     pub(crate) reason: String,
     pub(crate) refusal: Option<ProfileRefusal>,
 }
@@ -115,27 +116,37 @@ pub(crate) struct ProfiledDenial {
 impl From<ProfileRefusal> for ProfiledDenial {
     fn from(refusal: ProfileRefusal) -> Self {
         Self {
+            code: refusal.code.to_v2_refusal_code(),
             reason: refusal.to_string(),
             refusal: Some(refusal),
         }
     }
 }
 
-struct ProfiledSink;
+/// What a version 2 profile-aware decision records beside its outcome.
+pub(crate) struct ProfiledRecording<'a> {
+    pub(crate) evidence: &'a mut EvidenceRecorder,
+    pub(crate) charges: &'a mut ChargeAccumulator,
+    pub(crate) blinding: EvidenceBlinding,
+}
 
-impl EvalSink for ProfiledSink {
+/// Collector of both profile-aware decisions. A version 1 decision has no recording.
+pub(crate) struct ProfiledSink<'a>(pub(crate) Option<ProfiledRecording<'a>>);
+
+impl EvalSink for ProfiledSink<'_> {
     type Failure = ProfiledDenial;
 
     fn evidence(&mut self) -> Option<&mut EvidenceRecorder> {
-        None
+        self.0.as_mut().map(|recording| &mut *recording.evidence)
     }
 
     fn charges(&mut self) -> Option<&mut ChargeAccumulator> {
-        None
+        self.0.as_mut().map(|recording| &mut *recording.charges)
     }
 
-    fn fail(&self, _code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure {
+    fn fail(&self, code: EvaluatedRefusalCode, reason: impl FnOnce() -> String) -> Self::Failure {
         ProfiledDenial {
+            code,
             reason: reason(),
             refusal: None,
         }
@@ -184,22 +195,47 @@ pub(crate) fn evaluate_decision<S: EvalSink>(
     (chain_ids, outcome)
 }
 
+/// First stage of a profile-aware decision: every check that precedes the observations. Reads
+/// neither facts nor usage.
+///
+/// The profile digest and the blinding value enter the evidence only once the request's syntax
+/// has passed.
+pub(crate) fn check_before_observations(
+    resolved: &ResolvedProfiledChain<'_>,
+    ctx: &EvalContext<'_>,
+    sink: &mut ProfiledSink<'_>,
+) -> Result<(), ProfiledDenial> {
+    let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
+    if let Some(evidence) = sink.evidence() {
+        for (hop, id) in chain_ids.iter().enumerate() {
+            evidence.observe_mandate_id(hop, *id);
+        }
+    }
+    check_runtime_and_revocations(chain, chain_ids, ctx, sink)?;
+    validate_request_fields(ctx.request, sink)?;
+    if let Some(recording) = &mut sink.0 {
+        let evidence = &mut recording.evidence;
+        evidence.observe_profile(resolved.reference().digest());
+        evidence.observe_blinding(recording.blinding);
+    }
+    Ok(check_request_vocabulary(resolved, ctx.request)?)
+}
+
 /// Evaluates `resolved` against its pinned vocabulary. `ctx.facts` is ignored: the policy checks
 /// see only the values projected from accepted `facts`.
 pub(crate) fn evaluate_profiled(
     resolved: &ResolvedProfiledChain<'_>,
     ctx: &EvalContext<'_>,
     facts: &ProfileFacts,
+    sink: &mut ProfiledSink<'_>,
 ) -> Result<(), ProfiledDenial> {
-    let (chain, chain_ids) = (resolved.chain(), resolved.chain_ids());
-    check_runtime_and_revocations(chain, chain_ids, ctx, &mut ProfiledSink)?;
-    validate_request_fields(ctx.request, &mut ProfiledSink)?;
-    let projected = check_request(resolved, ctx.request, facts, ctx.now)?;
+    check_before_observations(resolved, ctx, sink)?;
+    let projected = check_required_facts(resolved, ctx.request, facts, ctx.now, sink.evidence())?;
     let ctx = EvalContext {
         facts: &projected,
         ..*ctx
     };
-    evaluate_policy(chain, chain_ids, &ctx, &mut ProfiledSink)
+    evaluate_policy(resolved.chain(), resolved.chain_ids(), &ctx, sink)
 }
 
 /// Evaluates a chain without trusted profile context, so any profiled hop is refused before the
