@@ -436,7 +436,24 @@ grep -i -A 12 'security warning' "$work/source/p256-0.13.2/README.md"
 
 All results here are `internal`: runs by the project of its own tests. They are not a review or an audit. They come from Linux x86_64 with Rust 1.98.0 and an offline Cargo cache.
 
-The first table was observed on 23 December 2026 at `ced8b84029b66ab2b0885eb7e38c3f9b25a3f531`. Later commits of this story change only this record.
+The first table was observed on 23 December 2026 at `9c56a8d761ad9446d230c5c64b1d7d3500dacb68`, which holds the compared revision and this story's runner, tests and packet. Later commits of this story change only this record and the task marks.
+
+| Check | Umask | Temporary files | Result |
+| --- | --- | --- | --- |
+| `cargo fmt --all -- --check` | 0077 | not used | Passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0077 | on disk | Passed |
+| `cargo test --workspace --locked` | 0022, then 0002 | in memory | Passed once each, 1109 tests |
+| `cargo test --locked -p handfest-cli --features witness-ots` | 0077 | in memory | Passed, 113 tests |
+| `python3 scripts/check-review-packet.py` | 0022, then 0002 | in memory | Exit 0 each time, `passed=10 failed=0 not_verified=5` |
+| `python3 scripts/test-review-packet.py` | 0022, then 0002 | in memory | Passed each time, 37 tests |
+
+No check failed at this revision, so no rerun replaces a failure. The packet's clone and checkout steps were also followed in a new directory against the local repository. The runner passed there, and so did each offline block run by hand. The workspace tests were not run on disk at this revision.
+
+### Results at the earlier basis
+
+These runs are history. They come from revisions of this story on the earlier basis, before `main` changed the workspace, and say nothing about the present content.
+
+The next table was observed on 23 December 2026 at `ced8b84029b66ab2b0885eb7e38c3f9b25a3f531`.
 
 | Check | Umask | Temporary files | Result |
 | --- | --- | --- | --- |
@@ -449,7 +466,7 @@ The first table was observed on 23 December 2026 at `ced8b84029b66ab2b0885eb7e38
 | `python3 scripts/check-review-packet.py` | 0022, then 0002 | on disk | Exit 0 each time, `passed=8 failed=0 not_verified=5` |
 | `python3 scripts/test-review-packet.py` | 0022, then 0002 | on disk | Passed each time, 29 tests |
 
-The second table holds the earlier workspace test runs: at `62e03cfc2509e311d750a784ed807ef58c3d43c3` on 22 December 2026 and at `5e196c80fcaa1a77886100e5b68a86a12cb18c38` on 23 December 2026. The Rust sources, manifests and lockfile are the same at all three revisions.
+The last table holds the workspace test runs before that: at `62e03cfc2509e311d750a784ed807ef58c3d43c3` on 22 December 2026 and at `5e196c80fcaa1a77886100e5b68a86a12cb18c38` on 23 December 2026. The Rust sources, manifests and lockfile are the same at these three revisions.
 
 | Check and revision | Umask | Temporary files | Result |
 | --- | --- | --- | --- |
@@ -460,10 +477,12 @@ The second table holds the earlier workspace test runs: at `62e03cfc2509e311d750
 | `cargo test --workspace --locked --no-fail-fast` at `5e196c8` | 0022, then 0002 | on disk | Passed once each, 963 tests |
 | `cargo test --workspace --locked` at `5e196c8` | 0022, then 0002 | in memory | Passed once each, 963 tests |
 
-* **The three failures stand.** No pass on disk replaces them, because nothing that could fix the tests changed. For temporary files on disk, the requirement that the workspace tests pass under umask 0022 and 0002 is not reliably met under either.
+### Limits of these results
+
+* **The three failures stand.** No pass replaces them. HF-910 is not merged, so nothing here shows that the ledger defect is fixed. For temporary files on disk, the requirement that the workspace tests pass under umask 0022 and 0002 was not reliably met under either.
 * **The umask is not the likely cause.** On 22 December `cargo test --locked -p handfest-ledger --no-fail-fast` ran eight times on disk under each umask, in turn. Two of eight runs failed under 0022 and two of eight under 0002, always in one of the four ledger tests that the [HF-105 record](p256-conformance.md#failed-attempts) lists. This story changes nothing in `handfest-ledger`.
 * **In-memory runs say nothing about slow disks.** The defect is open and belongs to HF-910.
-* **Not run.** The five network blocks of the packet against their real sources, every library item of the [evaluation](#library-evaluation), `cargo deny check advisories` against a current database, and any test on another platform.
+* **Not run at the compared revision.** The workspace tests with temporary files on disk, the five network blocks of the packet against their real sources, every library item of the [evaluation](#library-evaluation), `cargo deny check advisories` against a current database, and any test on another platform.
 
 The two [baselines](#baselines) and the release-mode tests in the [packet](p256-review-packet.md#environment) are internal results too.
 
