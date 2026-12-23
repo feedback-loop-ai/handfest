@@ -1,0 +1,235 @@
+# Domain profile delivery record
+
+HF-201 lets a mandate pin a versioned domain vocabulary. The [guide](../guides/domain-profiles.md) describes its use. This record holds what was observed on the merged tree, what stays uncovered and what is still unverified.
+
+| Revision | Full SHA |
+| --- | --- |
+| Compatibility baseline, HF-905 | `fb754e0f003d5d3eb3245dfddefac0175f2a6125` |
+| Delivery base, main | `dbc2824a124df42f990b80e2edd42c78339e1576` |
+| Production code and packet content | `a5fadd82627fe6b41a3dfe00aec59f7898008591` |
+| Measured revision | `8f6458452b28ba2489f82da699db14a112f415a0` |
+
+Main was merged into HF-201 in `9a5a308` and `c8a635d`. Every result was observed on 23 December 2026 at the measured revision unless its row names another. Between the production and measured revisions only tests, the replay driver and the two P-256 documents changed. Later commits may change only this file and the task marks. The results are the implementer's. Independent review and verification had not run when this was written.
+
+## Result
+
+| Criterion | Outcome | Shown by |
+| --- | --- | --- |
+| SC-001 | Met | `checked_in_examples_authenticate_resolve_and_decide_offline`, `an_altered_binding_fails_at_the_anchor`, `checked_in_examples_format_sign_and_verify_with_their_exact_pin` |
+| SC-002 | Met | `registry_resolves_only_the_exact_pinned_revision`, `every_stale_property_fails_its_pin_and_the_original_bytes_still_resolve`, `registry_checks_duplicates_then_digests_then_bodies_and_publishes_nothing_on_failure`, `a_catalog_is_accepted_or_refused_as_a_whole` |
+| SC-003 | Met | `concrete_requests_must_use_the_declared_vocabulary`, `required_observations_need_trust_producer_value_type_and_unit`, `every_grant_term_must_fit_the_pinned_vocabulary` |
+| SC-004 | Met | `links_require_the_same_pin_id_digest_and_presence`, `each_link_checks_budget_then_pin_then_terms_and_links_run_root_first`, `authentic_delegation_keeps_one_pin_and_narrows_every_term` |
+| SC-005 | Met | [Both replays](#replays), the five filters on both revisions, the write and winner observations, and the workspace gates |
+| SC-006 | Met | The 63 tests of the `domain_profile_migration` target, and the system-call observation of a three-hop release |
+| SC-007 | Met | [Entry points](#entry-points) |
+| SC-008 | Met | [Coverage](#coverage-of-changed-code) and [mutations](#mutations) |
+| SC-009 | Every row observed. One change of meaning needs independent review | [Integration rechecks](#integration-rechecks) |
+
+The tests named for SC-001 to SC-004 run in the workspace gates. These commands run their suites alone. The [quickstart](../../specs/074-hf-201/quickstart.md) has the commands of the other criteria.
+
+```bash
+cargo test --locked --offline -p handfest-core --test domain_profile_tests --test domain_profile_gate_tests
+cargo test --locked --offline -p handfest-pep --test domain_profile_delivery_tests
+cargo test --locked --offline -p handfest-cli --test domain_profile_cli_tests --test domain_profile_migration
+```
+
+## Workspace gates
+
+All commands ran with `--locked --offline`, rustc 1.98.0 and temporary files in memory. Each exited 0. No test failed or was ignored.
+
+| Command | Tests passed |
+| --- | --- |
+| `cargo fmt --all -- --check` | |
+| `cargo clippy --workspace --all-targets -- -D warnings`, default and `--all-features` | |
+| `cargo clippy -p handfest-core --all-targets --no-default-features -- -D warnings` | |
+| `cargo check -p handfest-core --no-default-features`, native and `thumbv7em-none-eabihf` | |
+| `cargo test --workspace` | 1265 |
+| `cargo test --workspace --all-features` | 1278 |
+| `cargo test -p handfest-core --no-default-features` | 268 |
+| `cargo test -p handfest-ledger --features witness-ots` | 201 |
+| `cargo test -p handfest-cli --features witness-ots` | 204 |
+| `bash plugins/tests/test-hooks.sh` | 34 |
+
+A source copy without Git history or an old binary passed four profile suites, two in `handfest-pep` and two in `handfest-cli`. A checkout with `core.autocrlf` kept the four example files byte for byte. Removing any one of the four rules in `docs/examples/domain-profiles/.gitattributes` made the check of that file fail.
+
+## Entry points
+
+No trial loads a definition. Chains have three hops, valid signatures and the same terms, and differ only in which hops pin the profile. "Mismatch 0→1" stands for `hop 0 -> 1: attenuation check failed: profile mismatch: ...`, the first broken link. The daemon, `sign` and `request` take one draft instead of a chain.
+
+| Entry point | Pinned | Refusal | No effect | Unprofiled control |
+| --- | --- | --- | --- | --- |
+| Core `authorize`, `authorize_with_revocations` | all | `profile_context_required` | Usage input unchanged | Permit |
+| Core `authorize`, `authorize_with_revocations` | root | mismatch 0→1, parent pinned | Usage input unchanged | Permit |
+| Core `authorize`, `authorize_with_revocations` | middle | mismatch 0→1, child pinned | Usage input unchanged | Permit |
+| Core `authorize`, `authorize_with_revocations` | leaf | mismatch 1→2, child pinned | Usage input unchanged | Permit |
+| Core `authorize_v2`, `authorize_v2_with_revocations` | all | `InvalidMandate` | No charges, receipt round trips | Permit, 3 charges |
+| Core `authorize_v2`, `authorize_v2_with_revocations` | root | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
+| Core `authorize_v2`, `authorize_v2_with_revocations` | middle | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
+| Core `authorize_v2`, `authorize_v2_with_revocations` | leaf | `Attenuation` | No charges, receipt round trips | Permit, 3 charges |
+| Ledger `evaluate_and_record`, `evaluate_and_record_with_revocations`, plain and anchored | all | `profile_context_required` | One denial receipt, no quota row, no anchor | Permit with quota rows, one anchor when anchored |
+| Ledger `evaluate_and_record`, `evaluate_and_record_with_revocations`, plain and anchored | root | mismatch 0→1, parent pinned | One denial receipt, no quota row, no anchor | Permit with quota rows, one anchor when anchored |
+| Ledger `evaluate_and_record`, `evaluate_and_record_with_revocations`, plain and anchored | middle | mismatch 0→1, child pinned | One denial receipt, no quota row, no anchor | Permit with quota rows, one anchor when anchored |
+| Ledger `evaluate_and_record`, `evaluate_and_record_with_revocations`, plain and anchored | leaf | mismatch 1→2, child pinned | One denial receipt, no quota row, no anchor | Permit with quota rows, one anchor when anchored |
+| Ledger `record_denial_with_revocations`, plain and anchored | all | The caller's reason | One receipt, no quota row, no anchor | Denied with the caller's reason |
+| Ledger `record_denial_with_revocations`, plain and anchored | root | mismatch 0→1, parent pinned | One receipt, no quota row, no anchor | Denied with the caller's reason |
+| Ledger `record_denial_with_revocations`, plain and anchored | middle | mismatch 0→1, child pinned | One receipt, no quota row, no anchor | Denied with the caller's reason |
+| Ledger `record_denial_with_revocations`, plain and anchored | leaf | mismatch 1→2, child pinned | One receipt, no quota row, no anchor | Denied with the caller's reason |
+| PEP `verify_mandate_chain`, `verify_mandate_chain_with`, `validate_verified_chain` | all | `ProfileContextRequired` at hop 0 | No chain returned | Chain of 3 loads |
+| PEP `verify_mandate_chain`, `verify_mandate_chain_with`, `validate_verified_chain` | root | mismatch 0→1, parent pinned | No chain returned | Chain of 3 loads |
+| PEP `verify_mandate_chain`, `verify_mandate_chain_with`, `validate_verified_chain` | middle | mismatch 0→1, child pinned | No chain returned | Chain of 3 loads |
+| PEP `verify_mandate_chain`, `verify_mandate_chain_with`, `validate_verified_chain` | leaf | mismatch 1→2, child pinned | No chain returned | Chain of 3 loads |
+| PEP `GateEngine::new`, `replace_verified_chain` | all | `ProfileContextRequired` at hop 0 | No engine, or the previous chain stays | Engine permits |
+| PEP `GateEngine::new`, `replace_verified_chain` | root | mismatch 0→1, parent pinned | No engine, or the previous chain stays | Engine permits |
+| PEP `GateEngine::new`, `replace_verified_chain` | middle | mismatch 0→1, child pinned | No engine, or the previous chain stays | Engine permits |
+| PEP `GateEngine::new`, `replace_verified_chain` | leaf | mismatch 1→2, child pinned | No engine, or the previous chain stays | Engine permits |
+| MCP `McpProxy::new`, `from_chain_files` | all | `ProfileContextRequired` at hop 0 | No proxy, no receipt | Call forwarded |
+| MCP `McpProxy::new`, `from_chain_files` | root | mismatch 0→1, parent pinned | No proxy, no receipt | Call forwarded |
+| MCP `McpProxy::new`, `from_chain_files` | middle | mismatch 0→1, child pinned | No proxy, no receipt | Call forwarded |
+| MCP `McpProxy::new`, `from_chain_files` | leaf | mismatch 1→2, child pinned | No proxy, no receipt | Call forwarded |
+| MCP reload before `tools/call` and `tools/list` | all | `profile_context_required` | Nothing forwarded. `tools/call` leaves one denial receipt without chain IDs | Both forwarded |
+| MCP reload before `tools/call` and `tools/list` | root | mismatch 0→1, parent pinned | Nothing forwarded. `tools/call` leaves one denial receipt without chain IDs | Both forwarded |
+| MCP reload before `tools/call` and `tools/list` | middle | mismatch 0→1, child pinned | Nothing forwarded. `tools/call` leaves one denial receipt without chain IDs | Both forwarded |
+| MCP reload before `tools/call` and `tools/list` | leaf | mismatch 1→2, child pinned | Nothing forwarded. `tools/call` leaves one denial receipt without chain IDs | Both forwarded |
+| `handfest-mcp` binary | all | `profile_context_required` | Exit 1 `chain_invalid`, upstream not spawned, no receipt | Upstream spawned |
+| `handfest-mcp` binary | root | mismatch 0→1, parent pinned | Exit 1 `chain_invalid`, upstream not spawned, no receipt | Upstream spawned |
+| `handfest-mcp` binary | middle | mismatch 0→1, child pinned | Exit 1 `chain_invalid`, upstream not spawned, no receipt | Upstream spawned |
+| `handfest-mcp` binary | leaf | mismatch 1→2, child pinned | Exit 1 `chain_invalid`, upstream not spawned, no receipt | Upstream spawned |
+| `handfest-exec` binary | all | `profile_context_required` | Exit 1 `chain_invalid`, command not run, no ledger file | Command ran, one permit receipt |
+| `handfest-exec` binary | root | mismatch 0→1, parent pinned | Exit 1 `chain_invalid`, command not run, no ledger file | Command ran, one permit receipt |
+| `handfest-exec` binary | middle | mismatch 0→1, child pinned | Exit 1 `chain_invalid`, command not run, no ledger file | Command ran, one permit receipt |
+| `handfest-exec` binary | leaf | mismatch 1→2, child pinned | Exit 1 `chain_invalid`, command not run, no ledger file | Command ran, one permit receipt |
+| `HttpProxy::new` | all | `ProfileContextRequired` at hop 0 | No request sent | One request, status 200 |
+| `HttpProxy::new` | root | mismatch 0→1, parent pinned | No request sent | One request, status 200 |
+| `HttpProxy::new` | middle | mismatch 0→1, child pinned | No request sent | One request, status 200 |
+| `HttpProxy::new` | leaf | mismatch 1→2, child pinned | No request sent | One request, status 200 |
+| `handfest-http` binary | all | `profile_context_required` | Exit 1 `chain_invalid` before listening, no ledger file | Listens |
+| `handfest-http` binary | root | mismatch 0→1, parent pinned | Exit 1 `chain_invalid` before listening, no ledger file | Listens |
+| `handfest-http` binary | middle | mismatch 0→1, child pinned | Exit 1 `chain_invalid` before listening, no ledger file | Listens |
+| `handfest-http` binary | leaf | mismatch 1→2, child pinned | Exit 1 `chain_invalid` before listening, no ledger file | Listens |
+| CLI `check --witness none` | all | `profile_context_required` | One denial receipt, no quota row | Permit |
+| CLI `check --witness none` | root | mismatch 0→1, parent pinned | One denial receipt, no quota row | Permit |
+| CLI `check --witness none` | middle | mismatch 0→1, child pinned | One denial receipt, no quota row | Permit |
+| CLI `check --witness none` | leaf | mismatch 1→2, child pinned | One denial receipt, no quota row | Permit |
+| CLI `check --witness ots` | all | `profile_context_required` | One denial receipt, no quota row, no `ots` call | Reaches the missing `ots` program, commits nothing |
+| CLI `check --witness ots` | root | mismatch 0→1, parent pinned | One denial receipt, no quota row, no `ots` call | Reaches the missing `ots` program, commits nothing |
+| CLI `check --witness ots` | middle | mismatch 0→1, child pinned | One denial receipt, no quota row, no `ots` call | Reaches the missing `ots` program, commits nothing |
+| CLI `check --witness ots` | leaf | mismatch 1→2, child pinned | One denial receipt, no quota row, no `ots` call | Reaches the missing `ots` program, commits nothing |
+| CLI `verify` without `--profile` | all | `profile_context_required` | Exit 1, empty standard output | `verified`, 3 hops |
+| CLI `verify` without `--profile` | root | `profile_mismatch` | Exit 1, empty standard output | `verified`, 3 hops |
+| CLI `verify` without `--profile` | middle | `profile_mismatch` | Exit 1, empty standard output | `verified`, 3 hops |
+| CLI `verify` without `--profile` | leaf | `profile_mismatch` | Exit 1, empty standard output | `verified`, 3 hops |
+| CLI `sign` without `--profile` | draft without `PARENT` | `profile_context_required`, also when the key file is missing | No output file, no signer resolved | Envelope written |
+| CLI `sign` without `--profile` | draft with `PARENT` | `profile_context_required`, also when the key file is missing | No output file, no signer resolved | Envelope written |
+| Approval daemon | draft without `PARENT` | `invalid_mandate`, `profile_context_required` | No prompt, no signature | One prompt, one signature |
+| Approval daemon | draft with `PARENT` | `invalid_mandate`, `profile_context_required` | No prompt, no signature | One prompt, one signature |
+| CLI `request` | draft without `PARENT` | The daemon's refusal | No output file, no prompt or signature | Envelope written |
+| CLI `request` | draft with `PARENT` | The daemon's refusal | No output file, no prompt or signature | Envelope written |
+
+The trials are in the `domain_profile_*` suites of each crate and in the approver's `daemon_tests.rs`. In disposable copies, removing one guard at a time made these trials fail:
+
+| Guard removed | Trials that failed |
+| --- | --- |
+| First profiled hop in `evaluate_chain` | Core, ledger, CLI `check` and witnessed `check` |
+| First profiled hop in `verify_legacy_chain_structure` | PEP, MCP, exec and HTTP |
+| Daemon refusal | `profiled_drafts_are_refused_before_the_prompt_and_unprofiled_ones_still_sign`, `approval_requests_for_profiled_drafts_leave_no_envelope` |
+| Missing definition in CLI `verify`, in `sign` and in both | The matching CLI refusal trial and tests in `profile_dispatch_tests.rs` |
+
+`record_denial_with_revocations` always denies, so its trial depends on no profile guard. It fails when the runtime chain check is ignored or no receipt is written.
+
+## Integration rechecks
+
+Row names follow the [plan](../../specs/074-hf-201/plan.md#rechecks-on-the-merged-tree), with separate rows for the ledger audit and signing in place. The revision is `8f6458452b28ba2489f82da699db14a112f415a0` unless the row names another.
+
+| Row | Command or source read | Result |
+| --- | --- | --- |
+| Shared gate | Entry-point trials, workspace gates, read of core `gate/evaluation.rs` | Main's shared evaluation and the profile checks are both present. A profiled hop is refused after the runtime and revocation checks and before the request is read. File lengths: `gate.rs` 548, `evaluation.rs` 582, `gate_errors.rs` 301, `lib.rs` 67 |
+| Receipt and ledger formats | `the_versioned_receipt_gate_refuses_profiled_grants_and_charges_nothing`, read of core `receipt/evidence.rs` and the ledger sources | The profiled denial round trips with no charges. Its evidence digest covers the chain IDs and the runtime and revocation observations. It does not cover the request's action or resource, facts or quotas. The ledger has one `INSERT INTO receipts` and no version 2 path |
+| Ledger audit | Ledger entry-point trials, and the two refusals of an unexpected call row and sum row in the ledger's `revocation_tests.rs` | The audit still refuses a quota row whose mandate has no permit. The schema still has two quota tables |
+| HF-109's defensive code statement | `grep -rn InvalidMandate` over crates, specs and docs | No test or consumer relies on the code being unreachable. The HF-109 contract still implies that an honest gate never emits it, which is false here. The [receipt reference](decision-receipts.md) states the current behavior. This change of meaning needs independent review |
+| Revocation selection | `profiled_decisions_use_the_earliest_admitted_revocation_from_insert_and_merge`, the ledger's `duplicate_cutoffs` tests, winner observations | The earliest cutoff wins, and the incumbent stays on a tie. Comparisons of retained records also compare `has_evidence_attachment()` |
+| SC-005 names and counts | The five quickstart filters and the write observer, on `fb754e0f003d5d3eb3245dfddefac0175f2a6125` and on this revision | One test per filter, all passed. A denial writes one `receipts` row and no quota row. The observer reports a rewritten call or sum row when one is forced |
+| Verified records on profiled grants | `verified_evidence_on_a_profiled_grant_does_not_supply_profile_context` | A profiled grant with verified evidence is still refused, with `profile_context_required` or, in version 2, `InvalidMandate` |
+| Migration operands and anchors | `a_source_with_verified_evidence_is_refused_before_any_signature`, `Bench::released` in the migration suite | A source with evidence stops with `signer mismatch at hop 0` and no signing call. No released envelope carries evidence |
+| Signing in place | Read of `handfest-cli/src/sign.rs`, system-call observation of a release | Signing uses `fs::write` on the existing file. The only rename in the release was the final one of the directory |
+| `verify` and revocation loaders | Comparison of the 11 old format strings with the sources, `dbc2824` replay, `legacy_commands_reproduce_the_frozen_baseline_whatever_the_catalog`, `one_invalid_revocation_discards_the_whole_collection` | Each text has a replacement, and every compared output is equal. The old "failed to hash mandate" text of `verify` has no reachable case |
+| Paths, tests and line links | `git diff --name-only` from `dbc2824` against `repos.yaml`, `git ls-files -s`, comparison of test names | 91 changed paths, none unlisted, before this file was added. This file is listed. No symbolic link. No test function of `dbc2824` is missing. Two SSH tests of `48ec459` are gone because `33d1e71` replaced them. `main_tests.rs` declares both split test modules |
+| Toolchain and dependencies | `cargo +1.89.0 check --workspace --all-targets --all-features --locked --offline`, read of rusqlite 0.41.1 `src/hooks/mod.rs` | The build passed. `update_hook` takes `&mut self` and returns a `Result`, and the observer was built for that. Versions are under [replays](#replays) |
+| Merge commits | `git show --remerge-diff` for `9a5a308` and `c8a635d`, read of the resolved sources | No defect found. `c8a635d` has no manual resolution |
+| Reviewed set of HF-106 | `cargo test --release -p handfest-anchors`, `check-review-packet.py`, `test-review-packet.py` | Before the reissue exactly the seven files of this story failed. The [packet](p256-review-packet.md) now names `a5fadd82627fe6b41a3dfe00aec59f7898008591`, where 212 release tests passed. At `3dccd7d5753a3676fc91c37f7ef03886907fb0c8` the runner gave `passed=10 failed=0 not_verified=5` and its 37 tests passed |
+
+## Replays
+
+`replay_hf201_legacy.py` compared 255 results of the old and new binaries against each base and reported `equal` both times. The two runs are separate evidence, and neither replaces the other. All binaries were built with rustc 1.98.0.
+
+| Checkout | rusqlite | libsqlite3-sys | serde_json |
+| --- | --- | --- | --- |
+| `fb754e0` | 0.32.1 | 0.30.1 | 1.0.154 |
+| `dbc2824` | 0.41.1 | 0.39.1 | 1.0.157 |
+| `8f64584` | 0.41.1 | 0.39.1 | 1.0.157 |
+
+Before running any binary, the driver refused each altered build record, a stale candidate and a base other than the two named ones. The third base was tried at `a5fadd8`.
+
+## Coverage of changed code
+
+The measurement counts the production lines and branch arms that HF-201 added or changed since `dbc2824a124df42f990b80e2edd42c78339e1576`, merge resolutions included. It used nightly-2026-10-22 with a default pass, an all-feature pass and real runs of the walkthrough. Every changed production file has a coverage record.
+
+| | Changed | Uncovered |
+| --- | --- | --- |
+| Lines | 2456 | 11 |
+| Branch arms | 304 | 2 |
+
+| File | Line | Kind | Reason |
+| --- | --- | --- | --- |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 111 | line | The insert that would fail here gets only records whose anchor just verified them, and that check covers everything the insert checks. |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 112 | line | It wraps the error of the same insert, which cannot fail for a verified record. |
+| [src/verify.rs](../../crates/handfest-cli/src/verify.rs) | 113 | line | It returns the error of the same insert, which cannot fail for a verified record. |
+| [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 165 | line | Mandate validation refuses an empty `IN` set, so no built mandate reaches this refusal. |
+| [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 166 | line | It passes the term of the same refusal, which needs an empty `IN` set. |
+| [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 167 | line | It passes the version 2 code of the same refusal, which needs an empty `IN` set. |
+| [evaluation/predicate.rs](../../crates/handfest-core/src/gate/evaluation/predicate.rs) | 168 | line | It formats the text of the same refusal, which needs an empty `IN` set. |
+| [evaluation/quota.rs](../../crates/handfest-core/src/gate/evaluation/quota.rs) | 89 | line | Mandate validation refuses a negative sum bound, so no built mandate reaches this refusal. |
+| [evaluation/quota.rs](../../crates/handfest-core/src/gate/evaluation/quota.rs) | 90 | line | It passes the profile code of the same refusal, which needs a negative bound. |
+| [evaluation/quota.rs](../../crates/handfest-core/src/gate/evaluation/quota.rs) | 91 | line | It passes the version 2 code of the same refusal, which needs a negative bound. |
+| [evaluation/quota.rs](../../crates/handfest-core/src/gate/evaluation/quota.rs) | 92 | line | It formats the text of the same refusal, which needs a negative bound. |
+| [walkthrough/capture.rs](../../crates/handfest-cli/examples/domain_profile_migration/walkthrough/capture.rs) | 142 | arm (1,2) | Only another process that replaces the new directory between its opening and the comparison of its name takes this arm, and the design allows no hook there. |
+| [walkthrough/release.rs](../../crates/handfest-cli/examples/domain_profile_migration/walkthrough/release.rs) | 46 | arm (0,0) | Only another process that replaces the output parent between its opening and the comparison of its name takes this arm, and the design allows no hook there. |
+
+Of 3089 compiler regions on changed lines, 57 did not run. Apart from the lines above, most are the error exits of `?` on file calls that did not fail. SC-008 counts lines and arms, so they are not itemized here.
+
+Older gaps in untouched code are a separate story after v0.2. They are not part of this change and are not a waived finding.
+
+## Mutations
+
+Each edit removed or changed one guard in a disposable copy with the production code of `a5fadd8`. An edit is killed when a named test fails.
+
+| Set | Edits | Killed |
+| --- | --- | --- |
+| Full set | 258 | 254 |
+| Guard removals for the entry points | 6 | 6 |
+| Added for changed and new checks | 20 | 19 |
+
+The five edits that survived:
+
+- Two aimed at code that the merge had moved. Rewritten for the new place, both were killed by `old_and_new_grants_keep_separate_histories_and_share_their_keys`.
+- Accepting a link as the output parent changes nothing alone, because the comparison of the opened directory with its name refuses a link too. Removing both checks is killed by `an_unsuitable_private_parent_is_refused_before_any_input_is_read`.
+- Skipping the signer comparison of a source changes nothing alone, because the proof comparison of the same hop covers it. Removing both is killed by `a_source_with_verified_evidence_is_refused_before_any_signature`.
+- Giving ties to the later record survived in the ledger fixture, which has no ties. Core and dispatch tests kill the same edit.
+
+## Limits
+
+- Until HF-202 adds a dedicated version 2 code and a profile-aware version 2 evaluator, a version 2 consumer cannot tell a missing profile context from an invalid mandate.
+- `verify_chain`, `verify_chain_structure` and `verify_chain_runtime` prove signatures, links and validity. Their success is not a permit.
+
+Not verified: a replay on another host, live and hardware signers, external witnesses and services, slow disks, and the independent review of the P-256 verifier.
+
+## Rechecks when other stories merge
+
+| Story | Recheck |
+| --- | --- |
+| HF-108 | Every entry point still refuses without context, required evidence does not replace it, and the packet is reissued |
+| HF-110 | A profiled refusal adds no charge, and the audit still refuses unexpected quota rows |
+| HF-902 | Earliest-cutoff and incumbent selection, and the SC-005 comparisons |
+| HF-904 | The guide and CLI reference name the right locations and commands |
+| HF-907 | The approval daemon still refuses a profiled draft before any prompt |
+| HF-910 | Workspace and replay results with temporary files on disk |
+| HF-911 | The daemon still refuses a profiled draft before any prompt |
