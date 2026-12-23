@@ -311,10 +311,11 @@ fn parse_optional_reason_line(
 }
 
 /// A revocation statement paired with its verified trust-anchor signature proof.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct VerifiedRevocation {
     pub ast: RevocationAst,
     pub proof: VerifiedAnchorProof,
+    pub(crate) evidence: Option<crate::evidence::RevocationEvidenceAttachment>,
 }
 
 /// Structured error returned when a [`VerifiedRevocation`] violates AST or proof binding invariants.

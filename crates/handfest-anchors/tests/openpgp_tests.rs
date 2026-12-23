@@ -1346,3 +1346,201 @@ fn openpgp_revocation_signs_and_verifies_via_registry() {
         verified
     );
 }
+
+mod hf107_openpgp {
+    use super::*;
+    use handfest_anchors::{
+        revocation_signing_payload, verify_openpgp_ed25519, verify_revocation_openpgp_ed25519,
+        AnchorRegistry, SignedRevocation,
+    };
+    use handfest_core::ast::MandateId;
+    use handfest_core::evidence::{
+        check_mandate_binding, check_revocation_binding, CheckedMandateEnvelopeView,
+        CheckedRevocationEnvelopeView, EnvelopeProofView, EvidenceBindingError, EvidenceDecision,
+        EvidenceRequirement, EvidenceStatus,
+    };
+    use handfest_core::ActorKind;
+
+    fn all_requirements() -> [EvidenceRequirement; 6] {
+        [
+            EvidenceRequirement::Identity,
+            EvidenceRequirement::HumanSignature,
+            EvidenceRequirement::QualifiedHumanSignature,
+            EvidenceRequirement::OrganizationalSeal,
+            EvidenceRequirement::UserPresence,
+            EvidenceRequirement::UserVerification,
+        ]
+    }
+
+    fn make_grant_pair(
+        sk: &SigningKey,
+        key: &KeyId,
+        kind_str: &str,
+        agent: &KeyId,
+    ) -> (SignedMandate, SignedMandate) {
+        let g_words = format!(
+            "HANDFEST v1\nFROM {kind_str} \"Signer\" (key: {key})\nTO agent \"Bot\" (key: {agent})\nDELEGATION max 0 hops\nALLOW git.read\nON repo \"org/app\"\n"
+        );
+        let mk = |anchor: &str| {
+            let mut g = SignedMandate {
+                canonical_words: g_words.clone(),
+                anchor_id: anchor.into(),
+                assurance: "passkey".into(),
+                actor_kind: kind_str.into(),
+                signer_key: key.to_string(),
+                valid_from: ts("2026-11-24T17:00:00Z"),
+                valid_until: ts("2026-11-25T17:00:00Z"),
+                signature_hex: String::new(),
+            };
+            let pkt = build_v4_sig_packet(
+                sk,
+                &signing_payload(&g),
+                8,
+                &[],
+                &[],
+                PacketHeaderFormat::New1,
+            );
+            g.signature_hex = hex::encode(pkt);
+            g
+        };
+        (mk("openpgp-hf107"), mk("openpgp-peer"))
+    }
+
+    fn make_revocation_pair(
+        sk: &SigningKey,
+        key: &KeyId,
+        kind_str: &str,
+    ) -> (SignedRevocation, SignedRevocation) {
+        let r_words = format!(
+            "HANDFEST REVOKE v1\nBY {kind_str} \"Signer\" (key: {key})\nTARGET mandate {}\nEFFECTIVE 2026-11-24T18:00:00Z\n",
+            MandateId::sha256(b"m1")
+        );
+        let mk = |anchor: &str| {
+            let mut r = SignedRevocation {
+                canonical_words: r_words.clone(),
+                anchor_id: anchor.into(),
+                assurance: "passkey".into(),
+                actor_kind: kind_str.into(),
+                signer_key: key.to_string(),
+                valid_from: ts("2026-11-24T17:00:00Z"),
+                valid_until: ts("2026-11-25T17:00:00Z"),
+                signature_hex: String::new(),
+            };
+            let pkt = build_v4_sig_packet(
+                sk,
+                &revocation_signing_payload(&r),
+                8,
+                &[],
+                &[],
+                PacketHeaderFormat::New1,
+            );
+            r.signature_hex = hex::encode(pkt);
+            r
+        };
+        (mk("openpgp-hf107"), mk("openpgp-peer"))
+    }
+
+    fn assert_grant_evidence(
+        g: &SignedMandate,
+        peer_g: &SignedMandate,
+        reg: &AnchorRegistry,
+        kind: ActorKind,
+    ) {
+        for vm in [verify_openpgp_ed25519(g).unwrap(), reg.verify(g).unwrap()] {
+            assert_eq!(vm.proof.actor_kind, kind);
+            assert!(!vm.has_evidence_attachment());
+            let view = CheckedMandateEnvelopeView::new(
+                &g.canonical_words,
+                EnvelopeProofView::from_proof(&vm.proof),
+                &g.signature_hex,
+            )
+            .unwrap();
+            let peer_view = CheckedMandateEnvelopeView::new(
+                &peer_g.canonical_words,
+                EnvelopeProofView {
+                    anchor_id: &peer_g.anchor_id,
+                    assurance: vm.proof.assurance,
+                    actor_kind: vm.proof.actor_kind,
+                    signer_key: &vm.proof.signer_key,
+                    valid_from: peer_g.valid_from,
+                    valid_until: peer_g.valid_until,
+                },
+                &peer_g.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(
+                check_mandate_binding(&view, &vm),
+                Err(EvidenceBindingError::Unattached)
+            );
+            assert_eq!(
+                check_mandate_binding(&peer_view, &vm),
+                Err(EvidenceBindingError::Unattached)
+            );
+            for req in all_requirements() {
+                assert_eq!(vm.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vm.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+        }
+    }
+
+    fn assert_revocation_evidence(
+        r: &SignedRevocation,
+        peer_r: &SignedRevocation,
+        reg: &AnchorRegistry,
+        kind: ActorKind,
+    ) {
+        for vr in [
+            verify_revocation_openpgp_ed25519(r).unwrap(),
+            reg.verify_revocation(r).unwrap(),
+        ] {
+            assert_eq!(vr.proof.actor_kind, kind);
+            assert!(!vr.has_evidence_attachment());
+            let view = CheckedRevocationEnvelopeView::new(
+                &r.canonical_words,
+                EnvelopeProofView::from_proof(&vr.proof),
+                &r.signature_hex,
+            )
+            .unwrap();
+            let peer_view = CheckedRevocationEnvelopeView::new(
+                &peer_r.canonical_words,
+                EnvelopeProofView {
+                    anchor_id: &peer_r.anchor_id,
+                    assurance: vr.proof.assurance,
+                    actor_kind: vr.proof.actor_kind,
+                    signer_key: &vr.proof.signer_key,
+                    valid_from: peer_r.valid_from,
+                    valid_until: peer_r.valid_until,
+                },
+                &peer_r.signature_hex,
+            )
+            .unwrap();
+            assert_eq!(
+                check_revocation_binding(&view, &vr),
+                Err(EvidenceBindingError::Unattached)
+            );
+            assert_eq!(
+                check_revocation_binding(&peer_view, &vr),
+                Err(EvidenceBindingError::Unattached)
+            );
+            for req in all_requirements() {
+                assert_eq!(vr.inspect(req), Ok(EvidenceStatus::Absent));
+                assert_eq!(vr.satisfies(req), Ok(EvidenceDecision::Unsatisfied));
+            }
+        }
+    }
+
+    #[test]
+    fn hf107_openpgp_human_and_org_both_acts_unattached_and_all_requirements_absent() {
+        let sk = SigningKey::from_bytes(&[0x37; 32]);
+        let pk = sk.verifying_key().to_bytes();
+        let key = openpgp_ed25519_key_id(&pk);
+        let agent = Ed25519Keypair::from_secret_bytes([0x99; 32]).key_id();
+        let reg = AnchorRegistry::default_registry();
+        for (kind, kind_str) in [(ActorKind::Human, "human"), (ActorKind::Org, "org")] {
+            let (g, peer_g) = make_grant_pair(&sk, &key, kind_str, &agent);
+            assert_grant_evidence(&g, &peer_g, &reg, kind);
+            let (r, peer_r) = make_revocation_pair(&sk, &key, kind_str);
+            assert_revocation_evidence(&r, &peer_r, &reg, kind);
+        }
+    }
+}

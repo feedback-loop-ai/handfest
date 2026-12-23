@@ -810,13 +810,13 @@ pub(crate) mod fixtures {
         proof: VerifiedAnchorProof,
         ast: HandfestAst,
     ) -> VerifiedMandate {
-        VerifiedMandate { ast, proof }
+        VerifiedMandate::legacy(ast, proof)
     }
     pub(crate) fn make_verified_revocation(
         proof: VerifiedAnchorProof,
         ast: RevocationAst,
     ) -> VerifiedRevocation {
-        VerifiedRevocation { ast, proof }
+        VerifiedRevocation::legacy(ast, proof)
     }
 
     pub(crate) fn proof_at(

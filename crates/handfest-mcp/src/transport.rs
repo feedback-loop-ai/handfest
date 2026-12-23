@@ -85,6 +85,9 @@ impl DuplexTransport {
                 }
                 Ok(None) => {
                     up_terminated.store(true, Ordering::Release);
+                    // Release the finished reader before a send that can wait on a full channel,
+                    // so its owner sees the end of input only after termination is published.
+                    drop(upstream_out);
                     let _ = up_read_tx.send(IoEvent::UpstreamLine(None));
                     break;
                 }

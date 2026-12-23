@@ -1785,7 +1785,7 @@ fn t014_facts_from_gt_predicate_and_zero_width_revocation_proof() {
         Some(false)
     );
 
-    let make_rev = |proof, ast| VerifiedRevocation { ast, proof };
+    let make_rev = |proof, ast| VerifiedRevocation::legacy(ast, proof);
     let root = valentin_root_ast();
     let by = root.from().clone();
     let rev_ast = RevocationAst::new(
