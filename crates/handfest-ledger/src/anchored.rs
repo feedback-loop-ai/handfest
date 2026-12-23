@@ -33,6 +33,8 @@ use crate::{
     TransactionalLedger,
 };
 
+#[path = "anchored_reads.rs"]
+mod reads;
 #[path = "anchored_trust.rs"]
 mod trust;
 

@@ -19,11 +19,14 @@ use crate::history::{entry_hash, load_tip};
 #[cfg(test)]
 use crate::log_files::faults::{self, Step};
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
-use crate::revocations::{load_authenticated_revocations, record_revocation_tx};
+use crate::revocations::{
+    load_authenticated_records, load_authenticated_revocations, record_revocation_tx,
+};
 use crate::schema::{verify_schema_integrity, LedgerLayout};
 use crate::{
     resolve_pre_gate_denial_reason, AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome,
-    LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator, SqliteLedger,
+    DecisionReads, LedgerChainHashes, LedgerError, LoadChainHashes, RevocationAuthenticator,
+    SqliteLedger,
 };
 
 /// The row that a write inserted, by which a failed commit is looked up again.
@@ -66,12 +69,12 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
         FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>,
     {
         self.evaluate_in_transaction(eval, None, before_insert, before_commit, after_commit)
-            .map(|ruling| (ruling.verdict, ruling.receipt))
+            .map(|(ruling, _)| (ruling.verdict, ruling.receipt))
     }
 
     /// The one evaluation transaction: authenticates every stored revocation, rules on `eval`,
     /// under `binding` when there is one, records the receipt with its reason and applies the
-    /// receipt's own charges.
+    /// receipt's own charges. What it read is returned with the ruling.
     pub(crate) fn evaluate_in_transaction<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -79,7 +82,7 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
         before_insert: FPre,
         before_commit: FPost,
         after_commit: FAfter,
-    ) -> Result<TrustRuling, LedgerError>
+    ) -> Result<(TrustRuling, DecisionReads), LedgerError>
     where
         FPre: FnOnce(LoadChainHashes<'_>) -> Result<P, LedgerError>,
         FPost: FnOnce(
@@ -97,8 +100,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let tip = load_tip(tx)?;
                 let chain_ids: Vec<MandateId> = eval.chain.iter().map(mandate_id).collect();
                 let usage = load_quota_snapshot(tx, &chain_ids)?;
-                let mut revocations =
-                    load_authenticated_revocations(tx, LedgerLayout::V2, authenticator)?;
+                let (mut revocations, stored) =
+                    load_authenticated_records(tx, LedgerLayout::V2, authenticator)?;
                 revocations.extend_from(eval.extra_revocations);
                 #[cfg(test)]
                 faults::check(Step::RevocationsRead)?;
@@ -130,7 +133,12 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
                 let hash = *entry.entry_hash.as_bytes();
                 let guard = before_commit(pre_state, &ruling.verdict, receipt, hash, load_hashes)?;
                 let pending = guard.map(|guard| PendingWrite { entry, guard });
-                Ok((ruling, pending))
+                let reads = DecisionReads {
+                    usage,
+                    revocations: stored,
+                    previous_receipt_hash: tip.receipt_hash,
+                };
+                Ok(((ruling, reads), pending))
             },
             after_commit,
         )

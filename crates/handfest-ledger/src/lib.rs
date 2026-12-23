@@ -18,6 +18,7 @@ mod preflight;
 mod preflight_open;
 mod quotas;
 mod read_gate;
+mod reads;
 mod reconcile;
 mod repair;
 mod retained;
@@ -66,6 +67,7 @@ pub use ots::{
     OTS_PROOF_MAGIC, OTS_WITNESS_KIND,
 };
 pub use preflight_open::open_no_follow_write_no_trunc;
+pub use reads::{DecisionReads, DecisionReadsLedger, TransactionalDecisionReadsLedger};
 pub use reconcile::{
     BoundaryPosition, CallCoverage, CommittedSum, HistoryState, LedgerCoverage, LedgerFormat,
     SumCoverage,
@@ -76,7 +78,7 @@ pub use repair::{
 pub use retained::{LostRecord, RetainedCopyFault};
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
-pub use sqlite::SqliteLedger;
+pub use sqlite::{ReplayEntry, ReplayReadError, ReplaySnapshot, SqliteLedger};
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};
 pub use witness::{
