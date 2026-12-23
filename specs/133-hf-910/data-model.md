@@ -112,13 +112,13 @@ Two levels. The registry mutex guards memory only and is never held across a fil
 | `active_writers` | registry | pending and open writable handles |
 | `deferred_fds` | registry | per `(dev, ino)`, the number of retained descriptors, counted by the cap of 64; an inode with none has no entry |
 | `reader_journal_fds` | registry | the same for journals probed by an open reader, not counted |
-| reserved | registry | places taken by raw opens that will retain and have not decided yet |
+| reserved | registry | places taken by raw opens that the capacity check applies to, that will retain and have not decided yet. An open reader's journal probe never takes one |
 | slots | registry | per `(dev, ino)`, a reference to its slot |
 | the two descriptor lists | slot | the retained descriptors themselves, never shared and removed only to be closed under this slot |
 
 Invariants:
 
-1. A raw descriptor whose inode is unknown because its `fstat` failed is never closed while the process runs, and the call that opened it returns `Storage`. Any other raw descriptor of a file is closed only by a thread that holds the slot of the descriptor's own inode, and only after finding under the registry mutex that no handle counts that inode or that there is no writer and no count at all.
+1. A raw descriptor whose inode is unknown because its `fstat` failed is never closed while the process runs, and the call that opened it returns the site's existing `Integrity` error. Any other raw descriptor of a file is closed only by a thread that holds the slot of the descriptor's own inode, and only after finding under the registry mutex that no handle counts that inode or that there is no writer and no count at all.
 2. A first count is added only while holding the inode's slot. A further count of an already counted ledger is added in the critical section that found it counted. With invariant 1, no descriptor of a registered file is closed while the registration lasts.
 3. The registry's numbers equal the lengths of the slot's lists. Both change only while the slot is held and under the registry mutex.
 4. A thread holds at most one slot, and never waits for a slot while holding the registry mutex.
@@ -130,7 +130,7 @@ Which descriptor is retained is unchanged: whenever `active_writers > 0`, the in
 | Raw open | Order |
 | --- | --- |
 | Journal, `Reader` | reuse a descriptor of that inode from either list; else open without a capacity check |
-| Journal, `Open`, and every ledger header | reuse from the capped list; else the capacity check; else reuse from the other list; else open |
+| Journal, `Open`, and every ledger header | reuse from the capped list; else the capacity check; else reuse from the other list; else reserve, if it will retain, and open |
 
 Release: before a journal raw open, for each inode on that journal's device that retains a descriptor and is not counted, one at a time and skipping a busy slot: if none of its descriptors has a link and it is still uncounted, they are closed.
 

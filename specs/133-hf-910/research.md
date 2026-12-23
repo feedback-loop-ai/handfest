@@ -129,6 +129,15 @@ The POSIX step of T1 was checked by the tasks phase with a Python probe: closing
 
 The design relies on `open_conn` taking no file lock, because a writable connection is opened before its registration. Probe in `.brokkr/state/hf910/design-open.2DTxcX` (Python SQLite 3.46.1, rollback-journal database on ext4): `/proc/locks` listed no lock of the process on the file after a read-write or read-only open, and its `READ` lock after the first read. The result was [repeated](#repeated-on-the-merged-checkout) on 3.54.1; the held-close test takes its lock after registration and does not depend on it.
 
+### Findings of the analysis
+
+The analysis of `59aa471` found three low points. The first two are design errors and are corrected here. The third concerns task order: the plan now states that the baseline is recorded before any change to the crate, and the task list has to carry it in its dependencies.
+
+| Point | Correction | Simpler or other choice not taken |
+| --- | --- | --- |
+| A failed `fstat` of a new descriptor was given `Storage`, a seventh changed report that FR-005 and FR-009 do not allow | The descriptor is still left open and any reservation given back, but the call returns the base's `Integrity` error and text (`preflight.rs`, `inspect_sqlite_header_from_file` and `read_rollback_journal_from_file`) | `Storage` would need a change of the specification and of its six changed reports. Closing the descriptor, as the base does, can drop SQLite's lock on a counted ledger |
+| An open reader's journal probe could be read as reserving a place under the cap | Only an access that the capacity check applies to reserves. `retain_regular_file` puts a reader's descriptor in `reader_journal_fds`, which the cap does not count | Counting reader probes would make a new open fail at 63 retained descriptors where the base accepts it |
+
 ### Where the registry lock is held
 
 Read from `preflight.rs` at the starting commit. The mutex is held across the journal `stat`, the `fstat` of every retained descriptor, the open, read and close of the journal and the ledger header, the read-only `open_conn` and the writable `open_conn`.

@@ -35,6 +35,7 @@ Documented independence: the crate holds no process-wide lock across a disk call
 | Journal header read fails other than by interruption | `LedgerError::Integrity`, first occurrence | `cannot read non-empty rollback journal '<path>': <error>` |
 | Journal header read interrupted | resumed, no result of its own | none |
 | Ledger or journal open fails for lack of file descriptors | `LedgerError::Storage`, first occurrence | the existing open-failure text with the OS error |
+| A newly opened ledger or journal descriptor cannot be `fstat`ed | `LedgerError::Integrity`, first occurrence, as on the base; the descriptor is left open | existing `failed to stat open read-only ledger '<path>': <error>` or `cannot stat open rollback journal '<path>': <error>` |
 | WAL sidecar, bad header, replaced path | unchanged | unchanged |
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
@@ -79,6 +80,6 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Longest writer wait in one open | about 10.5 s | 5 s |
 | Writable handle behind a lock | asks again after sleeps of up to 100 ms; `database is locked` after 5 s | asks again every 1 ms; same error and bound |
 
-A call on one ledger no longer waits for another ledger's descriptor work or connection open, apart from the two exceptions above. The cap of 64 retained descriptors refuses as before. Under concurrency the pool can exceed it by at most the accesses in flight, through a path swapped during an access or a writer that became pending while one ran; that access fails with the cap error. A descriptor whose inode is busy when the last handle drops stays until a later last drop.
+A call on one ledger no longer waits for another ledger's descriptor work or connection open, apart from the two exceptions above. The cap of 64 retained descriptors refuses as before. A place is reserved only by an access that the cap applies to, so an open reader's journal probe in flight makes no new open fail. Under concurrency the pool can exceed it by at most the accesses in flight, through a path swapped during an access or a writer that became pending while one ran; that access fails with the cap error. A descriptor whose inode is busy when the last handle drops stays until a later last drop.
 
 Containers usually run outside the initial PID namespace, and macOS has no lock table. There, an abandoned zero-magic journal is still refused at a new open, but it is no longer named as needing recovery, and each such open takes 5 s.
