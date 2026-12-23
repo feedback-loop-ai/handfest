@@ -17,6 +17,8 @@ mod handle_registry;
 
 #[cfg(test)]
 pub(crate) use handle_registry::active_handle_count;
+#[cfg(test)]
+use handle_registry::lock_registry;
 pub(crate) use handle_registry::ActiveHandleGuard;
 use handle_registry::{active_handles, with_raw_file, ActiveHandleRegistry, PendingWriterGuard};
 #[cfg(all(test, unix))]
@@ -24,7 +26,7 @@ pub(crate) use handle_registry::{active_writer_count, defer_fd_for_test, deferre
 #[cfg(unix)]
 use handle_registry::{close_deleted, link_count, release_unlinked_fds};
 #[cfg(all(test, unix))]
-use handle_registry::{defer_fd_in, lock_registry, MAX_DEFERRED_FDS};
+use handle_registry::{defer_fd_in, MAX_DEFERRED_FDS};
 
 #[cfg(unix)]
 use crate::preflight_open::UNIX_O_NOFOLLOW;

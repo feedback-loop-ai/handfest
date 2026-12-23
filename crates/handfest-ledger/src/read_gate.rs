@@ -34,6 +34,17 @@ pub(crate) struct ReadGate {
     source: LockSource,
 }
 
+/// How a call reads the time and pauses between two passes. Only tests replace the system's.
+struct Timing<'a> {
+    now: &'a dyn Fn() -> Instant,
+    pause: &'a dyn Fn(Duration),
+}
+
+const SYSTEM_TIMING: Timing<'static> = Timing {
+    now: &Instant::now,
+    pause: &std::thread::sleep,
+};
+
 /// SQLite's answer to a request for the SHARED lock that does not wait.
 enum SharedLock<T> {
     Taken(T),
@@ -187,7 +198,7 @@ impl ReadGate {
         conn: &'c Connection,
         caller: ReadCaller,
     ) -> Result<Transaction<'c>, LedgerError> {
-        self.begin_with(conn, caller, |shared_held| {
+        self.begin_with(conn, caller, &SYSTEM_TIMING, |shared_held| {
             self.source.writer_of(self.file, shared_held)
         })
     }
@@ -196,19 +207,20 @@ impl ReadGate {
         &self,
         conn: &'c Connection,
         caller: ReadCaller,
+        timing: &Timing<'_>,
         mut lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<Transaction<'c>, LedgerError> {
-        let deadline = Instant::now() + WRITER_WAIT;
+        let deadline = (timing.now)() + WRITER_WAIT;
         let mut progress = Progress::START;
         let mut last_lookup = None;
         loop {
-            let pass = self.observe(conn, caller, &mut last_lookup, &mut lookup)?;
-            match decide(pass, caller, progress, Instant::now(), deadline) {
+            let pass = self.observe(conn, caller, timing, &mut last_lookup, &mut lookup)?;
+            match decide(pass, caller, progress, (timing.now)(), deadline) {
                 Decision::Accept(tx) => return Ok(tx),
                 Decision::Refuse(refusal) => return Err(self.refusal_error(refusal)),
                 Decision::Retry(next) => progress = next,
             }
-            std::thread::sleep(POLL_INTERVAL);
+            (timing.pause)(POLL_INTERVAL);
         }
     }
 
@@ -216,6 +228,7 @@ impl ReadGate {
         &self,
         conn: &'c Connection,
         caller: ReadCaller,
+        timing: &Timing<'_>,
         last_lookup: &mut Option<Instant>,
         lookup: &mut impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<Pass<Transaction<'c>>, LedgerError> {
@@ -229,7 +242,7 @@ impl ReadGate {
             (JournalProbe::Hot(before), SharedLock::RollbackRequired) => (before, None),
         };
         let granted = tx.is_some();
-        let now = Instant::now();
+        let now = (timing.now)();
         if last_lookup.is_some_and(|last| now.duration_since(last) < LOOKUP_SPACING) {
             return Ok(Pass::Unasked {
                 stamp: before,

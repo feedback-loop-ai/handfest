@@ -690,27 +690,37 @@ fn held_close_of_a_deleted_file_holds_up_no_release() {
 }
 
 #[test]
-fn journal_probe_and_drain_leave_deleted_files_to_the_closing_thread() {
+fn journal_probe_leaves_deleted_files_to_the_closing_thread() {
     let reg = registry();
     let dir = TempDir::new().unwrap();
     let journal = plant_clean_journal(&database(&dir, "b.sqlite"));
-    let retain_deleted = || {
+    until_handed_over(|| {
         let db = database(&dir, "a.sqlite");
         retain_and_leave_idle(reg, &[&db]);
         fs::remove_file(&db).unwrap();
-    };
-    until_handed_over(|| {
-        retain_deleted();
         probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
         assert_eq!(deferred(reg), 0);
     });
-    until_handed_over(|| {
-        retain_deleted();
-        drain(reg, |_| {
-            panic!("the drain must not close a deleted file itself")
-        });
-        assert_eq!(deferred(reg), 0);
+}
+
+/// The drop of the last handle promises that nothing is retained once it returns.
+#[test]
+fn drain_closes_every_retained_file_itself_deleted_ones_included() {
+    let reg = registry();
+    let dir = TempDir::new().unwrap();
+    let files = ["a.sqlite", "b.sqlite"].map(|name| database(&dir, name));
+    let mut expected = files.each_ref().map(|path| inode(path));
+    expected.sort_unstable();
+    retain_and_leave_idle(reg, &[&files[0], &files[1]]);
+    fs::remove_file(&files[0]).unwrap();
+    let mut closed = Vec::new();
+    drain(reg, |file| {
+        let meta = file.metadata().unwrap();
+        closed.push((meta.dev(), meta.ino()));
     });
+    closed.sort_unstable();
+    assert_eq!(closed, expected);
+    assert_eq!(deferred(reg), 0);
 }
 
 /// A pending writable open makes every raw open retain its descriptor, for as long as it takes. The

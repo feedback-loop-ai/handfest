@@ -11,8 +11,10 @@
 //! A thread may take the registry mutex while it holds a slot. It never waits for a slot while it
 //! holds the registry mutex, and never holds two slots.
 //!
-//! The last close of a deleted file frees its blocks, and a busy disk can hold that up for seconds. So
-//! no call does it: one thread of the process closes those files ([`close_deleted`]).
+//! The last close of a deleted file frees its blocks, and a busy disk can hold that up for seconds. A
+//! journal probe is part of a read with a time limit, so the files that it releases are closed by one
+//! thread of the process ([`close_deleted`]). The drop of the process's last handle has no such limit:
+//! it closes every descriptor still retained itself ([`drain`]) and waits for those closes.
 
 use std::collections::BTreeMap;
 #[cfg(unix)]
@@ -465,7 +467,7 @@ impl DeletedFile {
     }
 }
 
-/// Closes a deleted file on a thread of its own, so that no call waits for the disk to free it. The
+/// Closes a deleted file on a thread of its own, so that no read waits for the disk to free it. The
 /// caller holds the slot of `key` and has found the file uncounted.
 #[cfg(unix)]
 pub(super) fn close_deleted(
@@ -543,7 +545,7 @@ pub(super) fn release_unlinked_fds(
 
 /// Closes every retained descriptor once no handle is open and no writable open is pending, one inode
 /// at a time. An inode in use keeps its descriptors until a later drain, and a handle that appears
-/// meanwhile ends this one. Deleted files go to [`close_deleted`].
+/// meanwhile ends this one.
 #[cfg(unix)]
 fn drain(registry: &'static Mutex<ActiveHandleRegistry>, mut close: impl FnMut(File)) {
     let inodes = {
@@ -555,7 +557,6 @@ fn drain(registry: &'static Mutex<ActiveHandleRegistry>, mut close: impl FnMut(F
     };
     for key in inodes {
         let still_idle = try_with_slot(registry, key, |retained| {
-            let deleted = retained.is_deleted(link_count);
             let files = {
                 let mut state = lock_registry(registry);
                 if !state.is_idle() {
@@ -563,11 +564,7 @@ fn drain(registry: &'static Mutex<ActiveHandleRegistry>, mut close: impl FnMut(F
                 }
                 state.forget_retained(key, retained)
             };
-            if deleted {
-                close_deleted(registry, key, files);
-            } else {
-                files.into_iter().for_each(&mut close);
-            }
+            files.into_iter().for_each(&mut close);
             true
         });
         if still_idle == Some(false) {

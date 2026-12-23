@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 
 use tempfile::TempDir;
@@ -54,7 +54,7 @@ impl Fixture {
         lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<i64, LedgerError> {
         let gate = self.gate();
-        let tx = gate.begin_with(&self.conn, caller, lookup)?;
+        let tx = gate.begin_with(&self.conn, caller, &SYSTEM_TIMING, lookup)?;
         Ok(tx.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?)
     }
 }
@@ -530,26 +530,52 @@ fn a_waiting_call_looks_up_the_writer_at_most_once_per_millisecond() {
     }
 }
 
+/// The pauses are recorded and not slept, so the machine's scheduling cannot change what is seen.
 #[test]
 fn a_pass_follows_a_lookup_after_the_poll_interval_and_not_when_the_next_lookup_is_due() {
+    assert_eq!(POLL_INTERVAL, Duration::from_micros(50));
     let fx = Fixture::new();
-    let fastest = (0..50)
-        .map(|_| {
-            fx.write_journal(&unsynced_journal(7));
-            let mut began = None;
-            let rows = fx.rows(ReadCaller::Open, |_| {
-                assert_eq!(began.replace(Instant::now()), None, "one lookup is made");
-                fs::remove_file(fx.journal()).unwrap();
-                Ok(WriterLock::Unprovable)
-            });
-            let returned = Instant::now();
-            assert_eq!(rows.unwrap(), 1);
-            returned - began.expect("the lookup was made")
-        })
-        .min()
-        .unwrap();
-    println!("fastest return after the start of the lookup: {fastest:?}");
-    assert!(fastest < LOOKUP_SPACING, "{fastest:?}");
+    let gate = fx.gate();
+    let started = Instant::now();
+    let pauses = RefCell::new(Vec::new());
+    let timing = Timing {
+        now: &|| started + pauses.borrow().iter().sum::<Duration>(),
+        pause: &|pause| pauses.borrow_mut().push(pause),
+    };
+
+    // The first lookup removes the journal, and the call returns after a single pause.
+    fx.write_journal(&unsynced_journal(7));
+    let tx = gate.begin_with(&fx.conn, ReadCaller::Open, &timing, |_| {
+        assert_eq!(
+            *pauses.borrow(),
+            [],
+            "one lookup is made, on the first pass"
+        );
+        fs::remove_file(fx.journal()).unwrap();
+        Ok(WriterLock::Unprovable)
+    });
+    drop(tx.unwrap());
+    assert_eq!(*pauses.borrow(), [POLL_INTERVAL]);
+
+    // Between two lookups the passes go on at the same interval.
+    pauses.borrow_mut().clear();
+    fx.write_journal(&unsynced_journal(7));
+    let mut passes_before = Vec::new();
+    let tx = gate.begin_with(&fx.conn, ReadCaller::Open, &timing, |_| {
+        passes_before.push(pauses.borrow().len());
+        if passes_before.len() == 3 {
+            fs::remove_file(fx.journal()).unwrap();
+        }
+        Ok(WriterLock::Unprovable)
+    });
+    drop(tx.unwrap());
+    assert_eq!(passes_before, [0, 20, 40]);
+    assert_eq!(*pauses.borrow(), [POLL_INTERVAL; 41]);
+
+    // Production really sleeps for the pause it is given.
+    let before = Instant::now();
+    (SYSTEM_TIMING.pause)(LOOKUP_SPACING);
+    assert!((SYSTEM_TIMING.now)() >= before + LOOKUP_SPACING);
 }
 
 /// One wait ends when the journal goes, and another connection's exclusive lock starts the next one
@@ -1080,13 +1106,24 @@ mod linux {
         fn read<'t>(
             &self,
             caller: ReadCaller,
+            next_table: impl FnMut() -> &'t str,
+        ) -> Result<i64, LedgerError> {
+            self.read_timed(caller, &SYSTEM_TIMING, next_table)
+        }
+
+        fn read_timed<'t>(
+            &self,
+            caller: ReadCaller,
+            timing: &Timing<'_>,
             mut next_table: impl FnMut() -> &'t str,
         ) -> Result<i64, LedgerError> {
-            let tx = self.gate.begin_with(&self.conn, caller, |shared_held| {
-                let next = next_table();
-                let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
-                source.writer_of(self.file, shared_held)
-            })?;
+            let tx = self
+                .gate
+                .begin_with(&self.conn, caller, timing, |shared_held| {
+                    let next = next_table();
+                    let (_, source) = self.tables.iter().find(|(table, _)| table == next).unwrap();
+                    source.writer_of(self.file, shared_held)
+                })?;
             Ok(tx.query_row("SELECT count(*) FROM quota_calls", [], |row| row.get(0))?)
         }
     }
@@ -1185,16 +1222,26 @@ mod linux {
             let read = || supplied.read(caller, || proof.take().unwrap_or(""));
             assert_storage_at_bound(read, "writer not established: ");
         };
-        // Misses until much less than the grace remains, and then only proofs. A last pass that the
-        // machine delays must not find the journal abandoned for the whole grace.
+        // Misses until much less than the grace remains, and then only proofs. The clock stops at the
+        // bound, so a last pass that the machine delays, however long, cannot find the journal
+        // abandoned for the whole grace.
         let late_proof = WRITER_WAIT - RECOVERY_GRACE / 5;
         let started = Instant::now();
+        let bound = std::cell::OnceCell::new();
+        let until_bound = || {
+            let now = Instant::now();
+            now.min(*bound.get_or_init(|| now + WRITER_WAIT))
+        };
+        let timing = Timing {
+            now: &until_bound,
+            pause: &std::thread::sleep,
+        };
         let table_now = || [&own_lock, ""][usize::from(started.elapsed() < late_proof)];
         std::thread::scope(|scope| {
             for call in once {
                 scope.spawn(move || read_with_one_proof(call));
             }
-            let read = || late.read(ReadCaller::Open, table_now);
+            let read = || late.read_timed(ReadCaller::Open, &timing, table_now);
             assert_storage_at_bound(read, "writer not established: ");
         });
         assert_eq!(stored_bytes(&db), before);
@@ -1306,7 +1353,7 @@ mod linux {
         conn.busy_timeout(Duration::ZERO).unwrap();
         let mut lookups = 0;
         let gate = ReadGate::new(&db, None, source.clone());
-        let tx = gate.begin_with(&conn, ReadCaller::Open, |shared_held| {
+        let tx = gate.begin_with(&conn, ReadCaller::Open, &SYSTEM_TIMING, |shared_held| {
             lookups += 1;
             if lookups == 3 {
                 writer.execute("ROLLBACK;");
