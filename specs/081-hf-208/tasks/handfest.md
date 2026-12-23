@@ -49,8 +49,8 @@ Work and proof are both open. Order and prerequisites are under [Dependencies](#
 
 ## Group 6 · Example
 
-- [ ] T031 [US7] After T018 implement FR-017: a local example with synthetic items behind locks, its own definition with read and send actions, disposable keys from fixed seeds, a maximum age of 60 seconds and one function, generic over the clocks, that returns the lines of the flow of two deliveries, a revocation before a matching event, a check that ends an idle wait and a queued send that stays unsent, printing outcomes and counts and no item content, with no async runtime, network or new dependency, in `crates/handfest-pep/examples/wait_server/main.rs` `crates/handfest-pep/examples/wait_server/server.rs` `crates/handfest-pep/examples/wait_server/item-queue-v1.json`
-- [ ] T032 [US7] After T031 prove SC-012: a test that includes the example's server code, runs the same flow under test clocks, asserts every line and finds no item content, with the example itself run offline, in `crates/handfest-pep/tests/wait_example_tests.rs`
+- [X] T031 [US7] After T018 implement FR-017: a local example with synthetic items behind locks, its own definition with read and send actions, disposable keys from fixed seeds, a maximum age of 60 seconds and one function, generic over the clocks, that returns the lines of the flow of two deliveries, a revocation before a matching event, a check that ends an idle wait and a queued send that stays unsent, printing outcomes and counts and no item content, with no async runtime, network or new dependency, in `crates/handfest-pep/examples/wait_server/main.rs` `crates/handfest-pep/examples/wait_server/server.rs` `crates/handfest-pep/examples/wait_server/item-queue-v1.json`
+- [X] T032 [US7] After T031 prove SC-012: a test that includes the example's server code, runs the same flow under test clocks, asserts every line and finds no item content, with the example itself run offline, in `crates/handfest-pep/tests/wait_example_tests.rs`
 
 ## Group 7 · Documents and closing evidence
 

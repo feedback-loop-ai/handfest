@@ -1,0 +1,29 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "item.queue.v1",
+  "actions": {
+    "item.read": {
+      "meaning": "Read the text of one item",
+      "resource_kinds": ["item"]
+    },
+    "item.send": {
+      "meaning": "Send one prepared item, which cannot be taken back",
+      "resource_kinds": ["item"]
+    }
+  },
+  "resources": {
+    "item": {
+      "meaning": "One stored item, named queue/FOLDER/ITEM",
+      "id_scope": "queue/*"
+    }
+  },
+  "facts": {
+    "item.size": {
+      "meaning": "Size of the text of the stored item",
+      "type": "int",
+      "unit": "bytes",
+      "producers": ["item.store"],
+      "max_age_seconds": 30
+    }
+  }
+}
