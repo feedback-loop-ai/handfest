@@ -69,18 +69,17 @@ A valid trust policy holds no raw control character but tab, line feed and carri
 
 | State | Holds | Rule |
 | --- | --- | --- |
-| `Capture` | Record directory, chain envelope handle, supplied revocation envelopes, optional policy bytes and tenant, denial failure reporter | Its `Debug` shows no content |
+| `Capture` | Record directory, chain envelope handle, supplied revocation envelopes, optional policy bytes and tenant with the binding made from them, denial failure reporter | Building it fails if the bytes do not bind. Its `Debug` shows no content |
 | `ChainEnvelopes` | Shared, replaceable list of signed mandates | Replaced together with the verified chain on reload |
-| `DecisionReads` (ledger) | Usage snapshot, stored revocations, previous receipt hash | Off until the first request for it; cleared at the start of each evaluation; set only after its transaction committed successfully; taken once |
+| `DecisionReads` (ledger) | Usage snapshot, authenticated stored revocations, previous receipt hash | Returned with the ruling of the transaction that read them, and only when that call succeeds; the ledger keeps none. Its `Debug` shows no content |
 
 ### Guards at capture
 
 A record is written only if all hold; otherwise `capture_inputs_unavailable`:
 
-1. The ledger reported the reads of this decision.
-2. The envelopes are as many as the verified chain and each equals its mandate in canonical words, anchor, assurance, actor kind, signer key and window.
-3. For each supplied revocation that can apply, the envelope that the selection rule (earliest cutoff, first on a tie) picks from the held envelopes equals it in the same members. A held envelope for an identifier that the evaluation did not have is not recorded.
-4. A decision ruled on under trust has its policy bytes; one without trust records `unpinned`.
+1. The envelopes are as many as the verified chain and each equals its mandate in canonical words, anchor, assurance, actor kind, signer key and window.
+2. For each supplied revocation that can apply, the envelope that the selection rule (earliest cutoff, first on a tie) picks from the held envelopes equals it in the same members. A held envelope for an identifier that the evaluation did not have is not recorded.
+3. The binding made from the capture's policy bytes and tenant equals the binding under which the decision was made (`TrustBinding` equality, which covers the digest of the bytes and the tenant). Both may be absent, and the record then states `unpinned`. Other bytes, another tenant or bytes on one side only fail the guard, so that a record never names a policy that did not rule.
 
 `profiled_record` cannot read the blinding value out of `ProfiledInputs`, which has no accessor for it. The host passes the bytes, and the function returns the record only if it rebuilds the receipt that the host received.
 

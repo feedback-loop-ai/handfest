@@ -126,14 +126,23 @@ All items of `handfest_pep` below are proposed.
 
 | Item | Contract |
 | --- | --- |
-| `Capture`, `ChainEnvelopes`, `CaptureFailure`, `PepError::Capture` | Installed with `GateEngine::with_capture`; the reporter of failed denial records is required at construction |
+| `Capture`, `ChainEnvelopes`, `CaptureFailure`, `PepError::Capture` | Installed with `GateEngine::with_capture`, which needs a `DecisionReadsLedger`; a host with its own ledger backend implements it first. The reporter of failed denial records is required at construction |
 | `profiled_record(...)` | Record bytes of one profiled decision from the signed envelopes, definition bytes, blinding bytes, `ProfiledInputs`, receipt and verifier; writes nothing |
 | `RecordStore`, `DirectoryRecords` | Listing, reading and the owner-only publication |
 | `replay_receipt(record_bytes, receipt, verifier, accepted)` | `Result<ReproducedReceipt, ReplayFailure>` for one record against a held receipt. Its type says nothing of order, reason, totals or a ledger |
 | `replay_ledger(...)` | The command's report; default registry only |
 | `resolve_trust_inputs(flags)` | As `resolve_trust_mode`, also returning the bytes and tenant it bound |
 
-`handfest_ledger` gains `DecisionReads`, the `DecisionReadsSource` trait for `SqliteLedger` and `AnchoredLedger`, and a read-only replay snapshot on a ledger with a revocation authenticator. `McpProxy` and `HttpProxy` gain `with_capture`; `ExecProxy` takes an engine that has it.
+`handfest_ledger` gains:
+
+| Item | Contract |
+| --- | --- |
+| `DecisionReads` | What one evaluation transaction read: prior usage, authenticated stored revocations, previous receipt hash |
+| `DecisionReadsLedger: TrustPolicyLedger` | `evaluate_and_record_with_reads(eval, binding)` rules and records as `evaluate_and_record_with_revocations` does without a binding and as `evaluate_and_record_with_trust` does with one. It returns the ruling with the reads of that same transaction, or an error and neither |
+| `TransactionalDecisionReadsLedger` | The same with the hooks of `evaluate_and_record_atomic`, through which `AnchoredLedger` keeps its witness checks |
+| Replay snapshot | Read-only, on a ledger with a revocation authenticator |
+
+Both traits are implemented for `SqliteLedger`, and `DecisionReadsLedger` also for `AnchoredLedger`. `McpProxy` and `HttpProxy` gain `with_capture`; `ExecProxy` takes an engine that has it.
 
 ## Compatibility
 

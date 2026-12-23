@@ -7,9 +7,9 @@ Base `30965c255a88e464cb2a617bd68793737eaaa050`. The requirements and the answer
 Keep the signed inputs of each decision beside what each program verified, read the rest from inside the deciding transaction, and replay through the existing pure evaluators.
 
 1. **The code lives in `handfest-pep`.** It already depends on core, anchors and ledger, and all four programs depend on it. Core is not changed: `authorize_v2_with_reason`, `TrustBinding::authorize`, `authorize_profiled_v2`, `resolve_profiled_chain` and `verify_revocations_with` are public and pure.
-2. **The ledger hands out what it read.** Today `evaluate_and_record_with_revocations` returns only the verdict and receipt. A read-only report beside it keeps the usage snapshot, the stored revocations and the previous hash that the committed transaction used. No statement, row or failure point of that transaction changes.
+2. **The ledger hands out what it read.** Today `evaluate_and_record_with_revocations` returns only the verdict and receipt. A second entry point, `evaluate_and_record_with_reads`, runs the same transaction and returns the ruling together with the usage snapshot, the stored revocations and the previous hash it used. It is a pair of traits, as the trust policy entry point is, so that the witnessed ledger keeps its own hooks. No statement, row or failure point of the transaction changes, and the ledger holds nothing afterwards.
 3. **The ledger hands replay its history.** A new method runs the existing reconciliation and authentication in one read snapshot and returns each entry with the running totals before it, computed by the same `compute_quota_updates` that the write path applies.
-4. **Capture is an engine step, after the ledger call.** `GateEngine` installs it as it installs a trust policy. `handfest check` calls the ledger itself and so calls the same capture function itself.
+4. **Capture is an engine step, after the ledger call.** `GateEngine` installs it as it installs a trust policy, with the ledger's entry point. `handfest check` calls the ledger itself and so calls the same capture function itself.
 5. **Canonical form is one comparison.** The codec parses with `exact_json`, which refuses repeated members, builds the typed record, encodes it again and requires equal bytes. Every other spelling, order, spacing or extra byte fails that one comparison.
 6. **Publication is write, sync, hard link, sync.** A temporary file is created owner-only, written and synced, then linked to its final name and the directory synced. A link never replaces an existing file and never shows a partial one. It needs a filesystem with hard links, which a probe at start establishes; `rename` was not chosen because it replaces.
 
@@ -24,6 +24,8 @@ Capture comes after the commit. A disk that stops accepting records therefore co
 | The evaluators are pure and public | `crates/handfest-core/src/gate.rs`, `gate/profiled.rs`, `trust.rs` |
 | A profiled decision already replays from recorded inputs | `crates/handfest-pep/tests/profiled_replay_tests.rs` |
 | One transaction reads usage, revocations and tip | `SqliteLedger::evaluate_in_transaction` in `crates/handfest-ledger/src/write.rs` |
+| An added entry point has a precedent | `TrustPolicyLedger` and `TransactionalTrustPolicyLedger` in `crates/handfest-ledger/src/lib.rs`; `InstalledTrust` in `crates/handfest-pep/src/engine.rs` |
+| A new field on `SqliteLedger` would stop an existing test from building | `crates/handfest-ledger/src/sqlite_tests.rs` builds the struct by naming all five fields |
 | Audit already reconciles counters and authenticates revocations in one snapshot | `reconcile` in `crates/handfest-ledger/src/reconcile.rs`, `run_full_audit_with` in `audit.rs` |
 | Replay cannot use `list_receipts` plus a second read | `crates/handfest-ledger/src/sqlite_read.rs`: each call takes its own snapshot |
 | The digest keeps an absent total apart from zero | sum presence in `crates/handfest-core/src/gate/evaluation/quota.rs` and `receipt/evidence.rs` |
@@ -40,7 +42,8 @@ Capture comes after the commit. A disk that stops accepting records therefore co
 | Order of writes | Record before the commit, roll back on failure | Spends no quota, but a full disk then removes refusals from the trail and capture changes what the ledger holds |
 | Failure | Best effort: let the action run unrecorded | The operator asked for evidence; gaps are found only at audit time |
 | Hook | A `ReceiptLedger` decorator that captures | It can only report through `LedgerError`, so a new variant reaches every ledger error mapping, and it does not see the policy bytes or envelopes |
-| Hook | A second set of ledger entry points that return the inputs | Duplicates the witnessed path of `AnchoredLedger` and every trait method |
+| Reads | A field on `SqliteLedger` that holds the reads until they are taken | An existing test builds the struct by naming every field, so it would have to change. Held reads also need rules so that one decision never gets another's |
+| Reads | A second read of the ledger after the commit | Another writer can act in between; FR-004 forbids it |
 | Check | Replay each record once at capture time | A second evaluation on every decision, with new ways to refuse |
 | Binding | A salted commitment for each value in the record | Nothing in the ledger holds it, so an editor replaces both |
 | Trust | Believe the trust choice the record states | An editor then claims any policy |
