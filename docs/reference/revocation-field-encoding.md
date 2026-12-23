@@ -94,7 +94,7 @@ Both entries reproduce with the first three commands under [Reproduce](#reproduc
 
 ## Prepared revision
 
-P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P, so there is no earlier failure to separate from HF-902.
+P descends from main `77b81c18d7a02b0979e6d5b4a2559ae901d36a36`, which has HF-107, and from main `da3579c7eb8f700b513bb7a7286756432deb276b`, which adds four guard tests. The tree was clean. No gate failed on P. One test that P already has failed later under load, as [recorded below](#open-gate-failure-outside-this-story).
 
 | Gate on P | Result |
 | --- | --- |
@@ -159,6 +159,21 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 | ledger `revocation_tests` | 16 |
 
 The new test files have 125 to 570 lines.
+
+### Open gate failure outside this story
+
+The verification gate failed once, at `35e1ddfc94ae86d6430447f62f45041a5466ed7c`, in `cargo test --workspace --locked`. The implementer's own gates had passed on that commit. The failing test was `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining` in the approver's [prompt tests](../../crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs), at line 858. SC-009 is therefore not reliably met, and T019 is open.
+
+HF-902 did not cause it: `crates/handfest-approver` is identical at P and at that commit. The test starts the popup with a 15 ms timeout, then writes `yes` 12 ms later and `no` 5 ms after that. The popup's clock starts only when the child process runs. On a loaded host both lines can be waiting before its first read, and it then refuses them as ambiguous input. That is exit 0 with the result `denied`, where the test expects exit 143.
+
+| Check on the unchanged binaries | Result |
+| --- | --- |
+| Popup with both lines queued before it starts, 100 runs | Exit 0 and `denied`, 100 times |
+| Popup with `yes` alone and stdin held open, 100 runs | Exit 143 and no result file, 100 times |
+| The test, 200 runs, no load added to the shared host | 0 failures |
+| The test, 200 runs, with 64 busy loops added on 8 cores | 26 failures. The two inspected found exit 0 for 143. |
+
+No run of the popup approved. The gate's excerpt does not show the exit code it found, so this cause is inferred for that run. HF-103 owns the test and is queued. HF-902 may not change a line of an existing test file, so the test is unedited here.
 
 ## Cross-revision runs
 
