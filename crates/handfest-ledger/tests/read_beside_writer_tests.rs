@@ -2,24 +2,34 @@
 //! file also compiles on revisions that predate the read gate.
 #![cfg(target_os = "linux")]
 
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use handfest_core::ast::{parse_rfc3339_utc, Decimal, KeyId, Scalar};
 use handfest_core::cnl::parse_mandate;
-use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
+use handfest_core::envelope::RawEnvelopeFields;
+use handfest_core::gate::{
+    ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
+};
+use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
 use handfest_core::{AssuranceLevel, Verdict};
 use handfest_ledger::{
     verify_audit_snapshot_with_witness, verify_ledger_witness_checkpoints, LedgerError,
-    SqliteLedger, WitnessRegistry,
+    RevocationAuthError, RevocationAuthenticator, SqliteLedger, WitnessRegistry,
 };
 use rusqlite::Connection;
 use tempfile::TempDir;
+
+#[path = "support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+use unverified_stand_in::UnverifiedStandIn;
 
 const ACTOR: &str = "ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const WRITER_DB_ENV: &str = "HANDFEST_BESIDE_WRITER_DB";
@@ -824,6 +834,174 @@ fn every_read_operation_of_a_read_only_handle_checks_the_journal() {
             "{operation} must refuse the journal, got: {err:?}"
         );
     }
+}
+
+/// Accepts only the given signature texts, without verifying them, and counts every request.
+struct OnlySignatures {
+    accepted: Vec<String>,
+    asked: Rc<Cell<usize>>,
+}
+
+impl RevocationAuthenticator for OnlySignatures {
+    fn authenticate_revocation(
+        &self,
+        fields: RawEnvelopeFields<'_>,
+        signature_hex: &str,
+    ) -> Result<VerifiedRevocation, RevocationAuthError> {
+        self.asked.set(self.asked.get() + 1);
+        if !self.accepted.iter().any(|known| known == signature_hex) {
+            return Err(RevocationAuthError::Refused("signature not listed".into()));
+        }
+        UnverifiedStandIn.authenticate_revocation(fields, signature_hex)
+    }
+}
+
+/// A read-only handle whose authenticator accepts `accepted`, and the count of its requests.
+fn authenticating_reader(
+    db: &Path,
+    accepted: &[&str],
+) -> (SqliteLedger<OnlySignatures>, Rc<Cell<usize>>) {
+    let asked = Rc::new(Cell::new(0));
+    let reader = SqliteLedger::open_read_only(db)
+        .unwrap()
+        .with_revocation_authenticator(OnlySignatures {
+            accepted: accepted.iter().map(ToString::to_string).collect(),
+            asked: Rc::clone(&asked),
+        });
+    (reader, asked)
+}
+
+/// Stores a revocation of the fixture's grant under `signature`.
+fn store_revocation(db: &Path, offset: i64, signature: &str) -> RevocationId {
+    let (vm, _, _) = fixture();
+    let target = RevocationTarget::Mandate(vm.ast.mandate_id());
+    let now = ts("2026-11-24T18:00:00Z") + offset;
+    let ast = RevocationAst::new(vm.ast.from().clone(), target, now, None).unwrap();
+    SqliteLedger::open(db)
+        .unwrap()
+        .record_revocation(&VerifiedRevocation::legacy(ast, vm.proof), signature)
+        .unwrap()
+}
+
+/// SQL that inserts the revocation with `seq` of the ledger at `copy` into another ledger.
+fn revocation_sql(copy: &Path, seq: i64) -> String {
+    let conn = Connection::open(copy).unwrap();
+    let list = |column: &str| -> String {
+        let sql = format!(
+            "SELECT group_concat({column}, ' || '','' || ') FROM pragma_table_info('revocations')"
+        );
+        conn.query_row(&sql, [], |row| row.get(0)).unwrap()
+    };
+    let quoted = list("'quote(' || name || ')'");
+    let sql = format!("SELECT {quoted} FROM revocations WHERE seq = ?1");
+    let values: String = conn.query_row(&sql, [seq], |row| row.get(0)).unwrap();
+    format!("INSERT INTO revocations VALUES ({values});")
+}
+
+fn assert_unauthenticated<T: Debug>(observed: &Observed<T>, id: RevocationId, position: u64) {
+    assert!(
+        matches!(
+            &observed.result,
+            Err(LedgerError::RevocationAuthentication {
+                revocation_id,
+                seq,
+                source: RevocationAuthError::Refused(_),
+            }) if *revocation_id == id && *seq == position
+        ),
+        "expected an authentication error for {id} at {position}, got: {:?}",
+        observed.result
+    );
+}
+
+#[test]
+fn read_only_authenticated_load_waits_for_writers_and_authenticates_what_it_reads() {
+    const HOLD: Duration = Duration::from_millis(700);
+    let (known, added) = ("aa".repeat(64), "bb".repeat(64));
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let first = store_revocation(&db, 0, &known);
+    let copy = dir.path().join("copy.sqlite");
+    fs::copy(&db, &copy).unwrap();
+    let second = store_revocation(&copy, 1, &added);
+    let insert_second = revocation_sql(&copy, 2);
+    let (reader, asked) = authenticating_reader(&db, &[&known, &added]);
+    let load = |ledger: &SqliteLedger<OnlySignatures>| -> Result<Vec<RevocationId>, LedgerError> {
+        Ok(ledger
+            .load_revocations()?
+            .iter()
+            .map(|(id, _)| *id)
+            .collect())
+    };
+
+    // An uncommitted second row beside the reader: neither returned nor authenticated.
+    let sql = format!("BEGIN IMMEDIATE; {insert_second}");
+    let mut writer = WriterProcess::start(&db, &sql);
+    assert!(journal_of(&db).exists());
+    let beside = observe("authenticated load, live writer", &db, || load(&reader));
+    writer.execute("ROLLBACK;");
+    assert_eq!(beside.result.unwrap(), [first]);
+    assert_eq!(asked.replace(0), 1);
+
+    // A writer that blocks past the bound: busy, and no row is authenticated.
+    let mut writer = WriterProcess::start(&db, "BEGIN EXCLUSIVE;");
+    let blocked = observe("authenticated load, blocked", &db, || load(&reader));
+    writer.execute("ROLLBACK;");
+    assert_busy(&blocked);
+    assert_eq!(asked.get(), 0);
+
+    // The same row committed while the load waits: both are authenticated and returned.
+    let sql = format!("PRAGMA synchronous = OFF; BEGIN EXCLUSIVE; {insert_second}");
+    let mut writer = WriterProcess::start(&db, &sql);
+    std::thread::scope(|scope| {
+        let (started, has_started) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            has_started.recv().unwrap();
+            std::thread::sleep(HOLD);
+            writer.execute("COMMIT;");
+        });
+        let waited = observe("authenticated load, commit after 700 ms", &db, || {
+            started.send(()).unwrap();
+            load(&reader)
+        });
+        assert!(waited.elapsed >= HOLD, "the writer must have blocked");
+        let mut expected = [first, second];
+        expected.sort_unstable();
+        let mut loaded = waited.result.unwrap();
+        loaded.sort_unstable();
+        assert_eq!(loaded, expected);
+    });
+    assert_eq!(asked.get(), 2);
+}
+
+#[test]
+fn bad_stored_row_is_an_authentication_error_until_the_ledger_cannot_be_read() {
+    let (known, bad) = ("aa".repeat(64), "bb".repeat(64));
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    store_revocation(&db, 0, &known);
+    let id = store_revocation(&db, 1, &bad);
+    let (reader, asked) = authenticating_reader(&db, &[&known]);
+
+    let quiet = observe("bad row, no writer", &db, || reader.load_revocations());
+    assert_unauthenticated(&quiet, id, 2);
+
+    // A writer with a journal that does not block readers changes nothing about that report.
+    let mut writer = WriterProcess::start(&db, UNSYNCED_WRITE);
+    assert!(journal_of(&db).exists());
+    let beside = observe("bad row, live writer", &db, || reader.load_revocations());
+    let structural = observe("bad row, structural read", &db, || {
+        reader.list_stored_revocations()
+    });
+    writer.execute("ROLLBACK;");
+    assert_unauthenticated(&beside, id, 2);
+    assert_eq!(structural.result.unwrap().len(), 2);
+    assert_eq!(asked.replace(0), 4);
+
+    // An interrupted write comes first: no row is read, so none is reported as bad.
+    WriterProcess::start(&db, SPILLED_WRITE).kill();
+    let abandoned = observe("bad row, killed writer", &db, || reader.load_revocations());
+    assert_requires_recovery(&abandoned, &db);
+    assert_eq!(asked.get(), 0);
 }
 
 /// Shortest time between a writer's release and the moment `take_lock` reports, over five rounds.
