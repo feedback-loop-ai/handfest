@@ -235,7 +235,7 @@ pub struct RefusedCall {
 }
 
 impl RefusedCall {
-    fn new(recorded: Recorded<RefusedResource>, facts: ProfileFacts) -> Self {
+    pub(crate) fn new(recorded: Recorded<RefusedResource>, facts: ProfileFacts) -> Self {
         let RefusedResource { receipt, refusal } = recorded.outcome;
         Self {
             refusal,
@@ -283,11 +283,11 @@ impl<T, E> fmt::Debug for GateOutcome<T, E> {
 /// the server may hold a view. [`ResourceLedger`] states what both owe: they finish within a
 /// bounded time and never wait for that view or for the ledger.
 pub struct ResourceGate<L, C> {
-    policy: TrustBinding,
-    registry: ProfileRegistry,
-    revocations: RevocationSnapshot,
-    ledger: L,
-    clock: C,
+    pub(crate) policy: TrustBinding,
+    pub(crate) registry: ProfileRegistry,
+    pub(crate) revocations: RevocationSnapshot,
+    pub(crate) ledger: L,
+    pub(crate) clock: C,
 }
 
 impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
@@ -381,55 +381,74 @@ impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
             extra_revocations: &self.revocations,
             clock: &|| self.clock.now_unix(),
         };
-        let resolved = match self.ledger.screen_resource(resource_call)? {
-            Screening::Clear(resolved) => resolved,
-            Screening::Refused(recorded) => {
-                let refused = RefusedCall::new(recorded, ProfileFacts::new());
-                return Ok(GateOutcome::Refused(refused));
-            }
-        };
-        let Ok(mut view) = open(call.operation) else {
-            let recorded = self.ledger.record_resource_unavailable(resource_call)?;
+        run_order(
+            &mut self.ledger,
+            resource_call,
+            call.operation,
+            open,
+            use_view,
+        )
+    }
+}
+
+/// The one order of a call on a server's own resource, as [`ResourceGate::enforce`] states it.
+pub(crate) fn run_order<L, V, T, E>(
+    ledger: &mut L,
+    call: ResourceCall<'_>,
+    operation: &Operation,
+    open: impl FnOnce(&Operation) -> Result<V, ViewUnavailable>,
+    use_view: impl for<'call> FnOnce(&mut V, Permit<'call>) -> Result<T, E>,
+) -> Result<GateOutcome<T, E>, LedgerError>
+where
+    L: ResourceLedger,
+    V: FactProvider,
+{
+    let resolved = match ledger.screen_resource(call)? {
+        Screening::Clear(resolved) => resolved,
+        Screening::Refused(recorded) => {
             let refused = RefusedCall::new(recorded, ProfileFacts::new());
             return Ok(GateOutcome::Refused(refused));
-        };
-        let facts = observe_required(&resolved, &request, &mut view);
-        let Recorded {
-            outcome,
-            usage,
-            revocations,
-        } = self
-            .ledger
-            .record_resource_decision(resource_call, &facts)?;
-        match outcome {
-            ResourceRuling::Refused(outcome) => {
-                let recorded = Recorded {
-                    outcome,
-                    usage,
-                    revocations,
-                };
-                Ok(GateOutcome::Refused(RefusedCall::new(recorded, facts)))
-            }
-            ResourceRuling::Permit(receipt) => {
-                let permit = Permit {
-                    receipt: receipt.clone(),
-                    operation: call.operation.clone(),
-                    call: PhantomData,
-                };
-                let used = use_view(&mut view, permit);
-                let record = GateRecord {
-                    receipt,
-                    facts,
-                    revocations,
-                    usage,
-                };
-                Ok(GateOutcome::Permitted { used, record })
-            }
+        }
+    };
+    let Ok(mut view) = open(operation) else {
+        let recorded = ledger.record_resource_unavailable(call)?;
+        let refused = RefusedCall::new(recorded, ProfileFacts::new());
+        return Ok(GateOutcome::Refused(refused));
+    };
+    let facts = observe_required(&resolved, call.question.request, &mut view);
+    let Recorded {
+        outcome,
+        usage,
+        revocations,
+    } = ledger.record_resource_decision(call, &facts)?;
+    match outcome {
+        ResourceRuling::Refused(outcome) => {
+            let recorded = Recorded {
+                outcome,
+                usage,
+                revocations,
+            };
+            Ok(GateOutcome::Refused(RefusedCall::new(recorded, facts)))
+        }
+        ResourceRuling::Permit(receipt) => {
+            let permit = Permit {
+                receipt: receipt.clone(),
+                operation: operation.clone(),
+                call: PhantomData,
+            };
+            let used = use_view(&mut view, permit);
+            let record = GateRecord {
+                receipt,
+                facts,
+                revocations,
+                usage,
+            };
+            Ok(GateOutcome::Permitted { used, record })
         }
     }
 }
 
-fn request(caller: &Caller, operation: &Operation) -> ActionRequest {
+pub(crate) fn request(caller: &Caller, operation: &Operation) -> ActionRequest {
     ActionRequest {
         actor_key: caller.actor_key.clone(),
         action: operation.action.clone(),

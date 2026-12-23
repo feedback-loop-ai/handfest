@@ -22,6 +22,7 @@ mod reconcile;
 mod repair;
 mod resource;
 mod retained;
+mod revocation_read;
 mod revocations;
 mod schema;
 mod select;
@@ -79,6 +80,7 @@ pub use resource::{
     Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
 };
 pub use retained::{LostRecord, RetainedCopyFault};
+pub use revocation_read::StoredRevocationReader;
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
 pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};

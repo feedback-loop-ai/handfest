@@ -62,6 +62,8 @@ pub enum Screening<'a> {
 /// - Except for [`Self::record_resource_unverified`], it authenticates every stored revocation on the
 ///   rows it read before it judges, and fails with [`LedgerError::RevocationAuthentication`] if one
 ///   does not verify, also where the refusal would not depend on a revocation.
+/// - Except for that method too, it reads [`ResourceCall::clock`] after it has authenticated the
+///   stored revocations, inside that transaction. A wait gate measures their age from this reading.
 /// - It applies exactly the charges of the receipt. A refusal charges nothing.
 /// - `Ok` with a permit means that the commit is known to have succeeded. A commit that failed, or
 ///   whose outcome is unknown, is an error, and no error says that nothing was recorded.
