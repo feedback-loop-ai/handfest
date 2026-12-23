@@ -339,7 +339,7 @@ fn a_stored_row_neither_admits_a_profiled_reload_nor_is_forgotten_after_it() {
 }
 
 #[test]
-fn the_binary_refuses_a_profiled_chain_before_it_opens_a_ledger_with_a_bad_row() {
+fn the_binary_refuses_a_profiled_chain_before_it_reads_a_bad_row() {
     for owner in profiled_trust::OWNERS {
         for refused in profiled_chains::refused() {
             let dir = tempfile::TempDir::new().unwrap();

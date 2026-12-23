@@ -22,7 +22,7 @@ The code has changed since the measured revision:
 
 After each merge the workspace gates and [both replays](#replays) were repeated, and the [rechecks](#rechecks-after-hf-108-hf-902-and-hf-903) name the tests of each combination. The source reads, the write and winner observations, the coverage and the mutation runs below were not repeated as a whole. They describe the measured revision, and HF-108 and HF-903 have since changed files that they name. Files of the review packet have changed too, so its check fails until it is reissued.
 
- A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. A second one judged `5fa17447`, and its findings are [answered too](#findings-of-the-second-review). A third one judged `2bd175e`, and its [findings](#findings-of-the-third-review) are the last ones answered. No review of the merge with HF-903 had run when this was written.
+A first independent review judged `cc4d3948d1983ad31e7aeada0f88f7a4d1a4c34e`, and [its findings](#review-findings) are answered here. A second one judged `5fa17447`, and its findings are [answered too](#findings-of-the-second-review). A third one judged `2bd175e`, and its [findings](#findings-of-the-third-review) are answered as well. The review of the merge with HF-903 at `dc616af` stopped before its last seat gave a verdict. Its two reviewers found one wrong statement about `handfest-mcp` in this record and small wording errors, which are corrected.
 
 ## Result
 
@@ -332,12 +332,13 @@ Main `89f36625ed24ba2af21a22095a77c3919b4ee652` brought in HF-903, which authent
 | --- | --- | --- |
 | Ledger decision and early denial, plain, witnessed and under a policy | Stored rows are authenticated, and a bad one ends the call with its ID and sequence number, no receipt, charge or anchor. Then a broken link, then a genuine revocation in force, then missing profile context or the caller's reason | ledger `stored_rows_are_authenticated_before_a_profiled_chain_is_judged` |
 | `check` | Grant signatures and revocation files, then the ledger's order. The reason or the named row is the same under every trust choice | cli `check_authenticates_stored_rows_before_it_judges_a_profiled_chain` |
-| `handfest-mcp`, `handfest-exec`, `handfest-http` at start | The chain is refused before the ledger is opened, so no row is read and nothing starts | mcp `the_binary_refuses_a_profiled_chain_before_it_opens_a_ledger_with_a_bad_row`; for exec and HTTP the trials that find no ledger file |
+| `handfest-exec` and `handfest-http` at start | The chain is refused before the ledger is opened, so no row is read and nothing starts | The trials that find no ledger file |
+| `handfest-mcp` at start | The ledger is opened first and created if it is missing. A ledger that cannot be opened is therefore reported before the chain. The chain is then refused before any row is read, and nothing starts | `the_binary_refuses_a_profiled_chain_before_it_reads_a_bad_row` |
 | `handfest-mcp` reload | The reload is refused with no chain available. As HF-903 documents, that denial reads no row and still leaves its receipt. When an unprofiled chain returns, the bad row ends the run | mcp `a_stored_row_neither_admits_a_profiled_reload_nor_is_forgotten_after_it` |
 | `verify` | Signatures, structure and definition, then files, then stored rows. A bad row is named by its ID | cli `verify_without_a_definition_refuses_a_profiled_chain_before_it_reads_the_ledger`, `one_invalid_revocation_discards_the_whole_collection` |
 | `revoke` | An altered grant and an unusable output are refused before recording. A profiled grant needs no definition to be revoked | cli `revoke_checks_a_profiled_grant_and_its_output_before_it_records` |
 
-The two stories' documents agree on these orders. In disposable copies, skipping a row that fails made the ledger, `check` and MCP reload tests fail. Removing the gate's profile guard made five ledger and `check` tests fail. Reading the ledger first in `verify` made its test fail. The CLI keeps one typed collection of revocations for `verify`. It checks stored rows with HF-903's adapter and keeps the ID in the message, unless the message is unsafe to show.
+The two stories' documents agree on these orders. In disposable copies, skipping a row that fails made the ledger, `check` and MCP reload tests fail. Removing the gate's profile guard made eleven tests of the workspace fail. Reading the ledger first in `verify` made its test fail. The CLI keeps one typed collection of revocations for `verify`. It checks stored rows with HF-903's adapter and keeps the ID in the message, unless the message is unsafe to show. In that case `check` and `audit` still name the ID.
 
 ## Rechecks when other stories merge
 
