@@ -7,7 +7,7 @@ HF-203 lets a server enforce a [profiled grant](../guides/domain-profiles.md) on
 | Planning base | `30965c255a88e464cb2a617bd68793737eaaa050` |
 | Last change to code and tests, gates and coverage measured here | `5fca98d8bfb5bc39ab5e0f428f392d96af1a9e53` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record only.
+Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change this record only. The story was then merged with HF-904, HF-907 and HF-205. On that tree the returned type was renamed to `GateRecord`, the shared test setup got one home, and the gates ran again: 2167 tests passed with default features and 2191 with all features, with the core, hook and packaging checks. Coverage was not measured again.
 
 The first review found two defects of medium severity. `f55d43e` closes both, and the second review confirmed that:
 
@@ -214,7 +214,13 @@ The gate cannot check the server that embeds it. A permit does not show that the
 
 ## Rechecks with unmerged stories
 
-HF-907 and HF-904 were read at `09dfeb0` and `cc90a34`. None of their code is copied, and neither is merged here. HF-205, HF-212 and HF-911 have no code that could be read. Repeat each row on the tree that holds both changes, whichever merges first.
+The rows were written before any of these stories was merged. Repeat each one on the tree that holds both changes. The rows of HF-904, HF-907 and HF-205 were checked on the merged tree by its reviewers:
+
+* **HF-904:** `resource_gate_ledger_tests` passes, and no installed guidance claims that a shipped command enforces a profiled grant.
+* **HF-907:** the approver tests pass, and this story changes no approver or Cargo file.
+* **HF-205:** a candidate set refuses a profiled chain, so a choice cannot pass the gate by. The gate takes one chain and needs no row for a no match. Both charge through one function, and interleaved writers on one ledger left exact counters.
+
+HF-212, HF-911 and HF-103 are open.
 
 | Story | Places | Recheck |
 | --- | --- | --- |
