@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use handfest_core::ast::{is_valid_field_path, is_valid_ident, Decimal, KeyId, MandateId};
 use handfest_core::gate::DecisionReceipt;
 use handfest_core::Verdict;
-use rusqlite::{Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 
 use crate::codec::{
     col_i64, col_opt_i64, col_opt_text, col_text, format_resource, parse_chain_ids_json,
@@ -27,12 +27,24 @@ struct AuditProjection<'a> {
     revocation_hashes: Option<&'a mut Vec<[u8; 32]>>,
 }
 
+#[cfg(test)]
 pub(crate) fn run_audit_tx<F: FnOnce()>(
     conn: &Connection,
     actor_key: Option<&KeyId>,
     after_receipts_scan: F,
 ) -> Result<(usize, Option<TrackRecord>), LedgerError> {
-    let tx = conn.unchecked_transaction()?;
+    run_audit(
+        conn.unchecked_transaction()?,
+        actor_key,
+        after_receipts_scan,
+    )
+}
+
+pub(crate) fn run_audit<F: FnOnce()>(
+    tx: Transaction<'_>,
+    actor_key: Option<&KeyId>,
+    after_receipts_scan: F,
+) -> Result<(usize, Option<TrackRecord>), LedgerError> {
     let mut builder = actor_key.cloned().map(TrackRecordBuilder::new);
     let mut proj = AuditProjection {
         track_record: builder.as_mut(),
@@ -43,16 +55,16 @@ pub(crate) fn run_audit_tx<F: FnOnce()>(
     Ok((verified_receipts, builder.map(TrackRecordBuilder::finish)))
 }
 
-pub(crate) fn run_full_audit_tx(
-    conn: &Connection,
+pub(crate) fn run_full_audit(
+    tx: Transaction<'_>,
     actor_key: Option<&KeyId>,
     include_chain_hashes: bool,
 ) -> Result<AuditSnapshot, LedgerError> {
-    run_full_audit_tx_with(conn, actor_key, include_chain_hashes, || Ok(())).map(|(snap, ())| snap)
+    run_full_audit_with(tx, actor_key, include_chain_hashes, || Ok(())).map(|(snap, ())| snap)
 }
 
-pub(crate) fn run_full_audit_tx_with<T, F>(
-    conn: &Connection,
+pub(crate) fn run_full_audit_with<T, F>(
+    tx: Transaction<'_>,
     actor_key: Option<&KeyId>,
     include_chain_hashes: bool,
     inside_tx: F,
@@ -60,7 +72,6 @@ pub(crate) fn run_full_audit_tx_with<T, F>(
 where
     F: FnOnce() -> Result<T, LedgerError>,
 {
-    let tx = conn.unchecked_transaction()?;
     let mut builder = actor_key.cloned().map(TrackRecordBuilder::new);
     let mut stored_revocations = Vec::new();
     let mut receipt_hashes = Vec::new();
@@ -97,10 +108,9 @@ where
 }
 
 pub(crate) fn run_verified_track_record(
-    conn: &Connection,
+    tx: Transaction<'_>,
     actor_key: &KeyId,
 ) -> Result<TrackRecord, LedgerError> {
-    let tx = conn.unchecked_transaction()?;
     let mut builder = TrackRecordBuilder::new(actor_key.clone());
     let mut proj = AuditProjection {
         track_record: Some(&mut builder),
@@ -112,9 +122,8 @@ pub(crate) fn run_verified_track_record(
 }
 
 pub(crate) fn run_verified_list_receipts(
-    conn: &Connection,
+    tx: Transaction<'_>,
 ) -> Result<Vec<DecisionReceipt>, LedgerError> {
-    let tx = conn.unchecked_transaction()?;
     let mut receipts = Vec::new();
     let mut proj = AuditProjection {
         receipts: Some(&mut receipts),
@@ -146,19 +155,18 @@ pub(crate) fn collect_verified_chain_hashes_in_conn(
 }
 
 pub(crate) fn run_verified_chain_hashes(
-    conn: &Connection,
+    tx: Transaction<'_>,
 ) -> Result<LedgerChainHashes, LedgerError> {
-    run_verified_chain_hashes_with(conn, |hashes| Ok(hashes.clone()))
+    run_verified_chain_hashes_with(tx, |hashes| Ok(hashes.clone()))
 }
 
 pub(crate) fn run_verified_chain_hashes_with<T, F>(
-    conn: &Connection,
+    tx: Transaction<'_>,
     with_hashes: F,
 ) -> Result<T, LedgerError>
 where
     F: FnOnce(&LedgerChainHashes) -> Result<T, LedgerError>,
 {
-    let tx = conn.unchecked_transaction()?;
     let hashes = collect_verified_chain_hashes_in_conn(&tx)?;
     // `tx` holds SQLite's SHARED read lock across `with_hashes` before releasing on commit/drop.
     let out = with_hashes(&hashes)?;
@@ -551,7 +559,7 @@ mod tests {
             Err(LedgerError::Integrity(_))
         ));
         assert!(matches!(
-            run_verified_track_record(&empty_conn, &actor),
+            run_verified_track_record(empty_conn.unchecked_transaction().unwrap(), &actor),
             Err(LedgerError::Integrity(_))
         ));
 

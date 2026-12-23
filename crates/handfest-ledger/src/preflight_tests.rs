@@ -1,3 +1,7 @@
+use std::sync::OnceLock;
+#[cfg(unix)]
+use std::time::Duration;
+
 use tempfile::TempDir;
 
 use super::*;
@@ -11,10 +15,16 @@ fn write_valid_header_file(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap()
 }
 
+fn hot_stamp(len: u64, start: &[u8]) -> JournalProbe {
+    let mut header = [0u8; ROLLBACK_JOURNAL_HDR_LEN];
+    header[..start.len()].copy_from_slice(start);
+    JournalProbe::Hot(JournalStamp { len, header })
+}
+
 #[test]
 fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
     let dir = TempDir::new().unwrap();
-    let mut empty_reg = ActiveHandleRegistry::default();
+    let empty_reg = Mutex::new(ActiveHandleRegistry::default());
     let missing = dir.path().join("missing.sqlite");
     assert!(matches!(
         open_read_only_guarded(&missing, |_| Ok(())),
@@ -25,21 +35,21 @@ fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
         Err(LedgerError::Integrity(_))
     ));
     assert!(matches!(
-        inspect_sqlite_header_locked(&mut empty_reg, &missing),
+        inspect_sqlite_header(&empty_reg, &missing),
         Err(LedgerError::Integrity(_))
     ));
 
     let short = dir.path().join("short.sqlite");
     fs::write(&short, b"short").unwrap();
     assert!(matches!(
-        inspect_sqlite_header_locked(&mut empty_reg, &short),
+        inspect_sqlite_header(&empty_reg, &short),
         Err(LedgerError::Integrity(_))
     ));
 
     let bad_magic = dir.path().join("bad_magic.sqlite");
     fs::write(&bad_magic, [0u8; 128]).unwrap();
     assert!(matches!(
-        inspect_sqlite_header_locked(&mut empty_reg, &bad_magic),
+        inspect_sqlite_header(&empty_reg, &bad_magic),
         Err(LedgerError::Integrity(_))
     ));
 
@@ -50,24 +60,23 @@ fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
         Err(LedgerError::Integrity(_))
     ));
     assert!(matches!(
-        check_rollback_journal_sidecar_in(active_handles(), &dir_sidecar),
+        probe_rollback_journal(&dir_sidecar, ReadCaller::Open),
         Err(LedgerError::Integrity(_))
     ));
 
     let empty_journal = dir.path().join("empty-journal");
     fs::write(&empty_journal, b"").unwrap();
-    check_rollback_journal_sidecar_in(active_handles(), &empty_journal).unwrap();
+    assert_eq!(
+        probe_rollback_journal(&empty_journal, ReadCaller::Open).unwrap(),
+        JournalProbe::Clean
+    );
 
     let short_journal = dir.path().join("short-journal");
     fs::write(&short_journal, [0u8; 10]).unwrap();
-    assert!(matches!(
-        check_rollback_journal_sidecar_with_budget_in(
-            active_handles(),
-            &short_journal,
-            Duration::ZERO
-        ),
-        Err(LedgerError::Integrity(_))
-    ));
+    assert_eq!(
+        probe_rollback_journal(&short_journal, ReadCaller::Open).unwrap(),
+        hot_stamp(10, &[0; 10])
+    );
 
     let impossible = short_journal.join("child");
     assert!(matches!(
@@ -75,7 +84,7 @@ fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
         Err(LedgerError::Integrity(_))
     ));
     assert!(matches!(
-        check_rollback_journal_sidecar_in(active_handles(), &impossible),
+        probe_rollback_journal(&impossible, ReadCaller::Open),
         Err(LedgerError::Integrity(_))
     ));
 
@@ -93,7 +102,7 @@ fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
             Err(LedgerError::Integrity(ref m)) if m.contains("symlink")
         ));
         assert!(matches!(
-            check_rollback_journal_sidecar_in(active_handles(), &sym_jrnl),
+            probe_rollback_journal(&sym_jrnl, ReadCaller::Open),
             Err(LedgerError::Integrity(ref m)) if m.contains("symlink")
         ));
 
@@ -104,7 +113,7 @@ fn read_only_header_and_sidecar_helpers_fail_closed_on_invalid_inputs() {
             let _ = fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644));
             return;
         }
-        let res = check_rollback_journal_sidecar_in(active_handles(), &unreadable);
+        let res = probe_rollback_journal(&unreadable, ReadCaller::Open);
         let _ = fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644));
         assert!(matches!(res, Err(LedgerError::Integrity(_))));
     }
@@ -143,45 +152,6 @@ fn active_handle_guard_refcounts_by_inode_across_hard_links_and_clears_on_drop()
         drop(g2);
         assert_eq!(active_handle_count(&canonical), 0);
     }
-}
-
-#[test]
-fn transient_rollback_journal_retry_succeeds_when_journal_clears_and_fails_when_stuck() {
-    let dir = TempDir::new().unwrap();
-    let journal = dir.path().join("transient.sqlite-journal");
-    fs::write(
-        &journal,
-        b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7hot-commit-payload",
-    )
-    .unwrap();
-
-    let journal_bg = journal.clone();
-    let clearer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(20));
-        fs::remove_file(&journal_bg).unwrap();
-    });
-    check_rollback_journal_sidecar_with_budget_in(
-        active_handles(),
-        &journal,
-        Duration::from_millis(500),
-    )
-    .unwrap();
-    clearer.join().unwrap();
-
-    let stuck = dir.path().join("stuck.sqlite-journal");
-    fs::write(
-        &stuck,
-        b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7crashed-hot-journal",
-    )
-    .unwrap();
-    assert!(matches!(
-        check_rollback_journal_sidecar_with_budget_in(
-            active_handles(),
-            &stuck,
-            Duration::from_millis(15)
-        ),
-        Err(LedgerError::Integrity(_))
-    ));
 }
 
 #[cfg(unix)]
@@ -324,7 +294,7 @@ fn open_writable_guarded_error_and_deferred_fd_cap_fail_closed() {
             "header inspection cap check must reject before calling open_no_follow_read_only"
         );
         assert!(matches!(
-            probe_rollback_journal_once(reg, &uncached_journal),
+            probe_rollback_journal_once(reg, &uncached_journal, ReadCaller::Open),
             Err(LedgerError::Storage(_))
         ));
         assert_eq!(
@@ -338,7 +308,7 @@ fn open_writable_guarded_error_and_deferred_fd_cap_fail_closed() {
         assert!(reg.lock().unwrap().deferred_fds.is_empty());
         let calls_before_clean = raw_open_calls();
         assert_eq!(
-            probe_rollback_journal_once(reg, &uncached_journal).unwrap(),
+            probe_rollback_journal_once(reg, &uncached_journal, ReadCaller::Open).unwrap(),
             JournalProbe::Clean
         );
         assert_eq!(
@@ -374,18 +344,14 @@ fn assert_duplicate_inode_cap_and_journal_guard(
     let meta = fs::metadata(dup_source).unwrap();
     let key = (meta.dev(), meta.ino());
     {
-        let mut state = reg.lock().unwrap();
         for _ in 0..(MAX_DEFERRED_FDS - 1) {
-            state
-                .maybe_defer_fd(key, File::open(dup_source).unwrap())
-                .unwrap();
+            defer_fd_in(reg, key, File::open(dup_source).unwrap()).unwrap();
         }
         // Pushing a duplicate on an occupied key below the cap retains it rather than dropping.
-        state
-            .maybe_defer_fd(key, File::open(dup_source).unwrap())
-            .unwrap();
+        defer_fd_in(reg, key, File::open(dup_source).unwrap()).unwrap();
+        let state = reg.lock().unwrap();
         assert_eq!(state.deferred_fds.len(), 1);
-        assert_eq!(state.deferred_fds[&key].len(), MAX_DEFERRED_FDS);
+        assert_eq!(state.deferred_fds[&key], MAX_DEFERRED_FDS);
         assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS);
     }
     let calls_before = raw_open_calls();
@@ -399,7 +365,7 @@ fn assert_duplicate_inode_cap_and_journal_guard(
         "header inspection cap check on duplicate-inode pool must reject before opening"
     );
     assert!(matches!(
-        probe_rollback_journal_once(reg, uncached_journal),
+        probe_rollback_journal_once(reg, uncached_journal, ReadCaller::Open),
         Err(LedgerError::Storage(_))
     ));
     assert_eq!(
@@ -412,12 +378,12 @@ fn assert_duplicate_inode_cap_and_journal_guard(
     // Attempting to retain a protected inode past MAX_DEFERRED_FDS retains the fd first (never
     // closing it and dropping POSIX fcntl locks) and still returns the cap Storage error.
     {
-        let mut state = reg.lock().unwrap();
         assert!(matches!(
-            state.maybe_defer_fd(key, File::open(dup_source).unwrap()),
+            defer_fd_in(reg, key, File::open(dup_source).unwrap()),
             Err(LedgerError::Storage(ref m)) if m.contains("deferred raw-open fd cap (64)")
         ));
-        assert_eq!(state.deferred_fds[&key].len(), MAX_DEFERRED_FDS + 1);
+        let state = reg.lock().unwrap();
+        assert_eq!(state.deferred_fds[&key], MAX_DEFERRED_FDS + 1);
         assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
     }
     drop(writer_guard);
@@ -597,7 +563,7 @@ fn reader_only_deferred_fds_retain_until_final_reader_drop() {
     let db_b_hl_journal = dir.path().join("hl_db_b.sqlite-journal");
     fs::hard_link(&db_b, &db_b_hl_journal).unwrap();
     assert!(matches!(
-        probe_rollback_journal_once(reg, &db_b_hl_journal),
+        probe_rollback_journal_once(reg, &db_b_hl_journal, ReadCaller::Open),
         Err(LedgerError::Integrity(_))
     ));
     fs::remove_file(&db_b_hl_journal).unwrap();
@@ -630,7 +596,7 @@ fn reader_only_deferred_fds_retain_until_final_reader_drop() {
         let jrnl_i = dir.path().join(format!("probe_{i}.sqlite-journal"));
         fs::write(&jrnl_i, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
         assert_eq!(
-            probe_rollback_journal_once(reg, &jrnl_i).unwrap(),
+            probe_rollback_journal_once(reg, &jrnl_i, ReadCaller::Open).unwrap(),
             JournalProbe::Clean
         );
     }
@@ -684,7 +650,7 @@ fn saturated_deferred_fds_after_writer_drop_allows_uncounted_and_caps_tracked_pr
     let ((), ro_new) = open_read_only_guarded_in(reg, &db_new, |_| Ok(())).unwrap();
     drop(ro_new);
     assert_eq!(
-        probe_rollback_journal_once(reg, &db_new_journal).unwrap(),
+        probe_rollback_journal_once(reg, &db_new_journal, ReadCaller::Open).unwrap(),
         JournalProbe::Clean
     );
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), MAX_DEFERRED_FDS);
@@ -695,7 +661,7 @@ fn saturated_deferred_fds_after_writer_drop_allows_uncounted_and_caps_tracked_pr
     fs::hard_link(&db_a, &db_a_hl_journal).unwrap();
     let calls_before = raw_open_calls();
     assert!(matches!(
-        probe_rollback_journal_once(reg, &db_a_hl_journal),
+        probe_rollback_journal_once(reg, &db_a_hl_journal, ReadCaller::Open),
         Err(LedgerError::Storage(_))
     ));
     assert_eq!(
@@ -732,28 +698,28 @@ fn post_open_non_file_guards_and_nonblock_fifo_reject_without_blocking() {
     use std::process::Command;
 
     let dir = TempDir::new().unwrap();
-    let mut reg = ActiveHandleRegistry {
-        active_writers: 1,
-        ..Default::default()
-    };
+    let reg = Mutex::new(ActiveHandleRegistry::default());
+    reg.lock().unwrap().active_writers = 1;
 
     // 1. Direct post-open !meta.is_file() guard in read_rollback_journal_from_file on /dev/null.
     let dev_null = Path::new("/dev/null");
     let mut null_file = File::open(dev_null).unwrap();
-    let jrnl_err = read_rollback_journal_from_file(&mut null_file, dev_null).unwrap_err();
+    let null_meta = null_file.metadata().unwrap();
+    let jrnl_err =
+        read_rollback_journal_from_file(&mut null_file, &null_meta, dev_null).unwrap_err();
     assert!(
         matches!(&jrnl_err, LedgerError::Integrity(m) if m.contains("invalid non-file")),
         "expected invalid non-file error from read_rollback_journal_from_file, got: {jrnl_err:?}"
     );
 
-    // 2. Direct post-open !meta.is_file() guard in inspect_sqlite_header_locked on /dev/null.
-    let hdr_null_err = inspect_sqlite_header_locked(&mut reg, dev_null).unwrap_err();
+    // 2. Direct post-open !meta.is_file() guard in inspect_sqlite_header on /dev/null.
+    let hdr_null_err = inspect_sqlite_header(&reg, dev_null).unwrap_err();
     assert!(
         matches!(&hdr_null_err, LedgerError::Integrity(m) if m.contains("not a regular file")),
-        "expected not a regular file error from inspect_sqlite_header_locked(/dev/null), got: {hdr_null_err:?}"
+        "expected not a regular file error from inspect_sqlite_header(/dev/null), got: {hdr_null_err:?}"
     );
     assert!(
-        reg.deferred_fds.is_empty(),
+        reg.lock().unwrap().deferred_fds.is_empty(),
         "non-regular file must never be inserted into deferred_fds"
     );
 
@@ -772,14 +738,14 @@ fn post_open_non_file_guards_and_nonblock_fifo_reject_without_blocking() {
     let fifo_for_thread = fifo.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || {
-        let mut thread_reg = ActiveHandleRegistry {
-            active_writers: 1,
-            ..Default::default()
-        };
-        let hdr_fifo_res = inspect_sqlite_header_locked(&mut thread_reg, &fifo_for_thread);
-        let deferred_empty = thread_reg.deferred_fds.is_empty();
+        let thread_reg = Mutex::new(ActiveHandleRegistry::default());
+        thread_reg.lock().unwrap().active_writers = 1;
+        let hdr_fifo_res = inspect_sqlite_header(&thread_reg, &fifo_for_thread);
+        let deferred_empty = thread_reg.lock().unwrap().deferred_fds.is_empty();
         let mut fifo_file = open_no_follow_read_only(&fifo_for_thread).unwrap();
-        let jrnl_fifo_res = read_rollback_journal_from_file(&mut fifo_file, &fifo_for_thread);
+        let fifo_meta = fifo_file.metadata().unwrap();
+        let jrnl_fifo_res =
+            read_rollback_journal_from_file(&mut fifo_file, &fifo_meta, &fifo_for_thread);
         let _ = tx.send((hdr_fifo_res, deferred_empty, jrnl_fifo_res));
     });
 
@@ -808,7 +774,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     use std::os::unix::fs::symlink;
 
     let dir = TempDir::new().unwrap();
-    let reg = Mutex::new(ActiveHandleRegistry::default());
+    let reg: &'static Mutex<ActiveHandleRegistry> = Box::leak(Box::default());
 
     // Target is a 32-byte all-zero regular file (which read_rollback_journal_from_file would treat
     // as JournalProbe::Clean if followed!). Calling probe_rollback_journal_once directly on a
@@ -818,7 +784,7 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     let sym_journal = dir.path().join("sym.sqlite-journal");
     symlink(&zero_target, &sym_journal).unwrap();
 
-    let sym_err = probe_rollback_journal_once(&reg, &sym_journal).unwrap_err();
+    let sym_err = probe_rollback_journal_once(reg, &sym_journal, ReadCaller::Open).unwrap_err();
     assert!(
         matches!(&sym_err, LedgerError::Integrity(m) if m.contains("symlink")),
         "expected symlink Integrity error from probe_rollback_journal_once, got: {sym_err:?}"
@@ -827,14 +793,14 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     // Dangling symlink must also fail with Integrity (never Clean/NotFound).
     let dangling = dir.path().join("dangling.sqlite-journal");
     symlink(dir.path().join("missing_target.journal"), &dangling).unwrap();
-    let dangling_err = probe_rollback_journal_once(&reg, &dangling).unwrap_err();
+    let dangling_err = probe_rollback_journal_once(reg, &dangling, ReadCaller::Open).unwrap_err();
     assert!(
         matches!(&dangling_err, LedgerError::Integrity(m) if m.contains("symlink")),
         "expected symlink Integrity error on dangling journal symlink, got: {dangling_err:?}"
     );
 
     // Replacing canonical with a symlink is rejected both by stat_read_only_regular_file
-    // (fs::symlink_metadata) and atomically by inspect_sqlite_header_locked (O_NOFOLLOW).
+    // (fs::symlink_metadata) and atomically by inspect_sqlite_header (O_NOFOLLOW).
     let valid_db = write_valid_header_file(&dir.path().join("valid_target.sqlite"));
     let sym_db = dir.path().join("sym_canonical.sqlite");
     symlink(&valid_db, &sym_db).unwrap();
@@ -846,11 +812,10 @@ fn probe_rollback_journal_once_and_header_inspect_reject_symlinks_via_o_nofollow
     );
 
     if assert_supported_unix_open_flag(UNIX_O_NOFOLLOW, "UNIX_O_NOFOLLOW") {
-        let mut reg_state = ActiveHandleRegistry::default();
-        let hdr_err = inspect_sqlite_header_locked(&mut reg_state, &sym_db).unwrap_err();
+        let hdr_err = inspect_sqlite_header(reg, &sym_db).unwrap_err();
         assert!(
             matches!(hdr_err, LedgerError::Integrity(_)),
-            "expected Integrity error from inspect_sqlite_header_locked on symlink, got: {hdr_err:?}"
+            "expected Integrity error from inspect_sqlite_header on symlink, got: {hdr_err:?}"
         );
     }
 }
@@ -982,24 +947,159 @@ fn cached_rollback_journal_fd_rewinds_to_start_on_repeated_clean_probes() {
 
     let ((), writer_guard) = open_writable_guarded_in(reg, &db, || Ok(())).unwrap();
 
-    let first = probe_rollback_journal_once(reg, &journal).unwrap();
+    let first = probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
     assert_eq!(first, JournalProbe::Clean);
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), 1);
 
     // Second probe hits deferred_fds cache and MUST rewind via seek(SeekFrom::Start(0));
     // without rewind, read_exact hits EOF and misclassifies the clean journal as Hot.
-    let second = probe_rollback_journal_once(reg, &journal).unwrap();
+    let second = probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
     assert_eq!(second, JournalProbe::Clean);
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), 1);
 
     // In-place update to non-zero hot bytes is observed via the rewound cached fd.
     fs::write(&journal, [0xd9u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
-    let third = probe_rollback_journal_once(reg, &journal).unwrap();
-    assert_eq!(third, JournalProbe::Hot);
+    let third = probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
+    assert_eq!(third, hot_stamp(28, &[0xd9; ROLLBACK_JOURNAL_HDR_LEN]));
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), 1);
 
     drop(writer_guard);
     assert!(reg.lock().unwrap().deferred_fds.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_generations_beside_a_writable_handle_never_exhaust_the_fd_cap() {
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = write_valid_header_file(&dir.path().join("generations.sqlite"));
+    let journal = dir.path().join("generations.sqlite-journal");
+    let ((), writer_guard) = open_writable_guarded_in(reg, &db, || Ok(())).unwrap();
+
+    for generation in 0..=MAX_DEFERRED_FDS + 5 {
+        fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+        let probe = probe_rollback_journal_once(reg, &journal, ReadCaller::Open);
+        assert!(
+            matches!(probe, Ok(JournalProbe::Clean)),
+            "journal generation {generation} must be probed without a cap error, got: {probe:?}"
+        );
+        fs::remove_file(&journal).unwrap();
+    }
+
+    drop(writer_guard);
+    assert!(reg.lock().unwrap().deferred_fds.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn reader_journal_at_the_full_cap_is_retained_while_linked_and_released_once_unlinked() {
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = write_valid_header_file(&dir.path().join("reader_cap.sqlite"));
+    let journal = dir.path().join("reader_cap.sqlite-journal");
+    let other_journal = dir.path().join("other.sqlite-journal");
+    let probe = |path: &Path, caller| probe_rollback_journal_once(reg, path, caller);
+    let retained = || {
+        let state = reg.lock().unwrap();
+        (state.total_deferred_fds(), state.reader_journal_fds.len())
+    };
+
+    let ((), writer_guard) = open_writable_guarded_in(reg, &db, || Ok(())).unwrap();
+    for i in 0..MAX_DEFERRED_FDS {
+        let fill = write_valid_header_file(&dir.path().join(format!("reader_cap_fill_{i}.sqlite")));
+        drop(open_read_only_guarded_in(reg, &fill, |_| Ok(())).unwrap());
+    }
+    assert_eq!(retained(), (MAX_DEFERRED_FDS, 0));
+
+    // At the full cap a new open is refused, while an open reader probes and retains the journal.
+    fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+    fs::write(&other_journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+    assert_deferred_fd_cap_err(probe(&journal, ReadCaller::Open));
+    let calls_before = raw_open_calls();
+    for _ in 0..2 {
+        let clean = probe(&journal, ReadCaller::Reader).unwrap();
+        assert_eq!(clean, JournalProbe::Clean);
+    }
+    assert_eq!(
+        raw_open_calls(),
+        calls_before + 1,
+        "the retained fd is reused"
+    );
+    assert_eq!(retained(), (MAX_DEFERRED_FDS, 1));
+    assert_deferred_fd_cap_err(probe(&other_journal, ReadCaller::Open));
+
+    // The linked journal stays retained by later probes, and is released once unlinked.
+    probe(&other_journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (MAX_DEFERRED_FDS, 2));
+    fs::remove_file(&journal).unwrap();
+    probe(&other_journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (MAX_DEFERRED_FDS, 1));
+
+    drop(writer_guard);
+    assert_eq!(retained(), (0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_retained_by_an_open_reader_is_reused_and_never_closed_early() {
+    static REG: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
+    let reg = REG.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()));
+
+    let dir = TempDir::new().unwrap();
+    let db = write_valid_header_file(&dir.path().join("kept.sqlite"));
+    let journal = dir.path().join("kept.sqlite-journal");
+    let retained = || {
+        let state = reg.lock().unwrap();
+        let journals = state.reader_journal_fds.values().sum::<usize>();
+        (state.total_deferred_fds(), journals)
+    };
+
+    let ((), writer_guard) = open_writable_guarded_in(reg, &db, || Ok(())).unwrap();
+    let ((), ro) = open_read_only_guarded_in(reg, &db, |_| Ok(())).unwrap();
+    fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (0, 1));
+    drop(writer_guard);
+    assert_eq!(retained(), (0, 1), "another handle is still open");
+
+    let calls_before = raw_open_calls();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
+    assert_eq!(raw_open_calls(), calls_before);
+
+    // A path swapped to the retained journal between lookup and open yields a second descriptor of
+    // that inode. No writer is active, so only the reader set keeps it from being closed.
+    for (caller, journals) in [(ReadCaller::Open, 2), (ReadCaller::Reader, 3)] {
+        let swapped = dir.path().join("swapped.sqlite-journal");
+        fs::write(&swapped, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+        probe_rollback_journal_open_with_opener(reg, &swapped, false, caller, |path| {
+            fs::remove_file(path)?;
+            fs::hard_link(&journal, path)?;
+            open_no_follow_read_only(path)
+        })
+        .unwrap();
+        fs::remove_file(&swapped).unwrap();
+        assert_eq!(retained(), (0, journals), "{caller:?}");
+    }
+
+    // A file that an open handle counts is kept even when no path reaches it any more.
+    let alias = dir.path().join("alias.sqlite-journal");
+    fs::hard_link(&db, &alias).unwrap();
+    assert!(matches!(
+        probe_rollback_journal_once(reg, &alias, ReadCaller::Reader),
+        Err(LedgerError::Integrity(_))
+    ));
+    assert_eq!(retained(), (0, 4));
+    fs::remove_file(&alias).unwrap();
+    fs::remove_file(&db).unwrap();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Reader).unwrap();
+    assert_eq!(retained(), (0, 4));
+
+    drop(ro);
+    assert_eq!(retained(), (0, 0));
 }
 
 #[cfg(unix)]
@@ -1020,7 +1120,7 @@ fn cached_rollback_journal_probe_succeeds_at_deferred_fd_ceiling() {
 
     // Cache the clean rollback journal fd while a writer is active (1 of 64).
     assert_eq!(
-        probe_rollback_journal_once(reg, &journal).unwrap(),
+        probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap(),
         JournalProbe::Clean
     );
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), 1);
@@ -1037,20 +1137,22 @@ fn cached_rollback_journal_probe_succeeds_at_deferred_fd_ceiling() {
 
     // Trigger an inode-swap race to push retained descriptors to the hard ceiling (65).
     {
-        let mut state = reg.lock().unwrap();
-        let res = inspect_sqlite_header_with_opener(&mut state, &db_new, |path| {
+        let res = inspect_sqlite_header_with_opener(reg, &db_new, |path| {
             fs::remove_file(path)?;
             fs::hard_link(&db_a, path)?;
             open_no_follow_read_only(path)
         });
         assert_deferred_fd_cap_err(res);
-        assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
+        assert_eq!(
+            reg.lock().unwrap().total_deferred_fds(),
+            MAX_DEFERRED_FDS + 1
+        );
     }
 
     // Probing the cached clean rollback journal at 65 MUST hit the cache before capacity checks,
     // returning Clean with zero additional raw opens and an unchanged descriptor count.
     let calls_before = raw_open_calls();
-    let probe = probe_rollback_journal_once(reg, &journal).unwrap();
+    let probe = probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
     assert_eq!(probe, JournalProbe::Clean);
     assert_eq!(raw_open_calls(), calls_before);
     assert_eq!(
@@ -1071,12 +1173,15 @@ fn assert_deferred_fd_cap_err<T>(res: Result<T, LedgerError>) {
 }
 
 #[cfg(unix)]
-fn assert_cached_header_probe_at_cap(state: &mut ActiveHandleRegistry, db_path: &Path) {
+fn assert_cached_header_probe_at_cap(reg: &Mutex<ActiveHandleRegistry>, db_path: &Path) {
     let calls_before = raw_open_calls();
-    let id = inspect_sqlite_header_locked(state, db_path).unwrap();
+    let id = inspect_sqlite_header(reg, db_path).unwrap();
     assert_eq!(id, FileIdentity::from_path(db_path).unwrap());
     assert_eq!(raw_open_calls(), calls_before);
-    assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
+    assert_eq!(
+        reg.lock().unwrap().total_deferred_fds(),
+        MAX_DEFERRED_FDS + 1
+    );
 }
 
 #[cfg(unix)]
@@ -1097,31 +1202,24 @@ fn inode_change_before_open_cannot_exceed_deferred_fd_cap() {
     let ro_a = saturate_registry_for_reader_only_state(reg, dir.path(), &db_a, &db_b);
 
     // Positive control at 64: stable untracked paths succeed without growing deferred_fds.
-    {
-        let mut state = reg.lock().unwrap();
-        inspect_sqlite_header_locked(&mut state, &db_new).unwrap();
-        assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS);
-    }
+    inspect_sqlite_header(reg, &db_new).unwrap();
+    assert_eq!(reg.lock().unwrap().total_deferred_fds(), MAX_DEFERRED_FDS);
     assert_eq!(
-        probe_rollback_journal_once(reg, &journal_new).unwrap(),
+        probe_rollback_journal_once(reg, &journal_new, ReadCaller::Open).unwrap(),
         JournalProbe::Clean
     );
     assert_eq!(reg.lock().unwrap().total_deferred_fds(), MAX_DEFERRED_FDS);
 
     // Missing pre-open inode key at 64: Integrity with active_writers == 0, Storage before open with writer.
     let missing = dir.path().join("vanished.sqlite");
-    {
-        let mut state = reg.lock().unwrap();
-        assert!(matches!(
-            inspect_sqlite_header_locked(&mut state, &missing),
-            Err(LedgerError::Integrity(_))
-        ));
-    }
+    assert!(matches!(
+        inspect_sqlite_header(reg, &missing),
+        Err(LedgerError::Integrity(_))
+    ));
     let ((), w_b2) = open_writable_guarded_in(reg, &db_b, || Ok(())).unwrap();
     {
-        let mut state = reg.lock().unwrap();
         let calls_before = raw_open_calls();
-        assert_deferred_fd_cap_err(inspect_sqlite_header_locked(&mut state, &missing));
+        assert_deferred_fd_cap_err(inspect_sqlite_header(reg, &missing));
         assert_eq!(raw_open_calls(), calls_before);
     }
     drop(w_b2);
@@ -1129,28 +1227,36 @@ fn inode_change_before_open_cannot_exceed_deferred_fd_cap() {
     // First raced probe at 64: pathname swaps from untracked db_new to tracked db_a before open.
     // File MUST be retained (65, preserving POSIX locks) while returning Storage cap error.
     {
-        let mut state = reg.lock().unwrap();
-        let res = inspect_sqlite_header_with_opener(&mut state, &db_new, |path| {
+        let res = inspect_sqlite_header_with_opener(reg, &db_new, |path| {
             fs::remove_file(path)?;
             fs::hard_link(&db_a, path)?;
             open_no_follow_read_only(path)
         });
         assert_deferred_fd_cap_err(res);
-        assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
+        assert_eq!(
+            reg.lock().unwrap().total_deferred_fds(),
+            MAX_DEFERRED_FDS + 1
+        );
         // Probing the retained cached header for db_a at 65 succeeds with no raw open.
-        assert_cached_header_probe_at_cap(&mut state, &db_a);
+        assert_cached_header_probe_at_cap(reg, &db_a);
     }
 
     // Second raced probe at 65: hard ceiling refuses ALL uncached raw opens BEFORE calling open
     // (raw_open_calls unchanged, opener never invoked, total_deferred_fds stays capped at 65).
     let calls_before = raw_open_calls();
     let mut opener_called = false;
-    let res = probe_rollback_journal_open_with_opener(reg, &journal_new, false, |path| {
-        opener_called = true;
-        fs::remove_file(path)?;
-        fs::hard_link(&db_a, path)?;
-        open_no_follow_read_only(path)
-    });
+    let res = probe_rollback_journal_open_with_opener(
+        reg,
+        &journal_new,
+        false,
+        ReadCaller::Open,
+        |path| {
+            opener_called = true;
+            fs::remove_file(path)?;
+            fs::hard_link(&db_a, path)?;
+            open_no_follow_read_only(path)
+        },
+    );
     assert_deferred_fd_cap_err(res);
     assert!(
         !opener_called,
@@ -1164,12 +1270,14 @@ fn inode_change_before_open_cannot_exceed_deferred_fd_cap() {
 
     // Uncached header probes (untracked or missing) also fail closed BEFORE open while at 65.
     {
-        let mut state = reg.lock().unwrap();
         let calls_before = raw_open_calls();
-        assert_deferred_fd_cap_err(inspect_sqlite_header_locked(&mut state, &db_other));
-        assert_deferred_fd_cap_err(inspect_sqlite_header_locked(&mut state, &missing));
+        assert_deferred_fd_cap_err(inspect_sqlite_header(reg, &db_other));
+        assert_deferred_fd_cap_err(inspect_sqlite_header(reg, &missing));
         assert_eq!(raw_open_calls(), calls_before);
-        assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
+        assert_eq!(
+            reg.lock().unwrap().total_deferred_fds(),
+            MAX_DEFERRED_FDS + 1
+        );
     }
 
     drop(ro_a);
@@ -1235,8 +1343,7 @@ fn inode_swap_at_deferred_fd_cap_retains_fd_and_preserves_posix_lock() {
     lock_conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
     assert_preflight_exclusive_lock(&db_a, true);
     {
-        let mut state = reg.lock().unwrap();
-        let res = inspect_sqlite_header_with_opener(&mut state, &db_new, |path| {
+        let res = inspect_sqlite_header_with_opener(reg, &db_new, |path| {
             fs::remove_file(path)?;
             fs::hard_link(&db_a, path)?;
             open_no_follow_read_only(path)
@@ -1244,14 +1351,20 @@ fn inode_swap_at_deferred_fd_cap_retains_fd_and_preserves_posix_lock() {
         assert_deferred_fd_cap_err(res);
     }
     assert_preflight_exclusive_lock(&db_a, true);
-    assert_cached_header_probe_at_cap(&mut reg.lock().unwrap(), &db_a);
+    assert_cached_header_probe_at_cap(reg, &db_a);
 
     let calls_before = raw_open_calls();
     let mut j_opened = false;
-    let j_blocked = probe_rollback_journal_open_with_opener(reg, &journal_new, false, |path| {
-        j_opened = true;
-        open_no_follow_read_only(path)
-    });
+    let j_blocked = probe_rollback_journal_open_with_opener(
+        reg,
+        &journal_new,
+        false,
+        ReadCaller::Open,
+        |path| {
+            j_opened = true;
+            open_no_follow_read_only(path)
+        },
+    );
     assert_deferred_fd_cap_err(j_blocked);
     assert!(!j_opened);
     assert_eq!(raw_open_calls(), calls_before);
@@ -1272,20 +1385,28 @@ fn inode_swap_at_deferred_fd_cap_retains_fd_and_preserves_posix_lock() {
     let lock_conn2 = rusqlite::Connection::open(&db_a).unwrap();
     lock_conn2.execute_batch("BEGIN IMMEDIATE;").unwrap();
     assert_preflight_exclusive_lock(&db_a, true);
-    let j_res = probe_rollback_journal_open_with_opener(reg, &journal_new, false, |path| {
-        fs::remove_file(path)?;
-        fs::hard_link(&db_a, path)?;
-        open_no_follow_read_only(path)
-    });
+    let j_res = probe_rollback_journal_open_with_opener(
+        reg,
+        &journal_new,
+        false,
+        ReadCaller::Open,
+        |path| {
+            fs::remove_file(path)?;
+            fs::hard_link(&db_a, path)?;
+            open_no_follow_read_only(path)
+        },
+    );
     assert_deferred_fd_cap_err(j_res);
     assert_preflight_exclusive_lock(&db_a, true);
     {
-        let mut state = reg.lock().unwrap();
-        assert_cached_header_probe_at_cap(&mut state, &db_a);
+        assert_cached_header_probe_at_cap(reg, &db_a);
         let calls_before = raw_open_calls();
-        assert_deferred_fd_cap_err(inspect_sqlite_header_locked(&mut state, &db_new2));
+        assert_deferred_fd_cap_err(inspect_sqlite_header(reg, &db_new2));
         assert_eq!(raw_open_calls(), calls_before);
-        assert_eq!(state.total_deferred_fds(), MAX_DEFERRED_FDS + 1);
+        assert_eq!(
+            reg.lock().unwrap().total_deferred_fds(),
+            MAX_DEFERRED_FDS + 1
+        );
     }
     assert_preflight_exclusive_lock(&db_a, true);
 
@@ -1327,7 +1448,7 @@ fn inode_swap_to_deferred_fds_only_inode_retains_fd_and_preserves_posix_lock() {
             dev: key_c.0,
             ino: key_c.1
         }));
-        assert_eq!(state.deferred_fds.get(&key_c).map(Vec::len), Some(1));
+        assert_eq!(state.deferred_fds.get(&key_c).copied(), Some(1));
     }
 
     let lock_c = rusqlite::Connection::open(&db_c).unwrap();
@@ -1335,8 +1456,7 @@ fn inode_swap_to_deferred_fds_only_inode_retains_fd_and_preserves_posix_lock() {
     assert_preflight_exclusive_lock(&db_c, true);
 
     {
-        let mut state = reg.lock().unwrap();
-        let id = inspect_sqlite_header_with_opener(&mut state, &db_new, |path| {
+        let id = inspect_sqlite_header_with_opener(reg, &db_new, |path| {
             fs::remove_file(path)?;
             fs::hard_link(&db_c, path)?;
             open_no_follow_read_only(path)
@@ -1352,20 +1472,26 @@ fn inode_swap_to_deferred_fds_only_inode_retains_fd_and_preserves_posix_lock() {
     }
     assert_preflight_exclusive_lock(&db_c, true);
     assert_eq!(
-        reg.lock().unwrap().deferred_fds.get(&key_c).map(Vec::len),
+        reg.lock().unwrap().deferred_fds.get(&key_c).copied(),
         Some(2)
     );
 
-    let j_err = probe_rollback_journal_open_with_opener(reg, &journal_new, false, |path| {
-        fs::remove_file(path)?;
-        fs::hard_link(&db_c, path)?;
-        open_no_follow_read_only(path)
-    })
+    let j_err = probe_rollback_journal_open_with_opener(
+        reg,
+        &journal_new,
+        false,
+        ReadCaller::Open,
+        |path| {
+            fs::remove_file(path)?;
+            fs::hard_link(&db_c, path)?;
+            open_no_follow_read_only(path)
+        },
+    )
     .unwrap_err();
     assert!(matches!(j_err, LedgerError::Integrity(_)));
     assert_preflight_exclusive_lock(&db_c, true);
     assert_eq!(
-        reg.lock().unwrap().deferred_fds.get(&key_c).map(Vec::len),
+        reg.lock().unwrap().deferred_fds.get(&key_c).copied(),
         Some(3)
     );
 
@@ -1401,7 +1527,8 @@ fn saturated_deferred_fds_after_writer_drop_classifies_symlink_and_fifo_journal_
         matches!(&sym_res, Err(LedgerError::Integrity(m)) if m.contains("symlink")),
         "expected symlink Integrity error with saturated deferred_fds after writer drop"
     );
-    let sym_probe_err = probe_rollback_journal_once(reg, &journal_new).unwrap_err();
+    let sym_probe_err =
+        probe_rollback_journal_once(reg, &journal_new, ReadCaller::Open).unwrap_err();
     assert!(
         matches!(&sym_probe_err, LedgerError::Integrity(m) if m.contains("symlink")),
         "expected symlink Integrity error from probe_rollback_journal_once, got: {sym_probe_err:?}"
@@ -1425,12 +1552,10 @@ fn saturated_deferred_fds_after_writer_drop_classifies_symlink_and_fifo_journal_
                 reg,
                 &fifo_path,
                 false,
+                ReadCaller::Open,
                 open_no_follow_read_only,
             );
-            let hdr_err = {
-                let mut state = reg.lock().unwrap();
-                inspect_sqlite_header_locked(&mut state, &fifo_path)
-            };
+            let hdr_err = inspect_sqlite_header(reg, &fifo_path);
             let _ = tx.send((open_err, hdr_err));
         });
         let (open_res, hdr_res) = rx
@@ -1444,7 +1569,7 @@ fn saturated_deferred_fds_after_writer_drop_classifies_symlink_and_fifo_journal_
         );
         assert!(
             matches!(&hdr_res, Err(LedgerError::Integrity(m)) if m.contains("not a regular file")),
-            "expected FIFO Integrity error from inspect_sqlite_header_locked, got: {hdr_res:?}"
+            "expected FIFO Integrity error from inspect_sqlite_header, got: {hdr_res:?}"
         );
         fs::remove_file(&journal_new).unwrap();
     }
@@ -1522,4 +1647,91 @@ fn stat_read_only_regular_file_maps_permission_denied_at_symlink_metadata_to_sto
         matches!(missing_err, LedgerError::Integrity(ref msg) if msg.contains("failed to stat read-only ledger")),
         "missing canonical path at stat must remain Integrity, got: {missing_err:?}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn descriptor_shortage_is_storage_at_every_raw_open_and_another_error_stays_integrity() {
+    const ENFILE: i32 = 23;
+    const EMFILE: i32 = 24;
+    const EIO: i32 = 5;
+
+    let dir = TempDir::new().unwrap();
+    let reg: &'static Mutex<ActiveHandleRegistry> = Box::leak(Box::default());
+    let db = write_valid_header_file(&dir.path().join("shortage.sqlite"));
+    let journal = append_suffix(&db, "-journal");
+    fs::write(&journal, [0u8; ROLLBACK_JOURNAL_HDR_LEN]).unwrap();
+    for (raw, storage) in [(ENFILE, true), (EMFILE, true), (EIO, false)] {
+        let refused = |_: &Path| Err(io::Error::from_raw_os_error(raw));
+        let probe = |is_symlink, caller| {
+            probe_rollback_journal_open_with_opener(reg, &journal, is_symlink, caller, refused)
+                .unwrap_err()
+        };
+        let unread = "cannot read non-empty rollback journal";
+        let symlink = if storage {
+            unread
+        } else {
+            "symlink rollback journal"
+        };
+        let header = inspect_sqlite_header_with_opener(reg, &db, refused).unwrap_err();
+        for (err, start) in [
+            (probe(false, ReadCaller::Open), unread),
+            (probe(false, ReadCaller::Reader), unread),
+            (probe(true, ReadCaller::Open), symlink),
+            (probe(true, ReadCaller::Reader), symlink),
+            (header, "failed to open read-only ledger"),
+        ] {
+            let (LedgerError::Storage(text) | LedgerError::Integrity(text)) = &err else {
+                panic!("raw error {raw}: unexpected category {err:?}");
+            };
+            assert!(text.starts_with(start), "raw error {raw}: {err:?}");
+            assert!(text.contains(&format!("os error {raw}")), "{err:?}");
+            assert_eq!(
+                matches!(err, LedgerError::Storage(_)),
+                storage,
+                "raw error {raw}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn interrupted_journal_header_read_is_resumed_and_another_read_error_is_integrity() {
+    let journal = Path::new("interrupted.sqlite-journal");
+    let mut answers = [Ok(20), Err(io::ErrorKind::Interrupted), Ok(8)].into_iter();
+    let probe = read_rollback_journal_header(28, journal, |buf| {
+        let answer = answers.next().expect("the header is complete");
+        buf[..answer.unwrap_or(0)].fill(0);
+        answer.map_err(io::Error::from)
+    });
+    assert_eq!(probe.unwrap(), JournalProbe::Clean);
+    assert_eq!(answers.next(), None, "every answer must have been used");
+
+    let mut reads = 0;
+    let failed = read_rollback_journal_header(28, journal, |_| {
+        reads += 1;
+        Err(io::Error::other("bad sector"))
+    });
+    let expected =
+        "cannot read non-empty rollback journal 'interrupted.sqlite-journal': bad sector";
+    assert!(
+        matches!(&failed, Err(LedgerError::Integrity(m)) if m == expected),
+        "expected Integrity '{expected}', got: {failed:?}"
+    );
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn descriptor_check_refuses_no_answer_while_a_descriptor_is_free() {
+    use crate::preflight_open::{require_free_descriptor, NULL_DEVICE};
+
+    let dir = TempDir::new().unwrap();
+    let journal = Path::new("checked.sqlite-journal");
+    let absent = dir.path().join("absent");
+    let under_a_file = write_valid_header_file(&dir.path().join("file")).join("child");
+    for null_device in [Path::new(NULL_DEVICE), &absent, &under_a_file] {
+        let checked = require_free_descriptor(journal, null_device);
+        assert!(checked.is_ok(), "{}: {checked:?}", null_device.display());
+    }
+    assert!(File::open(NULL_DEVICE).is_ok(), "the device must exist");
 }
