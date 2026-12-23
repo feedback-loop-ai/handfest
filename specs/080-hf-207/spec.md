@@ -167,7 +167,7 @@ Every case below is a deterministic test that fails when its guard is removed on
 1. **C1.** The identities go into one new table that an explicit, opt-in upgrade adds after 0.1. There is no receipt field. 0.1 ships unchanged and does not wait for this story.
 2. **Full verification.** Every identified call and every check for fresh authority verifies the whole ledger before it decides, so that a lost identity record is refused and not charged again (FR-006). Calls without an identity do not gain this check. The delivery measures the time by ledger size and reports it, with the effect on other writers.
 
-FR-006, FR-013, FR-014, the upgrade scenario of US4 and SC-010 are approved as written. The delivery review of 24 December 2026 later added the journal mode to SC-010. FR-018, FR-019, SC-015 and SC-016 state the second decision. The comparison below is kept as the reason.
+FR-006, FR-013, FR-014, the upgrade scenario of US4 and SC-010 are approved as written. The delivery review later added the journal mode to SC-010. FR-018, FR-019, SC-015 and SC-016 state the second decision. The comparison below is kept as the reason.
 
 The facts come from the source at the planning base: the ledger refuses any object it does not know ([schema](../../crates/handfest-ledger/src/schema.rs)); a permit must have no reason text and a denial must have one ([history](../../crates/handfest-ledger/src/history.rs)); audit reconciles every counter row with receipts ([reconcile](../../crates/handfest-ledger/src/reconcile.rs)); and a receipt frame is closed and holds no nonce or identity ([codec](../../crates/handfest-core/src/receipt/codec.rs)).
 
