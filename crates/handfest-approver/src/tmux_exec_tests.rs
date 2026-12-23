@@ -1350,7 +1350,7 @@ fn tmux_foreground_keeps_its_claim_without_a_final_recovery_status() {
         let held = File::open(&lock).unwrap();
         flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(300));
             releasing.store(true, Ordering::SeqCst);
             drop(held);
         });

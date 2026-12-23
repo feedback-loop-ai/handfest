@@ -588,6 +588,36 @@ fn popup_direct_expiry_reports_an_outstanding_withdrawal() {
     }
 }
 
+/// Holds an owner at the deadline until the caller stopped waiting for its reply.
+#[derive(Default)]
+struct Outlasted {
+    is_expired: AtomicBool,
+    waited: AtomicUsize,
+}
+
+impl Outlasted {
+    /// Notes one sample of the caller.
+    fn note(&self) {
+        let is_expired = self.is_expired.load(Ordering::SeqCst);
+        self.waited
+            .fetch_add(usize::from(is_expired), Ordering::SeqCst);
+    }
+
+    fn expire(&self, clock: &Clock) {
+        clock.advance_to(2_000_000_000);
+        self.is_expired.store(true, Ordering::SeqCst);
+    }
+
+    /// At most two samples end the wait for the reply. The third belongs to the wait behind it.
+    fn outlast(&self) {
+        let deadline = Instant::now() + LIMIT;
+        while self.waited.load(Ordering::SeqCst) < 3 {
+            assert!(Instant::now() < deadline, "the caller never went on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 /// Expires a publication while its staged file exists in a directory that just turned read-only.
 /// When it `recovers`, the directory is writable again behind the failed rollback, whose reply then
 /// arrives after the caller stopped waiting for it.
@@ -596,31 +626,21 @@ fn expire_while_staged(recovers: bool) -> (Pipes, DirectReport) {
     let clock = Clock::controlled(1_000, false);
     let directory = pipes.paths.result.parent().unwrap().to_path_buf();
     let (source, samples, passed) = (clock.clone(), AtomicUsize::new(0), AtomicUsize::new(0));
-    let (expired, waited) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let caller = Outlasted::default();
     let watched = clock.watched(move |name| {
         if name == STREAMS {
             progress(&source, &passed);
         } else if name != FILES {
-            waited.fetch_add(
-                usize::from(expired.load(Ordering::SeqCst)),
-                Ordering::SeqCst,
-            );
+            caller.note();
         } else {
             // The display reply, the first permit of the publication, and its reply.
             match samples.fetch_add(1, Ordering::SeqCst) {
                 1 => {
                     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
-                    source.advance_to(2_000_000_000);
-                    expired.store(true, Ordering::SeqCst);
+                    caller.expire(&source);
                 }
                 2 if recovers => {
-                    // At most two samples end the wait for this reply. The third belongs to the
-                    // wait for the removal behind it.
-                    let deadline = Instant::now() + LIMIT;
-                    while waited.load(Ordering::SeqCst) < 3 {
-                        assert!(Instant::now() < deadline, "the caller never went on");
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
+                    caller.outlast();
                     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
                 }
                 _ => {}
@@ -685,6 +705,33 @@ fn popup_direct_expiry_records_its_failed_restoration() {
         let refusal = pipes.slot.acquire().unwrap_err();
         assert_eq!(refusal, PromptError::Io(LOST.to_string()));
     }
+}
+
+#[test]
+fn popup_direct_expiry_records_a_lost_stream_owner() {
+    let clock = Clock::controlled(1_000, false);
+    let (source, caller) = (clock.clone(), Outlasted::default());
+    let watched = clock.watched(move |name| {
+        if name == STREAMS {
+            caller.expire(&source);
+            caller.outlast();
+            panic!("fixture panic");
+        } else if name != FILES {
+            caller.note();
+        }
+    });
+    let mut pipes = Pipes::answering(b"yes\n");
+    let report = pipes.decide(watched, Arc::new(SystemDescriptors));
+    let unverified = "popup stream restoration is unverified".to_string();
+    let expected = DirectReport {
+        outcome: Ok(InternalPopupOutcome::TimedOut),
+        cleanup: Some(Rollback::Complete),
+        streams: Some(Settled::Failed(unverified)),
+    };
+    assert_eq!(report, expected);
+    assert!(!pipes.has_result());
+    let refusal = pipes.slot.acquire().unwrap_err();
+    assert_eq!(refusal, PromptError::Io(LOST.to_string()));
 }
 
 /// Refuses the first check of the applied settings and then stalls the restoration.

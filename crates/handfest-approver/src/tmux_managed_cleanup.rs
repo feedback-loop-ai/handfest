@@ -520,3 +520,47 @@ pub(crate) fn await_owner<T>(pending: &Pending<T>) -> Option<T> {
         Waited::Expired | Waited::Lost => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+    use crate::tests::claimed;
+    use crate::tmux::tmux_modes::SystemDescriptors;
+
+    /// Child that is still running at its first observation.
+    struct Ending {
+        was_running: bool,
+    }
+
+    impl RoleChild for Ending {
+        fn poll_status(&mut self) -> io::Result<Option<ExitStatus>> {
+            let has_ended = std::mem::replace(&mut self.was_running, true);
+            Ok(has_ended.then(|| ExitStatus::from_raw(0)))
+        }
+
+        fn terminate(&mut self) -> io::Result<()> {
+            panic!("the wait never terminates a role");
+        }
+    }
+
+    #[test]
+    fn tmux_role_exit_is_awaited_while_the_child_runs() {
+        let attempt = claimed();
+        let env = attempt.env(Arc::new(SystemDescriptors));
+        let id = FileId {
+            device: 1,
+            inode: 1,
+        };
+        let prelude = Prelude {
+            limit: env.limit,
+            lock: id,
+        };
+        let spawn: SpawnRole = Box::new(|_| Ok(Box::new(Ending { was_running: false })));
+        let role = Supervised::launch(&env, prelude, spawn, [b'A'; 16]).unwrap();
+        let ended = FinalWait::Exited(ExitStatus::from_raw(0));
+        assert_eq!(role.await_exit(&env, &mut || Ok(())), Ok(ended));
+        assert_eq!(role.finish(false), ended);
+    }
+}
