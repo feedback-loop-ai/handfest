@@ -3,15 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{ArgGroup, Args};
 use handfest_anchors::{verify_chain, AnchorRevocationAuthenticator};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
-use handfest_core::gate::ActionRequest;
+use handfest_core::gate::{ActionRequest, VerifiedFacts};
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
-use handfest_pep::{resolve_trust_mode, TrustConfigError, TrustFlags};
-use serde_json::json;
+use handfest_pep::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};
+use serde_json::{json, Value};
 
 use crate::facts::parse_facts_arg;
 use crate::load_signed_mandates;
@@ -22,14 +22,22 @@ use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
 };
 
+#[path = "check_candidates.rs"]
+mod candidates;
+
+use candidates::{cmd_check_candidates, CandidateFiles};
+
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("grant").args(["chain", "candidate"]).required(true)))]
 pub(crate) struct CheckCliArgs {
     /// Path to the SQLite ledger database file.
     #[arg(long)]
     ledger: PathBuf,
     /// Ordered signed mandate JSON files (root first, leaf last).
-    #[arg(long, required = true, num_args = 1..)]
+    #[arg(long, num_args = 1..)]
     chain: Vec<PathBuf>,
+    #[command(flatten)]
+    candidates: CandidateFiles,
     /// Concrete requesting actor KeyId (e.g. ed25519:<hex>).
     #[arg(long)]
     actor_key: String,
@@ -99,7 +107,7 @@ pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
         args.resource_id,
         args.facts,
     )?;
-    cmd_check(&CheckArgs {
+    let check = CheckArgs {
         ledger: args.ledger,
         chain: args.chain,
         actor_key: args.actor_key,
@@ -113,7 +121,12 @@ pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
             tenant: args.tenant,
             unpinned: args.unpinned,
         },
-    })
+    };
+    if args.candidates.is_empty() {
+        cmd_check(&check)
+    } else {
+        cmd_check_candidates(&check, &args.candidates)
+    }
 }
 
 fn resolve_check_source(
@@ -167,15 +180,43 @@ pub(crate) struct CheckArgs {
     pub(crate) trust: TrustFlags,
 }
 
-pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
+/// Why `check` ends before a decision.
+#[derive(Debug)]
+enum CheckStop {
+    /// The line that the caller prints.
+    Message(String),
+    /// Structured output is already on standard error.
+    Printed,
+}
+
+impl From<String> for CheckStop {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+fn finish(decided: Result<ExitCode, CheckStop>) -> Result<ExitCode, String> {
+    match decided {
+        Ok(code) => Ok(code),
+        Err(CheckStop::Message(message)) => Err(message),
+        Err(CheckStop::Printed) => Ok(ExitCode::FAILURE),
+    }
+}
+
+/// What both forms of `check` settle before they read a grant.
+struct CheckInputs {
+    trust: TrustMode,
+    now: i64,
+    request: ActionRequest,
+    facts: VerifiedFacts,
+}
+
+fn resolve_check_inputs(args: &CheckArgs) -> Result<CheckInputs, CheckStop> {
     // First of all, so that a refusal leaves no ledger file behind.
-    let trust = match resolve_trust_mode(&args.trust) {
-        Ok(trust) => trust,
-        Err(err) => {
-            emit_trust_config_error(&err);
-            return Ok(ExitCode::FAILURE);
-        }
-    };
+    let trust = resolve_trust_mode(&args.trust).map_err(|err| {
+        emit_trust_config_error(&err);
+        CheckStop::Printed
+    })?;
     validate_witness_mode(args.witness)?;
     let actor_key = KeyId::parse(&args.actor_key)
         .map_err(|err| format!("invalid --actor-key '{}': {err}", args.actor_key))?;
@@ -202,73 +243,84 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
             policy_map,
             tool_name,
             tool_input,
-        } => match resolve_policy_map_request(policy_map, &actor_key, tool_name, tool_input) {
-            Ok(resolved) => resolved,
-            Err(err) => {
+        } => resolve_policy_map_request(policy_map, &actor_key, tool_name, tool_input).map_err(
+            |err| {
                 err.emit_stderr();
-                return Ok(ExitCode::FAILURE);
-            }
-        },
+                CheckStop::Printed
+            },
+        )?,
     };
+    Ok(CheckInputs {
+        trust,
+        now,
+        request,
+        facts,
+    })
+}
 
+fn open_check_ledger(
+    args: &CheckArgs,
+) -> Result<SqliteLedger<AnchorRevocationAuthenticator>, CheckStop> {
+    let ledger = if args.require_existing_ledger {
+        SqliteLedger::open_existing(&args.ledger).map_err(|err| {
+            emit_existing_ledger_open_error(&args.ledger, &err);
+            CheckStop::Printed
+        })?
+    } else {
+        SqliteLedger::open(&args.ledger)
+            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
+    };
+    Ok(ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry()))
+}
+
+pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
+    finish(check_chain(args))
+}
+
+fn check_chain(args: &CheckArgs) -> Result<ExitCode, CheckStop> {
+    let inputs = resolve_check_inputs(args)?;
     let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
     let extra_revocations = load_and_verify_revocations(&args.revocations)?;
 
-    let ledger = if args.require_existing_ledger {
-        match SqliteLedger::open_existing(&args.ledger) {
-            Ok(ledger) => ledger,
-            Err(err) => {
-                emit_existing_ledger_open_error(&args.ledger, &err);
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-    } else {
-        SqliteLedger::open(&args.ledger)
-            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
-    }
-    .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
+    let ledger = open_check_ledger(args)?;
     let eval_ctx = WitnessedEvalContext {
         ledger_path: &args.ledger,
         witness_mode: args.witness,
         verified: &verified,
-        request: &request,
-        facts: &facts,
+        request: &inputs.request,
+        facts: &inputs.facts,
         extra_revocations: &extra_revocations,
-        now,
-        trust: &trust,
+        now: inputs.now,
+        trust: &inputs.trust,
     };
     let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)
         .map_err(|err| err.into_message(|err| check_failure_message(&args.ledger, err)))?;
-    print_decision(verdict, &receipt)
+    Ok(print_decision(&verdict, &decision_json(&verdict, &receipt)))
 }
 
-fn print_decision(verdict: Verdict, receipt: &ReceiptV2) -> Result<ExitCode, String> {
+fn decision_json(verdict: &Verdict, receipt: &ReceiptV2) -> Value {
+    let receipt_hash = receipt.receipt_hash().to_string();
     match verdict {
-        Verdict::Permit => {
-            let output = json!({
-                "verdict": "permit",
-                "receipt_hash": receipt.receipt_hash().to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::SUCCESS)
-        }
-        Verdict::Deny { reason } => {
-            let output = json!({
-                "verdict": "deny",
-                "reason": reason,
-                "receipt_hash": receipt.receipt_hash().to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::FAILURE)
-        }
+        Verdict::Permit => json!({
+            "verdict": "permit",
+            "receipt_hash": receipt_hash,
+        }),
+        Verdict::Deny { reason } => json!({
+            "verdict": "deny",
+            "reason": reason,
+            "receipt_hash": receipt_hash,
+        }),
+    }
+}
+
+/// Prints `output` and gives the exit status of `verdict`.
+fn print_decision(verdict: &Verdict, output: &Value) -> ExitCode {
+    println!("{output:#}");
+    match verdict {
+        Verdict::Permit => ExitCode::SUCCESS,
+        Verdict::Deny { .. } => ExitCode::FAILURE,
     }
 }
 
