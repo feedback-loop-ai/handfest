@@ -10,6 +10,9 @@
 //!
 //! A thread may take the registry mutex while it holds a slot. It never waits for a slot while it
 //! holds the registry mutex, and never holds two slots.
+//!
+//! The last close of a deleted file frees its blocks, and a busy disk can hold that up for seconds. So
+//! no call does it: one thread of the process closes those files ([`close_deleted`]).
 
 use std::collections::BTreeMap;
 #[cfg(unix)]
@@ -18,7 +21,10 @@ use std::fs::{File, Metadata};
 #[cfg(unix)]
 use std::io;
 #[cfg(unix)]
-use std::sync::{Arc, TryLockError};
+use std::sync::{
+    mpsc::{sync_channel, SyncSender},
+    Arc, TryLockError,
+};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::{FileIdentity, ReadCaller};
@@ -35,6 +41,8 @@ pub(super) type InodeKey = (u64, u64);
 pub(super) struct ActiveHandleRegistry {
     pub(super) counts: BTreeMap<FileIdentity, usize>,
     pub(super) active_writers: usize,
+    /// Writable opens among them whose handle is not counted yet.
+    pending_writers: usize,
     /// Retained descriptors per inode, counted by the cap.
     #[cfg(unix)]
     pub(super) deferred_fds: HashMap<InodeKey, usize>,
@@ -65,6 +73,12 @@ struct RetainedFds {
 impl RetainedFds {
     fn is_empty(&self) -> bool {
         self.deferred.is_empty() && self.reader_journals.is_empty()
+    }
+
+    /// Whether no path names any of these files any more.
+    fn is_deleted(&self, links: impl Fn(&File) -> io::Result<u64>) -> bool {
+        let mut files = self.deferred.iter().chain(&self.reader_journals);
+        files.all(|file| links(file).is_ok_and(|links| links == 0))
     }
 
     fn take(&mut self) -> Vec<File> {
@@ -422,13 +436,54 @@ pub(super) fn link_count(file: &File) -> io::Result<u64> {
     Ok(file.metadata()?.nlink())
 }
 
-/// Closes retained descriptors on `device` whose file no path and no handle reaches any more. Closing
-/// one releases no lock that another opener could still depend on. An inode in use is skipped.
+/// Descriptors of one file that no path names any more.
+#[cfg(unix)]
+type DeletedFiles = Vec<File>;
+
+/// Closes deleted files on a thread of their own, so that no call waits for the disk to free them.
+///
+/// Only for files that no path names, no handle counts and no pending writable open can still count.
+/// Their close can drop no lock of this process, whenever it happens.
+#[cfg(unix)]
+pub(super) fn close_deleted(files: DeletedFiles) {
+    static CLOSER: OnceLock<Option<SyncSender<DeletedFiles>>> = OnceLock::new();
+    hand_over(CLOSER.get_or_init(|| start_closer(drop)).as_ref(), files);
+}
+
+/// `None` where the thread cannot be started.
+#[cfg(unix)]
+fn start_closer(
+    close: impl FnMut(DeletedFiles) + Send + 'static,
+) -> Option<SyncSender<DeletedFiles>> {
+    let (sender, deleted) = sync_channel::<DeletedFiles>(MAX_DEFERRED_FDS);
+    std::thread::Builder::new()
+        .name("ledger-close".to_string())
+        .spawn(move || deleted.into_iter().for_each(close))
+        .ok()?;
+    Some(sender)
+}
+
+/// Without a thread, or with a full queue, the files come back and are closed here. So the number of
+/// files that wait to be closed stays bounded.
+#[cfg(unix)]
+fn hand_over(closer: Option<&SyncSender<DeletedFiles>>, files: DeletedFiles) {
+    let sent = closer.map(|closer| closer.try_send(files));
+    #[cfg(test)]
+    if matches!(sent, Some(Ok(()))) {
+        tests::HANDED_OVER.set(tests::HANDED_OVER.get() + 1);
+    }
+    drop(sent);
+}
+
+/// Gives retained descriptors on `device` whose file no path and no handle reaches any more to
+/// `close`. Closing one releases no lock that another opener could still depend on. An inode in use
+/// is skipped, and so is every inode while a writable open is pending, which may be about to count it.
 #[cfg(unix)]
 pub(super) fn release_unlinked_fds(
     registry: &Mutex<ActiveHandleRegistry>,
     device: u64,
     links: impl Fn(&File) -> io::Result<u64>,
+    close: impl Fn(DeletedFiles),
 ) {
     let candidates = {
         let state = lock_registry(registry);
@@ -438,25 +493,24 @@ pub(super) fn release_unlinked_fds(
     };
     for key in candidates {
         try_with_slot(registry, key, |retained| {
-            let mut files = retained.deferred.iter().chain(&retained.reader_journals);
-            if files.any(|file| links(file).map_or(true, |links| links > 0)) {
+            if !retained.is_deleted(&links) {
                 return;
             }
             let unlinked = {
                 let mut state = lock_registry(registry);
-                if state.is_counted(key) {
+                if state.is_counted(key) || state.pending_writers > 0 {
                     return;
                 }
                 state.forget_retained(key, retained)
             };
-            drop(unlinked);
+            close(unlinked);
         });
     }
 }
 
 /// Closes every retained descriptor once no handle is open and no writable open is pending, one inode
 /// at a time. An inode in use keeps its descriptors until a later drain, and a handle that appears
-/// meanwhile ends this one.
+/// meanwhile ends this one. Deleted files go to [`close_deleted`].
 #[cfg(unix)]
 fn drain(registry: &Mutex<ActiveHandleRegistry>, mut close: impl FnMut(File)) {
     let inodes = {
@@ -468,6 +522,7 @@ fn drain(registry: &Mutex<ActiveHandleRegistry>, mut close: impl FnMut(File)) {
     };
     for key in inodes {
         let still_idle = try_with_slot(registry, key, |retained| {
+            let deleted = retained.is_deleted(link_count);
             let files = {
                 let mut state = lock_registry(registry);
                 if !state.is_idle() {
@@ -475,7 +530,11 @@ fn drain(registry: &Mutex<ActiveHandleRegistry>, mut close: impl FnMut(File)) {
                 }
                 state.forget_retained(key, retained)
             };
-            files.into_iter().for_each(&mut close);
+            if deleted {
+                close_deleted(files);
+            } else {
+                files.into_iter().for_each(&mut close);
+            }
             true
         });
         if still_idle == Some(false) {
@@ -493,7 +552,10 @@ pub(super) struct PendingWriterGuard {
 
 impl PendingWriterGuard {
     pub(super) fn acquire(registry: &'static Mutex<ActiveHandleRegistry>) -> Self {
-        lock_registry(registry).active_writers += 1;
+        let mut state = lock_registry(registry);
+        state.active_writers += 1;
+        state.pending_writers += 1;
+        drop(state);
         Self {
             registry,
             committed: false,
@@ -502,6 +564,8 @@ impl PendingWriterGuard {
 
     pub(super) fn commit(mut self, id: FileIdentity) -> ActiveHandleGuard {
         let guard = ActiveHandleGuard::register(self.registry, id, true);
+        // The handle is counted before the open stops being pending.
+        lock_registry(self.registry).pending_writers -= 1;
         self.committed = true;
         guard
     }
@@ -510,7 +574,10 @@ impl PendingWriterGuard {
 impl Drop for PendingWriterGuard {
     fn drop(&mut self) {
         if !self.committed {
-            lock_registry(self.registry).active_writers -= 1;
+            let mut state = lock_registry(self.registry);
+            state.active_writers -= 1;
+            state.pending_writers -= 1;
+            drop(state);
             #[cfg(unix)]
             drain(self.registry, drop);
         }
@@ -530,9 +597,9 @@ impl Drop for PendingWriterGuard {
 /// reader follow the same rule in a second set, which the cap does not count.
 ///
 /// Both sets are closed only when BOTH `active_writers == 0` and `counts.is_empty()`. Until then an
-/// inode is released only before a journal probe, and only once its file has no links left and no
-/// handle counts it. No path reaches such a file, so a descriptor retained for an inode holding an
-/// external POSIX lock is never closed prematurely.
+/// inode is released only before a journal probe, and only once its file has no links left, no handle
+/// counts it and no writable open is pending. No path reaches such a file, so a descriptor retained
+/// for an inode holding an external POSIX lock is never closed prematurely.
 pub(crate) struct ActiveHandleGuard {
     registry: &'static Mutex<ActiveHandleRegistry>,
     id: FileIdentity,

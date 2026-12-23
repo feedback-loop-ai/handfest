@@ -19,6 +19,11 @@ use crate::lock_probe_test_util::{assert_cross_process_lock, LockProbeMode};
 use crate::preflight_open::open_no_follow_read_only;
 use crate::SqliteLedger;
 
+thread_local! {
+    /// Deleted files that calls of this thread left to the closing thread.
+    pub(super) static HANDED_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How long a call that must wait is watched. A slow machine cannot make a correct build fail it.
 const STILL_WAITING: Duration = Duration::from_millis(500);
 /// Limit for a call that must not wait. The held call is released once a test gives up.
@@ -367,10 +372,11 @@ fn release_holding_one_inode_is_skipped_by_other_probes_and_by_the_drain() {
     thread::scope(|scope| {
         let (door, held) = held_call();
         let releasing = start(scope, move || {
-            release_unlinked_fds(reg, inode(db).0, |file| {
+            let links = |file: &File| {
                 door.hold();
                 link_count(file)
-            });
+            };
+            release_unlinked_fds(reg, inode(db).0, links, drop);
         });
         held.wait_until_entered();
         let opened = start(scope, move || {
@@ -412,14 +418,15 @@ fn release_keeps_an_inode_that_was_registered_after_it_was_listed() {
         fs::remove_file(path).unwrap();
     }
     let registered = std::cell::OnceCell::new();
-    release_unlinked_fds(reg, ids[0].dev, |file| {
+    let links = |file: &File| {
         // Registers the inode that comes second while the first one is looked at.
         registered.get_or_init(|| {
             let first_is_first = file.metadata().unwrap().ino() == ids[0].ino;
             register_elsewhere(reg, &ids[usize::from(first_is_first)])
         });
         link_count(file)
-    });
+    };
+    release_unlinked_fds(reg, ids[0].dev, links, drop);
     let kept = registered.get().unwrap().device_and_inode().unwrap();
     assert_eq!(reg.lock().unwrap().retaining_inodes(), [kept]);
 }
@@ -592,11 +599,111 @@ fn release_closes_unlinked_descriptors_of_the_probed_device_only() {
     let db = database(&dir, "a.sqlite");
     let (device, _) = inode(&db);
     retain_and_leave_idle(reg, &[&db]);
-    release_unlinked_fds(reg, device, link_count);
+    release_unlinked_fds(reg, device, link_count, drop);
     assert_eq!(deferred(reg), 1, "a linked file is kept");
     fs::remove_file(&db).unwrap();
-    release_unlinked_fds(reg, device + 1, link_count);
+    release_unlinked_fds(reg, device + 1, link_count, drop);
     assert_eq!(deferred(reg), 1, "a file on another device is kept");
-    release_unlinked_fds(reg, device, link_count);
+    release_unlinked_fds(reg, device, link_count, drop);
     assert_eq!(deferred(reg), 0);
+}
+
+/// On a busy disk the last close of a deleted file was seen to take almost the whole of a probe that
+/// overran. The close is held here in place of the disk.
+#[test]
+fn held_close_of_a_deleted_file_holds_up_no_release() {
+    let reg = registry();
+    let dir = TempDir::new().unwrap();
+    let db = database(&dir, "a.sqlite");
+    let (device, _) = inode(&db);
+    retain_and_leave_idle(reg, &[&db]);
+    fs::remove_file(&db).unwrap();
+    let (door, held) = held_call();
+    let closer = start_closer(move |files| {
+        door.hold();
+        drop(files);
+    });
+    thread::scope(|scope| {
+        let released = start(scope, || {
+            release_unlinked_fds(reg, device, link_count, |files| {
+                hand_over(closer.as_ref(), files);
+            });
+        });
+        finished(&released, "the release of a deleted file");
+        held.wait_until_entered();
+        assert_eq!(
+            deferred(reg),
+            0,
+            "a file that waits to be closed keeps no place"
+        );
+        drop(held);
+    });
+}
+
+#[test]
+fn journal_probe_and_drain_leave_deleted_files_to_the_closing_thread() {
+    let reg = registry();
+    let dir = TempDir::new().unwrap();
+    let (db, other) = (database(&dir, "a.sqlite"), database(&dir, "b.sqlite"));
+    let journal = plant_clean_journal(&other);
+    let handed_over = || HANDED_OVER.get();
+
+    retain_and_leave_idle(reg, &[&db]);
+    fs::remove_file(&db).unwrap();
+    let before = handed_over();
+    probe_rollback_journal_once(reg, &journal, ReadCaller::Open).unwrap();
+    assert_eq!((handed_over() - before, deferred(reg)), (1, 0));
+
+    retain_and_leave_idle(reg, &[&other]);
+    fs::remove_file(&other).unwrap();
+    drain(reg, |_| {
+        panic!("the drain must not close a deleted file itself")
+    });
+    assert_eq!((handed_over() - before, deferred(reg)), (2, 0));
+}
+
+/// A writable open that already resolved its path may still count a file that is deleted since.
+#[test]
+fn release_waits_for_a_pending_writable_open() {
+    let reg = registry();
+    let dir = TempDir::new().unwrap();
+    let db = database(&dir, "a.sqlite");
+    let ((device, _), id) = (inode(&db), id_of(&db));
+    retain_and_leave_idle(reg, &[&db]);
+    let pending = PendingWriterGuard::acquire(reg);
+    fs::remove_file(&db).unwrap();
+    release_unlinked_fds(reg, device, link_count, drop);
+    assert_eq!(deferred(reg), 1, "the pending open may count this file");
+    let writer = pending.commit(id);
+    release_unlinked_fds(reg, device, link_count, drop);
+    assert_eq!(deferred(reg), 1, "a counted file is kept");
+    drop(writer);
+    assert_eq!(deferred(reg), 0);
+
+    retain_and_leave_idle(reg, &[&database(&dir, "b.sqlite")]);
+    drop(PendingWriterGuard::acquire(reg));
+    assert_eq!(reg.lock().unwrap().pending_writers, 0);
+}
+
+#[test]
+fn deleted_files_are_closed_by_the_caller_without_a_thread_or_with_a_full_queue() {
+    let (door, held) = held_call();
+    let closer = start_closer(move |_| door.hold());
+    thread::scope(|scope| {
+        hand_over(closer.as_ref(), Vec::new());
+        held.wait_until_entered();
+        let filled = start(scope, || {
+            for _ in 0..MAX_DEFERRED_FDS {
+                hand_over(closer.as_ref(), Vec::new());
+            }
+            for closer in [closer.as_ref(), None] {
+                let (mut reader, writer) = io::pipe().unwrap();
+                hand_over(closer, vec![File::from(std::os::fd::OwnedFd::from(writer))]);
+                let mut rest = Vec::new();
+                io::Read::read_to_end(&mut reader, &mut rest).unwrap();
+            }
+        });
+        finished(&filled, "a hand-over to a full queue");
+        drop(held);
+    });
 }

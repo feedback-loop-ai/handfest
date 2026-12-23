@@ -21,10 +21,10 @@ pub(crate) use handle_registry::ActiveHandleGuard;
 use handle_registry::{active_handles, with_raw_file, ActiveHandleRegistry, PendingWriterGuard};
 #[cfg(all(test, unix))]
 pub(crate) use handle_registry::{active_writer_count, defer_fd_for_test, deferred_fd_count};
+#[cfg(unix)]
+use handle_registry::{close_deleted, link_count, release_unlinked_fds};
 #[cfg(all(test, unix))]
 use handle_registry::{defer_fd_in, lock_registry, MAX_DEFERRED_FDS};
-#[cfg(unix)]
-use handle_registry::{link_count, release_unlinked_fds};
 
 #[cfg(unix)]
 use crate::preflight_open::UNIX_O_NOFOLLOW;
@@ -478,7 +478,7 @@ fn probe_rollback_journal_open_with(
             named => named.ok(),
         };
         if let Some(meta) = &named {
-            release_unlinked_fds(registry, meta.dev(), link_count);
+            release_unlinked_fds(registry, meta.dev(), link_count, close_deleted);
         }
         named
             .filter(|_| !is_symlink)
