@@ -501,10 +501,10 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
         Ok(snapshot)
     }
 
-    /// Atomically verifies schema and authenticates persisted revocations, merges `extra_revocations`, resolves
-    /// the effective pre-gate denial reason (`verify_chain_runtime` error > active revocation >
-    /// `fallback_reason`), and persists the hash-chained denial receipt inside a single
-    /// `BEGIN EXCLUSIVE` transaction without modifying quota counters.
+    /// Atomically verifies the schema, authenticates persisted revocations, merges
+    /// `extra_revocations`, resolves the effective pre-gate denial reason (`verify_chain_runtime`
+    /// error > active revocation > `fallback_reason`), and persists the hash-chained denial receipt
+    /// inside a single `BEGIN EXCLUSIVE` transaction without modifying quota counters.
     pub fn record_denial_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],
