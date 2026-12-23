@@ -18,8 +18,26 @@ clap.workspace = true             # CLI argument parsing for `handfest-approver`
 serde.workspace = true            # typed wire protocol serialization/deserialization (prototyping debt)
 serde_json.workspace = true       # JSON wire protocol and key-file codecs (prototyping debt)
 
+[target.'cfg(unix)'.dependencies]
+# Safe Unix descriptor, termios, clock, local socket and staging boundary for the tmux popup.
+# Remove when std exposes portable safe equivalents or the popup edge is replaced.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "event", "net", "pipe", "process", "stdio", "system", "termios", "time"] }
+# Independent fresh OS challenges for managed activation and private parent allocation.
+# Remove when a safe existing facility provides equivalent independent draws.
+rand_core.workspace = true
+# Process-local signal flags for the short-lived managed supervisor only.
+# Remove when std or an existing safe dependency provides the equivalent handling.
+signal-hook = { version = "=0.3.18", default-features = false }
+# Safe supervisor signal-mask query and non-signalling process existence check.
+# Remove when std or an existing safe dependency supplies both without unsafe code.
+nix = { version = "=0.30.1", default-features = false, features = ["signal"] }
+
 [dev-dependencies]
 tempfile.workspace = true         # test-only ephemeral directories for restricted Unix sockets and key fixtures
+
+[target.'cfg(unix)'.dev-dependencies]
+# Test-only disposable PTY, packet-pipe and descriptor fixture support.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "pty", "termios", "process", "time", "event", "pipe", "net", "stdio", "system"] }
 
 [lints]
 workspace = true
