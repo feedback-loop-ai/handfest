@@ -25,6 +25,7 @@ use crate::repair::{repair_required_message, with_repair_command};
 use crate::revoke::{load_and_verify_revocations, load_envelope};
 use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
+    WitnessedWriteError,
 };
 
 #[derive(Debug, Args)]
@@ -232,9 +233,14 @@ fn check_with_capture(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<Ex
         trust: &trust.mode,
         capture: capture.as_ref(),
     };
-    let (verdict, receipt) = evaluate_with_witness(ledger, &eval_ctx)
-        .map_err(|err| err.into_message(|err| check_failure_message(&args.ledger, err)))?;
-    print_decision(verdict, &receipt)
+    match evaluate_with_witness(ledger, &eval_ctx) {
+        Ok((verdict, receipt)) => print_decision(verdict, &receipt),
+        Err(WitnessedWriteError::Capture(failure)) => {
+            report_failed_record(&failure);
+            Ok(ExitCode::FAILURE)
+        }
+        Err(err) => Err(err.into_message(|err| check_failure_message(&args.ledger, err))),
+    }
 }
 
 /// The request and its facts. `None` where a policy map refused it and the refusal is printed.
@@ -289,12 +295,12 @@ fn capture_into(
         revocations,
         policy,
     };
-    Capture::new(records, sources, Box::new(report_failed_denial))
+    Capture::new(records, sources, Box::new(report_failed_record))
         .map_err(|err| format!("trust policy error: {err}"))
 }
 
-/// The denial itself is printed as without capture.
-fn report_failed_denial(failure: &CaptureFailure) {
+/// A denial is printed all the same, and a permit is not.
+fn report_failed_record(failure: &CaptureFailure) {
     eprintln!("{}", failure.to_json_line());
 }
 

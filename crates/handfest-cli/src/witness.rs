@@ -19,7 +19,7 @@ use handfest_ledger::{
     DecisionReadsLedger, LedgerError, SqliteLedger, TrustPolicyLedger, UnpublishedCheckpoint,
     WitnessAuditFailure, WitnessCoverage, WitnessError, WitnessRegistry,
 };
-use handfest_pep::{Capture, PepError, TrustMode};
+use handfest_pep::{Capture, CaptureFailure, PepError, TrustMode};
 use serde_json::{json, Value};
 
 #[cfg(feature = "witness-ots")]
@@ -197,11 +197,13 @@ pub(crate) fn validate_witness_mode(mode: WitnessMode) -> Result<(), String> {
     }
 }
 
-/// A failed CLI write: its complete line, or the typed ledger error, from which the caller
-/// chooses its line.
+/// A failed CLI write: what kept it from starting, the record that is missing, or the typed ledger
+/// error, from which the caller chooses its line.
 #[derive(Debug)]
 pub(crate) enum WitnessedWriteError {
-    Line(String),
+    Setup(String),
+    /// A permit that is recorded and withheld, since it has no record.
+    Capture(CaptureFailure),
     Ledger(LedgerError),
 }
 
@@ -211,7 +213,8 @@ impl WitnessedWriteError {
         ledger_message: impl FnOnce(&LedgerError) -> String,
     ) -> String {
         match self {
-            Self::Line(message) => message,
+            Self::Setup(message) => message,
+            Self::Capture(failure) => failure.to_string(),
             Self::Ledger(err) => ledger_message(&err),
         }
     }
@@ -250,7 +253,7 @@ pub(crate) fn evaluate_with_witness(
             #[cfg(not(feature = "witness-ots"))]
             {
                 let _ = (&mut ledger, ctx.ledger_path);
-                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Line)?;
+                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Setup)?;
                 unreachable!("validate_witness_mode(Ots) always fails without witness-ots feature")
             }
         }
@@ -263,7 +266,8 @@ fn anchor_with_ots<A: RevocationAuthenticator>(
     ledger: SqliteLedger<A>,
     ledger_path: &Path,
 ) -> Result<AnchoredLedger<SqliteLedger<A>, OtsWitness>, WitnessedWriteError> {
-    let setup = |what: &str, err: &LedgerError| WitnessedWriteError::Line(format!("{what}: {err}"));
+    let setup =
+        |what: &str, err: &LedgerError| WitnessedWriteError::Setup(format!("{what}: {err}"));
     let sidecar = canonical_checkpoint_sidecar_path(ledger_path)
         .map_err(|err| setup("failed to resolve checkpoint sidecar path", &err))?;
     let witness = OtsWitness::new();
@@ -293,15 +297,14 @@ fn evaluate<L: TrustPolicyLedger + DecisionReadsLedger>(
     match capture.evaluate(ledger, request, binding) {
         Ok(ruling) => Ok((ruling.verdict, ruling.receipt)),
         Err(PepError::Ledger(err)) => Err(WitnessedWriteError::Ledger(err)),
-        // The line as it is printed: the permit is recorded and withheld.
-        Err(PepError::Capture(failure)) => Err(WitnessedWriteError::Line(failure.to_json_line())),
+        Err(PepError::Capture(failure)) => Err(WitnessedWriteError::Capture(failure)),
         Err(
             err @ (PepError::Anchor(_)
             | PepError::ChainStructure(_)
             | PepError::InvalidChain(_)
             | PepError::Secret(_)
             | PepError::Io(_)),
-        ) => Err(WitnessedWriteError::Line(err.to_string())),
+        ) => Err(WitnessedWriteError::Setup(err.to_string())),
     }
 }
 
@@ -358,7 +361,7 @@ pub(crate) fn record_revocation_with_witness(
             #[cfg(not(feature = "witness-ots"))]
             {
                 let _ = (&mut ledger, ledger_path, verified, signature_hex);
-                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Line)?;
+                validate_witness_mode(WitnessMode::Ots).map_err(WitnessedWriteError::Setup)?;
                 unreachable!("validate_witness_mode(Ots) always fails without witness-ots feature")
             }
         }
