@@ -2,7 +2,7 @@
 
 Checked in the tasks phase at `d76ccf6`, after the design was updated for the architecture pages and the limits of the trust choice, by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a result of building or testing this story. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
-The operator changed the artifacts after that check: `842b16a` and `adb7288` settle how a ledger that cannot be read differs from one that fails its audit (FR-012, SC-008) and what a report on one named receipt says of carried sums (FR-010, SC-009). This checklist was not repeated for those changes; the analysis judges them.
+The operator changed the artifacts after that check: `842b16a`, `adb7288` and the commit that added this sentence settle how a ledger that cannot be read differs from one that fails its audit (FR-012, FR-013, SC-008, SC-009) and what a report on one named receipt says of carried sums (FR-010, SC-009). This checklist was not repeated for those changes; the analysis judges them.
 
 ## Record what a decision read
 
