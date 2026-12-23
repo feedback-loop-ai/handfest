@@ -809,6 +809,51 @@ fn hf212_older_histories_are_not_called_a_mismatch() {
     assert_eq!(site.replay(&accepted).0, 11);
 }
 
+/// Replays while the records can be listed but not looked up.
+fn causes_without_search(site: &Site) -> (i32, Vec<String>) {
+    let set_mode = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(&site.records, mode).unwrap();
+    };
+    set_mode(0o600);
+    let status = site.replay(&["--accept-unpinned"]).0;
+    let causes = site.causes(&["--accept-unpinned"]);
+    set_mode(0o700);
+    (status, causes)
+}
+
+/// A failed look is neither an absent record nor one that names an entry.
+#[test]
+fn hf212_records_that_cannot_be_looked_up_are_unreadable() {
+    let unreadable = |count| (14, vec!["record_unreadable".to_string(); count]);
+    let site = Site::new();
+    let hash = site.check("1.0", &["--unpinned"]);
+    assert_eq!(causes_without_search(&site), unreadable(1));
+    let closed = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(site.record_path(&hash), closed).unwrap();
+    assert_eq!(site.causes(&["--accept-unpinned"]), ["record_unreadable"]);
+    assert_eq!(site.replay(&["--accept-unpinned"]).0, 14);
+    fs::remove_file(site.record_path(&hash)).unwrap();
+    assert_eq!(causes_without_search(&site), unreadable(1));
+
+    let site = site_with_pre_gate_denial().0;
+    assert_eq!(causes_without_search(&site), unreadable(1));
+
+    let site = frozen("v1_sum.sqlite");
+    assert_eq!(causes_without_search(&site), unreadable(3));
+    // The listing still shows a file that names such an entry.
+    let (_, report) = site.replay(&["--accept-unpinned"]);
+    let first = report["entries"][0]["receipt_hash"].as_str().unwrap();
+    fs::write(site.record_path(first), "{}").unwrap();
+    let (status, causes) = causes_without_search(&site);
+    let expected = [
+        "record_names_v1_receipt",
+        "record_unreadable",
+        "record_unreadable",
+    ];
+    assert_eq!((status, causes), (10, expected.map(String::from).to_vec()));
+}
+
 #[test]
 fn hf212_entries_without_a_record_are_incomplete() {
     let site = Site::new();
@@ -1038,8 +1083,8 @@ fn hf212_a_profiled_entry_has_its_own_causes_in_the_report() {
     assert_eq!(judged(), is(10, "mismatch", "profile_unresolved"));
 }
 
-#[test]
-fn hf212_a_pre_gate_denial_has_no_record_and_none_can_vouch_for_it() {
+/// A ledger whose only entry is a pre-gate denial, and the receipt hash of that.
+fn site_with_pre_gate_denial() -> (Site, String) {
     let site = Site::new();
     let chain = verify_chain(&grants("")).unwrap();
     let ledger = SqliteLedger::open(&site.ledger).unwrap();
@@ -1048,12 +1093,16 @@ fn hf212_a_pre_gate_denial_has_no_record_and_none_can_vouch_for_it() {
     let denial = engine
         .record_pre_gate_denial(&request("pay.unmapped"), "CANARY".into(), 5_000)
         .unwrap();
-    drop(engine);
+    (site, denial.receipt.receipt_hash().to_string())
+}
+
+#[test]
+fn hf212_a_pre_gate_denial_has_no_record_and_none_can_vouch_for_it() {
+    let (site, hash) = site_with_pre_gate_denial();
     let (status, report) = site.replay(&["--accept-unpinned"]);
     assert_eq!(status, 11);
     assert_eq!(report["entries"][0]["cause"], "pre_gate_denial");
     assert!(!report.to_string().contains("CANARY"));
-    let hash = denial.receipt.receipt_hash().to_string();
     fs::write(site.record_path(&hash), "{}").unwrap();
     let expected = ["record_names_pre_gate_denial"];
     assert_eq!(site.causes(&["--accept-unpinned"]), expected);

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use handfest_ledger::{AuditSnapshot, SqliteLedger};
 use serde_json::{json, Value};
@@ -284,6 +284,111 @@ fn hf212_check_withholds_a_permit_and_keeps_a_denial_when_the_record_fails() {
 }
 
 /// Directories that `--capture` refuses, with the code of each.
+/// A ledger that refuses the write gives the same line, status and content with capture.
+fn assert_refused_alike(files: &Files, line: &str, start: impl Fn() -> Check) {
+    let records = records_dir(files);
+    let before = fs::read(&files.ledger).unwrap();
+    let expected = start().output();
+    let output = start().capture(&records).output();
+    assert_eq!(output, expected);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(line), "{stderr}");
+    assert_eq!((output.status.code(), output.stdout), (Some(1), vec![]));
+    assert_eq!(fs::read(&files.ledger).unwrap(), before);
+    assert_eq!(names_in(&records), BTreeSet::new());
+}
+
+#[test]
+fn hf212_check_reports_a_ledger_that_refuses_alike_with_capture() {
+    let case = case("revoked_ledger");
+    let files = case.files();
+    let script = r#"import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("UPDATE revocation_log SET signature_hex = ?", ("ab" * 64,))
+c.commit()"#;
+    let mut edit = Command::new("python3");
+    edit.args(["-I", "-c", script]).arg(&files.ledger);
+    assert!(edit.status().unwrap().success());
+    let line = "ledger evaluation failed: ";
+    assert_refused_alike(&files, line, || Check::new(&case, &files));
+}
+
+/// The line that names the repair command is chosen from the typed error of the ledger.
+#[cfg(feature = "witness-ots")]
+#[test]
+fn hf212_witnessed_check_names_the_repair_command_with_capture() {
+    let (_bin_dir, path) = fake_ots::install_fake_ots_path();
+    let case = case("permit_one");
+    let files = case.files();
+    let log = handfest_ledger::default_checkpoint_sidecar_path(&files.ledger);
+    let staged = handfest_ledger::checkpoint_staged_paths(&log);
+    fs::write(staged.pending, "synthetic").unwrap();
+    assert_refused_alike(&files, "handfest repair-checkpoint", || {
+        let mut check = Check::new(&case, &files).arg("--witness=ots");
+        check.command.env("PATH", &path);
+        check
+    });
+}
+
+/// A revocation can come from a pipe, which gives its content once.
+#[test]
+fn hf212_check_reads_each_revocation_file_once() {
+    let case = case("revoked_static");
+    let (mut off, mut on) = (case.files(), case.files());
+    let records = records_dir(&on);
+    let through_a_pipe = |files: &mut Files, capture: Option<&Path>| {
+        let revocation = files.revocation.replace("/dev/stdin".into()).unwrap();
+        let mut check = Check::new(&case, files);
+        let mut cat = Command::new("cat");
+        let mut cat = cat.arg(revocation).stdout(Stdio::piped()).spawn().unwrap();
+        check.command.stdin(cat.stdout.take().unwrap());
+        if let Some(records) = capture {
+            check = check.capture(records);
+        }
+        let output = check.output();
+        assert!(cat.wait().unwrap().success());
+        output
+    };
+    let expected = through_a_pipe(&mut off, None);
+    let output = through_a_pipe(&mut on, Some(&records));
+    assert_eq!(decision_reason(&output), case.reason());
+    assert_eq!(output, expected);
+    assert_reproduced(&case, &on, &records);
+}
+
+#[test]
+fn hf212_check_refuses_an_unusable_revocation_alike_with_capture() {
+    let case = case("revoked_static");
+    let files = case.files();
+    let revocation = files.revocation.clone().unwrap();
+    let text = fs::read_to_string(&revocation).unwrap();
+    let mut signed: Value = serde_json::from_str(&text).unwrap();
+    signed["signature_hex"] = json!("ab".repeat(64));
+    let line = "revocation signature verification failed for '";
+    fs::write(&revocation, signed.to_string()).unwrap();
+    assert_refused_alike(&files, line, || Check::new(&case, &files));
+    fs::write(&revocation, "{").unwrap();
+    let line = revocation.to_str().unwrap();
+    assert_refused_alike(&files, line, || Check::new(&case, &files));
+}
+
+/// A denial is delivered although nobody can read that it has no record.
+#[cfg(target_os = "linux")]
+#[test]
+fn hf212_check_delivers_a_denial_when_its_failed_record_cannot_be_reported() {
+    let case = case("other_owner");
+    let (off, on) = (case.files(), case.files());
+    let expected = Check::new(&case, &off).output();
+    let decision: Value = serde_json::from_slice(&expected.stdout).unwrap();
+    let records = records_dir(&on);
+    let name = record_name(decision["receipt_hash"].as_str().unwrap());
+    fs::write(records.join(name), "another program's file").unwrap();
+    let mut check = Check::new(&case, &on).capture(&records);
+    let full = fs::OpenOptions::new().write(true).open("/dev/full");
+    check.command.stderr(full.unwrap());
+    assert_eq!(check.output(), expected);
+}
+
 fn refused_directories(at: &Path) -> Vec<(PathBuf, &'static str)> {
     let good = owner_only(at.join("good"));
     let link = at.join("link");

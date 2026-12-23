@@ -53,8 +53,8 @@ pub use record::{
     DecisionRecord, DirectoryRecords, GrantInputs, ProfiledRecordInputs, RecordDirError,
     RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs, RecordedItem,
     RecordedObservation, RecordedState, RecordedTrust, RecordsUnreadable, Redactable,
-    MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_DEPTH, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS,
-    MAX_RECORD_SUMS, MAX_RECORD_USAGE,
+    MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS, MAX_RECORD_SUMS,
+    MAX_RECORD_USAGE,
 };
 pub use replay::{
     replay_ledger, replay_receipt, AcceptedTrust, CheckState, EntryCause, ReplayFailure,

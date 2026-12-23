@@ -4,7 +4,7 @@ What was checked for [decision records and offline replay](decision-replay.md), 
 
 ## Gates
 
-The gates ran at `1a89e05`, which holds the corrections after the first review.
+The gates ran at `c803e2c`, which holds the corrections after the second review. Later commits change only this record.
 
 | Command | Result |
 | --- | --- |
@@ -12,8 +12,8 @@ The gates ran at `1a89e05`, which holds the corrections after the first review.
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
 | The same with `--all-features` | Passed |
 | `cargo clippy -p handfest-core --all-targets --no-default-features --locked -- -D warnings` | Passed |
-| `cargo test --workspace --locked --no-fail-fast` | 1963 passed, 0 failed, 0 ignored |
-| `cargo test --workspace --all-features --locked --no-fail-fast` | 1987 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --locked --no-fail-fast` | 1975 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --all-features --locked --no-fail-fast` | 2000 passed, 0 failed, 0 ignored |
 | `cargo check -p handfest-core --no-default-features --locked`, and for `thumbv7em-none-eabihf` | Passed |
 | `cargo test -p handfest-core --no-default-features --locked` | Passed |
 | `bash plugins/tests/test-hooks.sh` | 40 passed |
@@ -23,26 +23,34 @@ The gates ran at `1a89e05`, which holds the corrections after the first review.
 | Limits of 100 lines for a function, 800 for a source file and 2000 for a test file | Kept |
 | A search of the added lines for descriptions of open prompt defects | None |
 
-**An earlier failure outside this story.** In one earlier run on the loaded host (load average above 30), two older ledger tests failed: `audit_snapshot_stays_consistent_under_concurrent_writes` and `concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race`, in `crates/handfest-ledger/tests/ledger_tests.rs`. **Their output was not kept, so it cannot be given here.** Alone they passed, here and three times at the base. At `1a89e05` both full runs above passed, and 192 more runs of the two tests, 16 at a time under a load average of 40, did not fail either. They appear to depend on load, which is not proven. The owner is HF-910: the [HF-110 evidence](../research/hf-110-evidence.md) records an earlier failure of the first one with `Storage("database is locked")` under that owner, and the [HF-910 plan](../../specs/133-hf-910/plan.md) measures the second. Neither test was changed. `scripts/check-review-packet.py` was started and did not finish within its time limit here, so its result is not known. No file that the packet lists was edited.
+**An earlier failure outside this story.** In one earlier run on the loaded host (load average above 30), two older ledger tests failed: `audit_snapshot_stays_consistent_under_concurrent_writes` and `concurrent_connections_enforce_delete_journal_and_atomic_quota_without_race`, in `crates/handfest-ledger/tests/ledger_tests.rs`. **Their output was not kept, so it cannot be given here.** Alone they passed, here and three times at the base. At `1a89e05` both full runs above passed, and 192 more runs of the two tests, 16 at a time under a load average of 40, did not fail either. At `c803e2c` both full runs passed again, under a load average between 37 and 75. They appear to depend on load, which is not proven. The owner is HF-910: the [HF-110 evidence](../research/hf-110-evidence.md) records an earlier failure of the first one with `Storage("database is locked")` under that owner, and the [HF-910 plan](../../specs/133-hf-910/plan.md) measures the second. Neither test was changed. `scripts/check-review-packet.py` was started and did not finish within its time limit here, so its result is not known. No file that the packet lists was edited.
 
 
 ## Coverage of changed lines
 
-`cargo llvm-cov --branch --all-features` over the six changed crates, with only the `hf212` tests, reached **2120 of 2204 added or changed lines (96.2 %) and 154 of 160 branches (96.3 %)** at `1a89e05`. A second run with all tests of these crates did not finish within its time limit, so what the older tests reach is not counted.
+`cargo llvm-cov --branch --all-features` over the six changed crates, with only the `hf212` tests, reached **2228 of 2303 added or changed lines (96.7 %) and 158 of 162 branches (97.5 %)** at `c803e2c`. A second run with all tests of these crates did not finish within its time limit, so what the older tests reach is not counted.
 
 | Not reached | Reason |
 | --- | --- |
 | `handfest-http`: start, serving and denial report in `main.rs`, and going on after a failed record in `proxy.rs` | The tests stop a serving process, which then writes no coverage. Trials T037-report and T037-large show that tests observe the last two |
-| `check.rs`, `witness.rs`, the three `main.rs`, `trust.rs` and the ledger errors in `handfest-mcp` `proxy.rs`: early returns and error arms | No `hf212` test takes them. They are the paths without capture or replay, or pass an error on |
+| `check.rs`: the early returns for a refusal by a policy map and for `--require-existing-ledger` | No `hf212` test takes them. They end `check` before it decides, with capture or without |
+| `check.rs`: a policy that does not bind when the capture is made, and `witness.rs`: every other error of a captured decision | Both are on the capture path and **cannot be reached today**. The same policy bytes were bound just before, and a captured decision returns only a ledger error or a failed record. The match names every variant, and each arm refuses |
+| `witness.rs`: the text of a failed record in a shared message helper | `check` prints that failure itself, and `revoke` captures nothing |
+| `handfest-mcp` `proxy.rs`: ledger errors | No `hf212` test takes them. Trial Q-mcp-ledger shows that older tests observe the arm |
+| The `main.rs` of `handfest-mcp` and `handfest-http`, and `trust.rs`: paths without capture, and errors passed on | No `hf212` test takes them |
 | `Display`, `source` and debug text of new types | No `hf212` test reads this text |
-| `replay/ledger.rs`: a snapshot that cannot be started after the ledger was opened | A ledger test takes this error from the snapshot itself. **No test takes it through a replay** |
-| `replay/rebuild.rs`: a revocation that verifies but that the snapshot does not admit | No test has a verifier that returns one. It is `signature_invalid` |
-| `record/store.rs`: other I/O errors, and the unsupported platform | No test makes these calls fail. The second needs another system |
+| `record/store.rs`: the text for the unsupported platform | It needs another system |
 
 
 ## Rechecks with unmerged stories
 
-Check each row on the tree that holds both changes. HF-203 and HF-205 could not be read here.
+Check each row on the tree that holds both changes. The story was written without HF-203 and HF-205. It was then merged with both, and these rows were checked on that tree:
+
+- **HF-205.** `handfest check` refuses `--capture` with `--candidate` before it opens a ledger, and `hf212_check_refuses_capture_of_a_choice_among_candidates` shows it. `authorize_candidates` has no capture.
+- **HF-203.** Its returned type is `GateRecord`, so `DecisionRecord` names the stored record alone. Decisions of the resource gate are not captured, and replay reports them without a record.
+- **Both.** Every decision is stored by one function, and a single chain returns what it read to the capture.
+
+The rows as they were written:
 
 | Story | What to check |
 | --- | --- |
@@ -53,6 +61,12 @@ Check each row on the tree that holds both changes. HF-203 and HF-205 could not 
 | HF-911 | No code overlaps. Keep its statements in the same four documents |
 | HF-103 | It owns the load-sensitive `hf903_http_tests`. The new HTTP tests wait only for answers and for the end of the process |
 | HF-206, HF-207 | Each changes what a decision reads, so each needs a new record version and a recheck of the running totals |
+
+## Known differences and limits
+
+- The plan and T031 name `crates/handfest-exec/src/executor.rs`. It did not have to change: only `main.rs` of that crate did.
+- The types of a decision record and most of its bounds are public in `handfest-pep`, although no shipped program outside that crate uses them. The tests of the programs change records through them. The contract's library table does not list them. HF-203 should decide which of them a host needs.
+- The sync tests of the record store run on Linux only, because they rely on files that Linux refuses to sync.
 
 ## Source break
 
@@ -73,7 +87,7 @@ In the review packet nothing became stale: it names no file that this change edi
 
 ## Guard trials
 
-Each trial made one compiling change to a disposable copy of the named revision, with its own target directory, and ran `cargo test -p <crate> --offline --locked --no-fail-fast <filter>`. Each of these 149 trials made the named test fail. The last column is the first failed assertion, shortened.
+Each trial made one compiling change to a disposable copy of the named revision, with its own target directory, and ran `cargo test -p <crate> --offline --locked --no-fail-fast <filter>`. Each of these 166 trials made the named test fail. The last column is the first failed assertion, shortened.
 
 These first attempts proved nothing and were replaced by a stronger trial with the suffix `-2`: T005-count-chain (too weak, survived), T005-count-revocations (too weak, survived), T005-count-items (too weak, survived), T012-anchor (too weak, survived), T017-redacted (too weak, survived), T034-supplied (did not compile).
 
@@ -83,16 +97,16 @@ The document check proves its own guards with `--self-test`: it removes each sta
 | --- | --- |
 | SC-001, SC-002 | T012, T021, T024, T034 to T037 |
 | SC-003 | T005, T018 |
-| SC-004 | T007, T008, T024, T034 to T037 |
+| SC-004 | T007, T008, T024, T034 to T037, Q-link-error, the three Q-sync trials, Q-stderr |
 | SC-005 | T039 |
 | SC-006 | T017, T040 |
 | SC-007 | T025 |
-| SC-008 | T014, T028, T029, T041 |
+| SC-008 | T014, T028, T029, T041, Q-lookup-command, Q-not-read, Q-false-name, Q-listed-name |
 | SC-009 | T042 |
 | SC-010 | T017-redacted-2, T043 |
 | SC-011 | T004, T023, T038 |
 | SC-012 | The self-test of `scripts/check-hf212-documents.py` |
-| SC-013 | The gates above, and the trials that start with `R-`, which bind what the first review found untested |
+| SC-013 | The gates above, and the trials that start with `R-`, which bind what the first review found untested, and with `Q-`, which do so for the second |
 
 | Trial | Revision | Change | Crate and filter | Failing test | Assertion |
 | --- | --- | --- | --- | --- | --- |
@@ -245,3 +259,20 @@ The document check proves its own guards with `--self-test`: it removes each sta
 | R-carried-none | `1a89e05` | a sum that was not carried is taken for zero | `handfest-ledger` `hf212` | `hf212_a_sum_that_was_not_carried_stays_absent` | handfest-ledger/tests/hf212_ledger_tests.rs:311 assertion left == right failed |
 | R-carried-none-command | `1a89e05` | the same, seen by the command | `handfest-cli` `hf212` | `hf212_a_sum_that_was_absent_after_a_version_1_permit_is_not_proven` | handfest-cli/tests/hf212_replay_cli_tests.rs:960 assertion left == right failed |
 | R-mcp-start | `1a89e05` | mcp starts without the capture that was asked for | `handfest-mcp` `without_signed_grants` | `tests::hf212_a_proxy_without_signed_grants_does_not_start_with_capture` | handfest-mcp/src/main.rs:455 assertion left == right failed |
+| Q-link-error | `c803e2c` | a link that cannot be made counts as made | `handfest-pep` `hf212` | `record::store::tests::hf212_a_link_that_cannot_be_made_is_a_failed_write` | handfest-pep/src/record/store.rs:418 assertion left == right failed |
+| Q-sync-file | `c803e2c` | the content is not synced | `handfest-pep` `hf212` | `record::store::tests::hf212_content_that_cannot_be_synced_is_a_failed_write` | handfest-pep/src/record/store.rs:433 assertion left == right failed |
+| Q-sync-present | `c803e2c` | identical content that is present is not synced | `handfest-pep` `hf212` | `record::store::tests::hf212_content_that_cannot_be_synced_is_a_failed_write` | handfest-pep/src/record/store.rs:439 assertion left == right failed |
+| Q-sync-directory | `c803e2c` | the directory is not synced | `handfest-pep` `hf212` | `record::store::tests::hf212_a_directory_that_cannot_be_synced_is_a_failed_write` | handfest-pep/src/record/store.rs:460 assertion left == right failed |
+| Q-lookup | `c803e2c` | a failed lookup is an absent record | `handfest-pep` `hf212` | `record::store::tests::hf212_a_failed_lookup_is_not_an_absent_record` | handfest-pep/src/record/store.rs:487 assertion left == right failed |
+| Q-lookup-command | `c803e2c` | the same, seen by the command | `handfest-cli` `hf212` | `hf212_records_that_cannot_be_looked_up_are_unreadable` | handfest-cli/tests/hf212_replay_cli_tests.rs:831 assertion left == right failed |
+| Q-short-read | `c803e2c` | a read that fails gives what it had | `handfest-pep` `hf212` | `record::store::tests::hf212_a_record_that_is_not_read_to_its_end_is_unreadable` | handfest-pep/src/record/store.rs:471 assertion left == right failed |
+| Q-not-read | `c803e2c` | a snapshot that cannot be started is judged by its variant | `handfest-pep` `hf212` | `replay::ledger::tests::hf212_a_snapshot_that_cannot_be_started_is_an_unread_ledger` | handfest-pep/src/replay/ledger.rs:266 assertion left == right failed |
+| Q-false-name | `c803e2c` | a failed lookup counts as a record that names the entry | `handfest-cli` `hf212` | `hf212_records_that_cannot_be_looked_up_are_unreadable` | handfest-cli/tests/hf212_replay_cli_tests.rs:840 assertion left == right failed |
+| Q-listed-name | `c803e2c` | a listed name is passed over when its lookup fails | `handfest-cli` `hf212` | `hf212_records_that_cannot_be_looked_up_are_unreadable` | handfest-cli/tests/hf212_replay_cli_tests.rs:854 assertion left == right failed |
+| Q-not-admitted | `c803e2c` | a revocation that is not admitted is passed over | `handfest-pep` `hf212` | `hf212_a_revocation_that_is_not_admitted_is_invalid` | handfest-pep/tests/hf212_replay_tests.rs:546 called Result::unwrap_err() on an Ok value: ReproducedReceipt { re |
+| Q-ledger-error | `c803e2c` | a ledger error under capture loses its type | `handfest-cli` `hf212` | `hf212_check_reports_a_ledger_that_refuses_alike_with_capture` | handfest-cli/tests/hf212_capture_cli_tests.rs:293 assertion left == right failed |
+| Q-ledger-error-ots | `c803e2c` | the same with a witness | `handfest-cli` `hf212` | `hf212_check_reports_a_ledger_that_refuses_alike_with_capture` and 1 more | handfest-cli/tests/hf212_capture_cli_tests.rs:293 assertion left == right failed |
+| Q-read-once | `c803e2c` | each revocation file is read a second time | `handfest-cli` `hf212` | `hf212_check_reads_each_revocation_file_once` | handfest-cli/tests/hf212_capture_cli_tests.rs:130 called Result::unwrap() on an Err value: Error("EOF while parsing |
+| Q-unverified | `c803e2c` | a revocation that does not verify is passed over under capture | `handfest-cli` `hf212` | `hf212_check_refuses_an_unusable_revocation_alike_with_capture` | handfest-cli/tests/hf212_capture_cli_tests.rs:293 assertion left == right failed |
+| Q-stderr | `c803e2c` | a line that cannot be written stops check | `handfest-cli` `hf212` | `hf212_check_delivers_a_denial_when_its_failed_record_cannot_be_reported` | handfest-cli/tests/hf212_capture_cli_tests.rs:389 assertion left == right failed |
+| Q-mcp-ledger | `c803e2c` | mcp serves on after a ledger error | `handfest-mcp`, all tests | `a_stored_row_neither_admits_a_profiled_reload_nor_is_forgotten_after_it` and 6 more | handfest-mcp/tests/domain_profile_refusal_tests.rs:340 assertion left == right failed |
