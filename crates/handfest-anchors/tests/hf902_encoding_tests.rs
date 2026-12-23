@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use handfest_anchors::{
-    sign_mandate_with, sign_revocation_with, verify_ed25519, verify_fido2_ed25519,
-    verify_openpgp_ed25519, verify_piv_ed25519, verify_revocation_ed25519,
+    sign_mandate_with, sign_revocation_with, verify_chain, verify_ed25519, verify_fido2_ed25519,
+    verify_openpgp_ed25519, verify_piv_ed25519, verify_revocation, verify_revocation_ed25519,
     verify_revocation_fido2_ed25519, verify_revocation_openpgp_ed25519,
     verify_revocation_piv_ed25519, verify_revocation_ssh_sk_ed25519, verify_revocation_ssh_sk_p256,
-    verify_revocation_webauthn_p256, verify_ssh_sk_ed25519, verify_ssh_sk_p256,
+    verify_revocation_webauthn_p256, verify_revocations, verify_ssh_sk_ed25519, verify_ssh_sk_p256,
     verify_webauthn_p256, AnchorError, AnchorRegistry, AnchorVerifier, Ed25519Keypair,
     MandateSigner, SignedMandate, SignedRevocation,
 };
@@ -61,7 +61,7 @@ const BAD_ACTOR_KINDS: [&str; 10] = [
     "local_key",
 ];
 
-const BAD_ASSURANCES: [&str; 10] = [
+const BAD_ASSURANCES: [&str; 12] = [
     "",
     "LOCAL_KEY",
     "Local_Key",
@@ -72,6 +72,9 @@ const BAD_ASSURANCES: [&str; 10] = [
     "local_ke",
     "loc\u{0430}l_key",
     "human",
+    // Six of the seven verifiers accept `passkey` alone.
+    "PASSKEY",
+    " passkey",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +95,80 @@ struct Envelope {
 
 type VerifyGrant = fn(&SignedMandate) -> Result<VerifiedMandate, AnchorError>;
 type VerifyRevocation = fn(&SignedRevocation) -> Result<VerifiedRevocation, AnchorError>;
+type Read = Result<VerifiedAnchorProof, AnchorError>;
+
+struct Scheme {
+    name: &'static str,
+    assurance: AssuranceLevel,
+    grant: VerifyGrant,
+    revocation: VerifyRevocation,
+}
+
+/// Signature text of exactly 128 characters.
+const EXACT_SCHEMES: [Scheme; 2] = [
+    Scheme {
+        name: "ed25519",
+        assurance: AssuranceLevel::LocalKey,
+        grant: verify_ed25519,
+        revocation: verify_revocation_ed25519,
+    },
+    Scheme {
+        name: "piv-ed25519",
+        assurance: AssuranceLevel::Passkey,
+        grant: verify_piv_ed25519,
+        revocation: verify_revocation_piv_ed25519,
+    },
+];
+
+/// Signature text of variable length. Beside each scheme is its largest accepted payload in
+/// bytes, if it has one, and the refusal of an all-zero payload of that size.
+const VARIABLE_SCHEMES: [(Scheme, Option<(usize, &str)>); 5] = [
+    (
+        Scheme {
+            name: "ssh-sk-ed25519",
+            assurance: AssuranceLevel::Passkey,
+            grant: verify_ssh_sk_ed25519,
+            revocation: verify_revocation_ssh_sk_ed25519,
+        },
+        None,
+    ),
+    (
+        Scheme {
+            name: "ssh-sk-p256",
+            assurance: AssuranceLevel::Passkey,
+            grant: verify_ssh_sk_p256,
+            revocation: verify_revocation_ssh_sk_p256,
+        },
+        None,
+    ),
+    (
+        Scheme {
+            name: "openpgp-ed25519",
+            assurance: AssuranceLevel::Passkey,
+            grant: verify_openpgp_ed25519,
+            revocation: verify_revocation_openpgp_ed25519,
+        },
+        None,
+    ),
+    (
+        Scheme {
+            name: "fido2-ed25519",
+            assurance: AssuranceLevel::Passkey,
+            grant: verify_fido2_ed25519,
+            revocation: verify_revocation_fido2_ed25519,
+        },
+        Some((16_710, "unsupported FIDO2 assertion envelope version 0")),
+    ),
+    (
+        Scheme {
+            name: "webauthn-p256",
+            assurance: AssuranceLevel::Passkey,
+            grant: verify_webauthn_p256,
+            revocation: verify_revocation_webauthn_p256,
+        },
+        Some((20_816, "unsupported WebAuthn assertion envelope version 0")),
+    ),
+];
 
 impl Envelope {
     fn with(&self, edit: impl FnOnce(&mut SignedMandate)) -> Self {
@@ -118,29 +195,51 @@ impl Envelope {
         }
     }
 
-    fn verify_with(
-        &self,
-        grant: VerifyGrant,
-        revocation: VerifyRevocation,
-    ) -> Result<VerifiedAnchorProof, AnchorError> {
+    /// Reads the envelope along every path to one scheme's verifier: the verifier itself, the
+    /// default registry, and the functions over that registry.
+    fn read_by(&self, scheme: &Scheme) -> Vec<(&'static str, Read)> {
+        let registry = AnchorRegistry::default_registry();
         match self.act {
-            Act::Grant => grant(&self.fields).map(|verified| verified.proof),
-            Act::Revocation => revocation(&self.revocation()).map(|verified| verified.proof),
+            Act::Grant => {
+                let signed = &self.fields;
+                let chain = verify_chain(std::slice::from_ref(signed));
+                let only_hop = chain
+                    .map(|mut hops| hops.remove(0))
+                    .map_err(|err| match err {
+                        AnchorError::ChainHop { hop: 0, source } => *source,
+                        other => other,
+                    });
+                vec![
+                    ("direct", (scheme.grant)(signed).map(|v| v.proof)),
+                    ("registry", registry.verify(signed).map(|v| v.proof)),
+                    ("verify_chain", only_hop.map(|v| v.proof)),
+                ]
+            }
+            Act::Revocation => {
+                let signed = &self.revocation();
+                let registered = registry.verify_revocation(signed);
+                let snapshot = verify_revocations(std::slice::from_ref(signed));
+                let only_entry = snapshot.map(|all| all.iter().next().unwrap().1.proof.clone());
+                vec![
+                    ("direct", (scheme.revocation)(signed).map(|v| v.proof)),
+                    ("registry", registered.map(|v| v.proof)),
+                    (
+                        "verify_revocation",
+                        verify_revocation(signed).map(|v| v.proof),
+                    ),
+                    ("verify_revocations", only_entry),
+                ]
+            }
         }
     }
 
-    /// Reads the envelope with the Ed25519 verifier directly and through the registry, requires
-    /// both to agree, and returns what they report.
-    fn verify_both_paths(&self) -> Result<VerifiedAnchorProof, AnchorError> {
-        let direct = self.verify_with(verify_ed25519, verify_revocation_ed25519);
-        let registry = AnchorRegistry::default_registry();
-        let registered = match self.act {
-            Act::Grant => registry.verify(&self.fields).map(|v| v.proof),
-            Act::Revocation => registry
-                .verify_revocation(&self.revocation())
-                .map(|v| v.proof),
-        };
-        assert_eq!(direct, registered, "{self:?}");
+    /// What every path reports, after requiring that they agree.
+    fn read(&self, scheme: &Scheme) -> Read {
+        let mut reads = self.read_by(scheme);
+        let (_, direct) = reads.remove(0);
+        for (path, read) in reads {
+            assert_eq!(read, direct, "{path} {self:?}");
+        }
         direct
     }
 }
@@ -249,7 +348,7 @@ fn hf902_envelope_labels_written_and_read() {
 
                 // The Ed25519 verifier accepts `local_key` alone. For any other level its refusal
                 // carries the level it parsed.
-                let read = signed.verify_both_paths();
+                let read = signed.read(&EXACT_SCHEMES[0]);
                 if level == AssuranceLevel::LocalKey {
                     let proof = read.unwrap();
                     assert_eq!(
@@ -269,39 +368,17 @@ fn hf902_envelope_labels_written_and_read() {
     }
 }
 
-#[test]
-fn hf902_envelope_labels_refused() {
-    for act in ACTS {
-        let signed = TestSigner::new("ed25519", AssuranceLevel::LocalKey)
-            .sign(act, ActorKind::Human)
-            .unwrap();
-        for raw in BAD_ACTOR_KINDS {
-            let edited = signed.with(|fields| fields.actor_kind = raw.to_string());
-            let expected = AnchorError::InvalidActorKind(raw.to_string());
-            assert_eq!(edited.verify_both_paths(), Err(expected), "{act:?} {raw:?}");
-        }
-        for raw in BAD_ASSURANCES {
-            let edited = signed.with(|fields| fields.assurance = raw.to_string());
-            let expected = AnchorError::InvalidAssurance(raw.to_string());
-            assert_eq!(edited.verify_both_paths(), Err(expected), "{act:?} {raw:?}");
-        }
-    }
-}
-
 /// Rows that did not give their expected result. A test asserts once, after its last row, so that
 /// one failing scheme does not hide another.
 #[derive(Default)]
 struct Mismatches(Vec<String>);
 
 impl Mismatches {
-    fn compare(
-        &mut self,
-        row: &str,
-        actual: Result<VerifiedAnchorProof, AnchorError>,
-        expected: AnchorError,
-    ) {
-        if actual != Err(expected) {
-            self.0.push(format!("{row}: {actual:?}"));
+    fn compare(&mut self, row: &str, reads: Vec<(&'static str, Read)>, expected: AnchorError) {
+        for (path, actual) in reads {
+            if actual != Err(expected.clone()) {
+                self.0.push(format!("{row}: {actual:?} ({path})"));
+            }
         }
     }
 
@@ -310,33 +387,49 @@ impl Mismatches {
     }
 }
 
+/// Every scheme passes the envelope to the label parsers itself, so every one of them is asked.
 #[test]
-fn hf902_exact_length_signature_schemes() {
-    let schemes: [(&str, AssuranceLevel, VerifyGrant, VerifyRevocation); 2] = [
-        (
-            "ed25519",
-            AssuranceLevel::LocalKey,
-            verify_ed25519,
-            verify_revocation_ed25519,
-        ),
-        (
-            "piv-ed25519",
-            AssuranceLevel::Passkey,
-            verify_piv_ed25519,
-            verify_revocation_piv_ed25519,
-        ),
-    ];
+fn hf902_envelope_labels_refused() {
     let mut mismatches = Mismatches::default();
-    for (scheme, level, grant, revocation) in schemes {
+    let variable = VARIABLE_SCHEMES.map(|(scheme, _)| scheme);
+    for scheme in EXACT_SCHEMES.iter().chain(&variable) {
         for act in ACTS {
-            let signed = TestSigner::new(scheme, level)
+            let signed = TestSigner::new(scheme.name, scheme.assurance)
                 .sign(act, ActorKind::Human)
                 .unwrap();
-            let read = |text: &str| signed.with_signature(text).verify_with(grant, revocation);
+            for raw in BAD_ACTOR_KINDS {
+                let edited = signed.with(|fields| fields.actor_kind = raw.to_string());
+                let expected = AnchorError::InvalidActorKind(raw.to_string());
+                let row = format!("{} {act:?} actor kind {raw:?}", scheme.name);
+                mismatches.compare(&row, edited.read_by(scheme), expected);
+            }
+            for raw in BAD_ASSURANCES {
+                let edited = signed.with(|fields| fields.assurance = raw.to_string());
+                let expected = AnchorError::InvalidAssurance(raw.to_string());
+                let row = format!("{} {act:?} assurance {raw:?}", scheme.name);
+                mismatches.compare(&row, edited.read_by(scheme), expected);
+            }
+        }
+    }
+    mismatches.assert_none();
+}
+
+#[test]
+fn hf902_exact_length_signature_schemes() {
+    let mut mismatches = Mismatches::default();
+    for scheme in &EXACT_SCHEMES {
+        let name = scheme.name;
+        for act in ACTS {
+            let signed = TestSigner::new(name, scheme.assurance)
+                .sign(act, ActorKind::Human)
+                .unwrap();
+            let read_by = |text: &str| signed.with_signature(text).read_by(scheme);
             let valid = signed.fields.signature_hex.clone();
-            assert_eq!(read(&valid).unwrap().assurance, level, "{scheme} {act:?}");
+            let level = signed.read(scheme).unwrap().assurance;
+            assert_eq!(level, scheme.assurance, "{name} {act:?}");
 
             for text in [
+                String::new(),
                 "00".to_string(),
                 "0A".to_string(),
                 "0".repeat(126),
@@ -349,81 +442,41 @@ fn hf902_exact_length_signature_schemes() {
                 format!(" {valid} "),
                 format!("  {valid}"),
                 format!("{valid}\n\n"),
+                // 128 characters in 129 bytes: the length counts bytes.
+                format!("\u{e9}{}", &valid[1..]),
             ] {
                 let expected = format!("expected 128 lowercase hex chars, got {}", text.len());
-                let row = format!("{scheme} {act:?} {text}");
-                mismatches.compare(&row, read(&text), invalid_signature(expected));
+                let row = format!("{name} {act:?} {text}");
+                mismatches.compare(&row, read_by(&text), invalid_signature(expected));
             }
 
             let uppercased = valid.to_ascii_uppercase();
             assert_ne!(uppercased, valid);
             let non_hex = format!("g{}", &valid[1..]);
-            for text in [uppercased, non_hex] {
+            let multibyte = format!("\u{e9}{}", &valid[2..]);
+            for text in [uppercased, non_hex, multibyte] {
                 assert_eq!(text.len(), 128);
-                let row = format!("{scheme} {act:?} {text}");
-                mismatches.compare(&row, read(&text), invalid_signature(DIGITS_ONLY));
+                let row = format!("{name} {act:?} {text}");
+                mismatches.compare(&row, read_by(&text), invalid_signature(DIGITS_ONLY));
             }
         }
     }
     mismatches.assert_none();
 }
 
-struct VariableScheme {
-    name: &'static str,
-    grant: VerifyGrant,
-    revocation: VerifyRevocation,
-    /// Largest accepted payload in bytes, and the refusal of an all-zero payload of that size.
-    limit: Option<(usize, &'static str)>,
-}
-
-const VARIABLE_SCHEMES: [VariableScheme; 5] = [
-    VariableScheme {
-        name: "ssh-sk-ed25519",
-        grant: verify_ssh_sk_ed25519,
-        revocation: verify_revocation_ssh_sk_ed25519,
-        limit: None,
-    },
-    VariableScheme {
-        name: "ssh-sk-p256",
-        grant: verify_ssh_sk_p256,
-        revocation: verify_revocation_ssh_sk_p256,
-        limit: None,
-    },
-    VariableScheme {
-        name: "openpgp-ed25519",
-        grant: verify_openpgp_ed25519,
-        revocation: verify_revocation_openpgp_ed25519,
-        limit: None,
-    },
-    VariableScheme {
-        name: "fido2-ed25519",
-        grant: verify_fido2_ed25519,
-        revocation: verify_revocation_fido2_ed25519,
-        limit: Some((16_710, "unsupported FIDO2 assertion envelope version 0")),
-    },
-    VariableScheme {
-        name: "webauthn-p256",
-        grant: verify_webauthn_p256,
-        revocation: verify_revocation_webauthn_p256,
-        limit: Some((20_816, "unsupported WebAuthn assertion envelope version 0")),
-    },
-];
-
 #[test]
 fn hf902_variable_length_signature_schemes() {
     let mut mismatches = Mismatches::default();
-    for scheme in VARIABLE_SCHEMES {
+    for (scheme, limit) in &VARIABLE_SCHEMES {
         for act in ACTS {
-            let signed = TestSigner::new(scheme.name, AssuranceLevel::Passkey)
+            let signed = TestSigner::new(scheme.name, scheme.assurance)
                 .sign(act, ActorKind::Human)
                 .unwrap();
             let mut refused = |text: &str, expected: AnchorError| {
-                let read = signed
-                    .with_signature(text)
-                    .verify_with(scheme.grant, scheme.revocation);
+                let reads = signed.with_signature(text).read_by(scheme);
                 let shown = text.get(..8).unwrap_or(text);
                 let row = format!("{} {act:?} {shown:?} of {}", scheme.name, text.len());
-                mismatches.compare(&row, read, expected);
+                mismatches.compare(&row, reads, expected);
             };
             refused(
                 "",
@@ -433,12 +486,15 @@ fn hf902_variable_length_signature_schemes() {
             refused("0G0", odd_length(3));
             refused("0A", invalid_signature(DIGITS_ONLY));
             refused("0g", invalid_signature(DIGITS_ONLY));
+            // Length counts bytes: the letter is two bytes long.
+            refused("0\u{e9}0", invalid_signature(DIGITS_ONLY));
+            refused("\u{e9}0", odd_length(3));
             // Canonical text if the whitespace were trimmed.
             for padded in [" 00 ", "  00", "00\n\n"] {
                 refused(padded, invalid_signature(DIGITS_ONLY));
             }
 
-            let Some((limit, at_limit)) = scheme.limit else {
+            let Some((limit, at_limit)) = *limit else {
                 continue;
             };
             let over_limit = format!(

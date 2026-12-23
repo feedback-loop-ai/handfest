@@ -4,12 +4,16 @@
 //! checks their syntax alone.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use handfest_core::ast::{encode_lower_hex, ActorDecl, KeyId, MandateId};
 use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedRevocation};
 use handfest_core::revocation::{RevocationAst, RevocationTarget};
 use handfest_core::{ActorKind, AssuranceLevel};
-use handfest_ledger::{LedgerError, SqliteLedger};
+use handfest_ledger::{
+    AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ReceiptLedger, SqliteLedger,
+    WitnessError, WitnessPolicy, WitnessProof,
+};
 use rusqlite::Connection;
 
 const ACTOR_KINDS: [(ActorKind, &str); 4] = [
@@ -92,10 +96,28 @@ fn integrity_message<T>(result: Result<T, LedgerError>) -> String {
     }
 }
 
+/// A witness that no refused write may reach.
+struct UnreachedWitness;
+
+impl CheckpointWitness for UnreachedWitness {
+    fn witness_kind(&self) -> &str {
+        "unreached"
+    }
+
+    fn anchor(&self, _: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
+        panic!("a refused write was anchored")
+    }
+
+    fn verify(&self, _: &LedgerCheckpoint, _: &WitnessProof) -> Result<(), WitnessError> {
+        panic!("a refused write has no proof to verify")
+    }
+}
+
 /// An on-disk ledger and a second connection that reads and edits its stored text.
 struct Rows {
     ledger: SqliteLedger,
     sql: Connection,
+    path: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -106,6 +128,7 @@ impl Rows {
         Self {
             ledger: SqliteLedger::open(&path).unwrap(),
             sql: Connection::open(&path).unwrap(),
+            path,
             _dir: dir,
         }
     }
@@ -233,6 +256,24 @@ fn hf902_row_writes_refuse_signature_text() {
         let message = integrity_message(rows.record("second", raw));
         assert_eq!(message, SIGNATURE_REFUSAL, "{raw:?}");
         assert_eq!(rows.chain(), before, "{raw:?}");
+    }
+    // The trait and the witness decorator, without and with a policy, refuse the same text. They
+    // start from an empty ledger, because a policy asks for a checkpoint of any existing row.
+    let empty = Rows::new();
+    let second = revocation(ActorKind::Human, AssuranceLevel::LocalKey, "second");
+    let open = || SqliteLedger::open(&empty.path).unwrap();
+    let anchored = |policy| AnchoredLedger::new(open(), UnreachedWitness, policy).unwrap();
+    let writers: [Box<dyn ReceiptLedger>; 3] = [
+        Box::new(open()),
+        Box::new(anchored(WitnessPolicy::Disabled)),
+        Box::new(anchored(WitnessPolicy::SyncStrict)),
+    ];
+    for (index, mut writer) in writers.into_iter().enumerate() {
+        for raw in BAD_SIGNATURES {
+            let message = integrity_message(writer.record_revocation(&second, raw));
+            assert_eq!(message, SIGNATURE_REFUSAL, "writer {index} {raw:?}");
+            assert!(empty.chain().is_empty(), "writer {index} {raw:?}");
+        }
     }
     // Two bytes are enough for the ledger, although no scheme's verifier accepts them.
     rows.record("second", "00").unwrap();

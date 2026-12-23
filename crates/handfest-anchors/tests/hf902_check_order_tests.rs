@@ -3,8 +3,9 @@
 //! Every two-fault case also asserts that its second fault alone yields its own error, so a
 //! second fault that cannot fire does not pass for proof of an order.
 //!
-//! The postcondition, authentication and attachment functions read the labels again after a
-//! verifier has, so their refusal of every misspelled label is asserted here too.
+//! The postcondition, authentication and attachment functions read the labels and the signature
+//! text again after a verifier has, so their refusal of every misspelled label and every malformed
+//! signature text is asserted here too.
 
 use handfest_anchors::{
     attach_mandate_evidence, attach_revocation_evidence, authenticate_mandate_evidence,
@@ -131,6 +132,37 @@ impl Envelope {
         let levels = misspellings(level, kind)
             .map(|text| (self.with_level(&text), AnchorError::InvalidAssurance(text)));
         kinds.into_iter().chain(levels).collect()
+    }
+
+    /// This valid envelope with its signature text malformed in turn, and the refusal each must
+    /// get from an evidence view. Trimmed or lowercased, six of the texts are the valid one.
+    fn malformed(&self) -> Vec<(Self, AnchorError)> {
+        let valid = &self.fields.signature_hex;
+        let (bytes, tail) = (valid.len(), &valid[1..]);
+        let letter = valid.find(|digit: char| digit.is_ascii_lowercase());
+        let odd = |bytes| SignatureHexError::OddLength { bytes };
+        let digit = |offset| SignatureHexError::InvalidDigit { offset };
+        [
+            (String::new(), SignatureHexError::Empty),
+            (tail.to_string(), odd(bytes - 1)),
+            (format!(" {valid}"), odd(bytes + 1)),
+            (format!("{valid}\n"), odd(bytes + 1)),
+            (format!(" {valid} "), digit(0)),
+            (format!("  {valid}"), digit(0)),
+            (format!("{valid}\n\n"), digit(bytes)),
+            (valid.to_uppercase(), digit(letter.unwrap())),
+            (format!("g{tail}"), digit(0)),
+            // Length and offset count bytes: the first letter is two bytes long.
+            (format!("\u{e9}{tail}"), odd(bytes + 1)),
+            (format!("\u{e9}{}", &valid[2..]), digit(0)),
+        ]
+        .map(|(text, cause)| (self.with_signature(&text), bound_signature(cause)))
+        .into()
+    }
+
+    /// Every refusal of a label or of signature text that an evidence reader must give.
+    fn refused(&self) -> impl Iterator<Item = (Self, AnchorError)> {
+        self.misspelled().into_iter().chain(self.malformed())
     }
 
     fn revocation(&self) -> SignedRevocation {
@@ -317,10 +349,12 @@ fn bad_key() -> AnchorError {
 }
 
 /// The evidence views read signature text with the canonical syntax rule.
+fn bound_signature(cause: SignatureHexError) -> AnchorError {
+    AnchorError::EvidenceBinding(EvidenceBindingError::InvalidSignatureHex(cause))
+}
+
 fn invalid_digit(offset: usize) -> AnchorError {
-    AnchorError::EvidenceBinding(EvidenceBindingError::InvalidSignatureHex(
-        SignatureHexError::InvalidDigit { offset },
-    ))
+    bound_signature(SignatureHexError::InvalidDigit { offset })
 }
 
 /// Their refusal of [`BAD_SIGNATURE`].
@@ -563,7 +597,7 @@ fn hf902_attachment_check_order() {
         ] {
             assert_eq!(attach(&envelope).unwrap_err(), expected, "{act:?}");
         }
-        for (envelope, refusal) in valid.misspelled() {
+        for (envelope, refusal) in valid.refused() {
             let attached = attach(&envelope).map(|verified| verified.has_attachment());
             assert_eq!(attached, Err(refusal), "{act:?}");
         }
@@ -592,7 +626,7 @@ fn hf902_binding_check_order() {
             Err(bad_bound_signature()),
             "{act:?}"
         );
-        for (envelope, refusal) in valid.misspelled() {
+        for (envelope, refusal) in valid.refused() {
             assert_eq!(authenticate(&envelope), Err(refusal), "{act:?}");
         }
         // Whitespace is an invalid digit, not trimmed: `00` alone passes this syntax check.
@@ -619,5 +653,8 @@ fn hf902_binding_check_order() {
             "{act:?}"
         );
         assert_eq!(signature.postconditions(&unattached), Ok(()), "{act:?}");
+        for (envelope, refusal) in valid.refused() {
+            assert_eq!(envelope.postconditions(&attached), Err(refusal), "{act:?}");
+        }
     }
 }
