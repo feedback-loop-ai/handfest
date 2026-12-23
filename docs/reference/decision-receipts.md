@@ -139,6 +139,18 @@ The serialized `v2` frame is `body || SHA-256(body)`, where `body` contains:
 - Each distinct declared `(unit, field)` sum key evaluated on a mandate records the exact nonnegative decimal delta assessed for this decision (`0.0` when a declared sum evaluates to zero; absent when undeclared). Prior totals and quota limits are never substituted for increments. A receipt therefore publishes the amount of every summed field, also when the amount came from an observation. Do not sum a confidential value.
 - Every denial — including late-hop failures after an earlier hop staged charges and pre-gate refusals — discards all staged charges and encodes zero charge groups.
 
+### Decisions over Several Candidate Chains
+
+`handfest check --candidate`, `handfest_pep::authorize_candidates` and the ledger's `select_and_record` decide one request over [several chains](cli.md#several-candidate-chains). They choose with the pure rule `handfest_core::select::select` and append one record. There is no new receipt field, code or frame, so a reader and an auditor from before this choice verify the ledger.
+
+- **Permit.** The receipt has the bytes that the chosen chain alone would have given at that position, and only the mandates of that chain are charged. The caller gets the chosen mandate IDs. **The ledger does not show whether other candidates were offered**, and it stores no reason for a permit.
+- **No match.** When none of two or more candidates permits the request, the ledger records one denial with the code `PreGate`, an empty chain ID list, no charge and no evidence digest. It names no chain as selected, and **the receipt of a no match commits no candidate's evidence**.
+- **Reason of a no match.** The stored reason is `no_eligible_grant`, a space and a JSON list of the candidates in the order of the choice. Each entry has the `chain_ids`, the name of the refusal `code` and, for `TrustPolicy` only, the policy's `denial` text. It is built from codes, so it quotes no fact and no condition. The entry hash covers it and the receipt hash does not.
+- **One candidate.** The record equals the one of the single-chain call, a denial included.
+- **Another actor.** A request of an actor for whom the set was not built is denied before a chain is judged. For two or more candidates the record has the code `PreGate`, no chain IDs and the reason of the mismatch.
+
+**The candidate set is not recorded.** To repeat a choice, keep the candidates, request, facts, usage, revocations, time, trust policy and previous receipt hash, and call `select` with them. From the ledger alone an auditor can confirm what was charged, but not that no earlier chain was eligible.
+
 ### Closed Refusal Code Table
 
 | Code | Name | Code | Name |
