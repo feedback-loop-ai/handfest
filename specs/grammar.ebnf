@@ -31,8 +31,18 @@ predicate      = field_path " " (
                  | "PREFIX " quoted_str
                  ) ;
 
-quota          = uint ( " call" | " calls" )
+(* A bound without a window counts over the whole life of the mandate. A bound with a window holds in
+   every period of that length: a charge counts until more than that many seconds have passed. *)
+quota          = bound [ window ] ;
+bound          = uint ( " call" | " calls" )
                | decimal " " unit_ident " sum(" field_path ")" ;
+window         = " in any " uint " " time_unit ;
+time_unit      = "second" | "seconds" | "minute" | "minutes"
+               | "hour" | "hours" | "day" | "days" ;
+(* Canonical windows: the largest unit that divides the length exactly, where a minute is 60, an hour
+   3600 and a day 86400 seconds; the singular exactly for the count 1; a length of 1 second to 366
+   days; a bound above zero; no two windows of one measure and length. Lines with a window follow all
+   lines without one: calls before sums, shorter lengths first, then sums by unit and field. *)
 
 field_path     = ident ( "." ident )* ;
 scalar_list    = scalar ( ", " scalar )* ;

@@ -28,14 +28,19 @@ impl U256 {
         }
     }
 
+    fn mul_u64(mut self, factor: u64) -> Self {
+        let mut carry = 0u128;
+        for limb in self.0.iter_mut().rev() {
+            let prod = u128::from(*limb) * u128::from(factor) + carry;
+            *limb = prod as u64;
+            carry = prod >> 64;
+        }
+        self
+    }
+
     fn mul_pow10(mut self, steps: u8) -> Self {
         for _ in 0..steps {
-            let mut carry = 0u128;
-            for limb in self.0.iter_mut().rev() {
-                let prod = u128::from(*limb) * 10 + carry;
-                *limb = prod as u64;
-                carry = prod >> 64;
-            }
+            self = self.mul_u64(10);
         }
         self
     }
@@ -349,13 +354,13 @@ impl Decimal {
         }
         let (m1, s1) = self.minimal_form();
         let (m2, s2) = other.minimal_form();
-        let mut scale = s1.max(s2);
+        let scale = s1.max(s2);
         let a = U256::from_u128(m1.unsigned_abs()).mul_pow10(scale - s1);
         let b = U256::from_u128(m2.unsigned_abs()).mul_pow10(scale - s2);
         let neg1 = m1 < 0;
         let neg2 = m2 < 0;
 
-        let (neg, mut mag) = if neg1 == neg2 {
+        let (neg, mag) = if neg1 == neg2 {
             (neg1, a.add(b))
         } else {
             match a.cmp(&b) {
@@ -365,6 +370,19 @@ impl Decimal {
             }
         };
 
+        Self::from_magnitude(neg, mag, scale)
+    }
+
+    /// Exact product with a whole number, or `None` when no `Decimal` holds it.
+    #[must_use]
+    pub(crate) fn checked_mul_u64(&self, factor: u64) -> Option<Self> {
+        let (mantissa, scale) = self.minimal_form();
+        let magnitude = U256::from_u128(mantissa.unsigned_abs()).mul_u64(factor);
+        Self::from_magnitude(mantissa < 0, magnitude, scale)
+    }
+
+    /// Canonical decimal of a signed magnitude, or `None` when no `Decimal` holds it.
+    fn from_magnitude(neg: bool, mut mag: U256, mut scale: u8) -> Option<Self> {
         while scale > 0 {
             let (q, r) = mag.div_rem_10();
             if r != 0 {

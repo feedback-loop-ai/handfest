@@ -517,8 +517,8 @@ fn write_definition(
         );
     }
     let sums = ast.limits().iter().filter_map(|quota| match quota {
-        Quota::Sum { field, .. } => Some(field.as_str()),
-        Quota::Calls(_) => None,
+        Quota::Sum { field, .. } | Quota::WindowSum { field, .. } => Some(field.as_str()),
+        Quota::Calls(_) | Quota::WindowCalls { .. } => None,
     });
     let predicates = ast.where_clauses().iter();
     let fields: BTreeSet<_> = predicates.map(|one| one.field_path()).chain(sums).collect();
