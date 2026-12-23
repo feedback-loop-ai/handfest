@@ -1,0 +1,106 @@
+# HF-203 contracts · Interfaces, refusals and rechecks
+
+## Interface
+
+Names are the design's; signatures are abbreviated.
+
+### `handfest-core::gate` (proposed `gate/resource.rs`)
+
+```rust
+pub struct ResourceQuestion<'a> { chain, registry, policy, caller_tenant, request, blinding }
+pub struct ResourceState<'a>    { usage, revocations, prev_receipt_hash, now }
+
+pub enum ResourceScreen<'a> { Clear(ResolvedProfiledChain<'a>), Refused(RefusedResource) }
+pub enum ResourceRuling     { Permit(ReceiptV2), Refused(RefusedResource) }
+pub struct RefusedResource  { pub receipt: ReceiptV2, pub refusal: ResourceRefusal }
+pub struct ResourceRefusal  { pub code: RefusalCode, pub reason: String, pub cause: RefusalCause }
+
+pub fn screen_resource(q, state)             -> Result<ResourceScreen, ReceiptError>;
+pub fn refuse_unavailable_resource(q, state) -> Result<RefusedResource, ReceiptError>;
+pub fn authorize_resource(q, facts, state)   -> Result<ResourceRuling, ReceiptError>;
+```
+
+`DecisionRecord` in `handfest-pep` gives what FR-013 names; the previous receipt hash and the decision time are members of its receipt. `ReceiptError` arises only for a clock reading that a pre-gate receipt cannot carry. `Clear` is not a permit. These functions store nothing; a replay calls them with a `DecisionRecord` and the server's own inputs.
+
+| Cause | Rows | Code | Recorded reason | Typed content |
+| --- | --- | --- | --- | --- |
+| `TenantMismatch` | 1 | 1 | `tenant_mismatch` | none |
+| `ChainUnverified` | 2 | 1 | `chain_unverified` | none; set by the gate, not by the judgment |
+| `Grants(ProfileChainError)` | 2 | 1 | the error's stable code | hop and structure or grant error |
+| `Proof(RuntimeChainError)` | 3 | 3 to 8 | the evaluator's text | hop and check |
+| `Revoked(DenyReason)` | 4 | 9, 10 | the evaluator's text | hop, mandate or key, revocation ID |
+| `Operation` | 5 | 11 to 13 | the evaluator's text | the code names the part |
+| `Profile(ProfileRefusal)` | 6, 7, 10, 11 | 14, 15, 19 to 22, 25 to 28, 31 to 47 | the profile code | hop and field |
+| `Trust(TrustDenial)` | 8 | 29 | the denial text | policy ID, tenant, cause, hop, requirement |
+| `ResourceUnavailable` | 9 | 1 | `resource_unavailable` | none |
+
+No member holds an observed value, a blinding value or a quota total. Reasons of rows 3 to 5 may quote the request's own strings, as today.
+
+### `handfest-ledger` (proposed `resource.rs`, `write_resource.rs`, `anchored_resource.rs`)
+
+```rust
+pub struct ResourceCall<'a> { question, extra_revocations, clock: &dyn Fn() -> i64 }
+pub trait ResourceLedger: ReceiptLedger {
+    fn screen_resource(&mut self, call)                  -> Result<Screening, LedgerError>;
+    fn record_resource_unavailable(&mut self, call)      -> Result<Recorded<RefusedResource>, LedgerError>;
+    fn record_resource_decision(&mut self, call, facts)  -> Result<Recorded<ResourceRuling>, LedgerError>;
+}
+pub trait TransactionalResourceLedger: TransactionalLedger + ResourceLedger { /* the three with hooks */ }
+```
+
+`Screening` is the clear resolved chain or a recorded refusal. `Recorded` carries the outcome with the usage and revocations it was judged on. Contract for any implementation: each method is one exclusive transaction that authenticates every stored revocation before judging, judges with the core function, appends with the reason and applies exactly the receipt's charges, all or nothing; `Ok` with a permit means the commit is known to have succeeded. A screen that is clear writes nothing. Hooks run only when a row is about to be appended. Implemented for `SqliteLedger<A: RevocationAuthenticator>` and `AnchoredLedger`. The compiler cannot enforce the duties on another backend.
+
+### `handfest-pep` (proposed `resource.rs`)
+
+```rust
+pub struct Operation { pub action, pub resource_kind, pub resource_id }
+pub struct Caller    { pub actor_key: KeyId, pub tenant: Option<TenantId> }
+pub struct GateCall<'a> { pub chain, pub caller, pub operation, pub blinding: EvidenceBlinding }
+pub struct ViewUnavailable;
+pub struct Permit<'call>;            // receipt(), operation()
+pub struct DecisionRecord { pub receipt, pub facts, pub revocations, pub usage }
+pub struct RefusedCall    { pub refusal: ResourceRefusal, pub record: DecisionRecord }
+pub enum GateOutcome<T, E> { Refused(RefusedCall), Permitted { used: Result<T, E>, record: DecisionRecord } }
+
+ResourceGate::new(policy: TrustBinding, reference: ProfileRef, definition: &[u8], ledger, clock)
+    -> Result<Self, ProfileRegistryError>
+gate.with_revocations(RevocationSnapshot) -> Self
+gate.refuse_unverified(&caller, &operation) -> Result<RefusedCall, LedgerError>
+gate.enforce(call,
+    open:     FnOnce(&Operation) -> Result<V, ViewUnavailable>,
+    use_view: for<'p> FnOnce(&mut V, Permit<'p>) -> Result<T, E>,
+) -> Result<GateOutcome<T, E>, LedgerError>      // V: FactProvider
+```
+
+`verify_mandate_envelopes_with(verifier, signed)` and `verify_mandate_envelopes(signed)` verify each envelope and its postconditions and **not** the chain structure. The gate judges structure at row 2; every other consumer of the result already checks it.
+
+Refusals are `Ok`. `Err` means no permit and no use, and after or during a commit does not say that nothing was recorded. The use's own error is `Ok(Permitted { used: Err(..) })`: the call was recorded and charged.
+
+The server's duties are those of FR-011 and are stated in the embedding guide. A `Permit` shows that the gate committed a permit for that operation; it says nothing about the server's policy choice or other paths to the resource.
+
+### Example (proposed `crates/handfest-pep/examples/resource_server/`)
+
+One server core, `handle(caller, operation)`. REST shape: `GET /mailboxes/{mailbox}/folders/{folder}/messages/{message}/{code|headers|body}`. MCP shape: a `tools/call` object naming `mail.code.read`, `mail.headers.read` or `mail.body.read` with `mailbox`, `folder` and `message`. Both take the caller from a session that the fixture states, never from the request. A request that either adapter cannot frame is refused by the adapter before the core and is not compared.
+
+## Compatibility
+
+* Additive only: new types, functions, traits and modules. No existing signature, error variant, receipt code or byte changes. `decide_profiled`, `GateEngine`, every ledger entry point and every command behave as before.
+* No schema change and no migration. A version 1 ledger needs `handfest transition-ledger` as for every writer. A program from before codes 30 to 47 cannot verify a ledger that holds them.
+* Code 29 from the gate is judged before the observations, so its evidence digest covers the checks before them only, unlike `TrustBinding::authorize`, whose digest covers its whole evaluation. Codes 14 and 15 from the gate cover no observation either. The receipt reference states both.
+* A profiled grant that replaces an unprofiled one is another mandate with counters at zero; the issuer revokes the old one.
+* The shipped commands still refuse profiled grants. Their trust choice flags do not change that.
+* Left room for: several chains (HF-205 can choose a chain before or inside the ledger method), per-row checks (HF-204), time windows (HF-206), operation identity (HF-207), rechecks (HF-208), storage of `DecisionRecord` (HF-212). None is implemented.
+* `scripts/check-hf202-documents.py`: the statement "limit of that use" becomes a statement that `decide_profiled` alone records, charges and holds nothing, plus one that enforcement goes through the resource gate. It checks at least as much.
+
+### Other unmerged stories
+
+Each row is repeated on the tree that holds both changes, whichever merges first. No code of another story is copied. The design confirms the specification's list of shared places with these points: core `lib.rs`, `gate_errors.rs` and pep `engine.rs` are not edited; core `gate/profiled.rs`, ledger `write.rs` and `anchored.rs`, and pep `chain.rs` and `facts.rs` are.
+
+| Story | Places | Recheck |
+| --- | --- | --- |
+| HF-907 (`09dfeb0`) | `crates/handfest-approver`, its `Cargo.toml`, `Cargo.lock`, `ARCHITECTURE.md`, `docs/security-model.md`, `docs/status.md`, `docs/reference/cli.md`, `README.md`, the quickstart and folder guides | Both stories' statements stay in the security model and status page. The approver still refuses a profiled request before any prompt. Run the dependency and license checks on the merged lock file; this story's unchanged-lock check holds only on its own branch. |
+| HF-904 (`cc90a34`) | `crates/handfest-cli` (`main.rs`, new modules), `plugins`, `ARCHITECTURE.md`, `docs/reference/cli.md`, the quickstart, `packaging/README.md` | `resource_gate_ledger_tests` passes with its `revoke` command. No installed guidance claims a shipped command enforces a profiled grant. A revocation made by its documented steps on a shared ledger refuses the gate. The CLI reference keeps its refusal wording. |
+| HF-205 | core `gate.rs`, `gate/evaluation.rs` and `evaluation/scope.rs`, `gate/profiled.rs`, `gate/resource.rs`, `trust.rs`; ledger `lib.rs`, `write.rs` (the shared append-and-charge function), `anchored.rs`; pep `engine.rs`, `lib.rs`, `resource.rs`; security model and status page | Selection must not bypass the order, tenant, policy, scope or definition checks, must charge only the chosen chain on the gate path too, and must keep `fail_precondition` causes. Decide whether its no-match outcome needs a row and a cause. |
+| HF-212 | core `gate.rs`, `gate/resource.rs`; pep `lib.rs`, `resource.rs`; `docs/reference/decision-receipts.md`, the embedding guide, security model and status page | It can record every member of `DecisionRecord`, the question's inputs, policy bytes and tenant. Its replay reaches `screen_resource`, `refuse_unavailable_resource` and `authorize_resource`, and not only `authorize_profiled_v2`. Redaction keeps FR-014. |
+| HF-911 | Statements naming it in `docs/security-model.md`, `docs/status.md`, `docs/reference/cli.md` | Not started. This story changes no prompt code and leaves each statement in place. |
+| HF-103 | `crates/handfest-http/tests/hf903_http_tests.rs`; `write_resource_tests`, `resource_ledger_tests`, `resource_gate_tests`, `resource_gate_order_tests`, `resource_example_tests`, `resource_gate_ledger_tests` | It owns the load-sensitive HTTP target, which this story does not change. A failure there is recorded as HF-103's. Recheck this story's concurrent and busy-ledger tests under its changes. |
