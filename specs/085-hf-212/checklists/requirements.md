@@ -1,6 +1,6 @@
 # HF-212 requirements quality
 
-Checked in the tasks phase at `d76ccf6`, after the design was updated for the architecture pages and the limits of the trust choice, by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a result of building or testing this story. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
+Checked in the tasks phase at `842b16a`, after the design was updated for the architecture pages and the limits of the trust choice, by reading the specification, the design artifacts and the named sources. No Cargo toolchain was available, so nothing here is a result of building or testing this story. Implementation and proof stay open in the [task list](../tasks/handfest.md). [Specification](../spec.md)
 
 ## Record what a decision read
 

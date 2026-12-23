@@ -70,8 +70,8 @@ Each entry of a replay has exactly one result, and a record without an entry is 
 | A grant or revocation in the record fails signature verification | mismatch |
 | Record made under a trust choice the auditor did not accept | mismatch |
 | Record with no entry in the ledger: the named one, or any when the whole ledger is replayed | mismatch |
-| The ledger fails its audit, a stored revocation that does not authenticate included | mismatch |
-| The ledger or the records directory cannot be read; a ledger that is missing, busy, not a ledger file or waiting for recovery after a crashed writer included | unreadable |
+| The ledger fails its audit; a stored revocation that does not authenticate and a database without a valid ledger schema included | mismatch |
+| The ledger or the records directory cannot be read; a ledger that is missing, busy, not a database file or waiting for recovery after a crashed writer included | unreadable |
 | A decision that read a sum total, present or absent, of a mandate with a version 1 permit, everything else agreeing | incomplete |
 | Nothing was replayed | incomplete |
 
