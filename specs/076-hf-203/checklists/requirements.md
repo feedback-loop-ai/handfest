@@ -33,7 +33,7 @@ Checked again in the tasks phase at `c076397`, after the specification and desig
 ## Answer the same over REST and MCP, and state the limits
 
 - [X] FR-015 and SC-012 compare verdict, receipt bytes, charges and data on equal history, clock and blinding value. The present dependencies of the enforcement crate cover signing and JSON, so none is added. [Work](../tasks/handfest.md#group-5--the-example-and-its-two-fixtures)
-- [X] FR-016 and SC-013 name each document and source statement. The sentences that the design lists as false were each found at this revision, in the eight source comments, the receipt reference, the profile guide, the trust policy reference, the status page and the embedding guide. The source comments are restated in T008, T010 and T028. [Work](../tasks/handfest.md#group-6--shared-ledger-documents-and-closing-evidence)
+- [X] FR-016 and SC-013 name each document and source statement. The sentences that the design lists as false were each found at this revision, in the eight source comments, the receipt reference, the profile guide, the trust policy reference, the status page and the embedding guide. The source comments are restated in T008 and T028. [Work](../tasks/handfest.md#group-6--shared-ledger-documents-and-closing-evidence)
 - [X] FR-017 and SC-014 name what keeps its behavior, the feature sets, the counted code, the isolated copies and the rule for outside failures. Manifests, lock file, example definitions and ledger fixtures are outside the declared paths, so a change to one fails verification. [Manifest](../repos.yaml)
 
 ## Scope and order

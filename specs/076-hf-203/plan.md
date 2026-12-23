@@ -101,7 +101,7 @@ All public additions are additive and no migration is needed. Interfaces, the re
 
 ### Order of work
 
-Commit each group when its tests pass: (1) core moves and `fail_precondition`, with the existing vectors unchanged; (2) core judgment, its three comment corrections and replay tests; (3) ledger write path, its two comment corrections, fault and witness tests; (4) gate, loader, the three PEP comment corrections and gate tests; (5) example and fixtures; (6) documents, check scripts, shared-ledger CLI test, coverage and guard trials. Tasks record only proven work, within the 7,200 second attempt limit.
+Commit each group when its tests pass: (1) core moves and `fail_precondition`, with the existing vectors unchanged; (2) core judgment, its three comment corrections and replay tests; (3) ledger write path, fault and witness tests; (4) gate, loader, the three PEP and two ledger comment corrections and gate tests; (5) example and fixtures; (6) documents, check scripts, shared-ledger CLI test, coverage and guard trials. Tasks record only proven work, within the 7,200 second attempt limit.
 
 ### Requirements
 
