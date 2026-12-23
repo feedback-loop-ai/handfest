@@ -1,0 +1,16 @@
+{
+  "feature": "068-hf-106",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "docs/reference/p256-dependency-decision.md",
+        "docs/reference/p256-review-packet.md",
+        "scripts/check-review-packet.py",
+        "scripts/test-review-packet.py"
+      ]
+    }
+  ]
+}

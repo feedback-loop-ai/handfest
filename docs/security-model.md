@@ -1,6 +1,6 @@
 # Handfest Security Model
 
-Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`38cb248`).
+Adapted from Section 6 (*Attacks and Hardening*) and Section 8 (*Limitations*) of [*Executable Ricardian Mandates*](paper/handfest-ricardian-mandates.pdf) and updated for the 9-crate workspace on `main` (`0be4a67`).
 
 ---
 
@@ -49,7 +49,7 @@ sequenceDiagram
         Ledger-->>PEP: Committed pre-gate Deny (receipt_hash)
         PEP-->>Agent: Structured denial (-32001 / exit 1 / HTTP 403), upstream NEVER called
     else Core authorization
-        PEP->>Ledger: BEGIN IMMEDIATE (load quotas + revocations)
+        PEP->>Ledger: Exclusive transaction (load quotas + revocations)
         Ledger->>Core: authorize(chain, revocations, request, facts, now, usage), then the configured trust policy
         alt Verdict::Permit
             Core-->>Ledger: Permit + DecisionReceipt
@@ -74,6 +74,9 @@ sequenceDiagram
 
 The strength of the out-of-band approval boundary depends on how the agent, prompt surface, and signing key are isolated at the OS layer:
 
+> [!WARNING]
+> The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../backlog/stories/HF-907.md)). This applies to every topology below that confirms in a `tmux` popup. `--prompt auto` can select the popup on Linux.
+
 * **Same-UID `tmux` + software `human.key.json` (convenience guardrail, NOT a hard adversarial boundary):** Running an unsandboxed AI agent under the *same* Linux UID as your `tmux` server and a local `0600` `human.key.json` prevents accidental or prompt-injected tool misuse, but is **not** a hard boundary against a compromised agent shell — any same-UID process can reach the `tmux` server socket (or read `0600` files owned by that UID).
 * **Physical YubiKey touch (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`):** Hardware touch / PIN enforcement raises the bar substantially because software on the host cannot physically press the YubiKey touch sensor, **but cryptographic proof of touch differs by anchor**:
   * **FIDO2 / SSH-SK (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`):** Handfest's offline verifiers explicitly require the signed CTAP2/FIDO2 User Presence (`UP`, bit `0x01`) flag inside `authenticatorData` / SSHSIG.
@@ -86,9 +89,9 @@ The strength of the out-of-band approval boundary depends on how the agent, prom
 
 ## 2. Core Security Guarantees
 
-1. **WYSIWYS 1:1 Bijection (Theorem 1):** Every valid `HandfestAst` has one canonical Controlled-English string, and `parse_canonical` accepts input iff `render(ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` commits to both the human text and the machine AST, and the signed envelope guarantees cryptographic integrity of the exact canonical `HANDFEST v1` text that was signed. Private AST fields and validating constructors block renderer-injection second preimages. **Human presentation assurance** comes from the approval path itself — either `handfest-approver` displaying `WysiwysPromptView` (which rejects control characters and Unicode Bidi overrides before popup/TTY confirmation) or human review of `handfest fmt` output before `handfest sign`; invoking `handfest sign` directly on an unreviewed file proves integrity of what was signed, not that a human read it.
+1. **WYSIWYS 1:1 Bijection (Theorem 1):** Every valid `HandfestAst` has one canonical Controlled-English string, and `parse_canonical` accepts input iff `render(ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` commits to both the human text and the machine AST, and the signed envelope guarantees cryptographic integrity of the exact canonical `HANDFEST v1` text that was signed. Private AST fields and validating constructors block renderer-injection second preimages. **Human presentation assurance** comes from the approval path itself — either `handfest-approver` displaying `WysiwysPromptView` (which rejects control characters and Unicode Bidi overrides before popup/TTY confirmation) or human review of `handfest fmt` output before `handfest sign`; invoking `handfest sign` directly on an unreviewed file proves integrity of what was signed, not that a human read it. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 2. **Sound Monotonic Attenuation Without an SMT Solver (Theorem 2 & Proposition 3):** `subsumes(parent, child)` proves $[\![\text{child}]\!] \subseteq [\![\text{parent}]\!]$ in $O((n_P + n_C)^2)$ pure Rust (where $n_P$ and $n_C$ are the parent and child canonical text lengths, accounting for child predicate normalization as well as parent comparisons). Every hop verifies `child.from.key == parent.to.key`, strict hop decrement, action/resource coverage, per-field predicate implication, and equal-or-tighter quotas.
-3. **Anti-Splitting Chain-Wide Quotas (Proposition 4):** Every `Permit` increments `quota_calls` for **every** `MandateId` in the chain and increments `quota_sums` for each chain mandate's declared `sum(...)` limits inside a single `BEGIN IMMEDIATE` SQLite transaction. Minting 100 children under a `LIMIT 5 calls` root still allows at most 5 calls total. Lossless 28-decimal-place arithmetic blocks IEEE 754 float-rounding attacks, and negative bounds, amounts, or recorded totals are rejected at every layer.
+3. **Anti-Splitting Chain-Wide Quotas (Proposition 4):** Every `Permit` increments `quota_calls` for **every** `MandateId` in the chain and increments `quota_sums` for each chain mandate's declared `sum(...)` limits inside a single exclusive SQLite transaction. Minting 100 children under a `LIMIT 5 calls` root still allows at most 5 calls total. Lossless 28-decimal-place arithmetic blocks IEEE 754 float-rounding attacks, and negative bounds, amounts, or recorded totals are rejected at every layer.
 4. **Authenticated Envelopes & Domain-Separated Revocations:** Signatures authenticate all envelope metadata (anchor ID, assurance level, actor kind, signer key, `valid_from`, `valid_until`) alongside the canonical text under disjoint prefixes (`handfest-v1-envelope\0` vs `handfest-v1-revoke\0`), with `#[serde(deny_unknown_fields)]`. Revocations (`HANDFEST REVOKE v1`) cascade across any affected hop once `effective_at <= now` and `rev.proof.valid_from <= now`, provided the revoker is authorized for that hop: for a mandate digest (`TARGET mandate sha256:...`) at hop `i`, the signer must be an issuer or upstream ancestor (`m_j.from` with `j <= i`) or the hop's grantee (`m_i.to`, self-renunciation); for a key (`TARGET key ...`) at hop `i`, the signer must be that key itself (self-revocation) or an upstream principal (`m_j.from` with `j <= i`). Unauthorized third-party revocations are ignored.
 5. **Fail-Closed Chain Hot-Reload (`handfest-mcp`):** `ChainReloader` binds file fingerprints to open descriptors (`O_NONBLOCK`, regular-file check, `<= 4 MiB`, pre- and post-verification symlink-swap checks, leaf `TO == actor_key`). Any error clears cached state and fails closed — the proxy never falls back to a stale chain.
 6. **Zero Plaintext Credentials in LLM Context:** `handfest init` writes only public `KeyId`s into `profile.json`; private keys stay in `0600` files or hardware tokens behind `handfest-approver`. `handfest-exec` and `handfest-http` load operator-held `CredentialSource` secrets into redacted `SecretString`s and inject them strictly after `Verdict::Permit` commits.
@@ -97,7 +100,7 @@ The strength of the out-of-band approval boundary depends on how the agent, prom
 
 ## 3. Attack Families & Hardening Matrix
 
-Adapted from Table 1 of the paper and expanded for `main` (`38cb248`):
+Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
 
 | Attack Surface | Layer | Failure Mode Prevented | Implemented Defense | Regression Tests |
 | --- | --- | --- | --- | --- |
@@ -114,9 +117,11 @@ Adapted from Table 1 of the paper and expanded for `main` (`38cb248`):
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`38cb248`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`0be4a67`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
+* **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request. [HF-907](../backlog/stories/HF-907.md) tracks the correction.
+* **Standalone terminal prompt (HF-911).** The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 * **Single-file ledger scope:** Chain-wide quota soundness holds for one SQLite ledger file. Distributed multi-host quota counters are not implemented.
 * **Sum-counter receipts & persistence boundary:** `handfest-core` provides an opt-in versioned receipt contract (`ReceiptV2`, see [`docs/reference/decision-receipts.md`](reference/decision-receipts.md)) that cryptographically commits per-mandate call increments, exact canonical sum deltas (`unit`, `field`, decimal amount), closed refusal codes, and one aggregate evaluated-evidence digest while remaining backwards-readable across historical `v1` prefixes. However, the shipped `SqliteLedger` writer, `handfest audit` reconciliation, and witness `LedgerCheckpoint` (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`) still operate on unversioned `v1` rows until HF-110 migrates persistence and checkpoint coverage. Until that persistence rollout lands, canonical `quota_sums` totals in SQLite still sit outside the persisted receipt chain and witness checkpoint commitment.
 * **No OS sandboxing of upstream tools:** PEPs launch or forward to upstream servers/binaries without OS containerization; OS permissions must keep upstream processes away from the ledger file and private keys.

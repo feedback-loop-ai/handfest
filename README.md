@@ -30,6 +30,8 @@ You can also limit **which files** an assistant can read, **how many times** it 
 2. **Check each request.** Handfest runs outside the AI. It checks the signed rules and remaining budget before forwarding a request.
 3. **Review or revoke.** Inspect the record of approvals and denials with `handfest audit`. [Revoke permission](docs/guides/quickstart.md#44-revoke-immediately-handfest-revoke) if the work ends early.
 
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+
 Handfest checks only requests routed through it. If an assistant can reach the same tool another way, that access needs its own controls. See the [security model](docs/security-model.md).
 
 A [trust policy](docs/reference/trust-policy.md) names whose signature counts for each resource. You can choose to run without one (`--unpinned`), and Handfest then checks neither who owns a resource nor what evidence a signature carries.
@@ -85,6 +87,7 @@ REASON "Agent session ended early"
 
 ## Read Next
 
+* **[Product brief](docs/product-brief.md)** — what works today, what you have to trust, open limits and the five milestones
 * **[Product backlog](backlog/README.md)** — v0.1 and v0.2 milestones, epics, stories and [GitHub project](https://github.com/orgs/feedback-loop-ai/projects/1)
 * **Guides:** [`docs/guides/README.md`](docs/guides/README.md) — task map, and [`docs/guides/quickstart.md`](docs/guides/quickstart.md) — full 60-second setup (YubiKey, `handfest-approver` `systemd --user` service, revocation, witnessing, and harness wiring)
 * [CLI reference](docs/reference/cli.md) · [Trust policy](docs/reference/trust-policy.md) · [Architecture](ARCHITECTURE.md) · [Supported features](docs/status.md)
