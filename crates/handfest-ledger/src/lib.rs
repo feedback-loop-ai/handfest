@@ -35,6 +35,7 @@ mod staged;
 #[path = "../tests/common/mod.rs"]
 mod test_common;
 mod transition;
+mod upgrade;
 mod witness;
 mod witness_audit;
 mod write;
@@ -81,6 +82,7 @@ pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, Transactiona
 pub use sqlite::SqliteLedger;
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};
+pub use upgrade::UpgradeError;
 pub use witness::{
     canonical_checkpoint_sidecar_path, default_checkpoint_sidecar_path, validate_witness_kind,
     validate_witness_proof, CheckpointWitness, LedgerCheckpoint, StoredCheckpoint, WitnessError,
