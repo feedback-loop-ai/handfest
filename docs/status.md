@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `d09db61`. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `e71ccd8`. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 

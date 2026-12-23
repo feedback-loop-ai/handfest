@@ -1,6 +1,6 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` on `main` (`d09db61`). All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` on `main` (`e71ccd8`). All 5 binaries fail closed with deterministic exit codes:
 
 * **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check --policy-map` mapping failures, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger` and `handfest repair-checkpoint`). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).

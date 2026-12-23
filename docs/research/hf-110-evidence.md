@@ -465,29 +465,37 @@ c=sqlite3.connect(f,isolation_level=None); c.execute('PRAGMA journal_mode=DELETE
 
 ## Delivery on `d02429f`
 
-What follows was run in the resumed delivery. The evidence revision is `d09db6112ace9ca8755368554b4009ff47966bd7`: the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. `rustc 1.98.0`, Linux, rusqlite 0.41.1 with SQLite 3.54.1.
+What follows was run in the resumed delivery. The evidence revision is `e71ccd8a218590170d9af405cf1b049ff318011f`: the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. `rustc 1.98.0`, Linux, rusqlite 0.41.1 with SQLite 3.54.1.
 
 ### Gates
 
-| Check | Result at the evidence revision |
+All of these ran at the evidence revision with a clean tree.
+
+| Check | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings`, also with `--all-features` | Clean |
-| `cargo test --workspace --locked`, files in memory | 1281 passed, 0 failed |
-| The same with `--all-features`, files in memory | 1296 passed, 0 failed |
-| The same with default features, files on disk | **Not complete at this revision.** 934 passed and 48 failed before the run ended (`exit 124` under a 60-second limit). The failures are in approver and CLI identity suites; at least 13 messages say the socket path in the scratch folder exceeds `SUN_LEN`, the rest were not examined. The new default-feature cases passed on disk. At `9adb0e1`, with a shorter path: 1278 passed, 0 failed (ext4) |
-| `plugins/tests/test-hooks.sh` | All 34 passed |
-| `scripts/test-packaging.sh` | **Not complete.** It exits 2 after its last printed PASS. An untouched copy of `d02429f` also exits 2. The cause was not established. Owner: packaging (HF-111). |
-| `scripts/check-hf110-prior-program.py` | Exit 0 |
+| `cargo test --workspace --locked`, files in memory (tmpfs) | Exit 0. 1298 passed, 0 failed, 0 ignored |
+| The same with `--all-features`, files in memory | Exit 0. 1313 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --locked`, files on disk (ext4) | Exit 0. 1298 passed, 0 failed, 0 ignored |
+| The same with `--all-features`, files on disk | Exit 0. 1313 passed, 0 failed, 0 ignored |
+| `plugins/tests/test-hooks.sh` | Exit 0. All 34 passed |
+| `scripts/test-packaging.sh` with umask 022 | Exit 0. All 14 checks passed |
+| `scripts/check-hf110-prior-program.py` with the three revisions of the quickstart | Exit 0 |
 
-Passed counts include the results that child processes print. The gate keeps temporary test files in memory, so passing runs say nothing about slow disks, which HF-910 owns.
+Passed counts include the results that child processes print. The gate keeps temporary test files in memory, so its passing runs say nothing about slow disks, which HF-910 owns.
 
-The evidence revision adds four tests to `9adb0e1` and changes no production code. The plugin hooks, packaging, prior-program, race and coverage results below and above were taken at `9adb0e1` or before and were not repeated.
+These filters each ran at least one test and passed: the lost-record suite (20) and its named test (1), the log-file suite (8), `log_files::tests::` (7), the ledger-tip case (1), the compiled ledger-error example (1), `commit_error` (4), `write::tests::` (26), `transition::tests::` (3), `repair::tests::` (12), `checkpoint_repair_tests` (20), the two documentation tests (1 each), `repair_cli_tests` without features (9) and with `witness-ots` (12), the CLI's `repair::tests::` with `witness-ots` (8) and `transition_required_tests` of exec, HTTP and MCP (1 each). Row S4 found no commit error that hides a persisted write outside the exclusive mode, so there is no case without a checkpoint to run.
+
+**The packaging script and the umask.** An earlier run of this delivery recorded that the script exits 2 after its eighth PASS, on this tree and on `d02429f`. The cause is the umask 0077 of the delivery sandbox. `scripts/test-repo-builders.sh` makes a `DEBIAN` directory with it, and `dpkg-deb` stops with "control directory has bad permissions 700 (must be >=0755 and <=0775)". The script is unchanged and passes with umask 022. That it depends on the umask belongs to packaging (HF-111).
 
 ### Failures seen on the way
 
 - An all-features run at `fd5cdcc` failed 12 in-crate cases of this story with `deferred raw-open fd cap (64) reached while ledger handles are active`. The limit is older than this story and process-wide: `preflight.rs` keeps up to 64 descriptors while any handle is open. The new cases open many ledgers at once in one test program. Each now runs in a process of its own; none is serialized or retried, and no assertion changed. A host that keeps many ledgers open in one process can meet the same limit, which stays as it was.
 - A disk run of `audit_snapshot_stays_consistent_under_concurrent_writes` in `ledger_tests` failed once with `Storage("database is locked")` on ext4 and passed 8 of 8 times alone. Owner: HF-910.
+- An all-features run in memory at `c89f2a2` failed `tmux_internal_popup_binary_rejects_nul_and_missing_display` once: `write stdin: Os { code: 32, kind: BrokenPipe }` at `tmux_and_auto_prompt_tests.rs:461`. The test writes to a program that has already refused and ended. It is one of the base's two approver failures. Its suite passed five of five times alone and in all later full runs. The approver is unchanged. Owner: HF-103.
+- The branch coverage run at `7b7ebf8` failed `at_max_cancelled_in_flight_1024_tools_list_is_not_evicted` once with `UpstreamEof` at `session_transport_tests.rs:173`, where the test closes the client and the upstream together. The suite passed five of five times alone under the same build and in all later runs. This is client session shutdown timing and no ledger outcome. The session code and the test are unchanged. Owner: HF-103.
+- A disk run at `d09db61` was cut off with 48 failures, at least 13 of them because the scratch folder made a socket path longer than `SUN_LEN`. The complete disk runs above use a short path.
 - The base's own disk failure, `mapping_denials_chain_with_permits_preserve_quotas_and_exact_reasons`, is recorded under T001. Client session timing is reported apart from ledger outcomes; its cause is not established.
 - Printed repair and transition commands had two spaces before the path. The new command-line cases found it and it was corrected.
 
@@ -504,7 +512,7 @@ The evidence revision adds four tests to `9adb0e1` and changes no production cod
 
 - `a5c4eb9` and `77b81c18d`, on a transitioned and on a new ledger: `check --require-existing-ledger`, `check`, `revoke`, `audit` and the start of `handfest-mcp` were refused, and every file digest stayed the same.
 - A `handfest-mcp` of each that had started and permitted a call before the transition gave no result for the next call, forwarded nothing to its upstream and changed no file.
-- Six trials for each raced four old `check` processes against the transition. The transition was done in all 12, 6 of 48 racing old writers were accepted, and every accepted one is in the audited totals.
+- Six trials for each raced four old `check` processes against the transition. The transition was done in all 12. In the run at the evidence revision none of the 48 racing old writers was accepted. Runs earlier in this delivery accepted between 1 and 13 of 48, and each accepted one was in the audited totals.
 - `04f08b8`: `check` and `audit` were refused with every row and schema object unchanged. The journal header went from `0101` to `0202`. Each rollback-journal program was then refused on the same file with rows and schema unchanged; `check --require-existing-ledger` left `0202` and a plain `check` restored `0101`.
 - After each of these a current writer recorded the next decision and the audit gave the exact call total.
 
@@ -514,7 +522,7 @@ Its parents are `4e64623` (main) and `795e2bf` (HF-109). `git show --remerge-dif
 
 ### Mutations
 
-Each mutation was applied to a disposable copy, its test was run and had to fail, and the copy was restored. All of them failed a named test. "Not a separate mutation" marks what one shared function decides for several entry points.
+Each mutation was applied to a disposable copy, its test was run and had to fail, and the copy was restored. All of the first table were applied again at `c89f2a2`, whose production code is that of the evidence revision, with the same result. Every row of the quickstart's mutation table failed a named test. "Not a separate mutation" marks what one shared function decides for several entry points.
 
 ```text
 KILLED | observation removed | ran 2 | pairs_of_one_revocation_decide_by_the_winning_envelope
@@ -619,12 +627,80 @@ KILLED | ENOTSUP rules POSIX out | ran 7 | log_files::tests::only_two_absent_ans
 KILLED | set-aside record deleted | ran 23 | write::tests::abort_after_staging_needs_explicit_set_aside, write::tests::failed_cleanup_leaves_the_staged_file_for_repair
 ```
 
+The cases added last and the halves of table rows that name two changes:
+
+```text
+KILLED | missing boundary row accepted | ran 1 | damaged_boundary_links_and_frames_are_refused
+KILLED | boundary tip not compared | ran 1 | damaged_boundary_links_and_frames_are_refused
+KILLED | empty v1 permit chain not named | ran 1 | damaged_boundary_links_and_frames_are_refused
+KILLED | v1 link not compared | ran 1 | damaged_boundary_links_and_frames_are_refused
+KILLED | tip before the boundary accepted | ran 1 | ledger_tip_before_the_last_v1_record_is_refused
+KILLED | reason in the debug text | ran 1 | debug_text_of_a_decision_withholds_its_reason
+KILLED | frame type error reported as storage | ran 1 | damaged_boundary_links_and_frames_are_refused
+KILLED | copy content not parsed | ran 1 | a_copy_under_its_own_hash_that_is_no_record_is_malformed
+KILLED | required missing log accepted | ran 1 | a_required_log_that_is_missing_is_not_found
+KILLED | unlistable directory has no copies | ran 1 | a_log_directory_without_access_refuses
+KILLED | line break inside a record accepted | ran 1 | a_staged_path_that_holds_no_one_line_file_is_unreadable
+KILLED | copying name left in place | ran 1 | a_taken_copying_name_refuses_the_transition
+KILLED | pipe read as a file | ran 1 | a_staged_path_that_holds_no_one_line_file_is_unreadable
+KILLED | link taken for the kept file | ran 1 | a_link_at_the_set_aside_name_is_not_taken_for_the_kept_file
+KILLED | torn log ignored for a partial file | ran 1 | a_staged_path_that_holds_no_one_line_file_is_unreadable
+KILLED | proof and checkpoint shape unchecked | ran 1 | a_staged_record_that_breaks_the_checkpoint_rules_is_unreadable
+KILLED | tip-less record held after the boundary | ran 1 | repair::tests::a_record_without_a_ledger_tip_is_held_only_up_to_the_boundary
+KILLED | unknown outcome is a success | ran 2 | write::tests::a_commit_error_without_files_follows_what_the_ledger_shows, write::tests::a_commit_error_without_files_follows_what_the_ledger_shows
+KILLED | kept copy does not count | ran 2 | write::tests::a_kept_copy_makes_up_for_a_failed_mark, write::tests::a_kept_copy_makes_up_for_a_failed_mark
+KILLED | absent write kept in memory | ran 2 | write::tests::a_commit_error_without_files_follows_what_the_ledger_shows, write::tests::a_commit_error_without_files_follows_what_the_ledger_shows
+KILLED | code of a non-regular copy | ran 1 | tests::checkpoint_refusals_have_exact_texts_codes_and_sources
+KILLED | tip-less record never held | ran 1 | repair::tests::a_record_without_a_ledger_tip_is_held_only_up_to_the_boundary
+KILLED | text of an unknown commit | ran 1 | tests::checkpoint_refusals_have_exact_texts_codes_and_sources
+KILLED | overflowing sum wraps to zero | ran 1 | reconcile::tests::a_sum_of_charges_that_no_decimal_holds_is_refused
+KILLED | source of an unavailable name | ran 1 | tests::checkpoint_refusals_have_exact_texts_codes_and_sources
+KILLED | unreadable ledger path waits for the signer | ran 1 | revoke_refuses_before_loading_signer
+KILLED | open code of a pre-revocation ledger | ran 1 | repair::tests::ledger_refusals_have_their_report_codes
+KILLED | unrepresentable amount reported exact | ran 1 | repair::tests::an_amount_that_no_decimal_holds_is_reported_as_such
+KILLED | audit code of a staged file | ran 1 | repair::tests::ledger_refusals_have_their_report_codes
+KILLED | known head of a missing log ignored | ran 1 | a_required_log_that_is_missing_is_not_found
+KILLED | unreachable log reported as invalid | ran 1 | a_log_directory_without_access_refuses
+KILLED | missing log required of an empty ledger | ran 1 | a_required_log_that_is_missing_is_not_found
+KILLED | unreachable log is absent | ran 1 | a_log_directory_without_access_refuses
+KILLED | receipts tombstone omitted | ran 28 | carried_committed_and_stored_amounts_after_the_transition, old_statements_fail_on_a_transitioned_ledger, nothing_is_inferred_for_a_v1_record, a_refused_writer_and_repair_keep_the_bytes_of_a_v1_ledger, a_missing_v1_sum_row_is_not_a_zero, a_log_without_a_directory_part_is_checked_where_it_is, revocations_go_on_after_the_transition, a_taken_copying_name_refuses_the_transition
+KILLED | audit marks the staged file | ran 20 | a_staged_record_that_breaks_the_checkpoint_rules_is_unreadable, audit_reports_every_unpublished_state, a_staged_path_that_holds_no_one_line_file_is_unreadable, batch_every_interrupted_write_refuses_all_writes_then_resumes, opening_audit_and_next_write_do_not_recover, repair_offers_no_choice_for_a_restored_batched_revocation, witnessed_writes_refused_until_repair
+KILLED | audit publishes the record | ran 20 | batch_every_interrupted_write_refuses_all_writes_then_resumes, opening_audit_and_next_write_do_not_recover, repair_offers_no_choice_for_a_restored_batched_revocation, repair_refuses_older_ledger_after_unpublished_permit, repair_refuses_older_ledger_after_unpublished_revocation, witnessed_writes_refused_until_repair
+KILLED | a write appends the line from the copy | ran 20 | current_ledger_with_a_removed_line_refuses, batched_permit_record_that_first_covers_a_revocation_is_kept, lost_published_revocation_refuses_writes_and_witnessed_audit, a_copy_under_its_own_hash_that_is_no_record_is_malformed, appending_the_copy_restores_the_record, lost_record_comes_before_unpublished_record, missing_or_empty_log_refuses, older_log_with_older_ledger_refuses
+KILLED | repair truncates the log | ran 20 | repair_publishes_below_later_unwitnessed_records, repair_publishes_revocation_recorded_again, repair_twice_changes_nothing, witnessed_writes_refused_until_repair
+KILLED | reason from another snapshot | ran 32 | authorize_v2_with_reason_agrees_with_v1_for_every_reachable_class_and_permits, story_amounts_reconcile_in_another_process, four_writer_races, mixed_history_reconciles_and_denials_charge_nothing
+KILLED | warning below the step in README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step in plugins/dsh/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | copying file of a failed transition left | ran 4 | transition::tests::refused_transition_leaves_no_copy, transition::tests::refused_transition_leaves_no_copy
+KILLED | warning below the step in packaging/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step in docs/guides/folder.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step in docs/guides/quickstart.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step in plugins/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step on the package page | ran 1 | upgrade_warning_precedes_install_step
+KILLED | warning below the step in plugins/codex/README.md | ran 1 | upgrade_warning_precedes_install_step
+KILLED | old revocation table kept | ran 28 | old_statements_fail_on_a_transitioned_ledger, carried_committed_and_stored_amounts_after_the_transition, nothing_is_inferred_for_a_v1_record, a_log_without_a_directory_part_is_checked_where_it_is, a_missing_v1_sum_row_is_not_a_zero, a_taken_copying_name_refuses_the_transition, revocations_go_on_after_the_transition, a_refused_writer_and_repair_keep_the_bytes_of_a_v1_ledger
+KILLED | strict tail without a log accepted | ran 1 | a_required_log_that_is_missing_is_not_found
+```
+
 Notes on the table:
 
 - The three witnessed verifiers read the copies through one function, `LogReading`, so skipping that check was one mutation, not a separate mutation for each.
 - "Covered position counts as own" survived `checkpoint_repair_tests`: repair verifies the log against the ledger first, so no file state reaches that rule. The unit case `a_covered_position_is_never_the_writes_own` was added for it and fails under the mutation.
-- Not applied: filling version 1 evidence or charges in the ledger reader. That reader hands out the core's `VerifiedReceipt`, which has no way to set them.
-- "Evaluate the reason separately from the frame" was applied earlier to `gate/evaluation.rs` and failed the reason cases of `receipt_v2_gate_tests`.
+- "Fill v1 evidence or charges in the ledger reader": the reader hands out the core's `VerifiedReceipt`, whose two accessors are the one place where version 1 values could be filled, so the row was applied there. `evidence()` giving `NotEvaluated` for version 1 fails `nothing_is_inferred_for_a_v1_record` at its evidence assertion. `charges()` giving an empty list fails 15 cases of the suite, because the transition then refuses its source. With that check held as it is, the same change fails only `nothing_is_inferred_for_a_v1_record`, at its charge assertion.
+- "Evaluate the reason separately": taking the reason from a second evaluation with an empty quota snapshot in `gate.rs` fails the named cases above in both suites.
+
+### Acceptance criteria of the brief
+
+| Criterion | Evidence |
+| --- | --- |
+| Exact totals after restart | `story_amounts_reconcile_in_another_process`, which reads the totals in a second process |
+| Exact totals under concurrency | `four_writer_races` and `transition_writer_races`, in memory and on ext4 |
+| Exact totals after rollback | `failure_before_commit_leaves_the_prior_state`, `counter_overflow_leaves_the_prior_state` and the killed-child cases of `write::tests` |
+| Changed totals against committed deltas | `every_alteration_is_refused`, `every_altered_record_is_refused` and `damaged_boundary_links_and_frames_are_refused` |
+| Zero denial charges | `mixed_history_reconciles_and_denials_charge_nothing` |
+| Mixed versions | `transition_boundary_tests`, `receipt_version_compatibility_tests` and the prior-program script |
+| Witness coverage | `coverage_witness_tests`, `checkpoint_repair_tests` and `lost_checkpoint_tests` |
+| Historical amounts that cannot be reconstructed | `carried_committed_and_stored_amounts_after_the_transition`, `nothing_is_inferred_for_a_v1_record` and `an_amount_that_no_decimal_holds_is_reported_as_such` |
 
 ### Criteria
 
@@ -641,7 +717,7 @@ Notes on the table:
 
 ### Restated expectations
 
-No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. These expectations changed because the format did:
+No test, assertion or timeout was removed, relaxed, ignored, serialized or retried. Every path changed since `d02429f`, apart from the change's own artifacts, is in the manifest of `repos.yaml`. These expectations changed because the format did:
 
 - **Ledger unit tests.** The `list_receipts` cases read recorded decisions. The dropped-index cases drop a view, since version 2 has no `idx_receipts_actor_key`. The commit-guard case became `failed_commit_settles_guard_while_exclusive_lock_is_held_and_rolls_back`. The HF-107 count fault aims at `sqlite_autoindex_revocation_log_2`.
 - **`ledger_tests`.** The tampered verdict is a removed reason, the broken link reads "receipt predecessor mismatch", and step 8 of `verify_integrity_catches_quota_sums_structural_tampering` is refused, since sums are reconciled.
@@ -671,58 +747,117 @@ test cli_webauthn_p256_end_to_end_sign_delegate_check_revoke_and_audit ... ok
 
 ### Coverage
 
-Lines from `cargo llvm-cov --workspace --all-features` on 1.98.0. Branches from `cargo llvm-cov --branch` on `nightly-2026-12-13` for the core, ledger, CLI and PEP crates. A child that aborts writes no profile, so lines that only such a child runs count as uncovered.
+Lines come from `cargo llvm-cov --workspace --all-features --locked` on 1.98.0 and branches from `cargo llvm-cov --branch` on `nightly-2026-12-13` for the core, ledger, CLI, PEP, exec, HTTP and MCP crates, all features. Both ran at the evidence revision and both exited 0. A child that aborts writes no profile. Every changed production file is listed; files that hold only tests are not.
 
-| File | Lines | Branches | Uncovered lines |
+| File | Lines | Branches |
+| --- | --- | --- |
+| `handfest-cli/src/check.rs` | 98.60% (141 of 143) | 100.00% (2 of 2) |
+| `handfest-cli/src/main.rs` | 92.05% (243 of 264) | 76.92% (20 of 26) |
+| `handfest-cli/src/repair.rs` | 100.00% (91 of 91) | 100.00% (4 of 4) |
+| `handfest-cli/src/revoke.rs` | 92.63% (402 of 434) | 75.81% (47 of 62) |
+| `handfest-cli/src/transition.rs` | 100.00% (115 of 115) | 100.00% (4 of 4) |
+| `handfest-cli/src/witness.rs` | 99.24% (261 of 263) | 100.00% (22 of 22) |
+| `handfest-core/src/gate.rs` | 100.00% (314 of 314) | 100.00% (4 of 4) |
+| `handfest-core/src/gate/evaluation.rs` | 98.47% (322 of 327) | 100.00% (72 of 72) |
+| `handfest-exec/src/executor.rs` | 78.87% (153 of 194) | 50.00% (4 of 8) |
+| `handfest-exec/src/main.rs` | 94.14% (241 of 256) | 100.00% (4 of 4) |
+| `handfest-http/src/proxy.rs` | 81.01% (320 of 395) | 93.18% (41 of 44) |
+| `handfest-ledger/src/anchored.rs` | 98.34% (356 of 362) | 95.24% (40 of 42) |
+| `handfest-ledger/src/audit.rs` | 100.00% (145 of 145) | 100.00% (6 of 6) |
+| `handfest-ledger/src/checkpoint_store.rs` | 88.63% (304 of 343) | 95.16% (59 of 62) |
+| `handfest-ledger/src/history.rs` | 99.10% (331 of 334) | 94.44% (17 of 18) |
+| `handfest-ledger/src/lib.rs` | 100.00% (160 of 160) | no branches |
+| `handfest-ledger/src/log_files.rs` | 97.50% (273 of 280) | 88.46% (23 of 26) |
+| `handfest-ledger/src/quotas.rs` | 99.45% (180 of 181) | 100.00% (8 of 8) |
+| `handfest-ledger/src/reconcile.rs` | 99.79% (466 of 467) | 98.28% (57 of 58) |
+| `handfest-ledger/src/repair.rs` | 99.64% (278 of 279) | 100.00% (52 of 52) |
+| `handfest-ledger/src/retained.rs` | 97.65% (83 of 85) | 95.00% (19 of 20) |
+| `handfest-ledger/src/revocations.rs` | 100.00% (293 of 293) | 100.00% (18 of 18) |
+| `handfest-ledger/src/schema.rs` | 95.54% (407 of 426) | 96.67% (58 of 60) |
+| `handfest-ledger/src/sqlite.rs` | 98.36% (419 of 426) | 100.00% (14 of 14) |
+| `handfest-ledger/src/staged.rs` | 99.44% (176 of 177) | 97.06% (33 of 34) |
+| `handfest-ledger/src/transition.rs` | 100.00% (191 of 191) | 100.00% (20 of 20) |
+| `handfest-ledger/src/witness.rs` | 92.91% (262 of 282) | 85.19% (46 of 54) |
+| `handfest-ledger/src/witness_audit.rs` | 98.37% (301 of 306) | 94.23% (49 of 52) |
+| `handfest-ledger/src/write.rs` | 99.58% (238 of 239) | 100.00% (6 of 6) |
+| `handfest-mcp/src/proxy.rs` | 91.12% (400 of 439) | 98.15% (53 of 54) |
+| `handfest-pep/src/engine.rs` | 93.62% (132 of 141) | 100.00% (4 of 4) |
+
+Each uncovered line and branch with its reason. A script compared this table with both reports: every uncovered line and every line with an uncovered branch has exactly the entry below, and nothing else is listed. "Older" means that `git blame` gives the line to main and not to this story. The older ones are left to the owners of those files, since this story does not change what they do.
+
+| File | Lines | Branches at | Reason |
 | --- | --- | --- | --- |
-| `handfest-cli/src/check.rs` | 93.55% | 100.00% | 89, 123, 295 |
-| `handfest-cli/src/main.rs` | 88.30% | 76.92% | 305-306, 460-463, 476, 490-491, 495-496, 514-519, 523-526 |
-| `handfest-cli/src/repair.rs` | 98.94% | 100.00% | none |
-| `handfest-cli/src/revoke.rs` | 88.33% | 74.19% | 95-97, 191-192, 194, 196, 198, 205-206, 208, 493-496, 509, 544, 558-559, 563-565, 567, 592, 594, 637, 739, 747-750, 757 |
-| `handfest-cli/src/transition.rs` | 98.35% | 100.00% | 128 |
-| `handfest-cli/src/witness.rs` | 97.05% | 95.45% | 112, 208, 271 |
-| `handfest-core/src/gate.rs` | 100.00% | 100.00% | none |
-| `handfest-core/src/gate/evaluation.rs` | 97.37% | 94.44% | 94-98 |
-| `handfest-core/src/gate/evaluation/predicate.rs` | 96.36% | 88.46% | 139-141 |
-| `handfest-core/src/gate/evaluation/quota.rs` | 96.52% | 80.77% | 78-80 |
-| `handfest-core/src/gate_errors.rs` | 98.98% | - | none |
-| `handfest-core/src/gate_format.rs` | 96.15% | 66.67% | 73 |
-| `handfest-exec/src/executor.rs` | 79.19% | not measured | 66-67, 117, 121-123, 125, 156, 160, 166-172, 174, 178-182, 184, 200-209, 229-231, 241-243, 339, 341 |
-| `handfest-http/src/proxy.rs` | 75.68% | not measured | 39-46, 48-49, 51, 55-62, 64, 74-76, 92-94, 112-120, 153-164, 167-175, 185-187, 191-193, 251, 291, 293-296, 298, 300, 349-352, 498 |
-| `handfest-ledger/src/anchored.rs` | 94.13% | 90.48% | 182, 493-494, 505, 511-514 |
-| `handfest-ledger/src/audit.rs` | 98.69% | 100.00% | none |
-| `handfest-ledger/src/checkpoint_store.rs` | 82.14% | 91.80% | 112-121, 133-136, 138, 147-151, 180-184, 216, 260-265, 279, 296-300, 319, 321-322, 409-412 |
-| `handfest-ledger/src/codec.rs` | 98.68% | 100.00% | none |
-| `handfest-ledger/src/history.rs` | 91.98% | 72.22% | 58-63, 153, 169, 186-188, 327-328, 330, 349-350, 408-410 |
-| `handfest-ledger/src/lib.rs` | 95.12% | - | 147-148, 150, 152-153, 172 |
-| `handfest-ledger/src/log_files.rs` | 96.88% | 88.46% | 85, 181-182, 359-361, 375 |
-| `handfest-ledger/src/ots.rs` | 79.93% | 68.75% | 89-91, 102-105, 180-181, 185-187, 264-269, 274-279, 283-285, 364-367, 386-390, 392-394 |
-| `handfest-ledger/src/preflight.rs` | 90.25% | 92.45% | 236, 250, 302-306, 469-473, 505-509, 513-517, 677, 683-687, 695, 721-725 |
-| `handfest-ledger/src/preflight_open.rs` | 89.74% | 100.00% | 155-162 |
-| `handfest-ledger/src/quotas.rs` | 98.44% | 100.00% | 234 |
-| `handfest-ledger/src/reconcile.rs` | 97.48% | 94.64% | 228-231, 603 |
-| `handfest-ledger/src/repair.rs` | 94.48% | 92.31% | 103-105, 107-108, 111-112, 114, 412, 455-456 |
-| `handfest-ledger/src/retained.rs` | 88.64% | 90.00% | 34-35, 56, 111-115, 144 |
-| `handfest-ledger/src/revocations.rs` | 99.68% | 100.00% | none |
-| `handfest-ledger/src/schema.rs` | 95.71% | 96.67% | 117-119, 121-123, 125-137 |
-| `handfest-ledger/src/sqlite.rs` | 97.99% | 100.00% | 116-120, 314, 330 |
-| `handfest-ledger/src/staged.rs` | 91.76% | 91.18% | 34-36, 38, 41, 44, 47, 238, 264, 266-268, 333 |
-| `handfest-ledger/src/transition.rs` | 96.06% | 90.00% | 287 |
-| `handfest-ledger/src/witness.rs` | 92.36% | 86.79% | 204, 206-208, 211-212, 217-218, 226-227, 237-238, 270-275, 464-465 |
-| `handfest-ledger/src/witness_audit.rs` | 97.16% | 88.46% | 129, 326, 375-377, 415 |
-| `handfest-ledger/src/write.rs` | 99.20% | 100.00% | 194 |
-| `handfest-mcp/src/proxy.rs` | 86.25% | not measured | 52-60, 262-265, 267-270, 272, 339-342, 344-347, 349, 390, 393, 416-419, 421-424, 426, 441 |
-| `handfest-pep/src/engine.rs` | 91.61% | 100.00% | 48-53, 129-131 |
-
-Reasons, by kind:
-
-- **Error text and `Debug` or `source` implementations that no case formats:** the ledger's `lib.rs`, `witness.rs`, `staged.rs` 34 to 47, `history.rs` 58 to 63, and the exec, HTTP, MCP and PEP hosts. Those host lines are older than this story.
-- **Failures of the operating system that no case injects:** `checkpoint_store.rs`, `log_files.rs`, `retained.rs` 111 to 115 and 144, `transition.rs` 287, `sqlite.rs` 116 to 120 and the file handling in the CLI's `main.rs` and `revoke.rs`.
-- **Refusals that an earlier check makes unreachable:** `gate/evaluation.rs` 94 to 98, `predicate.rs` 139 to 141, `quota.rs` 78 to 80, `history.rs` 186 to 188 and `anchored.rs` 511 to 514.
-- **Run only by a child that aborts, or at compile time:** `log_files.rs` 359 to 375 and `schema.rs` 117 to 137.
-- **Hooks that do nothing without a witness:** `sqlite.rs` 314 and 330 and `write.rs` 194.
-- **Closed after the coverage run:** `repair.rs` 103 to 114 and `staged.rs` 264 to 268 are now reached by `refusal_messages_are_exact` and `audit_names_every_staged_state`. The table was not measured again.
-- **Not examined line by line:** `ots.rs`, `preflight.rs` and `preflight_open.rs`, which this story does not change, and the remaining single lines.
+| `handfest-cli/src/check.rs` | 89, 123 | none | `clap` requires `--policy-map` and `--tool-name` together, so the refusal of one alone and its return cannot run. |
+| `handfest-cli/src/main.rs` | 305-306 | none | Older. No case signs with `--gpg-key`. |
+| `handfest-cli/src/main.rs` | 460-463 | 458 | Older. No case gives a timestamp in Unix seconds outside the range. |
+| `handfest-cli/src/main.rs` | 476 | 475 | Older. No case writes a key to a path without a directory. |
+| `handfest-cli/src/main.rs` | 490-491, 495-496, 514-519, 523-526 | 489, 494, 514 | Older. Failures of the operating system while a key file is written. |
+| `handfest-cli/src/revoke.rs` | 95-97 | 94 | Older. No case gives an empty validity window. |
+| `handfest-cli/src/revoke.rs` | 191-192, 194, 196, 198 | none | Older. No case gives `--mandate` a file with broken JSON or a wrong signature. |
+| `handfest-cli/src/revoke.rs` | 205-206, 208 | 203, 205 | Older. No case revokes a mandate as its receiver or as neither party. |
+| `handfest-cli/src/revoke.rs` | 493-496, 509 | none | Older. `clap` requires exactly one target and one signer. |
+| `handfest-cli/src/revoke.rs` | 544, 563-565, 567 | 543, 560, 564 | Older. No case gives `--out` through a relative link or a path that ends without a directory. |
+| `handfest-cli/src/revoke.rs` | 558-559 | none | Older. The link was examined just before it is read. |
+| `handfest-cli/src/revoke.rs` | 592 | 591 | Older. The path without its last part resolved is in the list already. |
+| `handfest-cli/src/revoke.rs` | 594 | 552, 590 | Older. No case gives a path whose directory cannot be resolved. |
+| `handfest-cli/src/revoke.rs` | 637 | 636 | The log path is made from the canonical ledger path, which always has a directory. |
+| `handfest-cli/src/revoke.rs` | 739, 747-750 | 730, 746 | Older. No case gives `--out` an unwritable path or one that is no regular file. |
+| `handfest-cli/src/revoke.rs` | 757 | 755 | Older. An open file always has an identity on Unix. |
+| `handfest-cli/src/witness.rs` | 208, 271 | none | The setup of the witness fails only if the ledger file vanishes after it was opened. Without `witness-ots` both commands refuse earlier. |
+| `handfest-core/src/gate/evaluation.rs` | 94-98 | none | Older. A verified mandate always has an identifier. |
+| `handfest-exec/src/executor.rs` | 66-67, 156, 160, 166-172, 174, 200-209 | none | Older. Error text, error sources and `Debug` output that no case formats. |
+| `handfest-exec/src/executor.rs` | 117, 121-123, 125 | 115, 121 | Older. No case runs a program that a signal ends. |
+| `handfest-exec/src/executor.rs` | 178-182, 184 | none | Older. No case has the ledger or a credential fail during a call. |
+| `handfest-exec/src/executor.rs` | 229-231, 241-243 | none | Older. Accessors that no case calls. |
+| `handfest-exec/src/executor.rs` | 339, 341 | none | Older. No case passes a variable that is missing or not Unicode. |
+| `handfest-exec/src/executor.rs` | none | 88 | Older. No case gives an absolute program path with `..`. |
+| `handfest-exec/src/main.rs` | 186-187, 192-193, 196-197, 202-203, 205-206, 209-213 | none | Older. Start-up refusals for a bad chain, revocation, actor key, policy map or time that no case triggers in this program. |
+| `handfest-http/src/proxy.rs` | 39-46, 48-49, 51, 55-62, 64, 112-120 | none | Older. Error text, error sources and `Debug` output that no case formats. |
+| `handfest-http/src/proxy.rs` | 74-76, 92-94, 349-352 | none | Older. No case has the policy or the socket fail in this way. |
+| `handfest-http/src/proxy.rs` | 153-164, 167-175, 185-187, 191-193 | none | Older. Settings and accessors that no case uses. |
+| `handfest-http/src/proxy.rs` | 251 | 245 | Older. No case uses a route without a JSON body. |
+| `handfest-http/src/proxy.rs` | 291, 293-296, 298, 300 | 289 | Older. The endless accept loop, which no in-process case runs. |
+| `handfest-http/src/proxy.rs` | 498 | 497 | Older. No case sends two `Content-Type` headers. |
+| `handfest-ledger/src/anchored.rs` | 182 | 180 | Older. An empty log returns before this line. |
+| `handfest-ledger/src/anchored.rs` | 505 | none | A handle without a witness policy writes past the anchor. |
+| `handfest-ledger/src/anchored.rs` | 511-514 | none | The check before the write refuses a log that is ahead of the ledger first. |
+| `handfest-ledger/src/anchored.rs` | none | 409 | Writes reach only version 2 ledgers. |
+| `handfest-ledger/src/checkpoint_store.rs` | 112-121 | 110 | Older. For platforms without `O_NOFOLLOW`. |
+| `handfest-ledger/src/checkpoint_store.rs` | 133-136 | 132 | Older. No case puts something that cannot even be opened, such as a socket, at the path of the log. |
+| `handfest-ledger/src/checkpoint_store.rs` | 147-151 | none | Older. A failure of the operating system on an open file. |
+| `handfest-ledger/src/checkpoint_store.rs` | 180-184, 296-300 | none | Failures of the operating system on an open file. The sync failure is injected one line earlier. |
+| `handfest-ledger/src/checkpoint_store.rs` | 260-265 | none | Older. No case has a complete line of the log that is not JSON. |
+| `handfest-ledger/src/checkpoint_store.rs` | 279 | 278 | The log was read just before, so its examination does not fail. |
+| `handfest-ledger/src/checkpoint_store.rs` | 319, 321-322 | none | Only version 2 ledgers are written, and they have a hash at their last position. |
+| `handfest-ledger/src/history.rs` | 153, 169 | none | An insert into a table of the same transaction fails only with SQLite itself. |
+| `handfest-ledger/src/history.rs` | 330 | 327 | Hash, order and link are refused earlier, each with its own text. |
+| `handfest-ledger/src/log_files.rs` | 85 | none | For platforms other than Unix. |
+| `handfest-ledger/src/log_files.rs` | 181-182 | 180 | Needs a log that another account owns. |
+| `handfest-ledger/src/log_files.rs` | 359-361, 375 | none | Runs only in a child that aborts and so writes no profile. |
+| `handfest-ledger/src/log_files.rs` | none | 461, 462 | The failing side of a test assertion. |
+| `handfest-ledger/src/quotas.rs` | 234 | none | The failing side of a test. |
+| `handfest-ledger/src/reconcile.rs` | 618 | 568 | The failing side of a test, and a test helper whose cases all stop one line earlier. |
+| `handfest-ledger/src/repair.rs` | 456 | none | The caller has already refused a record with a ledger hash on a version 1 ledger. |
+| `handfest-ledger/src/retained.rs` | 56 | 55 | The list of lost records is never empty. |
+| `handfest-ledger/src/retained.rs` | 144 | none | A copy would have to vanish between listing and examination. |
+| `handfest-ledger/src/schema.rs` | 117-119, 121-123, 125-137 | none | Evaluated by the compiler. |
+| `handfest-ledger/src/schema.rs` | none | 733, 736 | The failing side of test assertions. |
+| `handfest-ledger/src/sqlite.rs` | 116-120 | none | The ledger would have to vanish right after it was opened. |
+| `handfest-ledger/src/sqlite.rs` | 314, 330 | none | A write without a witness never calls this hook. |
+| `handfest-ledger/src/staged.rs` | 238 | 237 | The staged file in the same directory was examined just before. |
+| `handfest-ledger/src/witness.rs` | 204, 206-208, 211-212, 226-227, 237-238, 270-275 | none | Older. Error text and `Debug` output that no case formats. |
+| `handfest-ledger/src/witness.rs` | 217-218 | 216 | Older. The text of a build without `witness-ots`. Coverage was measured with it. |
+| `handfest-ledger/src/witness.rs` | 464-465 | none | Older. No case has a proof with an ill-formed kind. |
+| `handfest-ledger/src/witness.rs` | none | 405, 412, 413 | Older. No case uses an overlong kind or one that starts with or contains each kind of character. |
+| `handfest-ledger/src/witness_audit.rs` | 326, 375-377 | 319, 374 | A log that was read as records has at least one. |
+| `handfest-ledger/src/witness_audit.rs` | 415 | none | No case counts the records of an existing log through a handle whose policy is `Disabled`. Such a handle requires no coverage. |
+| `handfest-ledger/src/witness_audit.rs` | none | 161 | A record that breaks the checkpoint rules is refused when it is read. |
+| `handfest-ledger/src/write.rs` | 194 | none | A write without a witness never calls this hook. |
+| `handfest-mcp/src/proxy.rs` | 52-60 | none | Older. `Debug` output that no case formats. |
+| `handfest-mcp/src/proxy.rs` | 262-265, 267-270, 272, 339-342, 344-347, 349, 390, 393, 416-419, 421-424, 426 | none | Older. No case has the ledger of a running proxy fail at this point. |
+| `handfest-mcp/src/proxy.rs` | 441 | 440 | Older. No case asks whether an unmapped tool is permitted. |
+| `handfest-pep/src/engine.rs` | 48-53 | none | Older. `Debug` output that no case formats. |
+| `handfest-pep/src/engine.rs` | 129-131 | none | Older. An accessor that no case calls. |
 
 ### Not covered
 
@@ -730,11 +865,9 @@ A change of a file's owner between accounts, a real failure to set a file's mode
 
 ### Last cases
 
-`counter_overflow_leaves_the_prior_state` (T030), `refusal_messages_are_exact` and `audit_names_every_staged_state` (T057) and `witnessed_check_and_revoke_name_a_lost_record` (T071) were added last. Eleven mutations were applied to them: a wrapping counter conversion, one changed word in each of the six repair messages, three swapped staged-state codes and one changed word in the lost-record line. Each failed its test.
+`counter_overflow_leaves_the_prior_state` (T030), `refusal_messages_are_exact` and `audit_names_every_staged_state` (T057) and `witnessed_check_and_revoke_name_a_lost_record` (T071) were added with eleven mutations: a wrapping counter conversion, one changed word in each of the six repair messages, three swapped staged-state codes and one changed word in the lost-record line. Each failed its test.
 
-### Open task
-
-- **T049.** The mutation row that fills v1 evidence or charges was not applied, because the code has no way to set them. Some uncovered lines have no reason of their own, as listed under coverage. The packaging test exits 2 for a cause that was not established.
+After them, the uncovered lines were read one by one. Refusals and reports of this story that a caller can reach got a test, 17 new cases and one extended (`revoke_refuses_before_loading_signer`). No production code changed since `9adb0e1`. The rest are listed under [coverage](#coverage) with their reasons.
 
 ## Base test names
 
