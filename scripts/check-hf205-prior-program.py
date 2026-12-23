@@ -3,8 +3,9 @@
 
 Extracts the planning base into a new temporary directory outside this checkout and builds it there
 with its own target directory. By default it runs hf205_compat_tests against the base's programs,
-which proves that the committed values are the base's. --capture writes the values instead. Everything
-it made is deleted. No network is used.
+which proves that the committed values are the base's. Then the program of this checkout writes a
+permit and a no match of `check --candidate`, and the base's program audits that ledger. --capture
+writes the values instead. Everything it made is deleted. No network is used.
 """
 
 import argparse
@@ -79,6 +80,71 @@ def compare(work: Path) -> None:
     if code != 0 or "1 passed" not in output:
         raise Failed(f"the committed values are not those of the base:\n{output}")
     print(f"the committed values are those of {BASE[:7]}")
+    audit_with_base(work)
+
+
+def run(program: Path, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(program), *args], cwd=cwd, capture_output=True, text=True, check=False
+    )
+
+
+def expect(result: subprocess.CompletedProcess, code: int) -> str:
+    if result.returncode != code:
+        raise Failed(f"{result.args} ended with {result.returncode}, not {code}:\n{result.stderr}")
+    return result.stdout
+
+
+def write_selections(program: Path, site: Path) -> list[str]:
+    """Writes a permit and a no match, and returns the operands of the check that permits."""
+    owner, actor = (
+        expect(run(program, site, "keygen", "--out", f"{name}.key"), 0).strip()
+        for name in ("owner", "actor")
+    )
+    grants = []
+    for name in ("one", "two"):
+        draft = (
+            f'HANDFEST v1\nFROM org "{name}" (key: {owner})\nTO agent "bot" (key: {actor})\n'
+            'DELEGATION max 0 hops\nALLOW pay.transfer\nON account "ops-*"\n'
+            "LIMIT 5 calls\n  AND 50.0 USD sum(resource.amount)\n"
+        )
+        (site / f"{name}.hf").write_text(draft, encoding="utf-8")
+        sign = ["sign", "--mandate", f"{name}.hf", "--key", "owner.key", "--out", f"{name}.json"]
+        window = ["--valid-from", "2026-11-24T00:00:00Z", "--valid-until", "2026-11-26T00:00:00Z"]
+        expect(run(program, site, *sign, *window), 0)
+        grants += ["--candidate", f"{name}.json"]
+    check = ["check", "--ledger", "ledger.sqlite", *grants, "--actor-key", actor, "--unpinned"]
+    check += ["--now", "2026-11-24T18:00:00Z", "--action", "pay.transfer"]
+    check += ["--resource-kind", "account", "--resource-id", "ops-main", "--facts"]
+    permit = json.loads(expect(run(program, site, *check, '{"resource.amount":20.5}'), 0))
+    if permit["verdict"] != "permit" or len(permit["chain_ids"]) != 1:
+        raise Failed(f"not a permit of one chain: {permit}")
+    denial = json.loads(expect(run(program, site, *check, '{"resource.amount":500.0}'), 1))
+    if len(denial["candidates"]) != 2:
+        raise Failed(f"not a no match of two chains: {denial}")
+    return [*check, '{"resource.amount":20.5}']
+
+
+def audit_with_base(work: Path) -> None:
+    """The base's program accepts what this checkout's program recorded for candidates."""
+    target = work / "current-target"
+    if cargo(ROOT, target, "build", "--bin", "handfest").returncode != 0:
+        raise Failed("the program of this checkout does not build")
+    site = work / "site"
+    site.mkdir()
+    check = write_selections(target / "debug" / "handfest", site)
+    base = work / "base-target" / "debug" / "handfest"
+    audit = json.loads(expect(run(base, site, "audit", "--ledger", "ledger.sqlite"), 0))
+    if (audit["status"], audit["verified_receipts"]) != ("ok", 2):
+        raise Failed(f"the base does not accept the ledger: {audit}")
+    print("the base's audit reports ok on a permit and a no match of this program")
+    before = (site / "ledger.sqlite").read_bytes()
+    refusal = run(base, site, *check)
+    if "unexpected argument '--candidate'" not in refusal.stderr:
+        raise Failed(f"the base does not refuse --candidate: {refusal}")
+    if refusal.returncode != 2 or (site / "ledger.sqlite").read_bytes() != before:
+        raise Failed(f"the base went on after an unknown option: {refusal}")
+    print("the base refuses --candidate as an unknown option")
 
 
 def main() -> int:

@@ -350,6 +350,21 @@ fn hf205_each_candidate_option_is_one_chain() {
     assert!(!unused.ledger.exists());
 }
 
+/// A revocation given to the command makes the first chain ineligible, and the next one is charged.
+#[test]
+fn hf205_given_revocation_applies_to_candidates() {
+    let mut chains = ["one", "two"].map(|name| vec![root(3, name)]);
+    chains.sort_by_key(|chain| ids(chain));
+    let site = Site::new();
+    let grants = site.candidates(&chains);
+    let before = decided(&site.check(&grants), 0);
+    assert_eq!(before["chain_ids"], json!(ids(&chains[0])));
+    let file = site.write("revocation.json", &revocation(1, &chains[0][0]));
+    let given = format!("--revocation={}", file.display());
+    let after = decided(&site.check_with(&grants, FACTS, &["--unpinned", &given]), 0);
+    assert_eq!(after["chain_ids"], json!(ids(&chains[1])));
+}
+
 /// Offers `faulty` beside a sound chain in both orders. Each is refused with the line `expected`,
 /// where `{at}` and `{file}` stand for the position and first file of the faulty chain, and leaves
 /// no ledger.
