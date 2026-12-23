@@ -22,7 +22,17 @@
         "plugins/tests/test-operator-handoffs.py",
         "crates/handfest-cli/src/main.rs",
         "crates/handfest-cli/src/revoke_preview.rs",
-        "crates/handfest-cli/tests/revoke_preview_tests.rs"
+        "crates/handfest-cli/tests/revoke_preview_tests.rs",
+        "crates/handfest-cli/src/secret_file.rs",
+        "plugins/tests/proof-support.py",
+        "plugins/tests/proof-operator.py",
+        "plugins/tests/test-installed-reader.py",
+        "plugins/tests/test-installer-refusals.py",
+        "plugins/tests/test-reserved-record.py",
+        "plugins/tests/test-operator-reader.py",
+        "plugins/tests/test-operator-setup.py",
+        "plugins/tests/test-operator-adoption.py",
+        "plugins/tests/test-operator-placement.py"
       ]
     }
   ]

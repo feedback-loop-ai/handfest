@@ -95,3 +95,37 @@ On Linux, disposable probes ran the proposed Bash presence test against a regula
 A further probe on Linux found that `inotify_add_watch` returns `EACCES` for a directory once its read permission is removed, and for a file inside it once search permission is removed. Watches added before the mode change stayed live: they reported the open and read of a marker in a mode 0300 home. The permission trials therefore add their watches first.
 
 A further probe on the planning host made a home with a marker at the reserved name and tested `<parent>/missing/../<home>` and `<home>/missing/..`. Both failed `-e`, on the selection and on the name below it, and after `mkdir -p` both reached the marker. A dangling link with a trailing slash failed `-L`. The earlier presence rule, which looked only at the nearest existing ancestor, would have published the reader over such a home. This is a probe of the shell and `mkdir`, not of an installer change.
+
+## Residual correction decisions
+
+These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d). The important tradeoff is in placement and staging: both now refuse setups they accepted before, and placement asks the operator for one more input, the client's search path. In return an adopted command cannot be redirected through an entry that the agent can write, whatever spelling the operator kept, and the published statements claim no more than the check establishes. [Contracts](contracts/README.md#residual-correction-interfaces) · [Proof](quickstart.md#residual-correction-proof)
+
+**Placement.** Walk every traversed entry of the spelled home and programs with the reader's existing metadata walk, made into one generator, and refuse by the identity of each entry's holding directory.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Put only physical paths into the adopted text | Smallest change. The ruling allows it only in addition to the refusal. It does nothing for `handfest-mcp` or `python3`, which clients find by name, and it would drop the operator's own spelling from templates. |
+| Refuse every link in any spelled path | Short code. It breaks a linked home directory, merged `/usr` systems, temporary directories that are links on macOS and the required accepted control. |
+| Compare only the resolved directory of each link and of the final target | Misses a link in the middle of a chain, a linked parent reached through `..` and a missing name in an earlier search directory. |
+| Read the search path inside the check instead of taking it as an operand | One operand fewer. A client started by another process has another search path, and the check would report on the wrong one without saying so. |
+| Write a second walk inside the adoption block | Leaves the reader source untouched. Two path walks would have to agree on links, `..` and limits, which the house rules forbid for a security invariant. |
+
+**Staging.** Compare identities and, on Linux, the kernel's mount table.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Identity comparison only | Portable. It misses a mount of a directory that holds no listed file, such as another part of a private directory tree. |
+| Mount table only | Misses a private file or home that is the shared directory's own entry under another name, and does nothing outside Linux. |
+| Refuse staging on systems without a mount table | Closes the gap outright and removes a supported platform. The requirement asks for refusal where mounts can be detected and a plain statement where they cannot. |
+
+**Codex comparison.** Name exactly what is compared. `tomllib` would compare the whole file and would raise the Python floor from 3.10 to 3.11 for every adoption. A hand-written TOML reader would be a second parser for a format the project does not own. The operator already reviews the complete text before publication.
+
+**Proof layout.** The hook suite starts each test module in turn and each module keeps its own pool. One runner module that loads all others would keep a single entry point and would again tie every trial's names into one namespace and one process. Running the modules in parallel would be faster and would add a scheduling change to a move that must not change results.
+
+**CLI ceiling.** Move the secret file writer. It is one subject with one caller and no test reference. Moving the ledger error classification would free more lines and would change what `main_tests.rs` imports.
+
+**Product brief.** Leave it out of the delivery paths. Its claims are pinned to an evidence revision where HF-904 is not delivered. Including it would mean renewing that pin from unverified work inside the story being verified.
+
+### Observations behind these decisions
+
+The observations on the merged tree are recorded with each [integration recheck](plan.md#integration-rechecks). `unshare --map-root-user --mount` fails in the design sandbox, so design made no real bind mount. The staging comparison of device numbers was read from the guide's adoption block, and the reviews' reproduction of the placement gap was read from their records. Design ran no new reproduction of either finding and no new trial.

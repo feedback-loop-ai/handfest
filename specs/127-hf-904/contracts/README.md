@@ -43,6 +43,14 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 - The existing installer creates its way through a selection such as `new/..` when `new` does not exist. The corrected installer refuses `..` after the first missing component as [undetermined](#installer-refusal) and creates nothing. The operator selects the intended directory without that traversal. `..` among existing components, including through a linked ancestor, keeps working.
 - `preview-revocation` is an added subcommand. Existing subcommands, their flags and outputs are unchanged, and the [CLI reference](#cli-reference-entry) records the addition.
 
+### Residual correction compatibility
+
+- `handfest_check_placement` takes the consumer kind and the client search path. A saved command in the earlier form refuses.
+- Placement refuses setups it accepted before: an entry of a spelled home or program, or a searched directory, inside a writable root, and an empty or relative search entry ahead of a command. The operator chooses a physical location, moves the link or removes the search entry. Links wholly outside every writable root stay accepted.
+- Staging refuses a shared directory holding a private file's directory or a home under another name, and on Linux any mount point inside. A new JSON client file with other top-level settings refuses.
+- An earlier adoption is not rechecked by itself. Repeat the published adoption.
+- The procedure digest changes, so an installed copy of the procedure is renewed by the ordinary upgrade. No profile, mandate, envelope, ledger, template or CLI format changes, and no migration is needed.
+
 ### Selected staging configuration
 
 The Section 5 Qoder and standard stdio MCP example is a sixth consumer of the installation binding. Use an actual parseable JSON example with distinct whole-string slots for the full selected actor ID, chain, ledger, staging policy and final upstream filesystem directory. Give the substitution procedure in the guide, encode each replacement as a JSON string and decode the result before adoption. Derive the actor from the verified selected public `agent_key_id`, the chain from `mandates_dir/live-fs.signed.json`, the ledger from `ledger_path` and the separate staging policy from `handfest_home/staging-fs-policy-map.json`. Validate the installed active policy against the profile before this explicit staging substitution. Set the fifth slot, the final argument of the upstream filesystem server, to the exact confirmed physical directory named in the reviewed mandate. Require the directory to pass all placement checks on that host. Decode and check the whole argument vector, including the boundary and the single final path. Compare the exact spelling and filesystem identity against the previously approved staging directory. Any missing, changed or extra operand stops adoption, even if a different existing directory is also disjoint. Recheck the approved directory before adoption. Remove every default profile/operand reference in this worked handoff. Preserve the existing offline review and staging limits.
@@ -128,6 +136,8 @@ Exercise both paths with a command recorder in place of systemctl or by decoding
 Before filesystem staging writes, grant preparation or adoption in Section 5, require [external signer isolation](#external-signer-isolation) as well as directory isolation. Require the staging root to be physically disjoint from both the selected installation and the existing default installation on that host. Check the directory location of the default without consulting any default profile or selecting it as a fallback. If both resolve to one installation check that directory. Refuse an unreadable or dangling alias. Repeat the checks for each host that owns a staging tree, including the linked Section 6 examples. Check the same rule at each linked filesystem server and Claude Write adoption. Resolve directory aliases and parent segments in filesystem order. Reject identical roots or either one as an ancestor of the other by whole path components. Retain all existing restrictions on absolute paths, root aliases, wildcard and control characters. On both filesystem and Claude Write routes check the [resolved resource for display](#resource-display) before staging writes and before either draft. Resolve the existing ancestors of a new staging path, reject broken links and resolution failures and repeat after creation before proceeding. Use operator-controlled directories with no unreviewed aliases into the installation under the exported tree. Do not claim protection against concurrent filesystem changes.
 
 Use disposable directories containing only harmless test markers. Apply the full matrix to the selected home and then independently to the existing default with the custom home still disjoint. Check equality, both nesting directions, a symlink alias in each direction and a missing path under a linked ancestor. Check for no staging writes, unchanged markers and no profile reads from the default decoy. Test an absent default separately, then an explicitly selected default. Disabling only the default overlap check must fail. Require no staged grant, profile access from staging or server adoption on overlap. Use physically disjoint sibling directories with a common text prefix for a passing control. Omitting either ancestor check or doing only a lexical comparison must fail. Inspect the selected policy, mandate and server path as one consistent chain. Run no server.
+
+The delivered check also follows [staging identity and mounts](#staging-identity-and-mounts).
 
 ## Effective service socket and dependent commands
 
@@ -443,6 +453,8 @@ At each hook or MCP adoption, including a saved entry, the operator establishes 
 
 Require this review before edits, export, activation advice or handing off any live command. Unknown writable roots, an unresolved alias, shared writable exposure or failure of any placement check means no adoption. Retain the selected binding and instruct the operator to establish isolation before repeating the handoff. Never silently relocate, edit permissions, change the client policy or switch installations. Keep project-safe example settings separate from the protected enforcement files. This is operator guidance. Installation and read-only public prefill do not enable enforcement.
 
+The delivered check also covers every directory entry that a spelled location traverses, under the [traversed entry rule](#traversed-entry-rule) and the [placement interface](#placement-interface).
+
 ## Provisioning the installed reader
 
 Publish the following explicit operator step and matching lookup prelude from the one literal reader source in `plugins/profile-reader.bash`, with the paired home assignments rendered separately. All three installed copies and the handoff carry the same block, including separate labeled provisioning and consumption sections. Guides refer to that one source. Preserve existing installer inputs, output locations and idempotence. The Bash installer only prints or copies these instructions. No installer choice of executable, Python invocation, automatic trust, entry creation or edits to the profile or runtime configuration. This record is required to complete the normal installed-skill handoff. It belongs to the operator and is consumed only by the public guidance. Neither CLI, service, hook nor MCP reads it. It conveys no authorization for actions.
@@ -612,3 +624,115 @@ Its inputs are the verified physical home and the confirmed absolute location. I
 
 The check runs once, before publication. A file placed at the name afterwards outside the guided setup, including between that check and publication of the reader, can still be read by the lookup before its format is rejected. The reader cannot tell it from the record without opening it. This includes a file placed after a later downgrade to an older installer. No second check is added, because it could not close the window.
 
+## Residual correction interfaces
+
+These sections carry FR-013 to FR-018. Where they differ from an earlier section, they hold for the delivered revision. [Plan](../plan.md#residual-correction-on-the-merged-base)
+
+### Traversed entry rule
+
+`route(spelling)` is a generator in the shared Python of `plugins/profile-reader.bash`. It takes one absolute spelling and walks it as the kernel does, by `lstat` and `readlink` only. For every component it yields the directory that holds it, that directory's status, the name, the path, the entry's status or nothing when it is missing, and the parts still to walk. A `..` component is yielded like any other, held by the directory it is read in. After yielding a link it continues with the components of the target, from `/` for an absolute target. More than forty links refuse. A missing entry, or an entry with parts left that is neither a directory nor a link, ends the walk after it is yielded.
+
+`walk_location` consumes `route` and keeps its present behavior and refusals. There is no second path walk.
+
+Placement refuses a yielded entry when the identity of its holding directory, or of any directory above that one, is the identity of a writable root. The test is on the holder, so it covers an entry that is missing or that could be created, renamed or replaced there. A link, its target's components, a linked directory in the middle of a path, a chain and a relative target are all yields of the one walk. A spelling that enters a writable root and leaves it again through `..` refuses. A link whose own holder and whole route lie outside every writable root passes.
+
+### Placement interface
+
+```text
+handfest_check_placement ROOT... -- hook CLIENT_PATH
+handfest_check_placement ROOT... -- mcp CLIENT_PATH HANDFEST_MCP_PROGRAM
+```
+
+The kind is one of `hook` and `mcp`. Any other form, including the earlier `-- PROGRAM`, refuses. At least one root is required and each must be a directory. `CLIENT_PATH` is the search path of the client that will start the programs. It is `"$PATH"` when the client is started from this shell. Otherwise the operator states it from the client's own environment. An operator who does not know it stops.
+
+| Walked spelling | `hook` | `mcp` |
+| --- | --- | --- |
+| Selected home, as spelled | Yes | Yes |
+| Confirmed executable, as spelled, which the hook receives as `HANDFEST_BIN` | Yes | Yes |
+| `HOME/hooks/pre-tool-use.sh` under the spelled home | Yes | |
+| `/bin/bash`, the hook's interpreter line | Yes | |
+| `python3` found on `CLIENT_PATH` | Yes | |
+| `handfest-mcp` found on `CLIENT_PATH` | | Yes |
+| The stated program, which must be the same file as the one found | | Yes |
+
+To find a command, split `CLIENT_PATH` on `:` and take the directories in order. Every one up to the one that holds the command must be absolute, so an empty or relative entry ahead refuses. Walk the directory and command name together by the [traversed entry rule](#traversed-entry-rule), which refuses a missing directory or command that could be created in a writable root. The first directory holding a regular file with execute permission ends the search. Finding none refuses.
+
+The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Every refusal is `adoption.placement.exposed`. The check reads metadata and link targets, writes nothing and starts nothing.
+
+The adopted text is unchanged: the hook command and template paths use the selected spelling. A `PATH` in the reviewed Claude settings `env` refuses with `adoption.hook.settings`, and a `PATH` in a private client entry's `env` refuses with `adoption.client.command`, because either would replace the search path that was checked.
+
+Published order, each step joined by `&&`:
+
+- MCP consumers, in the guide and the Codex and dsh READMEs: placement with `mcp` comes before the proposed server vector is assigned, so a refusal leaves it unset and the save block refuses.
+- Claude hook: a published settings block runs placement with `hook`, then `handfest_publish_file`, then sets `claude_settings`. The start block runs placement again before `handfest_prepare_hook` and `handfest_start_client`.
+- A kept saved entry is adopted again by the same blocks.
+
+The guidance keeps `PATH` and the `HANDFEST_` settings out of `settings.local.json` and user settings, and states what the check cannot see:
+
+- A change made after the check, including by another account. Repeat adoption after any change.
+- A writable root or mount that was not listed, and a mount that shows part of a listed root under another path.
+- A second hard link to a listed program placed inside a writable root.
+- The interpreter and shell that run the check.
+- Programs it is not given: the client, the MCP upstream command, and system libraries and modules.
+- A search path or environment that the client changes after it starts, including from other settings files.
+
+The rule that every trusted executable lies outside every writable root still applies to all of these.
+
+### Staging identity and mounts
+
+`handfest_check_staging` keeps its operands and outputs. After the display checks and the shared directory's resolution and disjointness, the order is:
+
+1. `adoption.staging.private`: require at least one private file. Each resolves and is a single regular file. The forbidden identities are those of each file and every directory above it, the selected home, and the default home where it exists. Refuse a shared directory that has one.
+2. `adoption.staging.shared`: on Linux read `/proc/self/mountinfo` as bytes. An unreadable, empty or malformed table refuses. Take the fifth field of each line, decode its three-digit octal escapes, and refuse a point that begins with the shared directory's bytes and `/`.
+3. Walk the directory. Each entry must not be a link and must be on the shared directory's device (`adoption.staging.shared`), and must not have a forbidden identity (`adoption.staging.private`). Refuse before descending into it.
+
+The guide states that the check refuses overlap with the selected home and an existing default home, a link or an entry on another device inside, a shared directory or walked entry that is by identity a listed private file, a directory above one or either home, on Linux every mount point the kernel's table lists inside, and names the approver cannot display safely. On other systems a mount from the same filesystem that shows none of the listed files, their directories or a home cannot be detected, so the guide says to mount nothing inside. The check sees this shell's mounts at this moment only and reads no private file.
+
+The product has no setting for the table path, the platform or an identity. Trials supply them by editing a disposable copy of the published block, and a real bind mount runs inside `unshare` where the host permits it.
+
+### Joined revocation blocks
+
+The **Revocations** commands in the operator procedure and the kill-switch blocks of `plugins/codex/README.md` and `plugins/dsh/README.md` are each one `&&` list behind the existing load and time lines. Each command keeps its destination name. The procedure block therefore stops at its second command, whose `root.revoked.json` the first has just published, and never reaches the key retirement when run whole. The prose says to choose one revocation, and both READMEs carry the guide's warning of section 4.6: a recorded revocation is permanent, and after the agent key is retired no mandate to that key works. Section 4.6 already holds one revocation per block.
+
+A change to the procedure text changes its digest. Set `PROCEDURE_SHA256` in `plugins/install.sh` in a separate task after the last procedure edit, under the [installed procedure](#installed-operator-procedure) rule.
+
+### Saved client comparison
+
+No TOML parser is added. `tomllib` would raise the Python floor to 3.11.
+
+| Client | Compared with the state before and the reviewed vector | Not compared, and said so |
+| --- | --- | --- |
+| `codex` | For every listed server its transport record and enabled state. For the reviewed server: command, arguments, working directory, type, empty environment and enabled. | Other fields of any server entry, such as timeouts, tool filters and the reviewed server's `env_vars`, and every setting outside the server tables. The operator reviews the complete text that publication shows. |
+| `project`, `private` | The complete record of every other server and every other top-level setting. For the reviewed server: command, arguments, no working directory, type, and no environment unless `private`, and never `PATH`. | Other keys of the reviewed server's own entry. |
+
+A new JSON file has no state before, so it must hold no top-level setting outside `mcpServers`, refused with the existing `adoption.client.unreadable`. The guide's Section 5 statement and `plugins/README.md` step 5 say what each column says.
+
+### Loaded definitions and key ID reads
+
+- The guide's Section 2 says that Options A and F call functions of Section 7, to be loaded first: the checked operator procedure and the adoption checks. The Section 3 loading sentence names both.
+- `plugins/README.md` step 6 loads `plugins/profile-reader.bash` and both Section 7 blocks before `handfest_refresh`.
+- Every setup step that reads a key ID joins it to `init` with `&&`: guide Options B, C and E and `plugins/README.md` step 3, which shows the software key and SSH form joined and names the other options in prose.
+
+### Proof modules
+
+`plugins/tests/test-hooks.sh` keeps its hook cases, holds no embedded trial and starts every test module once, in turn, with `python3 -I`, failing on the first nonzero status. No module starts another. Each module keeps a pool of four workers, and no lock, retry or ordering between trials is added. Shared fixtures are loaded by path with `importlib`.
+
+| Module | Subject | Comes from |
+| --- | --- | --- |
+| `proof-support.py` | Installer and reader fixtures and counters. | installed guidance helpers |
+| `test-installed-guidance.py` | Selection, provisioning, path transfer, published texts, distribution and parent guards, published handoff, escaping and guard controls. Keeps the legacy tree argument. | itself |
+| `test-installed-reader.py` | Reader validation, transport, rejections, confirmation record, bootstrap reuse, encodings, revocation access and operating system checks. | installed guidance |
+| `test-installer-refusals.py` | Installation controls, preflight, checksum, sources, missing tools, inputs and races. | installed guidance |
+| `test-reserved-record.py` | SC-010. Takes the legacy tree argument. Trial 10 attributes its failure here. | installed guidance |
+| `proof-operator.py` | Recording adapter, homes, models and benches. | operator handoffs helpers |
+| `test-operator-reader.py` | Operation matrix through anchored operands, late changes and transfer roles. | handoffs and hook heredoc |
+| `test-operator-handoffs.py` | Writer routes through drafts, command-line vectors, installed copies, outcomes and SC-013. | handoffs and hook heredoc |
+| `test-operator-setup.py` | Gate sequence, first use, refresh, setup options, two hosts, demo steps, practice order, interactive blocks and SC-016. | handoffs and hook heredoc |
+| `test-operator-adoption.py` | Client configurations, destinations, sources and sockets, live mandates, hook environment, service, Codex, other spellings and SC-015. | handoffs and hook heredoc |
+| `test-operator-placement.py` | Isolation, SC-011 and SC-012. | handoffs |
+
+Every module is at most 1,200 lines and 160 columns, without joined statements. The move comes first and changes no behavior. Its [inventory comparison](../quickstart.md#split-inventory) lists every name, assertion and result message before and after, and names each difference that module loading requires.
+
+### Secret file module
+
+`crates/handfest-cli/src/secret_file.rs` holds `write_secret_file`, in its Unix and other forms, visible to the crate, and `create_unique_secret_temp`. `main.rs` declares the module, imports the writer and drops `use std::io::Write`. Behavior, errors and messages are unchanged, and no test changes.

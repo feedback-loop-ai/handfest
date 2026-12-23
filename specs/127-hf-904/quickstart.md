@@ -4,11 +4,15 @@
 
 Use the approved implementation checkout, Bash, Python 3.11 or newer and the Rust toolchain pinned in `rust-toolchain.toml`, with dependencies already cached for local runs. The focused test creates and removes its own disposable homes. Execute the real installer and only the explicitly reviewed, byte-verified fixture blocks defined in [what runs in tests](#what-runs-in-tests). Inspect all generated command vectors as decoded data with an independent test parser. Never start a harness or execute a generated action. The separate fixed parser and read-only audit probes invoke the fixture binary directly with synthetic inputs. It uses a decoy default home and a distinct selected home, including a fixture where a symlink followed by a parent component resolves physically to a different directory from the CLI's lexical interpretation. The test exercises the documented JSON validator on synthetic profiles, decodes configuration and checks the Bash input primitive in isolation. It uses no existing home configuration, production ledger, signer or network service. Run it from the repository root. The installer trials also need `find` and `stat` on the restricted PATH, and the [reserved record trials](#reserved-reader-record-trials) need Linux `inotify`.
 
+The installation trials live in four modules of the [proof layout](contracts/README.md#proof-modules). The hook suite starts these and the operator modules.
+
 ```bash
-python3 -I plugins/tests/test-installed-guidance.py
+for module in test-installed-guidance test-installed-reader test-installer-refusals test-reserved-record; do
+  python3 -I "plugins/tests/$module.py" || break
+done
 ```
 
-For the historical negative control use the prior attempt’s installer pin `f49a673035cf1cc217d08e74ba1a41781357225f`. It includes the old installer and both old skill sources. The current prepare pin identifies the amended planning draft. Extract the baseline plugin tree outside the checkout. The optional argument asks the proof to run the same selection comparison on that actual older installation after the current cases. It requires the expected legacy mismatches before returning success. Without the argument the module still runs every [reserved record trial](#reserved-reader-record-trials) on a constructed home, and reports the historical variant and the 5403C11 legacy control as not run. It never prints a passing line for a control that did not run.
+For the historical negative control use the prior attempt’s installer pin `f49a673035cf1cc217d08e74ba1a41781357225f`. It includes the old installer and both old skill sources. The current prepare pin identifies the amended planning draft. Extract the baseline plugin tree outside the checkout. The optional argument of `test-installed-guidance.py` and `test-reserved-record.py` asks each to run the same selection comparison on that actual older installation after the current cases. It requires the expected legacy mismatches before returning success. Without the argument the reserved record module still runs every [reserved record trial](#reserved-reader-record-trials) on a constructed home, and reports the historical variant and the 5403C11 legacy control as not run. It never prints a passing line for a control that did not run.
 
 ```bash
 (
@@ -18,6 +22,7 @@ For the historical negative control use the prior attempt’s installer pin `f49
   git archive f49a673035cf1cc217d08e74ba1a41781357225f plugins |
     tar -xf - -C "$legacy_tree"
   python3 -I plugins/tests/test-installed-guidance.py "$legacy_tree"
+  python3 -I plugins/tests/test-reserved-record.py "$legacy_tree"
 )
 ```
 
@@ -424,7 +429,7 @@ Keep the rows below individually in the evidence record. Each row needs its comm
 
 ## Reserved reader record trials
 
-These trials supply SC-010 for FR-012 and the carried finding `legacy-reader-record-read`. They run in `plugins/tests/test-installed-guidance.py` against the [reservation contract](contracts/README.md#reserved-reader-record-name).
+These trials supply SC-010 for FR-012 and the carried finding `legacy-reader-record-read`. They run in `plugins/tests/test-reserved-record.py` against the [reservation contract](contracts/README.md#reserved-reader-record-name).
 
 ### Recorder
 
@@ -549,3 +554,146 @@ For each checksum selection repeat the real T011 comparison with a correct guide
 For T016 capture each actual installed procedure's complete handoff arguments in an inert recorder before any writer action. Use a valid negative interval, `--valid-from=-4` and `--valid-until=-1`, with the approved instant at `1969-12-31T23:59:57Z`, and the matching fixture clock for tests that require one. Check direct sign, request and each revocation target in both ordinary recording modes. Include revocation with each endpoint omitted and both omitted. Require precisely one equals-form argument for each supplied endpoint, none for an omission and the original vector in exact order. Keep the reviewed effective second and default final second calculations separate from the observed options.
 
 Feed the exact captured vectors, including the program name, into the real `Cli::try_parse_from` in the [argument parse harness](contracts/README.md#argument-parse-harness). Assert the exact typed command, endpoint strings, omission flags, ledger choice and integer results through `parse_timestamp_arg`. Do not execute dispatch, open a key, contact a socket or use a real signer. Change only one supplied negative argument at a time into two arguments, for example `--valid-from` and `-4`. Require the exact Clap `UnknownArgument` refusal. Restore its original spelling and require the typed parse to pass. Retain separate recorder, consent, computed interval, approval and publication assertions.
+
+## Residual correction proof
+
+These trials supply SC-011 to SC-019 against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
+
+A removed guard means one change in a disposable copy of the published block or script, asserted to apply exactly once. The trial must then fail on the named observation, and pass again with the copy restored.
+
+### Split inventory
+
+Split before changing behavior. Take the three sources at `b42b2d8089d321c8fb56b37241e249bedb988eee`, then the delivered ones, and compare the sorted output of this script. Run it on `test-installed-guidance.py`, `test-operator-handoffs.py` and `test-hooks.sh` before, and on every `plugins/tests/*.py` file and the hook suite after.
+
+```python
+import ast, collections, re, sys
+from pathlib import Path
+
+counts = collections.Counter()
+for path in sys.argv[1:]:
+    text = Path(path).read_text(encoding="utf-8")
+    if path.endswith(".sh"):
+        found = re.search(r"<<'PY_ADOPTION'\n(.*?)^PY_ADOPTION$", text, re.M | re.S)
+        text = found[1] if found else ""
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            counts["name " + node.name] += 1
+        elif isinstance(node, ast.Assert):
+            counts["assert " + ast.unparse(node)] += 1
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("ok", "not_run", "stops", "passes"):
+            counts["call " + ast.unparse(node)] += 1
+for line, count in sorted(counts.items()):
+    print(count, " ".join(line.split()))
+```
+
+At the move, no line of the earlier inventory may lose a count. Added lines are module loading, one entry point per module and copies of small helpers that two modules need, each listed with its reason. An assertion that must change its text to reach a moved name is listed old beside new and checks the same value. Then run the hook suite at the starting revision and after the move and compare the multisets of its passed and not-run lines, with digits normalized. Later changes to a trial's call form, such as the new placement operands, are listed separately and keep every assertion. Run `wc -l` and `awk 'length > 160'` over every module.
+
+### Placement matrix
+
+Each case starts from a passing adoption with every link and search directory outside the writable roots, then places one entry and runs the published blocks. A refusal prints `adoption.placement.exposed` with a nonzero status, starts no client, leaves `handfest_hook_env` or `expected_proxy` unset and leaves every destination's bytes unchanged. `agy` and Claude Code use the guide's Section 5 blocks. Codex and dsh use their README blocks.
+
+| Case | Hook | agy, Claude Code | Codex, dsh |
+| --- | --- | --- | --- |
+| Home spelled through a link in a writable root | Run | Run | Run |
+| `HANDFEST_BIN` chosen as a link in a writable root | Run | Run | Run |
+| `handfest-mcp` found as a link in a writable root | Not applicable: the hook starts none | Run | Run |
+| Link in the middle of a path, in a subdirectory of a root | Run | Run | Run |
+| Chain of links with only an intermediate one in a root | Run | Run | Run |
+| Relative link | Run | Run | Run |
+| Linked search-path directory | `python3`'s | `handfest-mcp`'s | `handfest-mcp`'s |
+| Writable directory ahead in the search path, present and missing | Run | Run | Run |
+| Empty entry and relative entry ahead | Run | Run | Run |
+| `python3` behind a link, and behind a directory, in a writable root | Run | Not applicable: templates start no `python3` | Not applicable |
+| Installed hook script linked into a writable root | Run | Not applicable: templates use no hook | Not applicable |
+| `/bin/bash` under a declared root | Run | Not applicable | Not applicable |
+| `PATH` in Claude settings `env` or a private entry `env` | Settings `env` | Claude Code private entry `env` | Run where the entry is private |
+| Control: link whose entry and whole route lie outside every root | Accepted | Accepted | Accepted |
+
+For `/bin/bash`, declare its directory writable and pass a `CLIENT_PATH` holding a stand-in `python3` elsewhere, so no other walked entry can cause the refusal. Also require refusal for the earlier `-- PROGRAM` form, an unknown kind, no command on the search path and a stated program that is a different file from the one found. For the linked home, repeat the review's reproduction: the refused adoption leaves no hook command that a replaced link could redirect.
+
+Removed guards, each breaking its own rows:
+
+- the exposure test on yielded entries: every linked row is accepted;
+- every yield but the last: the middle and chain rows are accepted;
+- the ancestors of the holder in that test: the subdirectory row is accepted;
+- the walk of search directories before the holder: the writable directory ahead is accepted;
+- the absolute-entry requirement: the empty and relative rows are accepted;
+- the walk of `/bin/bash`: its row is accepted;
+- each `PATH` refusal: its row is accepted.
+
+The reader's reserved record trials and the key setup location trials must still pass unchanged, which binds the shared walk for its other users.
+
+### Staging trials
+
+| Case | Expected |
+| --- | --- |
+| The shared directory or one walked entry has, by supplied identity, that of a private file, its parent, a higher directory, the selected home or the default home | `adoption.staging.private`, no outputs, then success restored |
+| A supplied mount table lists a point inside, including an escaped name with a space | `adoption.staging.shared`, then success restored |
+| The table lists the shared directory itself or a sibling sharing its text prefix | Accepted |
+| The table is missing, empty or has a short line | `adoption.staging.shared` |
+| The platform is substituted | The table is not read and the identity cases still refuse |
+| A real `mount --bind` of a private directory inside, under `unshare --map-root-user --mount` | Refused by the unmodified block, or not run where the host forbids the namespace |
+
+Supply identities by overriding `ident` for one inode in a disposable copy, and the table by substituting its path there. Removing the identity comparison of walked entries, that of the shared directory, or the mount check must each fail its row. Compare the guide's staging sentence with these observations. The design sandbox refused `unshare`, so the real mount is expected to be not run there.
+
+### Revocation, comparison and loading trials
+
+- SC-013: run the procedure block and both README blocks with a stub that refuses the first revocation. Require no later handoff and no prompt for the agent key. In the successful control the README blocks reach both, and the procedure block reaches its second command, which the occupied name refuses before the retirement. Remove each `&&` in turn and require failure. Require the choice rule and warning text in all three places.
+- SC-015: for `project` and `private`, change one other top-level setting for a new and an existing file and require refusal. For `codex`, change a field outside the compared records, require acceptance and require the guide to name it. Changed command, argument and unrelated server refuse for each. Remove the new-file comparison and require failure.
+- SC-016: run `plugins/README.md` step 6 in a clean shell that loads only what the step names and require every function it calls to be defined. Fail the key ID read in guide Options B, C and E and in README step 3, require zero `init` calls, then succeed. Remove one `&&` and require failure.
+
+### Link, section and line checks
+
+```bash
+python3 -I - ARCHITECTURE.md docs/guides/quickstart.md docs/reference/cli.md plugins/README.md \
+  plugins/codex/README.md plugins/dsh/README.md packaging/README.md specs/127-hf-904/*.md \
+  specs/127-hf-904/contracts/README.md specs/127-hf-904/tasks/*.md <<'PY_LINKS'
+import re, sys
+from pathlib import Path
+
+def anchors(path):
+    seen, found, fenced = {}, set(), False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        heading = None if fenced else re.match(r"^#{1,6} +(.*)$", line)
+        if heading:
+            text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1].strip()).replace("`", "").lower()
+            slug = re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            found.add(f"{slug}-{count}" if count else slug)
+    return found
+
+bad = 0
+for name in sys.argv[1:]:
+    source = Path(name)
+    for target in re.findall(r"\]\(([^)\s]+)\)", source.read_text(encoding="utf-8")):
+        path, _, part = target.partition("#")
+        if re.match(r"[a-z]+:", target):
+            continue
+        goal = (source.parent / path).resolve() if path else source.resolve()
+        if not goal.exists() or part and goal.suffix == ".md" and not re.fullmatch(r"L\d+(-L\d+)?", part) and part not in anchors(goal):
+            bad = 1
+            print(f"{name}: {target}")
+sys.exit(bad)
+PY_LINKS
+wc -l crates/handfest-cli/src/main.rs
+```
+
+Require no output from the link check and at most 800 lines. Line fragments are checked by opening the symbol named beside them. Then run the section check of [the HF-101 quickstart](../063-hf-101/quickstart.md#setup) with its `python3` block: it must report exactly the Adoption checks, Checked operator procedure and First provisioning or deliberate upgrade sections of the guide, for the HF-911 note. Count the note sentences and compare their bytes with `b42b2d8`, and read every changed line against the [note rule](../063-hf-101/contracts/README.md#prompt-defect-notes).
+
+### Residual evidence record
+
+Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with the outputs beside it and their digests in `SHA256SUMS`. It names the delivered revision, the tools and their versions, and each command with its status. It holds:
+
+- one entry for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what stays unseen;
+- one entry for each of the twelve [findings of the review at `df3a162`](spec.md#findings-of-the-review-at-df3a162), naming its confirming trial and that trial's module after the split, and the earlier entries listed under [delivery evidence](#delivery-evidence);
+- the split inventory comparison;
+- the [trial 10](#trials) run on the delivered revision;
+- both historical trials on `git archive f49a673035cf1cc217d08e74ba1a41781357225f plugins`, extracted into a new empty directory, with every line passed and none skipped;
+- formatting, Clippy, the whole workspace, the hook and packaging suites and the recipe's workflow run with `python3 scripts/test-spec-delivery.py`, reported as not run when the `brokkr` tool is missing;
+- the [integration rechecks](plan.md#integration-rechecks), each with its observation, and the list of unmerged stories.
+
+A test outside this story that fails is recorded with its output and owning story, and is not edited, skipped or retried. The gate keeps temporary files in memory, so the record makes no claim about slow disks.
