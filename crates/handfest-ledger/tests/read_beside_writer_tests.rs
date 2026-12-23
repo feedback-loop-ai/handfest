@@ -1,5 +1,5 @@
-//! Public-API controls for read-only audits beside a writer. Only the public API is used, so the
-//! file also compiles on revisions that predate the read gate.
+//! Public-API controls for read-only audits beside a writer. Only the public API is used. The file
+//! needs the revocation authenticators of HF-903, so it does not compile on earlier revisions.
 #![cfg(target_os = "linux")]
 
 use std::cell::Cell;
