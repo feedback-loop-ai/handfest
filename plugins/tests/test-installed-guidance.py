@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -358,6 +359,40 @@ def check_topologies_and_sources(guide: str, texts: dict[Path, str]) -> None:
         assert texts[path].count("expected_proxy=(") == 1 and f"handfest_check_sources {tool} &&\n" in texts[path] and "Replace the **entire**" in texts[path]
 
 
+def test_command_sequences() -> None:
+    """A failed step ends each build or verification block with its own status, and no later command starts."""
+    with tempfile.TemporaryDirectory() as td:
+        base, log = Path(td), Path(td) / "log"
+        bash = shutil.which("bash")
+        for name in ("bin/cargo", "bin/mkdir", "bin/install", "bin/python3", "plugins/tests/test-hooks.sh", "scripts/test-packaging.sh",
+                     "scripts/bootstrap-bench.sh"):
+            stand_in = base / name
+            stand_in.parent.mkdir(parents=True, exist_ok=True)
+            stand_in.write_text(f'#!{bash}\necho "$0 $*" >>"$LOG"\nmapfile -t started <"$LOG"\n(( ${{#started[@]}} != FAILING )) || exit 7\n', encoding="utf-8")
+            stand_in.chmod(0o755)
+        for path, start, steps in ((QUICKSTART_DOC, "cargo install ", 5), (QUICKSTART_DOC, "cargo build ", 3),
+                                   (PLUGINS_README, "./plugins/tests/test-hooks.sh", 10),
+                                   (guidance.REPO_ROOT / "packaging" / "README.md", "./scripts/test-packaging.sh", 2)):
+            block, = [text for text in re.findall(r"^ *```bash\n(.*?)^ *```$", path.read_text(encoding="utf-8"), re.M | re.S)
+                      if re.match(rf"(?:#.*\n)*\s*{re.escape(start)}", text)]
+            for failing in range(steps + 1):
+                log.write_bytes(b"")
+                done = subprocess.run([bash, "-c", block], cwd=base, env={"PATH": str(base / "bin"), "HOME": td, "LOG": str(log), "FAILING": str(failing)},
+                                      capture_output=True, timeout=20)
+                started = len(log.read_text(encoding="utf-8").splitlines())
+                assert (done.returncode, started, done.stderr) == ((7, failing, b"") if failing else (0, steps, b"")), (path.name, start, failing)
+    ok("Published blocks: a failed step ends each build and verification block, and no later command starts")
+
+
+def check_presence_advice(guide: str) -> None:
+    """The guide offers user_presence for exactly the schemes that the trust policy reference says can meet it."""
+    table = (guidance.REPO_ROOT / "docs" / "reference" / "trust-policy.md").read_text(encoding="utf-8")
+    schemes, row = re.search(r"^\| Requirement \|(.*)\|$", table, re.M)[1], re.search(r"^\| `user_presence` \|(.*\*\*.*)\|$", table, re.M)[1]
+    able = {name for cell, answer in zip(schemes.split("|"), row.split("|"), strict=True) if "yes" in answer for name in re.findall(r"`([^`]+)`", cell)}
+    offered, = re.findall(r"If your key ID starts with (.*?), you can also require `\{ \"evidence\": \"user_presence\"", guide)
+    assert able and set(re.findall(r"`([^`]+)`", offered)) == able
+
+
 def test_published_texts() -> None:
     """The guides name one procedure, all six consumers and no superseded instruction."""
     guide = QUICKSTART_DOC.read_text(encoding="utf-8")
@@ -374,6 +409,7 @@ def test_published_texts() -> None:
                                                       "$agent_key_id")) and "`" not in body and "$(" not in body
     check_qoder_slots(guide)
     check_topologies_and_sources(guide, texts)
+    check_presence_advice(guide)
     ok("SC-003 published guides: one procedure, five drafts, five Qoder slots, every topology and each consumer source")
 
 
@@ -461,7 +497,7 @@ def main() -> int:
     handfest_bin = locate_handfest_bin()
     print(f"Using handfest binary: {handfest_bin}")
     return guidance.run_tasks("INSTALLED-GUIDANCE", [
-        test_published_texts, test_distribution_and_parent_guards, lambda: test_published_handoff(handfest_bin),
+        test_published_texts, test_command_sequences, test_distribution_and_parent_guards, lambda: test_published_handoff(handfest_bin),
         lambda: test_t006_selection_escaping_and_provisioning(handfest_bin),
         lambda: test_t007_legacy_bootstrap_worktree_and_pty(handfest_bin, legacy_tree),
     ])
