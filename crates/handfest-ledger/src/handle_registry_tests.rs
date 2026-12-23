@@ -617,9 +617,18 @@ fn held_close_of_a_deleted_file_holds_up_no_release() {
     let db = database(&dir, "a.sqlite");
     let (device, _) = inode(&db);
     retain_and_leave_idle(reg, &[&db]);
+    let unknown = |_: &File| Err(io::ErrorKind::Other.into());
+    release_unlinked_fds(reg, device, unknown, drop);
+    assert_eq!(
+        deferred(reg),
+        1,
+        "a file is kept while its links are unknown"
+    );
     fs::remove_file(&db).unwrap();
     let (door, held) = held_call();
+    let (closing, files_closing) = channel();
     let closer = start_closer(move |files| {
+        closing.send(files.len()).unwrap();
         door.hold();
         drop(files);
     });
@@ -631,6 +640,7 @@ fn held_close_of_a_deleted_file_holds_up_no_release() {
         });
         finished(&released, "the release of a deleted file");
         held.wait_until_entered();
+        assert_eq!(files_closing.recv(), Ok(1), "the thread closes the file");
         assert_eq!(
             deferred(reg),
             0,
@@ -689,21 +699,20 @@ fn release_waits_for_a_pending_writable_open() {
 fn deleted_files_are_closed_by_the_caller_without_a_thread_or_with_a_full_queue() {
     let (door, held) = held_call();
     let closer = start_closer(move |_| door.hold());
-    thread::scope(|scope| {
-        hand_over(closer.as_ref(), Vec::new());
-        held.wait_until_entered();
-        let filled = start(scope, || {
-            for _ in 0..MAX_DEFERRED_FDS {
-                hand_over(closer.as_ref(), Vec::new());
-            }
-            for closer in [closer.as_ref(), None] {
-                let (mut reader, writer) = io::pipe().unwrap();
-                hand_over(closer, vec![File::from(std::os::fd::OwnedFd::from(writer))]);
-                let mut rest = Vec::new();
-                io::Read::read_to_end(&mut reader, &mut rest).unwrap();
-            }
-        });
-        finished(&filled, "a hand-over to a full queue");
-        drop(held);
+    hand_over(closer.as_ref(), Vec::new());
+    held.wait_until_entered();
+    let (done, filled) = channel();
+    // Not scoped: a file that nobody closes would keep the read below, and a scope, waiting for ever.
+    thread::spawn(move || {
+        for _ in 0..MAX_DEFERRED_FDS {
+            hand_over(closer.as_ref(), Vec::new());
+        }
+        for closer in [closer.as_ref(), None] {
+            let (mut reader, writer) = io::pipe().unwrap();
+            hand_over(closer, vec![File::from(std::os::fd::OwnedFd::from(writer))]);
+            io::Read::read_to_end(&mut reader, &mut Vec::new()).unwrap();
+        }
+        done.send(()).unwrap();
     });
+    finished(&filled, "a hand-over to a full queue");
 }
