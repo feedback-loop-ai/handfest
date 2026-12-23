@@ -49,6 +49,7 @@ An absent selected profile triggers the explicit human setup handoff. If the sel
 - Placement refuses setups it accepted before: an entry of a spelled home or program, or a searched directory, inside a writable root; an empty or relative search entry ahead of a command; and a writable root that is, lies below or holds a [protected directory](#protected-directories), also one of the default home when the selected home is elsewhere. The operator chooses a physical location, moves the link, removes the search entry or narrows the root. Links wholly outside every writable root stay accepted.
 - Staging refuses a shared directory that is, lies below, holds or shows a protected directory, and on Linux any mount point inside. A new JSON client file with other top-level settings refuses.
 - A private key or handle kept directly in a directory above the shared directory or a writable root, such as `$HOME`, is refused until it moves to a private directory of its own. Update the operator's own references and select the signer's new location explicitly. The profile is not edited.
+- On Linux, placement refuses a writable root that is or holds a mount of a filesystem holding anything compared, or lies in a second mount of one, under the [mount device rule](#mount-device-rule). A bind-mounted or separately mounted part of the root filesystem is such a mount, including a Btrfs subvolume. The operator unmounts it or uses a directory reached as the protected things are.
 - An earlier adoption is not rechecked by itself. Repeat the published adoption.
 - The procedure digest changes, so an installed copy of the procedure is renewed by the ordinary upgrade. No profile, mandate, envelope, ledger, template or CLI format changes, and no migration is needed.
 
@@ -627,7 +628,7 @@ The check runs once, before publication. A file placed at the name afterwards ou
 
 ## Residual correction interfaces
 
-These sections carry FR-013 to FR-018. Where they differ from an earlier section, they hold for the delivered revision. [Plan](../plan.md#residual-correction-on-the-merged-base)
+These sections carry FR-013 to FR-020. Where they differ from an earlier section, they hold for the delivered revision. [Plan](../plan.md#residual-correction-on-the-merged-base)
 
 ### Traversed entry rule
 
@@ -658,7 +659,7 @@ The kind is one of `hook` and `mcp`. Any other form, including the earlier `-- P
 
 To find a command, split `CLIENT_PATH` on `:` and take the directories in order. Every one up to the one that holds the command must be absolute, so an empty or relative entry ahead refuses. Walk the directory and command name together by the [traversed entry rule](#traversed-entry-rule), which refuses a missing directory or command that could be created in a writable root. The first directory holding a regular file with execute permission ends the search. Finding none refuses.
 
-The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Each root must also be [kept apart](#protected-directories) from every protected directory. On Linux every mount point that the mount table lists below a root must be kept apart in the same way, and an unreadable, empty or malformed table refuses. Every refusal is `adoption.placement.exposed`. The check reads metadata, link targets and the mount table, writes nothing and starts nothing.
+The existing refusals on resolved targets stay: each root is disjoint from the physical home, and no root holds the resolved executable or program. Each root must also be [kept apart](#protected-directories) from every protected directory. On Linux every mount point that the mount table lists below a root must be kept apart in the same way, the [mount device rule](#mount-device-rule) judges the mounts at, below and above each root, and an unreadable, empty or malformed table refuses. Every refusal is `adoption.placement.exposed`, and a refused mount point is also [named](#mount-device-rule). The check reads metadata, link targets and the mount table, writes nothing and starts nothing.
 
 The adopted text is unchanged: the hook command and template paths use the selected spelling.
 
@@ -683,10 +684,8 @@ The guidance keeps `PATH` and the `HANDFEST_` settings out of `settings.local.js
 
 - A change made after the check, including by another account. Repeat adoption after any change.
 - The saved client and settings files, such as `.claude/settings.json`, `.mcp.json` or a Codex configuration, and the directories that hold them. Placement does not examine them. A file in a writable root, as in a project that the agent can write, can be changed by the agent, which can replace the hook or server entry itself. Protect it with the client's permissions, or repeat adoption, which compares the saved entry again.
-- A writable root or mount that was not listed, and a mount that shows part of a listed root under another path.
-- A second hard link to a listed program placed inside a writable root.
 - The interpreter and shell that run the check.
-- What [stays unseen](#mounts-and-paths-that-stay-unseen) of mounts and private trees.
+- What [stays unseen](#mounts-and-paths-that-stay-unseen) of roots, mounts, links and private trees.
 - Programs it is not given: the client, the MCP upstream command, and system libraries and modules.
 - A search path or environment that the client changes after it starts, including from other settings files.
 - Other environment settings that make the shell or a program load further files, such as `BASH_ENV` or `LD_PRELOAD`. The hook starts `python3 -I`, which ignores Python's own variables.
@@ -702,7 +701,7 @@ One function in the adoption block computes what staging and placement keep away
 | Areas | The selected home and `$HOME/.handfest`. The `state`, `mandates`, `hooks`, `templates` and `public` entries of each of those homes. `$HOME/.config/systemd/user`. Each that exists is resolved physically, so a linked child stands for its target. |
 | Holders | For each listed private file, the physical directory of the name as listed and the directory of the file it resolves to. |
 | Files | Each listed private file, resolved. It must be one single regular file. |
-| Programs | The confirmed executable, resolved. Staging only. Placement has its own program rules. |
+| Programs | The confirmed executable, resolved. Staging only. Placement has its own program rules, and the [mount device rule](#mount-device-rule) judges mounts that show a program or its holder. |
 
 A name is absent only when its metadata says that it, or a directory on the way, does not exist. Any other failure refuses, and so does a dangling link.
 
@@ -713,7 +712,7 @@ Two identity sets follow.
 
 A directory is **kept apart** when its own identity is not in Above, and neither it nor any directory above it is in Inside. The first part refuses a directory that is, or holds, something protected. The second refuses a directory that is, or lies below, a home, a protected directory, anything in an area or the directory of a listed file. Staging applies this to the shared directory. Placement applies it to every writable root and, on Linux, to every mount point below one, directory or file. Higher directories above a listed file are not part of Inside, since they include the filesystem root.
 
-Identity, not the path, decides. A directory that a mount shows elsewhere therefore refuses with the identity of its source. No product setting names, adds or removes a protected directory.
+Identity, not the path, decides. A directory that a mount shows elsewhere therefore refuses with the identity of its source. A mount that shows something these sets do not name is judged, in placement, by the [mount device rule](#mount-device-rule). No product setting names, adds or removes a protected directory.
 
 ### Staging identity and mounts
 
@@ -722,30 +721,153 @@ Identity, not the path, decides. A directory that a mount shows elsewhere theref
 1. `adoption.staging.display`: the existing display rules.
 2. `adoption.staging.shared`: the shared directory resolves, is not `/` and is disjoint from the selected home and an existing default home, as today.
 3. `adoption.staging.private`: require at least one private file, build the two sets and require the shared directory to be kept apart.
-4. `adoption.staging.shared`: on Linux read `/proc/self/mountinfo` as bytes. An unreadable, empty or malformed table refuses. Take the fifth field of each line, decode its three-digit octal escapes, and refuse a point that begins with the shared directory's bytes and `/`.
+4. `adoption.staging.shared`: on Linux read the mount table with the [shared reader](#mount-device-rule). An unreadable, empty or malformed table refuses. Refuse a mount point that begins with the shared directory's bytes and `/`.
 5. Walk the directory. Each entry must not be a link and must be on the shared directory's device (`adoption.staging.shared`), and its identity must be in neither Above nor Inside (`adoption.staging.private`). Refuse before descending into it. A second hard link to a file of a home is refused here, because that file is Inside.
 
-One reader of the mount table serves this check and placement.
+One reader of the mount table serves this check and placement. Staging does not apply the mount device rule.
 
-The guide states that the check refuses: a shared directory that is, lies in, holds or shows a Handfest home, a `state`, `mandates`, `hooks`, `templates` or `public` directory of the selected or default home, the user unit directory or the directory of a listed private file; a directory inside an area shown as the shared directory or above it; a link or an entry on another device inside; an entry inside that is by identity something protected, anything in an area, or a listed file or a directory above one; on Linux every mount point the kernel's table lists inside; and names the approver cannot display safely. It states what [stays unseen](#mounts-and-paths-that-stay-unseen). The check sees this shell's mounts at this moment only and reads no private file. The guide asks the operator to keep each listed file in a private directory of its own.
+The guide states that the check refuses: a shared directory that is, lies in, holds or shows a Handfest home, a `state`, `mandates`, `hooks`, `templates` or `public` directory of the selected or default home, the user unit directory or the directory of a listed private file; a directory inside an area shown as the shared directory or above it; a link or an entry on another device inside; an entry inside that is by identity something protected, anything in an area, or a listed file or a directory above one; on Linux every mount point the kernel's table lists inside; and names the approver cannot display safely. For placement it states that the check refuses, on Linux, every mount at or below a writable root, and every mount above one that no compared path passes through, when it is of a filesystem that holds a home, a protected directory, a link on the way or a program, and that each such mount point is named. It states what [stays unseen](#mounts-and-paths-that-stay-unseen). The check sees this shell's mounts at this moment only and reads no private file. The guide asks the operator to keep each listed file in a private directory of its own.
 
 The product has no setting for the table path, the platform or an identity. Trials supply them by editing a disposable copy of the published block, and a real bind mount runs inside `unshare` where the host permits it.
 
+### Mount device rule
+
+This carries FR-019. An identity comparison finds a mount only when what it shows is something listed. A bind mount, a second mount of a disk or another Btrfs subvolume mount can show a directory that holds a listed thing, or a part of one, that no list names. Every mount of a filesystem keeps that filesystem's device, so placement also refuses by device. A system without a mount table does not run this rule.
+
+**Mount table.** One reader serves staging and placement. It reads `/proc/self/mountinfo` once, as bytes, and splits it at line feeds only. Each line has at least ten fields separated by spaces, with `-` among the seventh and later ones. The third field is the filesystem's device as `major:minor`. The fifth is the mount point, which after its three-digit octal escapes are decoded begins with `/`. One line has the mount point `/`. An unreadable or empty table, a line of another shape and a table without `/` refuse.
+
+**What is compared.** Placement already reads all of it:
+
+- the areas, holders and files of the [protected directories](#protected-directories), as resolved, with an absent area or default home resolved as far as it exists;
+- every entry below an area;
+- the holding directory and the entry of every step that each walk of the [placement interface](#placement-interface) yields, so links, link targets, parent components, missing search directories and the programs themselves.
+
+Two sets follow, with no further read of those entries:
+
+- **Guarded numbers:** the device number of each of them that exists. Every device number and identity that placement compares comes from the one identity helper.
+- **Guarded filesystems:** the third field of every table line whose mount point lies below an area, or is one of the compared paths or a directory above one. A compared path is that of an area, a holder, a file or a walk step, and a mount point of the second kind is one that a compared path passes through. Every such line is taken, hidden and overmounted ones included, so the filesystem of each compared thing is among them without asking which mount is on top. The table's line for `/` gives every path at least one such line, so no thing is left without a filesystem, and the root filesystem is always guarded.
+
+**Rule.** Writable roots are taken as resolved and compared with mount points by path bytes. A table line is judged when its mount point is a root, lies below a root, or is a directory above a root that no compared path passes through. A judged line refuses when its third field is a guarded filesystem, when `lstat` of its mount point gives a guarded number, or when that `lstat` fails.
+
+| Mount | Judged, and why |
+| --- | --- |
+| Below a root | Yes. FR-019. |
+| At a root | Yes. The root is the mount and can show a directory that holds a listed thing without matching it. Stricter than FR-019. |
+| Above a root, on no compared path | Yes. The root then lies in a second view of the filesystem, such as a Btrfs top-level mount or a second mount of a disk. Stricter than FR-019. |
+| Above a root, on a compared path | No. Listed things are reached through this same mount, so a root that holds one holds it by path, which the identity comparisons see. The mount of `/` is always one of these. |
+
+The two comparisons are one rule. The device number of the mount point is the ruling's wording. The third field also covers a filesystem that reports a number of its own for each subvolume, as Btrfs does, since each mount of it has the same third field.
+
+For the operator, a second mount of a disk that holds a home, a key or a trusted program, such as a project bind-mounted from that disk, can be no writable root, hold no writable root and lie in none. Use the directory through its original path or unmount the second mount. A filesystem that holds nothing compared stays accepted, also as a mount.
+
+**Identity comparisons.** Every mount point below a root must also still be kept apart. No comparison of mount points with program or link holders is added. An equal identity means an equal device number, so this rule already refuses every such mount point.
+
+**Refusal.** The first line is `adoption.placement.exposed`, followed by one line for each refused mount point, sorted by its bytes and named once:
+
+```text
+adoption.placement.exposed
+Mount point "/srv/agent/work/bin" must be unmounted or placed outside the writable root.
+```
+
+The point is the JSON string of the decoded bytes with every non-ASCII and control character escaped, so it cannot control the terminal. A mount point refused by identity is named the same way. These lines are made before any other placement refusal is raised, so no other refusal hides them. A table that cannot be read, and a refusal of a root or an entry alone, name no mount point. Nothing says what a mount shows or which compared thing matched.
+
+The check reads metadata, link targets and the table. It opens no private file, writes nothing and starts nothing. The table reader, the compared sets and the rule are separate functions within the house ceilings.
+
+### Closed table
+
+This carries FR-020. A row is a thing to keep from the agent. A column is the place where it turns up.
+
+| Row | The thing |
+| --- | --- |
+| Home | The selected home and an existing default one. |
+| Managed directory | `state`, `mandates`, `hooks`, `templates` and `public` of those homes. |
+| Other protected directory | The user unit directory and the directory of a listed private file. |
+| Listed private file | A listed private key or handle file. |
+| Link holder | The directory that holds a link on a route: that of the selected home as spelled or of a trusted executable. |
+| Program file | A trusted executable, resolved: the hook script, the confirmed CLI, `/bin/bash`, `python3`, `handfest-mcp` or the stated program. |
+| Program holder | The directory that holds a program file. |
+
+| Column | Place |
+| --- | --- |
+| S1 shared directory | The shared directory is the thing, shows it or a part of it, or is a directory above its physical path. |
+| S2 directory above it | A directory above the shared directory is the thing. |
+| S3 entry or mount inside it | An entry walked inside, or a mount point inside, is the thing or shows it, a part of it or a directory above it. |
+| P1 writable root | A writable root is the thing, shows it or a part of it, is a directory above its physical path, or holds it in a second view of its filesystem, through a mount at or above the root that no compared path passes through. |
+| P2 directory above a root | A directory above a writable root is the thing. |
+| P3 mount below a root | A mount point below a writable root shows the thing, a part of it or a directory above it. |
+
+A cell names the guards that refuse its case. Where it names none, or only some of the case, it says why the rest is not refused.
+
+| Code | Guard and identifier |
+| --- | --- |
+| H | The shared directory is disjoint from both homes, `adoption.staging.shared`. |
+| K | The shared directory is [kept apart](#protected-directories), `adoption.staging.private`. |
+| W | A walked entry matches no protected identity, `adoption.staging.private`. |
+| T | No mount point inside the shared directory, `adoption.staging.shared`. Linux only. |
+| L | No link inside the shared directory, `adoption.staging.shared`. |
+| B | A writable root is disjoint from the selected home, `adoption.placement.exposed`. |
+| G | No writable root holds a resolved program, `adoption.placement.exposed`. |
+| R | No writable root holds the directory of a [traversed entry](#traversed-entry-rule), `adoption.placement.exposed`. |
+| A | A writable root is kept apart, `adoption.placement.exposed`. |
+| M | A mount point below a root is kept apart, `adoption.placement.exposed`. Linux only. |
+| D | The [mount device rule](#mount-device-rule), `adoption.placement.exposed`. Linux only. |
+
+| Code | Not refused, and why |
+| --- | --- |
+| U1 | **Unseen.** Without a mount table the mount points below a root are not known, and placement walks no root. |
+| U2 | **Unseen.** Staging is given no program but the confirmed CLI. Placement judges the shared directory, which the guide has the operator list as a writable root. |
+| U3 | **Unseen.** A part of a listed file's directory that holds no listed file matches no identity, and no guard of this case looks at the view. |
+| U4 | **Unseen.** Without a mount table, a root that is a view holding the thing, while the root and the directories above it match nothing compared, is not known to be one. |
+| N | **Nothing gained.** Writing below a directory cannot replace an entry of a directory above it. |
+| X | **Cannot occur.** A file is never a directory above another. |
+
+**Linux**
+
+| Row | S1 shared directory | S2 directory above it | S3 entry or mount inside it | P1 writable root | P2 directory above a root | P3 mount below a root |
+| --- | --- | --- | --- | --- | --- | --- |
+| Home | H, K | H, K | W, T | B, A, D | B, A | M, D |
+| Managed directory | K | K | W, T | A, D | A | M, D |
+| Other protected directory | K; U3 for a view of a part | K | W, T | A, D | A | M, D |
+| Listed private file | K | X | W, T | A, D | X | M, D |
+| Link holder | L | N | T, L | R, D | N | D |
+| Program file | K for the CLI; U2 | X | W, T for the CLI; T for a mount, U2 for an entry | G, R, D | X | D |
+| Program holder | K for the CLI's; U2 | N | W, T for the CLI's; T for a mount, U2 for a directory | G, R, D | N | D |
+
+**Without a mount table**, as on macOS
+
+| Row | S1 shared directory | S2 directory above it | S3 entry or mount inside it | P1 writable root | P2 directory above a root | P3 mount below a root |
+| --- | --- | --- | --- | --- | --- | --- |
+| Home | H, K | H, K | W | B, A; U4 | B, A | U1 |
+| Managed directory | K | K | W | A; U4 | A | U1 |
+| Other protected directory | K; U3 for a view of a part | K | W; U3 for a view of a part | A; U3 for a view of a part; U4 | A | U1 |
+| Listed private file | K | X | W | A; U4 | X | U1 |
+| Link holder | L | N | L | R; U4 | N | U1 |
+| Program file | K for the CLI; U2 | X | W for the CLI; U2 | G, R; U4 | X | U1 |
+| Program holder | K for the CLI's; U2 | N | W for the CLI's; U2 | G, R; U4 | N | U1 |
+
+On Linux a view of a part of a listed file's directory is refused as a mount inside the shared directory (T) and, by D, as or below a writable root. Only as the shared directory itself is it unseen. A writable root can never be a file, so a cell of P1 for a file speaks of the directories that hold or show it.
+
+A link holder that the shared directory is or holds has its link among the walked entries, so L refuses it. B overlaps A for the selected home, and G overlaps R. Both are existing refusals that stay.
+
 ### Mounts and paths that stay unseen
 
-The guide lists these beside both checks and claims nothing about them.
+The guide lists these beside both checks and claims nothing about them. U1 to U4 are the unseen cells of the [closed table](#closed-table). V1 to V7 are limits that its rows and columns cannot express, and they hold in every cell.
 
-| Unseen | Staging | Placement |
-| --- | --- | --- |
-| A mount or directory made after the check, and a mount that only another mount namespace sees, such as a container or sandbox that the client starts. | Yes | Yes |
-| A Handfest home other than the selected one and an existing default one. | Yes | Yes |
-| A part of a private tree that the list does not reach: a directory or file that is no listed file, no directory holding one and no directory above one. A mount of another subdirectory of a key directory is accepted. | Yes | Yes |
-| Directories the check is not told about: that of a saved client or settings file, of temporary working copies and of a key that was not listed. Listing a private client configuration makes its directory a holder. | Yes | Yes |
-| A filesystem that shows the same files under other identities, such as a FUSE or network mount of a home, when the shared directory, a writable root or a directory above one is that mount. | Yes | Yes |
-| Without a mount table, as on macOS: a mount inside that shows nothing of the two identity sets. | Inside the shared directory | Any mount inside a writable root, since placement does not walk roots |
-| A writable root that holds the source of a mount which a home or private directory shows, without being that source or lying below it. | No, the walk meets the source | Yes |
-| A second hard link, inside a writable root, to a file of a home or to a listed program. | Only for a program other than the confirmed executable | Yes |
-| A writable root or mount that was not listed. Mount points below a listed root are compared on Linux only. | Not applicable | Yes |
+| Limit | What the check does not see | Staging | Placement |
+| --- | --- | --- | --- |
+| U1 | Without a mount table, as on macOS: a mount below a writable root. | Not applicable | Yes |
+| U2 | A program other than the confirmed CLI, or the directory that holds it, as the shared directory or as an entry inside it that is no mount point. Placement refuses the shared directory only when it is listed as a writable root. | Yes | No |
+| U3 | A view of a part of the directory of a listed file that holds no listed file, as the shared directory. Without a mount table also inside it and as a writable root. | Yes | Without a mount table |
+| U4 | Without a mount table: a writable root that is another view holding something listed above, without matching it. | Not applicable | Yes |
+| V1 | A change made after the check, including by another account, and a mount that only another mount namespace sees, such as that of a container or sandbox that the client starts. | Yes | Yes |
+| V2 | A view that keeps neither identity nor device, such as an overlay, FUSE or network mount of a home, a private directory or a program. | Yes | Yes |
+| V3 | A writable root or mount that was not listed, and a mount that shows part of a listed root under another path. | Not applicable | Yes |
+| V4 | A writable root that holds the source of a mount through which a home, private directory, link or program is reached, without being that source or lying below it, where the root is an ordinary directory of a filesystem that a compared path passes through. | Only where the source holds a program other than the confirmed CLI. The walk meets every other listed source by identity and every link | Yes |
+| V5 | A second hard link, inside a writable root, to a file of a home, a listed file or a program. Inside the shared directory, one to a program other than the confirmed CLI. | For such a program only | Yes |
+| V6 | A Handfest home other than the selected one and an existing default one, and a directory the check is not told about: that of a saved client or settings file, of temporary working copies or of a key that was not listed. Listing a private client configuration makes its directory protected. | Yes | Yes |
+| V7 | A link inside a writable root in the directory part of a route other than those of the selected home and the programs, such as a default home, user unit directory or listed file reached through one. The check compares where it ends. | No, staging refuses every link inside the shared directory | Yes |
+
+The guide also says what a refused filesystem means for a root: the [mount device rule](#mount-device-rule) refuses a second mount of the disk even where it shows nothing protected.
 
 ### Joined revocation blocks
 

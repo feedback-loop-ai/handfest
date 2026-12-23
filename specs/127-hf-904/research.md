@@ -128,7 +128,7 @@ These decisions serve the nine [findings of the review at `3bcc72d`](spec.md#fin
 | Identity comparison only | Portable. It misses a mount inside the shared directory of a directory that matches nothing. |
 | Mount table only | Misses a private file or home that is the shared directory's own entry under another name, and does nothing outside Linux. |
 | Refuse staging on systems without a mount table | Closes the gap outright and removes a supported platform. The requirement asks for refusal where mounts can be detected and a plain statement where they cannot. |
-| Leave mounts below a writable root to the operator's list alone | The guide already asks for every mount. The table is at hand for staging, so placement compares those points too, at the cost of one more row of trials. It refuses a point it cannot inspect. |
+| Leave mounts below a writable root to the operator's list alone | The guide already asks for every mount. The table is at hand for staging, so placement compares those points too, at the cost of one more row of trials. It refuses a point it cannot inspect. The [mount device rule](#mount-device-rule-decision) now judges them by filesystem as well. |
 
 **Other directories the guide protects.** Design read the guide, the plugin READMEs and the adoption block for further ones.
 
@@ -167,3 +167,28 @@ The observations on the merged tree are recorded with each [integration recheck]
 - A scratch prototype of the two identity sets, not product code, refused supplied identities of each managed and `public` directory, both homes, the unit directory, a key directory and a deeper `mandates` directory in the shared directory, above it, inside it and as a writable root. It also refused a hard link to a ledger, a linked `hooks` target and a shared directory holding the program. It accepted an ordinary directory and root. The prototype and its output are untracked under `.brokkr/state/hf904/design-8759012e/`.
 - This sandbox has a real bind mount of `/usr/bin` at `/bin` with one identity for both. With `/usr` taken as the home, the home overlap rule alone accepted `/bin`, and the protected directory rule with `/usr/bin` protected refused it. No Handfest home was mounted.
 - `unshare --map-root-user --mount` fails here, so design made no mount of its own. Design ran no new reproduction of the placement or revocation findings and no trial of a product block.
+
+## Mount device rule decision
+
+This corrects the [finding of the plan check at `678c726`](spec.md#findings-of-the-plan-check-at-678c726). Placement compared mount points with a list of identities, and three checks in a row found a mount that no listed identity matched. The device of a filesystem needs no list of places. Refuse, on Linux, every mount at or below a writable root, and every mount above one that no compared path passes through, when it is of a filesystem that holds anything compared, told by the mount table's third field and by the mount point's device number. [Rule](contracts/README.md#mount-device-rule)
+
+The important tradeoff is refusing harmless mounts to close the class. A project bind-mounted from the disk that holds the home shows nothing protected and is refused. On the other side the rule reads two fields, takes no new input and does not depend on knowing which directory a mount shows.
+
+| Alternative | Tradeoff |
+| --- | --- |
+| Add program holders, program files and link holders to the identity comparisons of mount points | The smallest change. It closes the reported route only. A mount of a subdirectory, a subvolume top or anything listed later needs another identity. The operator ruled for the class. |
+| Compare only the mount point's device number | The ruled wording. Btrfs reports a number for each subvolume, so a second mount of its top would pass. |
+| Compare only the table's third field | It covers the number on ordinary filesystems, but drops the comparison the ruling names. The mount point is inspected anyway, so keeping both costs one test and one trial. |
+| Judge only mounts below a root, and name a root that is or lies in a second mount as unseen | The ruled minimum, and fewer refusals. It leaves a writable root that can change the home through a mount no identity matches, which is the class being closed. |
+| Refuse every guarded mount above a root, without the exemption for compared paths | Shorter to state. The mount of `/` is above every root, so every root would refuse. |
+| Refuse every mount below a root, whatever its device | Simplest. It refuses a separate data or cache disk mounted in a project, which gives no access to anything protected. |
+| Map each protected thing and root to its place inside the filesystem by the table's fourth field | More precise, and it would see a root holding the source of a mount. It accepts mounts that the ruled rule refuses, so it could only be added to it, and it needs the mount that is on top at each path. Not adopted. The source case stays listed. |
+| Read each compared item's mount ID from `/proc/self/fdinfo` | Exact under overmounts. It needs an `O_PATH` open of every compared item, the reserved record included, and more code. Taking every mount on the way is a superset by construction and can only add refusals. |
+| Apply the rule to the staging shared directory too | Staging walks the whole shared directory and refuses every mount inside it, and placement judges the directory as a writable root. The one staging cell it would add, a shared directory that is itself a view of part of a key directory, is named as unseen. The finding is placement's. |
+
+No comparison of mount points with program or link holders is added beside the rule. An equal identity is an equal device number, so such a comparison could not refuse anything the rule accepts.
+
+**The closed table.** It lives in the contract, once. The trials hold its refusing cells as cases, so a cell without a trial is visible. Writing it out found one more fact and no new guard: staging already refuses a shared directory that is or holds the directory of a link on a route, because its walk refuses every link.
+
+Design observed the rule with a scratch prototype, not product code, in `.brokkr/state/hf904/design-fbe75216/`, against this sandbox's real mount table of 43 lines and supplied lines appended to it. It accepted an ordinary root, refused the reported `work/bin` case by each comparison alone, refused a listed point that does not exist, refused the real second mount of `/usr/bin` at `/bin` and the real mount point `/tmp` as roots, and refused a root inside the worktree mount only while no compared path passed through that mount. `/bin` and `/tmp` being mounts here is why trials of other rules substitute the table. No mount was made and no published block was run.
+

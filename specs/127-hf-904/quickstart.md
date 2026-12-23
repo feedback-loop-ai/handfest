@@ -557,7 +557,7 @@ Feed the exact captured vectors, including the program name, into the real `Cli:
 
 ## Residual correction proof
 
-These trials supply SC-011 to SC-019, with the four findings of the plan check at `df7b22a`, against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
+These trials supply SC-011 to SC-021, with the four findings of the plan check at `df7b22a` and the one of the check at `678c726`, against the [residual correction interfaces](contracts/README.md#residual-correction-interfaces). All run offline on disposable homes with synthetic profiles and generated software keys, the published blocks byte for byte, and stub clients, signers and CLIs that record each call. No trial starts a harness, a real service or a live action. A control that cannot run prints not run with its reason, and is not evidence.
 
 A removed guard means one change in a disposable copy of the published block or script, asserted to apply exactly once. The trial must then fail on the named observation, and pass again with the copy restored.
 
@@ -627,7 +627,7 @@ Each case starts from a passing adoption with every link and search directory ou
 | `/bin/bash` under a declared root | Run | Not applicable | Not applicable |
 | Control: link whose entry and whole route lie outside every root | Accepted | Accepted | Accepted |
 
-For `/bin/bash`, declare its directory writable and pass a `CLIENT_PATH` holding a stand-in `python3` elsewhere, so no other walked entry can cause the refusal. Also require refusal for the earlier `-- PROGRAM` form, an unknown kind, no command on the search path and a stated program that is a different file from the one found. For the linked home, repeat the review's reproduction: the refused adoption leaves no hook command that a replaced link could redirect.
+Every row that is not about a mount runs with the table [substituted](#mount-device-trials) by one that holds only the host's line for `/`, so that a mount of the host cannot refuse in place of the guard under test. The accepted controls also run with the real table. For `/bin/bash`, declare its directory writable and pass a `CLIENT_PATH` holding a stand-in `python3` elsewhere, so no other walked entry can cause the refusal. Also require refusal for the earlier `-- PROGRAM` form, an unknown kind, no command on the search path and a stated program that is a different file from the one found. For the linked home, repeat the review's reproduction: the refused adoption leaves no hook command that a replaced link could redirect.
 
 Removed guards, each breaking its own rows:
 
@@ -687,11 +687,11 @@ Further rows, without a supplied identity:
 | Default home, unit directory and `public` all absent | Ordinary directories accepted |
 | The metadata of a home or area cannot be read, or a subdirectory of an area cannot be listed | Refused |
 | Placement with an empty private file list, a missing listed file or a call without the second `--` | `adoption.placement.exposed` |
-| A supplied mount table lists a point below a writable root whose supplied identity is a protected one, as a directory and as a file | `adoption.placement.exposed` |
-| A supplied table lists an ordinary point below a writable root | Accepted |
+| A supplied mount table lists a point below a writable root whose supplied identity is a protected one, as a directory and as a file | `adoption.placement.exposed`, naming the point, also with the mount device rule removed from the copy |
+| A supplied table lists a point below a writable root on a filesystem and device number that nothing compared has | Accepted |
 | The table is missing, empty or has a short line in placement | `adoption.placement.exposed` |
 
-Removed guards, each breaking its own rows: the areas walk (the mandates subdirectory and hard link rows are accepted), the managed names (the linked `hooks` row), the user unit directory, the default home, the holders, the holder of the listed name alone, the confirmed executable, the Above comparison of the shared directory or root, the Inside comparison of the directories above it, the walked entry comparison, the empty list refusal and the mount points below roots. Removing the areas walk and the managed names together must accept the `state`, `mandates`, `hooks`, `templates` and `public` rows of a fixture without links. That one paired change is recorded because either of the two alone already refuses an unlinked managed directory.
+Removed guards, each breaking its own rows: the areas walk (the mandates subdirectory and hard link rows are accepted), the managed names (the linked `hooks` row), the user unit directory, the default home, the holders, the holder of the listed name alone, the confirmed executable, the Above comparison of the shared directory or root, the Inside comparison of the directories above it, the walked entry comparison, the empty list refusal and the identity comparison of mount points below roots, which runs with the mount device rule removed from the copy. Removing the areas walk and the managed names together must accept the `state`, `mandates`, `hooks`, `templates` and `public` rows of a fixture without links. That one paired change is recorded because either of the two alone already refuses an unlinked managed directory.
 
 Run the sandbox's own bind mount as an extra observation where one exists: require two different paths with one identity, list the one as protected and require the other refused. Report it as not run where the host has none.
 
@@ -706,11 +706,46 @@ The fixtures at the starting commit keep the signer file and the agent file dire
 | Every row of the [protected directory trials](#protected-directory-trials) | As listed there, then success restored |
 | A supplied mount table lists a point inside, including an escaped name with a space | `adoption.staging.shared`, then success restored |
 | The table lists the shared directory itself or a sibling sharing its text prefix | Accepted when its identities are ordinary |
-| The table is missing, empty or has a short line | `adoption.staging.shared` |
+| The table is missing, empty, has a short line or lacks the line of `/` | `adoption.staging.shared` |
 | The platform is substituted | The table is not read and the identity cases still refuse |
 | A real `mount --bind` under `unshare --map-root-user --mount`: a private directory inside the shared directory, and the `state` and `mandates` directory of a fixture home as the shared directory itself | Refused by the unmodified block, or not run where the host forbids the namespace |
 
 Supply the table by substituting its path in a disposable copy. Removing the mount check inside the shared directory must fail its row. Compare the guide's staging sentence and its [list of unseen mounts](contracts/README.md#mounts-and-paths-that-stay-unseen) with these observations. For each unseen row that a fixture can build, record that the check accepts it, so the list is proven and not overstated. The design sandbox refused `unshare`, so the real mounts are expected to be not run there.
+
+### Mount device trials
+
+These bind the [mount device rule](contracts/README.md#mount-device-rule) (SC-020). Run the published adoption blocks for the hook and for the template clients. Substitute the table path in a disposable copy with a file that holds the host's table and the supplied lines. Supply a device number or identity by overriding `ident` in the copy. The writable root `work` holds ordinary directories and files that serve as mount points.
+
+Every refusal prints `adoption.placement.exposed` and one line that names exactly the refused point, with zero edits, exports and client starts, and the adoption succeeds once the input is restored.
+
+| Trial | Supplied | Removal that must accept it |
+| --- | --- | --- |
+| Reported case: the directory of `HANDFEST_BIN` at `work/bin` | A line for `work/bin` on the fixture's filesystem, and the identity of that directory | The rule |
+| The same for the directory of `handfest-mcp`, of `python3` and of a link on the home's route, and a program file as the mount point | As above | The rule |
+| One per member: the selected home, the default home, a protected directory, a traversed entry, the holder of a traversed entry, a trusted executable and its holder | The member gets a device number and a filesystem of its own, by override and by a line at its path. The mount point gets both and an identity that matches nothing | The rule |
+| One per source of the compared things: an area with the entries below it, a listed file's directory and the file, a walk step, and a line below an area that no entry shows | A member that only this source holds, as above | That source |
+| Device number only | A line with a filesystem that nothing compared has, and the mount point's own guarded number | The number comparison |
+| Filesystem only, as for another subvolume | A guarded filesystem in the line, and a device number for the mount point that nothing compared has | The filesystem comparison |
+| Root that is a mount point | A line for `work` with a guarded filesystem | The clause for mounts at a root |
+| Root inside a second view | A line for a directory above `work` that no compared path passes through | The clause for mounts above a root |
+
+Controls, each accepted: a mount point below, at and above `work` with a filesystem and device number that nothing compared has, and a mount above `work` that compared paths pass through, on a guarded filesystem. The first is the control of SC-020. Removing the exemption for compared paths must refuse the last one.
+
+Further refusals: a table that is missing, empty, holds a short line or lacks the line of `/` names no point. A listed point below a root that does not exist is refused and named. A point holding an escape byte is printed as `\u001b` with no raw control byte on standard error. Two refused points are both named, once each, in byte order. A point refused by identity is still named when a root is refused in the same run.
+
+With the platform substituted the table is not read and the reported case is accepted, which is the unseen cell U1.
+
+Run the reported case, and a root that is a bind mount of an ordinary directory, with a real `mount --bind` under `unshare --map-root-user --mount` and the unmodified blocks. Report them as not run where the host forbids the namespace. A second mount that the host already has, such as a sandbox's, may be declared a root as an extra observation. It is no evidence for the reported case.
+
+### Closed table trials
+
+These bind the [closed table](contracts/README.md#closed-table) (SC-021). `plugins/tests/test-operator-placement.py` holds one case for every refusing cell of both tables, keyed by platform, row and column. The evidence record compares those keys with the contract's cells and requires none without a case.
+
+Build each case by supplied identity, device or table so that only the guards its cell names can refuse it. Require the identifier of the refusing guard, then remove the named guards in a disposable copy and require acceptance. A case without a mount table substitutes the platform.
+
+Each guard K, W, T, L, R, A and D also has one trial that only it refuses, and removing it alone accepts that trial. The other guards overlap another one. K refuses whatever H refuses under another identifier, so removing H fails the H trial on its identifier. B is removed together with A, G with R, and the M trial runs with D removed. Each such pair is recorded.
+
+For each unseen code U1 to U4 and each limit V1 to V7 of the [unseen list](contracts/README.md#mounts-and-paths-that-stay-unseen) that a fixture can build, run it and require acceptance, so that the list is shown and not overstated. A change after the check and another mount namespace need no case. Run an accepted control for each N cell. Then compare the guide's list with the unseen codes and limits in both directions. No case may be missing, and no sentence of the guide or a README may claim a refusal that no cell makes.
 
 ### Revocation, comparison and loading trials
 
@@ -765,6 +800,7 @@ Require no output from the link check and at most 800 lines. Line fragments are 
 
 Keep the record at `.brokkr/state/hf904/residual/EVIDENCE.md`, untracked, with the outputs beside it and their digests in `SHA256SUMS`. It names the delivered revision, the tools and their versions, and each command with its status. It holds:
 
+- one entry for the [finding of the plan check at `678c726`](spec.md#findings-of-the-plan-check-at-678c726), with the mount device trials, the closed table trials, their removed guards, the real mount or its not-run reason and the comparison of the case keys and the guide's list with the table;
 - one entry for each of the four [findings of the plan check at `df7b22a`](spec.md#findings-of-the-plan-check-at-df7b22a) and for each of the nine [findings of the review at `3bcc72d`](spec.md#findings-of-the-review-at-3bcc72d), with the trial, the removed guard, the restored result and what stays unseen. The stale manifest count is a text correction and names the changed sentence;
 - one entry for each of the twelve [findings of the review at `df3a162`](spec.md#findings-of-the-review-at-df3a162), naming its confirming trial and that trial's module after the split, and the earlier entries listed under [delivery evidence](#delivery-evidence);
 - the split comparison, its reviewed listing and its three removal proofs;
