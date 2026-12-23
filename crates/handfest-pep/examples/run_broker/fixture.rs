@@ -2,7 +2,6 @@
 //!
 //! The keys are fixed and protect nothing. No name here is one of a real broker, host or run.
 
-use std::fmt::Write;
 use std::sync::Arc;
 
 use handfest_anchors::{Ed25519Keypair, SignedMandate};
@@ -89,21 +88,18 @@ pub(crate) fn grant(
     hops: u32,
     terms: &str,
 ) -> Setup<SignedMandate> {
-    let mut words = format!("HANDFEST v1\nPROFILE {revision}\n");
-    if let Some(parent) = parent {
+    let parent = parent.map_or_else(String::new, |parent| {
         let id = MandateId::sha256(parent.canonical_words.as_bytes());
-        writeln!(words, "PARENT {id}")?;
-    }
-    for (side, party) in [("FROM", from), ("TO", to)] {
-        let Party { kind, name, .. } = party;
-        writeln!(
-            words,
-            "{side} {kind} \"{name}\" (key: {})",
-            party.key().key_id()
-        )?;
-    }
+        format!("PARENT {id}\n")
+    });
+    let [from_line, to_line] = [from, to].map(|party| {
+        let key = party.key().key_id();
+        format!("{} \"{}\" (key: {key})", party.kind, party.name)
+    });
     let unit = if hops == 1 { "hop" } else { "hops" };
-    write!(words, "DELEGATION max {hops} {unit}\n{terms}\n")?;
+    let words = format!(
+        "HANDFEST v1\nPROFILE {revision}\n{parent}FROM {from_line}\nTO {to_line}\nDELEGATION max {hops} {unit}\n{terms}\n"
+    );
     let signed = from
         .key()
         .sign_mandate(&words, "local-ed25519", VALID_FROM, VALID_UNTIL)?;
