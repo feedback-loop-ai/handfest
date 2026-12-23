@@ -117,7 +117,7 @@ Adapted from Table 1 of the paper and expanded for `main` (`0be4a67`):
 
 ## 4. Explicit Non-Goals & Remaining Assumptions
 
-Several limitations noted in the paper (`344df89`) have since been implemented on `main` (`0be4a67`): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
+Several limitations noted in the paper (`344df89`) have since been implemented on `main` (at `0be4a67`, and the operator trust policy after it): hardware-backed YubiKey trust anchors (`ssh-sk-ed25519`, `ssh-sk-p256`, `fido2-ed25519`, `openpgp-ed25519`, `piv-ed25519`), out-of-band WYSIWYS approval (`handfest-approver`), cryptographic revocation (`HANDFEST REVOKE v1`), CLI and HTTP PEPs (`handfest-exec`, `handfest-http`), optional external checkpoint witnessing (`CheckpointWitness` / `witness-ots`), and declarative harness plugins (`plugins/`).
 
 The following boundaries remain **explicit non-goals or open assumptions**:
 * **Popup confirmation (HF-907).** The trust placed in the confirmation path assumes that an approval reflects the principal's answer. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request. [HF-907](../backlog/stories/HF-907.md) tracks the correction.

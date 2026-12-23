@@ -209,7 +209,13 @@ What else changed between those two main revisions, for the artifacts that state
 
 ## Unmerged work
 
-None of these is merged. Each statement below assumes its absence. Recheck the named items when one of them is merged into the delivery parent.
+Each statement below assumes the story's absence. Recheck the named items when one of them is merged into the delivery parent.
+
+HF-101, HF-106 and HF-909 have merged since, in main `096e08746ea79b0a279100f48628b1ef6c7570bf`, which `86442f6` brings in. Their rows were rechecked on that tree:
+
+- **HF-909** adds two tests and changes no verifier, so the scheme matrix stands. The inventory grew by those tests alone.
+- **HF-106** replaces no verifier. The fixture digest and the line links hold. Its review packet lists `Cargo.lock`, `gate.rs` and `lib.rs`, which this change edits. The packet stays valid at its own commit and is reissued once before the v0.1 rehearsal. The decision record's sentence that no production code calls `satisfies` is corrected then too.
+- **HF-101** moved statements in four documents. The merge joined them, one row of `docs/status.md`, three revision notes and one check of the [quickstart](quickstart.md) were corrected after the landing review.
 
 | Story | What depends on it | If it lands first |
 | --- | --- | --- |

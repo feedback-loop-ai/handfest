@@ -962,6 +962,19 @@ fn hf108_discovery_grant_kind() {
     ));
 }
 
+/// Only the last grant's patterns decide which resources a call could still reach.
+#[test]
+fn hf108_discovery_reads_leaf_patterns() {
+    let grants = |on| chain_of(ActorKind::Human, &[BOB, CAROL], &[("repo", on)]);
+    let (wide, narrow) = (grants("*"), grants("acme/*"));
+    let narrowed = [wide[0].clone(), narrow[1].clone()];
+    let binding = bind(&[owned("other/*", BOB)]);
+    assert!(binding.forecloses(&narrowed, MERGE, "repo", None));
+    assert!(!binding.forecloses(&wide, MERGE, "repo", None));
+    let binding = bind(&[owned("acme/*", BOB)]);
+    assert!(!binding.forecloses(&narrowed, MERGE, "repo", None));
+}
+
 #[test]
 fn hf108_discovery_empty_chain() {
     let binding = bind(&[owned("*", BOB)]);

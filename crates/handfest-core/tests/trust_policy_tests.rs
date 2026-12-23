@@ -327,6 +327,33 @@ fn hf108_duplicate_entries_refused() {
     load(&tenants).unwrap();
 }
 
+/// Lists and rules as long as the size limit allows load, and a repeated entry at their end is
+/// still found.
+#[test]
+fn hf108_full_size_document_checked_for_duplicates() {
+    let mut long = single();
+    let actions = (0..80_000).map(|n| format!("a{n}"));
+    long["rules"][0]["actions"] = actions.collect::<Vec<_>>().into();
+    load(&long).unwrap();
+    let list = long["rules"][0]["actions"].as_array_mut().unwrap();
+    list.push(json!("a79999"));
+    assert_eq!(refusal(&long), duplicate("rule 0", "actions"));
+
+    let mut many = single();
+    let rule = many["rules"][0].clone();
+    let rules = many["rules"].as_array_mut().unwrap();
+    for n in 1..2_000 {
+        let mut other = rule.clone();
+        other["actions"] = json!([format!("a{n}"), "b"]);
+        rules.push(other);
+    }
+    load(&many).unwrap();
+    let mut reordered = many["rules"][1_999].clone();
+    reordered["actions"].as_array_mut().unwrap().reverse();
+    many["rules"].as_array_mut().unwrap().push(reordered);
+    assert_eq!(refusal(&many), duplicate("rule 2000", "rules"));
+}
+
 #[test]
 fn hf108_invalid_values_refused() {
     let object = "expected a JSON object";

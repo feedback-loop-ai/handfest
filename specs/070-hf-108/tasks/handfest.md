@@ -45,7 +45,13 @@ A requirement difference returns to specification. A path or interface differenc
 
 ### Unmerged work
 
-HF-101, HF-103, HF-106, HF-110, HF-201, HF-902, HF-903, HF-904, HF-907, HF-909 and HF-910 are not merged. The tasks assume their absence. When one reaches the delivery parent, recheck what its row names before going on. The [design plan](../plan.md#unmerged-work) gives the reasons.
+HF-103, HF-110, HF-201, HF-902, HF-903, HF-904, HF-907 and HF-910 are not merged. The tasks assume their absence. When one reaches the delivery parent, recheck what its row names before going on. The [design plan](../plan.md#unmerged-work) gives the reasons.
+
+HF-101, HF-106 and HF-909 have merged since, in main `096e08746ea79b0a279100f48628b1ef6c7570bf`, which `86442f6` brings in. Their rows were rechecked on that tree:
+
+- **HF-909** adds two tests and changes no verifier, so the scheme matrix stands. The inventory grew by those tests alone.
+- **HF-106** replaces no verifier. The fixture digest and the line links hold. Its review packet lists `Cargo.lock`, `gate.rs` and `lib.rs`, which this change edits. The packet stays valid at its own commit and is reissued once before the v0.1 rehearsal. The decision record's sentence that no production code calls `satisfies` is corrected then too.
+- **HF-101** moved statements in four documents. The merge joined them, one row of `docs/status.md`, three revision notes and one check of the [quickstart](../quickstart.md) were corrected after the landing review.
 
 | Story | Tasks and statements that depend on it | If it lands first |
 | --- | --- | --- |

@@ -41,7 +41,7 @@ impl fmt::Display for TrustPolicyId {
 }
 
 /// Operator-chosen tenant name (`[A-Za-z0-9][A-Za-z0-9._-]{0,127}`), compared byte for byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TenantId(String);
 
 impl TenantId {
@@ -71,7 +71,7 @@ enum Tenancy {
     Multi,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum HopSelector {
     Root,
     Leaf,
@@ -89,7 +89,7 @@ impl HopSelector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct HopRequirement {
     evidence: EvidenceRequirement,
     hop: HopSelector,

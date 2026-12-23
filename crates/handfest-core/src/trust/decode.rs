@@ -1,6 +1,6 @@
 //! Strict decoding of `handfest.trust-policy/v1` documents.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -38,12 +38,13 @@ pub(super) fn decode_policy(bytes: &[u8]) -> Result<(Tenancy, Vec<TrustRule>), T
     };
 
     let mut rules: Vec<TrustRule> = Vec::new();
+    let mut seen = BTreeSet::new();
     for (index, value) in expect_array(document, DOCUMENT, "rules")?
         .iter()
         .enumerate()
     {
         let rule = decode_rule(index, value, tenancy)?;
-        if rules.iter().any(|earlier| is_identical(earlier, &rule)) {
+        if !seen.insert(identity(&rule)) {
             return Err(TrustPolicyError::Duplicate {
                 path: rule_path(index),
                 field: "rules",
@@ -61,18 +62,24 @@ fn rule_path(index: usize) -> String {
     format!("rule {index}")
 }
 
-/// Rules are identical when they differ at most in the order of their lists.
-fn is_identical(a: &TrustRule, b: &TrustRule) -> bool {
-    a.tenant == b.tenant
-        && a.resource == b.resource
-        && same_entries(&a.actions, &b.actions)
-        && same_entries(&a.owners, &b.owners)
-        && same_entries(&a.require, &b.require)
-}
+/// What makes a rule the same rule: every field, with each list as a set.
+type RuleIdentity = (
+    Option<TenantId>,
+    ResourceSel,
+    BTreeSet<ActionPat>,
+    BTreeSet<KeyId>,
+    BTreeSet<HopRequirement>,
+);
 
-/// Compares two lists, neither of which repeats an entry, as sets.
-fn same_entries<T: PartialEq>(a: &[T], b: &[T]) -> bool {
-    a.len() == b.len() && a.iter().all(|entry| b.contains(entry))
+/// Rules are identical when they differ at most in the order of their lists.
+fn identity(rule: &TrustRule) -> RuleIdentity {
+    (
+        rule.tenant.clone(),
+        rule.resource.clone(),
+        rule.actions.iter().cloned().collect(),
+        rule.owners.iter().cloned().collect(),
+        rule.require.iter().copied().collect(),
+    )
 }
 
 fn decode_rule(
@@ -166,16 +173,17 @@ fn decode_requirement(value: &ExactJson, path: &str) -> Result<HopRequirement, T
     Ok(HopRequirement { evidence, hop })
 }
 
-fn decode_list<T: PartialEq>(
+fn decode_list<T: Clone + Ord>(
     object: &Object,
     path: &str,
     field: &'static str,
     decode: impl Fn(usize, &ExactJson) -> Result<T, TrustPolicyError>,
 ) -> Result<Vec<T>, TrustPolicyError> {
     let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
     for (position, value) in expect_array(object, path, field)?.iter().enumerate() {
         let entry = decode(position, value)?;
-        if entries.contains(&entry) {
+        if !seen.insert(entry.clone()) {
             return Err(TrustPolicyError::Duplicate {
                 path: path.to_string(),
                 field,

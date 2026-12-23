@@ -107,3 +107,13 @@ The policy call of the witnessed ledger uses another inner method, so it needs t
 | Move the validation into `SqliteLedger` | Checkpoint policy and sidecar storage belong to the decorator. The inner ledger would have to know about witnessing |
 
 The tradeoff of the chosen option is a small edit to a shipped witnessed path, which the existing rollback tests cover, and tests of its own for the policy call.
+
+### Choices added after the landing review at 86442f6
+
+The duplicate check compared every list entry and every rule with all earlier ones. A policy of about 90,000 actions, within the size limit, took about 31 seconds to load, on every command.
+
+| Option | Consequence |
+| --- | --- |
+| **Chosen: ordered sets of the decoded values** | Same refusals, same order of refusals, no new limit. The four small types gain or already have a total order. The list and the rules are held twice while the file loads |
+| A limit on the number of entries | Simple, but refuses files that load today and adds a number to explain |
+| Compare the JSON text of the entries | Two spellings of one value would pass as different, if a type ever accepts them |

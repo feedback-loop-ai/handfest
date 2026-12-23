@@ -1,6 +1,6 @@
 # Handfest Status Matrix
 
-This inventory covers the nine-crate workspace at `0be4a67`. The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
+This inventory covers the nine-crate workspace at `0be4a67`, with the operator trust policy added since (HF-108). The [product brief](product-brief.md) puts it in context with open limits, gaps and milestones. The [first manuscript](paper/handfest-ricardian-mandates.pdf) describes the earlier five-crate milestone at `344df89`. See [Research](../README.md#research) for both manuscripts and their arXiv status.
 
 ---
 
@@ -63,7 +63,7 @@ This inventory covers the nine-crate workspace at `0be4a67`. The [product brief]
 | OpenTimestamps adapter (`--features witness-ots`) | **Working today** | `--witness ots` on `check`/`revoke`; `handfest audit --verify-witness [--expected-checkpoint ...]` |
 | Distributed / Postgres ledger backend | Proposed (HF-304, HF-305) | No adapter installed. `SqliteLedger` is the only decision ledger |
 | Writable JSONL ledger | Undecided (HF-306) | The checkpoint sidecar is JSONL and stores no decisions |
-| Verified evidence for each signed act (HF-107) | **Working today (library only)** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. No gate requires evidence ([HF-108](../backlog/stories/HF-108.md)), and reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
+| Verified evidence for each signed act (HF-107) | **Working today** | Reports identity, signature, seal, user presence and user verification separately. No shipped verifier establishes identity, a human or qualified signature or a seal. A gate requires evidence only where the operator's [trust policy](reference/trust-policy.md) asks for it ([HF-108](../backlog/stories/HF-108.md)). Reopened stored rows carry none. [Reference](reference/verified-evidence.md) |
 | Version 2 decision receipts with exact call and sum charges (HF-109) | **Working today (opt-in library codec)** | Evaluator, codec and mixed version 1 and 2 verification in `handfest-core`. No shipped writer, audit or checkpoint uses version 2. [Reference](reference/decision-receipts.md) |
 | Persisted sum-charge commitments | Proposed ([HF-110](../backlog/stories/HF-110.md)) | Until then, sum totals sit outside the persisted receipt chain and the witness checkpoint. [Boundary](security-model.md#4-explicit-non-goals--remaining-assumptions) |
 

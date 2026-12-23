@@ -92,7 +92,7 @@ done)
 grep -F 'CORE["handfest-core' ARCHITECTURE.md | grep -qi 'trust policy'
 grep -F 'Ledger->>Core:' docs/security-model.md | grep -qi 'trust policy'
 grep -F 'Pure gate & cascading revocations' ARCHITECTURE.md | grep -qi 'trust policy'
-grep -F '**`SqliteLedger` (`BEGIN IMMEDIATE`):**' ARCHITECTURE.md | grep -qi 'trust policy'
+grep -F '**`SqliteLedger` (exclusive transactions):**' ARCHITECTURE.md | grep -qi 'trust policy'
 grep -F '**`GateEngine<C, L>`:**' ARCHITECTURE.md | grep -qi 'trust policy'
 grep -qi 'trust policy' docs/reference/decision-receipts.md
 grep -qi 'trust policy' docs/reference/verified-evidence.md
