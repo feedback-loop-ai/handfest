@@ -54,7 +54,9 @@ Alternatives: (a) keep structural acceptance as the default and add opt-in verif
 
 The selected registry or supplied verifier authenticates both file and stored revocations, with no fallback to the default registry. That includes a verifier passed to the MCP proxy. Shipped programs select the default registry and say so. A verifier's result is accepted only if its statement and proof equal the stored row's.
 
-**Visible change:** an embedding caller that relies on stored rows must now supply a verifier. A ledger holding a row that does not verify stops deciding.
+`load_revocations`, the snapshot read that discovery consumes, is an enforcing read: it authenticates, and refuses stored rows when no verifier is supplied. `list_stored_revocations` stays structural. Alternative: keep `load_revocations` structural and add a second, authenticated read. Rejected, because an existing caller of `load_revocations` would go on enforcing unverified rows without noticing.
+
+**Visible change:** an embedding caller that relies on stored rows, including through `load_revocations`, must now supply a verifier. A ledger holding a row that does not verify stops deciding. A custom verifier that does not implement revocation verification (the `AnchorVerifier` default refuses the scheme), such as one passed to the MCP proxy, now refuses stored rows.
 
 ### Q2. The rows verified are the rows used
 
@@ -70,6 +72,8 @@ What an operator can do with such a ledger:
 2. If the cause is a missing or wrong verifier, or a scheme the host lacks, run with the right one. Nothing in the ledger needs to change.
 3. Otherwise restore a copy that verifies, comparing it with an independently retained checkpoint where one exists, then re-record genuine revocations issued since.
 4. Or start a new ledger. **This resets quota counters and loses every revocation that is not recorded again**, so re-record them all and consider revoking and reissuing affected grants.
+
+Enforcement errors carry the identifier and the sequence position. The existing messages and codes of CLI `verify`, `audit` and `init`, which name the identifier, stay as they are, because tests assert them exactly.
 
 There is no repair or removal command, and recording a further revocation does not unblock the ledger. Recording stays available. Verifying signatures at recording time is an alternative not taken: it is not requested and a recorded row can only refuse, so an in-process caller that records an invalid one puts its own ledger into refusal.
 
@@ -93,7 +97,7 @@ Keep this proof; add only what is in the last column.
 | Legacy fixture literals in ledger `revocation_tests.rs` | Already use legacy constructors | Nothing; check the test inventory before and after |
 | CLI test file over 2,000 lines | Within the limit (`main_tests.rs` 1,991, `revocation_cli_tests.rs` 1,693) | Split only if new cases would exceed it |
 | Stored-signature refusal in `verify` and `audit` | CLI and witness tests | Same refusal on `check`, decisions, early denials, discovery |
-| Stored-signature refusal in `init` | Code at `init.rs:427-437`; no test found | A test (review `04c55403`, correctness line 19) |
+| Stored-signature refusal in `init` | Code at `init.rs:427-437`; no test found | Tests that `init` accepts a ledger with a genuine stored row and refuses a bad one (review `04c55403`, correctness line 19) |
 | `revoke --out` failure leaves the ledger unrecorded | Alias and sidecar refusals | An ordinary unwritable-output case |
 | Concurrent denial ordering | Test orders by a signal and an 80 ms sleep (`sqlite_tests.rs:1127`), with an inauthentic stored signature | Criterion 5 in full |
 
@@ -128,6 +132,7 @@ Recheck after each merge: the table above, plus **HF-201** (does domain vocabula
 `docs/product-brief.md` is not edited here. Refresh it before the release rehearsal:
 
 * Open limits: "Enforcement does not re-verify the signatures of stored revocations".
+* The sentence before the v0.2 story table that says HF-203, HF-205 and HF-212 need the HF-903 correction.
 * Delivery table: the `Limit` sentence on the HF-102 row; the HF-903 row; the "HF-903 waits for it" note on the HF-902 row (already stale).
 * The "Four verified integrations" row, which says HF-903 is not delivered.
 * Source-line citations that move with this change: the "One ledger" paragraph, the `handfest-ledger` capability row, the "separate exclusive transactions" evidence row and the "Audit refuses a forged stored revocation" evidence row.
@@ -160,6 +165,7 @@ A developer can tell from the API which results are authenticated.
 
 * **Given** a caller that supplies no verifier and a ledger with a stored row, **when** it asks for a decision, an early denial or a discovery answer, **then** it gets a typed missing-verifier error and no effect.
 * **Given** a caller that supplies its own verifier or registry, **when** file and stored revocations are evaluated, **then** that selection alone accepts or refuses both.
+* **Given** a caller that supplies no verifier, **when** it calls `load_revocations` on a ledger with a stored row, **then** it gets the missing-verifier error, while `list_stored_revocations` still returns the row.
 * **Given** a structural read or audit, **when** its result is used, **then** its name or documentation says it does not assert signature verification, and it keeps working on a ledger that enforcement refuses.
 
 ### US4 The delivery is proven and traceable (P2)
@@ -203,7 +209,7 @@ No test, assertion or timeout is removed, relaxed, ignored, serialized or retrie
 - **FR-002** (US1) Every early denial that consults stored revocations and every discovery answer must do the same.
 - **FR-003** (US1) The authenticated rows must be those read by the same transaction that produces the result; the decision, quota update and receipt stay atomic.
 - **FR-004** (US2) A row that fails authentication must fail the operation with a typed error naming the record and the kind of failure, with no dropped row, receipt, charge, listed tool, credential load or upstream effect; hosts must surface it at their existing error boundary.
-- **FR-005** (US3) Without a supplied verifier, enforcing operations on a ledger with stored rows must refuse with a typed missing-verifier error; the absence must be explicit in the type or name and documented, and no production path may decide on structure alone.
+- **FR-005** (US3) Without a supplied verifier, enforcing operations, including `load_revocations`, on a ledger with stored rows must refuse with a typed missing-verifier error; the absence must be explicit in the type or name and documented, and no production path may decide on structure alone.
 - **FR-006** (US3) Explicit and stored revocations must be verified through one contract honoring the selected registry or supplied verifier without fallback, with the default documented, and a result accepted only if it matches the stored row.
 - **FR-007** (US3) Structural audit and read operations must remain available and be identified as structural; an authenticated result must be obtainable only with a verifier.
 - **FR-008** (US1) HF-102 precedence, its tie rule and HF-107 evidence and binding must be preserved in both source orders, with intended differences recorded and no expectation taken from an observed winner.
@@ -222,8 +228,29 @@ No test, assertion or timeout is removed, relaxed, ignored, serialized or retrie
 - **SC-003** (US1) A test on each of the three transaction kinds shows that the verified rows are the rows the result used, including a revocation committed by a competing writer.
 - **SC-004** (US4) Measured verification times for 10, 100, 1,000 and 10,000 rows are recorded with machine, build profile and scheme, together with the row count at which the 5 s wait would be exceeded.
 - **SC-005** (US3) With no verifier, a stored row gives the missing-verifier error on all three transaction kinds while recording and structural audit still work; a refusing custom verifier is honored for both file and stored input.
-- **SC-006** (US2) Invalid target, verifier failure, ledger failure, `init` on a bad ledger, bad flags and unwritable output each have a passing test asserting the refusal and unchanged ledger state.
+- **SC-006** (US2) Invalid target, verifier failure, ledger failure, `init` on a bad ledger, bad flags and unwritable output each have a passing test asserting the refusal and unchanged ledger state, and `init` accepts a ledger with a genuine stored revocation.
 - **SC-007** (US3) Structural audit succeeds on a structurally coherent ledger that enforcement refuses, and its documentation and names say what it does not assert.
 - **SC-008** (US4) The clean concurrent test passes repeatedly under load; the read-before-lock control fails for the missing revocation alone.
 - **SC-009** (US1) Both cutoff orders, the instant between cutoffs and the tie case give the previously recorded rulings through CLI and the combined decision snapshot.
 - **SC-010** (US4) Formatting, Clippy and default and all-feature workspace tests pass, with every test present on the base still present and passing.
+
+## Clarifications
+
+No question is left open and no operator ruling was needed or assumed. Where more than one answer was defensible, the commission's rule applies (take the safer one, record the alternative). Those choices are this specification's, not the operator's, and are marked **choice**. Sources: the commission, the [brief](../../.brokkr/state/tasks/handfest-roadmap/HF-903.md) and the code at the base. Nothing was built or run.
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Where does the verifier enter? | A contract supplied by the caller; no new ledger dependency (Q1). | Commission question 1 |
+| What does a caller without a verifier get? **Choice** | Refusal once a stored row exists; unchanged behaviour with none. Alternatives: structural acceptance by default (fail-open); require a verifier even with no rows (breaks callers that have nothing to authenticate). Consequence of the choice: such a caller first sees the refusal when a revocation is stored. | Commission: explicit, never silent; brief criterion 1 |
+| Does `load_revocations` authenticate? **Choice** | Yes; `list_stored_revocations` stays structural (Q1). The HF-902 test that loads an inauthentic row uses the latter and keeps passing unedited. | `engine.rs:197`; `hf902_revocation_cli_tests.rs:233` |
+| Which rows are verified, and when? | All rows read by the deciding transaction (Q2). | Commission question 2; brief criterion 2 |
+| May an irrelevant bad row be skipped? | No. The whole operation fails (Q3). | Commission question 3 |
+| What can an operator do afterwards? | The four options in Q3. No repair command. | Commission question 3; non-goals |
+| Are signatures also checked when recording? **Choice** | No. A bad row can only refuse, and CLI `revoke` already verifies before it records. Alternative: verify at recording, which would stop an in-process caller from blocking its own ledger; it is outside the enforcement boundary and an existing HF-902 test records an inauthentic signature through the public call. | `revoke.rs`; brief outcome; `hf902_revocation_cli_tests.rs:249-255` |
+| Is a cache needed? **Choice** | None (Q4). The 100-row, 1 s reporting trigger is a threshold set here, not an operator limit. | Commission question 4 |
+| How does the structural audit say it is structural? **Choice** | Documentation of the existing names (Q5). Alternative: rename them, which breaks callers. | Brief criterion 1: preserve the distinction |
+| Do existing CLI refusals change text? | No (Q3). | `main_tests.rs:1507`; `hf902_revocation_cli_tests.rs:290` |
+| Is a schema change needed? | No. The signing payload binds the statement, anchor, assurance, actor kind, signer and both times; the table stores each of these and the signature. | `revocation.rs:49` in anchors; `schema.rs:44` |
+| Can authentication depend on the clock or configuration outside the registry? | The shipped verification takes no time argument, and no clock, environment or process call was found in the verifier sources searched. Eligibility by time is still decided in core. | `handfest-anchors` sources |
+| Does the lock notification for criterion 5 still fit? | Yes. The current tests already install `busy_handler` on the ledger connection. The comparison used an older rusqlite, so the delivery must show it on the pinned one. | `sqlite_tests.rs:1392`; `HF-903-CONTENTION.md` |
+| Is the base proof for precedence, fixtures and file size enough? | Kept as listed under "What the base already proves"; only the last column is added. | Base sources and tests |
