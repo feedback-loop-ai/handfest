@@ -458,3 +458,83 @@ fn every_new_code_keeps_its_frozen_frame() {
         assert_eq!(code.as_u8(), byte);
     }
 }
+
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|part| part == needle)
+}
+
+/// Synthetic canaries in every value position and in the blinding value. The one value a receipt
+/// publishes is the declared sum of a permit.
+#[test]
+fn no_receipt_reason_error_or_debug_output_shows_a_value_or_the_blinding() {
+    const SIZE: i64 = 7_123_456_789;
+    let blinding: [u8; 32] = std::array::from_fn(|at| 0xC0 + u8::try_from(at).unwrap());
+    let texts = ["canary-name-5520", "7123456789", "6.417", "c0c1c2c3"];
+    let raw = [b"canary-name-5520".to_vec(), SIZE.to_be_bytes().to_vec()];
+    let raw = [&raw[..], &[blinding.to_vec()]].concat();
+    let mut listed = format!("{blinding:?}");
+    listed.truncate(listed.len() / 2);
+    let silent = |case: &Case, byte: Option<u8>| {
+        let decision = case.decide_v2();
+        let (verdict, refusal) = case.decide_v1();
+        let frame = decision.receipt.encode();
+        let shown = refusal.map(|refusal| format!("{refusal} {refusal:?}"));
+        let blinding = handfest_core::receipt::EvidenceBlinding::new(case.blinding);
+        let facts = case.facts();
+        let mut text = format!("{shown:?} {verdict:?} {blinding:?} {facts:?} {facts:#?}");
+        for (_, item) in &case.items {
+            text += &format!("{item:?} {item:#?}");
+        }
+        text += &format!("{decision:?} {decision:#?}");
+        text += &wire::to_lower_hex(&frame);
+        for canary in texts {
+            assert!(!text.contains(canary), "{canary} in {text}");
+        }
+        assert!(!text.contains(&listed), "{text}");
+        for canary in &raw {
+            assert!(!holds(&frame, canary), "raw {canary:?}");
+            assert!(
+                !text.contains(&wire::to_lower_hex(canary)),
+                "hex {canary:?}"
+            );
+        }
+        assert_eq!(decision.receipt.charges().is_empty(), byte.is_some());
+    };
+    let mut control = Case::control().without("a.amount");
+    control = control.seen("a.amount", usd("6.417"), "billing");
+    control = control.alter("m.name", |seen| {
+        seen.value = Scalar::Str("abcanary-name-5520".into());
+    });
+    control.blinding = blinding;
+    silent(&control, None);
+    // The predicate on a value, the sum of a value, its validity, and its agreement.
+    let large = control
+        .clone()
+        .alter("m.size", |seen| seen.value = size(SIZE));
+    silent(&large, Some(19));
+    let mut spent = control.clone();
+    let id = spent.id(1);
+    let earlier = Decimal::parse("8.0").unwrap();
+    spent.usage.set_sum(id, "USD", "a.amount", earlier);
+    silent(&spent, Some(28));
+    let invalid = control.clone().alter("m.name", |seen| {
+        seen.value = Scalar::Str("canary-name-5520\n".into());
+    });
+    silent(&invalid, Some(42));
+    silent(
+        &control.clone().seen("m.size", size(SIZE), "meter"),
+        Some(47),
+    );
+    let twice = control.clone().seen("m.size", size(SIZE), "gateway");
+    silent(&twice, Some(36));
+    // The error of the ignored duplicate names only its field.
+    let mut facts = control.facts();
+    let again = control.observation("m.size", size(SIZE), "gateway");
+    let error = facts.insert_verified("m.size", again).unwrap_err();
+    let shown = format!("{error} {error:?}");
+    assert!(shown.contains("m.size") && !shown.contains("7123456789"));
+
+    let mut other = control.clone();
+    other.blinding[31] ^= 1;
+    assert_ne!(evidence(&control.decide_v2()), evidence(&other.decide_v2()));
+}

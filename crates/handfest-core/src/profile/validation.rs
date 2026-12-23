@@ -195,6 +195,12 @@ impl<'a> ResolvedProfiledChain<'a> {
     pub const fn definition(&self) -> &'a ProfileDefinition {
         self.definition
     }
+
+    /// Returns every fact field the signed grants read, once each and in ascending order. A decision
+    /// needs an observation of each. `context.time` is left out: the trusted gate time answers it.
+    pub fn required_fields(&self) -> impl Iterator<Item = &'a str> {
+        required_fields(self.chain).into_keys()
+    }
 }
 
 /// Binds an anchor-verified, root-first chain to the definition it pins.
