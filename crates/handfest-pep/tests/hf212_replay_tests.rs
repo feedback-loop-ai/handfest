@@ -359,6 +359,8 @@ fn hf212_a_record_that_cannot_be_judged_has_its_cause() {
     let mut record = permit();
     let receipt = decide(&mut record);
     record.chain[0] = Redactable::Redacted;
+    // A removed input comes before every comparison.
+    record.receipt_hash = MandateId::sha256(b"another receipt");
     let redacted = replay(&record, &receipt, &unpinned());
     assert_eq!(redacted, Err(EntryCause::RedactedInput));
 
