@@ -7,6 +7,7 @@
       "base": "main",
       "paths": [
         "ARCHITECTURE.md",
+        "specs/architecture.md",
         "crates/handfest-core/src/gate/resource.rs",
         "crates/handfest-ledger/src/lib.rs",
         "crates/handfest-ledger/src/resource.rs",
@@ -41,6 +42,7 @@
         "docs/guides/embedding-facts.md",
         "docs/guides/README.md",
         "docs/guides/domain-profiles.md",
+        "docs/reference/decision-receipts.md",
         "docs/security-model.md",
         "docs/status.md",
         "docs/reference/wait-gate-delivery.md"
