@@ -1,0 +1,855 @@
+//! Replay through `handfest replay` (HF-212) of what `handfest check --capture` recorded. Keys,
+//! grants and policies are synthetic.
+#![cfg(unix)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use handfest_anchors::{sign_revocation_with, Ed25519Keypair, SignedMandate};
+use handfest_core::ast::{ActorDecl, Decimal, MandateId, Scalar};
+use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+use handfest_core::trust::TrustPolicy;
+use handfest_core::ActorKind;
+use handfest_ledger::SqliteLedger;
+use handfest_pep::{DecisionRecord, GrantInputs, RecordedInputs, RecordedTrust, Redactable};
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+fn key(seed: u8) -> Ed25519Keypair {
+    Ed25519Keypair::from_secret_bytes([seed; 32])
+}
+
+/// A root grant and its child, by the disposable keys 1 and 2 to the actor with key 3.
+fn grants(profile: &str) -> Vec<SignedMandate> {
+    let mut link = String::new();
+    let mut signed = Vec::new();
+    for seed in [1, 2] {
+        let text = format!(
+            "HANDFEST v1\n{profile}{link}FROM org \"A\" (key: {})\nTO org \"B\" (key: {})\nDELEGATION max {} hops\nALLOW pay.transfer\nON account \"ops-*\"\nLIMIT 9 calls\n  AND 100.0 USD sum(resource.amount)\n",
+            key(seed).key_id(),
+            key(seed + 1).key_id(),
+            5 - seed,
+        );
+        link = format!("PARENT {}\n", MandateId::sha256(text.as_bytes()));
+        let grant = key(seed).sign_mandate(&text, "local-ed25519", 1_000, 9_000);
+        signed.push(grant.unwrap());
+    }
+    signed
+}
+
+/// A policy under which key `owner` owns every account, for each tenant or as a single one.
+fn policy(owner: u8, tenants: &[&str]) -> String {
+    let rule = |tenant: String| {
+        format!(
+            r#"{{{tenant}"resource_kind":"account","resource_pattern":"*","actions":["pay.transfer"],"owners":["{}"],"require":[]}}"#,
+            key(owner).key_id()
+        )
+    };
+    let rules: Vec<_> = tenants
+        .iter()
+        .map(|name| rule(format!(r#""tenant":"{name}","#)))
+        .collect();
+    let (tenancy, rules) = if rules.is_empty() {
+        ("single", rule(String::new()))
+    } else {
+        ("multi", rules.join(","))
+    };
+    format!(r#"{{"schema":"handfest.trust-policy/v1","tenancy":"{tenancy}","rules":[{rules}]}}"#)
+}
+
+fn identity(policy: &str) -> String {
+    let policy = TrustPolicy::from_json_bytes(policy.as_bytes()).unwrap();
+    policy.id().to_string()
+}
+
+fn run_handfest(args: &[String]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_handfest"));
+    command.args(args).output().unwrap()
+}
+
+/// A ledger with the records of its decisions.
+struct Site {
+    dir: TempDir,
+    ledger: PathBuf,
+    records: PathBuf,
+}
+
+impl Site {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let records = dir.path().join("records");
+        fs::create_dir(&records).unwrap();
+        fs::set_permissions(&records, fs::Permissions::from_mode(0o700)).unwrap();
+        let site = Self {
+            ledger: dir.path().join("ledger.sqlite"),
+            records,
+            dir,
+        };
+        site.write_grants("");
+        site
+    }
+
+    fn write_grants(&self, profile: &str) {
+        for (hop, grant) in grants(profile).iter().enumerate() {
+            let text = serde_json::to_string(grant).unwrap();
+            self.write(&format!("grant-{hop}.json"), text);
+        }
+    }
+
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) -> String {
+        let path = self.dir.path().join(name);
+        fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
+    /// One captured decision. Returns its receipt hash.
+    fn check(&self, amount: &str, options: &[&str]) -> String {
+        self.decide("ops-main", amount, options)
+    }
+
+    fn decide(&self, resource: &str, amount: &str, options: &[&str]) -> String {
+        let path = |name: &str| self.dir.path().join(name).display().to_string();
+        let mut args = vec![
+            "check".into(),
+            format!("--ledger={}", self.ledger.display()),
+            format!("--capture={}", self.records.display()),
+            format!("--chain={}", path("grant-0.json")),
+            format!("--chain={}", path("grant-1.json")),
+            format!("--actor-key={}", key(3).key_id()),
+            "--action=pay.transfer".into(),
+            "--resource-kind=account".into(),
+            format!("--resource-id={resource}"),
+            format!(r#"--facts={{"resource.amount":{amount}}}"#),
+            "--now=1970-01-01T01:23:20Z".into(),
+        ];
+        args.extend(options.iter().map(ToString::to_string));
+        let output = run_handfest(&args);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        let decision: Value = serde_json::from_slice(&output.stdout).unwrap();
+        decision["receipt_hash"].as_str().unwrap().to_string()
+    }
+
+    fn output(&self, options: &[&str]) -> Output {
+        let mut args = vec![
+            "replay".into(),
+            format!("--ledger={}", self.ledger.display()),
+            format!("--records={}", self.records.display()),
+        ];
+        args.extend(options.iter().map(ToString::to_string));
+        run_handfest(&args)
+    }
+
+    /// The exit status and the report of one replay, which must agree with each other.
+    fn replay(&self, options: &[&str]) -> (i32, Value) {
+        let output = self.output(options);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let status = output.status.code().unwrap();
+        let expected = match report["result"].as_str().unwrap() {
+            "reproduced" => 0,
+            "mismatch" => 10,
+            "incomplete" => 11,
+            "insufficient_commitments" => 12,
+            "unsupported_version" => 13,
+            "unreadable" => 14,
+            other => panic!("unknown result {other}"),
+        };
+        assert_eq!(status, expected, "{report}");
+        let entries = report["entries"].as_array().unwrap();
+        let all = entries.iter().all(|entry| entry["result"] == "reproduced");
+        assert_eq!(status == 0, all && !entries.is_empty(), "{report}");
+        (status, report)
+    }
+
+    /// The causes of all entries, or that of the run.
+    fn causes(&self, options: &[&str]) -> Vec<String> {
+        let (_, report) = self.replay(options);
+        let entries = report["entries"].as_array().unwrap();
+        if let Some(cause) = report.get("cause") {
+            assert_eq!(entries.len(), 0);
+            return vec![cause.as_str().unwrap().to_string()];
+        }
+        let cause = |entry: &Value| entry["cause"].as_str().unwrap().to_string();
+        entries.iter().map(cause).collect()
+    }
+
+    fn record_path(&self, receipt_hash: &str) -> PathBuf {
+        let hex = receipt_hash.strip_prefix("sha256:").unwrap();
+        self.records.join(format!("{hex}.json"))
+    }
+
+    /// Changes one record in place.
+    fn change(&self, receipt_hash: &str, change: impl FnOnce(&mut DecisionRecord)) {
+        let path = self.record_path(receipt_hash);
+        let mut record = DecisionRecord::decode(&fs::read(&path).unwrap()).unwrap();
+        change(&mut record);
+        fs::write(path, record.encode().unwrap()).unwrap();
+    }
+
+    /// Runs `script` over the ledger, as an editor with write access to the file could.
+    fn edit(&self, script: &str) {
+        let program = format!(
+            "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\n{script}\nc.commit()\nc.close()"
+        );
+        let mut command = Command::new("python3");
+        command.args(["-I", "-c", &program]).arg(&self.ledger);
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Every file with its content.
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for dir in [self.dir.path(), &self.records] {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_file() {
+                    files.insert(path.clone(), fs::read(path).unwrap());
+                }
+            }
+        }
+        files
+    }
+}
+
+fn grant_of(record: &mut DecisionRecord) -> &mut GrantInputs {
+    match &mut record.inputs {
+        RecordedInputs::Grant(grant) => grant,
+        RecordedInputs::Profiled(_) => panic!("the record is a grant record"),
+    }
+}
+
+fn under(policy: &str, tenant: Option<&str>) -> RecordedTrust {
+    RecordedTrust::Policy {
+        policy: Redactable::Value(policy.to_string()),
+        tenant: tenant.map(str::to_string),
+    }
+}
+
+/// The signed revocation of the root grant from 4000, as a file.
+fn revocation_file(site: &Site) -> String {
+    let issuer = key(1);
+    let by = ActorDecl::new(ActorKind::Org, "A", issuer.key_id(), BTreeMap::new()).unwrap();
+    let root = MandateId::sha256(grants("")[0].canonical_words.as_bytes());
+    let words = RevocationAst::new(by, RevocationTarget::Mandate(root), 4_000, None).unwrap();
+    let words = render_canonical_revocation(&words);
+    let signed = sign_revocation_with(&issuer, &words, "local-ed25519", 1_500, 9_000).unwrap();
+    site.write("revocation.json", serde_json::to_string(&signed).unwrap())
+}
+
+#[test]
+fn hf212_a_recorded_history_replays_as_reproduced() {
+    let site = Site::new();
+    let single = policy(1, &[]);
+    let multi = policy(1, &["acme"]);
+    let foreign = policy(9, &[]);
+    let paths = [
+        ("single", &single),
+        ("multi", &multi),
+        ("foreign", &foreign),
+    ]
+    .map(|(name, text)| site.write(name, text));
+    let trust = paths
+        .each_ref()
+        .map(|path| format!("--trust-policy={path}"));
+    let supplied = format!("--revocation={}", revocation_file(&site));
+    let mut hashes = vec![
+        site.check("2.50", &["--unpinned"]),
+        site.check("0.125", &[&trust[0]]),
+        site.check("1", &[&trust[1], "--tenant=acme"]),
+        site.check("1.0", &[&trust[2]]),
+        site.check("1.0", &["--unpinned", &supplied]),
+    ];
+    // The ordinary evaluator refuses a profiled chain.
+    let digest = MandateId::sha256(b"definition");
+    site.write_grants(&format!("PROFILE ops.v1 {digest}\n"));
+    hashes.push(site.check("1.0", &["--unpinned"]));
+
+    let accept = paths.map(|path| format!("--accept-trust-policy={path}"));
+    let mut accepted = vec!["--tenant=acme", "--accept-unpinned"];
+    accepted.extend(accept.iter().map(String::as_str));
+    let before = site.files();
+    let (status, report) = site.replay(&accepted);
+    assert_eq!(site.files(), before, "replay changes no file");
+    let policies = [
+        None,
+        Some(&single),
+        Some(&multi),
+        Some(&foreign),
+        None,
+        None,
+    ];
+    let entries: Vec<Value> = (1..)
+        .zip(hashes.iter().zip(policies))
+        .map(|(position, (hash, policy))| {
+            let trust = policy.map_or("unpinned".to_string(), |policy| identity(policy));
+            let mut entry = json!({
+                "position": position, "receipt_hash": hash, "result": "reproduced",
+                "cause": "reproduced", "trust": trust,
+            });
+            if policy == Some(&multi) {
+                entry["tenant"] = json!("acme");
+            }
+            entry
+        })
+        .collect();
+    let checks = json!({
+        "order": "verified", "charges": "verified", "totals": "verified",
+        "checkpoint": "not_checked",
+    });
+    let expected = json!({
+        "result": "reproduced", "scope": "ledger", "checks": checks, "entries": entries,
+        "carried_unreconstructed_sums": 0, "other_files": 0,
+    });
+    assert_eq!((status, &report), (0, &expected));
+
+    // One decision replays beside others that cannot.
+    fs::remove_file(site.record_path(&hashes[0])).unwrap();
+    let (status, report) = site.replay(&accepted);
+    assert_eq!((status, &report["result"]), (11, &json!("incomplete")));
+    assert_eq!(report["checks"]["order"], "verified");
+    assert_eq!(report["checks"]["charges"], "not_verified");
+    assert_eq!(report["checks"]["totals"], "not_verified");
+    let mut without_first = ["reproduced"; 6];
+    without_first[0] = "no_record";
+    assert_eq!(site.causes(&accepted), without_first);
+    let receipt = format!("--receipt={}", hashes[3]);
+    accepted.push(&receipt);
+    let (status, report) = site.replay(&accepted);
+    assert_eq!((status, &report["scope"]), (0, &json!("entry")));
+    assert_eq!(report["checks"], checks);
+    assert_eq!(report["entries"], json!([entries[3]]));
+}
+
+type Change<'a> = &'a dyn Fn(&mut DecisionRecord);
+
+#[test]
+fn hf212_each_changed_input_is_a_mismatch_with_its_cause() {
+    let site = Site::new();
+    site.check("2.5", &["--unpinned"]);
+    let hash = site.check("1.5", &["--unpinned"]);
+    let original = fs::read(site.record_path(&hash)).unwrap();
+    let root = MandateId::sha256(grants("")[0].canonical_words.as_bytes());
+    let sum = ("USD".to_string(), "resource.amount".to_string());
+    let cases: [(&str, Change<'_>); 9] = [
+        ("name_differs", &|r| r.receipt_hash = root),
+        ("signature_invalid", &|r| {
+            let mut signed = r.chain[0].value().unwrap().clone();
+            signed.signature_hex = "ab".repeat(64);
+            r.chain[0] = Redactable::Value(signed);
+        }),
+        ("trust_not_accepted", &|r| {
+            grant_of(r).trust = under(&policy(1, &[]), None)
+        }),
+        ("predecessor_differs", &|r| r.previous_receipt_hash = None),
+        ("prior_usage_differs", &|r| r.usage.set_calls(root, 2)),
+        ("prior_usage_differs", &|r| {
+            let row = r.usage.per_mandate.get_mut(&root).unwrap();
+            row.sums.remove(&sum).unwrap();
+        }),
+        ("receipt_differs", &|r| {
+            r.request.resource_id = "ops-2".into()
+        }),
+        ("receipt_differs", &|r| r.decided_at += 1),
+        ("receipt_differs", &|r| {
+            let amount = Scalar::Decimal(Decimal::parse("1.51").unwrap());
+            let facts = &mut grant_of(r).facts;
+            facts.insert("resource.amount".into(), Redactable::Value(amount));
+        }),
+    ];
+    for (cause, change) in cases {
+        site.change(&hash, change);
+        let expected = ["reproduced", cause];
+        assert_eq!(site.causes(&["--accept-unpinned"]), expected);
+        fs::write(site.record_path(&hash), &original).unwrap();
+    }
+    assert_eq!(site.replay(&["--accept-unpinned"]).0, 0);
+}
+
+#[test]
+fn hf212_a_moved_trust_choice_shows_in_the_report() {
+    let site = Site::new();
+    let (first, second) = (policy(1, &[]), policy(1, &["acme", "globex"]));
+    let (refusing, other) = (policy(9, &["acme", "globex"]), policy(8, &[]));
+    let files = [
+        ("a", &first),
+        ("b", &second),
+        ("c", &refusing),
+        ("d", &other),
+    ]
+    .map(|(name, text)| format!("--accept-trust-policy={}", site.write(name, text)));
+    let mut accepted = vec!["--tenant=acme", "--tenant=globex"];
+    accepted.extend(files.iter().map(String::as_str));
+    let at = |name: &str| format!("--trust-policy={}", site.dir.path().join(name).display());
+    let permit = site.check("1.0", &[&at("a")]);
+    let refusal = site.check("1.0", &[&at("c"), "--tenant=acme"]);
+    assert_eq!(site.replay(&accepted).0, 0);
+    let move_to = |hash: &str, policy: &str, tenant: Option<&str>| {
+        site.change(hash, |record| {
+            grant_of(record).trust = under(policy, tenant)
+        });
+        let (_, report) = site.replay(&accepted);
+        report["entries"][usize::from(hash == refusal)].clone()
+    };
+
+    // Every choice that admits the permit gives the same receipt, and the report names it.
+    for tenant in ["acme", "globex"] {
+        let entry = move_to(&permit, &second, Some(tenant));
+        let shown = (&entry["cause"], &entry["trust"], &entry["tenant"]);
+        let expected = (
+            &json!("reproduced"),
+            &json!(identity(&second)),
+            &json!(tenant),
+        );
+        assert_eq!(shown, expected);
+    }
+    let entry = move_to(&permit, &first, None);
+    assert_eq!(entry["trust"], identity(&first));
+    assert_eq!(entry.get("tenant"), None);
+
+    for (policy, tenant, cause) in [
+        (&first, None, "receipt_differs"),
+        (&second, Some("acme"), "receipt_differs"),
+        (&other, None, "reason_differs"),
+        (&refusing, Some("globex"), "reason_differs"),
+        (&refusing, Some("initech"), "trust_not_accepted"),
+        (&refusing, None, "trust_not_accepted"),
+        (&refusing, Some("acme"), "reproduced"),
+    ] {
+        let entry = move_to(&refusal, policy, tenant);
+        assert_eq!(entry["cause"], cause, "{tenant:?}");
+        assert_eq!(entry.get("trust").is_some(), cause == "reproduced");
+    }
+}
+
+type Row = (MandateId, Vec<u8>, Option<String>);
+
+/// Changes the receipts of the ledger and seals every entry again, as an editor could.
+fn reseal(site: &Site, change: impl FnOnce(&mut Vec<Row>)) {
+    let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
+    let entries = ledger.list_receipts().unwrap();
+    drop(ledger);
+    let row = |entry: &handfest_ledger::RecordedDecision| {
+        let receipt = entry.receipt().as_v2().unwrap();
+        let reason = entry.reason().map(str::to_string);
+        (receipt.receipt_hash(), receipt.encode(), reason)
+    };
+    let mut rows: Vec<Row> = entries.iter().map(row).collect();
+    change(&mut rows);
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(hash, frame, reason)| (hash.to_string(), hex::encode(frame), reason))
+        .collect();
+    let rows = site.write("rows.txt", json!(rows).to_string());
+    site.edit(&format!(
+        r#"import hashlib, json
+raw = lambda text: bytes.fromhex(text.split(":")[1])
+rows = json.load(open({rows:?}))
+c.execute("DELETE FROM receipts_v2")
+link = raw(c.execute("SELECT boundary_hash FROM coverage_boundary").fetchone()[0])
+for seq, (receipt, frame, reason) in enumerate(rows, 1):
+    text = b"\0" if reason is None else b"\1" + len(reason.encode()).to_bytes(8, "big") + reason.encode()
+    link = hashlib.sha256(b"HANDFEST-LEDGER-ENTRY-v1\0" + link + raw(receipt) + text).digest()
+    c.execute("INSERT INTO receipts_v2 VALUES (?, ?, ?, ?)", (seq, bytes.fromhex(frame), reason, "sha256:" + link.hex()))
+c.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'receipts_v2'", (len(rows),))"#
+    ));
+}
+
+#[test]
+fn hf212_an_edited_ledger_is_a_mismatch() {
+    let accepted = ["--accept-unpinned"];
+    let site = Site::new();
+    let permit = site.check("2.5", &["--unpinned"]);
+    let denial = site.decide("other", "2.5", &["--unpinned"]);
+    let original = fs::read(&site.ledger).unwrap();
+    let restore = || fs::write(&site.ledger, &original).unwrap();
+    reseal(&site, |_| {});
+    assert_eq!(site.replay(&accepted).0, 0, "resealing changes nothing");
+
+    site.edit(r#"c.execute("UPDATE quota_calls SET calls = calls + 1")"#);
+    assert_eq!(site.causes(&accepted), ["ledger_audit_failed"]);
+    let (status, report) = site.replay(&accepted);
+    assert_eq!((status, &report["entries"]), (10, &json!([])));
+    let checks = json!({
+        "order": "not_verified", "charges": "not_verified", "totals": "not_verified",
+        "checkpoint": "not_checked",
+    });
+    assert_eq!(report["checks"], checks);
+    assert_eq!(report["carried_unreconstructed_sums"], 0);
+    restore();
+
+    // A reason that the audit accepts, since the entry was sealed again.
+    reseal(&site, |rows| rows[1].2 = Some("another reason".into()));
+    assert_eq!(site.causes(&accepted), ["reproduced", "reason_differs"]);
+    restore();
+
+    // A last entry that was cut off leaves its record behind.
+    reseal(&site, |rows| {
+        assert_eq!(rows.pop().unwrap().0.to_string(), denial)
+    });
+    let left_over = site.replay(&accepted);
+    let entry = json!({
+        "receipt_hash": denial, "result": "mismatch", "cause": "record_without_entry",
+    });
+    assert_eq!((left_over.0, &left_over.1["entries"][1]), (10, &entry));
+    let named = |hash: &str| site.replay(&["--accept-unpinned", &format!("--receipt={hash}")]);
+    assert_eq!(named(&denial).1["entries"], json!([entry]));
+    assert_eq!(named(&permit).0, 0);
+    let (status, report) = named(&MandateId::sha256(b"no decision").to_string());
+    assert_eq!((status, &report["cause"]), (11, &json!("nothing_replayed")));
+    restore();
+
+    // Another decision in place of the last one, under a name that its record also states.
+    let twin = Site::new();
+    twin.check("2.5", &["--unpinned"]);
+    let replaced = twin.decide("elsewhere", "2.5", &["--unpinned"]);
+    let mut entries = Vec::new();
+    reseal(&twin, |rows| entries.clone_from(rows));
+    reseal(&site, |rows| *rows = entries);
+    let hash = MandateId::parse(&replaced).unwrap();
+    site.change(&denial, |record| record.receipt_hash = hash);
+    fs::rename(site.record_path(&denial), site.record_path(&replaced)).unwrap();
+    assert_eq!(site.causes(&accepted), ["reproduced", "receipt_differs"]);
+}
+
+#[test]
+fn hf212_a_stored_revocation_that_does_not_authenticate_fails_the_audit() {
+    let site = Site::new();
+    let root_key = key(1).to_key_file();
+    let key_path = site.write("key.json", serde_json::to_string(&root_key).unwrap());
+    let grant = site.dir.path().join("grant-0.json");
+    let output = run_handfest(&[
+        "revoke".into(),
+        format!("--mandate={}", grant.display()),
+        format!("--key={key_path}"),
+        format!("--ledger={}", site.ledger.display()),
+        "--effective=1970-01-01T01:06:40Z".into(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    site.check("1.0", &["--unpinned"]);
+    assert_eq!(site.causes(&["--accept-unpinned"]), ["reproduced"]);
+    site.edit(r#"c.execute("UPDATE revocation_log SET signature_hex = ?", ("ab" * 64,))"#);
+    assert_eq!(site.causes(&["--accept-unpinned"]), ["ledger_audit_failed"]);
+}
+
+type Refusal = (Vec<String>, &'static str, Option<String>);
+
+/// Each trust refusal: the options, the code and the file that is at fault.
+fn trust_refusals(site: &Site) -> Vec<Refusal> {
+    let accept = |path: &str| format!("--accept-trust-policy={path}");
+    let single = site.write("single.json", policy(1, &[]));
+    let multi = site.write("multi.json", policy(1, &["acme"]));
+    let large = site.write("large.json", vec![b' '; (1 << 20) + 1]);
+    let next = policy(1, &[]).replace("policy/v1", "policy/v2");
+    let version = site.write("version.json", next);
+    let invalid = site.write("invalid.json", r#"{"CANARY":1}"#);
+    let absent = site.dir.path().join("absent.json").display().to_string();
+    let directory = site.records.display().to_string();
+    let tenant = || "--tenant=acme".to_string();
+    let bad_tenant = vec![accept(&absent), "--tenant=ac/me".into()];
+    // The policies are judged in the order given, before the rule on an unused tenant.
+    let two_faults = vec![accept(&multi), accept(&invalid)];
+    let late_fault = vec![accept(&single), accept(&invalid), tenant()];
+    let unused = vec![accept(&single), tenant()];
+    let one = |path: &String, code| (vec![accept(path)], code, Some(path.clone()));
+    vec![
+        (bad_tenant, "trust_tenant_invalid", None),
+        one(&absent, "trust_policy_unreadable"),
+        one(&directory, "trust_policy_unreadable"),
+        one(&large, "trust_policy_too_large"),
+        one(&version, "trust_policy_version"),
+        one(&invalid, "trust_policy_invalid"),
+        (two_faults, "trust_tenant_required", Some(multi)),
+        (late_fault, "trust_policy_invalid", Some(invalid)),
+        (unused, "trust_tenant_forbidden", None),
+    ]
+}
+
+#[test]
+fn hf212_trust_files_are_refused_before_the_ledger_is_read() {
+    // There is no ledger, which no refusal mentions.
+    let site = Site::new();
+    for (options, code, path) in trust_refusals(&site) {
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        let output = site.output(&options);
+        assert_eq!(output.status.code(), Some(1), "{options:?}");
+        assert_eq!(output.stdout, b"", "{options:?}");
+        let mut expected = json!({ "error": "replay_config_failed", "code": code });
+        if let Some(path) = path {
+            expected["path"] = json!(path);
+        }
+        let line: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(line, expected, "{options:?}");
+    }
+}
+
+#[test]
+fn hf212_unusable_arguments_are_usage_errors() {
+    let site = Site::new();
+    let policy = site.write("policy.json", policy(1, &[]));
+    let accept = format!("--accept-trust-policy={policy}");
+    let bare = format!("--receipt={}", "ab".repeat(32));
+    for options in [
+        vec![],
+        vec!["--tenant=acme"],
+        vec!["--accept-unpinned", "--tenant=acme"],
+        vec!["--accept-unpinned", "--receipt=latest"],
+        vec![&accept, &bare],
+    ] {
+        let output = site.output(&options);
+        assert_eq!(output.status.code(), Some(2), "{options:?}");
+        assert_eq!(output.stdout, b"", "{options:?}");
+    }
+}
+
+#[test]
+fn hf212_decisions_of_two_tenants_replay_when_both_are_named() {
+    let site = Site::new();
+    let path = site.write("policy.json", policy(1, &["acme", "globex"]));
+    let trust = format!("--trust-policy={path}");
+    site.check("1.0", &[&trust, "--tenant=acme"]);
+    site.check("1.0", &[&trust, "--tenant=globex"]);
+    let accept = format!("--accept-trust-policy={path}");
+    let accept = accept.as_str();
+    // A repeated policy or tenant counts once.
+    let (acme, globex) = ("--tenant=acme", "--tenant=globex");
+    let (status, report) = site.replay(&[accept, accept, acme, globex, acme]);
+    assert_eq!(status, 0);
+    assert_eq!(report["entries"][0]["tenant"], "acme");
+    assert_eq!(report["entries"][1]["tenant"], "globex");
+    let one = site.causes(&[accept, acme]);
+    assert_eq!(one, ["reproduced", "trust_not_accepted"]);
+}
+
+/// Makes the record of `hash` give one cause, without a change to the ledger.
+fn spoil(site: &Site, hash: &str, cause: &str) {
+    let path = site.record_path(hash);
+    let text = || fs::read_to_string(&path).unwrap();
+    match cause {
+        "receipt_differs" => site.change(hash, |r| r.decided_at += 1),
+        "record_unreadable" => fs::write(&path, "{").unwrap(),
+        "not_canonical" => fs::write(&path, format!("{}\n", text())).unwrap(),
+        "too_large" => {
+            let bytes = vec![b' '; handfest_pep::MAX_RECORD_BYTES + 1];
+            fs::write(&path, bytes).unwrap();
+        }
+        "not_a_regular_file" => {
+            let moved = site.dir.path().join("moved");
+            fs::rename(&path, &moved).unwrap();
+            symlink(moved, &path).unwrap();
+        }
+        "unsupported_version" => {
+            let next = text().replace("decision-record/v1", "decision-record/v2");
+            fs::write(&path, next).unwrap();
+        }
+        "redacted_input" => site.change(hash, |r| r.chain[0] = Redactable::Redacted),
+        "no_record" => fs::remove_file(&path).unwrap(),
+        "reproduced" => {}
+        other => panic!("no way to make {other}"),
+    }
+}
+
+#[test]
+fn hf212_the_most_severe_result_of_the_entries_is_that_of_the_run() {
+    let results = [
+        ("receipt_differs", "mismatch", 10),
+        ("record_unreadable", "unreadable", 14),
+        ("unsupported_version", "unsupported_version", 13),
+        ("redacted_input", "insufficient_commitments", 12),
+        ("no_record", "incomplete", 11),
+        ("reproduced", "reproduced", 0),
+    ];
+    let site = Site::new();
+    let hashes = [
+        site.check("1.0", &["--unpinned"]),
+        site.check("2.0", &["--unpinned"]),
+    ];
+    let originals = hashes
+        .each_ref()
+        .map(|hash| fs::read(site.record_path(hash)).unwrap());
+    for pair in results.windows(2) {
+        for order in [[0, 1], [1, 0]] {
+            let causes = order.map(|at| pair[at].0);
+            for ((hash, original), cause) in hashes.iter().zip(&originals).zip(causes) {
+                fs::write(site.record_path(hash), original).unwrap();
+                spoil(&site, hash, cause);
+            }
+            assert_eq!(site.causes(&["--accept-unpinned"]), causes);
+            let (status, report) = site.replay(&["--accept-unpinned"]);
+            assert_eq!(report["result"], pair[0].1, "{causes:?}");
+            assert_eq!(status, pair[0].2, "{causes:?}");
+        }
+    }
+}
+
+#[test]
+fn hf212_a_file_that_is_no_usable_record_has_its_cause() {
+    let site = Site::new();
+    let hash = site.check("1.0", &["--unpinned"]);
+    let original = fs::read(site.record_path(&hash)).unwrap();
+    for cause in ["not_canonical", "too_large", "not_a_regular_file"] {
+        spoil(&site, &hash, cause);
+        assert_eq!(site.causes(&["--accept-unpinned"]), [cause]);
+        assert_eq!(site.replay(&["--accept-unpinned"]).0, 14);
+        fs::remove_file(site.record_path(&hash)).unwrap();
+        fs::write(site.record_path(&hash), &original).unwrap();
+    }
+    // Files that do not have the name of a record are counted and not read.
+    let upper = "AB".repeat(32) + ".json";
+    for name in ["notes.txt", ".1-1.partial", &upper] {
+        fs::write(site.records.join(name), "CANARY").unwrap();
+    }
+    let (status, report) = site.replay(&["--accept-unpinned"]);
+    assert_eq!((status, &report["other_files"]), (0, &json!(3)));
+    fs::remove_dir_all(&site.records).unwrap();
+    assert_eq!(site.causes(&["--accept-unpinned"]), ["records_unreadable"]);
+    assert_eq!(site.replay(&["--accept-unpinned"]).0, 14);
+}
+
+type Prepare<'a> = &'a dyn Fn(&Site);
+
+#[test]
+fn hf212_a_ledger_that_is_not_read_is_told_from_one_that_fails() {
+    let unreadable = ("ledger_unreadable", 14);
+    let failed = ("ledger_audit_failed", 10);
+    let remove = |site: &Site| fs::remove_file(&site.ledger).unwrap();
+    let cases: [(&str, (&str, i32), Prepare<'_>); 7] = [
+        ("absent", unreadable, &remove),
+        ("a directory", unreadable, &|site| {
+            remove(site);
+            fs::create_dir(&site.ledger).unwrap();
+        }),
+        ("not a database", unreadable, &|site| {
+            fs::write(&site.ledger, "CANARY".repeat(200)).unwrap()
+        }),
+        ("a journal to recover", unreadable, &|site| {
+            let header = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7synthetic-journal-of-a-killed-writer";
+            fs::write(format!("{}-journal", site.ledger.display()), header).unwrap();
+        }),
+        ("a WAL header", unreadable, &|site| {
+            let mut bytes = fs::read(&site.ledger).unwrap();
+            bytes[18..20].copy_from_slice(&[2, 2]);
+            fs::write(&site.ledger, bytes).unwrap();
+        }),
+        ("no tables", failed, &|site| {
+            remove(site);
+            site.edit(r#"c.execute("CREATE TABLE t(a)"); c.execute("DROP TABLE t")"#);
+        }),
+        ("another program's table", failed, &|site| {
+            remove(site);
+            site.edit(r#"c.execute("CREATE TABLE another(a)")"#);
+        }),
+    ];
+    for (name, (cause, status), prepare) in cases {
+        let site = Site::new();
+        site.check("1.0", &["--unpinned"]);
+        prepare(&site);
+        let (exit, report) = site.replay(&["--accept-unpinned"]);
+        assert_eq!((exit, &report["cause"]), (status, &json!(cause)), "{name}");
+        assert!(!report.to_string().contains("CANARY"), "{name}");
+    }
+}
+
+/// A copy of a frozen ledger of HF-110.
+fn frozen(name: &str) -> Site {
+    let site = Site::new();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let fixtures = crates.join("handfest-ledger/tests/fixtures/hf110");
+    fs::write(&site.ledger, fs::read(fixtures.join(name)).unwrap()).unwrap();
+    site
+}
+
+#[test]
+fn hf212_older_histories_are_not_called_a_mismatch() {
+    let accepted = ["--accept-unpinned"];
+    // The layout from before revocation history had no table for revocations.
+    let site = frozen("v1_sum_before_revocation.sqlite");
+    site.edit(r#"c.execute("DROP TABLE revocations")"#);
+    let (status, report) = site.replay(&accepted);
+    assert_eq!(
+        (status, &report["cause"]),
+        (14, &json!("ledger_unreadable"))
+    );
+
+    let site = frozen("v1_sum.sqlite");
+    assert_eq!(site.causes(&accepted), ["version_1_receipt"; 3]);
+    let (status, report) = site.replay(&accepted);
+    let count = &report["carried_unreconstructed_sums"];
+    assert_eq!((status, count), (11, &json!(3)));
+
+    // A record cannot vouch for an entry that was made before records existed.
+    let first = report["entries"][0]["receipt_hash"].as_str().unwrap();
+    fs::write(site.record_path(first), "{}").unwrap();
+    let expected = [
+        "record_names_v1_receipt",
+        "version_1_receipt",
+        "version_1_receipt",
+    ];
+    assert_eq!(site.causes(&accepted), expected);
+    assert_eq!(site.replay(&accepted).0, 10);
+
+    let site = frozen("v1_empty.sqlite");
+    assert_eq!(site.causes(&accepted), ["nothing_replayed"]);
+    assert_eq!(site.replay(&accepted).0, 11);
+}
+
+#[test]
+fn hf212_entries_without_a_record_are_incomplete() {
+    let site = Site::new();
+    let foreign = site.write("foreign.json", policy(9, &[]));
+    let hashes = [
+        site.check("1.0", &["--unpinned"]),
+        site.check("1.0", &[&format!("--trust-policy={foreign}")]),
+    ];
+    for hash in &hashes {
+        fs::remove_file(site.record_path(hash)).unwrap();
+    }
+    assert_eq!(site.causes(&["--accept-unpinned"]), ["no_record"; 2]);
+    assert_eq!(site.replay(&["--accept-unpinned"]).0, 11);
+}
+
+#[test]
+fn hf212_a_removed_input_is_insufficient_whatever_else_was_changed() {
+    let site = Site::new();
+    let path = site.write("policy.json", policy(1, &[]));
+    let revocation = format!("--revocation={}", revocation_file(&site));
+    let hash = site.check("1.0", &[&format!("--trust-policy={path}"), &revocation]);
+    let accept = format!("--accept-trust-policy={path}");
+    let original = fs::read(site.record_path(&hash)).unwrap();
+    let cases: [(&str, Change<'_>); 5] = [
+        ("root grant", &|r| r.chain[0] = Redactable::Redacted),
+        ("child grant", &|r| r.chain[1] = Redactable::Redacted),
+        ("revocation", &|r| r.revocations[0] = Redactable::Redacted),
+        ("fact", &|r| {
+            let facts = &mut grant_of(r).facts;
+            facts.insert("resource.amount".into(), Redactable::Redacted);
+        }),
+        ("policy", &|r| {
+            grant_of(r).trust = RecordedTrust::Policy {
+                policy: Redactable::Redacted,
+                tenant: None,
+            }
+        }),
+    ];
+    let mut seen = BTreeSet::new();
+    for (name, remove) in cases {
+        for also_changed in [false, true] {
+            site.change(&hash, |record| {
+                remove(record);
+                if also_changed {
+                    record.decided_at += 1;
+                    record.receipt_hash = MandateId::sha256(b"another name");
+                }
+            });
+            assert_eq!(site.causes(&[&accept]), ["redacted_input"], "{name}");
+            assert_eq!(site.replay(&[&accept]).0, 12, "{name}");
+            seen.insert(fs::read(site.record_path(&hash)).unwrap());
+            fs::write(site.record_path(&hash), &original).unwrap();
+        }
+    }
+    assert_eq!(seen.len(), 10, "each removal is a record of its own");
+    assert_eq!(site.replay(&[&accept]).0, 0);
+}
