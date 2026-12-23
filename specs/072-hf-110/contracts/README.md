@@ -22,7 +22,7 @@ Success exits 0 and prints `{"status":"transitioned","coverage":{...}}`. Failure
 | `published_record_lost` | A retained copy beside the canonical log fails its [check](#lost-saved-record), for example because an older copy of the ledger and its log were restored |
 | `unpublished_checkpoint` | A staged file is beside the canonical log. The message gives the `repair-checkpoint` command, quoted as above; repair accepts a v1 ledger and applies its own refusals |
 | `checkpoint_name_unavailable` | The log holds a record that needs a retained copy and that name [cannot be created](#checkpoint-file-names). A transition that needs no copy goes on |
-| `revocation_rejected` | A stored revocation does not authenticate. The message names its id and `seq` |
+| `revocation_rejected` | A stored revocation does not authenticate. The message names its id and `seq`, says that such a v1 ledger cannot be transitioned and that no command repairs it, and gives what is left: keep it unchanged as evidence and restore a copy that verifies, or start a new ledger, which resets every quota counter and loses every revocation not recorded again |
 | `witness_error` | Unsupported kind, pending or invalid proof or unavailable verifier |
 | `storage_error` | Lock, permission or I/O failure, including a journal mode that cannot be restored while another program holds the file open and a retained copy that cannot be made or made durable |
 | `commit_unconfirmed` | Only if T002 requires it: the commit reported an error and the ledger is in the new format, or could not be read |
@@ -60,7 +60,7 @@ Every form stays on one line and gives the same bytes under `dash` and `bash`. O
 | `handfest revoke --ledger` | Exit 1 with the message before the signing key or device is touched. No `--out` file, nothing stored. |
 | `handfest init` on an existing ledger | Exit 1 with `error: ` and the message alone on one line, ledger unchanged, no profile written. It is not a decision path and keeps its order, so directories and the agent key may already have been created or read. |
 | `handfest-exec`, `handfest-http`, `handfest-mcp` | Startup error `ledger_open` with the message. No tool, listener, upstream or credential. |
-| `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2. A pre-revocation ledger is [refused on one line](#ledgers-that-do-not-open). |
+| `handfest audit`, `handfest verify --ledger` | Work read-only on v1 and v2, and wait for a writer, a transition or a repair as [HF-910](../../133-hf-910/contracts/README.md) sets out. A pre-revocation ledger is [refused on one line](#ledgers-that-do-not-open). |
 
 A revocation that arrives before the transition can still be signed: run `revoke --out` without `--ledger`. `verify --revocation` accepts the file, and nothing is permitted from the untransitioned ledger meanwhile. No command imports a signed file into a ledger. After the transition, run `revoke --ledger` with the same target, `--effective` time and signer.
 

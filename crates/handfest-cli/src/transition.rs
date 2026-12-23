@@ -52,15 +52,16 @@ pub(crate) fn execute_transition(
     }
 }
 
+/// What an operator can do about a v1 ledger that holds a revocation which does not authenticate.
+const UNAUTHENTICATED_ADVICE: &str = "a v1 ledger that holds such a revocation cannot be transitioned and no command repairs it; keep it unchanged as evidence and restore a copy that verifies, or start a new ledger, which resets every quota counter and loses every revocation that is not recorded again";
+
 fn transition_failure_message(ledger: &Path, err: &LedgerError) -> String {
-    let is_unpublished = matches!(
-        err,
-        LedgerError::TransitionRefused(TransitionRefusal::UnpublishedCheckpoint { .. })
-    );
-    if is_unpublished {
-        with_repair_command(&err.to_string(), ledger)
-    } else {
-        err.to_string()
+    match err {
+        LedgerError::TransitionRefused(TransitionRefusal::UnpublishedCheckpoint { .. }) => {
+            with_repair_command(&err.to_string(), ledger)
+        }
+        LedgerError::RevocationAuthentication { .. } => format!("{err}; {UNAUTHENTICATED_ADVICE}"),
+        _ => err.to_string(),
     }
 }
 

@@ -99,9 +99,31 @@ Both reached main before this story and were merged here at main `89f36625ed24ba
 | Fixtures of SC-006 and SC-010 | Unchanged files. Tests that decide on placeholder signatures attach the test stand-in of HF-903, and the program tests attach the default registry. No assertion was weakened: the transition's refusal is now asserted by its type, id and `seq` |
 | HF-107 guard | It reads `revocation_log` and passes |
 | Ledger-error example | Has arms for every variant of both stories |
-| Paths the merge adds | The files of both stories, `tests/hf110_authentication_tests.rs`, and changes to `docs/reference/revocation-authentication.md` and to HF-902's and HF-903's ledger, engine and command-line tests. Not all of them are in [`repos.yaml`](repos.yaml) |
+| Paths the merge adds | The files of both stories, `tests/hf110_authentication_tests.rs`, and changes to `docs/reference/revocation-authentication.md` and to HF-902's and HF-903's ledger, engine and command-line tests. They are in [`repos.yaml`](repos.yaml) |
 
-A v1 ledger with a stored revocation that does not authenticate has no way forward: the upgrade refuses it, and nothing else may write to it. That follows from FR-007 and HF-903. No command repairs or removes such a record.
+A v1 ledger with a stored revocation that does not authenticate cannot be upgraded, and nothing else may write to it. That follows from FR-007 and HF-903. No command repairs or removes such a record. HF-903 already lets an operator keep such a ledger as evidence, restore a copy that verifies or start a new ledger ([its specification](../126-hf-903/spec.md)), and nothing in this story forbids it. The refusal and the [command reference](../../docs/reference/cli.md#a-v1-ledger-with-a-revocation-that-does-not-authenticate) now say so, with the cost of a new ledger.
+
+#### Recheck of HF-910
+
+HF-910 was merged here at its revision `d3ac410`, before it reached main. Its code was then under a last review, so a change there is merged again. Its contract is the [HF-910 interface](../133-hf-910/contracts/README.md). No requirement or ruling of this story changes. An audit beside a writer now waits up to 5 s and says `ledger busy:`, `writer not established:` or that recovery is required.
+
+| Point | Result |
+| --- | --- |
+| Openings | `open`, `open_existing`, the transition, the repair and the reopen after a failed commit all use the guarded writable opening and are counted in the handle registry. A read-only open uses HF-910's guarded opening and its gate, on v1 and v2 |
+| Lock waits | `prepare_connection` installs `wait_for_lock` for every writable handle, so each wait of an opening, a transition, a repair or a reopen ends after 5 s. An operation with two waits, such as the first read and `BEGIN EXCLUSIVE`, can take both. In-memory ledgers have the same handler |
+| Reads | `begin_read` starts every read transaction of a read-only handle: the three audits, the receipt list, the chain hashes, both revocation reads, the layout check and, through the full audit, the checkpoint-path report and both witness audits. The audit functions take the transaction instead of starting one |
+| Keeping the gate | Attaching a verifier moves the gate to the new handle. A closed handle keeps gate and registration and refuses every call |
+| Failed commit | The handle closes its connection and keeps its registration, so descriptors kept for the file outlive the lock of the second handle. The second handle registers itself, reads the commit back under the exclusive lock and goes first |
+| Lock past `COMMIT` | In the exclusive locking mode SQLite zeroes the journal and removes it when the lock goes. A reader meanwhile finds the ledger locked and waits. A writer killed there leaves a journal of zeros, which HF-910 takes as clean, and the committed write is read |
+| Journal mode of the transition | A write-ahead log is refused to readers before the transition. Its mode changes before the transaction, and SQLite refuses the change at once, without a wait, while another connection has the file open. From then on the file is a rollback-journal ledger under HF-910's rules |
+| Readers beside a transition or a repair | They wait for its exclusive lock and then read v1 or v2 whole. After 5 s they report `ledger busy:` |
+| Killed before the commit | The journal needs recovery, or its writer is not established where that cannot be proven. A transition that is run again replaces it. A repair does not, because it writes nothing to the ledger, and nor does an opening. The next recorded write does. The same held before HF-910 |
+| Order of refusals of a reader | The journal and the lock first, then the layout, the structure and the signatures. A row is authenticated only in a snapshot that the gate admitted |
+| HF-903's race test | Unchanged. It installs its own handler to see the wait. HF-910's tests cover the handler that ships |
+| HF-910's tests | None removed and no assertion lost. The rows that they write go to `receipts_v2` and `revocation_log`. The list of gated reads gained the checkpoint-path report |
+| Descriptor limit, R19 | 64 as before. HF-910 records when overlapping calls can pass it |
+| New tests | `read_gate_v2_tests.rs`: readers beside a witnessed commit, a transition, a repair and a failed commit, the 5 s bound of transition, repair and reopen, a journal left by each kind of killed writer, a closed handle and a write-ahead log in use |
+| Measurements | The ledger crate differs from HF-910's `5cdf263`. HF-910's SC-002, SC-003 and FR-004 campaign is due again on this revision. This story's SC-002 races were [repeated](../../docs/research/hf-110-evidence.md#combination-with-hf-910) |
 
 ### Open requirement defect
 
@@ -376,7 +398,7 @@ These files existed at `d02429f`, before any product edit of this story, and are
 
 ### Planned paths
 
-[`repos.yaml`](repos.yaml) is the exact list. Every listed path exists at the starting commit of this run, so none is proposed; the files that this story created are in the second table below. The list also holds the product and test files that the combination changed, so that a fault found in one can be repaired within the approved scope, and it gains `scripts/hf108-compat-capture.py`, six files of `specs/070-hf-108`, `docs/reference/trust-policy.md`, `docs/reference/p256-conformance.md` and `docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md`. The list includes `docs/reference/verified-evidence.md`, the eight pages that carry the upgrade warning, `docs/product-brief.md`, `specs/architecture.md`, the evidence record `docs/research/hf-110-evidence.md` and the fixture folder `crates/handfest-ledger/tests/fixtures/hf110/`, which the stopped run froze at `94a8248`.
+[`repos.yaml`](repos.yaml) is the exact list. The paths that the merges of main `89f3662` and HF-910 brought or changed stand at its end; two of them, `sqlite_eval.rs` and `sqlite_rows.rs`, are deleted. Every other listed path exists at the starting commit of this run, so none is proposed; the files that this story created are in the second table below. The list also holds the product and test files that the combination changed, so that a fault found in one can be repaired within the approved scope, and it gains `scripts/hf108-compat-capture.py`, six files of `specs/070-hf-108`, `docs/reference/trust-policy.md`, `docs/reference/p256-conformance.md` and `docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md`. The list includes `docs/reference/verified-evidence.md`, the eight pages that carry the upgrade warning, `docs/product-brief.md`, `specs/architecture.md`, the evidence record `docs/research/hf-110-evidence.md` and the fixture folder `crates/handfest-ledger/tests/fixtures/hf110/`, which the stopped run froze at `94a8248`.
 
 The delivery up to `284d10f` corrected the passages in this table, named with their line numbers at `d02429f`. They are kept as the record of what must stay true.
 
@@ -551,7 +573,7 @@ The revision in `docs/status.md`, `docs/security-model.md`, `docs/reference/cli.
 | A name or path that is too long is reported as `io::ErrorKind::InvalidFilename` on Rust 1.89, and a file name has at most 255 bytes on the filesystems used. Both observed, the first on Rust 1.89. | The one function in `log_files.rs`, the documented limits and SC-024 on the target filesystem. |
 | `rustix` 1.1.6, already in `Cargo.lock`, reads an extended attribute and tells `ENODATA` from `ENOTSUP`. T002 compiled the call and observed the answers. | The access rule, `Cargo.toml` and `deny.toml` if `rustix` moves. |
 | On Linux, a filesystem that answers as the [rule](data-model.md#ruling-out-an-access-list) requires enforces no list apart from the mode bits. Observed here on ext4 only; NFSv4 behavior is recalled, not run. | The rule in `log_files.rs`, the documented limit and each new supported filesystem (R18). |
-| HF-910 has no brief in this checkout. | Read it against all requirements before implementation. Its effect is unknown. |
+| HF-910 is merged here at `d3ac410` and [rechecked](#recheck-of-hf-910). | Recheck again if its last review changes `crates/handfest-ledger`. |
 | `repos.yaml` names base `main`, as the manifest format requires. The local `main` ref in this checkout is `f49a673` and lacks the prerequisites. | This run commits on `planning/072-hf-110`; pushing and merging stay with the operator. A merge that rewrites commits moves the brief's evidence revision, and HF-108 reaches main with this delivery. |
 | `238033ed6` is the integration boundary. | Review later changes to the revocation evaluator and rerun SC-010 on the new base. |
 
@@ -559,7 +581,7 @@ Delivery also needs the ignored C5 folder and builds of `6264fec`, `a5c4eb9`, `7
 
 ### Other unmerged stories
 
-HF-201, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-902 and HF-903 are, and are [rechecked above](#recheck-of-hf-902-and-hf-903). HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
+HF-201, HF-904, HF-907 and HF-911 are not merged. HF-902 and HF-903 are, and are [rechecked above](#recheck-of-hf-902-and-hf-903). HF-910 is merged into this branch and [rechecked above](#recheck-of-hf-910). HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
 
 | Story | Design points |
 | --- | --- |
@@ -567,7 +589,7 @@ HF-201, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-902 and HF-903 are,
 | HF-902, and HF-903 which requires it | Applied. Revocation columns and entry hashes that the transition copies, the v1 fixtures and the HF-107 guard aimed at `revocation_log` |
 | HF-904 | The warning pages, the hook's trust settings and quoting of printed paths |
 | HF-907 and HF-911 | Proxy test doubles, the baseline test inventory and the prompt notes on the edited pages |
-| HF-910 | Every row of the dependency table; it has no brief in this checkout |
+| HF-910 | Applied at `d3ac410`. [Recheck](#recheck-of-hf-910) |
 
 #### The stopped delivery run and the merge of `d02429f`
 

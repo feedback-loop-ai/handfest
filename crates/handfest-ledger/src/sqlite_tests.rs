@@ -18,7 +18,7 @@ use crate::preflight::{active_writer_count, defer_fd_for_test, deferred_fd_count
 
 use rusqlite::TransactionBehavior;
 
-use crate::history::load_tip;
+use crate::history::{load_tip, RecordedDecision};
 use crate::quotas::{apply_quota_updates, compute_quota_updates, load_quota_snapshot};
 use crate::revocations::record_revocation_tx;
 use crate::write::append_decision;
@@ -175,6 +175,7 @@ fn init_rejects_unexpected_journal_mode_and_corrupt_latest_hash() {
     let ledger = SqliteLedger {
         conn: Some(mem),
         path: PathBuf::from(IN_MEMORY_PATH),
+        read_gate: None,
         handle_guard: None,
         authenticator: NoRevocationAuthenticator,
     };

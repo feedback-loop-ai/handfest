@@ -488,7 +488,7 @@ Specify also read the published pages for the same claims. The [trust policy ref
 ## Assumptions
 
 - **R1.** The planning revision is `6264fec` (`6264feccfb6b4ed03dce19e90afb80116ada3665`), the HF-108 commit that HF-110 was combined with. It is not on main. It contains main `096e087` (`096e08746ea79b0a279100f48628b1ef6c7570bf`) and so HF-101, HF-102, HF-104, HF-105, HF-106, HF-107, HF-109, HF-901, HF-905, HF-906, HF-908 and HF-909. HF-108 changes no ledger layout and no v1 receipt byte, so the fixtures frozen at `94a8248` still stand for the planning revision's ledgers. The two-parent integration named by the brief is `238033ed6`, with parents `4e646239e` (main) and `795e2bf17` (HF-109), confirmed from Git. Its resolution in `crates/handfest-core/src/revocation.rs` keeps the observed evaluator of HF-109 with the HF-905 cutoff: the effective-time check, then the `max(effective_at, valid_from)` check. Delivery starts from the approved planning commit, which contains the combination and its fixes.
-- **R2.** HF-902 and HF-903 merged first and are in this branch since the merge of main `89f3662`; their [recheck](plan.md#recheck-of-hf-902-and-hf-903) is applied. HF-201, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-910 is stated to change the ledger and core; no brief for it is readable in this checkout, so its effect is unknown. The [first recheck list](#recheck-if-hf-910-merges-first) covers it and the [second](#recheck-if-another-unmerged-story-merges-first) the others.
+- **R2.** HF-902 and HF-903 merged first and are in this branch since the merge of main `89f3662`; their [recheck](plan.md#recheck-of-hf-902-and-hf-903) is applied. HF-910 is in this branch since the merge of its revision `d3ac410`, and its [recheck](plan.md#recheck-of-hf-910) is applied. It changes the ledger only. HF-201, HF-904, HF-907 and HF-911 are not merged, and the [second recheck list](#recheck-if-another-unmerged-story-merges-first) covers them.
 - **R3.** At the planning revision every shipped writer records v1, HF-108's policy rule included; the v2 evaluators and reader exist only in core. Verified grant and revocation values are those of HF-107: the same public fields and equality, an optional private evidence attachment that no v2 receipt byte commits to, and rows that decode without one.
 - **R4.** The ledger format is this revision's receipt, call, sum and revocation tables, checked exactly on opening and before each write. The revocation history holds one envelope per statement ID.
 - **R5.** Checkpoints commit to the receipt and revocation tips and positions. They are written only where witnessing is configured, at present by the command line.
@@ -508,6 +508,8 @@ Specify also read the published pages for the same claims. The [trust policy ref
 - **R19.** The ledger's open checks keep at most 64 file descriptors back while ledger handles are open in a process, so a host that holds many ledgers open can get a storage error that names the cap. The limit is older than this change and unchanged by it. This change's own in-crate tests met it and run such cases in separate processes ([record](../../docs/research/hf-110-evidence.md#failures-seen-on-the-way)).
 
 ## Recheck if HF-910 merges first
+
+HF-910 is merged into this branch and these rows are [applied](plan.md#recheck-of-hf-910). They stand for a later change of its ledger source.
 
 | Depends on | Recheck |
 | --- | --- |

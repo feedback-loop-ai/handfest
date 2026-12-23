@@ -296,7 +296,7 @@ mod acl {
 /// Failures and process deaths that a test asks for at one step.
 #[cfg(test)]
 pub(crate) mod faults {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::io;
 
     use crate::LedgerError;
@@ -338,8 +338,24 @@ pub(crate) mod faults {
         Abort,
     }
 
+    type Visit = (Step, Box<dyn FnOnce()>);
+
     thread_local! {
         static ARMED: Cell<[Option<(Step, Fault)>; 3]> = const { Cell::new([None; 3]) };
+        static VISIT: RefCell<Option<Visit>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `visit` when this thread first passes the step, with whatever locks it then holds.
+    pub(crate) fn visit_at(step: Step, visit: impl FnOnce() + 'static) {
+        VISIT.with_borrow_mut(|slot| *slot = Some((step, Box::new(visit))));
+    }
+
+    fn run_visit(step: Step) {
+        // Taken out first, so that a visit which passes the step itself does not run again.
+        let visit = VISIT.with_borrow_mut(|slot| slot.take_if(|(at, _)| *at == step));
+        if let Some((_, visit)) = visit {
+            visit();
+        }
     }
 
     /// Makes every pass of the given steps on this thread fail until [`clear`].
@@ -365,6 +381,7 @@ pub(crate) mod faults {
     }
 
     pub(crate) fn check_io(step: Step) -> io::Result<()> {
+        run_visit(step);
         let armed = ARMED.get();
         match armed.iter().flatten().find(|(at, _)| *at == step) {
             Some((_, Fault::FailLater)) => {

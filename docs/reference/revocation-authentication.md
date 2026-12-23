@@ -224,7 +224,7 @@ HF-110 moves the ledger to version 2 records. Its branch contains this story sin
 | --- | --- | --- |
 | Decision, with or without a trust policy, plain or witnessed | Authenticated inside the write transaction, before the policy rules and before any receipt, charge or checkpoint | `write.rs` `evaluate_in_transaction` |
 | Early denial with a chain | Authenticated likewise | `write.rs` `atomic_record_denial_with_revocations_and_hook` |
-| `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction | `sqlite.rs` |
+| `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction, which on a read-only handle the read gate of HF-910 admits | `sqlite_read.rs` |
 | `SqliteLedger::transition` and `handfest transition-ledger` | Every row authenticated inside the one upgrade transaction, after the version 1 audit and before anything is rebuilt. The first that fails refuses with its id and sequence number, and no row or log byte changes. Only the journal mode of a ledger in write-ahead-log mode may have been set back | `transition.rs` |
 | `repair_checkpoint` and `handfest repair-checkpoint` | Structure only. It completes a checkpoint and says nothing about signatures | `repair.rs` |
 | Library audits, `list_stored_revocations` and witness verification | Structure only | `reconcile.rs`, `witness_audit.rs` |
@@ -235,7 +235,7 @@ HF-110 moves the ledger to version 2 records. Its branch contains this story sin
 * **A version 1 ledger is refused for its format first.** A writer never reaches authentication there.
 * **The upgrade's check is this contract.** Its earlier caller-supplied function and the error `TransitionRefusal::RevocationRejected` are gone; the error is `LedgerError::RevocationAuthentication`. A library caller without a verifier can upgrade only a ledger that holds no revocation.
 * **No format changed.** A version 2 receipt commits to the statement and proof of a revocation that matched, not to the evidence that authentication attaches in memory.
-* **No route repairs a version 1 ledger with a row that does not authenticate.** It stays readable, and nothing can be decided from it or recorded in it.
+* **No route repairs a version 1 ledger with a row that does not authenticate.** It stays readable, and nothing can be decided from it or recorded in it. The refusal of the upgrade and the [command reference](cli.md#a-v1-ledger-with-a-revocation-that-does-not-authenticate) say what an operator can do: keep it as evidence and restore a copy that verifies, or start a new ledger.
 
 | Subject | Proof |
 | --- | --- |
@@ -263,7 +263,7 @@ The cost figures above were taken on version 1 records and not measured again. T
 
 ## Other stories
 
-HF-910 was read with `git show` and `git grep` at its operator ref. No code was copied or merged, and it is not on main `0501436`. HF-110 is combined with this story [below](#integration-with-hf-110).
+HF-910 was read with `git show` and `git grep` at its operator ref. No code was copied or merged, and it was not on main `0501436`. The branch of HF-110 now contains it, with this row [applied](../../specs/072-hf-110/plan.md#recheck-of-hf-910). HF-110 is combined with this story [below](#integration-with-hf-110).
 
 | Story and revision read | Places where authentication must be repeated |
 | --- | --- |

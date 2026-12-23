@@ -511,6 +511,8 @@ fn every_transition_failure_has_its_code() {
     forge_signature(&site.ledger);
     let message = assert_fails(&site, "revocation_rejected");
     assert!(message.contains(&bad_second_row(&site.ledger)), "{message}");
+    let advice = "; a v1 ledger that holds such a revocation cannot be transitioned and no command repairs it; keep it unchanged as evidence and restore a copy that verifies, or start a new ledger, which resets every quota counter and loses every revocation that is not recorded again";
+    assert!(message.ends_with(advice), "{message}");
 
     let site = Site::new("v1_revoked.sqlite");
     let mock_log = fixture("v1_revoked.sqlite.checkpoints.jsonl");

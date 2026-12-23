@@ -17,6 +17,7 @@ mod ots;
 mod preflight;
 mod preflight_open;
 mod quotas;
+mod read_gate;
 mod reconcile;
 mod repair;
 mod retained;
@@ -36,6 +37,7 @@ mod transition;
 mod witness;
 mod witness_audit;
 mod write;
+mod writer_lock;
 
 use std::fmt;
 use std::io;

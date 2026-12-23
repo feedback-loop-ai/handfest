@@ -175,6 +175,9 @@ pub(crate) fn require_log_path(log: &Path) -> Result<(), LedgerError> {
 ///
 /// Changes no file, follows no link and verifies neither the log nor a witness proof. Structural:
 /// stored revocation signatures are not checked.
+///
+/// When `ledger` is a handle from [`SqliteLedger::open_read_only`], the call waits for writers for at
+/// most 5 s in total. Reading `log` and the files beside it is not counted.
 pub fn audit_snapshot_with_checkpoint_path<A>(
     ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
@@ -196,6 +199,9 @@ pub fn audit_snapshot_with_checkpoint_path<A>(
 /// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock. A faulty
 /// retained copy refuses ahead of every log error, and an unpublished checkpoint where nothing else
 /// fails. Structural: stored revocation signatures are not checked.
+///
+/// When `ledger` is a handle from [`SqliteLedger::open_read_only`], the call waits for writers for at
+/// most 5 s in total. Reading and verifying `sidecar_path` is not counted.
 pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
     ledger: &L,
     sidecar_path: &Path,
@@ -230,6 +236,9 @@ pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
 ///
 /// Structural: checkpoints attest history, not signatures, and stored revocation signatures are not
 /// checked here.
+///
+/// When `ledger` is a handle from [`SqliteLedger::open_read_only`], the call waits for writers for at
+/// most 5 s in total. Reading and verifying `sidecar_path` is not counted.
 pub fn verify_audit_snapshot_with_witness<A>(
     ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
