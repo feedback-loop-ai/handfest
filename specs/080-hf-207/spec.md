@@ -1,0 +1,229 @@
+# HF-207 · Idempotent authorization and durable operation receipts
+
+## Scope
+
+A host that sends one authorization request again, after a timeout, a restart or a crash, gets back the operation that was already committed, with exactly one charge, and cannot take that old result for permission to act now. [HF-207 brief](../../.brokkr/state/tasks/handfest-roadmap/HF-207.md) · swarmail [#460](https://github.com/feedback-loop-ai/swarmail/issues/460) and [#462](https://github.com/feedback-loop-ai/swarmail/issues/462)
+
+Today no request carries an identity. Every repeat is a new decision: it records another receipt and, while quota remains, charges and permits again. A repeat that is refused because the quota is used up says nothing about the first attempt.
+
+**The operator decides the storage, after design and before any task.** No column of the version 2 ledger can hold an identity, and a file beside the ledger can be separated from the charges. The safe design changes the ledger layout and adds no receipt field. The design phase writes the design for that recommendation with the alternatives and their costs, and then returns `upstream`. It must not return `drafted`, and no task is written until the operator's ruling is recorded here. The engine returns that result to the specify phase, which changes nothing and returns `upstream` to the operator. See [Storage decision](#storage-decision).
+
+In scope: the operation identity and the request commitment; one exclusive transaction for the lookup, the choice of chain, the receipt, the identity record and the charges; replay of a committed result; refusal of a different request under one identity; a check for fresh authority; retention; audit; the upgrade of a ledger; a library entry point; and a local outbox fixture.
+
+Non-goals:
+
+* Calling a provider, an outbox as a product, or any claim of exactly-once delivery.
+* The embedded server contract (HF-203), time windows (HF-206), rechecks during waits and streams (HF-208), the pilots (HF-210) and offline replay (HF-212).
+* An identity for `handfest check`, the proxies, the hooks, `handfest request`, `verify`, the approver, or decisions on profiled grants.
+* Refunds, cancellation, expiry of identities, and identities shared between ledger files.
+* A new receipt field, frame version, refusal code or dependency, and any change to the version 1 or version 2 evidence framing.
+
+Terms used below:
+
+* **Operation:** one action that a host intends to take for one actor. The host names it with an **operation identity**.
+* **Identified call:** an authorization that takes an identity.
+* **Commitment:** a keyed digest of the request, kept with the identity.
+* **Record:** what an identified call committed: the receipt, the reason of a denial, the identity and the commitment.
+* **Fresh authority:** the statement that an operation may be handed to its provider now. An old receipt is not one.
+
+## Assumptions
+
+* The host, never the requesting actor or a model, supplies the identity, actor key, facts, payload digest, commitment key, candidate chains, revocations, trust policy and time. A host may take the identity from a client, inside the scope of that client's authenticated actor.
+* One ledger file is the scope of quotas today and of identities here.
+* The host keeps the identity and the inputs of the commitment durably before its first call.
+* The planning base is `7853add27e31511707a8bcc7044b64c310ae45e0`, with HF-108, HF-110, HF-201, HF-202, HF-205 and HF-903. HF-203 was read at `refs/operator/hf-203` (`5fca98d`) and HF-212 at `refs/operator/hf-212` (`caa5b11`). Neither is merged. HF-911 and HF-206 could not be read.
+* No release tag for version 0.1 exists at the base. The operator is about to release it.
+* Tests use synthetic values, disposable keys and ledgers, and fixed clocks.
+
+## User scenarios
+
+### US1 A retry returns the same operation with one charge (P1)
+
+Given a grant with a limit of one call and an upgraded ledger, when a host sends an identified request, loses the answer and sends it again from a new process, then it gets the recorded receipt byte for byte, marked as replayed. The ledger holds one entry and each hop's counter is 1.
+
+Given two programs, when they send the same identified request at the same moment, then one gets the decision and the other the replay, and there is one charge.
+
+Given a denial recorded by the trust policy, when the operator then admits the request and the host sends the same identity again, then it gets the recorded denial. The same request under a new identity is a new operation and is permitted.
+
+### US2 A different request cannot take over an identity (P1)
+
+Given a committed send with payload digest A, when the same actor sends that identity with payload digest B, or with another resource, fact, tenant or candidate set, then it is refused as a conflict. Nothing is recorded or charged, and the refusal says nothing about the recorded operation.
+
+Given two actors, when both use the identity `op-1`, then each has its own operation, and neither can learn whether the other has one.
+
+### US3 An old receipt is not permission to act (P1)
+
+Given a permitted operation that the host has not handed off, when the grant is revoked and the host sends the request again, then it gets the old permit, marked as replayed, which carries no authority. When it asks for fresh authority, the answer is a refusal that names the revocation.
+
+Given the same operation without a revocation and with the quota now used up, when the host asks for fresh authority, then it gets it, and nothing is recorded or charged.
+
+Given an outbox that shows a claimed handoff with no result, when the host restarts, then the fixture does not call the provider again and reports the outcome as unknown.
+
+### US4 An auditor sees one charge for one identity (P2)
+
+Given an upgraded ledger with identified operations, when it is audited, then the audit passes and counts them. Given a copy in which one identity record was removed or altered, when it is audited, then the audit fails and names that entry.
+
+Given a ledger that was not upgraded, when a host makes an identified call, then it is refused with the name of the upgrade. Given the upgrade, when it has run, then every earlier record, hash and counter is unchanged.
+
+### US5 Nothing changes for a call without an identity (P2)
+
+Given the same inputs as at the planning base, when `handfest check`, a proxy or an existing library call decides, then verdict, reason, output, receipt bytes, entry hash and counters are unchanged, on an upgraded ledger and on one that was not upgraded.
+
+## Identity and commitment
+
+**Identity.** 1 to 128 bytes of ASCII letters, digits, `.`, `_`, `:` and `-`, compared byte for byte. The host chooses it, one for each intended provider action. Its scope is one ledger file and one actor key, that of the actor the host authenticated. The ledger keeps a digest of the identity and not its text.
+
+**Commitment.** One versioned, domain-separated, length-prefixed encoding in `handfest-core`, keyed with a 32-byte secret that the host holds.
+
+| Bound | Not bound |
+| --- | --- |
+| Encoding version | Decision time |
+| Actor key | Usage and counters |
+| Tenant of the trust policy, or that there is none | Trust policy rules, and whether a policy is used at all without a tenant |
+| Action, resource kind and resource ID, byte for byte | Stored and extra revocations |
+| Every fact the host supplied: name, type and canonical value | Envelope signatures and validity windows |
+| The payload: a 32-byte digest, or the explicit statement that there is none | File names and input order |
+| Every candidate chain as its mandate IDs, root first, the chains in selection order. One chain is a set of one | Previous receipt hash |
+
+## Failure cases
+
+**Nothing is recorded, charged or bound to an identity** when:
+
+| Condition | Note |
+| --- | --- |
+| The identity does not have the form above | |
+| The ledger was not upgraded | The call never falls back to a call without an identity |
+| The identity is recorded with another commitment | Operation conflict |
+| Any refusal of the whole request by [HF-205](../078-hf-205/spec.md#failure-cases) | Bounds, duplicate or unsound chains, a pinned profile, a bad signature |
+| A stored revocation does not authenticate, the ledger fails its checks or is busy past its wait, or a witnessed ledger needs repair | A replay is refused too |
+| The receipt, identity record or charge cannot be written | All three or none |
+
+**Recorded as today and bound to no identity:** a request that names another actor than the host authenticated. It is denied before the identity is looked up.
+
+**Recorded and bound:** a permit, a denial by the gate, a denial by the trust policy and a no match of several chains.
+
+A commit that fails, or whose outcome is unknown, is an error and never a permit. The record may exist. The next identical call replays it or decides.
+
+**The check for fresh authority refuses** an identity with no record, a conflict, a recorded denial, and any refusal of the recorded chain by the gate or the trust policy at the time of the check.
+
+## Functional requirements
+
+- **FR-001** (US1) An identified call must take an identity of the form and bounds in [Identity and commitment](#identity-and-commitment) and refuse any other with a typed error before it records anything. Handfest must never make up, change or default an identity.
+- **FR-002** (US2) The scope of an identity must be one ledger and the authenticated actor key. A request that names another actor must be denied without reading or binding any identity. No result of one actor's call may depend on another actor's identities.
+- **FR-003** (US2) The commitment must bind exactly the items in the table above, in one canonical versioned encoding with one home, pinned by frozen vectors. Two requests that differ in a bound item must not share an encoding. A call must state the payload as a digest or as none.
+- **FR-004** (US2) The commitment must be keyed with a 32-byte secret that the host supplies with every attempt. The ledger must not store the key, and no result, error or debug form may show it. A reader of the ledger without the key must not be able to confirm a guess at a bound value from the commitment.
+- **FR-005** (US2) A recorded identity with another commitment must give a typed conflict. It must record and charge nothing, judge no chain and disclose nothing of the record.
+- **FR-006** (US1) The lookup of the identity, the choice of the chain, the receipt, the identity record and every charge must belong to one exclusive write transaction. The lookup comes after the authentication of stored revocations and before anything is judged. All of it persists or none of it, whatever step fails or wherever the process stops. No configuration, copy or restore of a part of the ledger may keep a charge and lose its identity without the loss being refused.
+- **FR-007** (US1) The same identity and commitment must return the recorded decision: the same receipt bytes, chain IDs and denial reason. It writes nothing, charges nothing and never chooses a chain again. Current usage, revocations, expiry and policy rules must not change it.
+- **FR-008** (US1) A recorded permit or denial must be final for its identity. Another attempt at a denied action needs a new identity. A call that recorded nothing under the identity must leave it free.
+- **FR-009** (US3) The type of a result must say whether this call committed the decision or found an earlier record. Only a permit that this call committed, and a successful check for fresh authority, may give a value that stands for authority to dispatch. A program that uses a replayed record as that value must not compile.
+- **FR-010** (US3) The check for fresh authority must take the same identity and commitment inputs and a recorded permit. It judges only the recorded chain, with the committed request and facts, at the current time, with current stored and extra revocations and the current trust policy, and with usage less the operation's own charge. It records and charges nothing. Revocation, expiry and a policy that no longer admits the request refuse it with a typed cause. Quota that the operation's own charge or later operations used up does not.
+- **FR-011** (US3) Handfest must not call a provider. The outcome of an operation that it can state is: no record, denied or permitted. A local outbox fixture must show the host duties of [Operation states and the outbox](#operation-states-and-the-outbox), a host death after each step, and that a claimed handoff without a result is never sent again.
+- **FR-012** (US1) Handfest must never expire, delete or reuse a recorded identity while its ledger exists, and must offer no operation that does.
+- **FR-013** (US4) The audit of an upgraded ledger must verify, in its one read snapshot, that every identity record belongs to exactly one decision of the same actor, that no actor has one identity twice and that no decision has two identities. The ledger's entry hash of an identified decision must commit its identity and commitment, so that the ledger tip and every later checkpoint cover them. A read by actor and identity, without the key, must give the one recorded decision and no authority.
+- **FR-014** (US4) A ledger must take identified calls only after an explicit upgrade. The upgrade is one transaction that keeps every record, hash, link and counter, is refused on a ledger that fails its audit or holds a revocation that does not authenticate, and has no way back. A program that does not know the upgraded layout must refuse the ledger whole. A ledger that was not upgraded must behave as at the planning base.
+- **FR-015** (US5) Every existing entry point must keep its behavior, output, reasons, receipts, entry hashes and counters on both layouts. The receipt of an identified decision must have the bytes that the same decision without an identity would have at that position.
+- **FR-016** (US1) `handfest-pep` and the ledger must offer the identified call over one or more chains, with the choice of HF-205, with and without a trust policy and a checkpoint witness. With one chain it records what the single-chain path records. No other entry point takes an identity.
+- **FR-017** (US4) The documents must state, at the delivered revision: the identity form and scope; what the commitment binds and does not, and the duties for its key; replay and the finality of a denial; what a check for fresh authority does and what refuses it; the operation states, the host duties and what stays unknown, with no claim of exactly-once delivery; retention and the duties after a restore or a new ledger; what an audit can and cannot show; the upgrade; and which entry points take an identity.
+
+## Success criteria
+
+Every case below is a deterministic test that fails when its guard is removed on a disposable copy. Concurrent cases are ordered by barriers or observed lock state, never by sleeps or short time limits.
+
+- **SC-001** (US1) After a reopen in a new process, a second identical call returns the recorded receipt bytes, chain IDs and reason, and every ledger row is unchanged. Cases: a permit, a gate denial, a trust denial, a no match, and a permit that used the last quota. Each permit has exactly one charge at every hop.
+- **SC-002** (US1) Separate connections or processes that send one identity together give one decision, only replays beside it, one entry and one charge. With different requests under that identity they give one decision and only conflicts. A lookup moved outside the deciding transaction fails at least one case.
+- **SC-003** (US1) For a fault or process death after each step of the transaction, at the commit, after the commit and, on a witnessed ledger, around staging and publishing, the next identical call ends with exactly one entry, one identity record and one charge, or with the existing repair refusal and then exactly those.
+- **SC-004** (US2) Changing any one bound item alone gives a conflict and leaves the ledger unchanged. Changing only an unbound item gives the replay. Frozen vectors pin the encoding, and another key gives a conflict.
+- **SC-005** (US2) Two actors use one identity without effect on each other. A request that names another actor reads and binds none. Identities of 1 and 128 bytes are accepted. An empty one, 129 bytes and each other character class are refused. The key and, after a conflict, the recorded operation appear in no result, error or debug form.
+- **SC-006** (US3) After a revocation, an expiry and a policy change the replay still returns the record and the check for fresh authority refuses with the exact cause. After the quota is used up it succeeds. A recorded denial, an unknown identity and a conflict never give authority. A compile-failure test shows that a replayed record cannot be used as authority.
+- **SC-007** (US3) The outbox fixture stops after each host step and restarts. The fake provider is called at most once in every case, never after a revocation that preceded the fresh check, and a claimed handoff without a result is reported as unknown.
+- **SC-008** (US1) No path of the delivered code removes or rewrites an identity record, and a retry made after many later decisions, revocations and expiry of the grant still finds it.
+- **SC-009** (US4) An audit passes on identified permits and denials and fails when an identity record is removed, altered, added, copied or moved to another entry. An editor who also recomputes the later hashes is caught against a checkpoint retained from after the record.
+- **SC-010** (US4) The upgrade keeps every earlier row, hash and counter and existing checkpoints verify. Each refused case changes nothing, a fault at each step leaves the old layout or the new one, and a program built from the planning base refuses the upgraded ledger without writing.
+- **SC-011** (US5) Values captured by running the planning base are committed: command output, exit status, receipt frames, stored reasons, entry hashes and counter rows for single-chain and candidate decisions. They reproduce unchanged on both layouts, as do the existing vectors and suites. The receipt of an identified decision equals that of the same decision without an identity.
+- **SC-012** (US1) The identified call, with one chain and with several, gives the record and charges of the existing paths, with and without a trust policy and a witness. A chain with a pinned profile is refused and binds nothing.
+- **SC-013** (US4) A document check fails when any statement of FR-017 is removed on a disposable copy.
+- **SC-014** (US5) Format, lint and tests pass for default and all features. Line and branch coverage of the code this story adds or changes is 100%, with a written reason for anything unreached. Disposable copies use their own `CARGO_TARGET_DIR` outside this checkout's target directory and are deleted afterwards. No test, assertion or timeout is removed, relaxed, ignored, serialized or retried. A failure of a test outside the story is recorded with its output and owner.
+
+## Storage decision
+
+FR-006 and FR-013 decide this. The facts come from the source at the planning base: the ledger refuses any object it does not know ([schema](../../crates/handfest-ledger/src/schema.rs)); a permit must have no reason text and a denial must have one ([history](../../crates/handfest-ledger/src/history.rs)); audit reconciles every counter row with receipts ([reconcile](../../crates/handfest-ledger/src/reconcile.rs)); and a receipt frame is closed and holds no nonce or identity ([codec](../../crates/handfest-core/src/receipt/codec.rs)).
+
+| Alternative | What a crash between two steps leaves | Cost and verdict |
+| --- | --- | --- |
+| **A. Existing columns** | There is no sound write to interrupt | Not possible. A permit's reason column must stay empty, and a permit is the case that matters. An extra counter or carried row fails audit. A value hidden in the action or resource changes what grants judge and what receipts say. A new frame member is D |
+| **B1a. File beside the ledger, two commits, identity first** | An identity with no known outcome. The receipt names no identity, and a request with another payload at the same position and second has the same bytes, so matching them can report an operation as charged when it was not | Unsafe. No schema change |
+| **B1b. The same, ledger first** | A charge with no identity, so the retry is charged and permitted again | Unsafe. No schema change |
+| **B2. Second SQLite file attached to the ledger connection, one commit** | Both or neither. SQLite documents this for the rollback journal the ledger uses. Not tried here | No schema change, and earlier programs keep writing the ledger. But the ledger cannot know that the file exists. If it is lost, left behind by a copy, restored from an older backup or configured with another path, the counters stay and the identities are gone: the retry is charged and permitted again with no error. A file that is behind cannot be detected. Audit and checkpoints do not cover it unaided. The ledger's open and recovery code assumes one database. Fails FR-006 and FR-013 |
+| **C. Ledger layout change, explicit upgrade** (recommended) | Before the commit nothing, after it everything | New layout and upgrade command. All programs that use an upgraded ledger are upgraded together; 0.1 programs and auditors refuse it and never write it. The audit, the entry hash of identified decisions, the documents and the release notes change. HF-203 and HF-212 also edit the ledger, so the merge needs care |
+| **D. New receipt field** | As C, which it also needs for uniqueness | A new frame version that every existing reader and auditor refuses, and a change to the receipt contract of HF-109 and HF-205. It buys that a holder of receipts alone sees the identity. Not recommended |
+
+**When, under C, is a second question for the operator.**
+
+* **C1, recommended:** after 0.1, as an opt-in upgrade. 0.1 ships unchanged and is not held up. A ledger that takes no identity stays readable by 0.1. There are two current layouts to maintain.
+* **C2:** put the identity records into version 2 before 0.1 is released. One layout for every released user and no upgrade of a released ledger. It holds 0.1 until this story ships, changes the format that the release rehearsal tests, and pre-release version 2 ledgers need an upgrade or are refused. FR-014's upgrade then applies to pre-release ledgers only.
+
+If HF-206 also needs a layout change, one upgrade for both is cheaper than two. If the operator rejects any layout change, B2 is the only candidate. FR-006, FR-013 and FR-014 then need the operator's written change, together with a duty to keep and restore both files as one.
+
+## Operation states and the outbox
+
+Handfest knows three states of an identity: **no record**, **denied** and **permitted and charged**. It does not know whether anything was sent. The host keeps the rest, and the fixture shows it:
+
+| Host step | Durable before the next step | If the host dies here |
+| --- | --- | --- |
+| 1. Prepare: identity, request, facts, payload, candidates, reference to the key | Yes, before the first call | Nothing happened. Start again |
+| 2. Authorize | Handfest commits | The host may not know whether it was committed. The same call replays or decides |
+| 3. Note the result | A denial ends the operation | Call again. Replay |
+| 4. Get authority: the permit of the committing call, or a fresh check | Nothing to keep | Nothing was handed off. Ask again |
+| 5. Claim the handoff: one claimant only | Yes, before the provider call | Once claimed, whether the provider got or did the action is **unknown** |
+| 6. Call the provider with the committed payload, and with its own idempotency key if it has one | | Unknown. Do not send again without proof from the provider or a person's decision |
+| 7. Record the provider's answer | | As step 6 until recorded |
+
+The host must get authority just before the claim, compare the payload it sends with the committed digest, and never send a claimed operation again on its own. Two retries can both get fresh authority, so only the claim keeps them from sending twice. Handfest cannot enforce any of this. It never claims exactly-once delivery. A permitted operation that is never sent keeps its charge.
+
+## Integration rechecks
+
+Each row is checked on the tree that holds both changes, whichever merges first. The design adds the exact symbols.
+
+| Story | Recheck |
+| --- | --- |
+| HF-203: resource gate | It has its own transactions and takes no identity, so a server that uses it gets no replay. A later change must add one, with a commitment that leaves out observation times. Its refactor of the append-and-charge step and HF-205's `record_ruling` are the same step: keep one. Changes to the judgment in core `gate.rs` and `gate/evaluation.rs` apply to the fresh check |
+| HF-203: documents and exports | Merge ledger and pep `lib.rs`, `ARCHITECTURE.md`, `security-model.md`, `status.md` and the receipt reference so that statements about who enforces what stay true |
+| HF-212: replay and capture | An identified call passes its capture by unless it is wired: replay then reports `no_record`. A replayed operation must capture nothing. Its ledger reads and audit must use the entry hash of identified entries and accept the new layout. Both edit ledger `lib.rs`, `write.rs`, `anchored.rs` and pep `engine.rs` |
+| HF-206: windows | A denial by a window stays final for its identity. The fresh check must say which window counts the operation's own charge. A layout change of HF-206 should share the upgrade |
+| HF-103 | It owns `hf903_http_tests` and the other load-sensitive tests. Record a failure with its output and name HF-103 |
+| HF-911 | This story changes no prompt code or statement about a prompt. Reread the merged documents |
+| HF-208 and HF-210 | The fresh check is one look at one moment, not a recheck during a wait or a stream. The pilots use the identified call, the payload digest and the claim |
+
+The plan must hold one table of every document sentence and source comment that this story makes false, found by a search of all guides, references, architecture pages and source comments. It is not yet written.
+
+## Stale documents
+
+Refreshed once before the release rehearsal and left unchanged by this story.
+
+* [Product brief](../../docs/product-brief.md): the HF-207 roadmap row; the `handfest-ledger`, `handfest-pep` and `handfest-cli` member rows; and every line link into a source file that this story moves.
+* [P-256 review packet](../../docs/reference/p256-review-packet.md): the digest row and expected result of `crates/handfest-core/src/lib.rs`, which a new core module changes, and of any other listed file that the design edits.
+
+## Clarifications
+
+Answers to the commission's design questions. Where another answer is defensible and visible to users or embedders, the safer one is taken and the other recorded.
+
+**1. Who chooses the identity, and what is its scope?** The host, because only it knows that two attempts are one action. Scope is the ledger and the authenticated actor, so a caller cannot probe or block another actor's identities: the actor comes from the host and never from the request. The chain is not part of the scope, since a retry through another chain would be charged again. The tenant is bound in the commitment and is not part of the scope, so a retry under another tenant is refused and not charged. The cost is that callers who share one actor key, in one tenant or several, share one scope, and the host must keep their identities apart, for example by a prefix. Alternatives: scope by tenant and actor, which isolates tenants and charges twice when a host changes the tenant between attempts; one scope for the whole ledger, which lets one actor block another. A new actor key is a new scope: finish or give up open operations before a key rotation. The alphabet and bound keep identities printable and small. The ledger keeps a digest so that an identity taken from a message ID is not stored as text. Alternative: keep the text, which a person can read in the ledger.
+
+**2. What is bound, and why is another payload always refused?** The [table](#identity-and-commitment). The record is looked up and compared inside the deciding transaction, and there is no way to write a second record for an identity, so a differing payload digest always gives a conflict. Handfest sees only the digest: the host must compute it from the bytes it will send. A digest of a value with few possibilities can be guessed, so the commitment is keyed with the host's secret, as profiled decisions require a blinding value. A changed or lost key turns every retry into a conflict, which charges and permits nothing. The key protects the commitment only. The receipt's unkeyed evidence digest still covers the facts that the gate consulted, and whoever can call as the actor can test guesses by watching for a replay or a conflict. Alternative: an unkeyed commitment, which an auditor could recompute from the inputs alone. Facts are all bound: a host must send the facts it first sent, so a live value that moved gives a conflict. Alternative: bind only facts that describe the request, which would let a host's marking decide what counts as the same request. The candidate set is bound: a retry that offers more or other authority is not the same request. Renewed envelopes keep their mandate IDs.
+
+**3. Where is it stored?** [Storage decision](#storage-decision). Recommended: a ledger layout change with an explicit upgrade after 0.1 (C1) and no receipt field. The operator decides.
+
+**4. What does a replay return, and may a denial be tried again?** The committed decision, whatever has changed since, with one charge. A denial is final for its identity: otherwise one operation could be reported as denied and then as permitted. Alternative: leave a denied identity free, which spares the host a new identity after a passing cause. A conflict records nothing, so one identity keeps one record. Alternative: record a denial for each conflict, which shows an auditor the attempts and lets a caller grow the ledger.
+
+**5. Old receipt or fresh authority?** A replayed permit proves what was decided then and never gives authority. Authority comes from the committing call, or from an explicit check that judges the recorded chain now. After a revocation or an expiry that reaches the chain the check refuses. After a policy change it follows the new policy. An exhausted quota does not refuse it, because the operation already holds its charge. The replayed receipt is the same in all cases. The check judges the committed facts, so it cannot see that a live condition has changed: a host whose conditions rest on live state must check that itself. Alternatives: no fresh check, which never acts on an old record and makes a host that died before the handoff start a new operation and pay again; and a claim recorded in the ledger that gives authority once, which needs more state and still cannot make the provider call happen once.
+
+**6. What happens between commit and dispatch?** [Operation states and the outbox](#operation-states-and-the-outbox).
+
+**7. How long is an identity remembered?** As long as its ledger. An identity that could be pruned would make a late retry a new operation, charged and permitted again. The operator keeps the ledger, and the host its outbox and key, as long as anyone can retry. A new ledger, or an older copy restored, forgets identities as it forgets charges. Before work resumes, the host must compare its outbox with the ledger and must not call again for an operation that it claimed or sent. Growth is one record for each identified decision. Alternative: expiry with a marker that refuses late retries, which saves little and adds a clock to the rule.
+
+**8. How does an auditor verify it?** FR-013: the audit proves one identity, one entry, and the existing reconciliation charges each permit entry once. A removed or altered record breaks the entry hash at its position. Someone who can write the file can recompute unkeyed hashes, so only a retained checkpoint from a later permit or revocation shows that; denials write no checkpoint. An audit cannot show that a host did not use two identities, or none, for one real action, or how often a provider was called. A replay under HF-212 does not cover the identity.
+
+**9. What keeps its behavior, and what takes an identity?** Everything that exists today keeps its behavior, shown by frozen values (SC-011). Only the new library call and its ledger operations take an identity, beside the read of FR-013 and the upgrade. Alternative: `handfest check` with an identity, for hosts that are not written in Rust. It was left out because it must take a key and a payload digest on a command line and print a result that a script could mistake for authority. The operator may ask for it.
+
+**What was checked in this pass?** The claims about the ledger layout, decision transaction, audit and receipt frame were read in the source at the planning base, and the HF-203 and HF-212 effects at their refs. No build or test was run. The atomic commit of two attached SQLite files is documented behavior that was not tried.
