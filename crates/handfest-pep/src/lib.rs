@@ -17,6 +17,7 @@ mod clock;
 mod engine;
 mod error;
 mod facts;
+mod record;
 mod secret;
 mod trust;
 
@@ -34,6 +35,13 @@ pub use facts::{
 };
 pub use handfest_core::Verdict;
 pub use handfest_ledger::ReceiptLedger;
+pub use record::{
+    DecisionRecord, DirectoryRecords, GrantInputs, ProfiledRecordInputs, RecordDirError,
+    RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs, RecordedItem,
+    RecordedObservation, RecordedState, RecordedTrust, RecordsUnreadable, Redactable,
+    MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_DEPTH, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS,
+    MAX_RECORD_SUMS, MAX_RECORD_USAGE,
+};
 #[cfg(unix)]
 pub use secret::UNIX_O_NONBLOCK;
 pub use secret::{

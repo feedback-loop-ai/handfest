@@ -149,7 +149,7 @@ fn load_policy_bytes(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Opens `path` without waiting, so that a FIFO with no writer cannot stall the start.
-fn open_nonblocking(path: &Path) -> io::Result<File> {
+pub(crate) fn open_nonblocking(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
