@@ -214,3 +214,15 @@ Answers of the specify and clarify phases to the commission's design questions a
 | Existing document checks | With only planning files changed since the base, `scripts/check-hf202-documents.py` passes and `scripts/check-review-packet.py` fails. | both run in this phase |
 
 Not read or not run in this phase: the public issue 20 and the swarmail issues that the brief links, for lack of network access, so the commission's account of issue 20 is what the requirements rest on; and no Cargo build or test, so the fixture compatibility notes in the brief are for design and delivery to confirm on the prepared tree.
+
+**What was rechecked after the corrections that followed the analysis?** The product files at `6c790c8` are those of the planning base. No further question arose.
+
+| Correction | Finding | Source |
+| --- | --- | --- |
+| A clock outside the receipt range | The evaluator judges the clock before the proofs and seals code 4. Only a permit and a pre-gate denial require a time in range, so the row 3 refusal can be recorded and rows 1, 2 and an unverified envelope cannot. | [evaluation](../../crates/handfest-core/src/gate/evaluation.rs), [receipt codec](../../crates/handfest-core/src/receipt/codec.rs), [pre-gate builder](../../crates/handfest-core/src/gate.rs) |
+| Server code under the ledger lock | A decision write authenticates stored revocations inside its transaction, and a witnessed one also asks the witness for its kind and anchors there. The write lock outlasts that commit until the checkpoint is published. The gate's clock is read there by FR-002. | [write path](../../crates/handfest-ledger/src/write.rs), [witnessed writes](../../crates/handfest-ledger/src/anchored.rs) |
+| Source statements the gate makes false | Both statements that FR-016 names are present as described. | [`receipt/mod.rs`](../../crates/handfest-core/src/receipt/mod.rs), [`trust.rs`](../../crates/handfest-core/src/trust.rs) |
+| Recheck rows | The places listed for HF-907 and HF-904 cover the shared files that their refs change. Beyond the places in the HF-911 row, the tracked files at the base name it only in delivery and evidence records. | `git diff` of both refs against the base, a search of the tracked files |
+| Document checks | `scripts/check-hf202-documents.py` passes, also with `--self-test`. `scripts/check-review-packet.py` still fails. | run in this check |
+
+The plan, contracts, data model and tasks were written before these corrections. Design and tasks still have to carry them.
