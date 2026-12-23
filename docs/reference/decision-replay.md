@@ -96,7 +96,7 @@ It proves that these inputs, under a trust choice that you accept, give exactly 
 
 **What binds a record to an entry is the receipt hash.** It names the one entry, and it covers the receipt before it. Replay rebuilds the whole receipt from the record and requires the same bytes, then the same stored reason and prior usage. An input that no receipt commits is not bound.
 
-**An editor of the records alone** cannot change an input that the decision consulted without a mismatch. They can delete records, and change what no receipt commits, such as a fact that no rule read.
+**An editor of the records alone** cannot change a request, grant, fact, revocation or usage that the decision consulted without a mismatch. They can delete records, and change what no receipt commits, such as a fact that no rule read. They can also exchange the trust choice of a permit for another one that you accept and that gives the same permit.
 
 **An editor of the ledger alone** can compute its hashes again, because they need no key, so the audit can pass. A captured decision that they changed or removed no longer fits its record, which is a mismatch while that record is there. **Replay does not notice** a stored revocation that they removed, or latest decisions without a record that they cut off.
 

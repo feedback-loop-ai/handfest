@@ -65,7 +65,7 @@ The rows as they were written:
 ## Known differences and limits
 
 - The plan and T031 name `crates/handfest-exec/src/executor.rs`. It did not have to change: only `main.rs` of that crate did.
-- The types of a decision record and most of its bounds are public in `handfest-pep`, although no shipped program outside that crate uses them. The tests of the programs change records through them. The contract's library table does not list them. HF-203 should decide which of them a host needs.
+- The types of a decision record and its bounds are public in `handfest-pep`, although no shipped program outside that crate uses them. A host that keeps its own records needs them, and the contract's library table lists them.
 - The sync tests of the record store run on Linux only, because they rely on files that Linux refuses to sync.
 
 ## Source break

@@ -363,7 +363,16 @@ impl fmt::Display for RevocationError {
 pub(crate) fn admit_revocation_files(
     paths: &[PathBuf],
 ) -> Result<RevocationSnapshot, RevocationError> {
+    admit_and_hold_revocation_files(paths).map(|(admitted, _)| admitted)
+}
+
+/// [`admit_revocation_files`] with the envelopes. Each file is read once, because it can be a pipe
+/// and because a record must hold what was verified.
+pub(crate) fn admit_and_hold_revocation_files(
+    paths: &[PathBuf],
+) -> Result<(RevocationSnapshot, Vec<SignedRevocation>), RevocationError> {
     let mut snapshot = RevocationSnapshot::new();
+    let mut held = Vec::with_capacity(paths.len());
     for path in paths {
         let signed: SignedRevocation =
             load_envelope(path, "SignedRevocation").map_err(RevocationError::Envelope)?;
@@ -377,8 +386,9 @@ pub(crate) fn admit_revocation_files(
                 path: path.clone(),
                 source: Box::new(source),
             })?;
+        held.push(signed);
     }
-    Ok(snapshot)
+    Ok((snapshot, held))
 }
 
 /// String adapter of [`admit_revocation_files`] for commands without typed diagnostics.

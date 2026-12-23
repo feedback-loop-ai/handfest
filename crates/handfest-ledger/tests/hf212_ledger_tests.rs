@@ -18,15 +18,15 @@ use handfest_core::revocation::RevocationTarget;
 use handfest_core::trust::{TrustBinding, TrustPolicy, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{
-    AtomicEvalRequest, DecisionReads, DecisionReadsLedger, LedgerError, ReceiptLedger,
-    ReplayReadError, ReplaySnapshot, SqliteLedger, TrustPolicyLedger, WitnessPolicy,
+    AnchoredLedger, AtomicEvalRequest, DecisionReads, DecisionReadsLedger, LedgerError,
+    ReceiptLedger, ReplayReadError, ReplaySnapshot, SqliteLedger, TrustPolicyLedger, WitnessPolicy,
 };
 use tempfile::TempDir;
 
 use common::{
-    amounts, chain, copy_fixture, every_second, listing, open_unverified, outside_request, raw,
-    request, revocation, revocation_of, rows, upgrade, verified, Site, UnverifiedStandIn, LEAF,
-    MIDDLE, NOW, ROOT, SUM_LIMITS,
+    amounts, chain, copy_fixture, every_second, listing, old_write, open_unverified,
+    outside_request, raw, request, revocation, revocation_of, rows, upgrade, verified, Site,
+    UnverifiedStandIn, LEAF, MIDDLE, NOW, ROOT, SUM_LIMITS,
 };
 
 fn binding(owner: &str) -> TrustBinding {
@@ -378,6 +378,38 @@ fn hf212_a_sum_that_was_not_carried_stays_absent() {
     assert!(first.sums.is_empty());
 }
 
+/// A version 1 denial charged nothing, so it leaves no sum unknown.
+#[test]
+fn hf212_a_version_1_denial_is_not_taken_for_a_charge() {
+    let dir = TempDir::new().unwrap();
+    let path = copy_fixture("v1_empty.sqlite", dir.path().join("ledger.sqlite"));
+    let above = amounts("60.0", "0.0");
+    let denied = old_write(&mut raw(&path), &chain(SUM_LIMITS), &above, NOW).unwrap();
+    assert!(matches!(denied, Verdict::Deny { .. }));
+    upgrade(&path);
+    let snapshot = decide_and_compare(&path);
+    assert!(snapshot.entries[0].decision.receipt().as_v1().is_some());
+    assert!(snapshot.v1_permitted.is_empty());
+    assert!(snapshot.unreconstructed_sums.is_empty());
+}
+
+/// A log in memory lives in the writer, so the writer must keep what it published.
+#[test]
+fn hf212_a_reading_writer_keeps_its_checkpoints_in_memory() {
+    let site = Site::new();
+    let (chain, request) = (chain(SUM_LIMITS), request());
+    let (facts, none) = (amounts("2.0", "0.0"), RevocationSnapshot::new());
+    let witness = site.witness.clone();
+    let mut writer = AnchoredLedger::new(site.plain(), witness, WitnessPolicy::SyncStrict).unwrap();
+    for permits in 1..=2 {
+        let eval = eval(&chain, &request, &facts, &none);
+        let (ruling, _) = writer.evaluate_and_record_with_reads(eval, None).unwrap();
+        assert_eq!(ruling.verdict, Verdict::Permit);
+        assert_eq!(writer.checkpoint_count().unwrap(), permits);
+    }
+    assert_eq!(writer.verify_witness_checkpoints().unwrap(), 2);
+}
+
 #[test]
 fn hf212_a_version_1_ledger_is_read_without_a_transition() {
     let dir = TempDir::new().unwrap();
@@ -385,6 +417,13 @@ fn hf212_a_version_1_ledger_is_read_without_a_transition() {
     let snapshot = snapshot(&path).unwrap();
     assert_eq!(snapshot.entries.len(), 3);
     assert_eq!(snapshot.v1_permitted.len(), 2);
+}
+
+/// The error starts with `words` and ends with the text of its source.
+#[track_caller]
+fn assert_named(error: &ReplayReadError, words: &str) {
+    let source = std::error::Error::source(error).expect("a source");
+    assert_eq!(error.to_string(), format!("{words}{source}"));
 }
 
 #[test]
@@ -405,9 +444,11 @@ fn hf212_content_that_fails_is_told_from_a_ledger_that_was_not_read() {
     raw(&tampered.ledger)
         .execute("UPDATE quota_calls SET calls = calls + 1", [])
         .unwrap();
+    let failed = snapshot(&tampered.ledger).unwrap_err();
+    assert_named(&failed, "the ledger failed its audit: ");
     assert!(matches!(
-        snapshot(&tampered.ledger),
-        Err(ReplayReadError::Failed(LedgerError::Integrity(_)))
+        failed,
+        ReplayReadError::Failed(LedgerError::Integrity(_))
     ));
 
     // A journal that a killed writer left after the handle was opened.
@@ -417,9 +458,8 @@ fn hf212_content_that_fails_is_told_from_a_ledger_that_was_not_read() {
     let header = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7synthetic-journal-of-a-killed-writer";
     fs::write(journal, header).unwrap();
     let before = listing(site.dir.path());
-    assert!(matches!(
-        reader.replay_snapshot(),
-        Err(ReplayReadError::NotRead(_))
-    ));
+    let not_read = reader.replay_snapshot().unwrap_err();
+    assert_named(&not_read, "the ledger was not read: ");
+    assert!(matches!(not_read, ReplayReadError::NotRead(_)));
     assert_eq!(listing(site.dir.path()), before);
 }

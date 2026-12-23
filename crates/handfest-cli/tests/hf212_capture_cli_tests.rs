@@ -283,7 +283,6 @@ fn hf212_check_withholds_a_permit_and_keeps_a_denial_when_the_record_fails() {
     }
 }
 
-/// Directories that `--capture` refuses, with the code of each.
 /// A ledger that refuses the write gives the same line, status and content with capture.
 fn assert_refused_alike(files: &Files, line: &str, start: impl Fn() -> Check) {
     let records = records_dir(files);
@@ -389,6 +388,7 @@ fn hf212_check_delivers_a_denial_when_its_failed_record_cannot_be_reported() {
     assert_eq!(check.output(), expected);
 }
 
+/// Directories that `--capture` refuses, with the code of each.
 fn refused_directories(at: &Path) -> Vec<(PathBuf, &'static str)> {
     let good = owner_only(at.join("good"));
     let link = at.join("link");

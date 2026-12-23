@@ -792,6 +792,7 @@ fn decide_directly(
         inputs: &inputs,
         receipt: &receipt,
     };
+    assert_eq!(format!("{sources:?}"), "ProfiledDecisionSources { .. }");
     let bytes = profiled_record(&sources, &AnchorRegistry::default_registry());
     (receipt, bytes)
 }
@@ -821,6 +822,21 @@ fn hf212_items_without_an_observation_are_recorded_as_they_were_supplied() {
         assert_eq!(inputs.items, [RecordedItem { field, state }]);
         assert!(replay(&record, &receipt, &unpinned()).is_ok());
     }
+}
+
+/// The host kept a second answer although it was told of the duplicate, and the decision refused it.
+#[test]
+fn hf212_a_decision_on_a_duplicate_is_reproduced() {
+    let mut facts = ProfileFacts::new();
+    facts.insert_unknown("resource.amount").unwrap();
+    facts.insert_unknown("resource.amount").unwrap_err();
+    let (receipt, bytes) = decide_directly(&facts, &[], &[]);
+    assert_eq!(
+        code(&receipt),
+        Some(RefusalCode::ProfileDuplicateObservation)
+    );
+    let record = DecisionRecord::decode(&bytes.unwrap()).unwrap();
+    assert!(replay(&record, &receipt, &unpinned()).is_ok());
 }
 
 #[test]

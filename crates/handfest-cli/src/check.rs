@@ -6,11 +6,10 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Args};
 use handfest_anchors::{
-    verify_chain, verify_revocations, AnchorRevocationAuthenticator, SignedMandate,
-    SignedRevocation,
+    verify_chain, AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
-use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedFacts};
+use handfest_core::gate::{ActionRequest, VerifiedFacts};
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
@@ -24,7 +23,7 @@ use crate::facts::parse_facts_arg;
 use crate::load_signed_mandates;
 use crate::policy_check::resolve_policy_map_request;
 use crate::repair::{repair_required_message, with_repair_command};
-use crate::revoke::{load_and_verify_revocations, load_envelope};
+use crate::revoke::{admit_and_hold_revocation_files, load_and_verify_revocations};
 use crate::witness::{
     evaluate_with_witness, validate_witness_mode, WitnessMode, WitnessedEvalContext,
     WitnessedWriteError,
@@ -299,26 +298,6 @@ fn open_check_ledger(
     Ok(ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry()))
 }
 
-/// The admitted revocations with their envelopes. Each file is read once, because it can be a pipe
-/// and because the record must hold what was verified.
-fn admit_and_hold_revocations(
-    paths: &[PathBuf],
-) -> Result<(RevocationSnapshot, Vec<SignedRevocation>), String> {
-    let mut admitted = RevocationSnapshot::new();
-    let mut held = Vec::with_capacity(paths.len());
-    for path in paths {
-        let signed: SignedRevocation =
-            load_envelope(path, "SignedRevocation").map_err(|err| err.to_string())?;
-        let verified = verify_revocations(std::slice::from_ref(&signed)).map_err(|err| {
-            let path = path.display();
-            format!("revocation signature verification failed for '{path}': {err}")
-        })?;
-        admitted.extend_from(&verified);
-        held.push(signed);
-    }
-    Ok((admitted, held))
-}
-
 /// A capture that holds what this decision is made from, in signed and exact form.
 fn capture_into(
     records: DirectoryRecords,
@@ -359,7 +338,8 @@ fn check_chain(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode,
     let (extra_revocations, capture) = match inputs.records {
         None => (load_and_verify_revocations(&args.revocations)?, None),
         Some(records) => {
-            let (admitted, held) = admit_and_hold_revocations(&args.revocations)?;
+            let (admitted, held) = admit_and_hold_revocation_files(&args.revocations)
+                .map_err(|err| err.to_string())?;
             let capture = capture_into(records, signed, held, policy)?;
             (admitted, Some(capture))
         }

@@ -16,11 +16,12 @@ use handfest_core::trust::TrustPolicyError;
 use handfest_core::{ActorKind, Verdict};
 use handfest_ledger::{AtomicEvalRequest, AuditSnapshot, SqliteLedger};
 use handfest_pep::{
-    replay_ledger, verify_mandate_chain, verify_profiled_mandate_chain, verify_revocations,
-    AcceptedTrust, Capture, CaptureFailure, CaptureFault, CaptureSources, ChainEnvelopes,
-    DecisionRecord, DirectoryRecords, EntryCause, FixedClock, GateDecision, GateEngine, PepError,
-    PolicyDocument, RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs,
-    RecordedTrust, RecordsUnreadable, Redactable, MAX_RECORD_FACTS,
+    load_accepted_trust, replay_ledger, verify_mandate_chain, verify_profiled_mandate_chain,
+    verify_revocations, AcceptedTrust, Capture, CaptureFailure, CaptureFault, CaptureSources,
+    ChainEnvelopes, DecisionRecord, DirectoryRecords, EntryCause, FixedClock, GateDecision,
+    GateEngine, PepError, PolicyDocument, RecordDirError, RecordError, RecordNames, RecordStore,
+    RecordWriteError, RecordedInputs, RecordedTrust, RecordsUnreadable, Redactable,
+    TrustConfigError, MAX_RECORD_FACTS,
 };
 use tempfile::TempDir;
 
@@ -697,6 +698,8 @@ fn hf212_a_failed_write_withholds_a_permit_and_only_reports_a_denial() {
         hash_of(&permit)
     );
     assert_eq!(failure.to_json_line(), line);
+    let source = std::error::Error::source(&failure).unwrap();
+    assert_eq!(source.to_string(), "capture_write_failed");
     assert!(reported.lock().unwrap().is_empty());
 
     let denial = plain.authorize(&request("other"), &amount("1.0")).unwrap();
@@ -821,4 +824,23 @@ fn hf212_a_directory_store_serves_the_engine_and_the_replay() {
     let store = DirectoryRecords::for_replay(&records);
     let causes = site.causes(&store, &accepted(&setup));
     assert_eq!(causes, [EntryCause::Reproduced; 2]);
+}
+
+#[test]
+fn hf212_write_and_trust_errors_name_their_cause() {
+    let directory = RecordWriteError::Directory(RecordDirError::Open).to_string();
+    let open = "the capture directory gives access to group or others";
+    assert_eq!(directory, open);
+    let taken = RecordWriteError::Taken.to_string();
+    assert_eq!(taken, "the name of the record is taken");
+    let full = RecordWriteError::Io(std::io::ErrorKind::StorageFull).to_string();
+    assert_eq!(full, "the record cannot be written: no storage space");
+
+    let absent = TempDir::new().unwrap().path().join("policy.json");
+    let refused = load_accepted_trust(std::slice::from_ref(&absent), &[], false).unwrap_err();
+    assert_eq!(refused.path(), Some(absent.as_path()));
+    let source = std::error::Error::source(&refused).unwrap();
+    assert!(source.is::<TrustConfigError>());
+    assert_eq!(refused.to_string(), source.to_string());
+    assert!(refused.to_string().contains("policy.json"), "{refused}");
 }
