@@ -9,15 +9,13 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use handfest_anchors::{
-    format_actor_kind, format_assurance, parse_actor_kind, sign_revocation_with, verify_chain,
-    verify_revocation, AnchorError, SignedMandate, SignedRevocation,
+    parse_actor_kind, sign_revocation_with, verify_chain, verify_revocation, AnchorError,
+    AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
 };
 use handfest_core::ast::{is_valid_timestamp, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP};
 use handfest_core::gate::{RevocationProofError, RevocationSnapshot, VerifiedRevocation};
 use handfest_core::revocation::RevocationId;
-use handfest_core::revocation::{
-    render_canonical_revocation, try_render_canonical_revocation, RevocationAst, RevocationTarget,
-};
+use handfest_core::revocation::{try_render_canonical_revocation, RevocationAst, RevocationTarget};
 use handfest_core::ActorKind;
 use handfest_ledger::{
     checkpoint_staged_paths, open_no_follow_write_no_trunc, SqliteLedger, StoredRevocation,
@@ -338,29 +336,51 @@ fn load_signed_revocation(path: &Path) -> Result<SignedRevocation, RevocationFil
     })
 }
 
+/// Verifies the signature of every record of a structural read with the same adapter and default
+/// registry that enforcing operations use, naming the first record that fails.
 pub(crate) fn verify_stored_revocations_signatures(
     stored: &[StoredRevocation],
 ) -> Result<Vec<(RevocationId, VerifiedRevocation)>, StoredRevocationVerifyError> {
-    let mut verified_all = Vec::with_capacity(stored.len());
-    for record in stored {
-        let signed = SignedRevocation {
-            canonical_words: render_canonical_revocation(&record.verified.ast),
-            anchor_id: record.verified.proof.anchor_id.clone(),
-            assurance: format_assurance(record.verified.proof.assurance).to_string(),
-            actor_kind: format_actor_kind(record.verified.proof.actor_kind).to_string(),
-            signer_key: record.verified.proof.signer_key.to_string(),
-            valid_from: record.verified.proof.valid_from,
-            valid_until: record.verified.proof.valid_until,
-            signature_hex: record.signature_hex.clone(),
-        };
-        let verified =
-            verify_revocation(&signed).map_err(|source| StoredRevocationVerifyError {
-                revocation_id: record.revocation_id,
-                source,
-            })?;
-        verified_all.push((record.revocation_id, verified));
+    let authenticator = AnchorRevocationAuthenticator::default_registry();
+    stored
+        .iter()
+        .map(|record| {
+            record
+                .with_envelope_fields(|fields, signature_hex| {
+                    authenticator.verify_fields(fields, signature_hex)
+                })
+                .map(|verified| (record.revocation_id, verified))
+                .map_err(|source| StoredRevocationVerifyError {
+                    revocation_id: record.revocation_id,
+                    source,
+                })
+        })
+        .collect()
+}
+
+/// Loads and verifies revocation files, then merges the verified revocations stored in the ledger
+/// at `ledger_path`, if one is given.
+pub(crate) fn load_verify_revocations(
+    revocation_paths: &[PathBuf],
+    ledger_path: Option<&Path>,
+) -> Result<RevocationSnapshot, String> {
+    let mut revocations =
+        load_and_verify_revocations(revocation_paths).map_err(|err| err.to_string())?;
+    if let Some(lp) = ledger_path {
+        let ledger = SqliteLedger::open_read_only(lp)
+            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
+        let stored = ledger
+            .list_stored_revocations()
+            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
+        let freshly_verified =
+            verify_stored_revocations_signatures(&stored).map_err(|err| err.to_string())?;
+        for (revocation_id, verified) in freshly_verified {
+            revocations
+                .insert(verified)
+                .map_err(|err| format!("invalid stored revocation {revocation_id}: {err}"))?;
+        }
     }
-    Ok(verified_all)
+    Ok(revocations)
 }
 
 #[derive(Debug, clap::Args)]

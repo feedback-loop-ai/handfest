@@ -15,18 +15,16 @@ use handfest_core::receipt::{ChargeKnowledge, EvidenceKnowledge};
 use handfest_core::Verdict;
 use handfest_ledger::{
     repair_checkpoint, BoundaryPosition, CommittedSum, HistoryState, LedgerError, LedgerFormat,
-    ReceiptLedger, RepairStatus, SqliteLedger, TransitionRefusal, TransitionRequest, WitnessError,
-    WitnessPolicy,
+    NoRevocationAuthenticator, ReceiptLedger, RepairStatus, RevocationAuthError, SqliteLedger,
+    TransitionRefusal, TransitionRequest, WitnessError, WitnessPolicy,
 };
 use rusqlite::Connection;
 
 use common::{
     amounts, assert_denied, audited, chain, copy_fixture, copy_with_frames, dec, every_second,
     file_digest, fixture, old_write, outside_request, permit, published_copies, raw, request,
-    revoke, upgrade, Site, CALL_LIMITS, NOW, SUM_LIMITS,
+    revoke, upgrade, Site, UnverifiedStandIn, CALL_LIMITS, NOW, SUM_LIMITS,
 };
-
-const NO_FIELD_IS_READ: &str = "accepted by the test";
 
 /// A site that holds copies of a v1 fixture and of its log, where it has one.
 fn v1_site(fixture_name: &str) -> Site {
@@ -50,11 +48,11 @@ fn transition_with(
         registry: &site.registry(),
         policy,
     };
-    SqliteLedger::transition(&request, |_| {
-        authenticated
-            .then_some(())
-            .ok_or_else(|| NO_FIELD_IS_READ.to_string())
-    })
+    if authenticated {
+        SqliteLedger::transition(&request, &UnverifiedStandIn)
+    } else {
+        SqliteLedger::transition(&request, &NoRevocationAuthenticator)
+    }
     .map(|_| ())
 }
 
@@ -309,7 +307,7 @@ fn every_use(path: &Path) -> Vec<LedgerError> {
     vec![
         SqliteLedger::open(path).map(|_| ()).unwrap_err(),
         audited(path).map(|_| ()).unwrap_err(),
-        SqliteLedger::transition(&request, |_| Ok(()))
+        SqliteLedger::transition(&request, &UnverifiedStandIn)
             .map(|_| ())
             .unwrap_err(),
     ]
@@ -673,11 +671,18 @@ fn a_failing_source_is_refused_unchanged() {
     // The signature check of the host.
     let site = v1_site("v1_sum.sqlite");
     let before = site.state();
+    let stored = SqliteLedger::open_read_only(&site.ledger)
+        .unwrap()
+        .list_stored_revocations()
+        .unwrap();
     let refusal = transition_with(&site, WitnessPolicy::SyncStrict, false).unwrap_err();
     assert!(matches!(
         refusal,
-        LedgerError::TransitionRefused(TransitionRefusal::RevocationRejected(ref reason))
-            if reason == NO_FIELD_IS_READ
+        LedgerError::RevocationAuthentication {
+            revocation_id,
+            seq: 1,
+            source: RevocationAuthError::NoAuthenticator,
+        } if revocation_id == stored[0].revocation_id
     ));
     assert_eq!(site.state(), before);
 
@@ -783,7 +788,7 @@ fn race(path: &Path) -> (bool, bool, bool) {
                 registry: &handfest_ledger::WitnessRegistry::new(),
                 policy: WitnessPolicy::SyncStrict,
             };
-            SqliteLedger::transition(&request, |_| Ok(())).is_ok()
+            SqliteLedger::transition(&request, &UnverifiedStandIn).is_ok()
         });
         let current = scope.spawn(|| {
             barrier.wait();

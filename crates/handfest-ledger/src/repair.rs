@@ -144,7 +144,9 @@ fn refuse(refusal: RepairRefusal) -> LedgerError {
 /// Repairs the unpublished checkpoint beside `log`, if there is one, against the ledger at `ledger`.
 ///
 /// It holds one exclusive ledger transaction throughout and writes nothing to the ledger. It only
-/// ever appends to the log and deletes no record. `set_aside_unconfirmed` allows it to set aside a
+/// ever appends to the log and deletes no record. It checks the structure of the ledger and not the
+/// signatures of its stored revocations: a repaired checkpoint attests history, and enforcing
+/// operations still authenticate every row. `set_aside_unconfirmed` allows it to set aside a
 /// record whose write the ledger lacks where the commit is not known and nothing else is missing.
 pub fn repair_checkpoint(
     ledger: &Path,

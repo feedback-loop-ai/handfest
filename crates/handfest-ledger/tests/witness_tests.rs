@@ -4,10 +4,8 @@
 )]
 mod common;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::rc::Rc;
 
 use handfest_core::ast::{
     encode_lower_hex, ActorDecl, KeyId, MandateId, MAX_RFC3339_TIMESTAMP, MIN_RFC3339_TIMESTAMP,
@@ -27,96 +25,13 @@ use handfest_ledger::{
     WitnessRegistry, CHECKPOINT_DIGEST_DOMAIN_PREFIX, EMPTY_RECEIPT_TIP_HASH,
 };
 use tempfile::TempDir;
+#[path = "support/recording_witness.rs"]
+mod recording_witness;
+use recording_witness::RecordingWitness;
 
-use common::{forge_record, unprotected_refusal, v1_checkpoint};
+use common::{forge_record, unprotected_refusal, v1_checkpoint, UnverifiedStandIn};
 
 const NOW: i64 = 1_764_000_000;
-
-#[derive(Clone)]
-struct RecordingWitness {
-    kind: String,
-    anchored: Rc<RefCell<Vec<LedgerCheckpoint>>>,
-    verified: Rc<RefCell<Vec<LedgerCheckpoint>>>,
-    fail_anchor: Rc<RefCell<Option<WitnessError>>>,
-    fail_verify: Rc<RefCell<Option<WitnessError>>>,
-    override_proof: Rc<RefCell<Option<WitnessProof>>>,
-}
-
-impl RecordingWitness {
-    fn new(kind: &str) -> Self {
-        Self {
-            kind: kind.to_string(),
-            anchored: Rc::new(RefCell::new(Vec::new())),
-            verified: Rc::new(RefCell::new(Vec::new())),
-            fail_anchor: Rc::new(RefCell::new(None)),
-            fail_verify: Rc::new(RefCell::new(None)),
-            override_proof: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    fn anchor_count(&self) -> usize {
-        self.anchored.borrow().len()
-    }
-
-    fn anchored_checkpoints(&self) -> Vec<LedgerCheckpoint> {
-        self.anchored.borrow().clone()
-    }
-
-    fn verified_count(&self) -> usize {
-        self.verified.borrow().len()
-    }
-
-    fn set_fail_anchor(&self, err: Option<WitnessError>) {
-        *self.fail_anchor.borrow_mut() = err;
-    }
-
-    fn set_fail_verify(&self, err: Option<WitnessError>) {
-        *self.fail_verify.borrow_mut() = err;
-    }
-
-    fn set_override_proof(&self, proof: Option<WitnessProof>) {
-        *self.override_proof.borrow_mut() = proof;
-    }
-}
-
-impl CheckpointWitness for RecordingWitness {
-    fn witness_kind(&self) -> &str {
-        &self.kind
-    }
-
-    fn anchor(&self, cp: &LedgerCheckpoint) -> Result<WitnessProof, WitnessError> {
-        self.anchored.borrow_mut().push(cp.clone());
-        if let Some(err) = self.fail_anchor.borrow().clone() {
-            return Err(err);
-        }
-        if let Some(proof) = self.override_proof.borrow().clone() {
-            return Ok(proof);
-        }
-        let mut proof_bytes = b"mock-proof:".to_vec();
-        proof_bytes.extend_from_slice(&cp.checkpoint_digest());
-        Ok(WitnessProof {
-            witness_kind: self.kind.clone(),
-            checkpoint_digest_hex: cp.checkpoint_digest_hex(),
-            proof_bytes_b64: encode_standard(&proof_bytes),
-            anchored_at: cp.timestamp,
-        })
-    }
-
-    fn verify(&self, cp: &LedgerCheckpoint, proof: &WitnessProof) -> Result<(), WitnessError> {
-        self.verified.borrow_mut().push(cp.clone());
-        if let Some(err) = self.fail_verify.borrow().clone() {
-            return Err(err);
-        }
-        let mut expected = b"mock-proof:".to_vec();
-        expected.extend_from_slice(&cp.checkpoint_digest());
-        if proof.proof_bytes_b64 != encode_standard(&expected) {
-            return Err(WitnessError::VerificationFailed(
-                "mock proof bytes do not match checkpoint digest".to_string(),
-            ));
-        }
-        Ok(())
-    }
-}
 
 fn fixture_chain_and_req() -> (Vec<VerifiedMandate>, ActionRequest, KeyId, KeyId) {
     let root_key =
@@ -275,7 +190,9 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
     let sidecar = default_checkpoint_sidecar_path(&db_path);
     let (chain, req, root_key, actor_key) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
-    let sql = SqliteLedger::open(&db_path).unwrap();
+    let sql = SqliteLedger::open(&db_path)
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
     let mut ledger = AnchoredLedger::with_checkpoint_file(
         sql,
         witness.clone(),
@@ -330,7 +247,9 @@ fn disabled_policy_performs_zero_witness_calls_and_creates_no_sidecar() {
 fn sync_strict_anchors_permits_and_revocations_and_fails_closed_on_witness_errors() {
     let (chain, req, root_key, _actor_key) = fixture_chain_and_req();
     let witness = RecordingWitness::new("mock");
-    let sql = SqliteLedger::open_in_memory().unwrap();
+    let sql = SqliteLedger::open_in_memory()
+        .unwrap()
+        .with_revocation_authenticator(UnverifiedStandIn);
     let mut ledger = AnchoredLedger::new(sql, witness.clone(), WitnessPolicy::SyncStrict).unwrap();
 
     // Pre-receipt revocation anchors with receipt_seq == 0 and EMPTY_RECEIPT_TIP_HASH.
@@ -453,7 +372,9 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     ));
     let witness = RecordingWitness::new("mock");
     let mut ledger = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
+        SqliteLedger::open(&db_path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn),
         witness.clone(),
         WitnessPolicy::BatchEvery {
             every_n_receipts: 2,
@@ -485,7 +406,9 @@ fn batch_every_policy_batches_permits_handles_revocations_and_persists_across_re
     drop(ledger);
     let witness2 = RecordingWitness::new("mock");
     let mut reopened = AnchoredLedger::with_checkpoint_file(
-        SqliteLedger::open(&db_path).unwrap(),
+        SqliteLedger::open(&db_path)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn),
         witness2.clone(),
         WitnessPolicy::BatchEvery {
             every_n_receipts: 2,

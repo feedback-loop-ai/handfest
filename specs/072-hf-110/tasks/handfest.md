@@ -186,10 +186,10 @@ The full list and rechecks are in the [specification](../spec.md#recheck-if-hf-9
 - T049 and T092: the manifest, since a new caller, sidecar or format from the other delivery may add paths that need a new approval.
 - HF-910 has no brief in this checkout, so read it against every requirement. The local main ref here lacks the prerequisites; deliver from the approved planning commit, which contains the combination and its fixes. Merging this delivery also brings HF-108 to main; merging and pushing stay with the operator.
 
-HF-201, HF-902, HF-903, HF-904, HF-907, HF-910 and HF-911 are not merged. The [specification](../spec.md#recheck-if-another-unmerged-story-merges-first) and the [plan](../plan.md#other-unmerged-stories) hold the recheck lists of those other than HF-910; if one merges first, recheck these tasks before T001:
+HF-902 and HF-903 merged first; their rows below are applied and [recorded](../plan.md#recheck-of-hf-902-and-hf-903). HF-201, HF-904, HF-907, HF-910 and HF-911 are not merged. The [specification](../spec.md#recheck-if-another-unmerged-story-merges-first) and the [plan](../plan.md#other-unmerged-stories) hold the recheck lists of those other than HF-910; if one merges first, recheck these tasks before T001:
 
 - HF-201: T009 to T012, T033 and T037, for the units behind the carried and committed sum keys and the fixtures.
-- HF-902, and HF-903 which requires it: T001, T020, T026, T037 and T043, for revocation columns, entry hashes, the v1 fixtures and the HF-107 guard.
+- HF-902, and HF-903 which requires it (applied): T001, T020, T026, T037 and T043, for revocation columns, entry hashes, the v1 fixtures and the HF-107 guard.
 - HF-904: T007, T047 and T061, for the warning pages and the quoting of printed paths, and T082 for what the brief says of installed harness guidance.
 - HF-907 and HF-911: T001, T021, T028 and T063, for proxy test doubles and the baseline test inventory, and T047, T059, T082 and T083 for the prompt notes on the edited pages and the first step of each. No ledger overlap is expected.
 - Each of them: the base revision, 238033ed6, file-size ceilings, the workspace gates, the evidence revision and claims of T082 and the manifest.

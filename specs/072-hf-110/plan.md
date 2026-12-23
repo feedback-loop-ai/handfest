@@ -82,6 +82,27 @@ The other v1 mentions in those records report the source of HF-108's own deliver
 
 One obligation is not this story's and stays visible: the HF-106 record asks that when HF-108 merges, the use of `satisfies` by the gate be reread and the review packet reissued. Merging this delivery brings HF-108 to main, so the operator should know that the packet has not been reissued. Merging and pushing stay with the operator.
 
+#### Recheck of HF-902 and HF-903
+
+Both reached main before this story and were merged here at main `89f36625ed24ba2af21a22095a77c3919b4ee652`. No requirement or ruling of this story changes. What a caller must do changes in one way that HF-903 decided: a ledger that holds stored revocations decides only with a verifier attached.
+
+| Point | Result |
+| --- | --- |
+| Revocation columns and spellings | Unchanged. HF-902 changed tests and documents only. `handfest_core::envelope` stays the one owner of the field encoding, and every stored row of either layout is read and written through it |
+| Entry hashes | Unchanged. The HF-902 pins hold on `revocation_log` as on `revocations` |
+| Rows the transition copies, FR-008 | Unchanged columns, copied as before |
+| FR-007, the stored signature checks | Now HF-903's contract. `SqliteLedger::transition` takes a `RevocationAuthenticator` in place of a function, authenticates every row in sequence inside the upgrade transaction, and returns `LedgerError::RevocationAuthentication` with the id and `seq` of the first that fails. `TransitionRefusal::RevocationRejected` is removed. The command's code `revocation_rejected` stays |
+| The one decision transaction (FR-031, FR-033) | It reads stored revocations through HF-903's authenticating loader, before the policy rules and before any receipt, charge or checkpoint. The early denial and `load_revocations` use the same loader, `load_revocations` on v1 ledgers too |
+| Repair, audit and reconciliation | Structure only, as HF-903 expects, and labelled so. The loader they use returns records and can no longer give a revocation snapshot |
+| Order of refusals | Layout first, then the files beside the log where the write is witnessed, then the stored revocations. A v1 ledger is refused for its format whatever its rows hold |
+| v2 receipts, R3 | No format change. No receipt byte depends on the evidence that authentication attaches in memory. `attached_evidence_changes_no_byte_of_a_version_2_receipt` compares the frames |
+| Fixtures of SC-006 and SC-010 | Unchanged files. Tests that decide on placeholder signatures attach the test stand-in of HF-903, and the program tests attach the default registry. No assertion was weakened: the transition's refusal is now asserted by its type, id and `seq` |
+| HF-107 guard | It reads `revocation_log` and passes |
+| Ledger-error example | Has arms for every variant of both stories |
+| Paths the merge adds | The files of both stories, `tests/hf110_authentication_tests.rs`, and changes to `docs/reference/revocation-authentication.md` and to HF-902's and HF-903's ledger, engine and command-line tests. Not all of them are in [`repos.yaml`](repos.yaml) |
+
+A v1 ledger with a stored revocation that does not authenticate has no way forward: the upgrade refuses it, and nothing else may write to it. That follows from FR-007 and HF-903. No command repairs or removes such a record.
+
 ### Open requirement defect
 
 None. The rest of this section records what earlier passes settled.
@@ -212,7 +233,7 @@ The recheck after HF-105 and HF-107 merged found no change to the ledger layout,
 
 - Ledger writes keep the new evidence-binding refusal before any row, staged file or log change, on both layouts.
 - `VerifiedRevocation` and `VerifiedMandate` are built outside core through `legacy`; rows decode without evidence.
-- The transition's authentication function is `verify_stored_revocations_signatures`, which now returns a typed error and freshly verified values; the transition discards the values.
+- The transition's authentication function is `verify_stored_revocations_signatures`, which now returns a typed error and freshly verified values; the transition discards the values. (Superseded by [HF-903](#recheck-of-hf-902-and-hf-903): it is now the host's `RevocationAuthenticator`.)
 - `main.rs` in the CLI is at 797 lines, so `check` and its argument types move to `check.rs` before any subcommand is added.
 - `main_tests.rs` (1,991) and `witness_tests.rs` (1,999) have no room: new CLI unit tests go in `repair_tests.rs`, builders move out of the witness tests before the checkpoint field is added, and the authenticated pairs get their own test file.
 - `round11_tests.rs` in the MCP crate has a new ledger double that the trait change reaches.
@@ -538,12 +559,12 @@ Delivery also needs the ignored C5 folder and builds of `6264fec`, `a5c4eb9`, `7
 
 ### Other unmerged stories
 
-HF-201, HF-902, HF-903, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
+HF-201, HF-904, HF-907, HF-910 and HF-911 are not merged. HF-902 and HF-903 are, and are [rechecked above](#recheck-of-hf-902-and-hf-903). HF-106 and HF-108 are now in the planning revision and are [rechecked above](#recheck-of-the-merged-stories). The specification's [recheck list](spec.md#recheck-if-another-unmerged-story-merges-first) stays in force; these are the design points to recheck.
 
 | Story | Design points |
 | --- | --- |
 | HF-201 | Grant bytes and units behind the carried and committed sum keys, the shared receipt modules, the patterns of a trust policy |
-| HF-902, and HF-903 which requires it | Revocation columns and entry hashes that the transition copies, the v1 fixtures and the HF-107 guard aimed at `revocation_log` |
+| HF-902, and HF-903 which requires it | Applied. Revocation columns and entry hashes that the transition copies, the v1 fixtures and the HF-107 guard aimed at `revocation_log` |
 | HF-904 | The warning pages, the hook's trust settings and quoting of printed paths |
 | HF-907 and HF-911 | Proxy test doubles, the baseline test inventory and the prompt notes on the edited pages |
 | HF-910 | Every row of the dependency table; it has no brief in this checkout |

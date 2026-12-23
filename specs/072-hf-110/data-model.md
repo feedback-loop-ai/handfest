@@ -401,7 +401,7 @@ The command passes `SyncStrict` and the canonical path and can raise none of the
 
 1. classify again inside the lock;
 2. run the full v1 audit and collect chain hashes and stored revocations;
-3. authenticate the revocations through the host's function;
+3. authenticate every stored revocation, in sequence, with the host's `RevocationAuthenticator`, as a decision does; the first that fails refuses with its id and `seq`;
 4. run the [retained-copy check](#saved-records-and-retained-copies) beside `<log>` and refuse `published_record_lost` on any fault; then refuse `unpublished_checkpoint` if a staged file exists beside `<log>`, since no writer can have left one on a ledger that stayed v1;
 5. verify `<log>`, if a file is there, with the host's witness registry and the tail rule of the policy the caller passes. The command passes SyncStrict, the table above. A library host that batches passes its `BatchEvery`, under which an uncovered tail within the policy passes, as do a missing log and an empty log that the policy does not require. `Disabled` never reaches this step. Where a verified line needs a copy, run the [name check](#names-and-the-name-check) and refuse `checkpoint_name_unavailable`;
 6. create the new tables, copy `receipts` and `revocations` rows with their `seq`, insert the carried rows from `quota_calls` and `quota_sums` and the boundary, drop the old tables and create the views;

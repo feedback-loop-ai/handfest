@@ -81,6 +81,7 @@ pub(crate) fn revoke_failure_message(
         | LedgerError::Json(_)
         | LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
         | LedgerError::QuotaAccounting(_)
         | LedgerError::Witness(_)
         | LedgerError::CheckpointNameUnavailable { .. }
@@ -160,6 +161,7 @@ pub(crate) fn classify_repair_error(err: &LedgerError) -> &'static str {
         LedgerError::NotFound(_) => "missing_ledger",
         LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
         | LedgerError::PreRevocation(_) => "invalid_ledger",
         LedgerError::PublishedRecordLost { .. } => "published_record_lost",
         LedgerError::CheckpointNameUnavailable { .. } => "checkpoint_name_unavailable",

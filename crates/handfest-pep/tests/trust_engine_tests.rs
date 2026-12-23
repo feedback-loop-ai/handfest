@@ -5,6 +5,7 @@ mod trust_cases;
 
 use std::fs;
 
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::ast::{ActorDecl, Scalar};
 use handfest_core::gate::{ActionRequest, VerifiedFacts, VerifiedMandate};
 use handfest_core::receipt::ReceiptV2;
@@ -16,25 +17,32 @@ use handfest_pep::{
 };
 use trust_cases::{case, refuse_bad_choices, run, Case, Files, ALTERED, NOW};
 
-type Engine = GateEngine<FixedClock>;
+/// A ledger that authenticates stored revocations as the shipped programs do.
+type Ledger = SqliteLedger<AnchorRevocationAuthenticator>;
+
+type Engine = GateEngine<FixedClock, Ledger>;
 
 /// An engine without a policy, given what the case supplies to a surface.
-fn engine(case: &Case, chain: Vec<VerifiedMandate>, ledger: SqliteLedger) -> Engine {
+fn engine(case: &Case, chain: Vec<VerifiedMandate>, ledger: Ledger) -> Engine {
     let actor = case.request.actor_key.clone();
     GateEngine::new(chain, actor, ledger, FixedClock::new(NOW))
         .unwrap()
         .with_revocations(case.supplied_revocations())
 }
 
-fn open(files: &Files) -> SqliteLedger {
-    SqliteLedger::open_existing(&files.ledger).unwrap()
+fn open(files: &Files) -> Ledger {
+    SqliteLedger::open_existing(&files.ledger)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
 }
 
 /// Opens a copy of the case's ledger as it is now.
-fn open_copy(files: &Files, name: &str) -> SqliteLedger {
+fn open_copy(files: &Files, name: &str) -> Ledger {
     let path = files.dir.path().join(name);
     fs::copy(&files.ledger, &path).unwrap();
-    SqliteLedger::open_existing(path).unwrap()
+    SqliteLedger::open_existing(path)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
 }
 
 /// The trust flags among the options that a binary would be given.

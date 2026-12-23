@@ -173,9 +173,10 @@ pub(crate) fn require_log_path(log: &Path) -> Result<(), LedgerError> {
 /// Audits `ledger` as [`SqliteLedger::audit_full_snapshot`] and reports, from the same read
 /// transaction, an unpublished checkpoint and every faulty retained copy beside `log`.
 ///
-/// Changes no file, follows no link and verifies neither the log nor a witness proof.
-pub fn audit_snapshot_with_checkpoint_path(
-    ledger: &SqliteLedger,
+/// Changes no file, follows no link and verifies neither the log nor a witness proof. Structural:
+/// stored revocation signatures are not checked.
+pub fn audit_snapshot_with_checkpoint_path<A>(
+    ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
     log: &Path,
 ) -> Result<(AuditSnapshot, CheckpointFilesReport), LedgerError> {
@@ -194,7 +195,7 @@ pub fn audit_snapshot_with_checkpoint_path(
 /// Acquires the ledger's synchronized read lock FIRST ([`ReadSnapshotLedger::with_read_snapshot`])
 /// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock. A faulty
 /// retained copy refuses ahead of every log error, and an unpublished checkpoint where nothing else
-/// fails.
+/// fails. Structural: stored revocation signatures are not checked.
 pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
     ledger: &L,
     sidecar_path: &Path,
@@ -226,8 +227,11 @@ pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
 /// Atomically captures a single consistent [`AuditSnapshot`] from `ledger` while holding SQLite's
 /// `SHARED` read lock, reads `sidecar_path` INSIDE that open read transaction, and verifies all
 /// persisted witness checkpoints against that exact snapshot.
-pub fn verify_audit_snapshot_with_witness(
-    ledger: &SqliteLedger,
+///
+/// Structural: checkpoints attest history, not signatures, and stored revocation signatures are not
+/// checked here.
+pub fn verify_audit_snapshot_with_witness<A>(
+    ledger: &SqliteLedger<A>,
     actor_key: Option<&KeyId>,
     sidecar_path: &Path,
     registry: &WitnessRegistry,

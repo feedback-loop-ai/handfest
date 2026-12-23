@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_ledger::{
     canonical_checkpoint_sidecar_path, json_file_name, CommittedSum, HistoryState, LedgerCoverage,
     LedgerError, LedgerFormat, LostRecord, SqliteLedger, SumCoverage, TransitionRefusal,
@@ -11,7 +12,6 @@ use handfest_ledger::{
 use serde_json::{json, Value};
 
 use crate::repair::{report, with_repair_command, CommandFailure};
-use crate::revoke::verify_stored_revocations_signatures;
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct TransitionLedgerCliArgs {
@@ -37,11 +37,7 @@ pub(crate) fn execute_transition(
             registry,
             policy: WitnessPolicy::SyncStrict,
         };
-        SqliteLedger::transition(&request, |stored| {
-            verify_stored_revocations_signatures(stored)
-                .map(|_| ())
-                .map_err(|err| err.to_string())
-        })
+        SqliteLedger::transition(&request, &AnchorRevocationAuthenticator::default_registry())
     });
     match transitioned {
         Ok(coverage) => Ok(json!({
@@ -75,12 +71,12 @@ pub(crate) fn classify_transition_error(err: &LedgerError) -> &'static str {
         LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
             "invalid_ledger"
         }
+        LedgerError::RevocationAuthentication { .. } => "revocation_rejected",
         LedgerError::Witness(_) => "witness_error",
         LedgerError::PublishedRecordLost { .. } => "published_record_lost",
         LedgerError::CheckpointNameUnavailable { .. } => "checkpoint_name_unavailable",
         LedgerError::TransitionRefused(refusal) => match refusal {
             TransitionRefusal::AlreadyTransitioned => "already_transitioned",
-            TransitionRefusal::RevocationRejected(_) => "revocation_rejected",
             TransitionRefusal::UncoveredCheckpointTail { .. } => "uncovered_checkpoint_tail",
             TransitionRefusal::UnpublishedCheckpoint { .. } => "unpublished_checkpoint",
         },

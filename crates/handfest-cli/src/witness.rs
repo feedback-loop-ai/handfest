@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::ValueEnum;
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
     ActionRequest, RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
@@ -22,7 +23,9 @@ use handfest_pep::TrustMode;
 use serde_json::{json, Value};
 
 #[cfg(feature = "witness-ots")]
-use handfest_ledger::{AnchoredLedger, OtsWitness, ReceiptLedger, WitnessPolicy};
+use handfest_ledger::{
+    AnchoredLedger, OtsWitness, ReceiptLedger, RevocationAuthenticator, WitnessPolicy,
+};
 
 use crate::revoke::verify_stored_revocations_signatures;
 use crate::transition::{
@@ -108,6 +111,7 @@ pub(crate) fn classify_witness_audit_error(err: &LedgerError) -> &'static str {
         LedgerError::NotFound(_) => "missing_sidecar",
         LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
         | LedgerError::PreRevocation(_) => "integrity_or_rollback_mismatch",
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
         LedgerError::RepairRequired { .. } => "unpublished_checkpoint",
@@ -128,6 +132,7 @@ pub(crate) fn classify_ledger_open_audit_error(err: &LedgerError) -> &'static st
         LedgerError::NotFound(_) => "missing_ledger",
         LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
         | LedgerError::PreRevocation(_) => "invalid_or_corrupt_ledger",
         LedgerError::Witness(w_err) => classify_witness_error(w_err),
         LedgerError::Storage(_)
@@ -226,8 +231,11 @@ pub(crate) struct WitnessedEvalContext<'a> {
 
 /// Evaluates `ctx.request` against `ctx.verified` and records the receipt, optionally anchoring
 /// `Permit` checkpoints via `ctx.witness_mode`.
+///
+/// `ledger` carries the adapter that authenticates its stored revocations, so the decision and an
+/// enclosing witness ledger both refuse a record that fails.
 pub(crate) fn evaluate_with_witness(
-    mut ledger: SqliteLedger,
+    mut ledger: SqliteLedger<AnchorRevocationAuthenticator>,
     ctx: &WitnessedEvalContext<'_>,
 ) -> Result<(Verdict, ReceiptV2), WitnessedWriteError> {
     match ctx.witness_mode {
@@ -249,10 +257,10 @@ pub(crate) fn evaluate_with_witness(
 
 /// Puts the OTS witness and the canonical checkpoint log in front of `ledger`.
 #[cfg(feature = "witness-ots")]
-fn anchor_with_ots(
-    ledger: SqliteLedger,
+fn anchor_with_ots<A: RevocationAuthenticator>(
+    ledger: SqliteLedger<A>,
     ledger_path: &Path,
-) -> Result<AnchoredLedger<SqliteLedger, OtsWitness>, WitnessedWriteError> {
+) -> Result<AnchoredLedger<SqliteLedger<A>, OtsWitness>, WitnessedWriteError> {
     let setup =
         |what: &str, err: &LedgerError| WitnessedWriteError::Setup(format!("{what}: {err}"));
     let sidecar = canonical_checkpoint_sidecar_path(ledger_path)
@@ -487,3 +495,7 @@ pub(crate) fn cmd_audit_with_registry(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hf903_classifier_tests.rs"]
+mod hf903_classifier_tests;

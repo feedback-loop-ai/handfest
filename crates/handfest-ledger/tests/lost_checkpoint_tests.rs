@@ -20,7 +20,7 @@ use handfest_ledger::{
 
 use common::{
     append, copy_fixture, each_write, every_second, file_digest, permit, published_copies,
-    revocation, revoke, upgrade, Site, NOW,
+    revocation, revoke, upgrade, Site, UnverifiedStandIn, NOW,
 };
 
 /// The faults of a refusal by their paths.
@@ -169,7 +169,7 @@ fn transition(site: &Site) -> Result<(), LedgerError> {
         registry: &site.registry(),
         policy: WitnessPolicy::SyncStrict,
     };
-    SqliteLedger::transition(&request, |_| Ok(())).map(|_| ())
+    SqliteLedger::transition(&request, &UnverifiedStandIn).map(|_| ())
 }
 
 #[track_caller]

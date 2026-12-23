@@ -8,7 +8,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use handfest_anchors::{verify_revocation, Ed25519Keypair};
+use handfest_anchors::{verify_revocation, AnchorRevocationAuthenticator, Ed25519Keypair};
 use handfest_core::ast::{ActorDecl, MandateId};
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{ActionRequest, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate};
@@ -56,6 +56,8 @@ fn proof(actor: &ActorDecl) -> VerifiedAnchorProof {
         valid_until: NOW + 100_000,
     }
 }
+
+type Writer = AnchoredLedger<SqliteLedger<AnchorRevocationAuthenticator>, MockWitness>;
 
 fn permit(ledger: &mut impl ReceiptLedger) {
     let (root, worker) = ("a".repeat(64), "b".repeat(64));
@@ -114,17 +116,19 @@ impl Site {
         site
     }
 
-    fn witnessed(&self, policy: WitnessPolicy) -> AnchoredLedger<SqliteLedger, MockWitness> {
+    fn witnessed(&self, policy: WitnessPolicy) -> Writer {
         AnchoredLedger::with_checkpoint_file(self.plain(), MockWitness, policy, &self.log)
             .expect("witnessed ledger")
     }
 
-    fn strict(&self) -> AnchoredLedger<SqliteLedger, MockWitness> {
+    fn strict(&self) -> Writer {
         self.witnessed(WitnessPolicy::SyncStrict)
     }
 
-    fn plain(&self) -> SqliteLedger {
-        SqliteLedger::open(&self.ledger).expect("open ledger")
+    fn plain(&self) -> SqliteLedger<AnchorRevocationAuthenticator> {
+        SqliteLedger::open(&self.ledger)
+            .expect("open ledger")
+            .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
     }
 
     fn staged(&self) -> CheckpointStagedPaths {

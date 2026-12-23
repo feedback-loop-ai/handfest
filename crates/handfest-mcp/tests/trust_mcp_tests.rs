@@ -16,6 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::mem_pipe;
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_core::trust::TrustPolicy;
 use handfest_ledger::SqliteLedger;
 use handfest_mcp::mapping::load_policy_map_file;
@@ -23,7 +24,7 @@ use handfest_mcp::{FixedClock, McpProxy, ToolPolicyMap, HANDFEST_DENIED_ERROR_CO
 use serde_json::{json, Map, Value};
 use trust_cases::{case, refuse_bad_choices, run, Case, Files, ALTERED, NOW, TOOLS};
 
-type Proxy = McpProxy<FixedClock>;
+type Proxy = McpProxy<FixedClock, Ledger>;
 
 /// Far above what an answer takes once the client's input has ended.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -44,8 +45,13 @@ fn policy_map(files: &Files) -> PathBuf {
     path
 }
 
-fn open(files: &Files) -> SqliteLedger {
-    SqliteLedger::open_existing(&files.ledger).unwrap()
+/// A ledger that authenticates stored revocations as the shipped programs do.
+type Ledger = SqliteLedger<AnchorRevocationAuthenticator>;
+
+fn open(files: &Files) -> Ledger {
+    SqliteLedger::open_existing(&files.ledger)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
 }
 
 fn proxy_without_policy(case: &Case, files: &Files, map: ToolPolicyMap) -> Proxy {

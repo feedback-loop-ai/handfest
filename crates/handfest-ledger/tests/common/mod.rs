@@ -30,6 +30,10 @@ use handfest_ledger::{
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+#[path = "../support/unverified_stand_in.rs"]
+mod unverified_stand_in;
+pub(crate) use unverified_stand_in::UnverifiedStandIn;
+
 /// The clock of the frozen fixtures.
 pub(crate) const NOW: i64 = 1_764_000_000;
 pub(crate) const ROOT: &str =
@@ -331,6 +335,13 @@ pub(crate) fn assert_recorded(receipt: &ReceiptV2, verdict: &Verdict) {
     assert_intact(receipt);
 }
 
+/// Opens a ledger whose stored revocations carry placeholder signatures.
+pub(crate) fn open_unverified(path: &Path) -> SqliteLedger<UnverifiedStandIn> {
+    SqliteLedger::open(path)
+        .expect("open ledger")
+        .with_revocation_authenticator(UnverifiedStandIn)
+}
+
 /// Upgrades a v1 ledger that has no checkpoint log.
 pub(crate) fn upgrade(path: &Path) -> LedgerCoverage {
     SqliteLedger::transition(
@@ -340,7 +351,7 @@ pub(crate) fn upgrade(path: &Path) -> LedgerCoverage {
             registry: &WitnessRegistry::new(),
             policy: WitnessPolicy::SyncStrict,
         },
-        |_| Ok(()),
+        &UnverifiedStandIn,
     )
     .expect("upgrade")
 }
@@ -434,7 +445,7 @@ impl Site {
     }
 
     pub(crate) fn writer(&self, policy: WitnessPolicy) -> Writer {
-        let ledger = SqliteLedger::open(&self.ledger).expect("open ledger");
+        let ledger = self.plain();
         AnchoredLedger::with_checkpoint_file(ledger, self.witness.clone(), policy, &self.log)
             .expect("witnessed ledger")
     }
@@ -444,8 +455,8 @@ impl Site {
     }
 
     /// A writer that does not witness.
-    pub(crate) fn plain(&self) -> SqliteLedger {
-        SqliteLedger::open(&self.ledger).expect("open ledger")
+    pub(crate) fn plain(&self) -> SqliteLedger<UnverifiedStandIn> {
+        open_unverified(&self.ledger)
     }
 
     pub(crate) fn staged(&self) -> CheckpointStagedPaths {
@@ -489,7 +500,7 @@ impl Site {
     }
 }
 
-pub(crate) type Writer = AnchoredLedger<SqliteLedger, MockWitness>;
+pub(crate) type Writer = AnchoredLedger<SqliteLedger<UnverifiedStandIn>, MockWitness>;
 
 /// Records one permit, or whatever the ledger answers, at `NOW + offset`.
 pub(crate) fn permit(

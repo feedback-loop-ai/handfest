@@ -5,11 +5,11 @@ use handfest_core::trust::{TrustBinding, TrustRuling};
 use handfest_core::Verdict;
 
 use crate::{
-    AtomicEvalRequest, CommitOutcome, LedgerError, LoadChainHashes, SqliteLedger,
-    TransactionalTrustPolicyLedger, TrustPolicyLedger,
+    AtomicEvalRequest, CommitOutcome, LedgerError, LoadChainHashes, RevocationAuthenticator,
+    SqliteLedger, TransactionalTrustPolicyLedger, TrustPolicyLedger,
 };
 
-impl TrustPolicyLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> TrustPolicyLedger for SqliteLedger<A> {
     fn evaluate_and_record_with_trust(
         &mut self,
         eval: AtomicEvalRequest<'_>,
@@ -25,7 +25,7 @@ impl TrustPolicyLedger for SqliteLedger {
     }
 }
 
-impl TransactionalTrustPolicyLedger for SqliteLedger {
+impl<A: RevocationAuthenticator> TransactionalTrustPolicyLedger for SqliteLedger<A> {
     fn evaluate_and_record_atomic_with_trust<P, G, FPre, FPost, FAfter>(
         &mut self,
         eval: AtomicEvalRequest<'_>,

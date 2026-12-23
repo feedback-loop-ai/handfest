@@ -160,11 +160,34 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `--by-name <NAME>` — revoking actor display name (inferred or defaults to signer `KeyId`).
 * `<SIGNER_FLAG>` — one of the 6 shared signer interfaces.
 * `--valid-from <TS>` (default: `--effective`), `--valid-until <TS>` (default: `9999-12-31T23:59:59Z`), `--anchor-id <ID>`.
-* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger.
+* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger. Records already stored are not authenticated.
 * `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>`. With `--ledger`, it refuses the ledger, its SQLite sidecars, the checkpoint log and every staged, copied, retained or set-aside checkpoint file beside it, given directly, through a symbolic link or as a hard link, and it refuses when the log's directory cannot be listed.
 * `--witness <none|ots>` — external checkpoint witness backend (default: `none`; `ots` requires `--ledger` and `--features witness-ots`).
 * **Stdout:** With `--out`, prints a JSON recording summary (`{"recorded_in_ledger":true|false,"revocation_id":"sha256:...","status":"revoked"}`); without `--out`, prints the full `SignedRevocation` JSON envelope.
 * **Exit codes:** `0` on success; `1` on error.
+
+#### A ledger refused because of a stored revocation
+
+`handfest check`, `handfest-mcp`, `handfest-http` and `handfest-exec` authenticate every stored revocation with the default registry before each decision and early denial, and before a tool listing that offers any tool. They have no flag to choose another verifier or to skip one. If a record fails, nothing is decided, recorded or charged, whether or not the record concerns the request. The refusal names the record:
+
+```text
+error: ledger evaluation failed: ledger integrity error: stored revocation sha256:<id> at seq <n> failed authentication: <reason>
+```
+
+`handfest verify --ledger`, `handfest audit` and `handfest init` refuse the same ledger as `stored revocation sha256:<id> failed cryptographic verification: <reason>`. The structural reads of the library still work on it. See [authentication of stored revocations](revocation-authentication.md).
+
+`handfest revoke --ledger` checks its own new signature, but it does not authenticate the records already stored. Recording another revocation therefore succeeds and does not unblock the ledger. A denial recorded because no mandate chain is available reads no stored revocation, so it still appends a receipt.
+
+**What an operator can do, in this order:**
+
+1. Keep the database and the signed files as evidence. `handfest audit` refuses the ledger and names the record.
+2. If the cause is a wrong or missing verifier, or a key scheme that the installed version lacks, run a version with the right one. Nothing in the ledger needs to change.
+3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since.
+4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** Record them all again, and consider revoking and reissuing the affected grants.
+
+There is no command that repairs a record or deletes it.
+
+**A running host.** `handfest-mcp` and `handfest-http` answer the first request that meets the record with an error (`-32603`, or `500` with `ledger_error`) and then exit with a failure. A restart succeeds, and the program exits again at the next enforcing request, until the ledger or the verifier is changed. One bad record therefore stops the whole host, for every grant and every caller. `handfest-exec` runs once per command and refuses each one.
 
 ### `handfest verify <SIGNED>... [OPTIONS]`
 Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures, canonical bijection, monotonic lattice narrowing, and revocations. Prints `{"status":"verified","hops":N,"chain_ids":[...]}` to `stdout`.
@@ -221,7 +244,7 @@ Moves a v1 ledger to the v2 format, in one transaction. Upgrading stops every ag
 
 **Before the command.** Stop every program that uses the ledger, and copy the ledger with every file beside it. Install all five programs from one release. A ledger that fails its audit is refused. A checkpoint log that holds OpenTimestamps proofs needs a build with `--features witness-ots`. The log's directory must be writable. Sign revocations that arrive meanwhile with `revoke --out` and without `--ledger`, and record them after the command and before any agent resumes.
 
-**What it does.** Every v1 row, hash, sequence number, revocation and counter is kept. It audits the ledger, checks each stored revocation signature and verifies the canonical checkpoint log under the strict rule: a permit or revocation later than the last record refuses. It keeps a copy beside the log of each record that is the first to cover a revocation; a refused run leaves none. It writes no checkpoint. Nothing external covers the boundary until a later witnessed permit or revocation is retained, and no command only writes checkpoints. A new ledger starts usage at zero, so do not replace the ledger to avoid the transition.
+**What it does.** Every v1 row, hash, sequence number, revocation and counter is kept. It audits the ledger, authenticates each stored revocation with the default registry, in the same transaction, and verifies the canonical checkpoint log under the strict rule: a permit or revocation later than the last record refuses. It keeps a copy beside the log of each record that is the first to cover a revocation; a refused run leaves none. It writes no checkpoint. Nothing external covers the boundary until a later witnessed permit or revocation is retained, and no command only writes checkpoints. A new ledger starts usage at zero, so do not replace the ledger to avoid the transition.
 
 **Output.** `{"status":"transitioned","coverage":{...}}` and exit `0`, or `{"error":"ledger_transition_failed","code":"...","message":"..."}` on `stderr` and exit `1`, with every row and the log unchanged. A ledger that was in write-ahead-log mode may stay in rollback mode after a refusal.
 
@@ -235,7 +258,7 @@ Moves a v1 ledger to the v2 format, in one transaction. Upgrading stops every ag
 | `published_record_lost` | A retained copy is not in the log. See [Lost saved checkpoint record](#lost-saved-checkpoint-record) |
 | `unpublished_checkpoint` | A staged checkpoint file is beside the log. The message gives the repair command |
 | `checkpoint_name_unavailable` | A needed copy has no room for its name. See [Checkpoint file name limit](#checkpoint-file-name-limit) |
-| `revocation_rejected` | A stored revocation signature fails |
+| `revocation_rejected` | A stored revocation does not authenticate. The message names its id and sequence number. No command repairs such a record |
 | `witness_error` | An unsupported, pending or invalid proof, or no verifier for it in this build |
 | `storage_error` | A lock, permission or I/O failure |
 
@@ -262,7 +285,7 @@ With `--out`, a refused `revoke` has written the signed file; without it, sign a
 | Committed, not marked | The write is in the ledger. After any restore of the ledger, revoke again |
 | Unknown | The ledger could not be read. Audit after repair, and revoke again if the revocation is absent or after any restore |
 
-**Output.** Exit `0` with one object: `status`, `record_hash`, `retained_file`, `through_seq`, `through_revocation_seq` and `uncovered_tail`. The `status` is `published` (the ledger holds the write and its record is now in the log), `already_published` (the log already held it), `set_aside` (the file was moved, not deleted) or `nothing_to_repair`. The command deletes no record: it keeps a copy of each one that it moves.
+**Output.** Exit `0` with one object: `status`, `record_hash`, `retained_file`, `through_seq`, `through_revocation_seq` and `uncovered_tail`. The `status` is `published` (the ledger holds the write and its record is now in the log), `already_published` (the log already held it), `set_aside` (the file was moved, not deleted) or `nothing_to_repair`. The command deletes no record: it keeps a copy of each one that it moves. It checks the structure of the ledger and no revocation signature, so its success says nothing about them; every later decision still [authenticates each one](revocation-authentication.md).
 
 A failure exits `1` with `{"error":"checkpoint_repair_failed","code":"...","message":"..."}` on `stderr`.
 

@@ -20,6 +20,7 @@ use crate::log_files::{
 use crate::preflight_open::validate_file_path;
 use crate::reconcile::Reconciled;
 use crate::retained::{check_retained_copies, first_covers_revocation};
+use crate::revocations::authenticate_records;
 use crate::schema::{quote_path, verify_schema_integrity, LedgerLayout, V2_TABLES, V2_TOMBSTONES};
 use crate::staged::staged_file_exists;
 use crate::witness::{StoredCheckpoint, WitnessError, WitnessPolicy, WitnessRegistry};
@@ -27,14 +28,14 @@ use crate::witness_audit::{
     policy_requires_checkpoint, require_log_path, verify_policy_tail_coverage,
     verify_records_against_chain,
 };
-use crate::{LedgerChainHashes, LedgerCoverage, LedgerError, SqliteLedger, StoredRevocation};
+use crate::{
+    LedgerChainHashes, LedgerCoverage, LedgerError, RevocationAuthenticator, SqliteLedger,
+};
 
 /// Why a ledger was not transitioned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransitionRefusal {
     AlreadyTransitioned,
-    /// The host's authentication refused a stored revocation, for this reason.
-    RevocationRejected(String),
     /// The log verifies but leaves a permit or revocation uncovered. A position is 0 for none.
     UncoveredCheckpointTail {
         covered_receipt_seq: u64,
@@ -53,9 +54,6 @@ impl fmt::Display for TransitionRefusal {
         match self {
             Self::AlreadyTransitioned => {
                 f.write_str("the ledger is already in the v2 format; nothing was changed")
-            }
-            Self::RevocationRejected(reason) => {
-                write!(f, "a stored revocation was rejected: {reason}")
             }
             Self::UncoveredCheckpointTail {
                 covered_receipt_seq,
@@ -93,12 +91,14 @@ pub struct TransitionRequest<'a> {
 impl SqliteLedger {
     /// Moves a v1 ledger to the v2 layout in one transaction and returns what it then covers.
     ///
-    /// Every row, hash, link and sequence number is kept. `authenticate` checks the signatures of
-    /// the stored revocations and gives its reason for a refusal. A retained copy is made of every
-    /// record in the log that is the first to cover a revocation.
-    pub fn transition(
+    /// Every row, hash, link and sequence number is kept. `authenticator` verifies every stored
+    /// revocation inside that transaction, as it does for a decision, so no row that fails is
+    /// carried over: the first one refuses with [`LedgerError::RevocationAuthentication`] and no row
+    /// or log byte changes. A retained copy is made of every record in the log that is the first to
+    /// cover a revocation.
+    pub fn transition<A: RevocationAuthenticator>(
         request: &TransitionRequest<'_>,
-        authenticate: impl FnOnce(&[StoredRevocation]) -> Result<(), String>,
+        authenticator: &A,
     ) -> Result<LedgerCoverage, LedgerError> {
         request.policy.validate()?;
         if request.policy == WitnessPolicy::Disabled {
@@ -120,8 +120,7 @@ impl SqliteLedger {
         require_v1(verify_schema_integrity(&tx)?, path)?;
         let source = LedgerSource { conn: &tx, path };
         let v1 = reconcile_in_tx(source)?;
-        authenticate(&v1.revocations)
-            .map_err(|reason| refuse(TransitionRefusal::RevocationRejected(reason)))?;
+        authenticate_records(&v1.revocations, authenticator)?;
         let saved = verify_log(request, &v1.chain_hashes)?;
 
         rebuild(&tx, &v1)?;

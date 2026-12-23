@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use handfest_anchors::verify_chain;
+use handfest_anchors::{verify_chain, AnchorRevocationAuthenticator};
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
 use handfest_core::gate::ActionRequest;
 use handfest_core::receipt::ReceiptV2;
@@ -228,7 +228,8 @@ pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
     } else {
         SqliteLedger::open(&args.ledger)
             .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
-    };
+    }
+    .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry());
     let eval_ctx = WitnessedEvalContext {
         ledger_path: &args.ledger,
         witness_mode: args.witness,
@@ -303,6 +304,7 @@ pub(crate) fn check_failure_message(ledger: &Path, err: &LedgerError) -> String 
         | LedgerError::Json(_)
         | LedgerError::Integrity(_)
         | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. }
         | LedgerError::QuotaAccounting(_)
         | LedgerError::Witness(_)
         | LedgerError::CheckpointNameUnavailable { .. }
@@ -314,9 +316,9 @@ pub(crate) fn check_failure_message(ledger: &Path, err: &LedgerError) -> String 
 pub(crate) fn classify_existing_ledger_open_error(err: &LedgerError) -> &'static str {
     match err {
         LedgerError::NotFound(_) => "missing_ledger",
-        LedgerError::Integrity(_) | LedgerError::RevocationEvidenceBindingMismatch => {
-            "invalid_ledger"
-        }
+        LedgerError::Integrity(_)
+        | LedgerError::RevocationEvidenceBindingMismatch
+        | LedgerError::RevocationAuthentication { .. } => "invalid_ledger",
         LedgerError::Witness(_) => "witness_error",
         LedgerError::TransitionRequired(_) => "ledger_transition_required",
         LedgerError::PreRevocation(_) => "pre_revocation_ledger",

@@ -17,7 +17,7 @@ use rusqlite::Connection;
 
 use common::{
     copy_fixture, edit_frame, forge_record, frame, permit, published_copies, raw, rehash_boundary,
-    rehash_entries, request, revoke, upgrade, MockWitness, Site, NOW,
+    rehash_entries, request, revoke, upgrade, MockWitness, Site, UnverifiedStandIn, NOW,
 };
 use handfest_ledger::ReceiptLedger;
 
@@ -270,7 +270,7 @@ fn upgrade_with_log(site: &Site) {
         registry: &site.registry(),
         policy: WitnessPolicy::SyncStrict,
     };
-    SqliteLedger::transition(&request, |_| Ok(())).unwrap();
+    SqliteLedger::transition(&request, &UnverifiedStandIn).unwrap();
 }
 
 /// Rewrites the log from `first` on with `edit` applied and every proof and hash renewed.

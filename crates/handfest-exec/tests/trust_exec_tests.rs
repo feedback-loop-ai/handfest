@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
 
+use handfest_anchors::AnchorRevocationAuthenticator;
 use handfest_exec::{
     load_cli_policy_map_file, CommandExecutor, ExecError, ExecOutcome, ExecOutput, ExecProxy,
     ExecSpec, FixedClock, GateEngine,
@@ -90,8 +91,13 @@ fn arguments(case: &Case, extra: &[(&str, String)]) -> Vec<String> {
     arguments
 }
 
-fn open(files: &Files) -> SqliteLedger {
-    SqliteLedger::open_existing(&files.ledger).unwrap()
+/// A ledger that authenticates stored revocations as the shipped programs do.
+type Ledger = SqliteLedger<AnchorRevocationAuthenticator>;
+
+fn open(files: &Files) -> Ledger {
+    SqliteLedger::open_existing(&files.ledger)
+        .unwrap()
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
 }
 
 fn library(case: &Case, files: &Files, extra: &[(&str, String)]) -> Option<String> {

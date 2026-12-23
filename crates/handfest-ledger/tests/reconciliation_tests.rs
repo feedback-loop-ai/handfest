@@ -23,9 +23,9 @@ use rusqlite::Connection;
 
 use common::{
     amounts, assert_denied, assert_recorded, audited, chain, copy_fixture, dec, edit_frame,
-    file_digest, forge_record, frame, old_write, outside_request, raw, rehash_boundary,
-    rehash_entries, request, revocation_of, run_child, upgrade, verified, LEAF, MIDDLE, NOW, ROOT,
-    SUM_LIMITS,
+    file_digest, forge_record, frame, old_write, open_unverified, outside_request, raw,
+    rehash_boundary, rehash_entries, request, revocation_of, run_child, upgrade, verified,
+    UnverifiedStandIn, LEAF, MIDDLE, NOW, ROOT, SUM_LIMITS,
 };
 
 /// The counters of a ledger as one comparable text: calls, then sums with committed and stored.
@@ -94,7 +94,7 @@ fn story_amounts_reconcile_in_another_process() {
     ];
     let chain = chain(limits);
     let (_dir, path) = new_ledger();
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = open_unverified(&path);
     let mut charge = |usd, eur, at| {
         let (verdict, receipt) = ledger
             .evaluate_and_record(&chain, &request(), &amounts(usd, eur), at)
@@ -168,7 +168,7 @@ const TINY: &str = "0.0000000000000000000000000001";
 fn mixed_history_reconciles_and_denials_charge_nothing() {
     let chain = mixed_chain();
     let (_dir, path) = new_ledger();
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = open_unverified(&path);
     for (usd, fee) in [("2.5", "0.0"), (TINY, "1.25"), ("1.0", TINY)] {
         let (verdict, receipt) = ledger
             .evaluate_and_record(&chain, &request(), &amounts(usd, fee), NOW)
@@ -193,19 +193,20 @@ fn mixed_history_reconciles_and_denials_charge_nothing() {
     assert_eq!(sorted(&before), wanted);
 
     let mut records = 3;
-    let mut check = |ledger: &mut SqliteLedger, code, verdict, receipt: ReceiptV2| {
-        let Verdict::Deny { reason } = verdict else {
-            panic!("{code:?} was permitted");
+    let mut check =
+        |ledger: &mut SqliteLedger<UnverifiedStandIn>, code, verdict, receipt: ReceiptV2| {
+            let Verdict::Deny { reason } = verdict else {
+                panic!("{code:?} was permitted");
+            };
+            assert_eq!(receipt.verdict(), VerdictV2::Deny(code), "{reason}");
+            assert!(receipt.charges().is_empty());
+            let listed = ledger.list_receipts().unwrap();
+            assert_eq!(listed.len(), records + 1);
+            assert_denied(&listed[records], &reason);
+            assert_eq!(listed[records].receipt().as_v2(), Some(&receipt));
+            records += 1;
+            assert_eq!(totals_elsewhere(&path), before, "{code:?}: {reason}");
         };
-        assert_eq!(receipt.verdict(), VerdictV2::Deny(code), "{reason}");
-        assert!(receipt.charges().is_empty());
-        let listed = ledger.list_receipts().unwrap();
-        assert_eq!(listed.len(), records + 1);
-        assert_denied(&listed[records], &reason);
-        assert_eq!(listed[records].receipt().as_v2(), Some(&receipt));
-        records += 1;
-        assert_eq!(totals_elsewhere(&path), before, "{code:?}: {reason}");
-    };
     let requests = denied_chains_and_requests(&chain);
     for case in requests.into_iter().chain(denied_facts(&chain)) {
         let mut revoked = RevocationSnapshot::new();
@@ -512,7 +513,7 @@ fn transitioned_ledger() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture("v1_sum.sqlite", dir.path().join("ledger.sqlite"));
     upgrade(&path);
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = open_unverified(&path);
     let chain = chain(SUM_LIMITS);
     for (usd, eur) in [("1.5", "0.5"), ("2.5", "1.0"), ("90.0", "0.0")] {
         ledger
@@ -658,7 +659,7 @@ fn track_record_counts_equal_those_of_v1() {
     let before = read();
     upgrade(&path);
     assert_eq!(read(), before);
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = open_unverified(&path);
     let chain = chain(SUM_LIMITS);
     for (request, permitted) in [(request(), true), (outside_request(), false)] {
         let (verdict, _) = ledger
@@ -681,7 +682,7 @@ fn large_sum_after_a_carried_fraction() {
     let verdict = old_write(&mut raw(&path), &chain, &amounts(carried, "0.0"), NOW).unwrap();
     assert_eq!(verdict, Verdict::Permit);
     upgrade(&path);
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = open_unverified(&path);
     for usd in [TINY, "10000000000000000000000000000000000000.0"] {
         let (verdict, receipt) = ledger
             .evaluate_and_record(&chain, &request(), &amounts(usd, "0.0"), NOW + 10)

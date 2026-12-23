@@ -6,7 +6,7 @@ use crate::log_files::checkpoint_staged_paths;
 use crate::log_files::faults::{self, Step};
 use crate::test_common::{
     copy_fixture, fault_child_environment, passed_in_own_process, published_copies, raw,
-    run_fault_child, Site,
+    run_fault_child, Site, UnverifiedStandIn,
 };
 use crate::{LedgerError, LedgerFormat, SqliteLedger, TransitionRequest, WitnessPolicy};
 
@@ -50,7 +50,7 @@ fn transition(site: &Site) -> Result<(), LedgerError> {
         registry: &site.registry(),
         policy: WitnessPolicy::SyncStrict,
     };
-    SqliteLedger::transition(&request, |_| Ok(())).map(|_| ())
+    SqliteLedger::transition(&request, &UnverifiedStandIn).map(|_| ())
 }
 
 fn format(site: &Site) -> LedgerFormat {

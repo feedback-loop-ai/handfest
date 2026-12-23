@@ -22,9 +22,8 @@ use clap::{Parser, Subcommand};
 use handfest_anchors::{verify_chain, Ed25519Keypair, SignedMandate};
 use handfest_core::ast::{is_valid_timestamp, parse_rfc3339_utc};
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
-use handfest_core::gate::{check_chain_revocations, RevocationSnapshot};
+use handfest_core::gate::check_chain_revocations;
 use handfest_core::lattice::subsumes;
-use handfest_ledger::SqliteLedger;
 use serde_json::json;
 
 use crate::check::{run_check_cli, CheckCliArgs};
@@ -32,10 +31,7 @@ use crate::init::{run_init_cli, InitCliArgs};
 use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
 use crate::repair::{run_repair_cli, RepairCheckpointCliArgs};
 use crate::request::{run_request_cli, RequestCliArgs};
-use crate::revoke::{
-    load_and_verify_revocations, run_revoke_cli, utc_unix_seconds,
-    verify_stored_revocations_signatures, RevokeCliArgs,
-};
+use crate::revoke::{load_verify_revocations, run_revoke_cli, utc_unix_seconds, RevokeCliArgs};
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
 use crate::transition::{run_transition_cli, TransitionLedgerCliArgs};
 use crate::witness::cmd_audit;
@@ -415,29 +411,6 @@ fn verify_with_clock(
     Ok(ExitCode::SUCCESS)
 }
 
-fn load_verify_revocations(
-    revocation_paths: &[PathBuf],
-    ledger_path: Option<&Path>,
-) -> Result<RevocationSnapshot, String> {
-    let mut revocations =
-        load_and_verify_revocations(revocation_paths).map_err(|err| err.to_string())?;
-    if let Some(lp) = ledger_path {
-        let ledger = SqliteLedger::open_read_only(lp)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", lp.display()))?;
-        let stored = ledger
-            .list_stored_revocations()
-            .map_err(|err| format!("failed to load ledger revocations: {err}"))?;
-        let freshly_verified =
-            verify_stored_revocations_signatures(&stored).map_err(|err| err.to_string())?;
-        for (revocation_id, verified) in freshly_verified {
-            revocations
-                .insert(verified)
-                .map_err(|err| format!("invalid stored revocation {revocation_id}: {err}"))?;
-        }
-    }
-    Ok(revocations)
-}
-
 fn load_signed_mandates(paths: &[PathBuf]) -> Result<Vec<SignedMandate>, String> {
     let mut mandates = Vec::with_capacity(paths.len());
     for path in paths {
@@ -542,6 +515,8 @@ fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
 use crate::sign::{resolve_signer, sign_canonical_with_signer};
 #[cfg(test)]
 use handfest_anchors::MandateSigner;
+#[cfg(test)]
+use handfest_ledger::SqliteLedger;
 
 #[cfg(test)]
 #[path = "main_tests.rs"]

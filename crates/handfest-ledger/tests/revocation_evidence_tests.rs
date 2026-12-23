@@ -180,7 +180,7 @@ fn assert_decision(
     let chain = chain(CALL_LIMITS);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ledger.sqlite");
-    let mut ledger = SqliteLedger::open(&path).unwrap();
+    let mut ledger = common::open_unverified(&path);
     if let Some(envelope) = recorded {
         ledger
             .record_revocation(envelope, &"ab".repeat(64))
@@ -266,7 +266,9 @@ fn a_second_statement_is_independent_of_the_pair() {
             proof
         });
         assert_ne!(other.ast.revocation_id(), first.ast.revocation_id());
-        let mut ledger = SqliteLedger::open_in_memory().unwrap();
+        let mut ledger = SqliteLedger::open_in_memory()
+            .unwrap()
+            .with_revocation_authenticator(common::UnverifiedStandIn);
         ledger.record_revocation(&second, &"ab".repeat(64)).unwrap();
         ledger.record_revocation(&other, &"cd".repeat(64)).unwrap();
         let supplied = snapshot(&[&first]);

@@ -1,4 +1,6 @@
-//! Read transactions over a whole ledger and the [`TrackRecord`] projection.
+//! Structural read transactions over a whole ledger and the [`TrackRecord`] projection.
+//!
+//! Nothing here checks the signature of a stored revocation.
 
 use std::collections::BTreeSet;
 use std::path::Path;

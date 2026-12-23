@@ -20,6 +20,7 @@ use handfest_ledger::{
 
 use common::{
     copy_fixture, each_write, every_second, file_digest, permit, published_copies, revoke, Site,
+    UnverifiedStandIn,
 };
 
 /// Requires a filesystem on which the limits of these cases are the real ones.
@@ -97,7 +98,7 @@ fn transition(site: &Site) -> Result<(), LedgerError> {
         registry: &site.registry(),
         policy: WitnessPolicy::SyncStrict,
     };
-    SqliteLedger::transition(&request, |_| Ok(())).map(|_| ())
+    SqliteLedger::transition(&request, &UnverifiedStandIn).map(|_| ())
 }
 
 /// The documented rename: the ledger, its log and everything whose name starts with the log's.

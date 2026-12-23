@@ -460,6 +460,39 @@ fn forge_signature(ledger: &Path) {
     panic!("no forged signature keeps the index in order");
 }
 
+/// How every refusal names the second stored revocation once its signature fails.
+fn bad_second_row(ledger: &Path) -> String {
+    let stored = SqliteLedger::open_read_only(ledger)
+        .unwrap()
+        .list_stored_revocations()
+        .unwrap();
+    let id = stored[1].revocation_id;
+    format!("stored revocation {id} at seq 2 failed authentication: ")
+}
+
+/// The upgrade accepts genuine signatures, and accepting them once does not exempt a row: the
+/// first decision after a change to the upgraded ledger names it, with and without a trust policy.
+#[test]
+fn check_authenticates_the_stored_revocations_of_an_upgraded_ledger() {
+    let site = Site::new("v1_revoked.sqlite");
+    success(&site.transition());
+    let policy = site.policy();
+    for trust in [&policy, &OsString::from("--unpinned")] {
+        let trust = std::slice::from_ref(trust);
+        assert_eq!(success(&site.check_with(trust, false))["verdict"], "permit");
+    }
+    forge_signature(&site.ledger);
+    let named = bad_second_row(&site.ledger);
+    let before = site.state();
+    for trust in [&policy, &OsString::from("--unpinned")] {
+        for existing in [false, true] {
+            let line = refusal(&site.check_with(std::slice::from_ref(trust), existing));
+            assert!(line.contains(&named), "{line}");
+            assert_eq!(site.state(), before);
+        }
+    }
+}
+
 #[test]
 fn every_transition_failure_has_its_code() {
     let site = Site::new("v1_calls.sqlite");
@@ -476,7 +509,8 @@ fn every_transition_failure_has_its_code() {
 
     let site = Site::new("v1_revoked.sqlite");
     forge_signature(&site.ledger);
-    assert_fails(&site, "revocation_rejected");
+    let message = assert_fails(&site, "revocation_rejected");
+    assert!(message.contains(&bad_second_row(&site.ledger)), "{message}");
 
     let site = Site::new("v1_revoked.sqlite");
     let mock_log = fixture("v1_revoked.sqlite.checkpoints.jsonl");

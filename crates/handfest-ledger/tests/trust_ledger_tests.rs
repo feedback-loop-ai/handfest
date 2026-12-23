@@ -42,6 +42,8 @@ use rusqlite::{types::Value as SqlValue, Connection};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+use common::UnverifiedStandIn;
+
 const ALICE: u8 = 0xa1;
 const BOB: u8 = 0xb2;
 const AGENT: u8 = 0xdd;
@@ -269,11 +271,17 @@ impl Rig {
         copy
     }
 
-    fn plain(&self) -> SqliteLedger {
-        SqliteLedger::open(&self.db).unwrap()
+    /// The stored revocations of this file carry placeholder signatures, which no test here is about.
+    fn plain(&self) -> SqliteLedger<UnverifiedStandIn> {
+        SqliteLedger::open(&self.db)
+            .unwrap()
+            .with_revocation_authenticator(UnverifiedStandIn)
     }
 
-    fn witnessed(&self, policy: WitnessPolicy) -> AnchoredLedger<SqliteLedger, RecordingWitness> {
+    fn witnessed(
+        &self,
+        policy: WitnessPolicy,
+    ) -> AnchoredLedger<SqliteLedger<UnverifiedStandIn>, RecordingWitness> {
         let witness = RecordingWitness(Rc::clone(&self.anchored));
         AnchoredLedger::with_checkpoint_file(self.plain(), witness, policy, &self.sidecar).unwrap()
     }
@@ -461,7 +469,10 @@ fn policy_refusal_round_trips_as_a_v2_record() {
             let row = stored.receipts.last().unwrap();
             assert_eq!(row[1], SqlValue::Blob(receipt.encode()));
             assert_eq!(row[2], SqlValue::Text(reason.clone()));
-            for ledger in [rig.plain(), SqliteLedger::open_read_only(&rig.db).unwrap()] {
+            let read_only = SqliteLedger::open_read_only(&rig.db)
+                .unwrap()
+                .with_revocation_authenticator(UnverifiedStandIn);
+            for ledger in [rig.plain(), read_only] {
                 let decisions = ledger.list_receipts().unwrap();
                 let last = decisions.last().unwrap();
                 assert_eq!(last.receipt().as_v2(), Some(receipt));

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use handfest_anchors::AnchorRegistry;
+use handfest_anchors::{AnchorRegistry, AnchorRevocationAuthenticator};
 use handfest_core::ast::KeyId;
 use handfest_core::exact_json::write_json_string;
 use handfest_http::{
@@ -193,9 +193,13 @@ fn parse_loopback_bind(raw: &str) -> Result<SocketAddr, StartupError> {
     Ok(addr)
 }
 
+/// The ledger this program decides on. It authenticates every stored revocation with the default
+/// registry, the same selection that verifies the startup files; there is no flag to change it.
+type HostLedger = SqliteLedger<AnchorRevocationAuthenticator>;
+
 fn build_proxy(
     cli: &Cli,
-) -> Result<HttpProxy<RuntimeClock, SqliteLedger, AutoUpstreamTransport>, StartupError> {
+) -> Result<HttpProxy<RuntimeClock, HostLedger, AutoUpstreamTransport>, StartupError> {
     // First of all, so that a refusal opens no ledger, starts no listener and loads no credential.
     let trust = resolve_trust_mode(&TrustFlags {
         trust_policy: cli.trust_policy.clone(),
@@ -239,9 +243,11 @@ fn build_proxy(
         ))
     })?;
 
-    let ledger = SqliteLedger::open(&cli.ledger).map_err(|err| {
-        StartupError::LedgerOpen(err.open_message("failed to open ledger", &cli.ledger))
-    })?;
+    let ledger = SqliteLedger::open(&cli.ledger)
+        .map_err(|err| {
+            StartupError::LedgerOpen(err.open_message("failed to open ledger", &cli.ledger))
+        })?
+        .with_revocation_authenticator(AnchorRevocationAuthenticator::new(verifier));
 
     let transport = AutoUpstreamTransport::with_timeout_secs(cli.timeout_secs)
         .map_err(|err| StartupError::CliArgs(err.to_string()))?;

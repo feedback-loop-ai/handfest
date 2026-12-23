@@ -9,7 +9,7 @@ use crate::log_files::faults::{self, Step};
 use crate::repair::{RepairRefusal, RepairStatus};
 use crate::test_common::{
     fault_child_environment, passed_in_own_process, permit, published_copies, request, revocation,
-    revoke, rows, rule_for_owner, run_fault_child, Site, MIDDLE, NOW, ROOT,
+    revoke, rows, rule_for_owner, run_fault_child, Site, UnverifiedStandIn, MIDDLE, NOW, ROOT,
 };
 use crate::{
     LedgerError, ReceiptLedger, SqliteLedger, UnpublishedState, WitnessError, WitnessPolicy,
@@ -804,7 +804,7 @@ fn counter_overflow_leaves_the_prior_state() {
     let chain = crate::test_common::chain([""; 2]);
     let facts = handfest_core::gate::VerifiedFacts::new();
     let mut ledger = site.plain();
-    let decide = |ledger: &mut SqliteLedger, offset| {
+    let decide = |ledger: &mut SqliteLedger<UnverifiedStandIn>, offset| {
         ledger.evaluate_and_record(&chain, &request(), &facts, NOW + offset)
     };
     decide(&mut ledger, 0).expect("a permit");

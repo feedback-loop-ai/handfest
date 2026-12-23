@@ -237,6 +237,8 @@ The hook checks them itself before it runs `handfest check`. It blocks the tool 
 
 `handfest_pep::resolve_trust_mode` applies the rules above to a set of flags. `GateEngine`, `McpProxy` and `HttpProxy` take a policy through `with_trust_policy`, and `SqliteLedger` and `AnchoredLedger` rule under one through `TrustPolicyLedger::evaluate_and_record_with_trust`. `TrustBinding::authorize` is the pure rule under all of them. A server that embeds Handfest for several tenants holds one binding per tenant and picks it from its own authenticated context.
 
+A policy does not replace the [authentication of stored revocations](revocation-authentication.md). The ledger authenticates every stored revocation before the policy rules, and one that fails refuses the call without a receipt or a charge. Attach a verifier with `SqliteLedger::with_revocation_authenticator`. The shipped programs do so in both modes.
+
 Calls without a policy behave as before and need no option, and they **establish no owner binding and no evidence requirement**. These are `authorize` and `authorize_with_revocations`, the ledger methods `evaluate_and_record`, `evaluate_and_record_with_revocations` and `evaluate_and_record_atomic`, and an engine or proxy on which `with_trust_policy` was not called. Using one of those ledger methods through `GateEngine::ledger_mut` also passes by an installed policy.
 
 The v2 evaluators, `authorize_v2`, `authorize_v2_with_revocations` and `authorize_v2_with_reason`, take no policy either, with the same limit. `TrustBinding::authorize` returns a [v2 receipt](decision-receipts.md). Its code `TrustPolicy` says that the policy refused, and the cause is in the reason that the ledger records beside it.
