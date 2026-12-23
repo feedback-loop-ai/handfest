@@ -14,7 +14,7 @@ Nothing persisted changes shape. The ledger layout, `receipts_v2`, the quota tab
 | `Selection` | `Ruled(TrustRuling)`: the single-chain ruling of the chosen chain, or of the only chain. `NoMatch { ruling, refused }`: the `PreGate` receipt and two or more refused candidates. `ActorMismatch(TrustRuling)`: nothing was judged |
 | `RefusedCandidate` | Mandate IDs, `RefusalCode`, and the `TrustDenial` when the code is `TrustPolicy`. It has no room for a fact, a condition or an observed value |
 
-`Debug` of `CandidateSet` and `SelectionError` is written by hand and shows IDs, positions, codes and hops only. `VerifiedMandate` has no `Debug`, and a `ReceiptV2` already redacts itself.
+`Debug` of a candidate and of `SelectionError` is written by hand and shows IDs, positions, codes and hops only. `Debug` of `CandidateSet` is derived over those candidates and also shows the actor key. `VerifiedMandate` has no `Debug`, and a `ReceiptV2` already redacts itself.
 
 ### Records
 
