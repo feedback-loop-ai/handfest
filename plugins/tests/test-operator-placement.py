@@ -25,7 +25,7 @@ def test_isolation(base: Path, real: str) -> None:
     bench = Bench(base, real)
     default, shared = bench.home.user / ".handfest", bench.home.base / "shared"
     shared.mkdir()
-    agent = bench.home.base / "agent.key.json"
+    agent = bench.home.keys / "agent.key.json"
     agent.write_text("inert\n")
     command = 'handfest_check_staging "$@" && printf "%s\\n%s" "$handfest_staging" "$handfest_resource_q"'
 

@@ -119,7 +119,9 @@ class Home:
         self.adapter.write_text(ADAPTER.replace("@REAL@", repr(real)).replace("@BASE@", repr(str(base))), encoding="utf-8")
         self.adapter.chmod(0o755)
         self.control()
-        self.signer = base / "key with space.json"
+        self.keys = base / "private keys"
+        self.keys.mkdir(mode=0o700)
+        self.signer = self.keys / "key with space.json"
         self.signer.write_text("inert\n")
         create_initialized_ledger(self.root / "state" / "handfest-ledger.sqlite")
         self.profile = make_profile(str(self.root), principal_name=name, principal_key_id=PRINCIPAL, signer_kind="local-ed25519", signer_hint=str(self.signer),

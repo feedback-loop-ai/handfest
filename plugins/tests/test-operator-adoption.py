@@ -187,7 +187,7 @@ def test_sources_and_sockets(base: Path, real: str) -> None:
 def test_live_mandates(base: Path, real: str) -> None:
     """The published filesystem, GitHub and Claude drafts carry exact values into separate requests."""
     bench = Bench(base, real, "-Va\"l\\ ü $(x) `y`")
-    shared, agent = bench.home.base / "shared ü", bench.home.base / "agent.key.json"
+    shared, agent = bench.home.base / "shared ü", bench.home.keys / "agent.key.json"
     shared.mkdir()
     agent.write_text("inert\n")
     head = 'private_files=("$2" "$3")\nSTAGING_DIR=$1\nhandfest_socket=$4\nhandfest_load_public || exit 1\n'
