@@ -695,6 +695,11 @@ fn every_early_refusal_is_reproduced_byte_for_byte_from_its_record() {
 
 /// Runs `call` on `site` with the facts that `size` bytes give, and returns its record.
 fn decided(call: &Call, site: &Site, size: i64) -> DecisionRecord {
+    decided_while(call, site, size, || ())
+}
+
+/// As [`decided`], with something that happens while the resource is opened.
+fn decided_while(call: &Call, site: &Site, size: i64, meanwhile: impl Fn()) -> DecisionRecord {
     struct Sized(i64);
     impl FactProvider for Sized {
         fn observe(&mut self, query: &FactQuery<'_>) -> support::Answer {
@@ -714,7 +719,10 @@ fn decided(call: &Call, site: &Site, size: i64) -> DecisionRecord {
     }
     let outcome = call.gate(site, Ticks::at(NOW)).enforce(
         support::call(&call.chain, &call.caller, &call.operation),
-        |_| Ok(Sized(size)),
+        |_| {
+            meanwhile();
+            Ok(Sized(size))
+        },
         |_, _| Ok::<(), ()>(()),
     );
     match outcome.unwrap() {
@@ -763,6 +771,24 @@ fn a_judged_decision_is_reproduced_from_its_record_and_from_nothing_less() {
     let mut unspent = exhausted.clone();
     unspent.usage = QuotaSnapshot::new();
     assert!(matches!(replay(&call, &unspent), ResourceRuling::Permit(_)));
+}
+
+/// The stored revocation reached only the second transaction, so the record has to return it.
+#[test]
+fn a_decision_on_a_revocation_during_the_call_is_reproduced_from_its_record() {
+    let call = Call::control();
+    let site = call.site();
+    let root = RevocationTarget::Mandate(call.ids()[0]);
+    let record = decided_while(&call, &site, 32, || site.revoke(1, root.clone()));
+    let ResourceRuling::Refused(again) = replay(&call, &record) else {
+        panic!("permitted");
+    };
+    assert!(matches!(again.refusal.cause, RefusalCause::Revoked(_)));
+    assert_eq!(again.receipt.encode(), record.receipt.encode());
+    let mut without = record;
+    without.revocations = RevocationSnapshot::new();
+    let without = replay(&call, &without);
+    assert!(matches!(without, ResourceRuling::Permit(_)));
 }
 
 #[test]
