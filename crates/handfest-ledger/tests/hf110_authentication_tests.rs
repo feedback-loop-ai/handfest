@@ -306,6 +306,26 @@ fn the_upgrade_authenticates_every_row_and_refuses_without_a_change() {
     assert_all_refuse(&site, &narrower, &rows[1], 2, "after the upgrade");
 }
 
+/// A bad row is named even where the checkpoint log would refuse the upgrade as well.
+#[test]
+fn the_upgrade_authenticates_every_row_before_it_reads_the_log() {
+    let site = v1_site();
+    let rows = stored(&site);
+    std::fs::write(&site.log, b"").unwrap();
+    let before = site.state();
+    let refused = transition(&site, &Only::new([&rows[0]])).unwrap_err();
+    assert_names(&refused, &rows[1], 2, "with an empty log");
+    assert_eq!(site.state(), before);
+
+    // With every row accepted, the log alone refuses.
+    let genuine = Only::new(&rows);
+    let refused = transition(&site, &genuine).unwrap_err();
+    assert_eq!(genuine.asked.take(), signatures(&rows));
+    let named = matches!(refused, LedgerError::RevocationAuthentication { .. });
+    assert!(!named, "{refused:?}");
+    assert_eq!(site.state(), before);
+}
+
 #[test]
 fn an_upgrade_of_a_ledger_without_revocations_needs_no_verifier() {
     let site = Site::new();

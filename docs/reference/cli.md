@@ -184,7 +184,7 @@ error: ledger evaluation failed: ledger integrity error: stored revocation sha25
 
 1. Keep the database and the signed files as evidence. `handfest audit` refuses the ledger and names the record.
 2. If the cause is a wrong or missing verifier, or a key scheme that the installed version lacks, run a version with the right one. Nothing in the ledger needs to change.
-3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since.
+3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since. A restored copy also has the older quota counters, so budget that was spent since is available again.
 4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** Record them all again, and consider revoking and reissuing the affected grants.
 
 There is no command that repairs a record or deletes it.
@@ -235,7 +235,7 @@ Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chai
 * **Exit codes:** `0` on clean audit; `1` on tamper, rollback, missing sidecar, an unpublished or lost checkpoint record with `--verify-witness`, or verification error.
 * **Beside a writer:** a read waits about 5 seconds for a busy ledger and then reports it as busy. A slow disk can make a single file operation, and so the command, take longer. A ledger whose writer crashed before it finished is refused as needing recovery.
 * **Beside a witnessed write, an upgrade or a repair:** each holds the ledger's lock to its end, so an audit waits and then reads all of its result or none of it. After about 5 seconds the audit reports the ledger as busy. A witnessed write holds the lock until its checkpoint is in the log. An audit that is open during an upgrade reads the version 2 ledger afterwards. A ledger in write-ahead-log mode cannot be audited before its upgrade.
-* **After an interrupted write:** a program killed before its commit can leave a journal that SQLite itself reads past. Audit then refuses the ledger, as above, until the next write is recorded in it. Opening the ledger or running `repair-checkpoint` does not clear such a journal. One killed after its commit leaves a journal that hides nothing, and audit reads the ledger with the write in it.
+* **After an interrupted write:** a program killed before its commit can leave a journal that SQLite itself reads past. Audit then refuses the ledger, as above, and so does `verify --ledger`, until the next write is recorded in it. Opening the ledger or running `repair-checkpoint` does not clear such a journal. One killed after its commit leaves a journal that hides nothing, and audit reads the ledger with the write in it.
 * **Known limit:** if a writer crashes after the audit has opened the ledger, the audit looks for that writer in the system's lock table for half a second. The table can omit entries, and on a stalled disk or a very busy ledger the audit may look only twice. If both looks miss the audit's own lock, it reads the last committed and verified data and does not report that recovery is needed. It never reads uncommitted data. Decisions do not use this path.
 * **Where the lock table proves nothing:** this holds in most containers (any process ID namespace but the system's first one), on systems other than Linux, and on Linux filesystems for which the table names another device than the file does, such as btrfs subvolumes and some overlay mounts. The table then cannot show that a writer is gone. A leftover journal that holds data but no valid header, because the header never reached the disk, then gets a different answer. An empty or all-zero journal is no obstacle anywhere.
   * a new audit waits 5 seconds for the journal to clear and then fails with a storage error that starts `writer not established:` and says that the journal may need recovery;
@@ -280,7 +280,7 @@ Moves a v1 ledger to the v2 format, in one transaction. Upgrading stops every ag
 | `checkpoint_name_unavailable` | A needed copy has no room for its name. See [Checkpoint file name limit](#checkpoint-file-name-limit) |
 | `revocation_rejected` | A stored revocation does not authenticate. The message names its id and sequence number. See [below](#a-v1-ledger-with-a-revocation-that-does-not-authenticate) |
 | `witness_error` | An unsupported, pending or invalid proof, or no verifier for it in this build |
-| `storage_error` | A lock, permission or I/O failure. The command waits up to 5 seconds for a lock. It does not wait to leave write-ahead-log mode while another program has the ledger open |
+| `storage_error` | A lock, permission or I/O failure. The command waits up to 5 seconds each time it needs a lock, so one that waits twice can take longer. It does not wait to leave write-ahead-log mode while another program has the ledger open |
 
 #### A v1 ledger with a revocation that does not authenticate
 

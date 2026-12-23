@@ -148,7 +148,6 @@
         "crates/handfest-ledger/src/sqlite_read.rs",
         "crates/handfest-ledger/src/sqlite_rows.rs",
         "crates/handfest-ledger/src/writer_lock.rs",
-        "crates/handfest-ledger/tests/fixtures/v1_empty.sqlite",
         "crates/handfest-ledger/tests/hf110_authentication_tests.rs",
         "crates/handfest-ledger/tests/hf902_encoding_tests.rs",
         "crates/handfest-ledger/tests/hf902_revocation_compat_tests.rs",

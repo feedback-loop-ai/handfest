@@ -223,7 +223,7 @@ HF-110 moves the ledger to version 2 records. Its branch contains this story sin
 | Operation | Stored revocations | Where |
 | --- | --- | --- |
 | Decision, with or without a trust policy, plain or witnessed | Authenticated inside the write transaction, before the policy rules and before any receipt, charge or checkpoint | `write.rs` `evaluate_in_transaction` |
-| Early denial with a chain | Authenticated likewise | `write.rs` `atomic_record_denial_with_revocations_and_hook` |
+| Early denial with a chain | Authenticated likewise | `write.rs` `record_denial_with_revocations_atomic` |
 | `load_revocations`, on a version 1 or version 2 ledger | Authenticated inside its read transaction, which on a read-only handle the read gate of HF-910 admits | `sqlite_read.rs` |
 | `SqliteLedger::transition` and `handfest transition-ledger` | Every row authenticated inside the one upgrade transaction, after the version 1 audit and before anything is rebuilt. The first that fails refuses with its id and sequence number, and no row or log byte changes. Only the journal mode of a ledger in write-ahead-log mode may have been set back | `transition.rs` |
 | `repair_checkpoint` and `handfest repair-checkpoint` | Structure only. It completes a checkpoint and says nothing about signatures | `repair.rs` |

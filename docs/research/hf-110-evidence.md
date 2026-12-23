@@ -495,6 +495,12 @@ SC-002 of this story was observed again with the merged ledger crate, on 8 proce
 
 After these observations only tests changed: `read_gate_v2_tests.rs`, and HF-910's test and comment from `704a2f0`.
 
+### Combination with HF-201 and landing review
+
+The operator merged main `896b7b2`, which contains HF-201, at `3b62f18`. In product code only imports, command lists and dispatch conflicted. HF-201's tests now read version 2 records. Their expected version 2 hashes were captured from `96cd317`, which lacks HF-201, so an unprofiled grant is shown to keep its receipts. The version 1 hashes stay bound through the version 1 evaluator. Formatting, Clippy, the core checks, the hook suite and all tests passed with default (1,791) and all features (1,815).
+
+The independent landing review of `96cd317` left two low findings and five notes. The upgrade authenticates revocations before it reads the checkpoint log, but no test bound that order. `the_upgrade_authenticates_every_row_before_it_reads_the_log` does, and fails when the two steps are swapped. An unused empty fixture was removed and the documents were corrected.
+
 ### Due on this revision
 
 - **HF-910's campaign: SC-002, SC-003 and the FR-004 measurement.** It passed at `5cdf263`, and `crates/handfest-ledger` has changed since. Those figures do not stand for this branch. The operator repeated the campaign at `3b62f18`, which also contains HF-201, with no candidate failure in 3,440 runs. The [HF-910 specification](../../specs/133-hf-910/spec.md#combination-with-hf-110) has the figures.
@@ -616,7 +622,7 @@ assertion `left == right` failed
  right: 5
 ```
 
-It is the failure that the untouched `d02429f` gave once on disk, [recorded below](#resumed-run-on-main-d02429f). The client got four of five responses. It is reported here apart from ledger outcomes. **Owner: HF-103.** Its brief takes this test and its scripted client into scope under "MCP denial receipt fixture": there a final reply held back past the 500 ms shutdown window lost the same fifth response. Neither failure here was instrumented, so that cause is likely and not shown. The record below, which names no owner, was written before that brief was read. A later run of the whole suite on disk at the same revision, and both disk runs at `65d1e29`, passed. The test was not changed.
+It is the failure that the untouched `d02429f` gave once on disk, [recorded below](#resumed-run-on-main-d02429f). The client got four of five responses. It is reported here apart from ledger outcomes. **Owner: HF-103.** The operator's working brief for that story, which is not in this repository, takes this test and its scripted client into scope: there a final reply held back past the 500 ms shutdown window lost the same fifth response. Neither failure here was instrumented, so that cause is likely and not shown. The record below, which names no owner, was written before that brief was read. A later run of the whole suite on disk at the same revision, and both disk runs at `65d1e29`, passed. The test was not changed.
 
 ### Races
 
