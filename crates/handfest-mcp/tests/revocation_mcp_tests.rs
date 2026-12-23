@@ -588,6 +588,8 @@ mod supplied_verifier {
                 });
                 let mut line = String::new();
                 assert!(reader.read_line(&mut line).unwrap() > 0);
+                // A proxy that wrongly carried on ends here too, and then fails the next check.
+                drop(client);
                 let Err(ProxyError::Ledger(err)) = worker.join().unwrap() else {
                     panic!("the proxy did not end on its ledger: {request}");
                 };
