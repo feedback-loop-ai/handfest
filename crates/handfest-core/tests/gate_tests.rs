@@ -1823,6 +1823,11 @@ fn gate_wide_integer_interval_attenuation() {
         assert_eq!(child.to().key(), &req.actor_key);
         let ids = [parent_id, child.mandate_id()];
         let chain = [root.clone(), bind(child, AssuranceLevel::LocalKey)];
+        assert_eq!(
+            chain.each_ref().map(|m| m.has_evidence_attachment()),
+            [false, false],
+            "upper {upper}"
+        );
         assert_eq!(verify_chain_runtime(&chain, &req.actor_key, now), expected);
         let (verdict, receipt) = authorize(&chain, &req, &facts, &usage, now, None);
         let expected_verdict = match expected {

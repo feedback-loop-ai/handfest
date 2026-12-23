@@ -147,9 +147,7 @@ impl SqliteLedger {
         ledger
             .conn
             .busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        if expected_journal_mode == "delete"
-            && ledger.conn.is_readonly(rusqlite::DatabaseName::Main)?
-        {
+        if expected_journal_mode == "delete" && ledger.conn.is_readonly(rusqlite::MAIN_DB)? {
             return Err(LedgerError::Storage(
                 "ledger database opened read-only; writable access required".to_string(),
             ));

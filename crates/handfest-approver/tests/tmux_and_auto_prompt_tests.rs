@@ -829,7 +829,14 @@ fn tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_rem
     let result = dir.path().join("result.txt");
     fs::write(&display, "HANDFEST v1\n...\n").expect("write display");
 
-    let mut child = Command::new(approver_bin())
+    // The reply and the end of input wait in the pipe before the child starts, so the whole 15 ms
+    // budget lies inside the refused window at any host load. A popup that accepted a shortened
+    // window would approve at the end of input.
+    let (reply_reader, mut reply_writer) = std::io::pipe().expect("reply pipe");
+    reply_writer.write_all(b"yes\n").expect("preload the reply");
+    drop(reply_writer);
+
+    let child = Command::new(approver_bin())
         .args([
             "--internal-popup-prompt",
             "--display-file",
@@ -839,20 +846,11 @@ fn tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_rem
             "--timeout-ms",
             "15",
         ])
-        .stdin(Stdio::piped())
+        .stdin(reply_reader)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn handfest-approver --internal-popup-prompt");
-
-    let mut child_stdin = child.stdin.take().unwrap();
-    std::thread::sleep(Duration::from_millis(12));
-    let _ = child_stdin.write_all(b"yes\n");
-    let _ = child_stdin.flush();
-    std::thread::sleep(Duration::from_millis(5));
-    let _ = child_stdin.write_all(b"no\n");
-    let _ = child_stdin.flush();
-    drop(child_stdin);
 
     let out = child.wait_with_output().expect("wait popup");
     assert_eq!(

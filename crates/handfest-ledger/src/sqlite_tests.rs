@@ -1396,7 +1396,7 @@ fn assert_write_path_verifies_schema_inside_begin_immediate<T, F>(
     let err = write_op(&mut ledger).expect_err(&format!(
         "{label} must reject schema tamper committed while waiting on BEGIN IMMEDIATE"
     ));
-    let _ = ledger.conn.busy_handler(None);
+    let _ = ledger.conn.busy_handler(None::<fn(i32) -> bool>);
     assert!(
         matches!(err, LedgerError::Integrity(ref msg) if msg.contains(expected_substr)),
         "{label}: expected Integrity error citing '{expected_substr}', got {err:?}"

@@ -1,0 +1,11 @@
+{
+  "feature": "131-hf-908",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": ["crates/handfest-core/tests/gate_tests.rs"]
+    }
+  ]
+}
