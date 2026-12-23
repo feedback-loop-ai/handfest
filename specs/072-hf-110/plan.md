@@ -32,24 +32,24 @@ An auditor who holds only the receipt sees the previous receipt hash, the chain'
 
 | Item | Decision |
 | --- | --- |
-| `handfest audit` (`witness.rs`) and `verify --ledger` (`load_verify_revocations` in `main.rs`) put the raw path ahead of a pre-revocation refusal | Both use `LedgerError::open_message("failed to open ledger", path)`, as `check`, `revoke`, `init` and the proxies do. Exit status, `error` and `code` values are unchanged, and every other error keeps its text (FR-035, SC-028) |
+| `handfest audit` (`witness.rs`) and `verify --ledger` (`main.rs`) were said to put the raw path ahead of a pre-revocation refusal | **They do not, and no product code changes.** `SqliteLedger::open_read_only` checks no layout, so the raw path there precedes only other failures to open. The refusal comes from the later read through `require_readable`, whose message quotes the path, after `audit integrity check failed: `, `audit witness checkpoint verification failed: ` or `failed to load ledger revocations: `, none of which names a path. `LedgerError::open_message` words a failure to open and is not used there. The test `hf107_checked_empty_revocation_source_fails_before_verification` requires the last prefix for another layout error, so it stays. Delivery proves the present behavior, with the control at those three reports and not at the opening (FR-035, SC-028) |
 | Every other failure to open a ledger prints the raw path | **Recorded as a limitation**, not fixed. Quoting the prefix in `open_message` alone would not give one line, because storage errors of `preflight.rs` and `preflight_open.rs` carry the raw path inside their own text, which tests and callers hold (FR-003). The command reference says that `check`, `init`, `revoke`, `audit`, `verify`, `transition-ledger`, `repair-checkpoint` and the three proxies can print such a path as given, so that a line break splits the message; a JSON string escapes it |
 | `scripts/hf108-compat-capture.py` would record v2 hashes on this code | **It refuses.** After its first step it reads its disposable ledger, and where a `receipts_v2` table exists it exits 1, before it prints any line, with a message that the capture holds the parent's v1 hashes and must not be replaced. Documentation alone depends on a reader, and the capture is frozen evidence. A program built from `6264fec` still reproduces the capture (FR-034, SC-027) |
 | The cap of 64 descriptors in `preflight.rs` | **Recorded as a limitation** in the security model's ledger passage, with the storage error `deferred raw-open fd cap (64) reached while ledger handles are active`. It reaches a host that holds many ledgers open in one process. No code changes (FR-035, SC-028) |
 
 #### What is left to do
 
-No new product path, type or mechanism is planned. All listed paths exist at the starting commit.
+No new product path, type or mechanism is planned, and no Rust product source is to change unless a proof finds a fault. The work is in tests, two scripts and documents. All listed paths exist at the starting commit.
 
 | Work | Paths | For |
 | --- | --- | --- |
-| The two open messages | CLI `witness.rs`, `main.rs` | FR-035 |
 | The capture script refuses a v2 program; its own text and that of the compatibility test say so | `scripts/hf108-compat-capture.py`, `trust_compat_tests.rs` | FR-034 |
 | The prior-program check also builds `6264fec` | `scripts/check-hf110-prior-program.py` | FR-011, SC-009 |
 | Proofs that the committed tests lack: two policies and two tenants with one receipt; a changed policy reason; a policy-bound call with each layout, unpublished-record and lost-record refusal | `trust_ledger_tests.rs` | SC-026 |
-| Proofs that the committed tests lack: the surfaces on an untransitioned and a pre-revocation ledger at a path with a line break, with a policy, with `--unpinned` and with neither or both; the stated limits in the documents | `transition_cli_tests.rs` and the three `transition_required_tests.rs` | SC-028 |
+| Proofs that the committed tests lack: the surfaces on an untransitioned and a pre-revocation ledger at a path with a line break, with a policy, with `--unpinned` and with neither or both; `audit` in both forms and `verify --ledger` as they report today; `transition-ledger` and `repair-checkpoint` on the pre-revocation ledger; the stated limits in the documents | `transition_cli_tests.rs` and the three `transition_required_tests.rs` | SC-028 |
 | What the receipt shows, its limits and that a v2 reader without code 29 rejects it | `docs/reference/decision-receipts.md`, `docs/reference/trust-policy.md` | FR-032 |
 | The two limitations | `docs/reference/cli.md`, `docs/security-model.md` | FR-035 |
+| Every documented decision command that this change adds or edits keeps a policy or `--unpinned` | The edited pages | FR-033 |
 | The HF-108 corrections below | Six files of `specs/070-hf-108` | FR-036 |
 | Brief, revision headers, moved links and the evidence record | The [pages](#the-product-brief) | FR-036 |
 | Rerun every proof, gate, race, coverage report and mutation, and record them | `docs/research/hf-110-evidence.md` | SC-005 |
@@ -62,19 +62,21 @@ These statements become false and are corrected. Every other requirement, ruling
 
 | File under `specs/070-hf-108` | Correction |
 | --- | --- |
-| `spec.md` | US3: the ledger record identifies the policy and the cause, and the receipt shows code 29. SC-005: the programs reproduce verdicts, reasons and quota state, and the hashes through rebuilt v1 receipts; the two modes still give equal hashes. Assumptions: a policy ruling is recorded in a v2 receipt, and neither a permit nor the receipt of a refusal names the policy. HF-110 row of the unmerged work: this delivery is the return to specification that it asked for; the cause is recorded beside the receipt, and the unchanged encodings, schema and rows of HF-108's FR-012 describe HF-108 alone |
+| `spec.md` | US3: the ledger record identifies the policy and the cause, and the receipt shows code 29. SC-005: the programs reproduce verdicts, reasons and quota state, and the hashes through rebuilt v1 receipts; the two modes still give equal hashes. Assumptions: a policy ruling is recorded in a v2 receipt, and neither a permit nor the receipt of a refusal names the policy. Answered question on the v2 evaluators: code 29 names a trust policy and not its cause, and the v2 evaluators still take no policy. HF-110 row of the unmerged work: this delivery is the return to specification that it asked for; the cause is recorded beside the receipt, and the unchanged encodings, schema and rows of HF-108's FR-012 describe HF-108 alone |
 | `plan.md` | The rows for FR-009, SC-005 and HF-110: a refusal is a v2 receipt and the capture's hashes are compared through rebuilt v1 receipts |
-| `data-model.md` | Opening statement: with HF-110 a policy denial is a v2 `Deny` receipt with code 29 |
-| `contracts/README.md` | `TrustRuling::receipt` is a `ReceiptV2`; the v2 refusal table has code 29; schema and rows are those of HF-110 |
-| `quickstart.md` | The capture section and expected results: run the script only with the parent's program; on this code it refuses, and `trust_compat_tests` makes the comparison |
-| `research.md` | The chosen receipt stays on record, with its replacement by HF-110 noted |
+| `data-model.md` | Opening statement: with HF-110 a policy denial is a v2 `Deny` receipt with code 29. `TrustDenial` row: its `Display` is the recorded reason |
+| `contracts/README.md` | `TrustRuling::receipt` is a `ReceiptV2`; the v2 refusal table has code 29; schema and rows are those of HF-110. Old-ledger row and rollback: an earlier program refuses a transitioned or new ledger, and there is no downgrade |
+| `quickstart.md` | The capture section, the candidate commands and the expected results: run the script only with the parent's program; on this code it refuses, and `trust_compat_tests` makes the comparison |
+| `research.md` | Rule row: the rule runs the v2 evaluation once. Cause carriage: the entry hash covers the cause and the receipt hash does not. The chosen receipt stays on record, with its replacement by HF-110 noted |
+
+The other v1 mentions in those records report the source of HF-108's own delivery, bound what HF-108 itself changes, give rejected options or record done work. The specification [lists them](spec.md#clarifications) with their reason, and they stay. HF-108's FR-012 keeps its text: it bounds HF-108's own change.
 
 #### Recheck of the merged stories
 
 | Story | Result |
 | --- | --- |
 | HF-108 | Applied: code 29 is a denial class (FR-032, SC-001, SC-026); the gate's consultations are unchanged, so FR-015 to FR-017 and SC-010 stand with and without a policy; the code table gains 29 and frozen vectors keep their bytes; every decision write is one transaction, and the transition, repair, revocation recording and audit take no policy (FR-031, FR-033); the transition keeps a policy refusal of `6264fec` like any v1 denial (FR-008) |
-| HF-106 | From `d02429f` to `096e087` the manifests, lock and `deny.toml` are unchanged, so the `rustix` edge and the verifiers stand. Its row for HF-110 asks that `record_revocation_tx` be reread, which was done: it still refuses an unbound attachment before it writes. Delivery runs the workspace tests and `scripts/check-review-packet.py` and records both. The runner's reviewed-files block is expected to fail for `lib.rs`, `gate.rs`, `gate/evaluation.rs`, `Cargo.toml` and `Cargo.lock` of this tree; the packet is bound to `0be4a67` and this delivery does not reissue it |
+| HF-106 | From `d02429f` to `096e087` the manifests, lock and `deny.toml` are unchanged, so the `rustix` edge and the verifiers stand. Its row for HF-110 asks that `record_revocation_tx` be reread, which was done: it still refuses an unbound attachment before it writes. Delivery runs the workspace tests and `scripts/check-review-packet.py` and records both. The runner's reviewed-files block is expected to fail for `lib.rs`, `gate.rs`, `gate/evaluation.rs`, `Cargo.toml` and `Cargo.lock` of this tree; the packet is bound to `0be4a67` and this delivery does not reissue it. The packet's own test, `scripts/test-review-packet.py`, is expected to fail too, inherited from HF-108: the analysis counted 48 failures at `26863dc` and at `6264fec`, against 5 at `096e087`, on a host without Cargo. It is run and recorded as it is |
 | HF-105, HF-104, HF-901, HF-905 and HF-906 | Already inside the earlier planning revisions and rechecked there. `096e087` adds nothing that FR-015 to FR-018 or the fixtures rest on |
 | The two test corrections in `096e087` | One removes a write race from the approver's missing-display popup test, one of the two approver failures recorded before; the other a race in an MCP transport test. No design point depends on either |
 
@@ -82,7 +84,21 @@ One obligation is not this story's and stays visible: the HF-106 record asks tha
 
 ### Open requirement defect
 
-None. This pass found none in FR-031 to FR-036 or SC-026 to SC-028. The rest of this section records what earlier passes settled.
+None. The rest of this section records what earlier passes settled.
+
+#### The analysis of `26863dc`
+
+The analysis returned one medium, one low and one informational finding, none a security gap, and judged the attribution question and decisions (b) to (e) without a finding. None is waived. Specify (`f362125`) and Clarify (`807c3c0`) corrected the specification first; this revision follows it.
+
+| Finding | Design |
+| --- | --- |
+| Medium, `pre-revocation-open-site-wrong`: the design edited the opening call of `audit` and `verify`, which raises no layout refusal, so the edit changed nothing and its control could not fail | The edit is removed. The [open item](#what-was-left-open-decided-here), the contract, the research and the quickstart now prove the present behavior, with the control where each of the three reports is worded |
+| Low, `hf108-false-statement-list-incomplete` | The [HF-108 table](#the-hf-108-records) holds the four missed statements and three more, and says why the other v1 mentions stay |
+| Info, `review-packet-test-failure-unstated` | Stated in the [HF-106 row](#recheck-of-the-merged-stories) and the quickstart |
+
+The task list still carries the message edit (T084 and its dependents) and must take up these three rows.
+
+#### Earlier passes
 
 FR-011 now allows the two journal-mode rewrites that design returned: `04f08b8` may switch an upgraded ledger to write-ahead-log mode before it refuses, and a later refusal by a rollback-journal revision may switch it back. The design is unchanged by that wording. SC-009 now also runs the planning-revision program after the `04f08b8` program, and the proof below includes that step. [Replay](research.md#the-fr-011-mode-sequence)
 
@@ -388,7 +404,7 @@ The two existing evidence paths hold these. `docs/research/hf-110-evidence.md` r
 - **HF-108.** The open limit on required evidence, the walkthrough's decision command, the trust boundaries, the `handfest-pep` capability row, the HF-108 row and the sentences that wait for HF-108 state what a trust policy does and what running unpinned does not establish.
 - **HF-106.** Its row, the `handfest-anchors` capability row and the decision table state the recorded owner decision to keep the current verifier for v0.1, and that the independent review and the library evaluation are open. Nothing calls the verifier independently reviewed.
 - **Release rehearsal.** HF-106 and HF-108 are delivered; HF-103 is not.
-- **Links.** Every line-anchored link is read against the evidence revision; 24 pointed elsewhere after `096e087` and the combination.
+- **Links.** Every line-anchored link is read against the evidence revision; in the starting tree 28 of the 53 cite lines whose text differs from `e71ccd8`.
 - **Observed results are observed again.** The six helper cases are kept only after a [named pass](quickstart.md#published-pages-and-the-product-brief) of each at the new evidence revision. A case that does not pass is recorded with its output and owner and named as unverified, without a retry or any change to the test.
 - **Open limits it keeps.** Amounts before a transition are not reconstructed; a v1 ledger takes no write until it is transitioned; an interrupted witnessed write stops witnessed writes until repair; a log that lacks a saved record refuses until investigated; the retained copies protect only while they and the directory are kept; and every HF-907 and HF-911 note, with no further word on either defect.
 - **Proof.** HF-101's [document and section checks](quickstart.md#published-pages-and-the-product-brief) on disposable copies, and a reading of each line-anchored link.
@@ -433,7 +449,7 @@ The revision in `docs/status.md`, `docs/security-model.md`, `docs/reference/cli.
 | FR-032 | `authorize_v2_admitting` seals code 29 with no charge and the gate's evidence; the denial text is the stored reason. `decision-receipts.md` and `trust-policy.md` state what the receipt alone shows and its limits. | SC-026 and a reading of the two pages |
 | FR-033 | `resolve_trust_mode` runs before any ledger is opened in `check` and the three proxies; the hook refuses before it runs `handfest`. Transition, repair, revocation recording and audit take no flag. | SC-028 |
 | FR-034 | The capture stays in `trust_compat_tests.rs`, compared through rebuilt v1 receipts, and the script refuses a program that records v2. | SC-027 |
-| FR-035 | The commands that open a ledger report a layout refusal through `LedgerError::open_message`, `audit` and `verify` included. The command reference and the security model record the two limitations. | SC-028 |
+| FR-035 | A layout refusal raised at opening reaches `check`, `revoke`, `init` and the three proxies through `LedgerError::open_message`, which gives the library message alone; `transition-ledger` and `repair-checkpoint` print the library message. `audit` and `verify` meet the refusal when they read and already report it on one line, after words that name no path. The command reference and the security model record the two limitations. | SC-028 |
 | FR-036 | The listed HF-108 statements are corrected, and each edited or revision-naming page is read against the delivered tree. | SC-027 |
 
 | ID | Measurable check |
@@ -465,7 +481,7 @@ The revision in `docs/status.md`, `docs/security-model.md`, `docs/reference/cli.
 | SC-025 | `log_file_tests`: modes at 0600 and 0644 after write, repair and transition; a list on the log and one from a directory's default list; a first revocation with no log; unreadable files refusing until the mode is restored. The group that cannot be set and the answers that do not rule a list out are tested as rules in `log_files::tests::`. The documentation check finds the permission step before the move step, the account requirement and the access-list exception. A change of owner between accounts, macOS and NFSv4 are reported as not exercised. |
 | SC-026 | The committed `trust_ledger_tests`, `trust_engine_tests` and the trust suites of the command and the three proxies give the record, code, charge, counters, reason, audit and checkpoint results. Three new ledger cases give the shared receipt of two policies and two tenants, the changed reason before and after rehashing, and the unpinned refusal for each layout, unpublished-record and lost-record state ([cases](quickstart.md#policy-refusal-and-open-limit-cases)). |
 | SC-027 | `trust_compat_tests` passes with the capture byte-unchanged; a changed captured hash and a changed recorded reason each fail it. The script refuses this tree's program and matches the capture with the `6264fec` program. `git diff` of `specs/070-hf-108` shows only the listed statements, and each revision-naming page is read. |
-| SC-028 | On untransitioned and pre-revocation copies at a path with a line break, each command and proxy gives a one-line refusal with files unchanged, and the choice refusal with neither or both. A raw path put back ahead in `audit` or `verify` fails. A documentation test finds the descriptor limit, its error and the path statement. |
+| SC-028 | On untransitioned and pre-revocation copies at a path with a line break, each command and proxy gives a one-line refusal with files unchanged, `transition-ledger` and `repair-checkpoint` on the pre-revocation copy included, and the choice refusal with neither or both. A raw path put ahead where plain `audit`, witnessed `audit` or `verify` reports the refusal fails in each of the three. A documentation test finds the descriptor limit, its error and the path statement. |
 
 ### Dependencies on this revision
 

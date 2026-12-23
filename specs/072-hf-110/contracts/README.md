@@ -85,7 +85,7 @@ The surfaces take HF-108's `--trust-policy <PATH> [--tenant <ID>]` or `--unpinne
 
 ### Ledgers that do not open
 
-A layout refusal, `TransitionRequired` or `PreRevocation`, is the library message alone, one line, in every command and proxy that opens a ledger. `handfest audit` and `handfest verify --ledger` change to use `LedgerError::open_message` for this; a read-only opening raises only `PreRevocation`. `audit` keeps its `error` and `code` fields and exit status, and `verify` its `error:` line and status.
+A layout refusal, `TransitionRequired` or `PreRevocation`, is one line with the path quoted in every command and proxy that opens a ledger. Where opening raises it, the line holds the library message and no unquoted path. `handfest audit` and `handfest verify --ledger` open read-only, which checks no layout. They meet `PreRevocation` when they read, and report the library message after `audit integrity check failed: `, `audit witness checkpoint verification failed: ` (in the JSON `message` of `--verify-witness`) or `failed to load ledger revocations: `. Their wording, fields and exit status do not change. Both read an untransitioned ledger.
 
 Two limitations are documented and not changed:
 

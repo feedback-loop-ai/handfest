@@ -221,7 +221,7 @@ The six new names are to be added.
 | `two_policies_give_one_receipt_and_two_reasons` | Byte copies of one ledger. Two policies with different bytes, and two tenants of one multi-tenant policy, refuse one request; a further copy permits it unpinned | In each pair the encoded receipts are equal and the stored reasons differ, each naming its policy identity and tenant. The evidence digest equals the unpinned permit's |
 | `changed_policy_reason_fails_audit` | Change the stored reason of a refusal; then recompute every local hash with the shared independent helper; then the same on a witnessed ledger whose later permit's checkpoint covers the record | `Integrity` and an unchanged file; after rehashing the local audit passes and only the witnessed verification refuses |
 | `policy_bound_call_gets_the_unpinned_refusal` | An admitting and a refusing binding, each against the unpinned call: a handle whose file is turned into the v1 layout by raw SQL after it was opened; an untransitioned and a pre-revocation copy at opening; a witnessed ledger beside an unpublished record; and beside a faulty retained copy | The same error variant and message as the unpinned call, with every file unchanged |
-| `layout_refusals_are_one_line_in_every_command` | Untransitioned and pre-revocation copies at a path that holds a line break: `check` with and without `--require-existing-ledger`, with a policy and with `--unpinned`, `revoke`, `init`, `audit` with and without `--verify-witness`, `verify --ledger` | Every layout refusal that applies is one line, the same with either choice; files unchanged. `audit` and `verify` still read the untransitioned copy |
+| `layout_refusals_are_one_line_in_every_command` | Untransitioned and pre-revocation copies at a path that holds a line break: `check` with and without `--require-existing-ledger`, with a policy and with `--unpinned`, `revoke`, `init`, `audit` with and without `--verify-witness`, `verify --ledger`; on the pre-revocation copy also `transition-ledger` and `repair-checkpoint` | Every layout refusal that applies is one line, the same with either choice; files unchanged. Where a report is JSON, the assertion reads the decoded `message`: it holds no line break and not the raw path, since JSON escaping alone would hide one. `audit` and `verify` still read the untransitioned copy |
 | `trust_choice_comes_before_the_layout_refusal` | The same copies, `check` with neither choice and with both | HF-108's refusal; files and directory listing unchanged |
 | `documentation_states_open_limits` | The command reference and the security model | The path sentence of the [contract](contracts/README.md#ledgers-that-do-not-open), and the descriptor limit with its error text |
 
@@ -254,7 +254,7 @@ git diff 6264fec HEAD -- specs/070-hf-108
 
 The last command must show the listed corrections and nothing else. Then read each page that names an evidence revision against the delivered tree, the statements on HF-106 and HF-108 among them, and record the reading.
 
-The review packet of HF-106 is run and recorded as it is, without a change to it: `python3 -I scripts/check-review-packet.py` and `python3 -I scripts/test-review-packet.py`. Its reviewed-files block is expected to fail for the five files that HF-108 and HF-110 changed. Any other failure is recorded with its output and owner.
+The review packet of HF-106 is run and recorded as it is, without a change to it: `python3 -I scripts/check-review-packet.py` and `python3 -I scripts/test-review-packet.py`. The runner's reviewed-files block is expected to fail for the five files that HF-108 and HF-110 changed. Its own test, `scripts/test-review-packet.py`, is expected to fail too, inherited from HF-108: the analysis counted 48 failures at `26863dc` and at `6264fec`, against 5 at `096e087`, on a host without Cargo. Record the count that this run observes. Any other failure is recorded with its output and owner.
 
 ### Changed expectations in existing suites
 
@@ -359,7 +359,7 @@ Apply each mutation to a disposable copy, run the named test, confirm that it ra
 
 | Mutation | Must fail |
 | --- | --- |
-| Put the raw path back ahead of the refusal in `audit`, then in `verify` | `layout_refusals_are_one_line_in_every_command` |
+| Put the raw path ahead of the error where the refusal is reported after the opening: plain `audit` (the `audit integrity check failed` text in `execute_audit_with_registry`), witnessed `audit` (the error that `audit_snapshot_with_witness` returns) and `verify` (the `failed to load ledger revocations` text in `load_verify_revocations`), each on its own | `layout_refusals_are_one_line_in_every_command` |
 | Let the policy rule before the gate, or on its denials | `trust_gate_tests` |
 | Record a policy refusal with a charge, or with another code | `policy_refusal_round_trips_as_a_v2_record` |
 | Put the policy text into the frame's evidence or request fields | `two_policies_give_one_receipt_and_two_reasons` |
