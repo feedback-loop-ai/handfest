@@ -36,7 +36,8 @@ Documented independence: the crate holds no process-wide lock across a disk call
 | Journal header read interrupted | resumed, no result of its own | none |
 | Ledger or journal open fails for lack of file descriptors | `LedgerError::Storage`, first occurrence | the existing open-failure text with the OS error |
 | A newly opened ledger or journal descriptor cannot be `fstat`ed | `LedgerError::Integrity`, first occurrence, as on the base; the descriptor is left open | existing `failed to stat open read-only ledger '<path>': <error>` or `cannot stat open rollback journal '<path>': <error>` |
-| WAL sidecar, bad header, replaced path | unchanged | unchanged |
+| WAL sidecar, bad header, path replaced or linked during the open | unchanged | unchanged |
+| Open reader whose ledger file was replaced at the path, journal there that no writer of the held file holds | `LedgerError::Integrity` after 500 ms where absence is provable or SQLite requires a rollback | existing `requires recovery` message, which does not name the replacement |
 | Lock evidence read fails other than not found or permission denied | `LedgerError::Storage` | names the path and the I/O error |
 | Any other SQLite or verification error | unchanged category, first occurrence | unchanged |
 
@@ -52,7 +53,7 @@ The database, its journal, the lock table and the namespace link are local input
 
 No migration. Existing ledgers, receipts, checkpoints and witness files are read as before. The minimum Rust version of 1.89 and the bundled SQLite 3.54.1 come from merged main, not from this story; the base of the table below is `4e64623` with SQLite 3.46.0.
 
-"Established" below means the reader can prove whether a writer exists. "Unavailable" means no listed writer and evidence that is permanently unavailable. Six reports change by intent: (1) an open reader's invalid journal is `Integrity`; (2) an open reader's persisted hot journal is `Integrity`; (3) an open reader that reaches its bound without establishing either case is `Storage`; (4) a busy writer is no longer recovery required; (5) a new open with the writer not established is `Storage` at the bound; (6) descriptor shortage at an open of the ledger or journal is `Storage`.
+"Established" below means the reader can prove whether a writer exists. "Unavailable" means no listed writer and evidence that is permanently unavailable. Reports that change by intent: (1) an open reader's invalid journal is `Integrity`; (2) an open reader's persisted hot journal is `Integrity`; (3) an open reader that reaches its bound without establishing either case is `Storage`; (4) a busy writer is no longer recovery required; (5) a new open with the writer not established is `Storage` at the bound; (6) descriptor shortage at a new open of the ledger or journal is `Storage`. Every case the base accepted and the candidate refuses is in FR-009, (a) to (h) ([plan](../plan.md#cases-that-become-refusals)). An open reader needs permission to read the journal: without it the read is `Integrity`, as a new open already is.
 
 | Case | Base | Candidate |
 | --- | --- | --- |
@@ -70,16 +71,22 @@ No migration. Existing ledgers, receipts, checkpoints and witness files are read
 | Abandoned zero-magic journal, proof then only misses until the bound, either caller | `Integrity` at open, snapshot on a reader | `Storage`, writer not established, after 5 s |
 | Open reader that reaches its bound without establishing either case | snapshot | `Storage` |
 | Journal header read fails (not interrupted) | taken for hot | `Integrity` at once |
-| No file descriptor left at the journal or ledger header open | `Integrity` | `Storage` |
+| No file descriptor left at the journal or ledger header open, new open | `Integrity` | `Storage` |
+| Open reader that has to open the journal with no descriptor left, beside a live writer that does not block readers | committed snapshot | `Storage` |
+| The same where SQLite needs the journal too (no live writer) | `Storage` | `Storage` |
+| Lock evidence unreadable other than not found or permission denied, on a read that consults it | no lookup: an open reader gets the snapshot or SQLite's error; a new open succeeds if the journal clears within 500 ms and is otherwise `Integrity` | `Storage`, first occurrence, either caller |
+| Open reader, ledger file replaced at the path, zeroed-magic journal there | snapshot of the held file | `Integrity` where absence is provable |
+| Open reader, ledger file removed, non-empty journal at the old path | `Storage` (SQLite cannot open the journal) | same |
+| Open reader, ledger file moved or removed, no journal at the path | snapshot of the held file | same |
 | Symlinked, non-file, unreadable or database-header journal, new open | `Integrity` | same |
 | Symlinked, non-file, unreadable or database-header journal, open reader | snapshot beside a live writer; otherwise snapshot or `Storage` | `Integrity` |
 | Open reader in a process that retains 64 descriptors beside a writable handle | snapshot | same |
 | New open in that process, uncached file | `Storage`, descriptor cap | same |
 | Busy message on a read-only handle | `database is locked` | `ledger busy: ...` |
 | Persisted zero-magic journal whose proof of absence comes less than 500 ms before the bound | `Integrity` at open, snapshot on a reader | `Storage`, writer not established; the next call reports recovery |
-| Longest writer wait in one open | about 10.5 s | 5 s |
+| Writers that hold the lock one after another during one new open | success after up to about 10.5 s of waits | busy once the total passes 5 s |
 | Writable handle behind a lock | asks again after sleeps of up to 100 ms; `database is locked` after 5 s | asks again every 1 ms; same error and bound |
 
-A call on one ledger no longer waits for another ledger's descriptor work or connection open, apart from the two exceptions above. The cap of 64 retained descriptors refuses as before. A place is reserved only by an access that the cap applies to, so an open reader's journal probe in flight makes no new open fail. Under concurrency the pool can exceed it by at most the accesses in flight, through a path swapped during an access or a writer that became pending while one ran; that access fails with the cap error. A descriptor whose inode is busy when the last handle drops stays until a later last drop.
+A call on one ledger no longer waits for another ledger's descriptor work or connection open, apart from the two exceptions above. The cap of 64 retained descriptors refuses as before, and accesses that now overlap, with each other or with a writable open, can meet it where the base ran them in turn. A place is reserved only by an access that the cap applies to, so an open reader's journal probe in flight makes no new open fail. Under concurrency the pool can exceed it by at most the accesses in flight, through a path swapped during an access or a writer that became pending while one ran; that access fails with the cap error. A descriptor whose inode is busy when the last handle drops stays until a later last drop.
 
 Containers usually run outside the initial PID namespace, and macOS has no lock table. There, an abandoned zero-magic journal is still refused at a new open, but it is no longer named as needing recovery, and each such open takes 5 s.

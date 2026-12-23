@@ -228,7 +228,11 @@ The summary must name the ledger of every measured test for its revision. A miss
 | Release `fstat` or drain close of one inode held back | not applicable | another ledger opens; a first registration of that inode waits, and its SQLite lock is seen by another process afterwards |
 | `fstat` of a new raw descriptor of a counted ledger fails | `Integrity`; the descriptor is closed, which can drop the ledger's lock | `Integrity`, same text; the descriptor stays open and the counted ledger's SQLite lock is still seen by another process |
 | New open at 63 retained descriptors while an open reader's journal probe is held | not applicable | succeeds while the probe is held |
-| No descriptor left at the journal or header open | `Integrity` | `Storage` |
+| No descriptor left at the journal or header open, new open | `Integrity` | `Storage` |
+| No descriptor left, live uncommitted writer, new open and open reader | `Integrity`; snapshot | `Storage` at both |
+| Lock table is a directory, zeroed-magic journal, new open and open reader | `Integrity`; snapshot (no lookup) | `Storage`, `cannot read lock evidence`, at once at both |
+| Ledger replaced at the path, zeroed-magic journal there, open reader, absence provable | snapshot | `Integrity`, no earlier than 500 ms |
+| Ledger replaced at the path, no journal there, open reader | snapshot | the same snapshot |
 | Symlinked, non-file, unreadable or database-header journal, open reader, live writer | snapshot | `Integrity` |
 | Same journals, open reader, no writer | `Storage`, or snapshot for a dangling symlink | `Integrity` |
 

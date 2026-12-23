@@ -182,6 +182,28 @@ The specify pass of 2026-12-23 repeated the library observations with probes aga
 
 The design needs no change for the new library. The poll-interval and slow-disk comparisons were not repeated and keep their 3.46.0 basis. No SQLite source was read for 3.54.1.
 
+### Descriptor shortage on an open reader
+
+The specify pass after the analysis of `9b92b16` ran a probe with Python's SQLite 3.46.1, not a bundled library of either revision (`.brokkr/state/hf910/specify-openreader.eOwoPc`). With every descriptor taken (`errno` 24), a read-only connection that was already open returned the committed snapshot beside a live uncommitted writer, and `SQLITE_READONLY_ROLLBACK` once that writer was killed. So the gate's journal probe takes a snapshot away in the first case only (FR-009 (d)).
+
+### A ledger moved or removed under an open reader
+
+Probe of this design pass, 2026-12-23: Python against a shared library built from the crate build's SQLite 3.54.1 (`.brokkr/state/hf910/design-obs.t4kOSJ/lib`), outside the initial PID namespace; script and output in `.brokkr/state/hf910/design-replaced.esnuEf`. A read-only connection read once, its database was then replaced by a rename or removed, and a journal was planted at the old path.
+
+| Database | Planted journal | The open connection |
+| --- | --- | --- |
+| Replaced | none | reads the held file |
+| Replaced | zeroed magic | reads the held file |
+| Replaced | real magic | `SQLITE_READONLY_ROLLBACK` |
+| Removed | none | reads the held file |
+| Removed | zeroed or real magic | `SQLITE_IOERR_FSTAT` |
+
+So with the database replaced, the zeroed journal is the case the base read through and the gate judges for the held file. With the database removed, SQLite refuses by itself. The probe says nothing about the lookup or the gate; the replaced-ledger test binds those. A file moved away with nothing written at the path was not run.
+
+### Findings of the analysis of `9b92b16`
+
+The analysis found that FR-009 did not list every accepted case the design turns into a refusal. The specification was corrected (`29e0e61`, `ff9efec`): an open reader's descriptor shortage and lock-evidence error, the single bound of a new open, overlapping accesses at the cap, and an open reader whose file was moved or removed. The design maps each to a test ([plan](plan.md#cases-that-become-refusals)).
+
 ### Tradeoffs accepted
 
 - Proof that no writer exists needs Linux, the initial PID namespace and a table that shows the reader's own lock. Elsewhere, including most containers and macOS, an abandoned zero-magic journal is refused at a new open only as writer not established, after 5 s, and an open reader reads through it. This gives up naming recovery there so that a healthy writer is never misreported. FR-007 requires it.
@@ -215,6 +237,8 @@ The design needs no change for the new library. The poll-interval and slow-disk 
 | Never conclude absence from the table; report recovery only on SQLite's answer. The simpler form: no namespace or own-lock check. | Fails safe and is smaller, but on an ordinary Linux host every abandoned zero-magic journal would be writer not established and open readers would read through it. FR-006 and SC-004 require refusal where the reader can see every writer. |
 | Read the table once into a large buffer | The kernel returns about one page per read, so a large table is still read in pieces. |
 | Decide recovery from the last pass at the deadline (the earlier design) | One skipped table entry or one transient answer would decide. |
+| On every read, check that the path still holds the file the handle opened | Not asked by FR-009. It adds a `stat` to every pass, and refusing reads with no journal to judge would take away cases the base accepts. |
+| Look up the writer of whatever file is now at the path | The reader's own lock is on the held file, so the table could not prove absence, and a writer of another ledger would excuse a journal. A replaced file would then be read past after 500 ms. |
 | Accept the omitted own lock as a limit (the `26f7d9c` design) | The operator refused it: a snapshot was returned beside an abandoned journal on a host that can prove absence. |
 | Read the table more times in one lookup. The smallest change: one constant. | A lookup can still miss, and one inconclusive lookup would still decide, which FR-015 forbids. |
 | Never accept on a missed own lock | Fails safe and is smaller, but a filesystem that lists another identity would refuse every read beside a healthy writer's journal at 5 s, against FR-007. |

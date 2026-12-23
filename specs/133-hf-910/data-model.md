@@ -11,10 +11,12 @@ Nothing is persisted. The database schema, receipt format, sidecar files and jou
 | Field | Meaning |
 | --- | --- |
 | journal path | canonical ledger path plus `-journal` |
-| identity | the `FileIdentity` of the handle's registry guard, so lock evidence is about the file the handle reads |
+| identity | the `FileIdentity` of the handle's registry guard, so lock evidence is about the file the handle reads, also after another file is written at the path |
 | lock source | the namespace link and lock table paths. `open_read_only` passes `/proc/self/ns/pid` and `/proc/locks`; only tests pass others |
 
 Writable and in-memory handles have no such field and skip the gate. A read-only connection gets busy timeout 0 at open.
+
+The journal path and the identity are both fixed at the open and are never compared. If the ledger file is moved away or removed afterwards, the journal probed at that path need not belong to the file the handle reads. The pass table applies unchanged, so such a journal is refused, by the gate or by SQLite's own error, and is never excused by a writer of another file (FR-009 (h)).
 
 ### Writer lock wait
 
