@@ -2,7 +2,7 @@
 
 ## Setup
 
-Start at the repository root with the pinned Rust toolchain, locked dependencies and the CI bare-metal target available. For T037 record the compiler and Cargo versions, candidate commit, exit status and output of each default and all-feature Clippy and test command independently, following the [HF-905 workspace gates](../128-hf-905/quickstart.md#setup). Keep nightly instrumentation and targeted witness suites separate. The commands below are for implementation verification. The tests use fixed UTC times, disposable fixture keys and temporary storage. Reuse the exact checked-in JSON and canonical grant bytes shared by the tests and guide. The local definitions and inputs exercise both domains without contacting mail, object storage, external witnesses or hardware signers.
+Start at the repository root with the pinned Rust toolchain, locked dependencies and the CI bare-metal target available. For T037 record the compiler and Cargo versions, candidate commit, exit status and output of each default and all-feature Clippy and test command independently, following the [HF-905 workspace gates](../128-hf-905/quickstart.md#setup). Keep nightly instrumentation and targeted witness suites separate. The commands below are for implementation verification. The tests use fixed UTC times, disposable fixture keys and temporary storage. Reuse the exact checked-in JSON and canonical grant bytes shared by the tests and guide. The local definitions and inputs exercise both domains without contacting mail, object storage, external witnesses or hardware signers. Keep scratch files under `.brokkr/state/hf201` and never create `.brokkr/state/scratch`. Every edited copy uses its own `CARGO_TARGET_DIR` outside this checkout's target directory. Remove, relax, ignore, serialize or retry no test, assertion or timeout. The [entry-point trials](#entry-point-trials), [merge rechecks](#merge-and-toolchain-rechecks) and [delivery record](#delivery-record) complete this setup.
 
 ```bash
 cargo test --locked --offline -p handfest-core --test domain_profile_tests
@@ -32,7 +32,7 @@ For baseline capture use the verified HF-905 revision `fb754e0f003d5d3eb3245dfdd
 - With properly signed links, the same-reference narrowing succeeds. Widening, distinct IDs, distinct digests, removal, addition and an intermediate mismatch fail with their exact structural reasons. Legacy-only entry points refuse profiled input without producing a permit or consuming quota. [SC-004](spec.md#success-criteria)
 - Repeat the [catalog dispatch control](#catalog-dispatch-control) for the legacy root and delegated fixtures. [SC-005](spec.md#success-criteria)
 - For migration, verify the old signed text first. Review the pinned definition and map legacy terms with the issuer. Preflight a draft with an unmapped term and observe refusal before signing. Correct the mapping, format and review the exact profiled draft, sign it with the local disposable key, and verify it independently with the pinned definition. Compare both IDs, reuse the old signature on the replacement text and assert signature failure, then verify the original again. Any delegated replacement starts from the new root and its parent digest. The product guide will give the exact issuer commands. [SC-006](spec.md#success-criteria)
-- Mutation evidence independently disables binding, digest validation, duplicate handling, vocabulary membership, source/type/unit checks, the per-link equality check and the legacy fallback refusal. The corresponding focused assertions must fail. Apply [coverage acceptance](#coverage-acceptance) to the whole workspace, with separate changed-code accounting and guard sensitivity checks. Live hardware, external witness and service integration checks remain unverified.
+- Mutation evidence independently disables binding, digest validation, duplicate handling, vocabulary membership, source/type/unit checks, the per-link equality check and the legacy fallback refusal. The corresponding focused assertions must fail. Apply [coverage acceptance](#coverage-acceptance) to the changed code, with guard sensitivity checks. Live hardware, external witness and service integration checks remain unverified.
 
 Run the design artifact gate on the committed planning tree. Implementation evidence uses the accepted candidate. The earlier external replay and the HF-109 receipt rehearsal do not supply HF-201 profile evidence.
 
@@ -58,7 +58,7 @@ Keep the three-grant mismatch at hop 0. Add an otherwise valid signed A/A/B chai
 
 ### CLI construction control
 
-Include `crates/handfest-cli/src/main_tests.rs` in the CLI work. Update the explicit Commands::Sign constructor in run_sign_rejects_missing_or_both_key_sources_defensively to pass an empty list for the repeated profile argument. Check all command destructuring and run that exact test with both key-source failures.
+Include `crates/handfest-cli/src/main_tests.rs` and its split modules in the CLI work. Update the explicit Commands::Sign constructor in run_sign_rejects_missing_or_both_key_sources_defensively to pass an empty list for the repeated profile argument. Check all command destructuring and run that exact test with both key-source failures.
 
 Run `cargo test --locked -p handfest-cli --bin handfest tests::run_sign_rejects_missing_or_both_key_sources_defensively -- --exact` and require one passing result. Require regression checks to detect a legacy failure string reused in profile-aware evaluation, a missing second-link comparison and vocabulary validation restricted to the leaf. Revert each disposable change before final verification.
 
@@ -100,7 +100,6 @@ Run in a disposable clean checkout at the implementation revision. Keep test out
 set -eu
 proof_dir=$(mktemp -d)
 export CARGO_TARGET_DIR="$proof_dir/default"
-cargo metadata --locked --offline --no-deps --format-version 1 > "$proof_dir/workspace.json"
 cargo +nightly-2026-10-22 llvm-cov --version
 cargo +nightly-2026-10-22 llvm-cov --branch --workspace --all-targets --locked --offline --no-report
 cargo +nightly-2026-10-22 llvm-cov report --no-default-ignore-filename-regex --lcov --output-path "$proof_dir/default.lcov"
@@ -126,14 +125,73 @@ if example issue --plan "$HF201_PLAN" --reviewed "$HF201_REVIEWED" --out "$HF201
 if example review --handfest "$cli"; then exit 1; fi
 if example review --plan "$HF201_PLAN"; then exit 1; fi
 cargo +nightly-2026-10-22 llvm-cov report --no-default-ignore-filename-regex --lcov --output-path "$proof_dir/all-features.lcov"
-git diff --unified=0 fb754e0f003d5d3eb3245dfddefac0175f2a6125 HEAD -- 'crates/*/src/*.rs' 'crates/handfest-cli/examples/domain_profile_migration*' > "$proof_dir/changes.diff"
+printf '%s\n' "$proof_dir"
 ```
 
-For the incomplete record remove only the hop-1 WHERE mapping, retaining the third hop. Require the exact hop-1 mapping refusal and no calls to sign. For T034 run the actual example parser with each required named pair removed separately from an otherwise successful invocation. Start each trial in a fresh private directory and keep all remaining operands valid. Check for the nonzero parser status and its diagnostic naming just the omitted required operand (`--reviewed`, `--out`, `--plan` or `--handfest` as applicable), before any capture, child invocation, signing, accepted review or publication. Inspect the capture trace and the entire parent on exit, including when there is no output operand. Restore that pair alone and require the complete successful control in each case. Make each operand optional in isolation and require the corresponding parser assertion to fail. A Cargo error, build failure or unrelated refusal never counts as success. Check the successful example's full three-hop output and cleanup against the guide. Include the examples directory in the report. Require one SF record for the executable entry `crates/handfest-cli/examples/domain_profile_migration.rs` and one for each of the four walkthrough files under `crates/handfest-cli/examples/domain_profile_migration/`: `walkthrough.rs`, `walkthrough/review.rs`, `walkthrough/capture.rs` and `walkthrough/release.rs`. A missing record fails this check. Require positive DA on the review, issue, release, parser refusal, capture refusal and cleanup refusal paths, and branch counts for all emitted arms. Capture refusals cover an aliased input, a failed second capture, a partial write and a creation mode or owner mismatch. Cleanup refusals cover a failed removal, an inconclusive absence lookup and an entry still present at the name. Those hits come from the `domain_profile_migration` target, including tests local to the capture module, or from guide cases, all running the unaltered source. A hit recorded only in an instrumented or guard-removal build does not count. An arm that no such case reaches leaves the gate open unless the inventory rules below justify it as genuinely unreachable. Run additional guide cases under the same instrumentation before the report as necessary.
+For the incomplete record remove only the hop-1 WHERE mapping, retaining the third hop. Require the exact hop-1 mapping refusal and no calls to sign. For T034 run the actual example parser with each required named pair removed separately from an otherwise successful invocation. Start each trial in a fresh private directory and keep all remaining operands valid. Check for the nonzero parser status and its diagnostic naming just the omitted required operand (`--reviewed`, `--out`, `--plan` or `--handfest` as applicable), before any capture, child invocation, signing, accepted review or publication. Inspect the capture trace and the entire parent on exit, including when there is no output operand. Restore that pair alone and require the complete successful control in each case. Make each operand optional in isolation and require the corresponding parser assertion to fail. A Cargo error, build failure or unrelated refusal never counts as success. Check the successful example's full three-hop output and cleanup against the guide. Include the examples directory in the report. Require one SF record for the executable entry `crates/handfest-cli/examples/domain_profile_migration.rs` and one for each of the four walkthrough files under `crates/handfest-cli/examples/domain_profile_migration/`: `walkthrough.rs`, `walkthrough/review.rs`, `walkthrough/capture.rs` and `walkthrough/release.rs`. A missing record fails this check. Require positive DA on the review, issue, release, parser refusal, capture refusal and cleanup refusal paths, and branch counts for all emitted arms. Capture refusals cover an aliased input, a failed second capture, a partial write and a creation mode or owner mismatch. Cleanup refusals cover a failed removal, an inconclusive absence lookup and an entry still present at the name. Those hits come from the `domain_profile_migration` target, including tests local to the capture module, or from guide cases, all running the unaltered source. A hit recorded only in an instrumented or guard-removal build does not count. A changed line or arm that no such case reaches needs its own reason under the rules below. Run additional guide cases under the same instrumentation before the report as necessary.
 
-Build the house-rule denominator from the candidate's workspace member manifests, target roots from `cargo metadata` and their production module trees. Include every workspace library, binary and production example, including the Unix migration executable and its walkthrough, across touched and untouched crates. Inventory production paths and guarded code by feature and supported target. Identify test-only code, benchmark harnesses and lines that emit no instructions before computing the totals. A file absent from the coverage export still needs an inventory entry and an explanation. If it contains reachable production code, add the missing build or execution and export its data. Record the build and execution configuration for each report. A branch gated out of one configuration needs evidence from a configuration in which it is reachable. The bare-metal build check alone supplies no execution evidence.
+The measurement counts the production lines and branch arms that HF-201 added or changed, from the delivery base `dbc2824a124df42f990b80e2edd42c78339e1576` to the candidate, including the merge resolutions (SC-008). A moved or split line counts as added. Production code is every `.rs` file under a `src` or `examples` directory of a workspace crate, except test modules. Older gaps in untouched code belong to a separate story after v0.2. After both reports exist, run this from the clean candidate checkout with the printed report directory as `proof_dir`.
 
-Reconcile the inventory with file records (SF), executable line counts (DA) and outgoing branch counts (BRDA). Use compiler coverage regions to disambiguate distinct source decisions when LCOV line numbers coincide, and credit a hit only to the same source line or arm. For compiler-unmapped decisions, require a named test and an isolated mutation that detects loss of each arm, with the result recorded for that arm. Keep a per-file and workspace tally of reachable, exercised, uncovered and missing lines and arms, plus an itemized list of exclusions with file, line, arm and the invariant that makes each genuinely unreachable. Zero counts, unaccounted missing records and unsupported coverage tooling leave the house gate open. Do not waive inherited gaps. Require 100% of reachable production lines and branches across the workspace under [house rule 10](../../docs/house-rules.md). Separately map every added or replaced production line to its new-side diff hunk and retain the focused mutation results for the changed guards. Repeat the coverage pass on the final committed candidate with all temporary mutations restored.
+```bash
+python3 -I - dbc2824a124df42f990b80e2edd42c78339e1576 "$(git rev-parse HEAD)" "$proof_dir" <<'PY'
+import collections, os, re, subprocess, sys
+base, candidate, proof = sys.argv[1:4]
+root = os.getcwd()
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True)
+assert not git("status", "--porcelain")
+lines, arms, seen = collections.Counter(), collections.Counter(), set()
+for report in ("default.lcov", "all-features.lcov"):
+    for row in open(os.path.join(proof, report)):
+        kind, _, value = row.strip().partition(":")
+        if kind == "SF":
+            name = os.path.relpath(os.path.normpath(value), root)
+            seen.add(name)
+        elif kind == "DA":
+            number, count = value.split(",")[:2]
+            lines[name, int(number)] += int(count)
+        elif kind == "BRDA":
+            number, block, branch, count = value.split(",")
+            arms[name, int(number), block, branch] += 0 if count == "-" else int(count)
+changed, name = {}, None
+for row in git("diff", "--no-renames", "--unified=0", base, candidate, "--", "crates/*.rs").splitlines():
+    if row.startswith("+++ "):
+        name = row[6:] if row.startswith("+++ b/") else None
+    hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", row)
+    if hunk and name:
+        first, count = int(hunk[1]), int(hunk[2] or 1)
+        changed.setdefault(name, set()).update(range(first, first + count))
+total = collections.Counter()
+for name, new in sorted(changed.items()):
+    if not re.search(r"/(src|examples)/", name) or re.search(r"(_tests|/tests)\.rs$", name):
+        print("TEST FILE", name)
+        continue
+    text = git("show", f"{candidate}:{name}").splitlines()
+    end = len(text) + 1
+    for number, row in enumerate(text, 1):
+        if row == "#[cfg(test)]" and number < len(text) and re.match(r"(pub(\(crate\))? )?mod \w+ \{", text[number]):
+            tail = text[number + 1:]
+            assert all(r[:1] in ("", " ") for r in tail[:-1]) and tail[-1] == "}", f"code after tests: {name}"
+            end = number
+            break
+    if name not in seen:
+        print("NO RECORD", name, len([n for n in new if n < end]))
+        continue
+    own = sorted((n, c) for (f, n), c in lines.items() if f == name and n in new and n < end)
+    branches = sorted((k[1:], c) for k, c in arms.items() if k[0] == name and k[1] in new and k[1] < end)
+    total.update(lines=len(own), missed_lines=sum(not c for _, c in own),
+                 arms=len(branches), missed_arms=sum(not c for _, c in branches))
+    for n, c in own:
+        if not c:
+            print("LINE", name, n)
+    for key, c in branches:
+        if not c:
+            print("ARM", name, *key)
+print(dict(total))
+PY
+```
+
+Confirm that each `TEST FILE` is compiled only under `cfg(test)` or as an integration test. Cover every reported line and arm that a test can reach on unaltered source, then measure again. Give each one that stays its own reason of one sentence, listed by file, line and arm, with the four totals. A `NO RECORD` file does not count as covered. List it with its reason, and add the missing build or run first if it holds executable code. Where the two builds number the arms of one line differently, reconcile that line by hand. The reports carry no branch record for some decisions, such as `match` arms and `?`, so the mutation results for changed guards are still required. Rerun those mutations on the candidate in disposable copies with their own target directories, name the failing test for each, and rewrite rather than skip an edit that no longer applies. The measurement at `48ec459` used another base and is history only.
 
 ### Independent catalog and example controls
 
@@ -331,7 +389,7 @@ For T036 repeat the successful three-hop issue using an independent, ordinary wo
 1. Reuse the [profiled revocation pairs](#revocation-source-precedence) and the independently permitted request with valid facts, unchanged quotas and an ample grant window. Pass every authenticated occurrence to `RevocationSnapshot::insert` in source order. Reject a failure before passing the snapshot to evaluation. Check both orders, each alone, and both identical repeats for both target classes through `authorize_profiled` and CLI verify. Require a permit just before the earliest applicable cutoff, then the exact existing hop, target and revocation ID denial at equality, at 12:30 when applicable and after proof end while the grants are valid. At 12:30 the future-only pair permits, at 13:00 it denies. Check the full offline verdict, receipt and hash, absence of profile detail on revocation, and unchanged usage. The offline test owns the ordinary core outcomes. The CLI suite authenticates the real signed pairs and runs the same offline request as well. A duplicate with a bad proof shape in either position must fail construction. A bad signature fails individual verification. No result may use a partially constructed view.
 2. Keep the canonical words, ID and 11:00 proof start identical. Independently sign one record ending at 18:00 and another ending at 19:00. Verify both, assert unequal signatures and distinct verified end times. Test both input orders separately for each target, repeated-file order and each file/ledger assignment. In the core profile suite, use the same two independent proof projections for each target. Inspect the snapshot through the existing `iter` method and require exactly one retained ID with the entire first record equal to the independently expected first input and unequal to the second. Compare the AST and every proof field including the end. Repeat in reverse and for unequal starts. For the same effective time 11:00 test starts 10:00 and 10:30 in each order. Require the complete first record even if it has the later start, because both eligibility cutoffs are 11:00. Repeat with 11:00 and 13:00 to require the earlier cutoff in both orders. In the integration tests check the separate authentic inputs first and compare public offline and CLI outcomes without a test-only API. Reversing the tie rule must fail the record comparison even when the verdict is unchanged.
 
-   Also prove the actual CLI adapter's selection. In `main_tests.rs` parse the actual CLI with both orders of repeated file options and the normal read-only stored input, then pass the entire parsed command to the production `run` dispatch. Reach the real verify handler, its collection function and the actual scan. Never peel off the parsed paths or call the collector directly as the adapter proof. Use a private test-only, per-invocation observer on the exact immutable snapshot reference at the shared scan call. Limit its scope to the one dispatch and clear it even on failure. Observe exactly one actual scan per successful collection, with no second collection, sorting, reversal or merge in test code. This is the single function that authenticates files in argument order, verifies stored records and admits them after files. The gate consumes its returned snapshot unchanged. Keep failed loads and failed authentication on their existing typed paths. Compare the full ID and retained record from that exact scan input through `iter()` to independently verified inputs, including the AST, signer key, kind, anchor ID, assurance and both validity endpoints. Require one retained ID per trial. Use both target classes at the identical 11:00 start with different authenticated ends. Then repeat this entire CLI table with effective time fixed at 11:00, one authenticated start at 10:00 (end 18:00), the other at 10:30 (end 19:00). The same statement, ID and eligibility at 11:00 apply to both. Keep the table's expected end and compare the corresponding complete record including its actual start. In particular the 19:00 file must win when first even though it starts later. Repeat both orders and each storage assignment for legacy verify and profiled verify with a matching catalog. In addition swap only the starts, reauthenticate the two records and repeat to distinguish sorting by end or window length. Run each scan at 11:00 and require the unchanged denial alongside the actual retained record.
+   Also prove the actual CLI adapter's selection. In `profile_dispatch_tests.rs` parse the actual CLI with both orders of repeated file options and the normal read-only stored input, then pass the entire parsed command to the production `run` dispatch. Reach the real verify handler, its collection function and the actual scan. Never peel off the parsed paths or call the collector directly as the adapter proof. Use a private test-only, per-invocation observer on the exact immutable snapshot reference at the shared scan call. Limit its scope to the one dispatch and clear it even on failure. Observe exactly one actual scan per successful collection, with no second collection, sorting, reversal or merge in test code. This is the single function that authenticates files in argument order, verifies stored records and admits them after files. The gate consumes its returned snapshot unchanged. Keep failed loads and failed authentication on their existing typed paths. Compare the full ID and retained record from that exact scan input through `iter()` to independently verified inputs, including the AST, signer key, kind, anchor ID, assurance and both validity endpoints. Require one retained ID per trial. Use both target classes at the identical 11:00 start with different authenticated ends. Then repeat this entire CLI table with effective time fixed at 11:00, one authenticated start at 10:00 (end 18:00), the other at 10:30 (end 19:00). The same statement, ID and eligibility at 11:00 apply to both. Keep the table's expected end and compare the corresponding complete record including its actual start. In particular the 19:00 file must win when first even though it starts later. Repeat both orders and each storage assignment for legacy verify and profiled verify with a matching catalog. In addition swap only the starts, reauthenticate the two records and repeat to distinguish sorting by end or window length. Run each scan at 11:00 and require the unchanged denial alongside the actual retained record.
 
    | CLI inputs | Expected retained end |
    | --- | --- |
@@ -342,7 +400,7 @@ For T036 repeat the successful three-hop issue using an independent, ordinary wo
 
    For each split use a fresh database populated with only the designated signed record and inspect its actual stored end beforehand. Keep the end-to-end CLI denials in addition to this boundary test. Run these trials through both legacy and profiled verify dispatch. In separate disposable builds reverse only the repeated file vector at the caller between dispatch and the unchanged collector, reverse only collection order in the collector, then admit the stored record first. The first two changes must each break the repeated-file full-record assertions in both orders. The third must break the split full-record assertions. Keep the same denial and passing direct core controls for each change. The caller-only reversal must also leave a direct collector test green. Restore the adapter between cases and rerun. Independently stable-sort only the authenticated file inputs by raw `valid_from` in the CLI adapter before insertion. Keep the production selector and both ledger merges intact. Prove the same-start comparison and direct core and stored selectors remain green while the later-start-first repeated-file comparison fails for each target in each dispatch despite an identical denial. Restore and repeat. No new public projection or test switch.
 
-   For both targets exercise a second failure at profiled verify with a valid catalog and one valid file. Supply one integrity-valid stored duplicate with identical canonical words and ID. Keep the second proof's distinct times but substitute the first proof's signature when creating the disposable stored row. Prove the row survives the read-only integrity check and differs from the correct stored proof only by signature. Verify the file alone succeeds at authentication. Check the stored signature fails independently at the cryptographic step. Require status 1 and empty stdout. Compare the entire stderr to the [existing stored signature diagnostic](../../crates/handfest-cli/src/revoke.rs#L261) with the exact ID, the independently established signature error, CLI `error: ` prefix and one LF. Require zero scans and no change to the ledger. Repeat through legacy verify. Use a fresh matched database restoring only that stored signature. Require exactly one scan retaining the entire file record, the expected denial at 11:00 and no write. In a separate disposable build skip just the signature check for the matching stored ID at verify. Both refusal probes must fail on the unexpected scan and changed diagnostic. Restore the check and rerun. Leave the distinct inherited trust boundary for ledger-backed check unchanged.
+   For both targets exercise a second failure at profiled verify with a valid catalog and one valid file. Supply one integrity-valid stored duplicate with identical canonical words and ID. Keep the second proof's distinct times but substitute the first proof's signature when creating the disposable stored row. Prove the row survives the read-only integrity check and differs from the correct stored proof only by signature. Verify the file alone succeeds at authentication. Check the stored signature fails independently at the cryptographic step. Require status 1 and empty stdout. Compare the entire stderr to the [existing stored signature diagnostic](../../crates/handfest-cli/src/revoke.rs) of `RevocationError::StoredSignature` with the exact ID, the independently established signature error, CLI `error: ` prefix and one LF. Require zero scans and no change to the ledger. Repeat through legacy verify. Use a fresh matched database restoring only that stored signature. Require exactly one scan retaining the entire file record, the expected denial at 11:00 and no write. In a separate disposable build skip just the signature check for the matching stored ID at verify. Both refusal probes must fail on the unexpected scan and changed diagnostic. Restore the check and rerun. Leave the distinct inherited trust boundary for ledger-backed check unchanged.
 3. At the [rejected observation](#rejected-observations) with the single required timestamp, combine each forbidden producer with each invalid timestamp endpoint. With both faults present require `profile_fact_producer`. Repair only the value and require the same producer denial. From the double fault repair only the producer and require `profile_fact_value`. Repair both and require Permit. Keep other inputs fixed. For every denial check the exact typed hop and field, redacted display, verdict, receipt and independent hash as in the paired trials. Assert identical redacted outputs within each failure class, including the producer-only and combined cases.
 
 ## Authenticated migration source
@@ -455,7 +513,7 @@ cargo test --locked -p handfest-ledger --test revocation_tests duplicate_cutoffs
 cargo test --locked -p handfest-ledger --test revocation_tests duplicate_cutoffs::each_denial_adds_one_attributed_receipt_and_preserves_every_hops_usage -- --exact
 ```
 
-The fifth filter runs [the primed ledger case](../../crates/handfest-ledger/tests/revocation_tests.rs#L726). Retain the executed test name and exact count for both revisions. First require a permit. Record the [two-hop usage](../../crates/handfest-ledger/tests/revocation_tests.rs#L580) after that permit and after each of five denials. Exercise an early denial before onset, ordinary and early denials between cutoffs, then ordinary and early denials at expiry. For each require the expected reason, ordered chain IDs, one new hash-valid receipt equal to the returned receipt and persisted tail, and one call plus 7.5 USD against `resource.amount` unchanged on each hop. The final count is six. Keep these records separate from the zero-permit checkpoint.
+The fifth filter runs [the primed ledger case](../../crates/handfest-ledger/tests/revocation_tests.rs) `each_denial_adds_one_attributed_receipt_and_preserves_every_hops_usage`. Retain the executed test name and exact count for both revisions. First require a permit. Record the [two-hop usage](../../crates/handfest-ledger/tests/revocation_tests.rs) with `Case::assert_usage` after that permit and after each of five denials. Exercise an early denial before onset, ordinary and early denials between cutoffs, then ordinary and early denials at expiry. For each require the expected reason, ordered chain IDs, one new hash-valid receipt equal to the returned receipt and persisted tail, and one call plus 7.5 USD against `resource.amount` unchanged on each hop. The final count is six. Keep these records separate from the zero-permit checkpoint.
 
 For T028, retain all five unmodified filter runs. Also run the separate [decision connection observation](#observe-decision-writes). In addition, on both revisions capture these two complete ordered row sets from the same database immediately after the priming permit, immediately before each of the five decisions and again immediately after each denial.
 
@@ -468,7 +526,7 @@ Compare every value including the stored decimal spelling and both cardinalities
 
 Read the denial-only checkpoint at 10:25:00 UTC before rewinding that same fresh database to 10:04:59. Expect exactly one attributed CLI denial or two ledger denials, each hash-valid, and zero initial call and sum usage. CLI `verify` only reads evidence and reports two verified hops after rewind. CLI `check` then permits. The ledger reports one permit and its existing unmapped-tool early denial. Expect final verified receipt counts of two and four respectively. Preserve all five standalone times (10:04:59, 10:05:00, 10:08:00, 10:10:00 and 10:15:00) and the two independent negative controls. Each injected row must fail audit with its matching unexpected-row reason and restoring the fixture must restore the two-denial audit. The original CLI fixture has call caps only. The ledger fixture and the additional replay exercise both quota types.
 
-Run the additional two-binary replay from the clean committed candidate checkout. First set `hf201_delivery_revision` from the [independent delivery pin](#independent-replay-pin). Preserve that same immutable value through both shell blocks. Set `hf201_base_checkout` to an independent clean checkout of the exact HF-905 revision. Use the existing Python 3 tooling and standard-library SQLite. Build in separate new target directories even when a shared target is exported. Bind each executable to its checkout and HEAD immediately at build time under continuous local operator control.
+Run the additional two-binary replay from the clean committed candidate checkout. First set `hf201_delivery_revision` from the [independent delivery pin](#independent-replay-pin). Preserve that same immutable value through both shell blocks. Run both blocks and the replay command twice, each time with new work areas. Set `hf201_base_revision` to `fb754e0f003d5d3eb3245dfddefac0175f2a6125` and then to `dbc2824a124df42f990b80e2edd42c78339e1576`, and set `hf201_base_checkout` to an independent clean checkout of that revision. The driver accepts exactly these two base revisions, names the one it ran in its result and refuses any other before a binary runs. Prove that refusal with a third revision. A difference against `fb754e0` is a finding, and the `dbc2824` result helps to attribute it to main or to this story. Neither replaces the other. Save `rustc -V` and the rusqlite, libsqlite3-sys and serde_json versions from each checkout's `Cargo.lock` beside each run. Use the existing Python 3 tooling and standard-library SQLite. Build in separate new target directories even when a shared target is exported. Bind each executable to its checkout and HEAD immediately at build time under continuous local operator control.
 
 ```bash
 set -euo pipefail
@@ -478,11 +536,11 @@ hf201_base_bin="$proof_root/base/debug/handfest"
 hf201_candidate_bin="$proof_root/candidate/debug/handfest"
 hf201_proof_dir="$proof_root/results"
 mkdir "$hf201_proof_dir"
-python3 -I - "$hf201_base_checkout" "$PWD" "$proof_root" "$hf201_delivery_revision" <<'PY'
+python3 -I - "$hf201_base_checkout" "$PWD" "$proof_root" "$hf201_delivery_revision" "$hf201_base_revision" <<'PY'
 from pathlib import Path
 import hashlib, json, os, subprocess, sys
 base, candidate, proof = (Path(arg).resolve(strict=True) for arg in sys.argv[1:4])
-revision = sys.argv[4]
+revision, baseline = sys.argv[4], sys.argv[5]
 def git(root, *args):
     return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
 def require(value):
@@ -492,7 +550,8 @@ def clean(root, head):
     require(git(root, "rev-parse", "--show-toplevel") == str(root))
     require(git(root, "rev-parse", "HEAD") == head)
     require(not git(root, "status", "--porcelain"))
-baseline = "fb754e0f003d5d3eb3245dfddefac0175f2a6125"
+require(baseline in ("fb754e0f003d5d3eb3245dfddefac0175f2a6125",
+                     "dbc2824a124df42f990b80e2edd42c78339e1576"))
 require(len(revision) == 40 and all(c in "0123456789abcdef" for c in revision))
 clean(base, baseline)
 clean(candidate, revision)
@@ -521,7 +580,7 @@ Prove the digest comparison independently on each role in a disposable build are
 
 ```bash
 python3 crates/handfest-cli/tests/fixtures/replay_hf201_legacy.py \
-  --base-bin "$hf201_base_bin" --base-revision fb754e0f003d5d3eb3245dfddefac0175f2a6125 \
+  --base-bin "$hf201_base_bin" --base-revision "$hf201_base_revision" \
   --candidate-bin "$hf201_candidate_bin" --candidate-revision "$hf201_delivery_revision" \
   --base-record "$proof_root/base.json" --candidate-record "$proof_root/candidate.json" \
   --evidence-dir "$hf201_proof_dir"
@@ -685,7 +744,7 @@ For just the four unequal-start file-only rows, separately from step 4, stably s
 
 For FR-006, SC-005 and T027–T029 run the actual legacy `check` child with its complete argument list. On separate disposable copies of the pinned HF-905 revision and the committed candidate, observe the same file-order and split-source transactions above. Preserve both targets, both file orders, both storage assignments and both start families at the exact 11:00 cutoff. That is sixteen original unprimed command denials per revision. Retain the other cutoff, operand, winner, stored-source and reversal checks with the same observations on their actual command denials. Keep the 48 direct signed decisions and the fifth ledger filter separate.
 
-Use the same locked rusqlite hooks feature and independent event accounting as [the direct checks](#observe-decision-writes) below. Install the hook in the child on the live ledger connection used by the ordinary `check` decision after setup and before evaluation. At HF-905 this is the no-witness arm of [evaluate_with_witness](../../crates/handfest-cli/src/witness.rs#L143) invoked by [cmd_check](../../crates/handfest-cli/src/main.rs#L546). Mark the change counter there. Cover the whole call through its return, before any subsequent read or drop. Keep the implementation and transaction intact. `handfest-cli` has no `rusqlite` dependency, so the temporary helper that attaches the hook and saves the log belongs in the disposable copy of `handfest-ledger`, called from the no-witness arm. That leaves `Cargo.lock` byte-identical under `--locked`. Read the change counter with `SELECT total_changes()` on the same connection, which writes nothing and fires no update hook. Capture the full winner in this same transaction at the existing merge observation. Save an independent per-invocation event log before closing the ledger, without changing either CLI stream. Exclude setup and all reopen connections. Require a single `main.receipts` insert, change delta one, no other event and zero writes on both quota tables. Check status, reason, receipt hash, attribution, integrity, exact ordered quota rows, winner and persisted evidence on every run. Do the same for the original controls and restoration. Record every diff, filter, executable, revision, invocation, exit and result outside delivery. Keep all observation edits, including the hooks feature, outside the two delivery trees.
+Use the same locked rusqlite hooks feature and independent event accounting as [the direct checks](#observe-decision-writes) below. Install the hook in the child on the live ledger connection used by the ordinary `check` decision after setup and before evaluation. At HF-905 this is the no-witness arm of [evaluate_with_witness](../../crates/handfest-cli/src/witness.rs) invoked by [cmd_check](../../crates/handfest-cli/src/main.rs). Mark the change counter there. Cover the whole call through its return, before any subsequent read or drop. Keep the implementation and transaction intact. `handfest-cli` has no `rusqlite` dependency, so the temporary helper that attaches the hook and saves the log belongs in the disposable copy of `handfest-ledger`, called from the no-witness arm. That leaves `Cargo.lock` byte-identical under `--locked`. Read the change counter with `SELECT total_changes()` on the same connection, which writes nothing and fires no update hook. Capture the full winner in this same transaction at the existing merge observation. Save an independent per-invocation event log before closing the ledger, without changing either CLI stream. Exclude setup and all reopen connections. Require a single `main.receipts` insert, change delta one, no other event and zero writes on both quota tables. Check status, reason, receipt hash, attribution, integrity, exact ordered quota rows, winner and persisted evidence on every run. Do the same for the original controls and restoration. Record every diff, filter, executable, revision, invocation, exit and result outside delivery. Keep all observation edits, including the hooks feature, outside the two delivery trees.
 
 For each of those sixteen cases on each revision repeat with a fresh database. Use the same legacy grant chain and a permitted request at 10:59:59 before storing or supplying any revocation. Verify its permit, charge rows, IDs, receipt and integrity. Close this process. Apply the original storage arrangement, then use a new `check` process with a fresh event window for the denial. Require the exact denial observation and both receipts in order on reopen. Keep complete quota rows equal to those after the permit. In a separate disposable build, after the denial method returns and **before** ending this window, update one existing call row to its current value on the very same connection, selecting the first primed row by rowid. Require one affected row, the same receipt and rows, an additional `main.quota_calls` update and a total delta of two. Exercise sums separately when present. The zero-write check must fail specifically on that event even though the row and receipt checks pass. No control write belongs in any unprimed case. Remove only the injected write and repeat the complete primed and unprimed sets. Leave the distinct legacy primer for profiled direct calls unchanged.
 
@@ -716,7 +775,7 @@ Observe the first named metadata check itself. Require nonfollowing metadata for
 
 Before preparing either checkout obtain the intended full 40-character lowercase commit ID from the delivery run's recorded candidate, independently of the worktree and build records under test. Capture it at the committed delivery boundary before materializing the separate replay checkout. Save the original source and ID in the external verification record. Supply that literal ID as `hf201_delivery_revision` in a new Bash session to both build and replay. Never infer it from the candidate worktree, either binary or their manifests. Reject omitted, shortened or malformed pins. Verify checkout identity and cleanliness against the independent pin before either build, recheck after building and at replay, and check the same pin against the recorded revision. A later delivery commit, including a task-only change, needs a fresh external pin, new work areas, new records and its own replay. Preserve earlier evidence with its own revision.
 
-For T026, T028 and T037 prepare a clean earlier candidate, different from both intended delivery and HF-905, with a matching binary and build record from a separate run. Verify its internal consistency, including digest, executable metadata and exact clean checkout. Keep the intended delivery pin fixed and the base unchanged. First provide the stale checkout to the build block with new empty directories. Require `unverified build input` before either Cargo call. Next supply the internally consistent earlier candidate and its own binary and manifest to the replay check on that checkout with the correct independently supplied delivery ID. Keep the earlier binary distinct from the base. Require a candidate revision refusal before either executable is invoked, no signing, no ledger operation, no baseline result and an empty evidence directory. Observe entry to the revision check and the exact discrepancy independently of later path or hash checks. Restore the intended checkout and its corresponding artifacts and repeat the positive replay. Retain the distinct digest-only, path, inode, self-comparison and swapped-role controls.
+For T026, T028 and T037 prepare a clean earlier candidate, different from the intended delivery and both base revisions, with a matching binary and build record from a separate run. Verify its internal consistency, including digest, executable metadata and exact clean checkout. Keep the intended delivery pin fixed and the base unchanged. First provide the stale checkout to the build block with new empty directories. Require `unverified build input` before either Cargo call. Next supply the internally consistent earlier candidate and its own binary and manifest to the replay check on that checkout with the correct independently supplied delivery ID. Keep the earlier binary distinct from the base. Require a candidate revision refusal before either executable is invoked, no signing, no ledger operation, no baseline result and an empty evidence directory. Observe entry to the revision check and the exact discrepancy independently of later path or hash checks. Restore the intended checkout and its corresponding artifacts and repeat the positive replay. Retain the distinct digest-only, path, inode, self-comparison and swapped-role controls.
 
 ## Signed equal start decisions
 
@@ -749,3 +808,59 @@ In separate disposable positive fixtures report one cleanup I/O error after auth
 **Successful removal followed by an inconclusive lookup.** After authentication and all comparisons succeed, exercise the actual required absence check for each private capture, diagnostic and capture directory. In separate trials allow that removal to succeed, then make only its first confirmation lookup report `PermissionDenied` in the still verified parent. Record successful removal and that lookup in order. Keep the name absent and use an independent nonfollowing observation after the injected error to establish actual absence. Leave subsequent private cleanup runnable. Require status 1, empty stdout, exactly `release failed` and one LF on stderr, no path or child output, zero rename attempts, no release, unchanged source material and complete private cleanup. An earlier removal error cannot satisfy this check. Restore only the lookup and require confirmed absence for every item, exactly one complete release and no private residue.
 
 **Existing entry during absence confirmation.** For each private capture, diagnostic and capture directory use a separate disposable fixture. After successful removal and before the required confirmation, have the fixture owner put a dangling symbolic link at that name in its verified parent. Use a private, absent target. Independently confirm that the link exists and its target is absent. Record the actual nonfollowing lookup finding that entry and the immediate rejection at that check before any later cleanup can fail. The fixture owner removes the link directly after the observation and before cleanup proceeds. Require zero rename attempts, status 1, empty stdout, exactly `release failed` and one LF on stderr, no path or child output, no release, no consumer call, completed private cleanup and unchanged unrelated files. Preserve the separate inconclusive-lookup trials. Restore genuine absence and require a confirmed missing name, successful cleanup, one complete release and closure of retained handles.
+
+## Entry point trials
+
+Each row of the [entry-point table](contracts/README.md#entry-points-without-profile-context) runs with each [chain shape](data-model.md#chain-shapes-for-entry-point-trials). Disposable software keys, temporary ledgers, in-process transports and marker files stand for every effect. No service is contacted.
+
+```sh
+cargo test --locked --offline -p handfest-core --test domain_profile_gate_tests
+cargo test --locked --offline -p handfest-ledger --test domain_profile_refusal_tests
+cargo test --locked --offline -p handfest-pep --test domain_profile_delivery_tests
+cargo test --locked --offline -p handfest-mcp --test domain_profile_refusal_tests
+cargo test --locked --offline -p handfest-exec --test domain_profile_refusal_tests
+cargo test --locked --offline -p handfest-http --test domain_profile_refusal_tests
+cargo test --locked --offline -p handfest-approver --test daemon_tests
+cargo test --locked --offline -p handfest-cli --test domain_profile_refusal_cli_tests
+cargo test --locked --offline -p handfest-cli --features witness-ots --test domain_profile_refusal_cli_tests
+cargo test --locked --offline -p handfest-cli --test domain_profile_cli_tests
+```
+
+In disposable copies remove one guard at a time and require the named rows to fail, then restore it: the `first_profiled_hop` refusal in `evaluate_chain` (core, ledger and CLI `check`), the one in `verify_legacy_chain_structure` (PEP, MCP, exec and HTTP), the daemon refusal, and the missing-definition refusal of CLI `verify` and `sign`.
+
+## Merge and toolchain rechecks
+
+```sh
+git show --remerge-diff 9a5a308
+git show --remerge-diff c8a635d
+git diff --name-only dbc2824a124df42f990b80e2edd42c78339e1576 HEAD
+git ls-files -s | awk '$1 == "120000"'
+git grep -n InvalidMandate -- crates specs/071-hf-109 docs/reference
+cargo +1.89.0 check --workspace --all-targets --all-features --locked --offline
+```
+
+Compare the changed paths, without the change directory, against `repos.yaml`. The symbolic link listing is empty. If the 1.89.0 toolchain is not installed, leave that row open and report it instead of downloading it. For the write observer read the hook signature in the locked rusqlite source before building the helper, and record the version each observed revision was built with.
+
+For the packet, after its [reissue](plan.md#review-packet-reissue) is committed:
+
+```sh
+cargo test --release --offline --locked -p handfest-anchors
+python3 scripts/check-review-packet.py
+python3 scripts/test-review-packet.py
+```
+
+Both scripts exit 0. The runner ends with `passed=10 failed=0 not_verified=5`, and only the network blocks stay not verified.
+
+## Delivery record
+
+`docs/reference/domain-profile-delivery.md` holds the [evidence fields](data-model.md#delivery-evidence) for the measured revision:
+
+- one row for each [integration recheck](plan.md#rechecks-on-the-merged-tree), including the merge review,
+- one row for each entry point and chain shape,
+- the outcome per SC with the command and the test or trial that shows it,
+- the changed-code coverage totals and every uncovered line and arm with its one-sentence reason,
+- the statement that older gaps in untouched code are a separate story after v0.2,
+- the recheck list for stories not merged and the version 2 limitation owned by HF-202,
+- what stays unverified: external replay, live signers, external witness and service integrations, and independent review of the P-256 verifier.
+
+A failing test outside the story is recorded with its output and its owner. Earlier findings stay on record.

@@ -15,7 +15,7 @@ The grant's cryptographic proof and its vocabulary are independent inputs to sem
 | Add the reference to envelope metadata or infer it from existing action names | Envelope metadata requires a signature format change and moves the binding outside the reviewed mandate text. Inference can silently give a legacy grant new meanings and cannot prove issuer selection. |
 | Replace the grant header for profiled grants | A new header creates a second wire format. With an optional fixed-position line, the old parser already refuses the extended text when expecting `PARENT` or `FROM`, and existing v1 records keep their bytes. [Current parser](../../crates/handfest-core/src/cnl.rs) |
 
-The clarify decision leaves the pin representation to design and fixes legacy adoption, exact-hop pinning and the producer trust boundary. The prepared draft retains separate checks for typed decoder failures, exact replay executable bytes and workspace-wide coverage. The two event 5676 reports supply concrete historical regressions. Use the current prepare pin and clarified specification as the decision record for this run. [Clarifications](spec.md#clarifications) · [Verification](quickstart.md)
+The clarify decision leaves the pin representation to design and fixes legacy adoption, exact-hop pinning and the producer trust boundary. The prepared draft retains separate checks for typed decoder failures, exact replay executable bytes and workspace-wide coverage. The owner ruling of 2026-12-23 later limited this story's coverage proof to changed code. The two event 5676 reports supply concrete historical regressions. Use the current prepare pin and clarified specification as the decision record for this run. [Clarifications](spec.md#clarifications) · [Verification](quickstart.md)
 
 ## Migration inputs and same-target evidence
 
@@ -23,7 +23,7 @@ The [static core check](../../crates/handfest-core/src/gate.rs) reads the ASTs t
 
 `keyid` returns the derived public KeyId for a valid local fixture. Its unchecked failure may echo the fixture's claimed ID through `AnchorError::KeyIdMismatch`. The example uses fixed hop-specific reports and one distinct private capture per signing hop, even when two hops reuse a signer source. It checks signed legacy text for the same display hazards as replacements, covering the legacy paths cited in event 5676. [Key identification](../../crates/handfest-cli/src/keyid.rs) · [Anchor error](../../crates/handfest-anchors/src/error.rs) · [Review predicate](../../crates/handfest-approver/src/protocol.rs)
 
-For local release, use exclusive creation with an owner-only mode and keep the original read/write handles open. The existing `cmd_sign` writes to the precreated file in place. The walkthrough can authenticate through the held handle using standard Unix file APIs and compare named metadata at admission and again before renaming the whole set. This design assumes exclusive access to the private parent for the operator and its trusted CLI. [Existing output write](../../crates/handfest-cli/src/sign.rs#L83) · [Release contract](contracts/README.md#release-directory-membership)
+For local release, use exclusive creation with an owner-only mode and keep the original read/write handles open. The existing `cmd_sign` writes to the precreated file in place. The walkthrough can authenticate through the held handle using standard Unix file APIs and compare named metadata at admission and again before renaming the whole set. This design assumes exclusive access to the private parent for the operator and its trusted CLI. [Existing output write](../../crates/handfest-cli/src/sign.rs) in `cmd_sign` · [Release contract](contracts/README.md#release-directory-membership)
 
 ## Compatibility and repeated revocation evidence
 
@@ -61,11 +61,11 @@ Real disposable files on two filesystems produced the same descriptor number, in
 
 The ordinary SQLite evaluator lacks profile context. Its pre-cutoff denial cannot establish quota rows. A distinct permitted legacy chain can establish them in the same database while leaving the profiled request unchanged. The legacy fixture rehearsal at `fb754e0` established disjoint receipt and quota attribution for two legacy chains only. The profiled cases require fresh candidate observations. The file controls independently measure continuity after the last read and entry presence when the named target is missing.
 
-The HF-905 [ordinary CLI path](../../crates/handfest-cli/src/witness.rs#L143) owns the ledger through return from the decision method. A disposable offline rehearsal of 16 unprimed and 16 primed legacy CLI denials, covering both start families, observed a single receipt insert per denial. Updating one occupied call row to its current value in each primed control preserved the receipts and rows but produced 16 extra update events. All 32 restored comparisons passed. These observations concern the ancestor alone. Repeat them on independently pinned inputs. A separate empty-file exercise observed ten final descriptors still live despite successful removal and confirmed absence. The guide proof must use its actual private capture lifecycle.
+The HF-905 [ordinary CLI path](../../crates/handfest-cli/src/witness.rs) owns the ledger through return from the decision method. A disposable offline rehearsal of 16 unprimed and 16 primed legacy CLI denials, covering both start families, observed a single receipt insert per denial. Updating one occupied call row to its current value in each primed control preserved the receipts and rows but produced 16 extra update events. All 32 restored comparisons passed. These observations concern the ancestor alone. Repeat them on independently pinned inputs. A separate empty-file exercise observed ten final descriptors still live despite successful removal and confirmed absence. The guide proof must use its actual private capture lifecycle.
 
 ## Source check at d94ca60
 
-This design pass read the sources and ran no build, because no Cargo toolchain was available to it. Both quota tables and the receipt table are ordinary rowid tables, and quota writes are upserts in [quotas.rs](../../crates/handfest-ledger/src/quotas.rs#L104), so a same-value write takes the update branch that the hook observes. The no-witness arm of [evaluate_with_witness](../../crates/handfest-cli/src/witness.rs#L143) decides on the ledger's own connection. [handfest-cli](../../crates/handfest-cli/Cargo.toml) has no `rusqlite` dependency, which places the temporary observer helper in the ledger copy. [cmd_sign](../../crates/handfest-cli/src/sign.rs#L83) writes the named file in place. Whether the locked `rusqlite` offers a change-counter method was not checked, so the procedure reads the SQL function.
+This design pass read the sources and ran no build, because no Cargo toolchain was available to it. Both quota tables and the receipt table are ordinary rowid tables, and quota writes are upserts in [quotas.rs](../../crates/handfest-ledger/src/quotas.rs#L104), so a same-value write takes the update branch that the hook observes. The no-witness arm of [evaluate_with_witness](../../crates/handfest-cli/src/witness.rs) decides on the ledger's own connection. [handfest-cli](../../crates/handfest-cli/Cargo.toml) has no `rusqlite` dependency, which places the temporary observer helper in the ledger copy. [cmd_sign](../../crates/handfest-cli/src/sign.rs) writes the named file in place. Whether the locked `rusqlite` offers a change-counter method was not checked, so the procedure reads the SQL function.
 
 Three gaps were closed. The draft did not say how child diagnostics are held, and SC-006 needs names that can be removed and descriptors that can be observed apart from them. It did not order the legacy-source check against structural validation, so a profiled child could have been reported as an attenuation failure. It declared one test file per crate surface for matrices that are unlikely to fit the 2,000-line ceiling.
 
@@ -74,3 +74,29 @@ Three gaps were closed. The draft did not say how child diagnostics are held, an
 | Named `0600` files for child streams | Capture through pipes | It is simpler and leaves no plaintext on disk, but leaves nothing for the removal and absence checks in SC-006, and the delayed-close control could not be run on a diagnostic. |
 | Declared test submodules and a `capture.rs` owner | One test file per crate and capture code in the orchestrator | It risks the file ceilings, and verification refuses a split into undeclared paths. |
 | One `domain_profile_migration` test target | Several targets that each include the walkthrough by path | Items unused in one inclusion would fail the warning-free Clippy gate. |
+
+## Decisions after the merge
+
+The design of the binding does not change. These choices cover what the merges and the coverage ruling added. Each was made from a source read at `e09360b`.
+
+| Choice | Simpler alternative | Why it was or was not taken |
+| --- | --- | --- |
+| Version 2 refuses a profiled chain with the existing `InvalidMandate` | A dedicated refusal code now | Taken. The version 2 refusal table is closed and a new code changes the receipt contract, which HF-202 owns. The cost is that a consumer cannot tell a missing context from an invalid mandate. |
+| One refusal trial per entry point | Prove the shared core and PEP refusals once and argue that every consumer goes through them | Not taken. SC-007 asks for an observation per entry point, and "nothing forwarded, run, prompted or signed" is a property of the consumer. The MCP binary, for one, opens its ledger before it loads the chain. |
+| CLI `check --witness ots` control with no `ots` program on `PATH` | A stub `ots` fixture | The missing program is enough. A permit fails at anchoring and a denial never gets there. A stub would add an executable fixture and no evidence. |
+| A tracked delivery record | Run notes and local logs only | Taken. The uncovered-line reasons and recheck rows have to be readable after the run's untracked files are gone. |
+| Two replays through one driver that accepts two named base revisions | A copy of the driver for `dbc2824` | One home for the comparison. A free base argument was rejected because it would let a candidate be compared with itself or with an arbitrary build. |
+
+## Coverage of changed code
+
+The ruling counts changed lines only. The `48ec459` measurement named thirteen lines and seven arms against another base, so the new measurement decides the list. From the source, these are the expected cases.
+
+| Place | Can a test reach it | Treatment |
+| --- | --- | --- |
+| Empty `IN` set in `evaluation/predicate.rs` and negative sum limit in `evaluation/quota.rs` | No. The AST constructors refuse both | A reason each. |
+| `RevocationError::StoredProof` mapping in `verify.rs` | No. The ledger read already admits each stored record through `RevocationSnapshot::insert`, over the same words and proof fields | A reason. |
+| `Display` and `code` of `StoredProof` in `revoke.rs` | Yes, by constructing the variant | Extend the typed failure test in `profile_dispatch_tests.rs`. |
+| Attribute comparison in `PrivateFile::check`, signer identity in `capture_signer`, parent ownership in `release.rs` | Not on the present code, without a concurrent writer or a second user | Extract each comparison into a function over values already read: the two metadata results and the expected attributes, the opened file and the earlier metadata, and the owner and mode. Local tests pass different values. |
+| The `is_named` results inside `PrivateDir::create` and `Destination::open` | Only a rename between two system calls | A reason each. The walkthrough assumes exclusive access to its parent. |
+
+The extraction changes three lines of control flow in an approved example. It is chosen over writing reasons alone because these are security guards, and [house rule 6](../../docs/house-rules.md) wants a test that fails when such a guard is removed. It adds no hook, trait or injected delay, and behavior stays the same. Their mutations are rerun. Injecting a race through a test hook was rejected because it would add a path to the production code that exists only for the test.
