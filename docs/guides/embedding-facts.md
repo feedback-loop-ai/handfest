@@ -53,7 +53,7 @@ let evaluation = decide_profiled(&resolved, &request, &mut source, &SystemClock,
 
 The result holds the verdict, a sealed [version 2 receipt](../reference/decision-receipts.md), the typed refusal if there is one, and the observations that were used. The decision time is the timestamp of the receipt.
 
-Implement `FactProvider` for your source. The Rust documentation of the trait has a complete example. For a field your source cannot establish, call `insert_unknown`. For a claim you could not authenticate, call `insert_unverified`. If the source fails as a whole, return `FactsUnavailable`: every field the grants need is then unknown. It carries no text, so log the cause yourself.
+Implement `FactProvider` for your source. The Rust documentation of the trait has a complete example. For a field your source cannot establish, call `insert_unknown`. For a claim you could not authenticate, call `insert_unverified`. If the source fails as a whole, return `FactsUnavailable`: every field the grants need is then unknown, and the request is refused. **Grants that need no field are decided as if the source had answered.** It carries no text, so log the cause yourself.
 
 If your code already has the facts, or wants to replay a decision of `decide_profiled`, call `authorize_profiled_v2` in `handfest-core`. A decision of the resource gate is replayed with [other functions](../reference/decision-receipts.md#recorded-inputs-of-a-profiled-decision). `refuse_before_observations` is its first part alone. If that returns `None`, nothing has been permitted.
 
@@ -152,7 +152,10 @@ let call = GateCall {
 };
 let outcome = gate.enforce(
     call,
-    |operation| store.lock(&operation.resource_id).ok_or(ViewUnavailable),
+    |operation| {
+        let tenant = caller.tenant.as_ref();
+        store.lock(tenant, &operation.resource_id).ok_or(ViewUnavailable)
+    },
     |view, permit| view.read(&permit.operation().action),
 )?;
 match outcome {
@@ -207,8 +210,11 @@ The gate cannot check any of these.
 | Your use panics | The permit | As the receipt says | Ran and failed. The view is released |
 | Opening or observing panics | Nothing | Nothing | Did not run |
 | `ViewUnavailable` | A denial with the reason `resource_unavailable`, or an earlier one that arose in between | Nothing | Did not run |
-| `FactsUnavailable` | A denial: each needed field is unknown | Nothing | Did not run |
+| `FactsUnavailable`, and the grants need a field | A denial: each needed field is unknown, or an earlier reason that arose in between | Nothing | Did not run |
+| `FactsUnavailable`, and the grants need no field | The decision, as if the source had answered. **It can be a permit** | As the receipt says | Runs once after a permit |
 | `LedgerError` | **Unknown.** An error during or after a commit does not say that nothing was recorded | Unknown | Did not run |
+
+Grants need a field when one of them has a condition on a field other than `context.time`, or a limit on a sum. Grants with no such condition whose only limit is a number of calls need none, so a source that fails does not stop them. If the failure means that the resource itself cannot be used, let your use return an error, which keeps the charge, or check it when you open the view and return `ViewUnavailable`.
 
 A second call is a new decision with a new charge. Match on the cause of a refusal and do not parse its reason. The gate records no text of your view, your source or your use, and shows none of what the use returns.
 

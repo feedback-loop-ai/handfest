@@ -310,7 +310,7 @@ impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
     }
 
     /// Sets the verified revocations that the server knows itself. They apply beside the stored
-    /// ones.
+    /// ones. A second call replaces the set of the first, so pass all of them at once.
     #[must_use]
     pub fn with_revocations(mut self, revocations: RevocationSnapshot) -> Self {
         self.revocations = revocations;
@@ -345,7 +345,8 @@ impl<L: ResourceLedger, C: Clock> ResourceGate<L, C> {
     ///    and `open` does not run.
     /// 2. `open` gives a view that holds the resource still: a lock, or an immutable snapshot.
     /// 3. The view is asked once for the facts the grants need. If it cannot answer, each is
-    ///    unknown.
+    ///    unknown, which refuses. Grants that need no fact are decided all the same, and a permit
+    ///    is charged and used.
     /// 4. The ledger judges everything again, from the start and at a new clock reading, records the
     ///    result and charges a permit, in one transaction.
     /// 5. `use_view` gets the same view and the [`Permit`]. The view is dropped when the call ends,
