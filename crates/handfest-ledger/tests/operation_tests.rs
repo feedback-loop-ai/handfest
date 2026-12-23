@@ -812,3 +812,38 @@ fn hf207_ledger_without_the_table_is_refused_with_the_command() {
     assert!(refused.source().is_none());
     assert_eq!(site.state(), before);
 }
+
+/// Under a witness the call records and publishes what the existing calls do: a checkpoint for a
+/// permit and none for a denial. A replay adds none.
+#[test]
+fn hf207_witnessed_call_checkpoints_a_permit_only() {
+    for ask in decisions() {
+        let site = Site::with_permit();
+        upgrade(&site);
+        let copy = copy_of(&site);
+        fs::copy(&site.log, &copy.log).unwrap();
+        let result = ask.at(&mut site.strict(), NOW + 7).unwrap();
+        let permits = matches!(result, Authorization::Permitted(_));
+        assert_eq!(site.log_lines().len(), 1 + usize::from(permits));
+        let select = AtomicSelectRequest {
+            candidates: &ask.set(),
+            request: &ask.request,
+            facts: &ask.facts,
+            extra_revocations: &ask.extra,
+            trust: ask.trust.as_ref(),
+            now: NOW + 7,
+        };
+        copy.strict().select_and_record(select).unwrap();
+        assert_eq!(copy.log_lines().len(), site.log_lines().len());
+        assert_eq!(table(&site.ledger, "quota_"), table(&copy.ledger, "quota_"));
+        let stored = |site: &Site| site.plain().list_receipts().unwrap();
+        assert_eq!(stored(&site), stored(&copy));
+
+        let before = site.state();
+        let anchored = site.witness.calls();
+        let _ = replayed(ask.again(&mut site.strict()));
+        assert_eq!((site.state(), site.witness.calls()), (before, anchored));
+        site.audit().unwrap();
+        site.assert_goes_on();
+    }
+}

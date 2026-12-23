@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use handfest_core::ast::KeyId;
 use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedFacts};
 use handfest_core::operation::{Commitment, CommitmentInputs, CommitmentKey, OperationId, Payload};
-use handfest_core::receipt::{ReceiptV2, VerdictV2};
+use handfest_core::receipt::{ReceiptV2, RefusalCode, VerdictV2};
 use handfest_core::select::{CandidateSet, SelectionError};
-use handfest_core::trust::TrustBinding;
+use handfest_core::trust::{TrustBinding, TrustDenial};
 use handfest_core::Verdict;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -103,6 +103,74 @@ impl fmt::Debug for OperationRecord {
 /// Authority to hand one operation to its provider, as of the time it was judged.
 ///
 /// Only the call that committed the permit and a successful check for fresh authority give one.
+///
+/// A committed permit has it:
+///
+/// ```
+/// use handfest_ledger::{Authorization, DispatchAuthority};
+/// fn send(_: DispatchAuthority) {}
+/// fn act(result: Authorization) {
+///     if let Authorization::Permitted(authority) = result {
+///         send(authority);
+///     }
+/// }
+/// ```
+///
+/// A replayed record is none, whatever its verdict:
+///
+/// ```compile_fail,E0308
+/// use handfest_ledger::{Authorization, DispatchAuthority};
+/// fn send(_: DispatchAuthority) {}
+/// fn act(result: Authorization) {
+///     if let Authorization::Replayed(record) = result {
+///         send(record);
+///     }
+/// }
+/// ```
+///
+/// Its parts can be read:
+///
+/// ```
+/// use handfest_core::operation::Payload;
+/// use handfest_ledger::{DispatchAuthority, OperationRecord};
+/// fn read(authority: &DispatchAuthority) -> (&OperationRecord, Payload) {
+///     (authority.record(), authority.payload())
+/// }
+/// ```
+///
+/// They cannot be put together outside this crate, from fields or by a constructor:
+///
+/// ```compile_fail,E0451
+/// use handfest_core::operation::Payload;
+/// use handfest_ledger::{DispatchAuthority, OperationRecord};
+/// fn forge(record: OperationRecord, payload: Payload) -> DispatchAuthority {
+///     DispatchAuthority { record, payload }
+/// }
+/// ```
+///
+/// ```compile_fail,E0624
+/// use handfest_core::operation::Payload;
+/// use handfest_ledger::{DispatchAuthority, OperationRecord};
+/// fn forge(record: OperationRecord, payload: Payload) -> DispatchAuthority {
+///     DispatchAuthority::new(record, payload)
+/// }
+/// ```
+///
+/// The record can be copied and the authority cannot:
+///
+/// ```
+/// use handfest_ledger::{DispatchAuthority, OperationRecord};
+/// fn keep(authority: &DispatchAuthority) -> OperationRecord {
+///     OperationRecord::clone(authority.record())
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use handfest_ledger::DispatchAuthority;
+/// fn twice(authority: &DispatchAuthority) -> DispatchAuthority {
+///     Clone::clone(authority)
+/// }
+/// ```
 #[derive(Debug)]
 #[must_use = "authority is given for one handoff"]
 pub struct DispatchAuthority {
@@ -215,6 +283,75 @@ impl From<SelectionError> for OperationError {
     }
 }
 
+/// Why a check gave no fresh authority. It recorded and charged nothing.
+#[derive(Debug)]
+pub enum FreshAuthorityError {
+    /// Whatever refuses a replay, and a conflict.
+    Operation(OperationError),
+    /// Nothing is recorded for this actor and identity.
+    NoRecord,
+    /// The recorded decision is a denial, which is final.
+    RecordedDenial,
+    /// The permit that was passed is not the one that is recorded.
+    OtherRecord,
+    /// The request names another actor than the candidates were built for.
+    ActorMismatch,
+    /// The gate or the trust policy refuses the recorded chain now.
+    Refused {
+        code: RefusalCode,
+        reason: String,
+        /// The policy's refusal, present exactly for [`RefusalCode::TrustPolicy`].
+        denial: Option<TrustDenial>,
+    },
+}
+
+impl fmt::Display for FreshAuthorityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Operation(err) => err.fmt(f),
+            Self::NoRecord => f.write_str("no decision is recorded for the operation identity"),
+            Self::RecordedDenial => f.write_str("the operation was denied, which is final"),
+            Self::OtherRecord => {
+                f.write_str("the permit is not the one that is recorded for the operation")
+            }
+            Self::ActorMismatch => {
+                f.write_str("the request names another actor than the candidates were built for")
+            }
+            Self::Refused { reason, .. } => {
+                write!(
+                    f,
+                    "the recorded grant no longer permits the request: {reason}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for FreshAuthorityError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Operation(err) => Some(err),
+            Self::NoRecord
+            | Self::RecordedDenial
+            | Self::OtherRecord
+            | Self::ActorMismatch
+            | Self::Refused { .. } => None,
+        }
+    }
+}
+
+impl From<OperationError> for FreshAuthorityError {
+    fn from(err: OperationError) -> Self {
+        Self::Operation(err)
+    }
+}
+
+impl From<LedgerError> for FreshAuthorityError {
+    fn from(err: LedgerError) -> Self {
+        Self::Operation(OperationError::Ledger(err))
+    }
+}
+
 /// Decisions under an operation identity, for [`ReceiptLedger`] backends that support them.
 ///
 /// Every implementation must uphold the same fail-closed contract:
@@ -230,7 +367,8 @@ impl From<SelectionError> for OperationError {
 ///   verification and the lookup and just before the judgment. Never call it for a replay, a
 ///   conflict or a refusal before the judgment. On a witnessed ledger the checks before a write
 ///   come first. `now` runs while the ledger is locked, so it must not use the ledger.
-/// - Give authority only as [`Authorization::Permitted`], after the commit.
+/// - Give authority only as [`Authorization::Permitted`], after the commit, or from
+///   [`Self::fresh_authority`].
 ///
 /// [`DispatchAuthority`] can be built only in this crate, so a new backend is a module of it.
 pub trait OperationLedger: ReceiptLedger {
@@ -240,6 +378,20 @@ pub trait OperationLedger: ReceiptLedger {
         call: OperationCall<'_>,
         now: &dyn Fn() -> i64,
     ) -> Result<Authorization, OperationError>;
+
+    /// Judges the recorded permit of the operation again and gives authority if it still holds.
+    ///
+    /// `call` holds the inputs of the identified call, with the current revocations and policy, and
+    /// `recorded` is the permit that the host holds. In the same kind of transaction as the call,
+    /// and after the same checks, only the recorded chain is judged, with usage less the
+    /// operation's own charge, so quota that is used up refuses nothing. Nothing is written. On a
+    /// witnessed ledger everything that refuses a write refuses this first.
+    fn fresh_authority(
+        &mut self,
+        call: OperationCall<'_>,
+        recorded: &OperationRecord,
+        now: &dyn Fn() -> i64,
+    ) -> Result<DispatchAuthority, FreshAuthorityError>;
 }
 
 /// [`TransactionalLedger`] whose hooks can also run around an identified call.
@@ -267,6 +419,18 @@ pub trait TransactionalOperationLedger: TransactionalLedger + OperationLedger {
             LoadChainHashes<'_>,
         ) -> Result<Option<G>, LedgerError>,
         FAfter: FnOnce(G, CommitOutcome) -> Result<(), LedgerError>;
+
+    /// Executes [`OperationLedger::fresh_authority`] and runs `before_check` first inside its
+    /// transaction. An error of it refuses the check.
+    fn fresh_authority_atomic<FPre>(
+        &mut self,
+        call: OperationCall<'_>,
+        recorded: &OperationRecord,
+        now: &dyn Fn() -> i64,
+        before_check: FPre,
+    ) -> Result<DispatchAuthority, FreshAuthorityError>
+    where
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<(), LedgerError>;
 }
 
 /// Accepts only the layout that holds operation identities.

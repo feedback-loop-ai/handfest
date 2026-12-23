@@ -1,15 +1,17 @@
-//! The transaction of an identified call of [`SqliteLedger`], beside the plain writes.
+//! The transactions of an identified call and of a check for fresh authority of [`SqliteLedger`],
+//! beside the plain writes.
 //!
-//! It shares the exclusive write, the choice and the record step with the selection transaction.
-//! What it adds comes first: the verification of the whole ledger and the lookup of the identity.
+//! The call shares the exclusive write, the choice and the record step with the selection transaction.
+//! What both add comes first: the verification of the whole ledger and the lookup of the identity.
 //! The host's clock is read in one place, after both and just before the judgment.
 
 use std::path::Path;
 
-use handfest_core::ast::MandateId;
+use handfest_core::ast::{Decimal, MandateId};
 use handfest_core::gate::{QuotaSnapshot, RevocationSnapshot};
-use handfest_core::receipt::ReceiptV2;
-use handfest_core::select::{Selection, SelectionInputs};
+use handfest_core::receipt::{MandateChargeGroup, ReceiptV2, VerdictV2};
+use handfest_core::select::{judge_chain, Selection, SelectionInputs};
+use handfest_core::trust::GateInputs;
 use handfest_core::Verdict;
 use rusqlite::{params, Transaction};
 
@@ -23,9 +25,9 @@ use crate::quotas::load_quota_snapshot;
 use crate::revocations::load_authenticated_revocations;
 use crate::schema::{classify_layout, LedgerLayout};
 use crate::{
-    Authorization, CommitOutcome, DispatchAuthority, LedgerError, LoadChainHashes, OperationCall,
-    OperationError, OperationLedger, OperationRecord, RevocationAuthenticator, SqliteLedger,
-    TransactionalOperationLedger,
+    Authorization, CommitOutcome, DispatchAuthority, FreshAuthorityError, LedgerError,
+    LoadChainHashes, OperationCall, OperationError, OperationLedger, OperationRecord,
+    RevocationAuthenticator, SqliteLedger, TransactionalOperationLedger,
 };
 
 impl<A: RevocationAuthenticator> OperationLedger for SqliteLedger<A> {
@@ -41,6 +43,15 @@ impl<A: RevocationAuthenticator> OperationLedger for SqliteLedger<A> {
             |(), _, _, _, _| Ok(None::<()>),
             |(), _| Ok(()),
         )
+    }
+
+    fn fresh_authority(
+        &mut self,
+        call: OperationCall<'_>,
+        recorded: &OperationRecord,
+        now: &dyn Fn() -> i64,
+    ) -> Result<DispatchAuthority, FreshAuthorityError> {
+        self.fresh_authority_atomic(call, recorded, now, |_| Ok(()))
     }
 }
 
@@ -91,6 +102,35 @@ impl<A: RevocationAuthenticator> TransactionalOperationLedger for SqliteLedger<A
                 Ok((Ok(recorded.into_authorization(&call)), pending))
             },
             after_commit,
+        );
+        outcome?
+    }
+
+    fn fresh_authority_atomic<FPre>(
+        &mut self,
+        call: OperationCall<'_>,
+        recorded: &OperationRecord,
+        now: &dyn Fn() -> i64,
+        before_check: FPre,
+    ) -> Result<DispatchAuthority, FreshAuthorityError>
+    where
+        FPre: FnOnce(LoadChainHashes<'_>) -> Result<(), LedgerError>,
+    {
+        let commitment = *call.commitment().as_bytes();
+        let path = self.path().to_path_buf();
+        let outcome = self.write(
+            |tx, load_hashes, authenticator| {
+                before_check(load_hashes)?;
+                let checked = verify_first(tx, &path, load_hashes, authenticator, &call)
+                    .map_err(FreshAuthorityError::from)
+                    .and_then(|verified| {
+                        let record = current_permit(tx, &call, &commitment, &verified, recorded)?;
+                        judge_again(tx, &call, record, &verified, now)
+                    });
+                // Nothing was written, so the transaction ends without a change.
+                Ok((checked, None::<PendingWrite<()>>))
+            },
+            |(), _| Ok(()),
         );
         outcome?
     }
@@ -251,3 +291,101 @@ fn insert_identity(
     faults::check(Step::OperationInserted)?;
     Ok(())
 }
+
+/// The recorded permit of the operation, if it is the one that the host holds.
+fn current_permit(
+    tx: &Transaction<'_>,
+    call: &OperationCall<'_>,
+    commitment: &[u8; 32],
+    verified: &Verified,
+    held: &OperationRecord,
+) -> Result<OperationRecord, FreshAuthorityError> {
+    let actor = call.candidates.actor_key();
+    if call.request.actor_key != *actor {
+        return Err(FreshAuthorityError::ActorMismatch);
+    }
+    let found = find_recorded(tx, verified.v1_count, actor, call.operation)?;
+    #[cfg(test)]
+    faults::check(Step::OperationLookedUp)?;
+    let (stored, record) = found.ok_or(FreshAuthorityError::NoRecord)?;
+    if stored != *commitment {
+        return Err(OperationError::Conflict.into());
+    }
+    if !record.is_permit() {
+        return Err(FreshAuthorityError::RecordedDenial);
+    }
+    if record.receipt().receipt_hash() != held.receipt().receipt_hash() {
+        return Err(FreshAuthorityError::OtherRecord);
+    }
+    Ok(record)
+}
+
+/// Judges the recorded chain at the one reading of the host's clock. The receipt that the judgment
+/// builds is dropped.
+fn judge_again(
+    tx: &Transaction<'_>,
+    call: &OperationCall<'_>,
+    record: OperationRecord,
+    verified: &Verified,
+    now: &dyn Fn() -> i64,
+) -> Result<DispatchAuthority, FreshAuthorityError> {
+    let receipt = record.receipt();
+    let candidates = call.candidates.candidates();
+    let candidate = candidates
+        .iter()
+        .find(|one| one.chain_ids() == receipt.chain_ids())
+        .ok_or_else(|| {
+            LedgerError::Integrity("a recorded permit names no chain of its commitment".to_string())
+        })?;
+    let mut usage = load_quota_snapshot(tx, candidate.chain_ids())?;
+    remove_charges(&mut usage, receipt.charges())?;
+    let inputs = GateInputs {
+        chain: candidate.chain(),
+        request: call.request,
+        facts: call.facts,
+        usage: &usage,
+        revocations: &verified.revocations,
+        now: now(),
+        prev_receipt_hash: None,
+    };
+    let ruling = judge_chain(call.trust, inputs);
+    match ruling.receipt.verdict() {
+        VerdictV2::Permit => Ok(DispatchAuthority::new(record, call.payload)),
+        VerdictV2::Deny(code) => Err(FreshAuthorityError::Refused {
+            code,
+            reason: recorded_reason(&ruling).unwrap_or_default().to_string(),
+            denial: ruling.denial,
+        }),
+    }
+}
+
+/// Takes what the operation itself was charged out of `usage`, so that a limit which it reached
+/// does not refuse it.
+fn remove_charges(
+    usage: &mut QuotaSnapshot,
+    charges: &[MandateChargeGroup],
+) -> Result<(), LedgerError> {
+    let below = |id: &MandateId| {
+        LedgerError::QuotaAccounting(format!("the counters of {id} are below a recorded charge"))
+    };
+    for group in charges {
+        let id = group.mandate_id();
+        let calls = usage.calls_for(&id).checked_sub(group.calls());
+        usage.set_calls(id, calls.ok_or_else(|| below(&id))?);
+        for charge in group.sums() {
+            let (unit, field, amount) = (charge.unit(), charge.field(), charge.amount());
+            let negated = Decimal::new(-amount.mantissa(), amount.scale());
+            let rest = negated
+                .ok()
+                .and_then(|negated| usage.sum_for(&id, unit, field).checked_add(&negated))
+                .filter(|rest| !rest.is_negative())
+                .ok_or_else(|| below(&id))?;
+            usage.set_sum(id, unit, field, rest);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[path = "write_operation_tests.rs"]
+mod tests;

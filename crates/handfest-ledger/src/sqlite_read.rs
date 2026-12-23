@@ -23,6 +23,9 @@ use crate::schema::{verify_schema_integrity, LedgerLayout};
 use crate::writer_lock::LockSource;
 use crate::{AuditSnapshot, LedgerChainHashes, LedgerError, StoredRevocation, TrackRecord};
 
+#[path = "operation_read.rs"]
+mod operation;
+
 impl SqliteLedger<NoRevocationAuthenticator> {
     /// Opens an existing SQLite ledger in strict read-only mode.
     ///

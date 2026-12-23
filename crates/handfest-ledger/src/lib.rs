@@ -64,8 +64,8 @@ pub use handfest_core::Verdict;
 pub use history::RecordedDecision;
 pub use log_files::{checkpoint_staged_paths, CheckpointStagedPaths};
 pub use operations::{
-    Authorization, DispatchAuthority, OperationCall, OperationError, OperationLedger,
-    OperationRecord, TransactionalOperationLedger,
+    Authorization, DispatchAuthority, FreshAuthorityError, OperationCall, OperationError,
+    OperationLedger, OperationRecord, TransactionalOperationLedger,
 };
 #[cfg(feature = "witness-ots")]
 pub use ots::{
