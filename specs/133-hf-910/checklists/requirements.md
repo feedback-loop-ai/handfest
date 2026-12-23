@@ -1,6 +1,6 @@
 # HF-910 requirement quality
 
-Checked against the source brief, the specification and clarifications as of 6313026, the data model, contract and repository manifest as of 74922b8, the plan, research and quickstart as of 5bc96fb, the operator decisions of 2026-12-22 and the checkout at 5bc96fb. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
+Checked against the source brief, the specification and clarifications as of 2cd1e0b, the plan, research, data model, contract, quickstart and repository manifest as of 1f4d3da, the operator decisions of 2026-12-22 and of 2026-12-23 and the merged checkout at 1f4d3da. These items judge the requirements and their task coverage. They claim no implementation, test or campaign result.
 
 - [X] FR-001 names the callers, the writer's location, the expected snapshot and the bound, and says how a new open beside an unestablished writer and an open reader that needs repeated lookups fall inside it (FR-007, FR-015); it traces to AC2 and tasks cover it.
 - [X] FR-002 names a forbidden report and its observation, age, size, timing and partly missed lookup cases, and agrees with FR-007 and FR-015, which give an unestablished writer a different report.
@@ -34,4 +34,5 @@ Checked against the source brief, the specification and clarifications as of 631
 - [X] SC-012 names the held calls, the unrelated read that must complete, what may change in the retention tests (call signatures and how a test places or counts descriptors, with every case and asserted value kept) and the rerun under a declared load; the task rules carry that limit.
 - [X] SC-013 is checked by a counting test, the recorded rate and the longest lookup seen.
 - [X] Every user story has Given/When/Then examples, owned requirements and success criteria, and both implementation and proof tasks. Every planned path appears in a task.
-- [X] The verification hand-over says which evidence comes from each host, and the Integration section lists what is rechecked for HF-109, HF-105 and HF-107.
+- [X] The verification hand-over says which evidence comes from each host and asks for each revision's bundled SQLite, since the base and the delivered revision differ.
+- [X] The Integration section keeps main's dependency changes out of this story's scope, says what was read and run on the merged checkout and what was not (the default feature set, any compile by the planning passes, any SQLite source for 3.54.1) and lists six rechecks for a later merge.
