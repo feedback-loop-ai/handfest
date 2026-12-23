@@ -33,7 +33,9 @@ pub struct UnverifiedCall<'a> {
 /// the decision time. It has no `Debug` form, because usage tells how much of a quota is spent.
 pub struct Recorded<T> {
     pub outcome: T,
-    /// Prior usage, or none where the judgment reads none.
+    /// The usage read before the judgment: that of every grant in
+    /// [`ResourceLedger::record_resource_decision`], whatever it decides, and none in the other
+    /// methods.
     pub usage: QuotaSnapshot,
     /// The authenticated stored revocations and the extra ones.
     pub revocations: RevocationSnapshot,

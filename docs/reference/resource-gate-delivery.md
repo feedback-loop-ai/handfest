@@ -5,10 +5,12 @@ HF-203 lets a server enforce a [profiled grant](../guides/domain-profiles.md) on
 | Revision | Full SHA |
 | --- | --- |
 | Planning base | `30965c255a88e464cb2a617bd68793737eaaa050` |
-| Last change to code and tests, measured here | `de4fa53773a49aa997518098bfe0d4d3928ee885` |
-| Coverage, the same production code | `a8a8e34482b162ca2c6add2d3d9c7ce620ce7bb9` |
+| Last change to code and tests, gates and coverage measured here | `f55d43e9094ea0d0cc47ff20403db61247aaa097` |
 
-Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record and task marks only. No independent review has judged this delivery yet.
+Every result was observed on 23 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits after the measured revision change this record and task marks only. The first review found two defects of medium severity. `f55d43e` closes both, and no review has judged that commit yet:
+
+* The example opened its ledger without the authenticator of stored revocations, so the first recorded revocation made every call an error. Nothing was permitted by it. The example server now opens the ledger itself, and its tests go through that same constructor.
+* No test showed that a permit's checkpoint is kept where a witnessed ledger holds its checkpoints in memory. `a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory` shows it.
 
 ## Result
 
@@ -37,8 +39,8 @@ Every result was observed on 23 December 2026 by the implementer, with synthetic
 | `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
 | The same with `--all-features` | 0 | |
 | `cargo clippy -p handfest-core --all-targets --no-default-features --locked --offline -- -D warnings` | 0 | |
-| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 1918 |
-| The same with `--all-features` | 0 | 1941 |
+| `cargo test --workspace --locked --offline --no-fail-fast` | 0 | 1919 |
+| The same with `--all-features` | 0 | 1942 |
 | `cargo check -p handfest-core --no-default-features --locked --offline` | 0 | |
 | The same with `--target thumbv7em-none-eabihf` | 0 | |
 | `cargo test -p handfest-core --no-default-features --locked --offline` | 0 | |
@@ -60,7 +62,7 @@ A checkpoint file that cannot be published after the commit cannot be arranged f
 
 ### Two tests outside this story that failed under load
 
-The instrumented default run shared eight cores with the guard trials below. Two ledger tests failed there, each with `ledger busy: ... could not be read within the 5 s wait for writers`: `readers_beside_an_upgrade_wait_and_see_one_whole_format` and `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`. Both passed in the instrumented run with all features and in both workspace runs above. This story changes neither. They belong to the ledger's read path (HF-110 and earlier). Whether they need a longer wait is for HF-103 to judge.
+An earlier instrumented default run, at `a8a8e34`, shared eight cores with the guard trials below. Two ledger tests failed there, each with `ledger busy: ... could not be read within the 5 s wait for writers`: `readers_beside_an_upgrade_wait_and_see_one_whole_format` and `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors`. Both passed then with all features, in both workspace runs above and in both instrumented runs at `f55d43e`. This story changes neither. They belong to the ledger's read path (HF-110 and earlier). Whether they need a longer wait is for HF-103 to judge.
 
 ## Coverage of changed code
 
@@ -82,7 +84,7 @@ Measured with `cargo +nightly-2026-10-22 llvm-cov --branch --workspace --all-tar
 
 Each row removed one guard in its own copy of the named revision, with its own target directory, and ran `cargo test --locked --offline` for the named target. Each copy compiled and the named tests failed. All copies are deleted. The last column is the first failing assertion.
 
-The trials found two gaps in the tests, both closed. A refused value in a reason went unnoticed, because the test searched for another spelling of it (`a8a8e34`). A record that returned only the server's revocations went unnoticed for a revocation made during the call (`de4fa53`).
+The trials found two gaps in the tests and the review a third, all closed. A refused value in a reason went unnoticed, because the test searched for another spelling of it (`a8a8e34`). A record that returned only the server's revocations went unnoticed for a revocation made during the call (`de4fa53`). The loss of a checkpoint held in memory went unnoticed (`f55d43e`).
 
 | Guard removed | Revision | Target | Failed | At |
 | --- | --- | --- | --- | --- |
@@ -169,6 +171,8 @@ The trials found two gaps in the tests, both closed. A refused value in a reason
 | Clamp a time outside the receipt range | `a8a8e34` | `resource_ledger_tests` | `a_clock_outside_the_receipt_range_is_an_error_where_no_evidence_is_judged` | `tests/resource_ledger_tests.rs:480` |
 | Return a refusal when recording row 9 is an error | `a8a8e34` | `resource_gate_tests` | `an_error_of_the_other_two_ledger_methods_is_no_refusal` | `tests/resource_gate_tests.rs:447` |
 | Accept a version 1 layout for writing | `de4fa53` | `resource_gate_ledger_tests` | `a_version_1_ledger_does_not_open_for_the_gate_and_keeps_its_bytes` | `tests/resource_gate_ledger_tests.rs:168` |
+| Do not keep a checkpoint held in memory | `f55d43e` | `resource_ledger_tests` | `a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory` | `tests/resource_ledger_tests.rs:251` |
+| Example: open the ledger without the authenticator | `f55d43e` | `resource_example_tests` | `both_adapters_decide_record_charge_and_answer_alike` | `tests/resource_example_tests.rs:273` |
 
 The document checks show the same for each statement, false sentence and macro with `--self-test`.
 
