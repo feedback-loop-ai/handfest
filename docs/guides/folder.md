@@ -96,6 +96,9 @@ Return to your first terminal. Review the rules in the second terminal or its ap
 before approving. The check for `notes.txt` should pass. The check for `/etc/hosts` should
 fail because it falls outside the test folder. Neither check reads the files.
 
+The commands are joined with `&&`, so a refusal skips the rest. Stop there and find the cause before you
+continue.
+
 `--unpinned` tells Handfest that you chose to run without a
 [trust policy](../reference/trust-policy.md). It then accepts a permission slip signed by any key
 and asks for no evidence about the signature. That is enough for this test folder. For real
@@ -112,15 +115,15 @@ handfest request \
   --mandate ./draft.handfest \
   --valid-from "${VALID_FROM}" \
   --valid-until "${VALID_UNTIL}" \
-  --out ~/.handfest/mandates/root.signed.json
+  --out ~/.handfest/mandates/root.signed.json &&
 
 # Verify signatures, canonical bijection, lattice narrowing, and revocations
 handfest verify ~/.handfest/mandates/root.signed.json \
-  --ledger ~/.handfest/state/handfest-ledger.sqlite
+  --ledger ~/.handfest/state/handfest-ledger.sqlite &&
 
 # Evaluate one permitted call and one out-of-scope call against ~/.handfest/staging-fs-policy-map.json
-AGENT_KEY="$(jq -r .agent_key_id ~/.handfest/profile.json)"
-NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+AGENT_KEY="$(jq -r .agent_key_id ~/.handfest/profile.json)" &&
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
 
 handfest check \
   --ledger ~/.handfest/state/handfest-ledger.sqlite \
@@ -130,9 +133,10 @@ handfest check \
   --tool-name read_file \
   --tool-input "{\"path\":\"${STAGING_DIR}/notes.txt\"}" \
   --now "${NOW}" \
-  --unpinned
+  --unpinned &&
 
-handfest check \
+# The second call must be denied. jq shows the denial and fails on any other result.
+{ handfest check \
   --ledger ~/.handfest/state/handfest-ledger.sqlite \
   --chain ~/.handfest/mandates/root.signed.json \
   --actor-key "${AGENT_KEY}" \
@@ -140,7 +144,7 @@ handfest check \
   --tool-name read_file \
   --tool-input '{"path":"/etc/hosts"}' \
   --now "${NOW}" \
-  --unpinned || true
+  --unpinned || true; } | jq -e 'select(.verdict == "deny")' &&
 
 # Read-only tamper-evident audit (use --verify-witness only on ledgers witnessed with
 # --witness ots starting from their first Permit or revocation; see quickstart §4.5)

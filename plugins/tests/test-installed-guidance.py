@@ -368,7 +368,7 @@ def test_command_sequences() -> None:
                      "scripts/bootstrap-bench.sh"):
             stand_in = base / name
             stand_in.parent.mkdir(parents=True, exist_ok=True)
-            stand_in.write_text(f'#!{bash}\necho "$0 $*" >>"$LOG"\nmapfile -t started <"$LOG"\n(( ${{#started[@]}} != FAILING )) || exit 7\n', encoding="utf-8")
+            stand_in.write_text(f'#!{bash}\necho "$0 $*" >>"$LOG"\nstarted=0\nwhile read -r _; do started=$((started + 1)); done <"$LOG"\n(( started != FAILING )) || exit 7\n', encoding="utf-8")
             stand_in.chmod(0o755)
         for path, start, steps in ((QUICKSTART_DOC, "cargo install ", 5), (QUICKSTART_DOC, "cargo build ", 3),
                                    (PLUGINS_README, "./plugins/tests/test-hooks.sh", 10),

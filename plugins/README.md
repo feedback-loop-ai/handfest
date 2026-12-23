@@ -19,7 +19,9 @@ The installer, each installed skill and the printed handoff carry the same two a
 1. **First installation (from the trusted Handfest checkout root).** Choose a directory outside all Git worktrees. The order of precedence is `--handfest-home <dir>`, a nonempty `HANDFEST_HOME`, then `$HOME/.handfest`. Relative paths start at the invocation directory.
    ```bash
    ./plugins/install.sh --handfest-home "$HOME/.handfest"
-   # Or select a custom directory:
+   ```
+   To use a custom directory, run this instead:
+   ```bash
    ./plugins/install.sh --handfest-home "../custom home"
    ```
    This installs the `/handfest` skills into `~/.gemini/config/skills/handfest/SKILL.md` (`agy`), `~/.claude/skills/handfest/SKILL.md` (Claude Code) and `~/.codex/skills/handfest/SKILL.md` (Codex), installs `pre-tool-use.sh` (`0755`), seeds `policy-map.json` only for a first installation, and writes seven localized templates and an example trust policy under `"$handfest_home/templates/"`.
