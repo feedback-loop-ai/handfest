@@ -14,7 +14,7 @@ below are in memory or returned to the server.
 | `Candidate` | core | Row ID, supplied facts as a map from action to set, prepared values (one per field read, order value, match) or a preparation fault | Redacted |
 | `ListPage` | core | Returned rows (ID, asked fields in asked order), next cursor | Redacted |
 | `LeftOut` | core | Row ID and `RowCause` | Cause only |
-| `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `Condition` and `NegativeSum` name the judged action | Field and action names and hops only |
+| `RowCause` | core | `InvalidId`, `OutsideGrant`, `Policy`, `MissingSet`, `Fact`, `Condition`, `NegativeSum`, `SumDisagrees`, `Unreadable`, `ValueTooLong`, `OrderTooLong`, `VisibleOnlyLater`, `DuplicateId`. `MissingSet`, `Fact`, `Condition` and `NegativeSum` name the judged action; `SumDisagrees` names the field and two judged actions | Field and action names and hops only |
 | `ListSourceFault` | core | Which fault of the source occurred: `Unavailable` (the collection could not be opened or its candidates produced, row 11) or `TooManyCandidates` (more than 1,000 candidates, row 12) | The variant only |
 | `ListCause` | core | `Gate(RefusalCause)`, `InvalidRequest`, `CursorMismatch`, `TooManyCandidates` | No caller values |
 | `CursorKey` | core | 32 secret bytes | Never printed |
@@ -22,6 +22,8 @@ below are in memory or returned to the server.
 
 `OutsideGrant` and `Policy` are denials. `MissingSet`, `Fact`, `SumDisagrees`, `Unreadable`,
 `ValueTooLong`, `OrderTooLong`, `NegativeSum`, `InvalidId` and `DuplicateId` are defects.
+`SumDisagrees` names no value: the first summed field, in ascending order, that differs between
+sets, the first judged action and the first in judged order whose value differs from it.
 `Condition` is a signed term that is false. `VisibleOnlyLater` marks a row that became visible after match and order had run.
 `ValueTooLong` is the bound on the read values of one row together.
 

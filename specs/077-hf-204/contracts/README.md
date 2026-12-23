@@ -83,7 +83,8 @@ condition on a field other than `context.time`, the list action. A row is at mos
 call at most 18,000. All of a row's questions are put, also after one answer will not hold. No
 question is put when the grants need no fact but the row count. `FactsUnavailable` leaves every
 needed field unknown for that question alone, and the row is left out. A value that a signed sum
-reads must be the same in every answer.
+reads must be the same in every answer. Where it differs the row is left out, and the call record
+names the field and two judged actions whose answers differ, never a value.
 
 Each answer is for the action and caller named, also where the list action is named on a row, for
 which the definition need not declare it. An observation names no action, so the gate cannot check

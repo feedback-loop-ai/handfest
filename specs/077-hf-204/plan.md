@@ -67,8 +67,9 @@ call per row, publishes one receipt per row and charges per row. Both are compar
    change every answer. A question that fails leaves the needed facts of its own set unknown, and
    no other action's set fills it. The call record lists the row with a typed cause that separates a
    defect (set absent, fact unknown, stale or contradictory, summed values that differ, field
-   unreadable, duplicate ID) from a denial and, where facts decided, names the judged action. The
-   caller sees nothing of it.
+   unreadable, duplicate ID) from a denial and, where facts decided, names the judged action. A
+   summed value that differs names its field and the two judged actions whose sets differ, never a
+   value. The caller sees nothing of it.
 5. **Projection.** A row is its ID and exactly the asked fields. A field outside `ALLOW`, or not
    declared by the collection, refuses the whole call before the collection is opened. A field
    excluded only for particular rows leaves those rows out. Nothing is masked or dropped.
@@ -188,7 +189,9 @@ without its action and no action has two. For each judged action in order it:
 5. requires every condition of every grant to be known true on that set's values;
 6. refuses a negative summed value.
 
-Then every summed field must have the same value in every set, else the row is left out. The agreed
+Then every summed field must have the same value in every set, else the row is left out as
+`SumDisagrees`. The fields are compared in ascending order, and the cause names the first that
+differs, the first judged action and the first in judged order whose value differs from it. The agreed
 value is what the row adds to a total, once. A set for an action that is not judged is read by no
 check. `authorize_list` then checks each visible row's prepared values: exactly one value per field
 read, and at most 65,536 bytes together, else the row is left out. A test compares row visibility,
@@ -406,7 +409,8 @@ and `HF-204`. Searched again for the wording about the fact source: a refused re
 "of the request", a decision that needs a field, and the lists of added stories. Searched a third
 time for what a digest covers, who adds the blinding value, receipts for each ruling and every
 header that names added stories. Line numbers are those of the planning base. The implementing tasks repeat the search on the finished tree. The
-document check holds each false sentence as false, and requires the added text where a sentence is
+document check holds as false the text named for each false place under
+[Text held as false](#text-held-as-false), and requires the added text where a sentence is
 incomplete and stays.
 
 | Place | Statement today | Change |
@@ -417,7 +421,7 @@ incomplete and stays.
 | `docs/reference/decision-receipts.md:16` | The trust policy bullet names the producers of a policy refusal | Add the list functions |
 | `docs/reference/decision-receipts.md:111` | The history of writers ends before lists | Add HF-204 |
 | `docs/reference/decision-receipts.md:141` | A sum records the delta "assessed for this decision" | Add that a list delta is the total over returned rows |
-| `docs/reference/decision-receipts.md:199` | Code 29 comes after a permit or, in the resource gate, before any observation, as do 14 and 15 there | False for the list gate. Name it |
+| `docs/reference/decision-receipts.md:199` | Code 29 comes after a permit or, in the resource gate, before any observation, as do 14 and 15 there | False for the list gate. Restate it as given [below](#text-held-as-false) |
 | `docs/reference/decision-receipts.md:203` | Codes 31 to 47 come from the resource gate's ledger methods | Add the list methods: 31 to 34, never 35 to 47 |
 | `docs/reference/decision-receipts.md:209` | The evidence digest is "over the complete set of inputs actually consulted" | False for lists: rows and results enter it only through the derived blinding value. State it |
 | `docs/reference/decision-receipts.md:237` | The digest scope of codes 29, 14 and 15 names the resource gate only | Add the list gate |
@@ -430,7 +434,7 @@ incomplete and stays.
 | `docs/reference/trust-policy.md:5` | A policy "can only turn a permit into a denial" | Incomplete. In a list a row rule removes rows |
 | `docs/reference/trust-policy.md:146` | No rule applies: the request is denied | Incomplete. A list row is left out |
 | `docs/reference/trust-policy.md:156,175` | Order of checks and enforcement through the resource gate | Add the list gate |
-| `docs/reference/trust-policy.md:178` | The policy is asked before the resource is opened | False for row rules of a list. Add a list bullet |
+| `docs/reference/trust-policy.md:178` | The policy is asked before the resource is opened | False for row rules of a list. Narrow the lead to the resource gate and add a list bullet, as given [below](#text-held-as-false) |
 | `docs/reference/trust-policy.md:258` | Names `ResourceGate` and its functions as the profiled calls under a policy | Incomplete. Add the list gate |
 | `docs/guides/embedding-facts.md:3` | The introduction speaks of a decision on one resource | Add lists and searches |
 | `docs/guides/embedding-facts.md:11` | "Enforcement goes through the resource gate." | Keep the sentence, required by two checks; the next sentence sends lists and searches to the list gate. Add the list section |
@@ -467,6 +471,58 @@ incomplete and stays.
 | `crates/handfest-core/src/profile/observation.rs:203-204` | On `DuplicateObservation`: "a decision that needs the field refuses" | False in a list. Name the row that is left out |
 | `crates/handfest-core/src/profile/validation.rs:199-200` | On `required_fields`: "A decision needs an observation of each" | Incomplete. Add that a list needs it for each row and judged action and states the row count itself |
 | `crates/handfest-pep/src/chain.rs:56,116` | Envelope-only verification feeds `ResourceGate` | Incomplete. Add `ListGate` |
+
+#### Text held as false
+
+For each place that the table calls false, `scripts/check-hf204-documents.py` fails while the text
+below stands, read as the HF-203 check reads it: on one line, a source file without its comment
+marks. Each correction therefore changes these words. A sentence added after them is not enough.
+
+| Place | Held as false |
+|---|---|
+| `decision-receipts.md:7` | Only the ledger methods of the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) record one of a profile-aware decision. |
+| `decision-receipts.md:199` | comes only from an operator's [trust policy](trust-policy.md): after a permit of the grants, or, |
+| `decision-receipts.md:209` | over the complete set of inputs actually consulted through the decision's completion or first failing check. |
+| `decision-receipts.md:291` | The amount of a summed field is the exception: a permit [publishes it](#charge-rules). |
+| `decision-receipts.md:292` | offline without network access or gate re-execution. |
+| `trust-policy.md:178` | **When the policy is asked.** After the signed `ALLOW` and `ON` terms |
+| `embedding-facts.md:56` | every field the grants need is then unknown, and the request is refused. |
+| `embedding-facts.md:75` | Two answers from one source refuse the request, |
+| `embedding-facts.md:113` | The verdict and the code also tell the holder of a receipt whether the signed condition was met. |
+| `embedding-facts.md:115` | The evidence digest covers every observed value that the decision reached. |
+| `domain-profiles.md:263` | Now a second item from the same source refuses the request with `profile_duplicate_observation`. |
+| `ARCHITECTURE.md:169` | and beside it a gate for servers |
+| `gate/profiled.rs:142-143` | Every version 2 permit of a profiled request comes from here. |
+| `gate/profiled.rs:184-185` | only [`authorize_profiled_v2`] or the resource gate's judgment, [`authorize_resource`](super::authorize_resource), does. |
+| `gate/resource.rs:1` | The one judgment of a server |
+| `receipt/mod.rs:210-211` | to a permit of the unprofiled gate, or before any observation in the resource gate. |
+| `receipt/evidence.rs:19` | over the complete canonical evaluated evidence set. |
+| `receipt/evidence.rs:48` | over every observation reached during evaluation. |
+| `receipt/evidence.rs:59` | digest over all evaluated observations. |
+| `receipt/evidence.rs:63` | Secret 32-byte value the host adds to the evidence of one profile-aware decision. |
+| `receipt/evidence.rs:68` | There is no default and no accessor, |
+| `handfest-pep/src/lib.rs:3-4` | beside it the gate of a server |
+| `facts.rs:21` | The request to decide. Its identifiers come from the caller, |
+| `facts.rs:33` | Every field the grants need is then unknown, and the request is refused. |
+| `facts.rs:77` | A second item for one source is an error here and refuses the request. |
+| `profile/observation.rs:203-204` | a decision that needs the field refuses. |
+
+The HF-203 check requires text that three of these sentences hold. Two keep that text word for word
+and change the words before it:
+
+- `decision-receipts.md:199` becomes: "`TrustPolicy` (29) comes only from an operator's
+  [trust policy](trust-policy.md). The list gate gives it for the collection, after the signed
+  `ALLOW` and `ON` terms and before the collection is opened. Otherwise it comes after a permit of
+  the grants, or, in the resource gate, after the signed `ALLOW` and `ON` terms and before any
+  observation." The required sentence on codes 14 and 15 follows, and after it that the list gate
+  gives them before the collection is opened.
+- `trust-policy.md:178` gets the lead "**When the resource gate asks the policy.**" before its
+  unchanged text. The list bullet follows: "**When the list gate asks the policy.** For the list
+  action on the collection, after the signed `ALLOW` and `ON` terms and before the collection is
+  opened. For each field action on a row, after the candidates are read and before a fact of that
+  row is asked for. A row that a rule does not admit is left out."
+
+The third, `decision-receipts.md:7`, cannot keep its text and is exception 1 below.
 
 Searched and left unchanged: `README.md`, `docs/reference/cli.md`, the quickstart and folder
 guides and the plugins (their `calls` wording stays true), `crates/handfest-ledger/src/resource.rs:55`
@@ -527,7 +583,8 @@ Exceptions, stated:
    story makes false. Its required text is replaced by the longer sentence naming both gates, and
    `scripts/check-hf204-documents.py` lists the old sentence as false. No other statement, test or
    assertion changes: every other required sentence of the HF-202, HF-203 and HF-205 checks is
-   kept word for word, and list text is added beside it.
+   kept word for word, and list text is added beside it. No
+   [text held as false](#text-held-as-false) is left inside what these checks still require.
 2. HMAC-SHA-256 is written in core over `sha2` to keep the dependency set unchanged, and checked
    against published vectors.
 
