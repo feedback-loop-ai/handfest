@@ -65,9 +65,13 @@ pub(crate) const EXISTING_LEDGER_OPEN_FLAGS: OpenFlags =
 /// or more, healthy contention can exceed the limit and is then reported as `ledger busy:`.
 ///
 /// A call can also return late because it closes a file that has been deleted, which a busy disk can
-/// hold up. That happens in a refused open that was the process's last handle, since it closes every
-/// descriptor still kept, and in a process with no writable handle when a writer deletes its journal
-/// while the call reads it.
+/// hold up. That happens in three places:
+///
+/// - a refused open that was the process's last handle closes every descriptor still kept;
+/// - in a process with no writable handle, a call closes the journal it read, which a writer may have
+///   deleted meanwhile;
+/// - a call that finds kept descriptors of deleted files leaves them to a separate thread, but closes
+///   them itself if that thread cannot be started or 64 files already wait for it.
 ///
 /// | A read-only call meets | Result |
 /// | --- | --- |

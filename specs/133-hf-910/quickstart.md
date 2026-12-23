@@ -177,13 +177,14 @@ stop_load
 
 ### Wait measurement (FR-004)
 
-The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, value, and for a candidate writable statement the busy handler's time. The value is a time in microseconds, except for `lookup_count`, which is the number of lookups of one call; `lookup_longest` is that call's longest lookup. Apply each patch to its own disposable worktree and run the campaign on disk only, under the competing load of six busy loops:
+The patches, what they time and which lines count are described in the [plan](plan.md#wait-measurement). Each line is tab-separated: revision, process ID, ledger file name, statement or figure, `ok` or `ERR`, value, and for a candidate writable statement the busy handler's time. The value is a time in microseconds, except for `lookup_count`, which is the number of lookups of one call; `lookup_longest` is that call's longest lookup. The block names the patches of the implementation run. After a merge that moved a timed statement, use the operator's adjusted patches and their base revision instead. Apply each patch to its own disposable worktree and run the campaign on disk only, under the competing load of six busy loops. The measurement starts only if both patches apply:
 
 ```sh
 git worktree add --detach target/hf910-wait-base 4e64623
 git worktree add --detach target/hf910-wait-cand HEAD
-git -C target/hf910-wait-base apply "$PWD/.brokkr/state/hf910/fr004-base.patch"
-git -C target/hf910-wait-cand apply "$PWD/.brokkr/state/hf910/fr004-candidate.patch"
+git -C target/hf910-wait-base apply "$PWD/.brokkr/state/hf910/fr004-base.patch" &&
+  git -C target/hf910-wait-cand apply "$PWD/.brokkr/state/hf910/fr004-candidate.patch" ||
+  { echo "a patch does not apply: nothing was measured" >&2; exit 1; }
 . target/hf910-load.sh
 start_load 6
 for FEATURES in "" --all-features; do
