@@ -891,7 +891,7 @@ Placement refuses a writable root that:
 On Linux placement also refuses, and names, these mount points:
 
 6. a mount point below a writable root that shows a protected directory, a listed private file, a directory above one of them, or anything inside a home or the user unit directory (M);
-7. a mount at or below a writable root, or above it where none of the compared paths passes through it, of a filesystem that holds a protected directory, a listed private file, a program or an entry on those routes, or that is mounted anywhere below the directory of a listed private file, of a program or of a link on those routes, the filesystem root excepted (D). It refuses such a mount also where it shows nothing protected, such as a project bind-mounted from the disk that holds your home (`sentence.unrelated-mount`).
+7. a mount at or below a writable root, or above it where none of the compared paths passes through it, of a filesystem that holds a protected directory, a listed private file, a program or an entry on those routes, or that is mounted anywhere below a protected directory or below the directory of a listed private file, of a program or of a link on those routes, the filesystem root excepted (D). It refuses such a mount also where it shows nothing protected, such as a project bind-mounted from the disk that holds your home (`sentence.unrelated-mount`).
 
 Placement also refuses when no private file is listed and when one does not resolve (`sentence.private-list`), and, on Linux, when the mount table cannot be read (`sentence.mount-table`). Both checks refuse a listed private file that has a second hard link when they run (N, `sentence.listed-hard-link`).
 

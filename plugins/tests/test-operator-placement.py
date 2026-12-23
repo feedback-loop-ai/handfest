@@ -259,6 +259,18 @@ UNRESOLVED = changed("        require(private)\n", "        require(private)\n  
 ABSENT = changed("[physical(existing(name))[0] for name in names if leaf(None, name) is None]", "[]")
 DISPLAY_RULE = changed(' and "*" not in path and visible(path) and visible(name))', ' and "*" not in path)')
 OWN, KINDS = "99:1", ("mcp", "hook")
+SPELLED_ROOT = changed("roots = [physical(root)[0] for root in rest[:cut]]", "roots = rest[:cut]")
+ANY_ENTRY = changed("os.path.isfile(spelled) and os.access(spelled, os.X_OK)", "os.path.lexists(spelled)")
+TARGET_HOLDERS = changed("(*private, *self.files)]", "private]")
+SPELLED_AREA = changed("[physical(name)[0] for name in names if leaf(None, name) is not None]", "[name for name in names if leaf(None, name) is not None]")
+# Two layers keep a delete character off the terminal: JSON's own escape and the replacement behind it.
+DELETE, ASCII = changed('.replace("\\x7f", "\\\\u007f")'), changed("shown = json.dumps(point)", "shown = json.dumps(point, ensure_ascii=False)")
+# A line that breaks one rule of the table format, with the rule.
+LINES = ((b"99 1 8:2 / /elsewhere rw - ext4 none\n", changed("len(fields) >= 10 and ")),
+         (b"99 1 8:2 / /elsewhere rw x ext4 none rw\n", changed(' and b"-" in fields[6:]')),
+         (b"99 1 8:x / /elsewhere rw - ext4 none rw\n", changed(' and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2])')),
+         (b"99 1 8:2 / elsewhere rw - ext4 none rw\n", changed('        require(point.startswith(b"/"))\n')),
+         (b"99 1 8:2 / /elsewhere rw - ext4 none rw", changed("not rest and ")))
 TABLES = (b"missing", b"", b"99 1 8:1 / / rw\n", b"99 1 8:1 / /elsewhere rw - ext4 none rw\n")
 
 
@@ -616,6 +628,49 @@ def test_staging_mounts(base: Path, real: str) -> None:
     ok("SC-012 staging: listed points, an escaped name, the shared directory itself, a sibling, four unreadable tables, no table and another device")
 
 
+def test_review_guards(base: Path, real: str) -> None:
+    """A linked root, a file that is no command, a linked file's directory, a linked unit directory and every rule for a table line are each needed."""
+    stage = proof.Stage(base, proof.Checks(), real)
+    at, usb, alias = stage.at, stage.at("work/usb"), stage.at("alias")
+    alias.symlink_to(at("work"))
+    stage.mount(usb)
+    for kind in KINDS:
+        placed(stage, alias, SPELLED_ROOT, kind, proof.named(usb))
+    stage.reset()
+    assert stage.placement(alias) == ""
+    decoys, search = at("decoys"), stage.search["hook"]
+    decoys.mkdir()
+    (decoys / "python3").write_text("inert\n")
+    (decoys / "python3").chmod(0o644)
+    stage.search["hook"] = f"{decoys}:{search}"
+    placed(stage, at("pyup/py"), ANY_ENTRY, "hook")
+    assert stage.placement(kind="hook") == ""
+    stage.search["hook"] = search
+    part = at("realup/real/sub")
+    part.mkdir()
+    placed(stage, part, TARGET_HOLDERS)
+    staged(stage, part, PRIVATE, TARGET_HOLDERS)
+    unit, dots = at("user/.config/systemd/user"), at("dots")
+    (dots / "units").mkdir(parents=True)
+    unit.rename(dots / "units" / "user")
+    unit.symlink_to(dots / "units" / "user")
+    placed(stage, dots, SPELLED_AREA)
+    assert stage.staging(dots) == PRIVATE and proof.World.staging(stage, dots, *SPELLED_AREA) == ENTRY, "staging still meets the entries"
+    assert stage.placement() == stage.staging() == ""
+    root = proof.mount_line("8:1", "/")
+    for line, removal in LINES:
+        placed(stage, None, removal, raw=root + line)
+        staged(stage, None, SHARED, removal, raw=root + line)
+    odd = at("work") / "a\x7fb"
+    odd.mkdir()
+    stage.mount(odd)
+    shown, bare = proof.named(odd), proof.named(odd).replace("\\u007f", "\x7f")
+    assert "\x7f" not in shown != bare and stage.placement() == shown
+    assert [proof.World.placement(stage, None, *layers) for layers in (DELETE, ASCII, DELETE + ASCII)] == [shown, shown, bare], "either layer is enough"
+    ok(f"SC-020 SC-021 linked root, file ahead of the interpreter, linked file and unit directory, {len(LINES)} table lines and a delete character, "
+       "each changed without its part")
+
+
 # Which numbered sentence of the guide speaks of a guard in a column. Its own words stand for the entries inside the shared directory.
 SENTENCES = {"S1": {"H": "1 2", "K": "1 2 3", "L": "inside"}, "S2": {"H": "1 2", "K": "1 2"}, "S3": {"W": "inside", "T": "inside", "L": "inside"},
              "P2": {"B": "4", "A": "4", "D": "7"},
@@ -870,7 +925,7 @@ def test_isolation(base: Path, real: str) -> None:
 
 
 TRIALS = (test_isolation, test_closed_table, test_recorded_pairs, test_mount_devices, test_mounts_below_holders, test_real_mounts,
-          test_protected_members, test_protected_forms, test_staging_mounts, test_guide_statements)
+          test_protected_members, test_protected_forms, test_review_guards, test_staging_mounts, test_guide_statements)
 
 
 def main() -> int:

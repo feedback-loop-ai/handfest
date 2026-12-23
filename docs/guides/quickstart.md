@@ -391,6 +391,8 @@ printf 'Retain off-host: %s\n' "$PINNED_HEAD" &&
   --expected-checkpoint "$PINNED_HEAD"
 ```
 
+<a id="44-revoke-immediately-handfest-revoke"></a>
+
 ### 4.6 Revoke Immediately (`handfest revoke`)
 Do this last. A recorded revocation is permanent. From its effective time this installation refuses the mandate everywhere, including the witnessed example above.
 
@@ -537,7 +539,7 @@ Placement refuses a writable root that:
 On Linux placement also refuses, and names, these mount points:
 
 6. a mount point below a writable root that shows a protected directory, a listed private file, a directory above one of them, or anything inside a home or the user unit directory;
-7. a mount at or below a writable root, or above it where none of the compared paths passes through it, of a filesystem that holds a protected directory, a listed private file, a program or an entry on those routes, or that is mounted anywhere below the directory of a listed private file, of a program or of a link on those routes, the filesystem root excepted. It refuses such a mount also where it shows nothing protected, such as a project bind-mounted from the disk that holds your home.
+7. a mount at or below a writable root, or above it where none of the compared paths passes through it, of a filesystem that holds a protected directory, a listed private file, a program or an entry on those routes, or that is mounted anywhere below a protected directory or below the directory of a listed private file, of a program or of a link on those routes, the filesystem root excepted. It refuses such a mount also where it shows nothing protected, such as a project bind-mounted from the disk that holds your home.
 
 For each refused mount point it adds a line such as `Mount point "/srv/agent/work/bin" must be unmounted or placed outside the writable root.` Do that, or use the directory through its original path.
 
