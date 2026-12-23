@@ -2,6 +2,9 @@
 //!
 //! Every two-fault case also asserts that its second fault alone yields its own error, so a
 //! second fault that cannot fire does not pass for proof of an order.
+//!
+//! The postcondition, authentication and attachment functions read the labels again after a
+//! verifier has, so their refusal of every misspelled label is asserted here too.
 
 use handfest_anchors::{
     attach_mandate_evidence, attach_revocation_evidence, authenticate_mandate_evidence,
@@ -120,6 +123,16 @@ impl Envelope {
         self.with(|fields| fields.signature_hex = text.to_string())
     }
 
+    /// This valid envelope with each label misspelled in turn, and the refusal each must get.
+    fn misspelled(&self) -> Vec<(Self, AnchorError)> {
+        let (kind, level) = (&self.fields.actor_kind, &self.fields.assurance);
+        let kinds = misspellings(kind, level)
+            .map(|text| (self.with_kind(&text), AnchorError::InvalidActorKind(text)));
+        let levels = misspellings(level, kind)
+            .map(|text| (self.with_level(&text), AnchorError::InvalidAssurance(text)));
+        kinds.into_iter().chain(levels).collect()
+    }
+
     fn revocation(&self) -> SignedRevocation {
         let fields = self.fields.clone();
         SignedRevocation {
@@ -204,6 +217,21 @@ impl Envelope {
                 .map(|v| Verified::Revocation(Box::new(v))),
         }
     }
+}
+
+/// Empty, other case, padded, with a NUL, truncated, with a Cyrillic lookalike, and the label of
+/// the other field.
+fn misspellings(label: &str, other: &str) -> [String; 8] {
+    [
+        String::new(),
+        label.to_uppercase(),
+        format!(" {label}"),
+        format!("{label} "),
+        format!("{label}\0"),
+        label[..label.len() - 1].to_string(),
+        label.replace('a', "\u{0430}"),
+        other.to_string(),
+    ]
 }
 
 /// Signs with a disposable Ed25519 key under any key ID and assurance.
@@ -462,6 +490,9 @@ fn hf902_postcondition_check_order() {
         let level = valid.with_level(BAD_LEVEL);
         assert_eq!(kind.postconditions(&result), Err(bad_kind()), "{act:?}");
         assert_eq!(level.postconditions(&result), Err(bad_level()), "{act:?}");
+        for (envelope, refusal) in valid.misspelled() {
+            assert_eq!(envelope.postconditions(&result), Err(refusal), "{act:?}");
+        }
 
         // Signer key: it parses, and the proof matches it.
         assert_eq!(
@@ -532,6 +563,10 @@ fn hf902_attachment_check_order() {
         ] {
             assert_eq!(attach(&envelope).unwrap_err(), expected, "{act:?}");
         }
+        for (envelope, refusal) in valid.misspelled() {
+            let attached = attach(&envelope).map(|verified| verified.has_attachment());
+            assert_eq!(attached, Err(refusal), "{act:?}");
+        }
     }
 }
 
@@ -557,6 +592,9 @@ fn hf902_binding_check_order() {
             Err(bad_bound_signature()),
             "{act:?}"
         );
+        for (envelope, refusal) in valid.misspelled() {
+            assert_eq!(authenticate(&envelope), Err(refusal), "{act:?}");
+        }
         // Whitespace is an invalid digit, not trimmed: `00` alone passes this syntax check.
         assert_eq!(authenticate(&valid.with_signature("00")), Ok(()), "{act:?}");
         for (padded, offset) in [(" 00 ", 0), ("  00", 0), ("00\n\n", 2)] {
