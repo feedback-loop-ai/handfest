@@ -2,6 +2,7 @@
 
 mod evaluation;
 mod profiled;
+mod resource;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -32,6 +33,11 @@ use evaluation::{evaluate_decision, EvalContext, LegacySink, V2Sink};
 pub use profiled::{
     authorize_profiled, authorize_profiled_v2, refuse_before_observations, ProfiledDecision,
     ProfiledDecisionV2, ProfiledInputs,
+};
+pub use resource::{
+    authorize_resource, refuse_unavailable_resource, refuse_unverified_resource, screen_resource,
+    RefusalCause, RefusedResource, ResourceQuestion, ResourceRefusal, ResourceRuling,
+    ResourceScreen, ResourceState,
 };
 
 /// Intrinsic field whose only value is the explicit trusted evaluation time.

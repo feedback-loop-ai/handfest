@@ -21,9 +21,11 @@ mod read_gate;
 mod reads;
 mod reconcile;
 mod repair;
+mod resource;
 mod retained;
 mod revocations;
 mod schema;
+mod select;
 mod sqlite;
 mod sqlite_trust;
 mod staged;
@@ -75,9 +77,13 @@ pub use reconcile::{
 pub use repair::{
     repair_checkpoint, RepairOutcome, RepairRefusal, RepairStatus, StagedRecordFault,
 };
+pub use resource::{
+    Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
+};
 pub use retained::{LostRecord, RetainedCopyFault};
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
+pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};
 pub use sqlite::{ReplayEntry, ReplayReadError, ReplaySnapshot, SqliteLedger};
 pub use staged::{StagedKind, UnpublishedCheckpoint, UnpublishedState};
 pub use transition::{TransitionRefusal, TransitionRequest};

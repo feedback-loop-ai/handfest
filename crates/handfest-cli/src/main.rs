@@ -10,14 +10,14 @@ mod repair;
 mod replay;
 mod request;
 mod revoke;
+mod revoke_preview;
+mod secret_file;
 mod sign;
 mod transition;
 mod verify;
 mod witness;
 
 use std::fmt;
-use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -36,6 +36,8 @@ use crate::repair::{run_repair_cli, RepairCheckpointCliArgs};
 use crate::replay::{run_replay_cli, ReplayCliArgs};
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{load_envelope, run_revoke_cli, EnvelopeError, RevokeCliArgs};
+use crate::revoke_preview::{run_preview_revocation_cli, PreviewRevocationArgs};
+use crate::secret_file::write_secret_file;
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
 use crate::transition::{run_transition_cli, TransitionLedgerCliArgs};
 use crate::verify::{cmd_verify, VerifyArgs};
@@ -164,6 +166,8 @@ enum Commands {
     Request(RequestCliArgs),
     /// Signs a canonical HANDFEST REVOKE v1 statement and optionally records it in a ledger.
     Revoke(RevokeCliArgs),
+    /// Previews the canonical text of a revocation, or one resolved timestamp, without signing.
+    PreviewRevocation(PreviewRevocationArgs),
     /// Verifies 1+ signed mandates as a delegation chain (signatures + lattice narrowing + revocations).
     Verify(VerifyArgs),
     /// Checks an unsigned canonical draft chain against its pinned profile and prints the draft IDs.
@@ -266,6 +270,7 @@ fn run_with(cli: Cli, env: &Environment) -> Result<ExitCode, CommandError> {
         }
         Commands::Request(args) => Ok(run_request_cli(args)?),
         Commands::Revoke(args) => Ok(run_revoke_cli(args)?),
+        Commands::PreviewRevocation(args) => Ok(run_preview_revocation_cli(&args)?),
         Commands::Verify(args) => cmd_verify(&args, env),
         Commands::ProfilePreflight { profiles, drafts } => {
             cmd_profile_preflight(&profiles, &drafts, env)
@@ -401,76 +406,8 @@ pub(crate) fn parse_timestamp_arg(flag: &'static str, raw: &str) -> Result<i64, 
     parse_timestamp(flag, raw).map_err(|err| err.to_string())
 }
 
-#[cfg(unix)]
-fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let parent = match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let pid = std::process::id();
-
-    let (tmp_path, mut file) = create_unique_secret_temp(parent, pid)?;
-    let write_res = (|| -> std::io::Result<()> {
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!("failed to write '{}': {err}", path.display()));
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!("failed to install '{}': {err}", path.display()));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn create_unique_secret_temp(parent: &Path, pid: u32) -> Result<(PathBuf, fs::File), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    for attempt in 0u32..64 {
-        let tmp_path = parent.join(format!(".handfest-secret-{pid}-{attempt}.tmp"));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp_path)
-        {
-            Ok(file) => return Ok((tmp_path, file)),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(format!(
-                    "failed to create temporary secret file in '{}': {err}",
-                    parent.display()
-                ));
-            }
-        }
-    }
-    Err(format!(
-        "failed to allocate unique temporary secret file in '{}'",
-        parent.display()
-    ))
-}
-
-#[cfg(not(unix))]
-fn write_secret_file(path: &Path, content: &str) -> Result<(), String> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|err| format!("failed to create '{}': {err}", path.display()))?;
-    file.write_all(content.as_bytes())
-        .map_err(|err| format!("failed to write '{}': {err}", path.display()))
-}
+#[cfg(test)]
+use std::fs;
 
 #[cfg(test)]
 use crate::sign::{resolve_signer, sign_canonical_with_signer};

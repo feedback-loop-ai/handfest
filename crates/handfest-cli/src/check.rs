@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{ArgGroup, Args};
 use handfest_anchors::{
     verify_chain, AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
 };
@@ -14,9 +14,9 @@ use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
 use handfest_pep::{
     resolve_trust_inputs, Capture, CaptureFailure, CaptureSources, ChainEnvelopes,
-    DirectoryRecords, PolicyDocument, RecordDirError, TrustConfigError, TrustFlags,
+    DirectoryRecords, PolicyDocument, RecordDirError, TrustConfigError, TrustFlags, TrustInputs,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::facts::parse_facts_arg;
 use crate::load_signed_mandates;
@@ -28,14 +28,22 @@ use crate::witness::{
     WitnessedWriteError,
 };
 
+#[path = "check_candidates.rs"]
+mod candidates;
+
+use candidates::{cmd_check_candidates, CandidateFiles};
+
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("grant").args(["chain", "candidate"]).required(true)))]
 pub(crate) struct CheckCliArgs {
     /// Path to the SQLite ledger database file.
     #[arg(long)]
     ledger: PathBuf,
     /// Ordered signed mandate JSON files (root first, leaf last).
-    #[arg(long, required = true, num_args = 1..)]
+    #[arg(long, num_args = 1..)]
     chain: Vec<PathBuf>,
+    #[command(flatten)]
+    candidates: CandidateFiles,
     /// Concrete requesting actor KeyId (e.g. ed25519:<hex>).
     #[arg(long)]
     actor_key: String,
@@ -94,7 +102,8 @@ pub(crate) struct CheckCliArgs {
     #[arg(long, default_value_t = false)]
     unpinned: bool,
     /// Existing directory that receives a record of the decision, for `handfest replay`.
-    #[arg(long, value_name = "DIR")]
+    /// A record holds one chain, so this cannot be combined with --candidate.
+    #[arg(long, value_name = "DIR", conflicts_with = "candidate")]
     capture: Option<PathBuf>,
 }
 
@@ -123,6 +132,9 @@ pub(crate) fn run_check_cli(args: CheckCliArgs) -> Result<ExitCode, String> {
             unpinned: args.unpinned,
         },
     };
+    if !args.candidates.is_empty() {
+        return cmd_check_candidates(&check, &args.candidates);
+    }
     match args.capture {
         None => cmd_check(&check),
         Some(dir) => check_with_capture(&check, Some(&dir)),
@@ -180,75 +192,61 @@ pub(crate) struct CheckArgs {
     pub(crate) trust: TrustFlags,
 }
 
-/// Rules on one request and records nothing outside the ledger.
-pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
-    check_with_capture(args, None)
+/// Why `check` ends before a decision.
+#[derive(Debug)]
+enum CheckStop {
+    /// The line that the caller prints.
+    Message(String),
+    /// Structured output is already on standard error.
+    Printed,
 }
 
-/// Rules on one request, and records the decision in `capture_dir` where one is named.
-fn check_with_capture(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode, String> {
+impl From<String> for CheckStop {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+fn finish(decided: Result<ExitCode, CheckStop>) -> Result<ExitCode, String> {
+    match decided {
+        Ok(code) => Ok(code),
+        Err(CheckStop::Message(message)) => Err(message),
+        Err(CheckStop::Printed) => Ok(ExitCode::FAILURE),
+    }
+}
+
+/// What both forms of `check` settle before they read a grant.
+struct CheckInputs {
+    trust: TrustInputs,
+    /// Where the record of the decision goes, when one is asked for.
+    records: Option<DirectoryRecords>,
+    now: i64,
+    request: ActionRequest,
+    facts: VerifiedFacts,
+}
+
+fn resolve_check_inputs(
+    args: &CheckArgs,
+    capture_dir: Option<&Path>,
+) -> Result<CheckInputs, CheckStop> {
     // First of all, so that a refusal leaves no ledger file behind.
-    let trust = match resolve_trust_inputs(&args.trust) {
-        Ok(trust) => trust,
-        Err(err) => {
-            emit_trust_config_error(&err);
-            return Ok(ExitCode::FAILURE);
-        }
-    };
-    let records = match capture_dir.map(DirectoryRecords::for_capture).transpose() {
-        Ok(records) => records,
-        Err(err) => {
+    let trust = resolve_trust_inputs(&args.trust).map_err(|err| {
+        emit_trust_config_error(&err);
+        CheckStop::Printed
+    })?;
+    let records = capture_dir
+        .map(DirectoryRecords::for_capture)
+        .transpose()
+        .map_err(|err| {
             emit_capture_config_error(&err);
-            return Ok(ExitCode::FAILURE);
-        }
-    };
+            CheckStop::Printed
+        })?;
     validate_witness_mode(args.witness)?;
     let actor_key = KeyId::parse(&args.actor_key)
         .map_err(|err| format!("invalid --actor-key '{}': {err}", args.actor_key))?;
     let now = parse_rfc3339_utc(&args.now)
         .map_err(|err| format!("invalid --now '{}': {err}", args.now))?;
-    let Some((request, facts)) = resolve_request(&args.source, actor_key)? else {
-        return Ok(ExitCode::FAILURE);
-    };
-
-    let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
-    let verified =
-        verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-    let extra_revocations = load_and_verify_revocations(&args.revocations)?;
-    let capture = records
-        .map(|records| capture_into(records, signed, &args.revocations, trust.policy))
-        .transpose()?;
-
-    let Some(ledger) = open_ledger(args)? else {
-        return Ok(ExitCode::FAILURE);
-    };
-    let eval_ctx = WitnessedEvalContext {
-        ledger_path: &args.ledger,
-        witness_mode: args.witness,
-        verified: &verified,
-        request: &request,
-        facts: &facts,
-        extra_revocations: &extra_revocations,
-        now,
-        trust: &trust.mode,
-        capture: capture.as_ref(),
-    };
-    match evaluate_with_witness(ledger, &eval_ctx) {
-        Ok((verdict, receipt)) => print_decision(verdict, &receipt),
-        Err(WitnessedWriteError::Capture(failure)) => {
-            report_failed_record(&failure);
-            Ok(ExitCode::FAILURE)
-        }
-        Err(err) => Err(err.into_message(|err| check_failure_message(&args.ledger, err))),
-    }
-}
-
-/// The request and its facts. `None` where a policy map refused it and the refusal is printed.
-fn resolve_request(
-    source: &CheckSource,
-    actor_key: KeyId,
-) -> Result<Option<(ActionRequest, VerifiedFacts)>, String> {
-    match source {
+    let (request, facts) = match &args.source {
         CheckSource::Direct {
             action,
             resource_kind,
@@ -262,20 +260,41 @@ fn resolve_request(
                 resource_kind: resource_kind.clone(),
                 resource_id: resource_id.clone(),
             };
-            Ok(Some((req, parsed_facts)))
+            (req, parsed_facts)
         }
         CheckSource::PolicyMap {
             policy_map,
             tool_name,
             tool_input,
-        } => match resolve_policy_map_request(policy_map, &actor_key, tool_name, tool_input) {
-            Ok(resolved) => Ok(Some(resolved)),
-            Err(err) => {
+        } => resolve_policy_map_request(policy_map, &actor_key, tool_name, tool_input).map_err(
+            |err| {
                 err.emit_stderr();
-                Ok(None)
-            }
-        },
-    }
+                CheckStop::Printed
+            },
+        )?,
+    };
+    Ok(CheckInputs {
+        trust,
+        records,
+        now,
+        request,
+        facts,
+    })
+}
+
+fn open_check_ledger(
+    args: &CheckArgs,
+) -> Result<SqliteLedger<AnchorRevocationAuthenticator>, CheckStop> {
+    let ledger = if args.require_existing_ledger {
+        SqliteLedger::open_existing(&args.ledger).map_err(|err| {
+            emit_existing_ledger_open_error(&args.ledger, &err);
+            CheckStop::Printed
+        })?
+    } else {
+        SqliteLedger::open(&args.ledger)
+            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
+    };
+    Ok(ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry()))
 }
 
 /// A capture that holds what this decision is made from, in signed and exact form.
@@ -304,51 +323,73 @@ fn report_failed_record(failure: &CaptureFailure) {
     eprintln!("{}", failure.to_json_line());
 }
 
-/// The ledger that decides. `None` where an existing one was required and its refusal is printed.
-fn open_ledger(
-    args: &CheckArgs,
-) -> Result<Option<SqliteLedger<AnchorRevocationAuthenticator>>, String> {
-    let ledger = if args.require_existing_ledger {
-        match SqliteLedger::open_existing(&args.ledger) {
-            Ok(ledger) => ledger,
-            Err(err) => {
-                emit_existing_ledger_open_error(&args.ledger, &err);
-                return Ok(None);
-            }
-        }
-    } else {
-        SqliteLedger::open(&args.ledger)
-            .map_err(|err| err.open_message("failed to open ledger", &args.ledger))?
-    };
-    let authenticator = AnchorRevocationAuthenticator::default_registry();
-    Ok(Some(ledger.with_revocation_authenticator(authenticator)))
+/// Rules on one request and records nothing outside the ledger.
+pub(crate) fn cmd_check(args: &CheckArgs) -> Result<ExitCode, String> {
+    check_with_capture(args, None)
 }
 
-fn print_decision(verdict: Verdict, receipt: &ReceiptV2) -> Result<ExitCode, String> {
+/// Rules on one request, and records the decision in `capture_dir` where one is named.
+fn check_with_capture(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode, String> {
+    finish(check_chain(args, capture_dir))
+}
+
+fn check_chain(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<ExitCode, CheckStop> {
+    let inputs = resolve_check_inputs(args, capture_dir)?;
+    let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
+    let verified =
+        verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
+    let extra_revocations = load_and_verify_revocations(&args.revocations)?;
+    let TrustInputs { mode, policy } = inputs.trust;
+    let capture = inputs
+        .records
+        .map(|records| capture_into(records, signed, &args.revocations, policy))
+        .transpose()?;
+
+    let ledger = open_check_ledger(args)?;
+    let eval_ctx = WitnessedEvalContext {
+        ledger_path: &args.ledger,
+        witness_mode: args.witness,
+        verified: &verified,
+        request: &inputs.request,
+        facts: &inputs.facts,
+        extra_revocations: &extra_revocations,
+        now: inputs.now,
+        trust: &mode,
+        capture: capture.as_ref(),
+    };
+    match evaluate_with_witness(ledger, &eval_ctx) {
+        Ok((verdict, receipt)) => Ok(print_decision(&verdict, &decision_json(&verdict, &receipt))),
+        Err(WitnessedWriteError::Capture(failure)) => {
+            report_failed_record(&failure);
+            Err(CheckStop::Printed)
+        }
+        Err(err) => Err(err
+            .into_message(|err| check_failure_message(&args.ledger, err))
+            .into()),
+    }
+}
+
+fn decision_json(verdict: &Verdict, receipt: &ReceiptV2) -> Value {
+    let receipt_hash = receipt.receipt_hash().to_string();
     match verdict {
-        Verdict::Permit => {
-            let output = json!({
-                "verdict": "permit",
-                "receipt_hash": receipt.receipt_hash().to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::SUCCESS)
-        }
-        Verdict::Deny { reason } => {
-            let output = json!({
-                "verdict": "deny",
-                "reason": reason,
-                "receipt_hash": receipt.receipt_hash().to_string(),
-            });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).map_err(|err| err.to_string())?
-            );
-            Ok(ExitCode::FAILURE)
-        }
+        Verdict::Permit => json!({
+            "verdict": "permit",
+            "receipt_hash": receipt_hash,
+        }),
+        Verdict::Deny { reason } => json!({
+            "verdict": "deny",
+            "reason": reason,
+            "receipt_hash": receipt_hash,
+        }),
+    }
+}
+
+/// Prints `output` and gives the exit status of `verdict`.
+fn print_decision(verdict: &Verdict, output: &Value) -> ExitCode {
+    println!("{output:#}");
+    match verdict {
+        Verdict::Permit => ExitCode::SUCCESS,
+        Verdict::Deny { .. } => ExitCode::FAILURE,
     }
 }
 

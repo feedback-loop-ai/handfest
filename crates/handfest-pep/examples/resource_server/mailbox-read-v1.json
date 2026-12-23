@@ -1,0 +1,39 @@
+{
+  "schema": "handfest.domain-profile/v1",
+  "id": "mailbox.read.v1",
+  "actions": {
+    "mail.body.read": {
+      "meaning": "Read the text of one message",
+      "resource_kinds": ["message"]
+    },
+    "mail.code.read": {
+      "meaning": "Read the sign-in code that one message carries, and nothing else of it",
+      "resource_kinds": ["message"]
+    },
+    "mail.headers.read": {
+      "meaning": "Read the header lines of one message",
+      "resource_kinds": ["message"]
+    }
+  },
+  "resources": {
+    "message": {
+      "meaning": "One stored message, named mailbox/MAILBOX/FOLDER/MESSAGE",
+      "id_scope": "mailbox/*"
+    }
+  },
+  "facts": {
+    "message.sender": {
+      "meaning": "Address that the store recorded as the sender",
+      "type": "str",
+      "unit": null,
+      "producers": ["mail.store"]
+    },
+    "message.size": {
+      "meaning": "Size of all parts of the stored message",
+      "type": "int",
+      "unit": "bytes",
+      "producers": ["mail.store"],
+      "max_age_seconds": 30
+    }
+  }
+}

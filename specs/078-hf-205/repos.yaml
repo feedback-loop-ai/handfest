@@ -1,0 +1,41 @@
+{
+  "feature": "078-hf-205",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-core/src/select.rs",
+        "crates/handfest-core/src/lib.rs",
+        "crates/handfest-core/tests/selection_tests.rs",
+        "crates/handfest-ledger/src/select.rs",
+        "crates/handfest-ledger/src/write_select.rs",
+        "crates/handfest-ledger/src/write_select_tests.rs",
+        "crates/handfest-ledger/src/anchored_select.rs",
+        "crates/handfest-ledger/src/write.rs",
+        "crates/handfest-ledger/src/anchored.rs",
+        "crates/handfest-ledger/src/lib.rs",
+        "crates/handfest-ledger/src/log_files.rs",
+        "crates/handfest-ledger/tests/selection_tests.rs",
+        "crates/handfest-pep/src/select.rs",
+        "crates/handfest-pep/src/lib.rs",
+        "crates/handfest-pep/src/engine.rs",
+        "crates/handfest-pep/tests/selection_tests.rs",
+        "crates/handfest-cli/src/check.rs",
+        "crates/handfest-cli/src/check_candidates.rs",
+        "crates/handfest-cli/src/witness.rs",
+        "crates/handfest-cli/tests/candidate_cli_tests.rs",
+        "crates/handfest-cli/tests/hf205_compat_tests.rs",
+        "crates/handfest-cli/tests/fixtures/hf205-base.json",
+        "scripts/check-hf205-prior-program.py",
+        "scripts/check-hf205-documents.py",
+        "docs/reference/cli.md",
+        "docs/reference/decision-receipts.md",
+        "docs/reference/grant-selection-delivery.md",
+        "docs/security-model.md",
+        "docs/status.md"
+      ]
+    }
+  ]
+}

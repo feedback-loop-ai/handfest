@@ -338,6 +338,43 @@ fn hf212_check_refuses_a_directory_before_the_ledger_exists() {
     assert!(!files.ledger.exists());
 }
 
+/// A record holds one chain, so a choice among several cannot be captured.
+#[test]
+fn hf212_check_refuses_capture_of_a_choice_among_candidates() {
+    let case = case("permit_one");
+    let files = case.files();
+    fs::remove_file(&files.ledger).unwrap();
+    let records = records_dir(&files);
+    let offered = |capture: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_handfest"));
+        let options = files.options(&case);
+        let options = options
+            .iter()
+            .filter(|option| !option.starts_with("--chain="));
+        command.arg("check").args(options).args([
+            format!("--action={}", case.request.action),
+            format!("--resource-kind={}", case.request.resource_kind),
+            format!("--resource-id={}", case.request.resource_id),
+        ]);
+        command.arg("--candidate").args(&files.chain);
+        if capture {
+            command.arg("--capture").arg(&records);
+        }
+        command.output().unwrap()
+    };
+    let refused = offered(true);
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{message}");
+    let named = ["cannot be used with", "--candidate", "--capture"];
+    assert!(named.iter().all(|part| message.contains(part)), "{message}");
+    assert!(refused.stdout.is_empty());
+    assert!(!files.ledger.exists());
+    assert_eq!(names_in(&records), BTreeSet::new());
+
+    let permitted = offered(false);
+    assert_eq!(permitted.status.code(), Some(0), "{permitted:?}");
+}
+
 /// Every record is 0600, whatever the creation mask is.
 #[test]
 fn hf212_check_writes_records_for_the_owner_only() {

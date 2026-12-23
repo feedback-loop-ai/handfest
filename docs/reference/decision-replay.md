@@ -12,6 +12,8 @@ With `--capture <DIR>`, a Handfest program keeps the inputs of each decision tha
 
 - A pre-gate denial, such as an unmapped tool, and a denial for an unavailable chain are not captured. They were never evaluated.
 - A library call made directly on a ledger, such as `evaluate_and_record`, passes capture by.
+- **A choice among several chains is not captured.** `check` refuses `--capture` with `--candidate`, and `authorize_candidates` has no capture. Replay reports a permit of such a choice as `no_record`, and a denial because no chain permits as `pre_gate_denial`. A single candidate that is denied keeps its own reason, and replay reports it as `no_record`.
+- A decision of the [resource gate](../guides/embedding-facts.md#9-enforce-on-your-own-resource) is not captured either. The gate returns what it read, and Handfest makes no record of it. Replay reports it as `no_record` or `no_profiled_record`.
 - No command enforces a profiled grant. A host that decides on one builds its record with `profiled_record`, which returns bytes only if they rebuild that receipt, and stores them itself.
 
 ## Records

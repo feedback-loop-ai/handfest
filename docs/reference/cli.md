@@ -1,8 +1,8 @@
 # Handfest CLI Reference
 
-Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201. All 5 binaries fail closed with deterministic exit codes:
+Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with the domain profile options added since by HF-201 and the `--candidate` option of `handfest check` added since by HF-205, and except the [`handfest preview-revocation`](#handfest-preview-revocation) entry, which was also added later and is compared with the built command by `crates/handfest-cli/tests/revoke_preview_tests.rs`. All 5 binaries fail closed with deterministic exit codes:
 
-* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger`, `handfest repair-checkpoint`, `handfest check --capture` and the trust files of `handfest replay`). `handfest replay` exits **`0`** only where every decision is reproduced and **`10`** to **`14`** for its [other results](decision-replay.md#results). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `replay`, `revoke`, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, and `keygen`/`sign`/`request` with `--out`.
+* **`handfest` and `handfest-approver`:** Clap CLI argument/usage errors print plain-text usage diagnostics to `stderr` and exit **`2`** (`--help` / `--version` exit `0`). Runtime errors print plain-text `error: <message>` to `stderr` and exit **`1`**, except command-specific structured JSON errors (`handfest check` trust choice and policy failures (`trust_config_failed`), `handfest check --policy-map` mapping failures, `handfest verify`, `sign`, `fmt` and `profile-preflight` profile failures and suppressed unsafe messages, `handfest check --require-existing-ledger`, `handfest audit --verify-witness`, `handfest transition-ledger`, `handfest repair-checkpoint`, `handfest check --capture` and the trust files of `handfest replay`). `handfest replay` exits **`0`** only where every decision is reproduced and **`10`** to **`14`** for its [other results](decision-replay.md#results). `handfest` emits structured JSON on `stdout` for `init`, `verify`, `check`, `audit`, `transition-ledger`, `repair-checkpoint`, `replay`, `revoke`, the `preview-revocation` rendering, and `keygen`/`sign`/`request` (without `--out`), and plain text for `fmt`, `keyid`, the `preview-revocation` timestamp check, and `keygen`/`sign`/`request` with `--out`.
 * **`handfest-mcp`, `handfest-exec`, and `handfest-http`:** Intercept CLI parse failures as well as runtime/startup errors, emitting single-line structured JSON (`startup_failed` / `exec_error`) on `stderr` and exiting **`1`** (`--help` / `--version` exit `0`).
 
 ---
@@ -11,7 +11,7 @@ Verified against the `clap` definitions in `crates/*/src/` at `ef40b08`, with th
 
 | Binary | Crate | Purpose |
 | --- | --- | --- |
-| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`), repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
+| `handfest` | `handfest-cli` | Format, keygen, keyid, init, sign, request, revoke, preview-revocation, verify, check and audit mandates, transition a v1 ledger (`transition-ledger`), repair an unpublished checkpoint (`repair-checkpoint`) and replay recorded decisions (`replay`) |
 | `handfest-approver` | `handfest-approver` | Out-of-band Unix-socket WYSIWYS signing daemon (`auto`/`desktop`/`tmux`/`tty`) |
 | `handfest-mcp` | `handfest-mcp` | Fail-closed MCP stdio JSON-RPC 2.0 proxy with chain hot-reload |
 | `handfest-exec` | `handfest-exec` | Shell-free CLI wrapper (direct child spawn, buffered output) with credential injection |
@@ -191,6 +191,36 @@ There is no command that repairs a record or deletes it.
 
 **A running host.** `handfest-mcp` and `handfest-http` answer the first request that meets the record with an error (`-32603`, or `500` with `ledger_error`) and then exit with a failure. A restart succeeds, and the program exits again at the next enforcing request, until the ledger or the verifier is changed. One bad record therefore stops the whole host, for every grant and every caller. `handfest-exec` runs once per command and refuses each one.
 
+### `handfest preview-revocation`
+
+Shows the exact canonical text a revocation would carry, or resolves one timestamp, without signing anything. The two operations are mutually exclusive, take only the options listed here and accept each option once. The command takes no shared signer flag.
+
+**Rendering** builds the canonical `HANDFEST REVOKE v1` text from public values and prints its UTF-8 bytes, including the final LF, as a JSON array of octets.
+
+* `--by-kind <KIND>` — required; `human`, `org`, `agent`, or `service`.
+* `--by-name <NAME>` — required; revoking actor display name.
+* `--by-key <KEY_ID>` — required; reviewed public `KeyId` of the revoking actor. It selects no signer.
+* `--effective <UTC>` — required; `YYYY-MM-DDTHH:MM:SSZ` only. Unix seconds and `now` are refused.
+* Target (specify **exactly one**): `--target-key <KEY_ID>` (`<scheme>:<value>`) or `--target-mandate <DIGEST>` (`sha256:<64-lowercase-hex>`).
+* `--reason <TEXT>` — optional non-empty revocation reason.
+
+**Timestamp check** prints the Unix second of one operand, using the same parser as the validity options of `sign`, `request` and `revoke`.
+
+* `--timestamp-only <TS>` — required for this operation and excludes every rendering option; RFC 3339 UTC or Unix seconds.
+
+Write a value that starts with a minus sign as one argument with an equals sign, for example `--timestamp-only=-4` or `--reason=-text`.
+
+| Case | Exit status | Output |
+| --- | --- | --- |
+| Rendering success | 0 | One LF-terminated line on stdout holding a JSON array of integer octets. Empty stderr. |
+| `--timestamp-only` success | 0 | One LF-terminated canonical decimal integer on stdout. Empty stderr. |
+| `--help` | 0 | Plain-text usage on stdout. |
+| Usage error: unknown or duplicate flag, missing flag value, mixed operations, missing rendering option, both or neither target, non-UTF-8 value | 2 | Plain-text diagnostic on stderr. Empty stdout. |
+| Refused value: timestamp (an explicit empty value included), actor kind, name, KeyId, mandate ID, reason or rendering | 1 | `error: <message>` on stderr. Empty stdout. |
+| Output write or flush failure | 1 | `error: <message>` on stderr where it can still be written. No success status. |
+
+The command only reads its arguments. It opens no home, input file, stdin, ledger, socket, signer, key material or device. A successful preview is neither a grant nor a verified signature. Timestamps cover the core domain from year 0000 through 9999.
+
 ### `handfest verify <SIGNED>... [OPTIONS]`
 Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures, canonical bijection, monotonic lattice narrowing, and revocations. Prints `{"status":"verified","hops":N,"chain_ids":[...]}` to `stdout`.
 * `<SIGNED>...` — ordered `SignedMandate` JSON files (at least one).
@@ -207,10 +237,11 @@ Checks unsigned mandates (root first, leaf last) as one chain against their [dom
 * `--profile <ID>@sha256:<DIGEST>=<PATH>` — trusted local definition (repeatable).
 * **Exit codes:** `0` if every draft is valid; `1` with `{"code":...,"message":...}` on `stderr` on any failure.
 
-### `handfest check --ledger <PATH> --chain <FILE>... --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
+### `handfest check --ledger <PATH> (--chain <FILE>... | (--candidate <FILE>...)...) --actor-key <KEY_ID> --now <TS> (<DIRECT> | <POLICY_MAP>) (--trust-policy <PATH> [--tenant <ID>] | --unpinned) [OPTIONS]`
 Evaluates a single request against a mandate chain, records a hash-chained receipt (and updates chain-wide quotas on `Permit`), and prints `{"verdict":"permit"|"deny", ..., "receipt_hash":"sha256:..."}`.
 * `--ledger <PATH>` — SQLite ledger path.
-* `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last).
+* `--chain <FILE>...` — ordered signed mandate JSON files (root first, leaf last). A repeated `--chain` extends the same chain.
+* `--candidate <FILE>...` — instead of `--chain`: one of several chains, of which the command charges one. See [several candidate chains](#several-candidate-chains). Exactly one of the two options is required. Both or neither is a usage error (exit `2`).
 * `--actor-key <KEY_ID>` — concrete requesting actor key.
 * `--now <TS>` — explicit RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
 * **Direct mode** (mutually exclusive with `--policy-map`): `--action <ACTION>`, `--resource-kind <KIND>`, `--resource-id <ID>`, optional `--facts <JSON_OR_FILE>` (default `"{}"`).
@@ -221,10 +252,58 @@ Evaluates a single request against a mandate chain, records a hash-chained recei
   * Neither, both or an unusable policy prints `{"error":"trust_config_failed","code":"...","message":"..."}` on `stderr` before the ledger is opened. See the [startup codes](trust-policy.md#startup-codes).
 * `--require-existing-ledger` — fail closed with structured JSON (`{"error":"ledger_open_failed","code":...}`) if the ledger does not already exist and have a valid schema.
 * `--revocation <PATH>` — extra signed revocation file (repeatable).
-* `--capture <DIR>` — keep a [record](decision-replay.md) of the decision in this private directory. A permit whose record fails is not printed, and exits `1` with `capture_failed` on `stderr`; its charges stay.
+* `--capture <DIR>` — keep a [record](decision-replay.md) of the decision in this private directory. A permit whose record fails is not printed, and exits `1` with `capture_failed` on `stderr`; its charges stay. With `--candidate` it is a usage error (exit `2`), because a record holds one chain.
 * `--witness <none|ots>` — external checkpoint witness (default: `none`; `ots` requires `--features witness-ots`).
 * A chain in which every mandate has the same `PROFILE` clause is denied with `profile_context_required`. If only some have one, or two differ, the reason is `hop N -> M: attenuation check failed: profile mismatch: ...`. A stored revocation that does not authenticate stops the command before either, and a genuine one that applies to a sound chain is the reason given first. A mandate outside its time window and an actor key that is not the last mandate's actor are also reported before `profile_context_required`.
 * **Exit codes:** `0` on `Verdict::Permit`; `1` on `Verdict::Deny` or any input/ledger/verification error.
+
+#### Several candidate chains
+
+An actor who holds several independent chains can offer them together. **Each `--candidate` is one chain**, root first, so `--candidate a.json b.json --candidate c.json` offers a chain of two mandates and a chain of one. Every other option works as with `--chain`. Chains are never combined: one whole chain permits the request, or none does.
+
+```bash
+handfest check --ledger ledger.sqlite --actor-key "$ACTOR" --now 2026-11-24T18:00:00Z --unpinned \
+  --action pay.transfer --resource-kind account --resource-id ops-main --facts '{"resource.amount":20.5}' \
+  --candidate team-root.json team-child.json \
+  --candidate project-root.json
+```
+
+**The order.** The chains are compared by their mandate IDs, from the root, as raw bytes. That is the order of the `sha256:` texts that `handfest verify` prints as `chain_ids`. A chain that is the beginning of another comes first. The command charges the first chain in this order that permits the request, whatever the order of the options and the names of the files. The IDs depend only on the signed texts, so you can compute the order before you make a request. It is a fixed order and not a preference: it does not choose the oldest, narrowest or least used grant.
+
+**What the request decides.** A request cannot name the grant that it wants spent. Its content does decide which chains can serve it. Whoever controls an amount or a resource can make an earlier chain ineligible, and a later one is then charged. They cannot pass over a chain that is eligible.
+
+**Skipped chains.** A chain is skipped, and charged nothing, when the gate or the trust policy denies the request on that chain alone: it is expired, not yet valid or revoked, it ends at another actor, its action, resource or conditions do not fit, a quota is used up, or the policy does not admit its root or evidence. A revocation stops only the chains that it applies to, so another chain can still permit the request. To stop an actor, revoke every chain, or revoke the actor's key with a signer that has this right on every chain.
+
+**Refused requests.** Every other fault refuses the whole request, whichever chain it is on. Nothing is then decided, recorded or charged, and no other chain is tried:
+
+* there are more than 16 candidates, or more than 64 mandates in all, counted with repeats. The files are counted before one is read;
+* two candidates are the same sequence of mandate IDs, as when one file is given twice, or a renewed envelope beside the old one;
+* a file cannot be read, or an envelope is malformed or does not verify;
+* a chain is unsound: its first mandate has a parent, or a later one widens or does not link. `--chain` records a denial for such a chain, and `--candidate` does not. Two roots in one `--candidate` are refused for the same reason;
+* a mandate has a `PROFILE` clause;
+* a revocation, trust policy, witness or ledger is unusable, a stored revocation does not authenticate, or a counter of any candidate cannot be read;
+* the chosen chain cannot be recorded or charged.
+
+The message names a faulty candidate by its position, from 0, and its first file:
+
+```text
+error: candidate 0: attenuation_failed hop=1 (first file 'team-root.json')
+```
+
+**Output.**
+
+| Decision | `stdout` | Exit |
+| --- | --- | ---: |
+| Permit | `{"verdict":"permit","receipt_hash":"sha256:...","chain_ids":[...]}`, with the IDs of the charged chain | `0` |
+| No chain permits, two or more offered | `{"verdict":"deny","reason":"no_eligible_grant [...]","receipt_hash":"sha256:...","candidates":[{"chain_ids":[...],"code":"PredicateFailed"},...]}` | `1` |
+| Denial, one offered | What `--chain` prints | `1` |
+| Refused request | Nothing. The message is on `stderr` | `1` |
+
+`candidates` lists every chain in the order above with the name of its [refusal code](decision-receipts.md#closed-refusal-code-table). A `TrustPolicy` entry also has `denial`, the policy's own text. No entry quotes a fact or a condition. The list therefore shows the caller why each offered chain was refused. A permit shows that every offered chain before the charged one was ineligible, but not why. See [what the ledger records](decision-receipts.md#decisions-over-several-candidate-chains).
+
+**Who chooses the candidates.** Take the files from a place that the requesting actor cannot write. Offering a chain offers its whole authority: a parent offered beside its narrower child permits what the child does not.
+
+**Only `check` has this option.** `handfest-mcp`, `handfest-exec`, `handfest-http`, `handfest request`, `handfest verify` and the approver take one chain. An earlier `handfest` refuses `--candidate` as an unknown option. A server can use `authorize_candidates` of `handfest-pep`, which makes and records the same choice.
 
 ### `handfest audit --ledger <PATH> [OPTIONS]`
 Opens the SQLite ledger strictly read-only, runs full schema/integrity/hash-chain/revocation/quota verification, and prints `{"status":"ok","verified_receipts":N, ...}` to `stdout`.
@@ -386,7 +465,7 @@ handfest-approver --socket <PATH> <SIGNER_FLAG> [OPTIONS]
 | --- | --- | --- |
 | `--socket <PATH>` | *(required)* | Restricted Unix domain socket path |
 | `<SIGNER_FLAG>` | *(required)* | Exactly one of `--key`, `--ssh-key`, `--fido2-cred` (+ `--fido2-device`), `--gpg-key`, `--piv-pubkey` (+ `--piv-module`, `--piv-id`), `--webauthn-p256` (alias `--biometric-key`) |
-| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead. |
+| `--prompt <auto\|tty\|desktop\|tmux>` | `auto` | Human confirmation backend (on Linux, `auto` selects `desktop` (`zenity`) when `DISPLAY`/`WAYLAND_DISPLAY` is set or falls back to a `tmux` popup on the most recently active eligible attached `tmux` client, failing closed if neither exists; on **macOS**, `auto` always selects `desktop` (`osascript`) even over SSH and fails closed without a reachable GUI session — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS). The `tmux` popup approves only on one clear answer and denies ambiguous input. A popup that is closed from outside, or that cannot be confirmed closed, keeps its place: after two of them the process refuses further `tmux` prompts, and the error says to restart it. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead. |
 | `--timeout-secs <N>` | `60` | Per-request socket and approval timeout in seconds |
 | `--anchor-id <ID>` | *(signer default)* | Override default `anchor_id` |
 | `--socket-mode <0600\|0660>` | `0600` | Unix socket permission mode (`0600` owner-only or `0660` group-controlled) |

@@ -35,6 +35,10 @@ use crate::{
 
 #[path = "anchored_reads.rs"]
 mod reads;
+#[path = "anchored_resource.rs"]
+mod resource;
+#[path = "anchored_select.rs"]
+mod select;
 #[path = "anchored_trust.rs"]
 mod trust;
 

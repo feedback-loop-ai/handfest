@@ -262,7 +262,7 @@ pub(crate) fn evaluate_with_witness(
 
 /// Puts the OTS witness and the canonical checkpoint log in front of `ledger`.
 #[cfg(feature = "witness-ots")]
-fn anchor_with_ots<A: RevocationAuthenticator>(
+pub(crate) fn anchor_with_ots<A: RevocationAuthenticator>(
     ledger: SqliteLedger<A>,
     ledger_path: &Path,
 ) -> Result<AnchoredLedger<SqliteLedger<A>, OtsWitness>, WitnessedWriteError> {
