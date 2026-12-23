@@ -20,6 +20,7 @@
         "crates/handfest-ledger/src/anchored.rs",
         "crates/handfest-ledger/src/sqlite_tests.rs",
         "crates/handfest-ledger/tests/support/unverified_stand_in.rs",
+        "crates/handfest-ledger/tests/support/recording_witness.rs",
         "crates/handfest-ledger/tests/hf903_authentication_tests.rs",
         "crates/handfest-ledger/tests/revocation_tests.rs",
         "crates/handfest-ledger/tests/witness_tests.rs",
