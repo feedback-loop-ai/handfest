@@ -221,10 +221,11 @@ pub trait ReceiptLedger {
         )
     }
 
-    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges `extra_revocations`,
-    /// evaluates `chain` via `handfest_core::gate::authorize_with_revocations`, records the
-    /// resulting hash-chained [`DecisionReceipt`], and on `Verdict::Permit` increments quotas
-    /// across every `MandateId` in `chain`.
+    /// Atomically loads and authenticates persisted revocations, loads prior quotas, merges
+    /// `extra_revocations`, evaluates `chain` via
+    /// `handfest_core::gate::authorize_with_revocations`, records the resulting hash-chained
+    /// [`DecisionReceipt`], and on `Verdict::Permit` increments quotas across every `MandateId` in
+    /// `chain`.
     fn evaluate_and_record_with_revocations(
         &mut self,
         chain: &[VerifiedMandate],

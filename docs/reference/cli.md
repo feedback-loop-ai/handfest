@@ -155,11 +155,34 @@ Signs a canonical `HANDFEST REVOKE v1` statement and optionally records it in a 
 * `--by-name <NAME>` — revoking actor display name (inferred or defaults to signer `KeyId`).
 * `<SIGNER_FLAG>` — one of the 6 shared signer interfaces.
 * `--valid-from <TS>` (default: `--effective`), `--valid-until <TS>` (default: `9999-12-31T23:59:59Z`), `--anchor-id <ID>`.
-* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger.
+* `--ledger <PATH>` — immediately persist the revocation into the SQLite ledger. Records already stored are not authenticated.
 * `--out <PATH>` — write `SignedRevocation` JSON to `<PATH>` (refuses to overwrite ledger or sidecar files).
 * `--witness <none|ots>` — external checkpoint witness backend (default: `none`; `ots` requires `--ledger` and `--features witness-ots`).
 * **Stdout:** With `--out`, prints a JSON recording summary (`{"recorded_in_ledger":true|false,"revocation_id":"sha256:...","status":"revoked"}`); without `--out`, prints the full `SignedRevocation` JSON envelope.
 * **Exit codes:** `0` on success; `1` on error.
+
+#### A ledger refused because of a stored revocation
+
+`handfest check`, `handfest-mcp`, `handfest-http` and `handfest-exec` authenticate every stored revocation with the default registry before each decision, early denial and tool listing. They have no flag to choose another verifier or to skip one. If a record fails, nothing is decided, recorded or charged, whether or not the record concerns the request. The refusal names the record:
+
+```text
+error: ledger evaluation failed: ledger integrity error: stored revocation sha256:<id> at seq <n> failed authentication: <reason>
+```
+
+`handfest verify --ledger`, `handfest audit` and `handfest init` refuse the same ledger as `stored revocation sha256:<id> failed cryptographic verification: <reason>`. The structural reads of the library still work on it. See [authentication of stored revocations](revocation-authentication.md).
+
+`handfest revoke --ledger` checks its own new signature, but it does not authenticate the records already stored. Recording another revocation therefore succeeds and does not unblock the ledger. A denial recorded because no mandate chain is available reads no stored revocation, so it still appends a receipt.
+
+**What an operator can do, in this order:**
+
+1. Keep the database and the signed files as evidence. `handfest audit` refuses the ledger and names the record.
+2. If the cause is a wrong or missing verifier, or a key scheme that the installed version lacks, run a version with the right one. Nothing in the ledger needs to change.
+3. Otherwise restore a copy that verifies, and compare it with an independently retained checkpoint where one exists. Then record again every genuine revocation issued since.
+4. Or start a new ledger. **This resets every quota counter and loses every revocation that is not recorded again.** Record them all again, and consider revoking and reissuing the affected grants.
+
+There is no command that repairs a record or deletes it.
+
+**A running host.** `handfest-mcp` and `handfest-http` answer the first request that meets the record with an error (`-32603`, or `500` with `ledger_error`) and then exit with a failure. A restart succeeds, and the program exits again at the next enforcing request, until the ledger or the verifier is changed. One bad record therefore stops the whole host, for every grant and every caller. `handfest-exec` runs once per command and refuses each one.
 
 ### `handfest verify <SIGNED>... [OPTIONS]`
 Verifies 1+ signed mandates (root first, leaf last) for cryptographic signatures, canonical bijection, monotonic lattice narrowing, and revocations. Prints `{"status":"verified","hops":N,"chain_ids":[...]}` to `stdout`.

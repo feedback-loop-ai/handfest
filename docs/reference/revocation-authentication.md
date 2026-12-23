@@ -47,3 +47,167 @@ Time for one verification with the default registry (mean of 500, each sample as
 The derived columns are calculated, not measured. 100 rows stay far below 1 s for every scheme, so the condition for a report to the operator before shipping was not met. No cache was added and no row is skipped.
 
 The `paper2_bench` example, whose revocation case now attaches the real authenticator, ran to completion once in a release build after the wiring (1m09s, exit 0). No recorded result was updated.
+
+## What was decided
+
+* **One contract.** `RevocationAuthenticator` in `handfest-core` turns stored envelope fields and signature text into a verified value or a typed reason. `AnchorRevocationAuthenticator` in `handfest-anchors` adapts one selected verifier to it and never falls back to the default registry. The CLI, the engine and all three hosts use this adapter.
+* **One loader.** `SqliteLedger` authenticates every stored row, in sequence order, inside the transaction that uses the result: the decision, the early denial and `load_revocations`. It admits a result only if it is the row's own statement and proof, and if any attached evidence binds the row's exact envelope.
+* **A refusing default.** A `SqliteLedger` without an authenticator refuses once it holds a stored revocation. `with_revocation_authenticator` attaches one.
+* **Structural operations stay available and structural:** `list_stored_revocations`, `verify_integrity`, `audit_snapshot`, `audit_full_snapshot`, `track_record`, `list_receipts` and `verified_chain_hashes`. Their result asserts encoding, hashes and sequence, not that any signature is genuine.
+* **No trait signature changed.** The schema, the receipt format and the manifests are also unchanged.
+
+| Alternative | Why it was not chosen |
+| --- | --- |
+| Verify in each caller before the transaction | The rows could change between the check and the decision |
+| A verifier argument on each ledger method | It changes every trait signature and lets one call site forget it |
+| Default to the shipped registry | The ledger crate would depend on the anchors crate, and a caller with its own verifier would not notice the default |
+| Drop a bad row, or skip one that seems unrelated | It would hide a damaged history. The refusal names the record instead |
+| Remember which rows were already verified | A changed row could keep an old result, and the measured cost does not call for it |
+
+Every implementation of the two ledger traits in this repository was read. `AnchoredLedger` delegates to the ledger it wraps, and in shipped programs that is a `SqliteLedger`. In the tests, `CommitFailingLedger`, `ReadOnlySnapshotWrapper` and the `RecordingLedger` of `round11_tests.rs` wrap a `SqliteLedger`. The `RecordingLedger` of `denial_receipt_tests.rs`, `InMemoryLedger` and `FailingDenialLedger` hold no stored revocation. The compiler does not enforce the duty on a new backend. The `ReceiptLedger` documentation states it.
+
+## Proof
+
+Commands: `cargo test --locked --all-features -p <crate> --test <file>`, and `cargo test --locked -p handfest-ledger --lib sqlite` for the unit tests. File names stand for these:
+
+| Short name | File |
+| --- | --- |
+| core | `handfest-core/tests/hf903_revocation_auth_tests.rs` |
+| anchors | `handfest-anchors/tests/hf903_authenticator_tests.rs` |
+| ledger | `handfest-ledger/tests/hf903_authentication_tests.rs` |
+| sqlite | `handfest-ledger/src/sqlite_tests.rs` |
+| engine | `handfest-pep/tests/hf903_engine_tests.rs` |
+| cli | `handfest-cli/tests/hf903_revocation_cli_tests.rs` |
+| classifier | `handfest-cli/src/hf903_classifier_tests.rs` |
+| mcp, http, exec | `handfest-<name>/tests/hf903_<name>_tests.rs` |
+| mcp proxy | `handfest-mcp/tests/revocation_mcp_tests.rs`, module `supplied_verifier` |
+
+### Acceptance criteria
+
+| Criterion of the story | Proof |
+| --- | --- |
+| Explicit inputs | cli `default_registry_refuses_the_same_fault_in_a_file_and_in_a_stored_row`; engine `supplied_verifier_alone_decides_file_and_stored_revocations`; the startup file cases of `structural_failure_and_invalid_startup_target_keep_their_own_refusals` in mcp, http and exec |
+| Persisted inputs | cli `genuine_stored_revocation_denies_check_again_after_reopening_and_charges_nothing`, `genuine_unrelated_rows_permit_and_charge_check`, `check_refuses_each_bad_row_by_name_without_receipt_or_charge`; the genuine and `each_bad_row_*` tests of mcp, http and exec |
+| Custom verifiers | anchors `a_supplied_verifier_decides_although_the_default_registry_accepts`; engine `supplied_verifier_alone_decides_file_and_stored_revocations`, `unattached_ledger_with_a_stored_row_has_no_authenticator`; mcp proxy, both tests |
+| Transaction consistency | sqlite `record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit`, `decision_uses_exactly_the_revocation_committed_while_it_waited`, `load_revocations_returns_exactly_the_revocation_committed_while_it_waited`; ledger `each_kind_authenticates_exactly_the_stored_rows_in_sequence` |
+| Structural checks distinct from authenticated results | cli `structural_reads_accept_the_ledger_that_check_verify_and_audit_name_as_bad`; ledger `a_refusing_authenticator_stops_a_ledger_that_structural_audit_accepts` |
+
+### Review observations
+
+| Review line | Result | Proof |
+| --- | --- | --- |
+| A7, C4: stored signatures are not checked at enforcement | Closed | The persisted-input rows above |
+| A11: checked rows and used rows can differ | Closed | The transaction rows above |
+| A15: an invalid signed target | Closed | engine `authentication_invalid_target_and_structural_failures_keep_their_own_types`; the startup case in mcp, http and exec |
+| A19: typed discovery errors | Closed | mcp `each_bad_row_ends_the_program_at_every_enforcing_request` covers `tools/list` |
+| A27: ordinary output failure | Closed | cli `revoke_refuses_an_altered_mandate_and_an_unwritable_output_before_recording` |
+| A31: verifier selection | Closed | The custom-verifier row above. HF-902 closed the encoding part. |
+| A35: flag and target controls | Closed | cli `revoke_refuses_each_flag_fault_before_recording`; the invalid-target proof of A15 |
+| C9, and the elapsed-time reviews `d5df2cad` and `0e954a01` | Closed | The timed wait is gone. The concurrent test now waits for observed lock contention, and every wait ends after at most 5 s. |
+| Init line of review `04c55403` | Closed | cli `init_accepts_an_existing_ledger_with_a_genuine_stored_revocation`, `verify_audit_and_init_refuse_each_bad_row_and_leave_the_ledger_unchanged` |
+| Transport snapshot group (`4a01C2`, `2cadA12`, `2cadC2`, `2cadC3`, `7a14A18`, `7a14C7`, `5e66C5`, `9386A12`) | Closed | The three concurrent tests. The authenticator is given exactly the row that was committed while the worker waited. |
+
+### Revoke flag rules
+
+| Rule | Test |
+| --- | --- |
+| `--witness` needs `--ledger` | `default_witness_none_creates_no_sidecar_and_verify_witness_fails_closed_when_missing` in `witness_cli_tests.rs` |
+| `--witness ots` needs the feature | `ots_witness_flags_fail_closed_when_feature_not_compiled` |
+| `--out` must not be the ledger or a sidecar | `cli_revoke_refuses_absent_ledger_and_sidecar_out_paths_before_any_write` in `revocation_cli_tests.rs`, and the alias tests of `witness_cli_tests.rs` |
+| `--by-kind` spelling | `hf902_by_kind_refuses_noncanonical_actor_kinds` |
+| One target, one signer, dependent signer flags, `--effective`, the validity window, malformed targets | No earlier test was found. Added: cli `revoke_refuses_each_flag_fault_before_recording` |
+
+### Proof that was already on the base
+
+The `duplicate_cutoffs` modules (ledger, CLI and MCP) and `hf107_cli_cutoffs_*` already proved the HF-102 rule for both source orders and the HF-107 flags and binding. They are kept with their assertions. Where a test ledger now needs an authenticator, only its construction changed.
+
+### The new tests on the prepared revision
+
+The four program test files were copied to a disposable copy of `cd47725c` and run with all features and their own target directory. The refusals failed because the old programs decided on the bad row. Everything else passed.
+
+| File | Failed there | Outcome of the first bad row | Passed there |
+| --- | --- | --- | --- |
+| cli | `check_refuses_each_bad_row_by_name_without_receipt_or_charge` | Permitted, before the cutoff of the forged row | The three genuine-revocation tests, the init test, both `revoke` tests, `verify_audit_and_init_refuse_*` and `witnessed_check_permits_*` |
+| cli | `default_registry_refuses_the_same_fault_in_a_file_and_in_a_stored_row`, `structural_reads_accept_*`, `witnessed_check_refuses_*` | Denied by the forged row | |
+| mcp | `each_bad_row_ends_the_program_at_every_enforcing_request`, `restart_over_a_bad_ledger_*` | Denied by the forged row | 3 tests |
+| http | `each_bad_row_answers_500_and_ends_the_program_before_any_effect`, `restart_over_a_bad_ledger_*` | Denied by the forged row | 3 tests |
+| exec | `each_bad_row_ends_mapped_and_unmapped_commands_before_any_effect` | Denied by the forged row | 3 tests |
+
+Limitation: each of these tests stops at its first wrong outcome. For discovery and for the other three kinds of bad row, the failure on the old revision was not observed separately.
+
+### Controls
+
+Each control changed one thing in a disposable copy with its own target directory. The run covered every HF-903 test and `revocation_mcp_tests.rs`: 61 tests, with temporary files in memory. All 61 passed before the change and again after it was undone. Every control compiled.
+
+| Change | Tests that failed | The named test |
+| --- | ---: | --- |
+| Authentication skipped in the loader | 19 | cli `check_refuses_each_bad_row_by_name_without_receipt_or_charge` |
+| A failing row dropped, loading continued | 22 | ledger `the_first_bad_row_is_named_and_recording_a_genuine_one_does_not_unblock` |
+| Statement and proof comparison removed | 1 | ledger `a_result_that_differs_from_the_row_in_any_field_is_a_mismatch` |
+| Attached-evidence binding check removed | 1 | engine `value_of_another_envelope_with_the_same_statement_and_proof_is_a_mismatch` |
+| `check` without the authenticator | 7 | cli `genuine_unrelated_rows_permit_and_charge_check` |
+| MCP without it | 4 | mcp `genuine_unrelated_rows_let_calls_through_and_charge_them` |
+| HTTP without it | 4 | http `genuine_unrelated_rows_let_requests_through_and_charge_them` |
+| exec without it | 3 | exec `genuine_unrelated_rows_let_commands_run_and_charge_them` |
+| Stored-signature call removed from `init` | 1 | cli `verify_audit_and_init_refuse_each_bad_row_and_leave_the_ledger_unchanged` |
+| Classifier arm moved to storage: ledger open, witness audit, audit open (three runs) | 1 each | classifier `hf903_classifier_codes_treat_failed_authentication_as_an_integrity_failure` |
+| Early denial reads the revocations before it takes the lock | 1 | sqlite `record_denial_with_revocations_is_atomic_against_concurrent_revocation_commit` |
+| `init` refuses any stored row | 2 | cli `init_accepts_an_existing_ledger_with_a_genuine_stored_revocation` |
+| `revoke` records before it writes `--out` | 1 | cli `revoke_refuses_an_altered_mandate_and_an_unwritable_output_before_recording` |
+| `revoke` trusts an unverified mandate | 1 | the same test |
+| `revoke` accepts an inverted window | 1 | cli `revoke_refuses_each_flag_fault_before_recording` |
+| Adapter uses the default registry, not the supplied verifier | 4 | engine `supplied_verifier_alone_decides_file_and_stored_revocations` |
+| Adapter changes a field | 21 | anchors `genuine_envelopes_give_the_result_and_evidence_of_direct_registry_verification` |
+| Snapshot keeps the first copy whatever its cutoff | 5 | engine `combined_snapshot_takes_the_earlier_cutoff_and_every_engine_entry_point_agrees` |
+| Row hash not compared | 4 | the structural case in engine, mcp, http and exec |
+| Structural fault ignored | 5 | ledger `a_structural_fault_in_a_later_row_is_reported_before_any_authentication` |
+| Empty ledger refused | 12 | ledger `a_ledger_without_rows_never_asks_the_authenticator` |
+| Absent authenticator gives another reason; its text changed; error source dropped (three runs) | 4, 2, 8 | core, one test each |
+
+Where the table shows more than one failure, the others exercise the same path. One further change, which reversed the order in which file and stored copies are merged, failed no test: with equal cutoffs the ruling is the same, and the retained copy is asserted on the snapshot itself.
+
+### The concurrent test under load
+
+The unit tests selected by `sqlite` ran 50 times in each of four shells at once, 200 runs of 37 tests, with temporary files in memory. All passed. In the read-before-lock control the failure was the missing revocation: the denial gave the fallback reason instead.
+
+### An unrelated failure seen once
+
+While another build was running, `concurrent_open_read_only_and_audit_snapshot_handles_transient_journals_without_false_integrity_errors` in `hardening_and_denial_tests.rs` failed once at `concurrent open_read_only must not return false Integrity error`. It passed in six runs of that file alone and in every later full run. The full error text was not captured. It concerns opening a ledger beside a writer, which HF-910 owns. The test was not changed.
+
+### Final gates
+
+Run on the finished change, with temporary files in memory. They say nothing about slow disks.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`, and with `--all-features` | passed |
+| `cargo test --workspace --locked --no-fail-fast` | 1,188 passed, 0 failed, 0 ignored |
+| `cargo test --workspace --all-features --locked --no-fail-fast` | 1,202 passed, 0 failed, 0 ignored |
+| All-feature inventory | 1,200 entries. None of the 1,145 starting entries is missing. |
+| `duplicate_cutoffs` | 12 passed |
+| `hf107_cli_cutoffs` | 7 passed |
+
+Changed production files stay within 800 lines and test files within 2,000. No manifest, lockfile or schema file changed.
+
+Line coverage from `cargo llvm-cov --workspace --all-features --locked` (0.9.1): `revocation_auth.rs` 18 of 18, `revocation_authenticator.rs` 35 of 35, `sqlite_rows.rs` 51 of 51, `revocations.rs` 360 of 364, `sqlite.rs` 549 of 557, CLI `revoke.rs` 388 of 439. In the loader, one branch was not reached: an authenticated record that the snapshot then refuses to insert. The structural read already applies the same check first.
+
+## Other stories
+
+Read with `git show` and `git grep` at the operator refs. No code was copied or merged. This checkout's `main` is `f49a673`, which is older than the prepared revision, so it cannot show whether a story has merged. No newer main was available. None of the three refs is contained in this branch.
+
+| Story and revision read | Places where authentication must be repeated |
+| --- | --- |
+| HF-108, `86442f6d` | `sqlite_eval.rs` `evaluate_in_transaction` (line 75), which serves decisions with and without a trust policy; `sqlite.rs` `load_revocations` (298) and early denial (420); the ledger types in `anchored_trust.rs`; the engine's trust-policy entry and its discovery (276); the MCP proxy with a trust policy; CLI `check.rs` (219, 227) and `witness.rs` (150); the three host `build_proxy` functions |
+| HF-110, `9b9a4bf8` | `write.rs` decision (69) and early denial (172); `sqlite.rs` `load_revocations` (336) and its shared read (350); `transition.rs`, whose caller-supplied `authenticate` check (123) must use this contract; CLI `transition.rs` (41) and `check`; its new error variants in the three classifiers. `reconcile.rs` stays structural. |
+| HF-910, `56b2c9db` | `sqlite_read.rs` `load_revocations` (93); `sqlite.rs` decision (246) and early denial (423). Its own busy handler `wait_for_lock` must be reconciled with the test's handler. Its read wait does not count verification time, so measure it again. |
+
+Recheck after a merge:
+
+* **HF-201:** whether it adds a decision or discovery path.
+* **HF-904:** overlap with installed guidance and plugin text.
+* **HF-907 and HF-911:** `docs/security-model.md`, `docs/status.md` and the approver crate. This story changed no approver file. Their fixes must stay intact.
+
+## Product brief rows that this story makes stale
+
+`docs/product-brief.md` was not edited. These lines need the next refresh: 71 (the open limit on stored signatures), 108 (the limit on the HF-102 row), 123 (stories that need the HF-903 correction), 206 (`HF-903 waits for it`, stale before this story), 207 (HF-903 delivery state), 229 (integrations not delivered), and the source line references on 43, 320 and 326 and in the capability rows for the ledger, the hosts and the CLI.

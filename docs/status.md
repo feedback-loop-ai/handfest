@@ -57,6 +57,7 @@ This inventory covers the nine-crate workspace at `0be4a67`. The [product brief]
 
 | Capability | Status | Notes |
 | --- | --- | --- |
+| Stored revocations authenticated at enforcement (HF-903) | **Working today** | Every decision, early denial and `load_revocations` authenticates every stored row in its own transaction. The shipped programs use the default registry. Library callers attach a verifier, or the ledger refuses. `list_stored_revocations` and library audits stay structural. [Reference](reference/revocation-authentication.md) |
 | `HANDFEST REVOKE v1` (mandate & key kill switch) | **Working today** | Canonical WYSIWYS grammar, `handfest-v1-revoke\0` domain separation, cascading evaluation |
 | SQLite atomic quotas & hash chain | **Working today** | A decision, a verified revocation insert and each pre-gate denial commit in separate exclusive transactions. Persisted receipts are version 1. `DELETE` rollback journal, normalized DDL check, `PRAGMA integrity_check`, `sqlite_sequence` guard |
 | `CheckpointWitness` & `AnchoredLedger<L, W>` | **Working today** | Opt-in privacy-preserving public digest checkpoints (`<ledger>.checkpoints.jsonl`) |
