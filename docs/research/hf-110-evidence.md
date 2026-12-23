@@ -465,7 +465,7 @@ c=sqlite3.connect(f,isolation_level=None); c.execute('PRAGMA journal_mode=DELETE
 
 ## Delivery on `d02429f`
 
-What follows was run in the resumed delivery. The evidence revision is `9adb0e1c0f82ee64a27515688d724f4acc45acd2`: the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. `rustc 1.98.0`, Linux, rusqlite 0.41.1 with SQLite 3.54.1.
+What follows was run in the resumed delivery. The evidence revision is `d09db6112ace9ca8755368554b4009ff47966bd7`: the last commit that changes anything under `crates`, the manifests, the lock file or `scripts`. `rustc 1.98.0`, Linux, rusqlite 0.41.1 with SQLite 3.54.1.
 
 ### Gates
 
@@ -473,14 +473,16 @@ What follows was run in the resumed delivery. The evidence revision is `9adb0e1c
 | --- | --- |
 | `cargo fmt --all -- --check` | Clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings`, also with `--all-features` | Clean |
-| `cargo test --workspace --locked`, files in memory | 1278 passed, 0 failed |
-| The same with `--all-features`, files in memory | 1292 passed, 0 failed |
-| The same with default features, files on disk | 1278 passed, 0 failed (ext4) |
+| `cargo test --workspace --locked`, files in memory | 1281 passed, 0 failed |
+| The same with `--all-features`, files in memory | 1296 passed, 0 failed |
+| The same with default features, files on disk | **Not complete at this revision.** 934 passed and 48 failed before the run ended (`exit 124` under a 60-second limit). The failures are in approver and CLI identity suites; at least 13 messages say the socket path in the scratch folder exceeds `SUN_LEN`, the rest were not examined. The new default-feature cases passed on disk. At `9adb0e1`, with a shorter path: 1278 passed, 0 failed (ext4) |
 | `plugins/tests/test-hooks.sh` | All 34 passed |
 | `scripts/test-packaging.sh` | **Not complete.** It exits 2 after its last printed PASS. An untouched copy of `d02429f` also exits 2. The cause was not established. Owner: packaging (HF-111). |
 | `scripts/check-hf110-prior-program.py` | Exit 0 |
 
 Passed counts include the results that child processes print. The gate keeps temporary test files in memory, so passing runs say nothing about slow disks, which HF-910 owns.
+
+The evidence revision adds four tests to `9adb0e1` and changes no production code. The plugin hooks, packaging, prior-program, race and coverage results below and above were taken at `9adb0e1` or before and were not repeated.
 
 ### Failures seen on the way
 
@@ -719,19 +721,20 @@ Reasons, by kind:
 - **Refusals that an earlier check makes unreachable:** `gate/evaluation.rs` 94 to 98, `predicate.rs` 139 to 141, `quota.rs` 78 to 80, `history.rs` 186 to 188 and `anchored.rs` 511 to 514.
 - **Run only by a child that aborts, or at compile time:** `log_files.rs` 359 to 375 and `schema.rs` 117 to 137.
 - **Hooks that do nothing without a witness:** `sqlite.rs` 314 and 330 and `write.rs` 194.
-- **Not proven, a gap of T057:** `repair.rs` 103 to 114, the text of the refusals for two staged files and for a taken set-aside name, and `staged.rs` 264 to 268, the codes of the other staged states on the command line.
+- **Closed after the coverage run:** `repair.rs` 103 to 114 and `staged.rs` 264 to 268 are now reached by `refusal_messages_are_exact` and `audit_names_every_staged_state`. The table was not measured again.
 - **Not examined line by line:** `ots.rs`, `preflight.rs` and `preflight_open.rs`, which this story does not change, and the remaining single lines.
 
 ### Not covered
 
 A change of a file's owner between accounts, a real failure to set a file's mode, access lists on macOS, NFSv4 and other network or stacked filesystems, mandatory access control labels, behavior across power loss, a real OpenTimestamps confirmation, and Windows. The gate classes `InvalidMandate`, `InvalidSumLimit` and `PreGate` cannot be reached through the evaluator, and `CallCounterOverflow`, `NegativePriorSum` and `InvalidTime` were not reached through the ledger. Carried amounts are not shown to be correct by anything here.
 
-### Open tasks
+### Last cases
 
-- **T030 (SC-003).** Counter overflow is proven only on the computation in `quotas.rs`, not as a forced failure of a whole write.
-- **T057 (SC-019, SC-020).** The command-line suite does not assert the exact text of each `invalid_staged_record` message, nor each staged state in the audit report.
-- **T071 (SC-022).** The lost-record line of `check` and `revoke` is asserted in unit tests. No witnessed run of the two commands against a lost record asserts it.
-- **T049.** Stays open with those three and with the packaging result above.
+`counter_overflow_leaves_the_prior_state` (T030), `refusal_messages_are_exact` and `audit_names_every_staged_state` (T057) and `witnessed_check_and_revoke_name_a_lost_record` (T071) were added last. Eleven mutations were applied to them: a wrapping counter conversion, one changed word in each of the six repair messages, three swapped staged-state codes and one changed word in the lost-record line. Each failed its test.
+
+### Open task
+
+- **T049.** The mutation row that fills v1 evidence or charges was not applied, because the code has no way to set them. Some uncovered lines have no reason of their own, as listed under coverage. The packaging test exits 2 for a cause that was not established.
 
 ## Base test names
 
