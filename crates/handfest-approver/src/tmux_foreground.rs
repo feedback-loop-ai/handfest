@@ -596,12 +596,15 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use rustix::fs::{flock, FlockOperation};
 
     use super::*;
     use crate::tests::{
         answer_in_time, failed, failed_with_residue, faultless, watched_family, Due, Raise,
-        CANCELLED, DISMISS, END_LEASE, EXPIRE, EXPIRED, WORKER_STAGED,
+        CANCELLED, DISMISS, EXPIRE, EXPIRED, WORKER_STAGED,
     };
 
     const PROPOSAL_STAGED: Due = |paths| {
@@ -672,13 +675,35 @@ mod tests {
 
     #[test]
     fn tmux_foreground_rechecks_its_lease_behind_the_proposal() {
-        // The second sample behind the installation is the reply. No permit follows it any more.
-        let samples = AtomicUsize::new(0);
-        let is_replying = move |paths: &AttemptPaths| {
-            let is_installed = paths.role(Role::Foreground).join(RESULT_FILE).exists();
-            is_installed && samples.fetch_add(1, Ordering::SeqCst) == 1
-        };
-        let family = watched_family("handfest-job-files", is_replying, END_LEASE);
+        let mut family = watched_family("", |_| false, DISMISS);
+        let installed = family.attempt.paths.role(Role::Foreground);
+        let installed = installed.join(RESULT_FILE);
+        let lease = family.attempt.lease.try_clone().unwrap();
+        let (replies, ended) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let waited = AtomicUsize::new(0);
+        let clock = family.attempt.clock.clone();
+        family.attempt.clock = clock.watched(move |thread| match thread {
+            // The second sample behind the installation is the reply. No permit follows it.
+            "handfest-job-files" => {
+                if installed.exists() && replies.fetch_add(1, Ordering::SeqCst) == 1 {
+                    flock(&lease, FlockOperation::Unlock).unwrap();
+                    ended.store(true, Ordering::SeqCst);
+                }
+            }
+            // The regular probe stays outstanding until the job had time to take that reply.
+            "handfest-lease" => {
+                let started = Instant::now();
+                while ended.load(Ordering::SeqCst) && waited.load(Ordering::SeqCst) < 600 {
+                    if started.elapsed() > CLEANUP_GRACE * 40 {
+                        break;
+                    }
+                    std::thread::sleep(CLEANUP_GRACE / 250);
+                }
+            }
+            _ => {
+                waited.fetch_add(usize::from(ended.load(Ordering::SeqCst)), Ordering::SeqCst);
+            }
+        });
         let typing = answer_in_time(&family, b"no\r");
         assert_eq!(family.run(faultless()), failed(CANCELLED));
         typing.join().unwrap();

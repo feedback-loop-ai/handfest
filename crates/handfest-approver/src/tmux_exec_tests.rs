@@ -308,7 +308,7 @@ fn private_directory(path: &Path) {
 pub(super) struct Attempt {
     _base: tempfile::TempDir,
     pub(super) paths: AttemptPaths,
-    clock: Clock,
+    pub(super) clock: Clock,
     limit: Tick,
     pub(super) lease: File,
 }
@@ -1553,8 +1553,7 @@ pub(super) type Raise = fn(&Watched);
 
 pub(super) const EXPIRE: Raise = |watched| watched.clock.advance_to(watched.limit.ns());
 pub(super) const DISMISS: Raise = |watched| watched.cancelled.store(true, Ordering::SeqCst);
-pub(super) const END_LEASE: Raise =
-    |watched| flock(&watched.lease, FlockOperation::Unlock).unwrap();
+const END_LEASE: Raise = |watched| flock(&watched.lease, FlockOperation::Unlock).unwrap();
 const PANIC: Raise = |_| panic!("fixture panic");
 
 /// Family that raises `event` once, at the first sample of `thread` at which `is_due` holds.
