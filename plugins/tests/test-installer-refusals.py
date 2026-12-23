@@ -193,6 +193,17 @@ def test_preflight_refusals(base) -> None:
     os.link(peer_file, hl_h / "policy-map.json")
     done = run_installer(str(fhome_r), args=["--handfest-home", str(hl_h)])
     assert (done.returncode, done.stderr) == (1, b"error: destination must have link count 1\n") and os.listdir(hl_h) == ["policy-map.json"]
+    # Every file that the installer may write or must keep is checked before the first write
+    for leaf in ("policy-map.json", "profile.json", "hooks/pre-tool-use.sh", *(f"templates/{name}" for name in (
+            "policy-map.example.json", "trust-policy.example.json", "agy-mcp.json", "claude-mcp.json", "claude-settings.json", "codex-config.toml",
+            "dsh-mcp.json", "handfest-approver.service"))):
+        linked = base / "bad-leaf" / leaf
+        linked.parent.mkdir(parents=True, exist_ok=True)
+        linked.symlink_to(peer_file)
+        before, done = snapshot_tree(base), run_installer(str(fhome_r), args=["--handfest-home", str(base / "bad-leaf")])
+        assert (done.returncode, done.stdout, done.stderr) == (1, b"", b"error: destination must not be a symbolic link\n"), (leaf, done)
+        assert snapshot_tree(base) == before, leaf
+        linked.unlink()
     assert snapshot_tree(peer) == snap_peer
 
     # Aliased skill parent trials (Claude+Codex, Agy+Codex, ancestor above absent dir)
