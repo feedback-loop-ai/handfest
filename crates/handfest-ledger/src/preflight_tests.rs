@@ -1720,3 +1720,18 @@ fn interrupted_journal_header_read_is_resumed_and_another_read_error_is_integrit
     );
     assert_eq!(reads, 1);
 }
+
+#[test]
+fn descriptor_check_refuses_no_answer_while_a_descriptor_is_free() {
+    use crate::preflight_open::{require_free_descriptor, NULL_DEVICE};
+
+    let dir = TempDir::new().unwrap();
+    let journal = Path::new("checked.sqlite-journal");
+    let absent = dir.path().join("absent");
+    let under_a_file = write_valid_header_file(&dir.path().join("file")).join("child");
+    for null_device in [Path::new(NULL_DEVICE), &absent, &under_a_file] {
+        let checked = require_free_descriptor(journal, null_device);
+        assert!(checked.is_ok(), "{}: {checked:?}", null_device.display());
+    }
+    assert!(File::open(NULL_DEVICE).is_ok(), "the device must exist");
+}

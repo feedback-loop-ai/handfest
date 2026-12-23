@@ -138,6 +138,25 @@ pub(crate) fn is_descriptor_shortage(err: &io::Error) -> bool {
     }
 }
 
+/// A file that every platform can open and whose close drops no ledger's lock.
+pub(crate) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// Refuses an answer about `journal` that a shortage of file descriptors may have caused, by opening
+/// `null_device`. A new open file also meets the system-wide limit. Any other failure to open the
+/// device says nothing about the journal, so it refuses nothing.
+pub(crate) fn require_free_descriptor(
+    journal: &Path,
+    null_device: &Path,
+) -> Result<(), crate::LedgerError> {
+    match File::open(null_device) {
+        Err(err) if is_descriptor_shortage(&err) => Err(crate::LedgerError::Storage(format!(
+            "no file descriptor is free to open rollback journal '{}': {err}",
+            journal.display()
+        ))),
+        Ok(_) | Err(_) => Ok(()),
+    }
+}
+
 pub(crate) const HAS_UNIX_O_NOFOLLOW: bool = {
     #[cfg(unix)]
     {

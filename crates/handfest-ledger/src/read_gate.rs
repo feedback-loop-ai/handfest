@@ -12,6 +12,7 @@ use rusqlite::{ffi, Connection, ErrorCode, OptionalExtension, Transaction};
 use crate::preflight::{
     append_suffix, probe_rollback_journal, JournalProbe, JournalStamp, ReadCaller,
 };
+use crate::preflight_open::{require_free_descriptor, NULL_DEVICE};
 use crate::writer_lock::{LockSource, WriterLock};
 use crate::LedgerError;
 
@@ -21,6 +22,9 @@ const WRITER_WAIT: Duration = Duration::from_secs(5);
 const RECOVERY_GRACE: Duration = Duration::from_millis(500);
 /// Short enough to meet the gaps between back-to-back writer transactions.
 const POLL_INTERVAL: Duration = Duration::from_micros(50);
+/// Shortest time between the starts of two lookups of one call. A lookup can stall under load, so the
+/// passes in between ask SQLite only.
+const LOOKUP_SPACING: Duration = Duration::from_millis(1);
 
 /// Admits the reads of one read-only handle.
 pub(crate) struct ReadGate {
@@ -43,31 +47,119 @@ enum Pass<T> {
     CleanBusy,
     CleanRollback,
     HotBusy,
+    /// The journal is hot, and the call's last lookup is too recent for another. `granted` says
+    /// whether SQLite granted SHARED, here and in [`Pass::Unheld`].
+    Unasked {
+        stamp: JournalStamp,
+        granted: bool,
+    },
     /// A writer is listed and SQLite granted SHARED.
     ListedShared(T),
     ListedRollback,
-    /// SQLite granted SHARED, but a writer can be neither listed nor ruled out.
-    UnprovenShared(T),
+    /// SQLite granted SHARED, but `answer` neither lists a writer nor rules one out.
+    UnprovenShared {
+        tx: T,
+        stamp: JournalStamp,
+        answer: WriterLock,
+    },
     /// No writer is listed, and SQLite requires a rollback or the evidence rules a writer out.
     /// `after` is the journal as probed again after the lookup.
     Unheld {
         before: JournalStamp,
         after: JournalProbe,
+        granted: bool,
+        answer: WriterLock,
     },
 }
 
-/// The journal that every pass since `since` found abandoned.
+impl<T> Pass<T> {
+    /// The answer of this pass's lookup, if it made one.
+    fn answer(&self) -> Option<WriterLock> {
+        match self {
+            Self::CleanShared(_)
+            | Self::CleanBusy
+            | Self::CleanRollback
+            | Self::HotBusy
+            | Self::Unasked { .. } => None,
+            Self::ListedShared(_) | Self::ListedRollback => Some(WriterLock::Held),
+            Self::UnprovenShared { answer, .. } | Self::Unheld { answer, .. } => Some(*answer),
+        }
+    }
+}
+
+/// What the lookups of one call have shown so far. It only moves towards [`Shown::Absence`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Nothing,
+    /// Only misses of the reader's own lock have counted, the first one at this instant.
+    MissedSince(Instant),
+    /// A writer was listed.
+    Writer,
+    /// One lookup proved that no writer existed, so this host can prove it.
+    Absence,
+}
+
+impl Shown {
+    fn after(self, answer: Option<WriterLock>, now: Instant) -> Self {
+        match answer {
+            Some(WriterLock::Absent) => Self::Absence,
+            Some(WriterLock::Held) if self != Self::Absence => Self::Writer,
+            Some(WriterLock::OwnLockMissed) if self == Self::Nothing => Self::MissedSince(now),
+            Some(
+                WriterLock::Held
+                | WriterLock::OwnLockMissed
+                | WriterLock::Unprovable
+                | WriterLock::NoReadLock,
+            )
+            | None => self,
+        }
+    }
+
+    /// Whether an open reader may read past a hot journal whose writer `answer` left open: only
+    /// where the evidence is permanently unavailable. Either the environment rules out a proof and
+    /// none was ever made, or the own lock has been missed for the whole grace with nothing else
+    /// shown. A single miss is no such evidence.
+    fn admits_reader(self, answer: WriterLock, now: Instant) -> bool {
+        match answer {
+            WriterLock::Unprovable => self != Self::Absence,
+            WriterLock::OwnLockMissed => {
+                matches!(self, Self::MissedSince(since) if now.duration_since(since) >= RECOVERY_GRACE)
+            }
+            WriterLock::NoReadLock | WriterLock::Held | WriterLock::Absent => false,
+        }
+    }
+}
+
+/// A journal that looked abandoned at `since`, with nothing against it on any pass after that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecoveryRecord {
     stamp: JournalStamp,
     since: Instant,
 }
 
+/// What a call carries from one pass to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Progress {
+    shown: Shown,
+    record: Option<RecoveryRecord>,
+}
+
+impl Progress {
+    const START: Self = Self {
+        shown: Shown::Nothing,
+        record: None,
+    };
+
+    fn record_of(&self, stamp: JournalStamp) -> Option<RecoveryRecord> {
+        self.record.filter(|known| known.stamp == stamp)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Decision<T> {
     Accept(T),
     Refuse(Refusal),
-    Retry(Option<RecoveryRecord>),
+    Retry(Progress),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,13 +199,14 @@ impl ReadGate {
         mut lookup: impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<Transaction<'c>, LedgerError> {
         let deadline = Instant::now() + WRITER_WAIT;
-        let mut record = None;
+        let mut progress = Progress::START;
+        let mut last_lookup = None;
         loop {
-            let pass = self.observe(conn, caller, &mut lookup)?;
-            match decide(pass, caller, record, Instant::now(), deadline) {
+            let pass = self.observe(conn, caller, &mut last_lookup, &mut lookup)?;
+            match decide(pass, caller, progress, Instant::now(), deadline) {
                 Decision::Accept(tx) => return Ok(tx),
                 Decision::Refuse(refusal) => return Err(self.refusal_error(refusal)),
-                Decision::Retry(next) => record = next,
+                Decision::Retry(next) => progress = next,
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -123,34 +216,60 @@ impl ReadGate {
         &self,
         conn: &'c Connection,
         caller: ReadCaller,
+        last_lookup: &mut Option<Instant>,
         lookup: &mut impl FnMut(bool) -> Result<WriterLock, LedgerError>,
     ) -> Result<Pass<Transaction<'c>>, LedgerError> {
-        let probe = || probe_rollback_journal(&self.journal, caller);
-        Ok(match (probe()?, self.try_shared(conn, caller)?) {
-            (JournalProbe::Clean, SharedLock::Taken(tx)) => Pass::CleanShared(tx),
-            (JournalProbe::Clean, SharedLock::Busy) => Pass::CleanBusy,
-            (JournalProbe::Clean, SharedLock::RollbackRequired) => Pass::CleanRollback,
-            (JournalProbe::Hot(_), SharedLock::Busy) => Pass::HotBusy,
-            (JournalProbe::Hot(before), SharedLock::Taken(tx)) => match lookup(true)? {
-                WriterLock::Held => Pass::ListedShared(tx),
-                WriterLock::Unknown => Pass::UnprovenShared(tx),
-                WriterLock::Absent => Pass::Unheld {
-                    before,
-                    after: probe()?,
-                },
+        let probe = probe_rollback_journal(&self.journal, caller)?;
+        let (before, tx) = match (probe, self.try_shared(conn, caller)?) {
+            (JournalProbe::Clean, SharedLock::Taken(tx)) => return Ok(Pass::CleanShared(tx)),
+            (JournalProbe::Clean, SharedLock::Busy) => return Ok(Pass::CleanBusy),
+            (JournalProbe::Clean, SharedLock::RollbackRequired) => return Ok(Pass::CleanRollback),
+            (JournalProbe::Hot(_), SharedLock::Busy) => return Ok(Pass::HotBusy),
+            (JournalProbe::Hot(before), SharedLock::Taken(tx)) => (before, Some(tx)),
+            (JournalProbe::Hot(before), SharedLock::RollbackRequired) => (before, None),
+        };
+        let granted = tx.is_some();
+        let now = Instant::now();
+        if last_lookup.is_some_and(|last| now.duration_since(last) < LOOKUP_SPACING) {
+            return Ok(Pass::Unasked {
+                stamp: before,
+                granted,
+            });
+        }
+        *last_lookup = Some(now);
+        let answer = lookup(granted)?;
+        Ok(match (answer, tx) {
+            (WriterLock::Held, Some(tx)) => Pass::ListedShared(tx),
+            (WriterLock::Held, None) => Pass::ListedRollback,
+            (
+                WriterLock::Unprovable | WriterLock::OwnLockMissed | WriterLock::NoReadLock,
+                Some(tx),
+            ) => Pass::UnprovenShared {
+                tx,
+                stamp: before,
+                answer,
             },
-            (JournalProbe::Hot(before), SharedLock::RollbackRequired) => match lookup(false)? {
-                WriterLock::Held => Pass::ListedRollback,
-                WriterLock::Unknown | WriterLock::Absent => Pass::Unheld {
-                    before,
-                    after: probe()?,
-                },
+            (WriterLock::Absent, Some(_))
+            | (
+                WriterLock::Absent
+                | WriterLock::Unprovable
+                | WriterLock::OwnLockMissed
+                | WriterLock::NoReadLock,
+                None,
+            ) => Pass::Unheld {
+                before,
+                after: probe_rollback_journal(&self.journal, caller)?,
+                granted,
+                answer,
             },
         })
     }
 
     /// Starts a deferred transaction and takes SHARED with its first read. A new open also checks
     /// the journal mode, before it reads the schema.
+    ///
+    /// SQLite requires a rollback also when it has no descriptor left to look at the journal with, so
+    /// that answer counts only once a descriptor can be opened.
     fn try_shared<'c>(
         &self,
         conn: &'c Connection,
@@ -177,7 +296,10 @@ impl ReadGate {
         Ok(match shared_lock(read)? {
             SharedLock::Taken(_) => SharedLock::Taken(tx),
             SharedLock::Busy => SharedLock::Busy,
-            SharedLock::RollbackRequired => SharedLock::RollbackRequired,
+            SharedLock::RollbackRequired => {
+                require_free_descriptor(&self.journal, Path::new(NULL_DEVICE))?;
+                SharedLock::RollbackRequired
+            }
         })
     }
 
@@ -217,37 +339,70 @@ fn shared_lock<T>(read: rusqlite::Result<T>) -> Result<SharedLock<T>, LedgerErro
 }
 
 /// Decides one pass. A transaction that is not accepted rolls back here, when it drops.
+///
+/// Recovery is reported only for a journal that this pass, too, found without a writer. At the
+/// deadline SQLite's answer on this pass names the result: it still refuses the read, or it grants
+/// it and only the writer is not established.
 fn decide<T>(
     pass: Pass<T>,
     caller: ReadCaller,
-    record: Option<RecoveryRecord>,
+    progress: Progress,
     now: Instant,
     deadline: Instant,
 ) -> Decision<T> {
-    let (abandoned, at_deadline) = match (pass, caller) {
-        (Pass::CleanShared(tx) | Pass::ListedShared(tx), _)
-        | (Pass::UnprovenShared(tx), ReadCaller::Reader) => return Decision::Accept(tx),
-        (Pass::UnprovenShared(_), ReadCaller::Open) => (None, Refusal::WriterNotEstablished),
-        (Pass::Unheld { before, after }, _) => (
-            (after == JournalProbe::Hot(before)).then_some(before),
-            Refusal::Busy,
-        ),
-        (Pass::CleanBusy | Pass::CleanRollback | Pass::HotBusy | Pass::ListedRollback, _) => {
-            (None, Refusal::Busy)
+    let shown = progress.shown.after(pass.answer(), now);
+    // A granted read contradicts a record that rests on SQLite's rollback answer alone. A proof of
+    // absence outlasts a lookup that shows nothing.
+    let kept = |stamp| {
+        progress
+            .record_of(stamp)
+            .filter(|_| shown == Shown::Absence)
+    };
+    let (record, granted) = match pass {
+        Pass::CleanShared(tx) | Pass::ListedShared(tx) => return Decision::Accept(tx),
+        Pass::UnprovenShared { tx, stamp, answer } => {
+            if caller == ReadCaller::Reader && shown.admits_reader(answer, now) {
+                return Decision::Accept(tx);
+            }
+            (kept(stamp), true)
+        }
+        Pass::Unasked {
+            stamp,
+            granted: true,
+        } => (kept(stamp), true),
+        Pass::Unasked {
+            stamp,
+            granted: false,
+        } => (progress.record_of(stamp), false),
+        Pass::Unheld {
+            before,
+            after,
+            granted,
+            ..
+        } => {
+            let record = (after == JournalProbe::Hot(before)).then(|| {
+                let fresh = RecoveryRecord {
+                    stamp: before,
+                    since: now,
+                };
+                progress.record_of(before).unwrap_or(fresh)
+            });
+            if record.is_some_and(|known| now.duration_since(known.since) >= RECOVERY_GRACE) {
+                return Decision::Refuse(Refusal::RecoveryRequired);
+            }
+            (record, granted)
+        }
+        Pass::CleanBusy | Pass::CleanRollback | Pass::HotBusy | Pass::ListedRollback => {
+            (None, false)
         }
     };
-    let record = abandoned.map(|stamp| {
-        record
-            .filter(|known| known.stamp == stamp)
-            .unwrap_or(RecoveryRecord { stamp, since: now })
-    });
-    if record.is_some_and(|known| now.duration_since(known.since) >= RECOVERY_GRACE) {
-        return Decision::Refuse(Refusal::RecoveryRequired);
+    if now < deadline {
+        Decision::Retry(Progress { shown, record })
+    } else if granted {
+        Decision::Refuse(Refusal::WriterNotEstablished)
+    } else {
+        Decision::Refuse(Refusal::Busy)
     }
-    if now >= deadline {
-        return Decision::Refuse(at_deadline);
-    }
-    Decision::Retry(record)
 }
 
 #[cfg(test)]

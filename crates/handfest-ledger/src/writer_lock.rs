@@ -15,13 +15,22 @@ use crate::LedgerError;
     not(any(test, target_os = "linux")),
     expect(
         dead_code,
-        reason = "only the Linux lock table can answer more than Unknown"
+        reason = "only the Linux lock table can answer more than Unprovable"
     )
 )]
 pub(crate) enum WriterLock {
+    /// A writer's lock is listed.
     Held,
+    /// No writer's lock is listed, and the same read proves that one would be.
     Absent,
-    Unknown,
+    /// This environment can never prove absence: no file identity, no table or namespace link, or
+    /// another PID namespace.
+    Unprovable,
+    /// Absence could be proven here, but no read listed the SHARED lock that the caller holds. One
+    /// such answer says nothing, because a read of a changing table can omit any entry.
+    OwnLockMissed,
+    /// Absence could be proven here, but the caller holds no SHARED lock that a read could list.
+    NoReadLock,
 }
 
 /// Where lock evidence is read from. `open_read_only` uses the system paths; only tests use others.
@@ -52,7 +61,7 @@ impl LockSource {
         shared_held: bool,
     ) -> Result<WriterLock, LedgerError> {
         let Some(file) = file else {
-            return Ok(WriterLock::Unknown);
+            return Ok(WriterLock::Unprovable);
         };
         table::lookup(self, file, shared_held)
     }
@@ -68,7 +77,7 @@ impl LockSource {
         _file: Option<(u64, u64)>,
         _shared_held: bool,
     ) -> Result<WriterLock, LedgerError> {
-        Ok(WriterLock::Unknown)
+        Ok(WriterLock::Unprovable)
     }
 }
 
@@ -132,7 +141,7 @@ mod table {
         let own_pid = i64::from(std::process::id());
         for _ in 0..MAX_READS {
             let Some(table) = read_table()? else {
-                return Ok(WriterLock::Unknown);
+                return Ok(WriterLock::Unprovable);
             };
             let locks: Vec<Lock> = table
                 .lines()
@@ -146,7 +155,7 @@ mod table {
                 return Ok(WriterLock::Held);
             }
             if !sees_every_process {
-                return Ok(WriterLock::Unknown);
+                return Ok(WriterLock::Unprovable);
             }
             if locks.iter().any(|lock| {
                 lock.posix_pid == Some(own_pid) && !lock.write && lock.intersects(&SHARED_BYTES)
@@ -154,10 +163,10 @@ mod table {
                 return Ok(WriterLock::Absent);
             }
             if !shared_held {
-                return Ok(WriterLock::Unknown);
+                return Ok(WriterLock::NoReadLock);
             }
         }
-        Ok(WriterLock::Unknown)
+        Ok(WriterLock::OwnLockMissed)
     }
 
     /// One granted byte-range lock.
@@ -286,7 +295,8 @@ mod tests {
     fn absence_needs_the_initial_namespace_and_the_own_shared_lock() {
         let own = own_lock();
         assert_eq!(classify(true, &[&own]), (WriterLock::Absent, 1));
-        assert_eq!(classify(false, &[&own]), (WriterLock::Unknown, 1));
+        assert_eq!(classify(false, &[&own]), (WriterLock::Unprovable, 1));
+        assert_eq!(classify(false, &[""]), (WriterLock::Unprovable, 1));
         for (label, table) in [
             ("no entry", String::new()),
             ("another device", own.replace("fd:103:", "fd:104:")),
@@ -303,7 +313,7 @@ mod tests {
         ] {
             assert_eq!(
                 classify(true, &[&table]),
-                (WriterLock::Unknown, 3),
+                (WriterLock::OwnLockMissed, 3),
                 "{label}"
             );
         }
@@ -320,7 +330,7 @@ mod tests {
             reads += 1;
             Ok(Some(String::new()))
         });
-        assert_eq!((answer.unwrap(), reads), (WriterLock::Unknown, 1));
+        assert_eq!((answer.unwrap(), reads), (WriterLock::NoReadLock, 1));
     }
 
     /// Evidence files in `dir`: a namespace link and a table listing the own lock.
@@ -335,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_unreadable_evidence_is_unknown_and_other_errors_are_storage() {
+    fn missing_or_unreadable_evidence_is_unprovable_and_other_errors_are_storage() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = TempDir::new().unwrap();
@@ -343,25 +353,28 @@ mod tests {
         let missing = dir.path().join("missing");
         let writer_of = |source: &LockSource| source.writer_of(Some(FILE), true);
         assert_eq!(writer_of(&proven).unwrap(), WriterLock::Absent);
-        assert_eq!(proven.writer_of(None, true).unwrap(), WriterLock::Unknown);
+        assert_eq!(
+            proven.writer_of(None, true).unwrap(),
+            WriterLock::Unprovable
+        );
 
         let no_table = LockSource {
             lock_table: missing.clone(),
             ..proven.clone()
         };
-        assert_eq!(writer_of(&no_table).unwrap(), WriterLock::Unknown);
+        assert_eq!(writer_of(&no_table).unwrap(), WriterLock::Unprovable);
         let no_link = LockSource {
             pid_namespace: missing,
             ..proven.clone()
         };
-        assert_eq!(writer_of(&no_link).unwrap(), WriterLock::Unknown);
+        assert_eq!(writer_of(&no_link).unwrap(), WriterLock::Unprovable);
 
         let other_namespace = LockSource {
             pid_namespace: dir.path().join("other"),
             ..proven.clone()
         };
         symlink("pid:[4026531837]", &other_namespace.pid_namespace).unwrap();
-        assert_eq!(writer_of(&other_namespace).unwrap(), WriterLock::Unknown);
+        assert_eq!(writer_of(&other_namespace).unwrap(), WriterLock::Unprovable);
 
         for source in [
             LockSource {
@@ -384,7 +397,7 @@ mod tests {
         std::fs::set_permissions(&proven.lock_table, std::fs::Permissions::from_mode(0o000))
             .unwrap();
         if std::fs::File::open(&proven.lock_table).is_err() {
-            assert_eq!(writer_of(&proven).unwrap(), WriterLock::Unknown);
+            assert_eq!(writer_of(&proven).unwrap(), WriterLock::Unprovable);
         } else {
             println!("skipped: this user can read a mode 000 file");
         }

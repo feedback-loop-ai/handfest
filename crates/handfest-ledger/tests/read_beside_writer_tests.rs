@@ -26,6 +26,8 @@ const WRITER_DB_ENV: &str = "HANDFEST_BESIDE_WRITER_DB";
 const WRITER_SQL_ENV: &str = "HANDFEST_BESIDE_WRITER_SQL";
 const WRITER_READY: &str = "HANDFEST_BESIDE_WRITER_READY";
 const WRITER_DONE: &str = "HANDFEST_BESIDE_WRITER_DONE";
+const SHORTAGE_DB_ENV: &str = "HANDFEST_BESIDE_WRITER_SHORTAGE_DB";
+const SHORTAGE_DONE: &str = "HANDFEST_BESIDE_WRITER_SHORTAGE_DONE";
 
 /// Uncommitted change whose journal header is written but not yet synced.
 const UNSYNCED_WRITE: &str = "BEGIN IMMEDIATE; INSERT INTO quota_calls VALUES ('uncommitted', 1);";
@@ -512,20 +514,25 @@ fn blocking_writer_that_releases_before_the_bound_is_waited_for() {
         for read in [&(|| open_and_audit(&db)) as &dyn Fn() -> _, &|| {
             audit(&reader)
         }] {
-            let mut writer = WriterProcess::start(&db, sql);
-            let (started, has_started) = std::sync::mpsc::channel();
-            let release = std::thread::spawn(move || {
-                has_started.recv().unwrap();
-                std::thread::sleep(HOLD);
-                writer.execute("ROLLBACK;");
+            // Without syncs the release does not wait for the disk. The locks and the journal are
+            // those of a writer that does sync.
+            let sql = format!("PRAGMA synchronous = OFF; {sql}");
+            let mut writer = WriterProcess::start(&db, &sql);
+            std::thread::scope(|scope| {
+                let (started, has_started) = std::sync::mpsc::channel();
+                let release = scope.spawn(move || {
+                    has_started.recv().unwrap();
+                    std::thread::sleep(HOLD);
+                    writer.execute("ROLLBACK;");
+                });
+                let observed = observe("blocking writer, released after 700 ms", &db, || {
+                    started.send(()).unwrap();
+                    read()
+                });
+                release.join().unwrap();
+                assert_snapshot(&observed, 1);
+                assert!(observed.elapsed >= HOLD, "the writer must have blocked");
             });
-            let observed = observe("blocking writer, released after 700 ms", &db, || {
-                started.send(()).unwrap();
-                read()
-            });
-            release.join().unwrap();
-            assert_snapshot(&observed, 1);
-            assert!(observed.elapsed >= HOLD, "the writer must have blocked");
         }
     }
 }
@@ -563,24 +570,27 @@ fn opens_and_audits_during_back_to_back_transactions_stay_consistent() {
     let dir = TempDir::new().unwrap();
     let db = seeded_ledger(&dir);
     let reader = SqliteLedger::open_read_only(&db).unwrap();
-    let (first_commit, committed) = std::sync::mpsc::channel();
     let writer_db = db.clone();
-    let writer = std::thread::spawn(move || {
-        let mut ledger = SqliteLedger::open_existing(&writer_db).unwrap();
-        for offset in 1..=TRANSACTIONS {
-            record_permit(&mut ledger, offset);
-            let _ = first_commit.send(());
+    // The scope joins the writer before the directory is removed, also when an assertion fails.
+    std::thread::scope(|scope| {
+        let (first_commit, committed) = std::sync::mpsc::channel();
+        let writer = scope.spawn(move || {
+            let mut ledger = SqliteLedger::open_existing(&writer_db).unwrap();
+            for offset in 1..=TRANSACTIONS {
+                record_permit(&mut ledger, offset);
+                let _ = first_commit.send(());
+            }
+        });
+        committed.recv().unwrap();
+        let mut last = 1;
+        while !writer.is_finished() {
+            for count in [open_and_audit(&db).unwrap(), audit(&reader).unwrap()] {
+                assert!(count >= last, "receipts went from {last} to {count}");
+                last = count;
+            }
         }
+        writer.join().unwrap();
     });
-    committed.recv().unwrap();
-    let mut last = 1;
-    while !writer.is_finished() {
-        for count in [open_and_audit(&db).unwrap(), audit(&reader).unwrap()] {
-            assert!(count >= last, "receipts went from {last} to {count}");
-            last = count;
-        }
-    }
-    writer.join().unwrap();
     assert_eq!(audit(&reader).unwrap(), 41);
 }
 
@@ -606,6 +616,95 @@ fn blocking_writer_with_a_journal_is_busy_at_open_and_on_an_open_reader() {
     assert_busy(&read);
     assert_eq!(audit(&reader).unwrap(), 1);
     assert_eq!(open_and_audit(&db).unwrap(), 1);
+}
+
+/// Child of the test below, in a process that may have 64 descriptors.
+#[test]
+fn descriptor_shortage_helper() {
+    let Some(db) = std::env::var_os(SHORTAGE_DB_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    let taken: Vec<_> = std::iter::from_fn(|| fs::File::open("/dev/null").ok()).collect();
+    assert!(!taken.is_empty());
+    let started = Instant::now();
+    let read = audit(&reader);
+    let opened = open_and_audit(&db);
+    let elapsed = started.elapsed();
+    drop(taken);
+    let expected = format!(
+        "cannot read non-empty rollback journal '{}': ",
+        journal_of(&db).display()
+    );
+    for (caller, res) in [("open reader", read), ("new open", opened)] {
+        assert!(
+            matches!(&res, Err(LedgerError::Storage(m)) if m.starts_with(&expected)),
+            "{caller}: expected Storage starting '{expected}', got: {res:?}"
+        );
+    }
+    assert!(elapsed < BOUND, "neither may wait, took {elapsed:?}");
+    assert_eq!(audit(&reader).unwrap(), 1);
+    println!("{SHORTAGE_DONE}");
+}
+
+#[test]
+fn descriptor_shortage_beside_a_live_writer_is_storage_at_open_and_on_an_open_reader() {
+    let dir = TempDir::new().unwrap();
+    let db = seeded_ledger(&dir);
+    let mut writer = WriterProcess::start(&db, UNSYNCED_WRITE);
+    let before = stored_bytes(&db);
+    assert!(before.1.is_some(), "the writer must hold a journal");
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "descriptor_shortage_helper", "--nocapture"])
+        .env(SHORTAGE_DB_ENV, &db)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(SHORTAGE_DONE),
+        "child failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stored_bytes(&db), before);
+    writer.execute("ROLLBACK;");
+}
+
+#[test]
+fn journal_that_an_open_reader_cannot_inspect_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let ledgers = dir.path().join("ledgers");
+    fs::create_dir(&ledgers).unwrap();
+    let original = ledgers.join("ledger.sqlite");
+    fs::rename(seeded_ledger(&dir), &original).unwrap();
+    let db = fs::canonicalize(&original).unwrap();
+    let reader = SqliteLedger::open_read_only(&db).unwrap();
+    assert_eq!(audit(&reader).unwrap(), 1);
+
+    // A file in place of the directory fails the inspection for every user.
+    let moved = dir.path().join("moved");
+    fs::rename(&ledgers, &moved).unwrap();
+    fs::write(&ledgers, "not a directory").unwrap();
+    let before = stored_bytes(&moved.join("ledger.sqlite"));
+    let refused = observe("ledger directory replaced by a file", &db, || {
+        audit(&reader)
+    });
+    let expected = format!(
+        "cannot inspect rollback journal '{}': ",
+        journal_of(&db).display()
+    );
+    assert!(
+        matches!(&refused.result, Err(LedgerError::Integrity(m)) if m.starts_with(&expected)),
+        "expected Integrity starting '{expected}', got: {:?}",
+        refused.result
+    );
+    assert!(refused.elapsed < BOUND, "the refusal must not wait");
+    assert_eq!(stored_bytes(&moved.join("ledger.sqlite")), before);
+
+    fs::remove_file(&ledgers).unwrap();
+    fs::rename(&moved, &ledgers).unwrap();
+    assert_eq!(audit(&reader).unwrap(), 1);
 }
 
 /// Puts one kind of invalid journal at `path`. Returns false when this user could read it anyway.
