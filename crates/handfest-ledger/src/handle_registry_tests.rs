@@ -167,17 +167,17 @@ fn deleted_file(reg: &'static Mutex<ActiveHandleRegistry>, path: &Path) -> Delet
 /// Repeats `call` until the closing thread takes a file from it. Other tests share that thread, and
 /// with a full queue a call closes its file itself.
 fn until_handed_over(mut call: impl FnMut()) {
-    let (before, started) = (HANDED_OVER.get(), Instant::now());
-    loop {
+    let before = HANDED_OVER.get();
+    wait_until("the closing thread to be given a file", || {
         call();
-        if HANDED_OVER.get() > before {
-            return;
-        }
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed < NOT_HELD_UP,
-            "the closing thread was given no file"
-        );
+        HANDED_OVER.get() > before
+    });
+}
+
+fn wait_until(awaited: &str, mut reached: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !reached() {
+        assert!(started.elapsed() < NOT_HELD_UP, "waited for {awaited}");
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -536,7 +536,10 @@ fn slots_are_removed_once_empty_and_unreferenced() {
         assert_eq!(probe, JournalProbe::Clean);
         fs::remove_file(&journal).unwrap();
     }
-    assert!(reg.lock().unwrap().slots.len() <= 1);
+    // The closing thread holds the slot of a deleted journal only while it closes it.
+    wait_until("the slots of the journals to go", || {
+        reg.lock().unwrap().slots.len() <= 1
+    });
 
     let key = inode(&db);
     let (first, second) = (slot_of(reg, key), slot_of(reg, key));
@@ -744,11 +747,7 @@ fn file_counted_after_it_was_handed_over_is_retained_again() {
         let file = deleted_file(reg, &db);
         close_deleted(reg, file.key, file.descriptors);
     });
-    let started = Instant::now();
-    while deferred(reg) == 0 {
-        assert!(started.elapsed() < NOT_HELD_UP, "the descriptor was closed");
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait_until("the descriptor to be retained", || deferred(reg) > 0);
     drop(writer);
     assert_eq!(deferred(reg), 0);
 }
