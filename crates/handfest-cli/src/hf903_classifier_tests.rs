@@ -14,7 +14,7 @@ fn hf903_classifier_codes_treat_failed_authentication_as_an_integrity_failure() 
         source: RevocationAuthError::NoAuthenticator,
     };
     assert_eq!(
-        crate::classify_existing_ledger_open_error(&err),
+        crate::check::classify_existing_ledger_open_error(&err),
         "invalid_ledger"
     );
     assert_eq!(

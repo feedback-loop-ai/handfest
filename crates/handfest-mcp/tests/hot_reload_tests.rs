@@ -859,6 +859,7 @@ fn handfest_mcp_binary_wires_hot_reload_end_to_end() {
             chain_path.to_str().unwrap(),
             "--ledger",
             ledger_path.to_str().unwrap(),
+            "--unpinned",
             "--actor-key",
             &agent.key_id().to_string(),
             "--policy-map",

@@ -247,6 +247,7 @@ fn cli_piv_sign_verify_check_and_audit_end_to_end() {
     let check_out = handfest_bin()
         .args([
             "check",
+            "--unpinned",
             "--ledger",
             path_str(&ledger_path),
             "--chain",

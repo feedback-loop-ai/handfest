@@ -18,6 +18,7 @@ use handfest_core::gate::{
     VerifiedRevocation,
 };
 use handfest_core::revocation::RevocationId;
+use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_ledger::{LedgerError, RevocationAuthError, RevocationAuthenticator, SqliteLedger};
 use handfest_pep::{
     verify_mandate_chain, verify_revocations, verify_revocations_with, FixedClock, GateDecision,
@@ -80,6 +81,23 @@ fn request<A: RevocationAuthenticator>(
         resource_kind: "repo".to_string(),
         resource_id: "feedback-loop-ai/handfest".to_string(),
     }
+}
+
+/// A policy that takes grants of the fixture's issuer.
+fn policy() -> TrustBinding {
+    let doc = serde_json::json!({
+        "schema": "handfest.trust-policy/v1",
+        "tenancy": "single",
+        "rules": [{
+            "resource_kind": "repo",
+            "resource_pattern": "*",
+            "actions": ["git.pr.merge"],
+            "owners": [chain()[0].ast.from().key().to_string()],
+            "require": []
+        }]
+    });
+    let policy = TrustPolicy::from_json_bytes(doc.to_string().as_bytes()).unwrap();
+    policy.bind(None).unwrap()
 }
 
 /// The error of all four engine entry points, in order.
@@ -247,14 +265,22 @@ fn every_engine_entry_point_returns_the_exact_authentication_error_and_writes_no
 
     let before = fs::read(&db).unwrap();
     // Before the cutoff the revocation would not apply, but its ledger is refused all the same.
-    for at in [T - 1, T + 30] {
-        for err in refusals(&mut engine, at) {
+    let check = |engine: &mut GateEngine<_, _>, at| {
+        for err in refusals(engine, at) {
             assert_eq!(*refused(&err, id), direct);
             assert_eq!(
                 err.to_string(),
                 format!("ledger error: ledger integrity error: stored revocation {id} at seq 1 failed authentication: {direct}")
             );
         }
+    };
+    for at in [T - 1, T + 30] {
+        check(&mut engine, at);
+    }
+    // An installed trust policy changes nothing about it.
+    let mut engine = engine.with_trust_policy(policy());
+    for at in [T - 1, T + 30] {
+        check(&mut engine, at);
     }
     assert!(
         before == fs::read(&db).unwrap(),

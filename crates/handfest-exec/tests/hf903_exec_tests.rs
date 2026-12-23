@@ -86,6 +86,8 @@ struct BadRow {
 struct Fixture {
     dir: tempfile::TempDir,
     id: MandateId,
+    /// The explicit trust choice that every run passes.
+    trust: String,
 }
 
 impl Fixture {
@@ -101,7 +103,31 @@ impl Fixture {
         let grant = serde_json::to_vec(&signed).unwrap();
         fs::write(dir.path().join("grant.json"), grant).unwrap();
         let id = parse_mandate(&words).unwrap().mandate_id();
-        Self { dir, id }
+        Self {
+            dir,
+            id,
+            trust: "--unpinned".to_string(),
+        }
+    }
+
+    /// The same fixture, run under a trust policy that takes Alice's grants.
+    fn pinned() -> Self {
+        let mut fixture = Self::new();
+        let policy = json!({
+            "schema": "handfest.trust-policy/v1",
+            "tenancy": "single",
+            "rules": [{
+                "resource_kind": "repo",
+                "resource_pattern": "*",
+                "actions": ["git.pr.merge"],
+                "owners": [kp(0x11).key_id().to_string()],
+                "require": []
+            }]
+        });
+        let path = fixture.path("trust.json");
+        fs::write(&path, policy.to_string()).unwrap();
+        fixture.trust = format!("--trust-policy={}", path.display());
+        fixture
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -162,6 +188,7 @@ impl Fixture {
             .arg(policy)
             .args(["--actor-key", &kp(0x22).key_id().to_string()])
             .args(["--now", &format_rfc3339_utc(now)])
+            .arg(&self.trust)
             .args(extra)
             .args(["--command", call[0], "--", call[1]])
             .output()
@@ -190,7 +217,15 @@ fn runs(marker: &Path) -> usize {
 
 #[test]
 fn genuine_stored_revocation_denies_mapped_and_unmapped_commands_in_every_process() {
-    let f = Fixture::new();
+    assert_genuine_row_denies(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_keeps_the_denial_of_a_genuine_stored_revocation() {
+    assert_genuine_row_denies(&Fixture::pinned());
+}
+
+fn assert_genuine_row_denies(f: &Fixture) {
     let (db, marker, secret) = (f.path("db"), f.path("marker"), f.path("secret"));
     secret_file(&secret);
     let policy = f.policy(&marker, &secret);
@@ -215,7 +250,15 @@ fn genuine_stored_revocation_denies_mapped_and_unmapped_commands_in_every_proces
 
 #[test]
 fn genuine_unrelated_rows_let_commands_run_and_charge_them() {
-    let f = Fixture::new();
+    assert_unrelated_rows_permit(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_permits_and_charges_beside_genuine_unrelated_rows() {
+    assert_unrelated_rows_permit(&Fixture::pinned());
+}
+
+fn assert_unrelated_rows_permit(f: &Fixture) {
     let (db, marker, secret) = (f.path("db"), f.path("marker"), f.path("secret"));
     secret_file(&secret);
     let policy = f.policy(&marker, &secret);
@@ -238,7 +281,15 @@ fn genuine_unrelated_rows_let_commands_run_and_charge_them() {
 
 #[test]
 fn each_bad_row_ends_mapped_and_unmapped_commands_before_any_effect() {
-    let f = Fixture::new();
+    assert_bad_rows_refused(&Fixture::new());
+}
+
+#[test]
+fn each_bad_row_is_refused_alike_under_a_trust_policy() {
+    assert_bad_rows_refused(&Fixture::pinned());
+}
+
+fn assert_bad_rows_refused(f: &Fixture) {
     let (marker, absent) = (f.path("marker"), f.path("absent-secret"));
     // The credential source is absent, so reading it would report `secret_load` instead.
     let policy = f.policy(&marker, &absent);

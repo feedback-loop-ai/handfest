@@ -131,6 +131,8 @@ impl Surface {
 struct Fixture {
     dir: tempfile::TempDir,
     id: MandateId,
+    /// The explicit trust choice that every run passes.
+    trust: String,
 }
 
 impl Fixture {
@@ -153,7 +155,31 @@ impl Fixture {
         let policy = serde_json::to_vec(&policy).unwrap();
         fs::write(dir.path().join("policy.json"), policy).unwrap();
         let id = parse_mandate(&words).unwrap().mandate_id();
-        Self { dir, id }
+        Self {
+            dir,
+            id,
+            trust: "--unpinned".to_string(),
+        }
+    }
+
+    /// The same fixture, run under a trust policy that takes Alice's grants.
+    fn pinned() -> Self {
+        let mut fixture = Self::new();
+        let policy = json!({
+            "schema": "handfest.trust-policy/v1",
+            "tenancy": "single",
+            "rules": [{
+                "resource_kind": "repo",
+                "resource_pattern": "*",
+                "actions": ["git.pr.merge"],
+                "owners": [kp(0x11).key_id().to_string()],
+                "require": []
+            }]
+        });
+        let path = fixture.path("trust.json");
+        fs::write(&path, policy.to_string()).unwrap();
+        fixture.trust = format!("--trust-policy={}", path.display());
+        fixture
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -207,6 +233,7 @@ impl Fixture {
             .arg(self.path("policy.json"))
             .args(["--actor-key", &kp(0x22).key_id().to_string()])
             .args(["--now", &format_rfc3339_utc(now)])
+            .arg(&self.trust)
             .args(extra)
             .args(["--", "/bin/sh", "-c", UPSTREAM])
             .arg(received)
@@ -256,7 +283,15 @@ fn assert_ledger_refusal(out: &Output, request: Surface, detail: &str, context: 
 
 #[test]
 fn genuine_stored_revocation_denies_calls_and_lists_nothing_in_every_process() {
-    let f = Fixture::new();
+    assert_genuine_row_denies(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_keeps_the_denial_of_a_genuine_stored_revocation() {
+    assert_genuine_row_denies(&Fixture::pinned());
+}
+
+fn assert_genuine_row_denies(f: &Fixture) {
     let (db, received) = (f.path("db"), f.path("received"));
     let run = |now, request| f.run(&db, &received, now, &[], request);
     let permitted = run(BEFORE, Surface::Mapped);
@@ -289,7 +324,15 @@ fn genuine_stored_revocation_denies_calls_and_lists_nothing_in_every_process() {
 
 #[test]
 fn genuine_unrelated_rows_let_calls_through_and_charge_them() {
-    let f = Fixture::new();
+    assert_unrelated_rows_permit(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_permits_and_charges_beside_genuine_unrelated_rows() {
+    assert_unrelated_rows_permit(&Fixture::pinned());
+}
+
+fn assert_unrelated_rows_permit(f: &Fixture) {
     let (db, received) = (f.path("db"), f.path("received"));
     let elsewhere = MandateId::sha256(b"another mandate");
     for target in [
@@ -315,7 +358,15 @@ fn genuine_unrelated_rows_let_calls_through_and_charge_them() {
 
 #[test]
 fn each_bad_row_ends_the_program_at_every_enforcing_request() {
-    let f = Fixture::new();
+    assert_bad_rows_refused(&Fixture::new());
+}
+
+#[test]
+fn each_bad_row_is_refused_alike_under_a_trust_policy() {
+    assert_bad_rows_refused(&Fixture::pinned());
+}
+
+fn assert_bad_rows_refused(f: &Fixture) {
     for row in f.bad_rows() {
         let (db, received) = (f.path(row.kind), f.path(&format!("{} lines", row.kind)));
         let id = record(&db, &row.signed, &row.signature);

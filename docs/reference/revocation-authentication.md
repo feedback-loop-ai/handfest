@@ -193,13 +193,25 @@ Changed production files stay within 800 lines and test files within 2,000. No m
 
 Line coverage from `cargo llvm-cov --workspace --all-features --locked` (0.9.1): `revocation_auth.rs` 18 of 18, `revocation_authenticator.rs` 35 of 35, `sqlite_rows.rs` 51 of 51, `revocations.rs` 360 of 364, `sqlite.rs` 549 of 557, CLI `revoke.rs` 388 of 439. In the loader, one branch was not reached: an authenticated record that the snapshot then refuses to insert. The structural read already applies the same check first.
 
+## Integration with main `0501436`
+
+HF-108 (operator trust policy) and HF-902 (one field encoding) have merged. This branch contains both since the merge of `05014363f89208a31531108101d0687e7321a652`.
+
+* **HF-108.** Decisions with and without a trust policy share one transaction, `evaluate_in_transaction` in `sqlite_eval.rs`. It uses the authenticating loader, so a bad row refuses before the policy rules and before any receipt, charge or checkpoint. The trust traits of `SqliteLedger` require an authenticator type. `anchored_trust.rs`, the engine and the MCP proxy reach the ledger through that transaction and needed no change. `check`, `handfest-mcp`, `handfest-http` and `handfest-exec` settle the trust choice first, then open the ledger and attach the default registry in both modes.
+* **HF-902.** It changed tests and documents only. The field encoding keeps its single home in `handfest-core/src/envelope.rs`, and the loader passes the row's fields through it.
+
+The `hf903_*` program tests now run the genuine, unrelated and bad-row cases with `--unpinned` and with `--trust-policy`, the witnessed `check` included. The ledger tests run a decision under a policy as a further kind, plain and witnessed, and the engine test repeats its refusals with a policy installed. Ledger `a_bad_row_stops_a_policy_refusal_before_its_receipt_and_a_genuine_one_does_not` covers a policy that would refuse anyway. HF-108's own tests keep their assertions. Where they decide on stored revocations, their ledgers now have an authenticator.
+
+Control: with the structural loader put back into the shared transaction, 27 of the 115 tests in the `hf903_*` and `trust_*` files failed, among them every bad-row test with and without a policy. All 115 passed before the change and after it was undone.
+
+The sections above describe the delivery revision before this merge. The cost figures were not measured again: the policy adds no signature check of a stored row.
+
 ## Other stories
 
-Read with `git show` and `git grep` at the operator refs. No code was copied or merged. This checkout's `main` is `f49a673`, which is older than the prepared revision, so it cannot show whether a story has merged. No newer main was available. None of the three refs is contained in this branch.
+HF-110 and HF-910 were read with `git show` and `git grep` at their operator refs. No code was copied or merged. Neither is on main `0501436`.
 
 | Story and revision read | Places where authentication must be repeated |
 | --- | --- |
-| HF-108, `86442f6d` | `sqlite_eval.rs` `evaluate_in_transaction` (line 75), which serves decisions with and without a trust policy; `sqlite.rs` `load_revocations` (298) and early denial (420); the ledger types in `anchored_trust.rs`; the engine's trust-policy entry and its discovery (276); the MCP proxy with a trust policy; CLI `check.rs` (219, 227) and `witness.rs` (150); the three host `build_proxy` functions |
 | HF-110, `9b9a4bf8` | `write.rs` decision (69) and early denial (172); `sqlite.rs` `load_revocations` (336) and its shared read (350); `transition.rs`, whose caller-supplied `authenticate` check (123) must use this contract; CLI `transition.rs` (41) and `check`; its new error variants in the three classifiers. `reconcile.rs` stays structural. |
 | HF-910, `56b2c9db` | `sqlite_read.rs` `load_revocations` (93); `sqlite.rs` decision (246) and early denial (423). Its own busy handler `wait_for_lock` must be reconciled with the test's handler. Its read wait does not count verification time, so measure it again. |
 

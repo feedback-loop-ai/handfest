@@ -94,6 +94,8 @@ struct Fixture {
     alice_key: PathBuf,
     grant: PathBuf,
     id: MandateId,
+    /// The explicit trust choice that every `check` passes.
+    trust: String,
 }
 
 impl Fixture {
@@ -121,7 +123,28 @@ impl Fixture {
             alice_key,
             grant,
             id,
+            trust: "--unpinned".to_string(),
         }
+    }
+
+    /// The same fixture, run under a trust policy that takes Alice's grants.
+    fn pinned() -> Self {
+        let mut fixture = Self::new();
+        let policy = serde_json::json!({
+            "schema": "handfest.trust-policy/v1",
+            "tenancy": "single",
+            "rules": [{
+                "resource_kind": "repo",
+                "resource_pattern": "*",
+                "actions": ["git.pr.merge"],
+                "owners": [kp(0x11).key_id().to_string()],
+                "require": []
+            }]
+        });
+        let path = fixture.path("trust.json");
+        fs::write(&path, policy.to_string()).unwrap();
+        fixture.trust = format!("--trust-policy={}", path.display());
+        fixture
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -167,7 +190,8 @@ impl Fixture {
     }
 
     fn check(&self, db: &Path, now: i64, extra: &[&str]) -> Output {
-        check(&self.grant, &kp(0x22).key_id(), db, now, extra)
+        let extra = [&[self.trust.as_str()][..], extra].concat();
+        check(&self.grant, &kp(0x22).key_id(), db, now, &extra)
     }
 
     fn verify(&self, source: &str, path: &Path) -> Output {
@@ -207,7 +231,15 @@ fn denied(reason: &str) -> (String, Option<String>) {
 
 #[test]
 fn genuine_stored_revocation_denies_check_again_after_reopening_and_charges_nothing() {
-    let f = Fixture::new();
+    assert_genuine_row_denies(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_keeps_the_denial_of_a_genuine_stored_revocation() {
+    assert_genuine_row_denies(&Fixture::pinned());
+}
+
+fn assert_genuine_row_denies(f: &Fixture) {
     let db = f.path("ledger.sqlite");
     assert_eq!(ruling(&f.check(&db, BEFORE, &[])).0, "permit");
     let genuine = f.genuine();
@@ -229,7 +261,15 @@ fn genuine_stored_revocation_denies_check_again_after_reopening_and_charges_noth
 
 #[test]
 fn genuine_unrelated_rows_permit_and_charge_check() {
-    let f = Fixture::new();
+    assert_unrelated_rows_permit(&Fixture::new());
+}
+
+#[test]
+fn a_trust_policy_permits_and_charges_beside_genuine_unrelated_rows() {
+    assert_unrelated_rows_permit(&Fixture::pinned());
+}
+
+fn assert_unrelated_rows_permit(f: &Fixture) {
     let db = f.path("ledger.sqlite");
     for signed in f.unrelated() {
         record(&db, &signed, &signed.signature_hex);
@@ -269,7 +309,14 @@ fn cutoff_rulings(paths: [&Path; 3], actor: &KeyId, now: i64) -> [Output; 2] {
     let [grant, file, db] = paths.map(text);
     let (actor, now) = (actor.to_string(), format_rfc3339_utc(now));
     let sources = ["--ledger", db, "--revocation", file, "--now", &now];
-    let mut args = vec!["check", "--chain", grant, "--actor-key", &actor];
+    let mut args = vec![
+        "check",
+        "--unpinned",
+        "--chain",
+        grant,
+        "--actor-key",
+        &actor,
+    ];
     args.extend(["--action", "git.pr.merge", "--resource-kind", "repo"]);
     args.extend(["--resource-id", "feedback-loop-ai/handfest"]);
     [
@@ -322,7 +369,15 @@ fn file_and_stored_copies_take_the_earlier_cutoff_in_both_source_orders() {
 
 #[test]
 fn check_refuses_each_bad_row_by_name_without_receipt_or_charge() {
-    let f = Fixture::new();
+    assert_bad_rows_refused(&Fixture::new());
+}
+
+#[test]
+fn each_bad_row_is_refused_alike_under_a_trust_policy() {
+    assert_bad_rows_refused(&Fixture::pinned());
+}
+
+fn assert_bad_rows_refused(f: &Fixture) {
     for row in f.bad_rows() {
         let db = f.path(&format!("{}.sqlite", row.kind));
         assert_eq!(ruling(&f.check(&db, BEFORE, &[])).0, "permit");
@@ -610,21 +665,29 @@ esac
             let mut args = vec!["check", "--ledger", text(db), "--chain", text(&f.grant)];
             args.extend(["--actor-key", &actor, "--action", "git.pr.merge"]);
             args.extend(["--resource-kind", "repo", "--resource-id", "org/app"]);
-            args.extend(["--now", &now, "--witness", "ots"]);
+            args.extend(["--now", &now, "--witness", "ots", f.trust.as_str()]);
             self.run(&args)
         }
     }
 
     #[test]
     fn witnessed_check_refuses_a_bad_row_that_its_checkpoints_cover() {
-        let f = Fixture::new();
-        let witness = Witness::install(&f);
+        assert_covered_bad_rows_refused(&Fixture::new());
+    }
+
+    #[test]
+    fn witnessed_check_refuses_it_under_a_trust_policy_too() {
+        assert_covered_bad_rows_refused(&Fixture::pinned());
+    }
+
+    fn assert_covered_bad_rows_refused(f: &Fixture) {
+        let witness = Witness::install(f);
         for row in f.bad_rows() {
             let db = f.path(&format!("{}.sqlite", row.kind));
             let id = witness.record(&db, &row.signed, &row.signature);
             let sidecar = canonical_checkpoint_sidecar_path(&db).unwrap();
             let before = (fs::read(&db).unwrap(), fs::read(&sidecar).unwrap());
-            assert_refused(&witness.check(&f, &db), &refusal(&id), row.kind);
+            assert_refused(&witness.check(f, &db), &refusal(&id), row.kind);
 
             // The checkpoint itself verifies; the audit then stops at the same record.
             let audit = witness.run(&["audit", "--ledger", text(&db), "--verify-witness"]);

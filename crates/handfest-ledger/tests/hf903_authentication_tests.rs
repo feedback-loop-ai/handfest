@@ -20,24 +20,33 @@ use handfest_core::gate::{
     VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::revocation::{render_canonical_revocation, RevocationAst, RevocationTarget};
+use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_core::{ActorKind, AssuranceLevel, Verdict};
 use handfest_ledger::{
-    AnchoredLedger, CheckpointWitness, LedgerCheckpoint, LedgerError, ReceiptLedger,
-    RevocationAuthError, RevocationAuthenticator, SqliteLedger, WitnessError, WitnessPolicy,
-    WitnessProof,
+    AnchoredLedger, AtomicEvalRequest, CheckpointWitness, LedgerCheckpoint, LedgerError,
+    ReceiptLedger, RevocationAuthError, RevocationAuthenticator, SqliteLedger, TrustPolicyLedger,
+    WitnessError, WitnessPolicy, WitnessProof,
 };
 use rusqlite::Connection;
+use serde_json::json;
 
 const NOW: i64 = 1_795_600_000;
 const FALLBACK: &str = "unmapped tool";
 const MISSING: &str = "no revocation authenticator is configured";
 const MISMATCH: &str = "authenticator result does not match the stored revocation";
-const KINDS: [Kind; 3] = [Kind::Decision, Kind::EarlyDenial, Kind::Load];
+const KINDS: [Kind; 4] = [
+    Kind::Decision,
+    Kind::PinnedDecision,
+    Kind::EarlyDenial,
+    Kind::Load,
+];
 
-/// The three transaction kinds whose result enforces.
+/// The operations whose result enforces. The pinned decision also applies a trust policy, one that
+/// admits the fixture's grant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Decision,
+    PinnedDecision,
     EarlyDenial,
     Load,
 }
@@ -158,6 +167,23 @@ fn actor(kind: ActorKind, name: &str, digit: char) -> ActorDecl {
     ActorDecl::new(kind, name, key(digit), BTreeMap::new()).unwrap()
 }
 
+/// A policy that takes grants of `owner` on every repository.
+fn policy(owner: char) -> TrustBinding {
+    let doc = json!({
+        "schema": "handfest.trust-policy/v1",
+        "tenancy": "single",
+        "rules": [{
+            "resource_kind": "repo",
+            "resource_pattern": "*",
+            "actions": ["git.pr.merge"],
+            "owners": [key(owner).to_string()],
+            "require": []
+        }]
+    });
+    let policy = TrustPolicy::from_json_bytes(doc.to_string().as_bytes()).unwrap();
+    policy.bind(None).unwrap()
+}
+
 fn proof(signer: &ActorDecl, valid_from: i64, valid_until: i64) -> VerifiedAnchorProof {
     VerifiedAnchorProof {
         anchor_id: "anchor".to_string(),
@@ -255,7 +281,7 @@ impl Fixture {
     }
 
     /// Runs one enforcing operation and returns the revocation reason it gives, if any.
-    fn run<L: ReceiptLedger>(
+    fn run<L: TrustPolicyLedger>(
         &self,
         ledger: &mut L,
         kind: Kind,
@@ -273,6 +299,22 @@ impl Fixture {
                 )?;
                 assert_eq!(receipt.verdict, verdict);
                 Ok(match verdict {
+                    Verdict::Permit => None,
+                    Verdict::Deny { reason } => Some(reason),
+                })
+            }
+            Kind::PinnedDecision => {
+                let eval = AtomicEvalRequest {
+                    chain: &self.chain,
+                    request: &self.request,
+                    facts: &self.facts,
+                    extra_revocations: files,
+                    now,
+                };
+                let ruling = ledger.evaluate_and_record_with_trust(eval, &policy('a'))?;
+                assert_eq!(ruling.receipt.verdict, ruling.verdict);
+                assert_eq!(ruling.denial, None);
+                Ok(match ruling.verdict {
                     Verdict::Permit => None,
                     Verdict::Deny { reason } => Some(reason),
                 })
@@ -297,7 +339,7 @@ impl Fixture {
         }
     }
 
-    fn run_stored<L: ReceiptLedger>(
+    fn run_stored<L: TrustPolicyLedger>(
         &self,
         ledger: &mut L,
         kind: Kind,
@@ -382,8 +424,8 @@ fn failure<T: fmt::Debug>(
     source
 }
 
-/// Runs all three kinds over one bad row and requires the same refusal and no effect.
-fn assert_blocked<L: ReceiptLedger>(
+/// Runs every kind over one bad row and requires the same refusal and no effect.
+fn assert_blocked<L: TrustPolicyLedger>(
     fixture: &Fixture,
     path: &Path,
     ledger: &mut L,
@@ -426,7 +468,7 @@ fn each_kind_authenticates_exactly_the_stored_rows_in_sequence() {
     }
 }
 
-fn assert_genuine_rulings<L: ReceiptLedger>(
+fn assert_genuine_rulings<L: TrustPolicyLedger>(
     fixture: &Fixture,
     path: &Path,
     open: impl Fn() -> L,
@@ -443,15 +485,16 @@ fn assert_genuine_rulings<L: ReceiptLedger>(
                 let outcome = fixture.run(&mut ledger, kind, &none, now).unwrap();
                 assert_eq!(outcome.as_deref(), expected, "{pass} {kind:?} at {now}");
                 receipts += i64::from(kind != Kind::Load);
-                calls += i64::from(kind == Kind::Decision && expected.is_none());
+                let decides = matches!(kind, Kind::Decision | Kind::PinnedDecision);
+                calls += i64::from(decides && expected.is_none());
             }
         }
         let (stored_receipts, stored_calls, total) = usage(path);
         assert_eq!((stored_receipts, stored_calls), (receipts, calls), "{pass}");
-        let charged = ["0.0", "2.5", "5.0", "7.5", "10.0"][usize::try_from(calls).unwrap()];
+        let charged = format!("{}.{}", calls * 5 / 2, calls % 2 * 5);
         assert_eq!(
             Decimal::parse(&total).unwrap(),
-            Decimal::parse(charged).unwrap()
+            Decimal::parse(&charged).unwrap()
         );
         drop(ledger);
         ledger = open();
@@ -710,4 +753,47 @@ fn a_result_that_differs_from_the_row_in_any_field_is_a_mismatch() {
         }
         assert_eq!(usage(&path), untouched(), "{name}");
     }
+}
+
+/// Rules on the fixture's request under a policy that does not take its owner.
+fn refused_by_policy<L: TrustPolicyLedger>(
+    fixture: &Fixture,
+    ledger: &mut L,
+) -> Result<bool, LedgerError> {
+    let eval = AtomicEvalRequest {
+        chain: &fixture.chain,
+        request: &fixture.request,
+        facts: &fixture.facts,
+        extra_revocations: &RevocationSnapshot::new(),
+        now: NOW,
+    };
+    let ruling = ledger.evaluate_and_record_with_trust(eval, &policy('d'))?;
+    Ok(ruling.denial.is_some())
+}
+
+#[test]
+fn a_bad_row_stops_a_policy_refusal_before_its_receipt_and_a_genuine_one_does_not() {
+    let fixture = Fixture::new();
+    let genuine = fixture.unrelated("aa");
+    let bad = fixture.unrelated("00");
+    let listed = Listed::accepting(&[&genuine]);
+
+    let path = fixture.path("genuine.sqlite");
+    let mut plain = attached(&path, &listed);
+    record(&mut plain, &genuine);
+    assert!(refused_by_policy(&fixture, &mut plain).unwrap());
+    assert_eq!(usage(&path), (1, 0, "0".to_string()));
+
+    let path = fixture.path("bad.sqlite");
+    let mut plain = attached(&path, &listed);
+    record(&mut plain, &bad);
+    failure(refused_by_policy(&fixture, &mut plain), &bad, 1);
+    assert_eq!(usage(&path), untouched());
+
+    let path = fixture.path("bad-anchored.sqlite");
+    let mut anchored = witnessed(&path, &listed);
+    record(&mut anchored, &bad);
+    failure(refused_by_policy(&fixture, &mut anchored), &bad, 1);
+    assert_eq!(usage(&path), untouched());
+    assert_eq!(anchored.checkpoint_count().unwrap(), 1);
 }
