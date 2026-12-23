@@ -1763,6 +1763,7 @@ assert_json "policy map with empty tool name stderr" "$(cat "$TMP_DIR/stderr.txt
 # Cross-binary parity: exercise real handfest-mcp startup directly against the exact same policy maps.
 MCP_RC=0
 "$HANDFEST_MCP_BIN" \
+  --unpinned \
   --chain "$ROOT_SIGNED" \
   --ledger "$CTRL_TOOL_LEDGER" \
   --actor-key "$AGENT_KEY" \
@@ -1773,6 +1774,7 @@ assert_eq "handfest-mcp accepts unused newline/tab tool name rc" "$MCP_RC" "0"
 
 MCP_RC=0
 "$HANDFEST_MCP_BIN" \
+  --unpinned \
   --chain "$ROOT_SIGNED" \
   --ledger "$CTRL_TOOL_LEDGER" \
   --actor-key "$AGENT_KEY" \
