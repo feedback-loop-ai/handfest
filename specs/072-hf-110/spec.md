@@ -304,15 +304,24 @@ For the delivery: in the source, the command line derives the log from the ledge
 
 | Carried to design and tasks | Why |
 | --- | --- |
-| Decide whether `docs/product-brief.md` belongs in the delivery paths | Its statements that persisted receipts record no charges, that no shipped program writes version 2 and that HF-110 is proposed, and its account of what audit and a checkpoint cover, become wrong on delivery. HF-101's [document and section checks](../063-hf-101/quickstart.md#document-check) say what an edit of the brief must keep, its evidence revision included |
+| Decide whether `docs/product-brief.md` belongs in the delivery paths | Its statements that persisted receipts record no charges, that no shipped program writes version 2 and that HF-110 is proposed, and its account of what audit and a checkpoint cover, become wrong on delivery. Its line links into ledger and command sources that this change edits, the transaction boundaries among them, will also move. HF-101's [document and section checks](../063-hf-101/quickstart.md#document-check) say what an edit of the brief must keep, its evidence revision included |
 | The [command reference](../../docs/reference/cli.md) sentence that `revoke --out` writes its file before it opens the ledger | HF-101 added it. The design opens an existing ledger before the signer (FR-013), so the sentence becomes false for an existing ledger |
 | The status matrix rows on persisted receipts, version 2 and sum-charge commitments, and the persistence passage of the security model | Each becomes wrong on delivery |
 | Every HF-907 and HF-911 note that HF-101 put on an edited page | Page edits keep each note and say nothing more about either defect |
 | Correct the plan's FR-011 row | See the answer above |
 | T001 is open again and names the base `d02429f`, merged at `4c2d22e` | A new run may not begin with a finished task. HF-101 and HF-909 leave its stop list, since this recheck applies them. It confirms the [frozen fixtures](../../crates/handfest-ledger/tests/fixtures/hf110/README.md) by their digests without writing them again, and records the test names and results of the new base. The record of the two approver test failures names HF-103 as their owner |
 | T002 records its result against the corrected S7 row | No new measurement is needed unless the plan changes what a row must show |
+| Move the base statements of the plan, research and tasks to `d02429f`, and drop HF-101 and HF-909 from the stories they list as unmerged | They still name `a5c4eb9` as the planning revision. SC-009 and the prior-program check may go on building `a5c4eb9`, which R1 lets stand for it |
 
 The product brief names no build or install command; it links to the quickstart's install section as a statement of what is possible, as the status page names commands without giving steps. So the eight pages of FR-013 stay eight. This is a planning reading. In this checkout HEAD contains `238033ed6`, `a5c4eb9` and `d02429f`, the fixtures of `94a8248` and the C5 files pass their `SHA256SUMS` and no Rust toolchain is available, so nothing was built or run.
+
+**What did Clarify check for the run that resumes after that stop?** It checked actor and authority, trust inputs, normal and refusal paths, boundaries, concurrency, compatibility, delivery prerequisites and measurable success for what changed since the planning set approved at `bb710c2`, against the brief, the commission of this run, the source and the recorded evidence. It found no question that needs the operator: the three rulings and the S7 wording are decided, and the commission leaves the product brief to design.
+
+- **The corrected row.** It matches the [probe output](../../docs/research/hf-110-evidence.md#output-of-the-probes): bytes 18, 19, 27 and 95 change, bytes 98 and 99 also with the older SQLite of `04f08b8`, and the rollback-journal statements change none. FR-011 is the one requirement whose text changed, by the two sentences on header fields, and no success criterion changed. SC-009, the [data model](data-model.md#opening-order) and the [contract](contracts/README.md#compatibility) rest on no other claim about those bytes.
+- **The base.** From `a5c4eb9` the one change under `crates/` is the HF-909 test file, and `Cargo.toml`, `Cargo.lock` and the toolchain file are unchanged. On the eight pages of FR-013 the first build or install step is where the answer above puts it. The local `main` ref is still older than the planning revision, so delivery starts from this branch.
+- **What stays open.** The recheck lists keep every unmerged story, and R9 keeps the three disk failures of the last run with their owners. No proof was run by this phase.
+
+It added two notes to the table above: the product brief's line links, and the base statements outside this specification.
 
 ## Assumptions
 
