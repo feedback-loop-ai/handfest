@@ -16,11 +16,11 @@ use super::tmux_lifetime::{
     REGISTRATION_BYTES, STATE_FILE,
 };
 use super::tmux_managed::{
-    stage_decision, Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof, WORKER_LOCK_FILE,
+    Prelude, Record, RoleEnv, RoleExit, RoleFailure, TailProof, WORKER_LOCK_FILE,
 };
 use super::tmux_managed_cleanup::{
-    await_owner, open_private, role_process, Completion, Dismissal, FinalWait, LeaseProbe,
-    LeaseWatch, Supervised,
+    await_owner, open_private, role_process, stage_decision, Completion, Dismissal, FinalWait,
+    LeaseProbe, LeaseWatch, Supervised,
 };
 use super::tmux_modes::{Faults, Restoration, StreamSnapshot};
 use super::tmux_namespace::{read_display, Directory, Fault, ReadFault};
