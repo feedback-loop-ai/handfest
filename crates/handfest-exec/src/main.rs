@@ -170,7 +170,7 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
             let _ = writeln!(
                 io::stderr().lock(),
                 "{}",
-                format_denied_json(&reason, &receipt.receipt_hash.to_string())
+                format_denied_json(&reason, &receipt.receipt_hash().to_string())
             );
             Ok(ExitCode::FAILURE)
         }

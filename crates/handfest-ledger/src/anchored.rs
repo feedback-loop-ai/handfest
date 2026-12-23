@@ -1,28 +1,35 @@
 //! [`AnchoredLedger<L, W>`] decorator transparently anchoring [`ReceiptLedger`] tips to a
 //! [`CheckpointWitness`] and persisting proofs in a dedicated append-only checkpoint store.
 
-use std::path::{Path, PathBuf};
+use std::cell::Cell;
+use std::path::PathBuf;
 
 use handfest_core::ast::{KeyId, MandateId};
 use handfest_core::gate::{
-    ActionRequest, DecisionReceipt, RevocationSnapshot, VerifiedFacts, VerifiedMandate,
-    VerifiedRevocation,
+    ActionRequest, RevocationSnapshot, VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
+use handfest_core::receipt::ReceiptV2;
 use handfest_core::revocation::RevocationId;
 use handfest_core::Verdict;
 
 use crate::checkpoint_store::{
-    append_checkpoint_to_file, build_checkpoint_from_hashes, ensure_monotonic_checkpoint,
-    load_checkpoints_from_file_status, validate_stored_checkpoint_chain,
-    verify_checkpoint_matches_chain, PendingSidecarAppend, SidecarLoad,
+    build_checkpoint_from_hashes, ensure_monotonic_checkpoint, load_checkpoints_from_file_status,
+    validate_stored_checkpoint_chain, verify_checkpoint_matches_chain, SidecarLoad,
 };
+use crate::log_files::check_names;
+use crate::retained::{check_retained_copies, first_covers_revocation};
+use crate::staged::{staged_file_exists, AnchoredWrite, StagedRecord, UnpublishedState};
 use crate::witness::{
-    validate_witness_kind, validate_witness_proof, CheckpointWitness, LedgerCheckpoint,
-    StoredCheckpoint, WitnessPolicy, WitnessProof, WitnessRegistry,
+    validate_witness_kind, validate_witness_proof, CheckpointWitness, StoredCheckpoint,
+    WitnessPolicy,
+};
+use crate::witness_audit::{
+    require_log_path, resolve_loaded_sidecar_for_policy, verify_policy_tail_coverage,
+    verify_records_against_chain, LogReading,
 };
 use crate::{
-    AtomicDenialWithRevocations, AtomicEvalRequest, AuditSnapshot, LedgerChainHashes, LedgerError,
-    ReadSnapshotLedger, ReceiptLedger, SqliteLedger, StoredRevocation, TrackRecord,
+    AtomicDenialWithRevocations, AtomicEvalRequest, CommitOutcome, LedgerChainHashes, LedgerError,
+    LoadChainHashes, ReadSnapshotLedger, ReceiptLedger, StoredRevocation, TrackRecord,
     TransactionalLedger,
 };
 
@@ -34,7 +41,7 @@ enum CheckpointStorage {
 
 enum StagedCheckpointWrite {
     InMemory(StoredCheckpoint),
-    Sidecar(PendingSidecarAppend),
+    File(StagedRecord),
 }
 
 struct PreWriteState {
@@ -42,11 +49,13 @@ struct PreWriteState {
     pre_hashes: LedgerChainHashes,
 }
 
-#[derive(Clone, Copy)]
-struct SidecarVerifyOptions<'a> {
-    require_non_empty: bool,
-    require_strict_tail: bool,
-    expected_checkpoint_head: Option<&'a MandateId>,
+/// The parts of an [`AnchoredLedger`] that its write hooks use.
+struct Anchor<'a, W> {
+    witness: &'a W,
+    policy: WitnessPolicy,
+    storage: &'a CheckpointStorage,
+    /// An in-memory record that its write keeps, until the storage can be changed again.
+    kept: Cell<Option<StoredCheckpoint>>,
 }
 
 /// Transparent [`ReceiptLedger`] decorator that optionally anchors ledger tip digests via a
@@ -96,11 +105,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> AnchoredLedger<L, W> {
             validate_witness_kind(witness.witness_kind())?;
         }
         let sidecar_path = sidecar_path.into();
-        if sidecar_path.as_os_str().is_empty() {
-            return Err(LedgerError::Storage(
-                "checkpoint sidecar path must not be empty".to_string(),
-            ));
-        }
+        require_log_path(&sidecar_path)?;
         Ok(Self {
             inner,
             witness,
@@ -117,9 +122,12 @@ impl<L: TransactionalLedger, W: CheckpointWitness> AnchoredLedger<L, W> {
 
     /// Returns the number of currently persisted checkpoint records after validating their
     /// append-only hash chain and policy-required presence/tail coverage inside the ledger's
-    /// `SHARED` read lock.
+    /// `SHARED` read lock. A faulty retained copy refuses first. Staged files are not looked at.
     pub fn checkpoint_count(&self) -> Result<usize, LedgerError> {
         let (chain_hashes, loaded) = self.inner.with_read_snapshot(|hashes| {
+            if let CheckpointStorage::AppendOnlyFile(log) = &self.storage {
+                check_retained_copies(log)?;
+            }
             let loaded = load_checkpoints_from_storage_status(&self.storage)?;
             Ok((hashes.clone(), loaded))
         })?;
@@ -134,28 +142,64 @@ impl<L: TransactionalLedger, W: CheckpointWitness> AnchoredLedger<L, W> {
     /// the local receipt and revocation tips and `self.witness`.
     ///
     /// Reads the checkpoint sidecar while holding SQLite's `SHARED` read lock so concurrent
-    /// `BEGIN EXCLUSIVE` writers never expose a half-written or out-of-sync pair.
+    /// `BEGIN EXCLUSIVE` writers never expose a half-written or out-of-sync pair. A faulty retained
+    /// copy refuses ahead of every log error, and an unpublished checkpoint where nothing else fails.
     pub fn verify_witness_checkpoints(&self) -> Result<usize, LedgerError> {
-        let (chain_hashes, loaded) = self.inner.with_read_snapshot(|hashes| {
-            let loaded = load_checkpoints_from_storage_status(&self.storage)?;
-            Ok((hashes.clone(), loaded))
+        let (chain_hashes, (loaded, nothing_staged)) = self.inner.with_read_snapshot(|hashes| {
+            let checks = match &self.storage {
+                CheckpointStorage::InMemory(_) => {
+                    (load_checkpoints_from_storage_status(&self.storage), Ok(()))
+                }
+                CheckpointStorage::AppendOnlyFile(log) => {
+                    LogReading::take(log, hashes).into_checks(log)
+                }
+            };
+            Ok((hashes.clone(), checks))
         })?;
-        let records = resolve_loaded_sidecar_for_policy(self.policy, loaded, &chain_hashes)?;
+        let verified = self.verify_loaded_checkpoints(loaded?, &chain_hashes)?;
+        nothing_staged?;
+        Ok(verified)
+    }
+
+    fn verify_loaded_checkpoints(
+        &self,
+        loaded: SidecarLoad,
+        chain_hashes: &LedgerChainHashes,
+    ) -> Result<usize, LedgerError> {
+        let records = resolve_loaded_sidecar_for_policy(self.policy, loaded, chain_hashes)?;
         if records.is_empty() {
             return Ok(0);
         }
 
-        let verified = verify_records_against_chain(&records, &chain_hashes, |cp, proof| {
+        let verified = verify_records_against_chain(&records, chain_hashes, |cp, proof| {
             validate_witness_proof(cp, proof, self.witness.witness_kind())?;
             self.witness.verify(cp, proof)?;
             Ok(())
         })?;
 
         if let Some(last) = records.last() {
-            verify_policy_tail_coverage(self.policy, last, &chain_hashes)?;
+            verify_policy_tail_coverage(self.policy, last, chain_hashes)?;
         }
 
         Ok(verified)
+    }
+
+    /// Lends the hooks of a write what they need, apart from the ledger that runs them.
+    fn split(&mut self) -> (&mut L, Anchor<'_, W>) {
+        let anchor = Anchor {
+            witness: &self.witness,
+            policy: self.policy,
+            storage: &self.storage,
+            kept: Cell::new(None),
+        };
+        (&mut self.inner, anchor)
+    }
+
+    /// Adds a record that a write kept to the in-memory storage.
+    fn keep(&mut self, kept: Option<StoredCheckpoint>) {
+        if let CheckpointStorage::InMemory(records) = &mut self.storage {
+            records.extend(kept);
+        }
     }
 }
 
@@ -167,7 +211,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
         facts: &VerifiedFacts,
         extra_revocations: &RevocationSnapshot,
         now: i64,
-    ) -> Result<(Verdict, DecisionReceipt), LedgerError> {
+    ) -> Result<(Verdict, ReceiptV2), LedgerError> {
         if self.policy == WitnessPolicy::Disabled {
             return self.inner.evaluate_and_record_with_revocations(
                 chain,
@@ -178,15 +222,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
             );
         }
 
-        let Self {
-            inner,
-            witness,
-            policy,
-            storage,
-        } = self;
-        let active_policy = *policy;
-
-        let (result, staged) = inner.evaluate_and_record_atomic(
+        let (inner, anchor) = self.split();
+        let result = inner.evaluate_and_record_atomic(
             AtomicEvalRequest {
                 chain,
                 request,
@@ -194,57 +231,16 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
                 extra_revocations,
                 now,
             },
-            |load_pre_hashes| {
-                load_and_validate_existing_for_write(storage, active_policy, load_pre_hashes)
+            |load_hashes| anchor.check_before_write(load_hashes),
+            |pre_state, verdict, receipt, entry_hash, _| match verdict {
+                Verdict::Deny { .. } => Ok(None),
+                Verdict::Permit => anchor.anchor_permit(pre_state, receipt, entry_hash),
             },
-            |mut pre_state, verdict, receipt, _load_post_hashes| {
-                if *verdict != Verdict::Permit {
-                    return Ok(None);
-                }
-
-                pre_state
-                    .pre_hashes
-                    .receipt_hashes
-                    .push(*receipt.receipt_hash.as_bytes());
-                let receipt_seq = u64::try_from(pre_state.pre_hashes.receipt_hashes.len())
-                    .map_err(|_| LedgerError::Integrity("receipt_seq overflow".to_string()))?;
-                pre_state.pre_hashes.last_permit_seq = Some(receipt_seq);
-
-                let should_anchor = match active_policy {
-                    WitnessPolicy::Disabled => false,
-                    WitnessPolicy::SyncStrict => true,
-                    WitnessPolicy::BatchEvery {
-                        every_n_receipts, ..
-                    } => {
-                        let last_seq = pre_state
-                            .existing
-                            .last()
-                            .map_or(0, |r| r.checkpoint.receipt_seq);
-                        let delta = receipt_seq.checked_sub(last_seq).ok_or_else(|| {
-                            LedgerError::Integrity(format!(
-                                "ledger rollback detected under BatchEvery: local receipt_seq {receipt_seq} < last anchored receipt_seq {last_seq}"
-                            ))
-                        })?;
-                        delta >= every_n_receipts
-                    }
-                };
-
-                if should_anchor {
-                    Ok(Some(anchor_with_validated_existing(
-                        storage,
-                        witness,
-                        &pre_state.existing,
-                        &pre_state.pre_hashes,
-                        receipt.timestamp,
-                    )?))
-                } else {
-                    Ok(None)
-                }
-            },
-        )?;
-
-        commit_staged_write(storage, staged);
-        Ok(result)
+            |staged, outcome| anchor.settle(staged, outcome),
+        );
+        let kept = anchor.kept.take();
+        self.keep(kept);
+        result
     }
 
     fn record_revocation(
@@ -256,9 +252,8 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
             return self.inner.record_revocation(revocation, signature_hex);
         }
 
-        let active_policy = self.policy;
         let should_anchor = matches!(
-            active_policy,
+            self.policy,
             WitnessPolicy::SyncStrict
                 | WitnessPolicy::BatchEvery {
                     sync_revocations: true,
@@ -266,40 +261,29 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
                 }
         );
 
-        let Self {
-            inner,
-            witness,
-            storage,
-            ..
-        } = self;
-
-        let (rev_id, staged) = inner.record_revocation_atomic(
+        let (inner, anchor) = self.split();
+        let result = inner.record_revocation_atomic(
             revocation,
             signature_hex,
-            |load_pre_hashes| {
-                load_and_validate_existing_for_write(storage, active_policy, load_pre_hashes)
-            },
-            |mut pre_state, inserted_entry_hash, _load_post_hashes| {
+            |load_hashes| anchor.check_before_write(load_hashes),
+            |mut pre_state, inserted_entry_hash, _| {
                 let Some(entry_hash) = inserted_entry_hash else {
                     return Ok(None);
                 };
                 if !should_anchor {
                     return Ok(None);
                 }
-
                 pre_state.pre_hashes.revocation_hashes.push(entry_hash);
-                Ok(Some(anchor_with_validated_existing(
-                    storage,
-                    witness,
-                    &pre_state.existing,
-                    &pre_state.pre_hashes,
-                    revocation.ast.effective_at(),
-                )?))
+                let timestamp = revocation.ast.effective_at();
+                anchor
+                    .stage(&pre_state, timestamp, AnchoredWrite::Revocation)
+                    .map(Some)
             },
-        )?;
-
-        commit_staged_write(storage, staged);
-        Ok(rev_id)
+            |staged, outcome| anchor.settle(staged, outcome),
+        );
+        let kept = anchor.kept.take();
+        self.keep(kept);
+        result
     }
 
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError> {
@@ -316,20 +300,13 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
         request: &ActionRequest,
         now: i64,
         reason: String,
-    ) -> Result<DecisionReceipt, LedgerError> {
+    ) -> Result<ReceiptV2, LedgerError> {
         if self.policy == WitnessPolicy::Disabled {
             return self.inner.record_denial(chain_ids, request, now, reason);
         }
-        let Self {
-            inner,
-            policy,
-            storage,
-            ..
-        } = self;
-        let active_policy = *policy;
-        inner.record_denial_atomic(chain_ids, request, now, reason, |load_pre_hashes| {
-            load_and_validate_existing_for_write(storage, active_policy, load_pre_hashes)?;
-            Ok(())
+        let (inner, anchor) = self.split();
+        inner.record_denial_atomic(chain_ids, request, now, reason, |load_hashes| {
+            anchor.check_before_write(load_hashes).map(|_| ())
         })
     }
 
@@ -341,7 +318,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
         extra_revocations: &RevocationSnapshot,
         now: i64,
         fallback_reason: String,
-    ) -> Result<(String, DecisionReceipt), LedgerError> {
+    ) -> Result<(String, ReceiptV2), LedgerError> {
         if self.policy == WitnessPolicy::Disabled {
             return self.inner.record_denial_with_revocations(
                 chain,
@@ -352,13 +329,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
                 fallback_reason,
             );
         }
-        let Self {
-            inner,
-            policy,
-            storage,
-            ..
-        } = self;
-        let active_policy = *policy;
+        let (inner, anchor) = self.split();
         inner.record_denial_with_revocations_atomic(
             AtomicDenialWithRevocations {
                 chain,
@@ -368,10 +339,7 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReceiptLedger for AnchoredLed
                 now,
                 fallback_reason,
             },
-            |load_pre_hashes| {
-                load_and_validate_existing_for_write(storage, active_policy, load_pre_hashes)?;
-                Ok(())
-            },
+            |load_hashes| anchor.check_before_write(load_hashes).map(|_| ()),
         )
     }
 
@@ -400,264 +368,152 @@ impl<L: TransactionalLedger, W: CheckpointWitness> ReadSnapshotLedger for Anchor
     }
 }
 
-/// Offline, read-only verifier checking all persisted [`StoredCheckpoint`] records in
-/// `sidecar_path` against `ledger`'s verified receipt/revocation hash chains and `registry`.
-///
-/// Acquires the ledger's synchronized read lock FIRST ([`ReadSnapshotLedger::with_read_snapshot`])
-/// and reads `sidecar_path` INSIDE that open read snapshot before releasing the lock.
-pub fn verify_ledger_witness_checkpoints<L: ReadSnapshotLedger>(
-    ledger: &L,
-    sidecar_path: &Path,
-    registry: &WitnessRegistry,
-    require_non_empty: bool,
-    require_strict_tail: bool,
-    expected_checkpoint_head: Option<&MandateId>,
-) -> Result<usize, LedgerError> {
-    let (chain_hashes, loaded) = ledger.with_read_snapshot(|hashes| {
-        let loaded = load_checkpoints_from_file_status(sidecar_path)?;
-        Ok((hashes.clone(), loaded))
-    })?;
-    verify_loaded_sidecar_against_chain(
-        sidecar_path,
-        loaded,
-        &chain_hashes,
-        SidecarVerifyOptions {
-            require_non_empty,
-            require_strict_tail,
-            expected_checkpoint_head,
-        },
-        |cp, proof| registry.verify(cp, proof).map_err(LedgerError::from),
-    )
+impl<W: CheckpointWitness> Anchor<'_, W> {
+    /// Refuses a witnessed write that anchors nothing as well as one that does: first for a faulty
+    /// retained copy, then for an unpublished checkpoint, then for the log itself.
+    fn check_before_write(
+        &self,
+        load_hashes: LoadChainHashes<'_>,
+    ) -> Result<PreWriteState, LedgerError> {
+        if let CheckpointStorage::AppendOnlyFile(log) = self.storage {
+            check_retained_copies(log)?;
+            if staged_file_exists(log)? {
+                return Err(LedgerError::RepairRequired { log: log.clone() });
+            }
+        }
+        let loaded = load_checkpoints_from_storage_status(self.storage)?;
+        let pre_hashes = load_hashes()?;
+        let existing = resolve_loaded_sidecar_for_policy(self.policy, loaded, &pre_hashes)?;
+        for record in &existing {
+            verify_checkpoint_matches_chain(record.seq, &record.checkpoint, &pre_hashes)?;
+        }
+        if let Some(last) = existing.last() {
+            verify_policy_tail_coverage(self.policy, last, &pre_hashes)?;
+        }
+        Ok(PreWriteState {
+            existing,
+            pre_hashes,
+        })
+    }
+
+    fn anchor_permit(
+        &self,
+        mut pre_state: PreWriteState,
+        receipt: &ReceiptV2,
+        entry_hash: [u8; 32],
+    ) -> Result<Option<StagedCheckpointWrite>, LedgerError> {
+        let hashes = &mut pre_state.pre_hashes;
+        hashes
+            .receipt_hashes
+            .push(*receipt.receipt_hash().as_bytes());
+        if let Some(v2) = &mut hashes.v2 {
+            v2.entry_hashes.push(entry_hash);
+        }
+        let receipt_seq = u64::try_from(hashes.receipt_hashes.len())
+            .map_err(|_| LedgerError::Integrity("receipt_seq overflow".to_string()))?;
+        hashes.last_permit_seq = Some(receipt_seq);
+
+        let last_seq = pre_state
+            .existing
+            .last()
+            .map_or(0, |record| record.checkpoint.receipt_seq);
+        if !policy_anchors_permit(self.policy, receipt_seq, last_seq)? {
+            return Ok(None);
+        }
+        self.stage(&pre_state, receipt.timestamp(), AnchoredWrite::Permit)
+            .map(Some)
+    }
+
+    /// Anchors the tips of `state` and stages the record that will publish the proof.
+    fn stage(
+        &self,
+        state: &PreWriteState,
+        timestamp: i64,
+        write: AnchoredWrite,
+    ) -> Result<StagedCheckpointWrite, LedgerError> {
+        if let CheckpointStorage::AppendOnlyFile(log) = self.storage {
+            check_names(log)?;
+        }
+        let cp = build_checkpoint_from_hashes(&state.pre_hashes, timestamp)?;
+        cp.validate()?;
+        let previous = state.existing.last();
+        if let Some(prev) = previous {
+            ensure_monotonic_checkpoint(prev.seq + 1, &prev.checkpoint, &cp)?;
+        }
+        let save = first_covers_revocation(previous.map(|record| &record.checkpoint), &cp);
+
+        let proof = self.witness.anchor(&cp)?;
+        validate_witness_proof(&cp, &proof, self.witness.witness_kind())?;
+
+        let seq = u64::try_from(state.existing.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| LedgerError::Integrity("checkpoint sequence overflow".to_string()))?;
+        let prev_record_hash = previous.map(|record| record.record_hash.clone());
+        let record_hash =
+            StoredCheckpoint::compute_record_hash(seq, prev_record_hash.as_deref(), &cp, &proof);
+        let record = StoredCheckpoint {
+            seq,
+            prev_record_hash,
+            record_hash,
+            checkpoint: cp,
+            proof,
+        };
+        match self.storage {
+            CheckpointStorage::InMemory(_) => Ok(StagedCheckpointWrite::InMemory(record)),
+            CheckpointStorage::AppendOnlyFile(log) => {
+                StagedRecord::create(log, &record, write, save).map(StagedCheckpointWrite::File)
+            }
+        }
+    }
+
+    /// Publishes or gives up the staged record once its commit is known.
+    fn settle(
+        &self,
+        staged: StagedCheckpointWrite,
+        outcome: CommitOutcome,
+    ) -> Result<(), LedgerError> {
+        let record = match staged {
+            StagedCheckpointWrite::File(staged) => return staged.settle(outcome),
+            StagedCheckpointWrite::InMemory(record) => record,
+        };
+        let unpublished = |state| LedgerError::CheckpointUnpublished {
+            state,
+            log: PathBuf::from(":memory:"),
+        };
+        match outcome {
+            CommitOutcome::Committed => {
+                self.kept.set(Some(record));
+                Ok(())
+            }
+            CommitOutcome::Persisted => {
+                self.kept.set(Some(record));
+                Err(unpublished(UnpublishedState::CommittedWithError))
+            }
+            CommitOutcome::Absent => Ok(()),
+            CommitOutcome::Unknown => Err(unpublished(UnpublishedState::Unknown)),
+        }
+    }
 }
 
-/// Atomically captures a single consistent [`AuditSnapshot`] from `ledger` while holding SQLite's
-/// `SHARED` read lock, reads `sidecar_path` INSIDE that open read transaction, and verifies all
-/// persisted witness checkpoints against that exact snapshot.
-pub fn verify_audit_snapshot_with_witness(
-    ledger: &SqliteLedger,
-    actor_key: Option<&KeyId>,
-    sidecar_path: &Path,
-    registry: &WitnessRegistry,
-    require_strict_tail: bool,
-    expected_checkpoint_head: Option<&MandateId>,
-) -> Result<(AuditSnapshot, usize), LedgerError> {
-    let (snapshot, loaded) = ledger.audit_full_snapshot_in_read_tx(actor_key, true, || {
-        load_checkpoints_from_file_status(sidecar_path)
-    })?;
-    let chain_hashes = snapshot
-        .chain_hashes
-        .as_ref()
-        .expect("audit_full_snapshot_in_read_tx(true) always populates chain_hashes");
-    let verified_checkpoints = verify_loaded_sidecar_against_chain(
-        sidecar_path,
-        loaded,
-        chain_hashes,
-        SidecarVerifyOptions {
-            require_non_empty: true,
-            require_strict_tail,
-            expected_checkpoint_head,
-        },
-        |cp, proof| registry.verify(cp, proof).map_err(LedgerError::from),
-    )?;
-    Ok((snapshot, verified_checkpoints))
-}
-
-fn policy_requires_checkpoint(policy: WitnessPolicy, chain: &LedgerChainHashes) -> bool {
+fn policy_anchors_permit(
+    policy: WitnessPolicy,
+    receipt_seq: u64,
+    last_seq: u64,
+) -> Result<bool, LedgerError> {
     match policy {
-        WitnessPolicy::Disabled => false,
-        WitnessPolicy::SyncStrict => {
-            chain.last_permit_seq.is_some() || !chain.revocation_hashes.is_empty()
-        }
+        WitnessPolicy::Disabled => Ok(false),
+        WitnessPolicy::SyncStrict => Ok(true),
         WitnessPolicy::BatchEvery {
-            every_n_receipts,
-            sync_revocations,
+            every_n_receipts, ..
         } => {
-            chain.last_permit_seq.is_some_and(|s| s >= every_n_receipts)
-                || (sync_revocations && !chain.revocation_hashes.is_empty())
+            let delta = receipt_seq.checked_sub(last_seq).ok_or_else(|| {
+                LedgerError::Integrity(format!(
+                    "ledger rollback detected under BatchEvery: local receipt_seq {receipt_seq} < last anchored receipt_seq {last_seq}"
+                ))
+            })?;
+            Ok(delta >= every_n_receipts)
         }
-    }
-}
-
-fn resolve_loaded_sidecar_for_policy(
-    policy: WitnessPolicy,
-    loaded: SidecarLoad,
-    chain: &LedgerChainHashes,
-) -> Result<Vec<StoredCheckpoint>, LedgerError> {
-    match loaded {
-        SidecarLoad::Missing | SidecarLoad::Empty => {
-            if policy_requires_checkpoint(policy, chain) {
-                return Err(LedgerError::Integrity(
-                    "checkpoint sidecar is missing or empty while ledger requires a checkpoint under active policy"
-                        .to_string(),
-                ));
-            }
-            Ok(Vec::new())
-        }
-        SidecarLoad::Records(records) => Ok(records),
-    }
-}
-
-fn load_and_validate_existing_for_write(
-    storage: &CheckpointStorage,
-    policy: WitnessPolicy,
-    load_pre_hashes: &dyn Fn() -> Result<LedgerChainHashes, LedgerError>,
-) -> Result<PreWriteState, LedgerError> {
-    let loaded = load_checkpoints_from_storage_status(storage)?;
-    let pre_hashes = load_pre_hashes()?;
-    let existing = resolve_loaded_sidecar_for_policy(policy, loaded, &pre_hashes)?;
-
-    for record in &existing {
-        verify_checkpoint_matches_chain(record.seq, &record.checkpoint, &pre_hashes)?;
-    }
-    if let Some(last) = existing.last() {
-        verify_policy_tail_coverage(policy, last, &pre_hashes)?;
-    }
-
-    Ok(PreWriteState {
-        existing,
-        pre_hashes,
-    })
-}
-
-fn verify_loaded_sidecar_against_chain<F>(
-    sidecar_path: &Path,
-    loaded: SidecarLoad,
-    chain_hashes: &LedgerChainHashes,
-    opts: SidecarVerifyOptions<'_>,
-    verify_proof_fn: F,
-) -> Result<usize, LedgerError>
-where
-    F: FnMut(&LedgerCheckpoint, &WitnessProof) -> Result<(), LedgerError>,
-{
-    let has_anchorable = policy_requires_checkpoint(WitnessPolicy::SyncStrict, chain_hashes);
-    let records = match loaded {
-        SidecarLoad::Missing => {
-            if opts.expected_checkpoint_head.is_some()
-                || ((opts.require_non_empty || opts.require_strict_tail) && has_anchorable)
-            {
-                return Err(LedgerError::NotFound(format!(
-                    "checkpoint sidecar '{}' not found",
-                    sidecar_path.display()
-                )));
-            }
-            return Ok(0);
-        }
-        SidecarLoad::Empty => {
-            if opts.expected_checkpoint_head.is_some() || has_anchorable {
-                return Err(LedgerError::Integrity(format!(
-                    "checkpoint sidecar '{}' is empty (possible truncation)",
-                    sidecar_path.display()
-                )));
-            }
-            return Ok(0);
-        }
-        SidecarLoad::Records(records) => records,
-    };
-
-    let count = verify_records_against_chain(&records, chain_hashes, verify_proof_fn)?;
-    if opts.require_strict_tail {
-        if let Some(last) = records.last() {
-            verify_policy_tail_coverage(WitnessPolicy::SyncStrict, last, chain_hashes)?;
-        }
-    }
-    verify_expected_checkpoint_head(&records, opts.expected_checkpoint_head)?;
-    Ok(count)
-}
-
-fn verify_expected_checkpoint_head(
-    records: &[StoredCheckpoint],
-    expected_head: Option<&MandateId>,
-) -> Result<(), LedgerError> {
-    let Some(expected) = expected_head else {
-        return Ok(());
-    };
-    let Some(last) = records.last() else {
-        return Err(LedgerError::Integrity(format!(
-            "expected checkpoint head {expected} not found: checkpoint sidecar has no records"
-        )));
-    };
-    let record_hash_matches = last.record_hash == expected.to_string();
-    let digest_matches = &last.checkpoint.checkpoint_digest() == expected.as_bytes();
-    if !record_hash_matches && !digest_matches {
-        return Err(LedgerError::Integrity(format!(
-            "expected checkpoint head mismatch: expected {expected}, latest record_hash is {} (checkpoint_digest sha256:{})",
-            last.record_hash,
-            last.checkpoint.checkpoint_digest_hex()
-        )));
-    }
-    Ok(())
-}
-
-fn verify_policy_tail_coverage(
-    policy: WitnessPolicy,
-    last: &StoredCheckpoint,
-    chain_hashes: &LedgerChainHashes,
-) -> Result<(), LedgerError> {
-    let local_receipts = u64::try_from(chain_hashes.receipt_hashes.len())
-        .map_err(|_| LedgerError::Integrity("local receipt count overflow".to_string()))?;
-    if local_receipts < last.checkpoint.receipt_seq {
-        return Err(LedgerError::Integrity(format!(
-            "checkpoint seq {}: ledger rollback or truncation detected (anchored receipt_seq {}, local receipt count {local_receipts})",
-            last.seq, last.checkpoint.receipt_seq
-        )));
-    }
-    let latest_permit_seq = chain_hashes.last_permit_seq.unwrap_or(0);
-    let latest_revocation_seq = u64::try_from(chain_hashes.revocation_hashes.len())
-        .map_err(|_| LedgerError::Integrity("local revocation count overflow".to_string()))?;
-    if latest_revocation_seq < last.checkpoint.revocation_seq {
-        return Err(LedgerError::Integrity(format!(
-            "checkpoint seq {}: revocation rollback or truncation detected (anchored revocation_seq {}, local revocation count {latest_revocation_seq})",
-            last.seq, last.checkpoint.revocation_seq
-        )));
-    }
-
-    match policy {
-        WitnessPolicy::Disabled => Ok(()),
-        WitnessPolicy::SyncStrict => {
-            if last.checkpoint.receipt_seq < latest_permit_seq {
-                return Err(LedgerError::Integrity(format!(
-                    "checkpoint sidecar tail-truncation detected: latest checkpoint covers receipt_seq {}, but ledger has Permit at receipt_seq {latest_permit_seq}",
-                    last.checkpoint.receipt_seq
-                )));
-            }
-            if last.checkpoint.revocation_seq < latest_revocation_seq {
-                return Err(LedgerError::Integrity(format!(
-                    "checkpoint sidecar tail-truncation detected: latest checkpoint covers revocation_seq {}, but ledger has revocation_seq {latest_revocation_seq}",
-                    last.checkpoint.revocation_seq
-                )));
-            }
-            Ok(())
-        }
-        WitnessPolicy::BatchEvery {
-            every_n_receipts,
-            sync_revocations,
-        } => {
-            if latest_permit_seq.saturating_sub(last.checkpoint.receipt_seq) >= every_n_receipts {
-                return Err(LedgerError::Integrity(format!(
-                    "checkpoint sidecar tail-truncation detected under BatchEvery({every_n_receipts}): latest checkpoint covers receipt_seq {}, but ledger has Permit at receipt_seq {latest_permit_seq}",
-                    last.checkpoint.receipt_seq
-                )));
-            }
-            if sync_revocations && last.checkpoint.revocation_seq < latest_revocation_seq {
-                return Err(LedgerError::Integrity(format!(
-                    "checkpoint sidecar tail-truncation detected under BatchEvery(sync_revocations=true): latest checkpoint covers revocation_seq {}, but ledger has revocation_seq {latest_revocation_seq}",
-                    last.checkpoint.revocation_seq
-                )));
-            }
-            Ok(())
-        }
-    }
-}
-
-fn commit_staged_write(storage: &mut CheckpointStorage, staged: Option<StagedCheckpointWrite>) {
-    match staged {
-        Some(StagedCheckpointWrite::InMemory(record)) => {
-            if let CheckpointStorage::InMemory(records) = storage {
-                records.push(record);
-            }
-        }
-        Some(StagedCheckpointWrite::Sidecar(pending)) => pending.commit(),
-        None => {}
     }
 }
 
@@ -674,61 +530,4 @@ fn load_checkpoints_from_storage_status(
         }
         CheckpointStorage::AppendOnlyFile(path) => load_checkpoints_from_file_status(path),
     }
-}
-
-fn anchor_with_validated_existing<W: CheckpointWitness>(
-    storage: &CheckpointStorage,
-    witness: &W,
-    existing: &[StoredCheckpoint],
-    chain_hashes: &LedgerChainHashes,
-    timestamp: i64,
-) -> Result<StagedCheckpointWrite, LedgerError> {
-    let cp = build_checkpoint_from_hashes(chain_hashes, timestamp)?;
-    cp.validate()?;
-
-    if let Some(prev) = existing.last() {
-        ensure_monotonic_checkpoint(prev.seq + 1, &prev.checkpoint, &cp)?;
-    }
-
-    let proof = witness.anchor(&cp)?;
-    validate_witness_proof(&cp, &proof, witness.witness_kind())?;
-
-    let seq = u64::try_from(existing.len())
-        .ok()
-        .and_then(|n| n.checked_add(1))
-        .ok_or_else(|| LedgerError::Integrity("checkpoint sequence overflow".to_string()))?;
-    let prev_record_hash = existing.last().map(|r| r.record_hash.clone());
-    let record_hash =
-        StoredCheckpoint::compute_record_hash(seq, prev_record_hash.as_deref(), &cp, &proof);
-    let record = StoredCheckpoint {
-        seq,
-        prev_record_hash,
-        record_hash,
-        checkpoint: cp,
-        proof,
-    };
-
-    match storage {
-        CheckpointStorage::InMemory(_) => Ok(StagedCheckpointWrite::InMemory(record)),
-        CheckpointStorage::AppendOnlyFile(path) => {
-            let pending = append_checkpoint_to_file(path, &record)?;
-            Ok(StagedCheckpointWrite::Sidecar(pending))
-        }
-    }
-}
-
-fn verify_records_against_chain<F>(
-    records: &[StoredCheckpoint],
-    chain_hashes: &LedgerChainHashes,
-    mut verify_proof_fn: F,
-) -> Result<usize, LedgerError>
-where
-    F: FnMut(&LedgerCheckpoint, &WitnessProof) -> Result<(), LedgerError>,
-{
-    validate_stored_checkpoint_chain(records)?;
-    for record in records {
-        verify_checkpoint_matches_chain(record.seq, &record.checkpoint, chain_hashes)?;
-        verify_proof_fn(&record.checkpoint, &record.proof)?;
-    }
-    Ok(records.len())
 }

@@ -19,10 +19,14 @@ use handfest_core::revocation::{
     render_canonical_revocation, try_render_canonical_revocation, RevocationAst, RevocationTarget,
 };
 use handfest_core::ActorKind;
-use handfest_ledger::{open_no_follow_write_no_trunc, SqliteLedger, StoredRevocation};
+use handfest_ledger::{
+    checkpoint_staged_paths, open_no_follow_write_no_trunc, SqliteLedger, StoredRevocation,
+};
 use serde_json::json;
 
+use crate::check::ledger_open_message;
 use crate::parse_timestamp_arg;
+use crate::repair::revoke_failure_message;
 use crate::sign::{resolve_signer, SignerConfig};
 use crate::witness::{record_revocation_with_witness, validate_witness_mode, WitnessMode};
 
@@ -55,6 +59,9 @@ pub(crate) fn cmd_revoke(args: &RevokeArgs) -> Result<ExitCode, String> {
     if let (Some(ledger_path), Some(out_path)) = (args.ledger.as_deref(), args.out.as_deref()) {
         reject_ledger_or_sidecar_out_path(ledger_path, out_path)?;
     }
+    // A ledger that cannot be written stops the command before a signing key or device is used.
+    let existing_ledger = args.ledger.as_deref().map(open_present_ledger);
+    let existing_ledger = existing_ledger.transpose()?.flatten();
 
     let signer = resolve_signer(&args.signer)?;
     let signer_key = signer.key_id();
@@ -121,15 +128,23 @@ pub(crate) fn cmd_revoke(args: &RevokeArgs) -> Result<ExitCode, String> {
     let recorded_in_ledger = if let Some(ledger_path) = args.ledger.as_deref() {
         let verified = verify_revocation(&signed)
             .map_err(|err| format!("signed revocation failed self-verification: {err}"))?;
-        let ledger = SqliteLedger::open(ledger_path)
-            .map_err(|err| format!("failed to open ledger '{}': {err}", ledger_path.display()))?;
+        let ledger = match existing_ledger {
+            Some(ledger) => ledger,
+            None => open_ledger(ledger_path)?,
+        };
         record_revocation_with_witness(
             ledger,
             ledger_path,
             args.witness,
             &verified,
             &signed.signature_hex,
-        )?;
+        )
+        .map_err(|err| {
+            let applies_from = effective_at.max(valid_from);
+            err.into_message(|err| {
+                revoke_failure_message(ledger_path, revocation_id, applies_from, err)
+            })
+        })?;
         true
     } else {
         false
@@ -150,6 +165,18 @@ pub(crate) fn cmd_revoke(args: &RevokeArgs) -> Result<ExitCode, String> {
     }
 
     Ok(ExitCode::SUCCESS)
+}
+
+fn open_ledger(path: &Path) -> Result<SqliteLedger, String> {
+    SqliteLedger::open(path).map_err(|err| ledger_open_message(path, &err))
+}
+
+/// Opens the ledger unless nothing is at its path. A missing one is created only after signing.
+fn open_present_ledger(path: &Path) -> Result<Option<SqliteLedger>, String> {
+    match fs::metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(_) | Err(_) => open_ledger(path).map(Some),
+    }
 }
 
 fn resolve_target_and_actor(
@@ -500,7 +527,8 @@ pub(crate) fn run_revoke_cli(cli: RevokeCliArgs) -> Result<ExitCode, String> {
 }
 
 const FORBIDDEN_LEDGER_OUT_SUFFIXES: &[&str] =
-    &["", ".checkpoints.jsonl", "-wal", "-shm", "-journal"];
+    &["", CHECKPOINT_LOG_SUFFIX, "-wal", "-shm", "-journal"];
+const CHECKPOINT_LOG_SUFFIX: &str = ".checkpoints.jsonl";
 const MAX_SYMLINK_HOPS: usize = 40;
 
 fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -579,49 +607,116 @@ fn open_file_inode_identity(file: &fs::File) -> Option<(u64, u64)> {
     file.metadata().ok().map(|m| (m.dev(), m.ino()))
 }
 
-fn collect_forbidden_ledger_paths(ledger_path: &Path) -> Result<Vec<PathBuf>, String> {
-    let ledger_bases = collect_path_forms(ledger_path)?;
-    let mut forbidden_all = Vec::new();
-    for base in &ledger_bases {
-        for suffix in FORBIDDEN_LEDGER_OUT_SUFFIXES {
-            let candidate = append_path_suffix(base, suffix);
-            if !forbidden_all.contains(&candidate) {
-                forbidden_all.push(candidate.clone());
-            }
-            if let Ok(resolved) = resolve_path_following_symlinks(&candidate) {
-                if !forbidden_all.contains(&resolved) {
-                    forbidden_all.push(resolved);
-                }
+/// Everything that `--out` must leave alone beside a ledger.
+#[derive(Default)]
+struct ForbiddenOutPaths {
+    paths: Vec<PathBuf>,
+    /// The names of retained and set-aside records start with one of these.
+    prefixes: Vec<PathBuf>,
+}
+
+impl ForbiddenOutPaths {
+    fn add(&mut self, candidate: PathBuf) {
+        let resolved = resolve_path_following_symlinks(&candidate).ok();
+        for path in [Some(candidate), resolved].into_iter().flatten() {
+            if !self.paths.contains(&path) {
+                self.paths.push(path);
             }
         }
     }
-    Ok(forbidden_all)
+
+    /// Adds the files beside the checkpoint log. Those that exist are listed, so that a hard link to
+    /// one is recognised too.
+    fn add_checkpoint_files(&mut self, log: &Path) -> Result<(), String> {
+        let staged = checkpoint_staged_paths(log);
+        for path in [staged.pending, staged.committed, staged.copying] {
+            self.add(path);
+        }
+        let directory = match log.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            Some(_) | None => Path::new("."),
+        };
+        let unlistable = |err: io::Error| {
+            format!(
+                "failed to list checkpoint files in '{}': {err}",
+                directory.display()
+            )
+        };
+        let prefixes = [staged.published_prefix, staged.set_aside_prefix];
+        for entry in fs::read_dir(directory).map_err(unlistable)? {
+            let path = log.with_file_name(entry.map_err(unlistable)?.file_name());
+            if prefixes
+                .iter()
+                .any(|prefix| starts_with_name(&path, prefix))
+            {
+                self.add(path);
+            }
+        }
+        self.prefixes.extend(prefixes);
+        Ok(())
+    }
+
+    fn contains_form(&self, form: &PathBuf) -> bool {
+        self.paths.contains(form)
+            || self
+                .prefixes
+                .iter()
+                .any(|prefix| starts_with_name(form, prefix))
+    }
+}
+
+/// Whether `path` continues the file name that `prefix` ends in.
+fn starts_with_name(path: &Path, prefix: &Path) -> bool {
+    let (path, prefix) = (path.as_os_str(), prefix.as_os_str());
+    path.as_encoded_bytes()
+        .starts_with(prefix.as_encoded_bytes())
+}
+
+fn collect_forbidden_ledger_paths(ledger_path: &Path) -> Result<ForbiddenOutPaths, String> {
+    let mut forbidden = ForbiddenOutPaths::default();
+    for base in &collect_path_forms(ledger_path)? {
+        for suffix in FORBIDDEN_LEDGER_OUT_SUFFIXES {
+            forbidden.add(append_path_suffix(base, suffix));
+        }
+        forbidden.add_checkpoint_files(&append_path_suffix(base, CHECKPOINT_LOG_SUFFIX))?;
+    }
+    Ok(forbidden)
 }
 
 fn reject_ledger_or_sidecar_out_path(ledger_path: &Path, out_path: &Path) -> Result<(), String> {
     let out_forms = collect_path_forms(out_path)?;
-    let forbidden_paths = collect_forbidden_ledger_paths(ledger_path)?;
+    let forbidden = collect_forbidden_ledger_paths(ledger_path)?;
+    if out_forms.iter().any(|form| forbidden.contains_form(form)) {
+        return Err(format!(
+            "--out '{}' must not point to --ledger '{}' or its sidecar files",
+            out_path.display(),
+            ledger_path.display()
+        ));
+    }
     #[cfg(unix)]
-    let out_inode = file_inode_identity(out_path);
+    if let Some(out_id) = file_inode_identity(out_path) {
+        reject_hard_link(out_id, &forbidden, ledger_path, out_path)?;
+    }
+    Ok(())
+}
 
-    for forbidden in &forbidden_paths {
-        if out_forms.contains(forbidden) {
-            return Err(format!(
-                "--out '{}' must not point to --ledger '{}' or its sidecar files",
-                out_path.display(),
-                ledger_path.display()
-            ));
-        }
-        #[cfg(unix)]
-        if let (Some(out_id), Some(forbidden_id)) = (out_inode, file_inode_identity(forbidden)) {
-            if out_id == forbidden_id {
-                return Err(format!(
-                    "--out '{}' must not point to --ledger '{}' or its sidecar files (hardlink alias)",
-                    out_path.display(),
-                    ledger_path.display()
-                ));
-            }
-        }
+#[cfg(unix)]
+fn reject_hard_link(
+    out_id: (u64, u64),
+    forbidden: &ForbiddenOutPaths,
+    ledger_path: &Path,
+    out_path: &Path,
+) -> Result<(), String> {
+    let mut identities = forbidden
+        .paths
+        .iter()
+        .filter_map(|path| file_inode_identity(path));
+    if identities.any(|identity| identity == out_id) {
+        return Err(format!(
+            "--out '{}' must not point to --ledger '{}' or its sidecar files (hardlink alias)",
+            out_path.display(),
+            ledger_path.display()
+        ));
     }
     Ok(())
 }
@@ -658,15 +753,7 @@ fn write_revocation_out_file(
     #[cfg(unix)]
     if let Some(lp) = ledger_path {
         if let Some(open_id) = open_file_inode_identity(&file) {
-            for forbidden in collect_forbidden_ledger_paths(lp)? {
-                if file_inode_identity(&forbidden) == Some(open_id) {
-                    return Err(format!(
-                        "--out '{}' must not point to --ledger '{}' or its sidecar files (hardlink alias)",
-                        out_path.display(),
-                        lp.display()
-                    ));
-                }
-            }
+            reject_hard_link(open_id, &collect_forbidden_ledger_paths(lp)?, lp, out_path)?;
         }
     }
     #[cfg(not(unix))]

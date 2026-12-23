@@ -272,7 +272,7 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
         match self.engine.authorize_at(&request, &facts, now)? {
             GateDecision::Deny { reason, receipt } => Ok(build_denied_response(
                 &reason,
-                &receipt.receipt_hash.to_string(),
+                &receipt.receipt_hash().to_string(),
             )),
             GateDecision::Permit { .. } => {
                 self.forward_permitted_request(raw_req, outbound_headers)
@@ -365,7 +365,7 @@ impl<C: Clock, L: ReceiptLedger, T: UpstreamTransport> HttpProxy<C, L, T> {
             .record_pre_gate_denial(denial_req, mapping_reason, now)?;
         Ok(build_denied_response(
             &denial.reason,
-            &denial.receipt.receipt_hash.to_string(),
+            &denial.receipt.receipt_hash().to_string(),
         ))
     }
 

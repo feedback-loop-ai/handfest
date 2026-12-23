@@ -5,9 +5,11 @@ mod facts;
 mod init;
 mod keyid;
 mod policy_check;
+mod repair;
 mod request;
 mod revoke;
 mod sign;
+mod transition;
 mod witness;
 
 use std::fs;
@@ -28,12 +30,14 @@ use serde_json::json;
 use crate::check::{run_check_cli, CheckCliArgs};
 use crate::init::{run_init_cli, InitCliArgs};
 use crate::keyid::{run_keyid_cli, PrincipalKeyArgs};
+use crate::repair::{run_repair_cli, RepairCheckpointCliArgs};
 use crate::request::{run_request_cli, RequestCliArgs};
 use crate::revoke::{
     load_and_verify_revocations, run_revoke_cli, utc_unix_seconds,
     verify_stored_revocations_signatures, RevokeCliArgs,
 };
 use crate::sign::{build_piv_signer_config, cmd_sign, SignArgs, SignerConfig};
+use crate::transition::{run_transition_cli, TransitionLedgerCliArgs};
 use crate::witness::cmd_audit;
 
 #[derive(Debug, Parser)]
@@ -189,6 +193,10 @@ enum Commands {
         #[arg(long, requires = "verify_witness")]
         expected_checkpoint: Option<String>,
     },
+    /// Moves a v1 ledger to the v2 format, which every write needs. There is no way back.
+    TransitionLedger(TransitionLedgerCliArgs),
+    /// Publishes or sets aside the checkpoint that an interrupted witnessed write left behind.
+    RepairCheckpoint(RepairCheckpointCliArgs),
 }
 
 fn main() -> ExitCode {
@@ -265,6 +273,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             verify_witness,
             expected_checkpoint.as_deref(),
         ),
+        Commands::TransitionLedger(args) => Ok(run_transition_cli(&args)),
+        Commands::RepairCheckpoint(args) => Ok(run_repair_cli(&args)),
     }
 }
 
