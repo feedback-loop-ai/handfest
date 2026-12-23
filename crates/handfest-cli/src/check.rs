@@ -1,14 +1,16 @@
 //! `handfest check`: one authorization request ruled on and recorded, and its ledger errors.
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
 use handfest_anchors::{
-    verify_chain, AnchorRevocationAuthenticator, SignedMandate, SignedRevocation,
+    verify_chain, verify_revocations, AnchorRevocationAuthenticator, SignedMandate,
+    SignedRevocation,
 };
 use handfest_core::ast::{parse_rfc3339_utc, KeyId};
-use handfest_core::gate::{ActionRequest, VerifiedFacts};
+use handfest_core::gate::{ActionRequest, RevocationSnapshot, VerifiedFacts};
 use handfest_core::receipt::ReceiptV2;
 use handfest_core::Verdict;
 use handfest_ledger::{LedgerError, SqliteLedger, UnpublishedState};
@@ -214,10 +216,14 @@ fn check_with_capture(args: &CheckArgs, capture_dir: Option<&Path>) -> Result<Ex
     let signed = load_signed_mandates(&args.chain).map_err(|err| err.to_string())?;
     let verified =
         verify_chain(&signed).map_err(|err| format!("signature verification failed: {err}"))?;
-    let extra_revocations = load_and_verify_revocations(&args.revocations)?;
-    let capture = records
-        .map(|records| capture_into(records, signed, &args.revocations, trust.policy))
-        .transpose()?;
+    let (extra_revocations, capture) = match records {
+        None => (load_and_verify_revocations(&args.revocations)?, None),
+        Some(records) => {
+            let (admitted, held) = admit_and_hold_revocations(&args.revocations)?;
+            let capture = capture_into(records, signed, held, trust.policy)?;
+            (admitted, Some(capture))
+        }
+    };
 
     let Some(ledger) = open_ledger(args)? else {
         return Ok(ExitCode::FAILURE);
@@ -278,18 +284,33 @@ fn resolve_request(
     }
 }
 
+/// The admitted revocations with their envelopes. Each file is read once, because it can be a pipe
+/// and because the record must hold what was verified.
+fn admit_and_hold_revocations(
+    paths: &[PathBuf],
+) -> Result<(RevocationSnapshot, Vec<SignedRevocation>), String> {
+    let mut admitted = RevocationSnapshot::new();
+    let mut held = Vec::with_capacity(paths.len());
+    for path in paths {
+        let signed: SignedRevocation =
+            load_envelope(path, "SignedRevocation").map_err(|err| err.to_string())?;
+        let verified = verify_revocations(std::slice::from_ref(&signed)).map_err(|err| {
+            let path = path.display();
+            format!("revocation signature verification failed for '{path}': {err}")
+        })?;
+        admitted.extend_from(&verified);
+        held.push(signed);
+    }
+    Ok((admitted, held))
+}
+
 /// A capture that holds what this decision is made from, in signed and exact form.
 fn capture_into(
     records: DirectoryRecords,
     signed: Vec<SignedMandate>,
-    revocations: &[PathBuf],
+    revocations: Vec<SignedRevocation>,
     policy: Option<PolicyDocument>,
 ) -> Result<Capture, String> {
-    let revocations = revocations
-        .iter()
-        .map(|path| load_envelope::<SignedRevocation>(path, "SignedRevocation"))
-        .collect::<Result<_, _>>()
-        .map_err(|err| err.to_string())?;
     let sources = CaptureSources {
         chain: ChainEnvelopes::new(signed),
         revocations,
@@ -299,9 +320,9 @@ fn capture_into(
         .map_err(|err| format!("trust policy error: {err}"))
 }
 
-/// A denial is printed all the same, and a permit is not.
+/// A denial is printed all the same, even where this line cannot be written, and a permit is not.
 fn report_failed_record(failure: &CaptureFailure) {
-    eprintln!("{}", failure.to_json_line());
+    let _ = writeln!(io::stderr().lock(), "{}", failure.to_json_line());
 }
 
 /// The ledger that decides. `None` where an existing one was required and its refusal is printed.

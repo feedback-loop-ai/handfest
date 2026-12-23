@@ -69,7 +69,7 @@ STATEMENTS = [
     Statement(RECEIPTS, "boundary", "**HF-212 (delivered):**"),
     Statement(RECEIPTS, "profiled record", "`handfest_pep::profiled_record` makes one [decision record](decision-replay.md)"),
     Statement(RECEIPTS, "evidence is elsewhere", "[Decision records](decision-replay.md) do, where capture is on."),
-    Statement(SECURITY, "gives", "The auditor states which trust choices they accept, and a record cannot choose its own."),
+    Statement(SECURITY, "gives", "The auditor states which trust choices they accept, and a record of any other choice reproduces nothing."),
     Statement(SECURITY, "does not give", "An editor of both the ledger and the records can cut off the latest decisions or write another history."),
     Statement(SECURITY, "unnoticed ledger edits", "An editor of the ledger alone can remove a stored revocation, or cut off latest decisions that have no record, and replay does not notice."),
     Statement(SECURITY, "costs", "A permit whose record fails is withheld and stays charged."),

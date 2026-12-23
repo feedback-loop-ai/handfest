@@ -32,7 +32,7 @@ pub const MAX_RECORD_USAGE: usize = 64;
 /// Most sums in one usage row.
 pub const MAX_RECORD_SUMS: usize = 256;
 /// Deepest JSON nesting of a version 1 record.
-pub const MAX_RECORD_DEPTH: usize = 6;
+pub(crate) const MAX_RECORD_DEPTH: usize = 6;
 
 /// Gives a type a `Debug` form that shows nothing but its name.
 macro_rules! opaque_debug {

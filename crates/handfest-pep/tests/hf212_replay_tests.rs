@@ -515,6 +515,38 @@ fn hf212_what_a_verifier_returns_is_checked_against_the_envelope() {
     assert_eq!(failure.cause(), EntryCause::SignatureInvalid);
 }
 
+/// A verifier that accepts a revocation whose window is empty.
+struct AcceptsEmptyWindow;
+
+impl AnchorVerifier for AcceptsEmptyWindow {
+    fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+        AnchorRegistry::default_registry().verify(signed)
+    }
+
+    fn verify_revocation(
+        &self,
+        signed: &SignedRevocation,
+    ) -> Result<VerifiedRevocation, AnchorError> {
+        let mut as_signed = signed.clone();
+        as_signed.valid_until = 9_000;
+        let mut verified = AnchorRegistry::default_registry().verify_revocation(&as_signed)?;
+        verified.proof.valid_until = signed.valid_until;
+        Ok(verified)
+    }
+}
+
+#[test]
+fn hf212_a_revocation_that_is_not_admitted_is_invalid() {
+    let mut record = permit();
+    let receipt = decide(&mut record);
+    let mut empty = revocation(4_500);
+    empty.valid_until = empty.valid_from;
+    record.revocations = vec![Redactable::Value(empty)];
+    let bytes = record.encode().unwrap();
+    let failure = replay_receipt(&bytes, &receipt, &AcceptsEmptyWindow, &unpinned()).unwrap_err();
+    assert_eq!(failure.cause(), EntryCause::SignatureInvalid);
+}
+
 // Profile-aware decisions, which no shipped program makes.
 
 const DEFINITION: &str = r#"{

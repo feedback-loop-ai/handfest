@@ -404,6 +404,90 @@ mod tests {
     }
 
     #[test]
+    fn hf212_a_link_that_cannot_be_made_is_a_failed_write() {
+        let (directory, store) = store();
+        let lose_the_file = |step| {
+            if step == Step::Link {
+                let file = fs::read_dir(directory.path())?.next().unwrap()?;
+                fs::remove_file(file.path())?;
+            }
+            Ok(())
+        };
+        let failed = store.publish_with(&HASH, BYTES, &lose_the_file);
+        let expected = RecordWriteError::Io(io::ErrorKind::NotFound);
+        assert_eq!(failed, Err(expected));
+        assert_eq!(store.read(&HASH), Ok(None));
+        assert_eq!(files(&directory), 0);
+    }
+
+    /// Linux refuses to sync the null device and files of `/proc`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hf212_content_that_cannot_be_synced_is_a_failed_write() {
+        let refused = Err(RecordWriteError::Io(io::ErrorKind::InvalidInput));
+        let (directory, _store) = store();
+        let temporary = directory.path().join("temporary");
+        fs::write(&temporary, BYTES).unwrap();
+        let record = directory.path().join("record");
+        let null = OpenOptions::new().write(true).open("/dev/null").unwrap();
+        let written = write_and_link((&temporary, null), &record, BYTES, &|_| Ok(()));
+        assert_eq!(written, refused);
+        assert!(!record.exists());
+
+        let present = Path::new("/proc/version");
+        let bytes = fs::read(present).unwrap();
+        assert_eq!(require_identical(present, &bytes), refused);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hf212_a_directory_that_cannot_be_synced_is_a_failed_write() {
+        let (parent, _store) = store();
+        let path = parent.path().join("records");
+        fs::create_dir(&path).unwrap();
+        let mode = fs::metadata(parent.path()).unwrap().permissions();
+        fs::set_permissions(&path, mode).unwrap();
+        let store = DirectoryRecords::for_capture(&path).unwrap();
+        let replace_the_directory = |step| {
+            if step == Step::SyncDirectory {
+                fs::rename(&path, parent.path().join("moved"))?;
+                std::os::unix::fs::symlink("/dev/null", &path)?;
+            }
+            Ok(())
+        };
+        let failed = store.publish_with(&HASH, BYTES, &replace_the_directory);
+        let expected = RecordWriteError::Io(io::ErrorKind::InvalidInput);
+        assert_eq!(failed, Err(expected));
+    }
+
+    #[test]
+    fn hf212_a_record_that_is_not_read_to_its_end_is_unreadable() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        assert_eq!(
+            read_bounded(BYTES.chain(Failing)),
+            Err(RecordError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn hf212_a_failed_lookup_is_not_an_absent_record() {
+        let directory = TempDir::new().unwrap();
+        let file = directory.path().join("file");
+        fs::write(&file, BYTES).unwrap();
+        assert_eq!(
+            DirectoryRecords::for_replay(directory.path()).read(&HASH),
+            Ok(None)
+        );
+        let below_a_file = DirectoryRecords::for_replay(&file);
+        assert_eq!(below_a_file.read(&HASH), Err(RecordError::Unreadable));
+    }
+
+    #[test]
     fn hf212_the_record_has_no_name_until_it_is_whole() {
         let (_directory, store) = store();
         let seen = |step| {

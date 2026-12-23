@@ -82,6 +82,8 @@ A run takes the most severe result: `mismatch`, `unreadable`, `unsupported_versi
 
 `record_without_entry` means that the ledger does not hold the decision of a record. Either the entry was removed or lost, or the directory also holds records of another ledger. Check the second before you suspect the first.
 
+`record_unreadable` also stands for a record that could not be looked up, for example in a directory that you can list but not search. Such a failure is never taken for a missing record.
+
 A run with no entry states its own cause: `nothing_replayed`, `ledger_audit_failed`, `ledger_unreadable` or `records_unreadable`. No report holds a fact, a reason, a policy or the text of an error. For the detail of a ledger that fails, run `handfest audit` on the same copy.
 
 The report also states three checks and the trust choice of each reproduced entry, with its tenant. `checkpoint` is always `not_checked`: use `handfest audit --verify-witness`. Sums carried over from a version 1 ledger cannot be rebuilt from receipts. `carried_unreconstructed_sums` counts them, and `totals` then says `carried_unreconstructed`.

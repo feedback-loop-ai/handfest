@@ -13,7 +13,7 @@ use super::rebuild::{open_record, VerifiedRecord};
 use super::{
     AcceptedTrust, EntryCause, ReplayReport, ReplayScope, ReplayedEntry, RunCause, StatedTrust,
 };
-use crate::record::{DecisionRecord, RecordStore};
+use crate::record::{DecisionRecord, RecordError, RecordStore};
 
 /// Replays the records in `records` against the ledger at `ledger`, or only the one of `only`.
 ///
@@ -40,6 +40,7 @@ pub fn replay_ledger(
     let is_asked = |hash: &MandateId| only.is_none_or(|only| only == hash);
     let replay = Replay {
         records,
+        listed: &names.records,
         accepted,
         verifier: AnchorRegistry::default_registry(),
         v1_permitted: &snapshot.v1_permitted,
@@ -77,6 +78,10 @@ pub fn replay_ledger(
 fn read_ledger(path: &Path) -> Result<ReplaySnapshot, RunCause> {
     // No content was checked yet, whatever the variant of the error is.
     let ledger = SqliteLedger::open_read_only(path).map_err(|_| RunCause::LedgerUnreadable)?;
+    take_snapshot(ledger)
+}
+
+fn take_snapshot(ledger: SqliteLedger) -> Result<ReplaySnapshot, RunCause> {
     ledger
         .with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
         .replay_snapshot()
@@ -129,6 +134,8 @@ fn count_carried(snapshot: &ReplaySnapshot, only: Option<&MandateId>) -> u64 {
 /// What every entry of one run is judged with.
 struct Replay<'a> {
     records: &'a dyn RecordStore,
+    /// Receipt hashes that the listing found a file for.
+    listed: &'a BTreeSet<MandateId>,
     accepted: &'a AcceptedTrust,
     verifier: AnchorRegistry,
     v1_permitted: &'a BTreeSet<MandateId>,
@@ -151,20 +158,32 @@ impl Replay<'_> {
     /// The first condition of the precedence that holds decides.
     fn judge(&self, hash: MandateId, entry: &ReplayEntry) -> Result<StatedTrust, EntryCause> {
         let found = self.records.read(&hash);
-        let is_absent = matches!(found, Ok(None));
+        let unrecordable = |absent, named| match &found {
+            Ok(None) => absent,
+            // A failed look tells nothing about a name that the listing did not hold.
+            Err(RecordError::Unreadable) if !self.listed.contains(&hash) => {
+                EntryCause::Record(RecordError::Unreadable)
+            }
+            Ok(Some(_))
+            | Err(
+                RecordError::Unreadable
+                | RecordError::NotCanonical
+                | RecordError::TooLarge
+                | RecordError::UnsupportedVersion
+                | RecordError::NotARegularFile,
+            ) => named,
+        };
         let Some(receipt) = entry.decision.receipt().as_v2() else {
-            return Err(if is_absent {
-                EntryCause::Version1Receipt
-            } else {
-                EntryCause::RecordNamesV1Receipt
-            });
+            return Err(unrecordable(
+                EntryCause::Version1Receipt,
+                EntryCause::RecordNamesV1Receipt,
+            ));
         };
         if receipt.verdict() == VerdictV2::Deny(RefusalCode::PreGate) {
-            return Err(if is_absent {
-                EntryCause::PreGateDenial
-            } else {
-                EntryCause::RecordNamesPreGateDenial
-            });
+            return Err(unrecordable(
+                EntryCause::PreGateDenial,
+                EntryCause::RecordNamesPreGateDenial,
+            ));
         }
         let Some(bytes) = found.map_err(EntryCause::Record)? else {
             return Err(missing_record(receipt.verdict()));
@@ -224,5 +243,29 @@ fn missing_record(verdict: VerdictV2) -> EntryCause {
             EntryCause::NoProfiledRecord
         }
         VerdictV2::Deny(_) | VerdictV2::Permit => EntryCause::NoRecord,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn hf212_a_snapshot_that_cannot_be_started_is_an_unread_ledger() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ledger.sqlite");
+        drop(SqliteLedger::open(&path).unwrap());
+        let ledger = SqliteLedger::open_read_only(&path).unwrap();
+        // A journal that a killed writer left after the ledger was opened.
+        let header = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7synthetic-journal-of-a-killed-writer";
+        fs::write(dir.path().join("ledger.sqlite-journal"), header).unwrap();
+        assert_eq!(
+            take_snapshot(ledger).map(|_| ()),
+            Err(RunCause::LedgerUnreadable)
+        );
     }
 }
