@@ -16,8 +16,16 @@ pub fn authorize_list(question: &ListQuestion<'_>, candidates: &[Candidate],
 pub fn admit_row(clear: &ListClear<'_>, question: &ListQuestion<'_>, row_id: &str)
     -> Result<(), RowCause>;
 pub fn judge_row(clear: &ListClear<'_>, question: &ListQuestion<'_>, row_id: &str,
-    facts: &ProfileFacts, now: i64) -> Result<(), RowCause>;
+    facts: &BTreeMap<String, ProfileFacts>, now: i64) -> Result<(), RowCause>;
+impl<'a> ListClear<'a> {
+    pub fn resolved(&self) -> &ResolvedProfiledChain<'a>;
+    pub fn judged_actions(&self) -> &[String];   // each once, in the order they are judged
+    pub fn asks_facts(&self) -> bool;            // a fact other than the row count is needed
+}
 ```
+
+`judge_row` requires one set under each judged action and judges each for that action alone. A
+`Candidate` carries the same map. A set under an action that is not judged is read by no check.
 
 `ListRuling` is `Permit { receipt, page, left_out }` or `Refused { refused, left_out }`.
 The three judgment functions are pure and are the replay functions: `screen_list` for rows 1 to
@@ -49,12 +57,35 @@ let outcome = gate.list(
 The ledger type is both a `ListLedger` and a `ResourceLedger`. `ListView` has an associated `Row`
 and: `candidates() -> Result<Vec<(String, Row)>, ViewUnavailable>`, `facts(&Row, &FactQuery) ->
 Result<ProfileFacts, FactsUnavailable>`, `field(&Row, name) -> Option<String>`,
-`order_value(value) -> String` and `matches(term, &[(name, value)]) -> bool`. The `FactQuery` of a
-row carries the caller, the list action, the row kind and the row ID. `matches` is given the asked
-searchable fields only. `ListGate::refuse_unverified(caller, collection_id)` records envelopes
+`order_value(value) -> String` and `matches(term, &[(name, value)]) -> bool`. `matches` is given
+the asked searchable fields only. `ListGate::refuse_unverified(caller, collection_id)` records envelopes
 that did not verify. `ListOutcome` is `Permitted { page, record }` or
 `Refused { refusal, record }`. There is no parameter for time, usage, previous hash, a row
 judgment or a charge.
+
+### Questions to the view
+
+`facts` is called once for each judged action of each row that the grants, the vocabulary and the
+policy admit for every field read, and at no other time.
+
+| Member of `FactQuery` | Value for a row |
+|---|---|
+| `request.actor_key` | The caller |
+| `request.action` | One judged action: the action of a field read, or the list action |
+| `request.resource_kind`, `request.resource_id` | The row kind and the row ID |
+| `profile`, `fields` | As in a single read: the pinned definition and every field the grants need |
+
+The judged actions are the actions of the asked fields, of the order field and, when a grant has a
+condition on a field other than `context.time`, the list action. A row is at most 18 questions and a
+call at most 18,000. All of a row's questions are put, also after one answer will not hold. No
+question is put when the grants need no fact but the row count. `FactsUnavailable` leaves every
+needed field unknown for that question alone, and the row is left out. A value that a signed sum
+reads must be the same in every answer.
+
+Each answer is for the action and caller named, also where the list action is named on a row, for
+which the definition need not declare it. An observation names no action, so the gate cannot check
+this. A question is no access and no use of the row, and its answer does not depend on how many
+questions came before it.
 
 ### Inputs
 
@@ -62,7 +93,7 @@ judgment or a charge.
 |---|---|---|
 | Verified chain, actor key, tenant | Server authentication | Trusted |
 | Collection ID, term, fields, limit, cursor | Caller | Untrusted, bounded and checked |
-| Candidates, facts, fields, order values, matches | Server view | Trusted |
+| Candidates, facts by question, fields, order values, matches | Server view | Trusted |
 | Policy, definition, description, clock, ledger, cursor key | Server configuration | Trusted |
 | Call secret, fresh per call | Server | Trusted |
 
@@ -90,7 +121,8 @@ call record. The ledger gets one receipt and its charges.
 | 13 | signed limit | 20 to 22, 25 to 28 | binds scope and projection | yes |
 
 Every refusal charges nothing. The first failing row wins. A field action outside `ALLOW` gives the
-existing reason `profile_action_not_allowed` with code 14. A ledger error returns `LedgerError`
+existing reason `profile_action_not_allowed` with code 14. A row that one judged action's facts or
+conditions do not admit is no refusal: it is left out, and the call record names the action. A ledger error returns `LedgerError`
 and no row. A version 1 ledger is refused with `TransitionRequired` before the view is opened. A
 panic in server code records, charges and returns nothing.
 
@@ -101,7 +133,10 @@ collection or a fixed partition that is its own collection, at most 1,000 and fe
 call is short against the age limits of its facts. Keep each row's facts small. Open the
 collection within the caller's tenant and read all candidates, fields and facts from one
 consistent state, immutable or held still until the call returns. Make no row's facts, fields or
-order value depend on another row. Report an unreadable row as unknown. Use row IDs that reveal no
+order value depend on another row, nor on how many questions were asked before. Answer each question
+for the action and the caller it names, also where it asks about a row for the list action. Give a
+value that a signed sum reads the same for every judged action, or expect the row to be left out.
+Take a question for no access and no use of the row. Report an unreadable row as unknown. Use row IDs that reveal no
 sequence. Decide lists only through `ListGate` and control every other path to the data.
 Authenticate the caller and verify the envelopes. Give the gate a clock, revocation authenticator
 and witness that finish in bounded time and wait for neither the view nor the ledger. Supply the
@@ -114,6 +149,8 @@ protect the call record, call secret and cursor key. Send the caller the page an
   changes. `RefusalCause` gains no variant.
 - A list receipt proves neither that a row met a signed condition nor, from its evidence entries
   alone, what was returned; that is checked with the call record and the list functions.
+- `ResourceGate` and `decide_profiled` ask their source as before. A source that serves lists too
+  must answer for the action of each question, and the list action on a row.
 - List receipts are ordinary version 2 frames with existing codes. A reader that handles HF-203
   receipts reads them; audit and reconcile need no change and are proven on them.
 - A grant that sums a row count needs the value one per message on a single read through

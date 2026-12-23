@@ -23,6 +23,13 @@ Read at planning base `0c6879fb957f544b66edcb10811ffd7184ab5341`.
   notion of a field, a collection or an order, so the server's description supplies them.
 - `docs/guides/embedding-facts.md` and `specs/076-hf-203/contracts/README.md` offer no list call.
   A server can today call the gate per row or once for a folder; neither filters.
+- A single decision asks the source for one action, and line 93 of the guide tells a server whose
+  value depends on the actor or the action to read it for those of the request. An observation
+  (`profile/observation.rs`) names a resource and no action, and the required-fact rules compare
+  kind and ID only. So nothing can tell an answer made for one action from one made for another.
+- `observe_required` in `crates/handfest-pep/src/facts.rs` takes a request and asks its provider
+  once, and marks every needed field unknown when the provider fails. It can be called once for each
+  action. The shipped example definitions have no fact that differs by action.
 - The workspace has `sha2` and no keyed-tag dependency.
 - `cargo` is not installed where this design was written, so nothing was built or run. All
   statements about behavior come from reading the sources.
@@ -31,7 +38,9 @@ Read at planning base `0c6879fb957f544b66edcb10811ffd7184ab5341`.
 
 A separate list judgment in core that reuses the screen for the call, judges each candidate with
 the checks a single read makes except limits, and hands the returned totals to the existing limit
-evaluation; one list write transaction; one `ListGate` that owns filtering, order and paging. The
+evaluation. Facts are asked and judged for each action that a row is judged for: the action of
+every field read and, where a grant has a condition on a row, the list action. Then one list write
+transaction; one `ListGate` that owns filtering, order and paging. The
 receipt binds scope and projection by deriving the evidence blinding as
 HMAC-SHA-256(call secret, canonical statement). The cursor is stateless and tagged.
 
@@ -51,6 +60,19 @@ bind more of a list call than a receipt of HF-203 does.
 The statement therefore has two stages. The query value, over the query alone, is given to the
 screen and reaches rows 6 to 9. The full value, over scope, candidates, outcomes and projection,
 seals permits and row 13. The raw call secret enters no evidence.
+
+**One set for each action.** The finding that shaped this: a row's facts, asked with the list
+action, decided the release of fields that other actions guard. A server that follows the guide
+answers for the search, and a condition that holds for a search and not for a body read then
+releases a body that a single read refuses. The operator ruled for one question for each distinct
+field action the call reads, judged for that action, all of which must hold, each set bound in the
+receipt, and the same for the list action where it has a condition on a row. The sets live in a map
+keyed by action, so a set cannot exist without its action.
+
+A summed value is the one value used across actions, because one row is charged once. It counts
+only when every set states it alike. The gate asks the same fields in every question, in the form of
+a single read's, so a server cannot tell a row question for a field action from a single read and
+needs no second code path for it.
 
 **Clock.** The commit reads the clock after the server has observed every candidate. More hidden
 rows make that later, which can change what is fresh, what time conditions hold and whether a
@@ -84,7 +106,14 @@ be proven.
 | Derived blinding | Digest in the permit reason | Audit refuses a reason on a permit |
 | Blinding value recorded where HF-203 records it | Record it before the runtime checks, so rows 3 and 4 bind the query | It changes the evidence bytes of existing decisions, which only the operator may decide |
 | Judge each row at the commit reading | Judge all at the first reading of the call | It removes the time effect of hidden rows and releases rows on lapsed facts, grants and proofs |
-| Facts asked once per row, for the list action | Facts asked for each field action | One row would have several fact sets, and the statement and conditions would need one per field |
+| One question for each judged action, all of which must hold | One question for each row, for the list action | Unsafe. A fact true for the search releases a field that a single read of its action refuses. Ruled out by the operator |
+| One question for each judged action | One question that names every field action, unknown unless the value holds for all | It needs a new shape of question and a server statement that nothing can check, and a server that answers for the first action leaks as before. Ruled out by the operator |
+| One question for each judged action | One question, with a documented duty to answer for the row | A server that misses the duty leaks and no check sees it. It was the earlier design. Ruled out by the operator |
+| Ask every question for an admitted row | Stop at the first set that does not hold | Fewer questions, but their number would follow the values, and the commit could not judge the unasked sets again |
+| Ask the list action only where a grant has a row condition | Ask it for every row | Without a condition there is nothing to judge it for, and it adds a question a row |
+| Ask the list action only where a grant has a row condition | Ask it also where a sum limit reads a row fact, and require its value to agree | One more question for a row, and a row left out where only the value for a list differs, on which no released field rests |
+| Charge a summed value once, and only when every set agrees | Charge it for each action, or charge the largest | The first changes the declared unit from the row to the action; the second takes one action's value for all |
+| A row without a set for a judged action is left out, also where no fact is needed | Take the absent set for an empty one | An absent set would pass wherever no fact is needed, and a caller of core could skip a question unseen |
 | Refuse a list action that is also a field action | Allow it | A grant signed to read one field would gain a search of the collection |
 | Bound the bytes of one row together | Bound all rows together, or each value alone | A total would let hidden rows refuse a call; per value alone allows about 1 GiB |
 | Refuse an overlong cursor at row 5 | Refuse it at row 10 | Rows 6 to 9 would bind a caller's string of any length |
@@ -100,8 +129,15 @@ be proven.
 
 - Timing and lock contention grow with hidden rows. Stated, not prevented. Through the clock the
   same time can also change a page, a charge or a refusal.
+- The questions multiply that time: up to 18 for a row and 18,000 for a call. A grant with
+  conditions or many fields needs smaller partitions for the same age limits.
+- A source learns the caller, the admitted row IDs, the actions read and that a list runs under a
+  condition. A source that stops answering after a number of questions would let hidden rows use up
+  the answers of visible ones.
+- An observation names no action, so the gate cannot check that an answer was made for the action
+  asked. It stays a server duty.
 - Page totals of summed fields are public in the receipt, a row count included.
 - Server code can read its own store whatever it is handed. The duty is documented.
 - Facts have no size bound, so their size is a server duty.
-- The transaction judges up to 1,000 candidates while holding the ledger lock; a test shows that
-  it completes, without a time assertion.
+- The transaction judges up to 1,000 candidates with up to 18 sets each while holding the ledger
+  lock; a test shows that it completes, without a time assertion.
