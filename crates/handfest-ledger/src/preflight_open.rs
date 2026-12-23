@@ -124,6 +124,20 @@ pub(crate) fn open_no_follow_read_only(path: &Path) -> io::Result<File> {
     opts.open(path)
 }
 
+/// Whether an open failed because the process or the system has no file descriptor left. `std` has no
+/// stable [`io::ErrorKind`] for it.
+pub(crate) fn is_descriptor_shortage(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    return matches!(err.raw_os_error(), Some(23 | 24)); // ENFILE, EMFILE
+    #[cfg(windows)]
+    return err.raw_os_error() == Some(4); // ERROR_TOO_MANY_OPEN_FILES
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = err;
+        false
+    }
+}
+
 pub(crate) const HAS_UNIX_O_NOFOLLOW: bool = {
     #[cfg(unix)]
     {

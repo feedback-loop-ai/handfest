@@ -1,29 +1,36 @@
-//! Portable pre-open read-only file/header/sidecar checks and inode-keyed in-process handle
-//! tracking.
+//! Portable pre-open read-only file/header/sidecar checks. The handles and raw descriptors they
+//! involve are tracked in [`handle_registry`].
 
-use std::collections::BTreeMap;
-#[cfg(unix)]
-use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{self, Read};
-#[cfg(unix)]
-use std::io::{Seek, SeekFrom};
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::Mutex;
 
 use crate::LedgerError;
 
 const SQLITE_HEADER_LEN: usize = 100;
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const ROLLBACK_JOURNAL_HDR_LEN: usize = 28;
-#[cfg(unix)]
-const MAX_DEFERRED_FDS: usize = 64;
 
-use crate::preflight_open::open_no_follow_read_only;
+#[path = "handle_registry.rs"]
+mod handle_registry;
+
+#[cfg(test)]
+pub(crate) use handle_registry::active_handle_count;
+pub(crate) use handle_registry::ActiveHandleGuard;
+use handle_registry::{active_handles, with_raw_file, ActiveHandleRegistry, PendingWriterGuard};
+#[cfg(all(test, unix))]
+pub(crate) use handle_registry::{active_writer_count, defer_fd_for_test, deferred_fd_count};
+#[cfg(all(test, unix))]
+use handle_registry::{defer_fd_in, lock_registry, MAX_DEFERRED_FDS};
+#[cfg(unix)]
+use handle_registry::{link_count, release_unlinked_fds};
+
 #[cfg(unix)]
 use crate::preflight_open::UNIX_O_NOFOLLOW;
 #[cfg(all(test, unix))]
 use crate::preflight_open::{combine_unix_open_flags, raw_open_calls, UNIX_O_NONBLOCK};
+use crate::preflight_open::{is_descriptor_shortage, open_no_follow_read_only};
 
 /// Process-local file identity for POSIX `fcntl` lock preservation and post-open identity checks.
 ///
@@ -46,7 +53,7 @@ pub(crate) struct FileIdentity {
 
 impl FileIdentity {
     #[cfg(unix)]
-    fn from_metadata(_canonical: &Path, meta: &fs::Metadata) -> Self {
+    fn from_metadata(_canonical: &Path, meta: &Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {
             dev: meta.dev(),
@@ -55,7 +62,7 @@ impl FileIdentity {
     }
 
     #[cfg(not(unix))]
-    fn from_metadata(canonical: &Path, _meta: &fs::Metadata) -> Self {
+    fn from_metadata(canonical: &Path, _meta: &Metadata) -> Self {
         Self {
             canonical: canonical.to_path_buf(),
         }
@@ -67,16 +74,6 @@ impl FileIdentity {
     }
 }
 
-#[derive(Default)]
-struct ActiveHandleRegistry {
-    counts: BTreeMap<FileIdentity, usize>,
-    active_writers: usize,
-    #[cfg(unix)]
-    deferred_fds: HashMap<(u64, u64), Vec<File>>,
-    #[cfg(unix)]
-    reader_journal_fds: HashMap<(u64, u64), Vec<File>>,
-}
-
 /// The read-only operation that probes a rollback journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadCaller {
@@ -86,249 +83,12 @@ pub(crate) enum ReadCaller {
     Reader,
 }
 
-impl ActiveHandleRegistry {
-    #[cfg(test)]
-    fn active_count_by_id(&self, id: &FileIdentity) -> usize {
-        self.counts.get(id).copied().unwrap_or(0)
-    }
-
-    #[cfg(unix)]
-    fn total_deferred_fds(&self) -> usize {
-        self.deferred_fds.values().map(Vec::len).sum()
-    }
-
-    #[cfg(unix)]
-    fn should_defer_inode(&self, (dev, ino): (u64, u64)) -> bool {
-        self.active_writers > 0
-            || self.counts.contains_key(&FileIdentity { dev, ino })
-            || self.deferred_fds.contains_key(&(dev, ino))
-    }
-
-    /// Drops retained descriptors of files that no path and no handle reaches any more. Closing
-    /// one releases no lock that another opener could still depend on.
-    #[cfg(unix)]
-    fn release_unlinked_fds(&mut self) {
-        use std::os::unix::fs::MetadataExt;
-        let counts = &self.counts;
-        for retained in [&mut self.deferred_fds, &mut self.reader_journal_fds] {
-            retained.retain(|&(dev, ino), files| {
-                counts.contains_key(&FileIdentity { dev, ino })
-                    || files
-                        .iter()
-                        .any(|file| file.metadata().map_or(true, |meta| meta.nlink() > 0))
-            });
-        }
-    }
-
-    /// Finds a retained descriptor to reuse instead of a raw open. A new open that finds none in
-    /// `deferred_fds` must also pass the capacity check; an already open reader never meets it.
-    #[cfg(unix)]
-    fn retained_fd(
-        &mut self,
-        key: Option<(u64, u64)>,
-        caller: ReadCaller,
-    ) -> Result<Option<&mut File>, LedgerError> {
-        let deferred = key.is_some_and(|k| self.deferred_fds.contains_key(&k));
-        if !deferred && caller == ReadCaller::Open {
-            self.ensure_deferred_fd_capacity(key)?;
-        }
-        let retained = if deferred {
-            &mut self.deferred_fds
-        } else {
-            &mut self.reader_journal_fds
-        };
-        Ok(key
-            .and_then(|k| retained.get_mut(&k))
-            .and_then(|files| files.first_mut()))
-    }
-
-    #[cfg(unix)]
-    fn deferred_fd_cap_error() -> LedgerError {
-        LedgerError::Storage(format!(
-            "deferred raw-open fd cap ({MAX_DEFERRED_FDS}) reached while ledger handles are active"
-        ))
-    }
-
-    #[cfg(unix)]
-    fn ensure_deferred_fd_capacity(&self, key: Option<(u64, u64)>) -> Result<(), LedgerError> {
-        let total = self.total_deferred_fds();
-        if total > MAX_DEFERRED_FDS {
-            return Err(Self::deferred_fd_cap_error());
-        }
-        let will_defer = match key {
-            Some(id) => self.should_defer_inode(id),
-            None => self.active_writers > 0,
-        };
-        if will_defer && total >= MAX_DEFERRED_FDS {
-            return Err(Self::deferred_fd_cap_error());
-        }
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    fn maybe_defer_fd(&mut self, key: (u64, u64), file: File) -> Result<(), LedgerError> {
-        if !self.should_defer_inode(key) {
-            if let Some(files) = self.reader_journal_fds.get_mut(&key) {
-                files.push(file);
-            }
-            return Ok(());
-        }
-        let at_cap = self.total_deferred_fds() >= MAX_DEFERRED_FDS;
-        self.deferred_fds.entry(key).or_default().push(file);
-        if at_cap {
-            return Err(Self::deferred_fd_cap_error());
-        }
-        Ok(())
-    }
-
-    /// Retains a raw descriptor whose close could drop a POSIX lock. A journal opened by an already
-    /// open reader is kept outside the cap, which must not fail a read on an open handle.
-    #[cfg(unix)]
-    fn retain_regular_file(&mut self, file: File, caller: ReadCaller) -> Result<(), LedgerError> {
-        use std::os::unix::fs::MetadataExt;
-        let Some(fstat) = file.metadata().ok().filter(fs::Metadata::is_file) else {
-            return Ok(());
-        };
-        let key = (fstat.dev(), fstat.ino());
-        if caller == ReadCaller::Open {
-            return self.maybe_defer_fd(key, file);
-        }
-        if self.should_defer_inode(key) || self.reader_journal_fds.contains_key(&key) {
-            self.reader_journal_fds.entry(key).or_default().push(file);
-        }
-        Ok(())
-    }
-}
-
-static ACTIVE_HANDLES: OnceLock<Mutex<ActiveHandleRegistry>> = OnceLock::new();
-
-fn active_handles() -> &'static Mutex<ActiveHandleRegistry> {
-    ACTIVE_HANDLES.get_or_init(|| Mutex::new(ActiveHandleRegistry::default()))
-}
-
-fn lock_registry(registry: &Mutex<ActiveHandleRegistry>) -> MutexGuard<'_, ActiveHandleRegistry> {
-    registry.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-struct PendingWriterGuard {
-    registry: &'static Mutex<ActiveHandleRegistry>,
-    state: MutexGuard<'static, ActiveHandleRegistry>,
-    committed: bool,
-}
-
-impl PendingWriterGuard {
-    fn acquire(registry: &'static Mutex<ActiveHandleRegistry>) -> Self {
-        let mut state = lock_registry(registry);
-        state.active_writers += 1;
-        Self {
-            registry,
-            state,
-            committed: false,
-        }
-    }
-
-    fn commit(mut self, id: FileIdentity) -> ActiveHandleGuard {
-        *self.state.counts.entry(id.clone()).or_insert(0) += 1;
-        self.committed = true;
-        ActiveHandleGuard {
-            registry: self.registry,
-            id,
-            is_writer: true,
-        }
-    }
-}
-
-impl Drop for PendingWriterGuard {
-    fn drop(&mut self) {
-        if !self.committed {
-            self.state.active_writers = self.state.active_writers.saturating_sub(1);
-        }
-    }
-}
-
-/// RAII registration of any open file-backed [`crate::SqliteLedger`] handle (writable OR read-only)
-/// in this process, keyed by [`FileIdentity`].
+/// Opens a writable ledger connection and registers its [`ActiveHandleGuard`].
 ///
-/// While `counts[id] > 0`, `open_read_only_guarded` skips raw `File::open` on that inode so POSIX
-/// `close()` never drops in-process `fcntl` locks. On Unix, raw header/journal `File` handles are
-/// deferred in `deferred_fds` by `(st_dev, st_ino)` (reusing the first retained `File` via
-/// `SeekFrom::Start(0)` and appending duplicates) whenever `active_writers > 0`, the probed inode
-/// is currently tracked in `counts`, or the inode is already retained in `deferred_fds` (never
-/// dropping a protected fd even if an inode-swap race lands at `MAX_DEFERRED_FDS`, then refusing
-/// all further uncached raw opens while `total_deferred_fds() > MAX_DEFERRED_FDS` so the pool is
-/// hard-capped at `MAX_DEFERRED_FDS + 1`). With `active_writers == 0` and
-/// `total_deferred_fds() <= MAX_DEFERRED_FDS`, uncounted non-deferred header/journal probes
-/// close immediately so a long-lived reader never exhausts the fd cap. Journals probed by an already
-/// open reader follow the same rule in `reader_journal_fds`, which the cap does not count.
-///
-/// Both sets are cleared only when BOTH `active_writers == 0` and `counts.is_empty()`. Until then an
-/// entry is released only before a journal probe, and only once its file has no links left and no
-/// handle counts it. No path reaches such a file, so an fd retained for an inode holding an external
-/// POSIX lock is never closed prematurely.
-pub(crate) struct ActiveHandleGuard {
-    registry: &'static Mutex<ActiveHandleRegistry>,
-    id: FileIdentity,
-    is_writer: bool,
-}
-
-impl ActiveHandleGuard {
-    /// Device and inode of the guarded file, where the platform has them.
-    pub(crate) fn device_and_inode(&self) -> Option<(u64, u64)> {
-        #[cfg(unix)]
-        return Some((self.id.dev, self.id.ino));
-        #[cfg(not(unix))]
-        None
-    }
-}
-
-impl Drop for ActiveHandleGuard {
-    fn drop(&mut self) {
-        let mut state = lock_registry(self.registry);
-        if let Some(count) = state.counts.get_mut(&self.id) {
-            *count -= 1;
-            if *count == 0 {
-                state.counts.remove(&self.id);
-            }
-        }
-        if self.is_writer {
-            state.active_writers = state.active_writers.saturating_sub(1);
-        }
-        #[cfg(unix)]
-        if state.active_writers == 0 && state.counts.is_empty() {
-            state.deferred_fds.clear();
-            state.reader_journal_fds.clear();
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn active_handle_count(canonical: &Path) -> usize {
-    let Ok(id) = FileIdentity::from_path(canonical) else {
-        return 0;
-    };
-    lock_registry(active_handles()).active_count_by_id(&id)
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn active_writer_count() -> usize {
-    lock_registry(active_handles()).active_writers
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn deferred_fd_count() -> usize {
-    lock_registry(active_handles()).total_deferred_fds()
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn defer_fd_for_test(key: (u64, u64), file: File) {
-    lock_registry(active_handles())
-        .maybe_defer_fd(key, file)
-        .expect("test fixture defer_fd_for_test within MAX_DEFERRED_FDS");
-}
-
-/// Opens a writable ledger connection while holding the process-local active-handle registry lock
-/// so `active_writers` is incremented before `open_conn` runs and its [`ActiveHandleGuard`] is
-/// registered atomically before any concurrent `open_read_only` call can inspect a raw header.
+/// `active_writers` is raised before `open_conn` runs, so that every raw descriptor is retained from
+/// then on. No lock is held while `open_conn` runs or while the path is resolved: a slow open of one
+/// ledger holds up no other. Opening a connection takes no file lock, and the first one that SQLite
+/// takes comes after the registration.
 pub(crate) fn open_writable_guarded<T, F>(
     path: &Path,
     open_conn: F,
@@ -348,6 +108,7 @@ where
     F: FnOnce() -> Result<T, LedgerError>,
 {
     let pending = PendingWriterGuard::acquire(registry);
+    // A failure below drops the connection first and then the pending count.
     let conn = open_conn()?;
     let canonical = fs::canonicalize(path).map_err(|err| {
         LedgerError::Storage(format!(
@@ -365,12 +126,15 @@ where
     Ok((conn, guard))
 }
 
-/// Validates read-only sidecars and opens a read-only ledger connection while holding the
-/// process-local active-handle registry lock across the `refcount == 0` check, header inspection,
-/// SQLite open, and refcount increment.
+/// Validates read-only sidecars, inspects the header of a ledger that no handle counts yet, and opens
+/// a read-only connection that is registered before SQLite opens the file.
 ///
-/// Sidecar checks (`-wal`, and the structure of `-journal`) run once, outside the registry mutex.
-/// [`crate::read_gate`] waits on writers afterwards, so that never stalls unrelated opens or drops.
+/// The header and the journal are read under the slot of their own inode, so a slow disk holds up only
+/// calls that need the same file. No lock is held while a path is resolved, while `open_conn` runs or
+/// while the path is checked again afterwards.
+///
+/// Sidecar checks (`-wal`, and the structure of `-journal`) run once. [`crate::read_gate`] waits on
+/// writers afterwards.
 pub(crate) fn open_read_only_guarded<T, F>(
     canonical: &Path,
     open_conn: F,
@@ -401,26 +165,19 @@ where
     let journal_path = append_suffix(canonical, "-journal");
     probe_rollback_journal_once(registry, &journal_path, ReadCaller::Open)?;
 
-    let mut state = lock_registry(registry);
     let meta = stat_read_only_regular_file(canonical)?;
-    let mut id = FileIdentity::from_metadata(canonical, &meta);
-    if state.counts.get(&id).copied().unwrap_or(0) == 0 {
-        id = inspect_sqlite_header_locked(&mut state, canonical)?;
-    }
+    let named = FileIdentity::from_metadata(canonical, &meta);
+    let guard = match ActiveHandleGuard::counted_again(registry, &named, false) {
+        Some(guard) => guard,
+        None => {
+            let inspected = inspect_sqlite_header(registry, canonical)?;
+            ActiveHandleGuard::register(registry, inspected, false)
+        }
+    };
+    // Declared after the guard, so a failure drops the connection before the registration.
     let conn = open_conn(canonical)?;
-    if let Err(err) = verify_post_open_canonical_identity(canonical, &id) {
-        drop(conn);
-        return Err(err);
-    }
-    *state.counts.entry(id.clone()).or_insert(0) += 1;
-    Ok((
-        conn,
-        ActiveHandleGuard {
-            registry,
-            id,
-            is_writer: false,
-        },
-    ))
+    verify_post_open_canonical_identity(canonical, guard.identity())?;
+    Ok((conn, guard))
 }
 
 /// Verifies post-open that `canonical` is still a regular non-symlink file (and on Unix, matches
@@ -460,34 +217,21 @@ fn map_read_only_stat_error(canonical: &Path, err: &io::Error) -> LedgerError {
     }
 }
 
-fn stat_read_only_regular_file(canonical: &Path) -> Result<fs::Metadata, LedgerError> {
+fn stat_read_only_regular_file(canonical: &Path) -> Result<Metadata, LedgerError> {
     let meta =
         fs::symlink_metadata(canonical).map_err(|err| map_read_only_stat_error(canonical, &err))?;
     validate_regular_ledger_metadata(&meta, canonical)?;
     Ok(meta)
 }
 
+/// Device and inode that `path` names, where it is a regular file and the platform has them.
 #[cfg(unix)]
-enum PathInode {
-    Regular((u64, u64)),
-    NotFound,
-    Other,
-}
-
-#[cfg(unix)]
-fn path_inode(path: &Path) -> PathInode {
+fn regular_file_inode(meta: &Metadata) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => PathInode::Regular((meta.dev(), meta.ino())),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => PathInode::NotFound,
-        _ => PathInode::Other,
-    }
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 
-fn validate_regular_ledger_metadata(
-    meta: &fs::Metadata,
-    canonical: &Path,
-) -> Result<(), LedgerError> {
+fn validate_regular_ledger_metadata(meta: &Metadata, canonical: &Path) -> Result<(), LedgerError> {
     if !meta.is_file() {
         return Err(LedgerError::Integrity(format!(
             "read-only ledger '{}' is not a regular file",
@@ -504,68 +248,80 @@ fn validate_regular_ledger_metadata(
     Ok(())
 }
 
-fn inspect_sqlite_header_locked(
-    state: &mut ActiveHandleRegistry,
+fn inspect_sqlite_header(
+    registry: &Mutex<ActiveHandleRegistry>,
     canonical: &Path,
 ) -> Result<FileIdentity, LedgerError> {
-    inspect_sqlite_header_with_opener(state, canonical, open_no_follow_read_only)
+    inspect_sqlite_header_with_opener(registry, canonical, open_no_follow_read_only)
 }
 
 fn inspect_sqlite_header_with_opener(
-    state: &mut ActiveHandleRegistry,
+    registry: &Mutex<ActiveHandleRegistry>,
     canonical: &Path,
     open: impl FnOnce(&Path) -> io::Result<File>,
 ) -> Result<FileIdentity, LedgerError> {
+    inspect_sqlite_header_with(registry, canonical, open, File::metadata)
+}
+
+fn inspect_sqlite_header_with(
+    registry: &Mutex<ActiveHandleRegistry>,
+    canonical: &Path,
+    open: impl FnOnce(&Path) -> io::Result<File>,
+    fstat: impl Fn(&File) -> io::Result<Metadata>,
+) -> Result<FileIdentity, LedgerError> {
     #[cfg(unix)]
-    {
-        let key = match path_inode(canonical) {
-            PathInode::Regular(k) => Some(k),
-            PathInode::NotFound | PathInode::Other => None,
-        };
-        if let Some(cached) = state.retained_fd(key, ReadCaller::Open)? {
-            cached.seek(SeekFrom::Start(0)).map_err(|err| {
+    let key = fs::symlink_metadata(canonical)
+        .ok()
+        .and_then(|meta| regular_file_inode(&meta));
+    #[cfg(not(unix))]
+    let key = None;
+    with_raw_file(
+        registry,
+        key,
+        ReadCaller::Open,
+        || open(canonical).map_err(|err| Err(map_header_open_error(canonical, &err))),
+        |file| {
+            fstat(file).map_err(|err| {
                 LedgerError::Integrity(format!(
-                    "failed to rewind cached read-only ledger '{}': {err}",
+                    "failed to stat open read-only ledger '{}': {err}",
                     canonical.display()
                 ))
-            })?;
-            return inspect_sqlite_header_from_file(cached, canonical);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = state;
+            })
+        },
+        |file, meta| inspect_sqlite_header_from_file(file, meta, canonical),
+    )
+}
 
-    let mut file = open(canonical).map_err(|err| {
-        if err.kind() == io::ErrorKind::PermissionDenied {
-            LedgerError::Storage(format!(
-                "permission denied opening read-only ledger '{}': {err}",
-                canonical.display()
-            ))
-        } else {
-            LedgerError::Integrity(format!(
-                "failed to open read-only ledger '{}': {err}",
-                canonical.display()
-            ))
-        }
-    })?;
-    let res = inspect_sqlite_header_from_file(&mut file, canonical);
-    #[cfg(unix)]
-    state.retain_regular_file(file, ReadCaller::Open)?;
-    res
+fn map_header_open_error(canonical: &Path, err: &io::Error) -> LedgerError {
+    let failed = format!(
+        "failed to open read-only ledger '{}': {err}",
+        canonical.display()
+    );
+    if is_descriptor_shortage(err) {
+        LedgerError::Storage(failed)
+    } else if err.kind() == io::ErrorKind::PermissionDenied {
+        LedgerError::Storage(format!(
+            "permission denied opening read-only ledger '{}': {err}",
+            canonical.display()
+        ))
+    } else {
+        LedgerError::Integrity(failed)
+    }
 }
 
 fn inspect_sqlite_header_from_file(
     file: &mut File,
+    meta: &Metadata,
     canonical: &Path,
 ) -> Result<FileIdentity, LedgerError> {
-    let meta = file.metadata().map_err(|err| {
+    validate_regular_ledger_metadata(meta, canonical)?;
+    let mut header = [0u8; SQLITE_HEADER_LEN];
+    file.seek(SeekFrom::Start(0)).map_err(|err| {
         LedgerError::Integrity(format!(
-            "failed to stat open read-only ledger '{}': {err}",
+            "failed to rewind cached read-only ledger '{}': {err}",
             canonical.display()
         ))
     })?;
-    validate_regular_ledger_metadata(&meta, canonical)?;
-    let mut header = [0u8; SQLITE_HEADER_LEN];
     file.read_exact(&mut header).map_err(|err| {
         LedgerError::Integrity(format!(
             "failed to read 100-byte SQLite header of '{}': {err}",
@@ -586,7 +342,7 @@ fn inspect_sqlite_header_from_file(
             header[19]
         )));
     }
-    Ok(FileIdentity::from_metadata(canonical, &meta))
+    Ok(FileIdentity::from_metadata(canonical, meta))
 }
 
 fn check_wal_sidecar(wal_path: &Path) -> Result<(), LedgerError> {
@@ -700,79 +456,120 @@ fn probe_rollback_journal_open_with_opener(
     caller: ReadCaller,
     open: impl FnOnce(&Path) -> io::Result<File>,
 ) -> Result<JournalProbe, LedgerError> {
-    #[cfg(unix)]
-    let mut state = lock_registry(registry);
-    #[cfg(not(unix))]
-    let _ = (registry, caller);
+    let fstat = File::metadata;
+    probe_rollback_journal_open_with(registry, journal_path, is_symlink, caller, open, fstat)
+}
 
+fn probe_rollback_journal_open_with(
+    registry: &Mutex<ActiveHandleRegistry>,
+    journal_path: &Path,
+    is_symlink: bool,
+    caller: ReadCaller,
+    open: impl FnOnce(&Path) -> io::Result<File>,
+    fstat: impl Fn(&File) -> io::Result<Metadata>,
+) -> Result<JournalProbe, LedgerError> {
     #[cfg(unix)]
-    {
-        let key = if is_symlink {
-            None
-        } else {
-            match path_inode(journal_path) {
-                PathInode::Regular(k) => Some(k),
-                PathInode::NotFound => return Ok(JournalProbe::Clean),
-                PathInode::Other => None,
+    let key = {
+        use std::os::unix::fs::MetadataExt;
+        let named = match fs::symlink_metadata(journal_path) {
+            Err(err) if !is_symlink && err.kind() == io::ErrorKind::NotFound => {
+                return Ok(JournalProbe::Clean);
             }
+            named => named.ok(),
         };
-        state.release_unlinked_fds();
-        if let Some(cached) = state.retained_fd(key, caller)? {
-            cached.seek(SeekFrom::Start(0)).map_err(|err| {
+        if let Some(meta) = &named {
+            release_unlinked_fds(registry, meta.dev(), link_count);
+        }
+        named
+            .filter(|_| !is_symlink)
+            .and_then(|meta| regular_file_inode(&meta))
+    };
+    #[cfg(not(unix))]
+    let key = None;
+    with_raw_file(
+        registry,
+        key,
+        caller,
+        || open(journal_path).map_err(|err| map_journal_open_error(journal_path, is_symlink, &err)),
+        |file| {
+            fstat(file).map_err(|err| {
                 LedgerError::Integrity(format!(
-                    "cannot rewind cached rollback journal '{}': {err}",
+                    "cannot stat open rollback journal '{}': {err}",
                     journal_path.display()
                 ))
-            })?;
-            return read_rollback_journal_from_file(cached, journal_path);
-        }
+            })
+        },
+        |file, meta| read_rollback_journal_from_file(file, meta, journal_path),
+    )
+}
+
+/// What a probe that could not open the journal returns.
+fn map_journal_open_error(
+    journal_path: &Path,
+    is_symlink: bool,
+    err: &io::Error,
+) -> Result<JournalProbe, LedgerError> {
+    let unread = format!(
+        "cannot read non-empty rollback journal '{}': {err}",
+        journal_path.display()
+    );
+    if is_descriptor_shortage(err) {
+        return Err(LedgerError::Storage(unread));
     }
-    let mut file = match open(journal_path) {
-        Ok(file) => file,
-        Err(err) if !is_symlink && err.kind() == io::ErrorKind::NotFound => {
-            return Ok(JournalProbe::Clean);
-        }
-        Err(err) if is_symlink => {
-            return Err(LedgerError::Integrity(format!(
-                "symlink rollback journal '{}' is forbidden: {err}",
-                journal_path.display()
-            )));
-        }
-        Err(err) => {
-            return Err(LedgerError::Integrity(format!(
-                "cannot read non-empty rollback journal '{}': {err}",
-                journal_path.display()
-            )));
-        }
-    };
-    let probe = read_rollback_journal_from_file(&mut file, journal_path);
-    #[cfg(unix)]
-    state.retain_regular_file(file, caller)?;
-    probe
+    if is_symlink {
+        return Err(LedgerError::Integrity(format!(
+            "symlink rollback journal '{}' is forbidden: {err}",
+            journal_path.display()
+        )));
+    }
+    if err.kind() == io::ErrorKind::NotFound {
+        return Ok(JournalProbe::Clean);
+    }
+    Err(LedgerError::Integrity(unread))
 }
 
 fn read_rollback_journal_from_file(
     file: &mut File,
+    meta: &Metadata,
     journal_path: &Path,
 ) -> Result<JournalProbe, LedgerError> {
-    let meta = file.metadata().map_err(|err| {
-        LedgerError::Integrity(format!(
-            "cannot stat open rollback journal '{}': {err}",
-            journal_path.display()
-        ))
-    })?;
     if !meta.is_file() {
         return Err(LedgerError::Integrity(format!(
             "invalid non-file rollback journal '{}'",
             journal_path.display()
         )));
     }
+    file.seek(SeekFrom::Start(0)).map_err(|err| {
+        LedgerError::Integrity(format!(
+            "cannot rewind cached rollback journal '{}': {err}",
+            journal_path.display()
+        ))
+    })?;
+    read_rollback_journal_header(meta.len(), journal_path, |buf| file.read(buf))
+}
+
+/// Reads a journal header until it is complete or the file ends, and classifies it. An interrupted
+/// read is resumed. Any other error says nothing about the journal and is returned at once.
+fn read_rollback_journal_header(
+    len: u64,
+    journal_path: &Path,
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+) -> Result<JournalProbe, LedgerError> {
     let mut hdr = [0u8; ROLLBACK_JOURNAL_HDR_LEN];
     let mut filled = 0;
-    while let Ok(read @ 1..) = file.read(&mut hdr[filled..]) {
-        filled += read;
+    while filled < ROLLBACK_JOURNAL_HDR_LEN {
+        match read(&mut hdr[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => {
+                return Err(LedgerError::Integrity(format!(
+                    "cannot read non-empty rollback journal '{}': {err}",
+                    journal_path.display()
+                )));
+            }
+        }
     }
-    let len = meta.len();
     let hot = JournalProbe::Hot(JournalStamp { len, header: hdr });
     if filled < ROLLBACK_JOURNAL_HDR_LEN {
         return Ok(hot);
