@@ -507,3 +507,143 @@ mod duplicate_cutoffs {
         }
     }
 }
+
+/// HF-903: the verifier a caller supplies decides only for the sources it is bound to.
+mod supplied_verifier {
+    use super::*;
+    use handfest_anchors::{
+        verify_ed25519, AnchorError, AnchorVerifier, SignedMandate, SignedRevocation,
+    };
+    use handfest_core::gate::{VerifiedMandate, VerifiedRevocation};
+    use handfest_ledger::{LedgerError, RevocationAuthError, RevocationAuthenticator};
+    use handfest_mcp::ProxyError;
+    use handfest_pep::{verify_revocations_with, PepError};
+
+    const REFUSED: &str = "refused by the supplied verifier";
+
+    /// Accepts mandates as the default registry does and refuses every revocation.
+    struct RefusesRevocations;
+
+    impl AnchorVerifier for RefusesRevocations {
+        fn verify(&self, signed: &SignedMandate) -> Result<VerifiedMandate, AnchorError> {
+            verify_ed25519(signed)
+        }
+
+        fn verify_revocation(
+            &self,
+            _: &SignedRevocation,
+        ) -> Result<VerifiedRevocation, AnchorError> {
+            Err(AnchorError::InvalidSignature(REFUSED.to_string()))
+        }
+    }
+
+    /// Runs a proxy built with the refusing verifier over a ledger that `bind` prepares and that
+    /// holds one genuine revocation. Returns the response and the error for each request.
+    fn run_each<A: RevocationAuthenticator + Send + 'static>(
+        bind: fn(SqliteLedger) -> SqliteLedger<A>,
+    ) -> Vec<(Value, LedgerError)> {
+        let now = ts("2026-11-26T14:00:00Z");
+        let (_, agent, mandate, signed) = signed_mandate_and_revocation(now);
+        let dir = tempfile::tempdir().unwrap();
+        let (chain, db) = (dir.path().join("chain.json"), dir.path().join("db"));
+        fs::write(&chain, serde_json::to_vec(&mandate).unwrap()).unwrap();
+        SqliteLedger::open(&db)
+            .unwrap()
+            .record_revocation(&verify_revocation(&signed).unwrap(), &signed.signature_hex)
+            .unwrap();
+        // The default registry accepts the same row and the same file.
+        let default = AnchorRevocationAuthenticator::default_registry();
+        let accepted = SqliteLedger::open(&db)
+            .unwrap()
+            .with_revocation_authenticator(default)
+            .load_revocations()
+            .unwrap();
+        let files = std::slice::from_ref(&signed);
+        assert_eq!(accepted.len(), verify_revocations(files).unwrap().len());
+
+        let call = |name| {
+            let params = json!({"name": name, "arguments": {"repo": "feedback-loop-ai/handfest"}});
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        };
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        [call("merge_pr"), call("other"), list]
+            .map(|request| {
+                let mut proxy = McpProxy::from_chain_files_with_verifier(
+                    vec![chain.clone()],
+                    RefusesRevocations,
+                    agent.key_id(),
+                    sample_policy_map(),
+                    bind(SqliteLedger::open(&db).unwrap()),
+                    FixedClock::new(now),
+                )
+                .unwrap();
+                let (mut client, input) = common::mem_pipe();
+                let (mut output, mut reader) = common::mem_pipe();
+                let (to_upstream, up_in) = common::mem_pipe();
+                let (up_out, from_upstream) = common::mem_pipe();
+                let upstream = spawn_echo_upstream(up_in, up_out);
+                writeln!(client, "{request}").unwrap();
+                let worker = thread::spawn(move || {
+                    proxy.run(input, &mut output, to_upstream, from_upstream)
+                });
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                let Err(ProxyError::Ledger(err)) = worker.join().unwrap() else {
+                    panic!("the proxy did not end on its ledger: {request}");
+                };
+                assert!(upstream.join().unwrap().is_empty(), "{request}");
+                (serde_json::from_str(&line).unwrap(), err)
+            })
+            .into()
+    }
+
+    /// Every response carries its own ledger error, whose authentication source is returned.
+    fn sources(refusals: Vec<(Value, LedgerError)>) -> Vec<RevocationAuthError> {
+        let prefixes = [
+            "evaluation failed",
+            "denial recording failed",
+            "revocation verification failed",
+        ];
+        assert_eq!(refusals.len(), prefixes.len());
+        let pairs = refusals.into_iter().zip(prefixes);
+        pairs
+            .map(|((response, err), prefix)| {
+                assert_eq!(response["error"]["code"], -32603);
+                assert_eq!(
+                    response["error"]["message"],
+                    format!("handfest ledger {prefix}: {err}")
+                );
+                let LedgerError::RevocationAuthentication { seq: 1, source, .. } = err else {
+                    panic!("not an authentication error: {err:?}");
+                };
+                source
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bound_verifier_refuses_the_stored_row_and_the_startup_file() {
+        let expected = AnchorError::InvalidSignature(REFUSED.to_string());
+        let refusals = run_each(|ledger| {
+            ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::new(
+                RefusesRevocations,
+            ))
+        });
+        for source in sources(refusals) {
+            let RevocationAuthError::Refused(source) = source else {
+                panic!("not a verifier refusal: {source:?}");
+            };
+            assert_eq!(source.downcast_ref::<AnchorError>(), Some(&expected));
+        }
+        let (_, _, _, signed) = signed_mandate_and_revocation(ts("2026-11-26T14:00:00Z"));
+        let file = verify_revocations_with(&RefusesRevocations, &[signed]).unwrap_err();
+        assert!(matches!(file, PepError::Anchor(ref err) if *err == expected));
+    }
+
+    #[test]
+    fn unbound_ledger_reports_the_missing_verifier() {
+        for source in sources(run_each(|ledger| ledger)) {
+            assert!(matches!(source, RevocationAuthError::NoAuthenticator));
+        }
+    }
+}
