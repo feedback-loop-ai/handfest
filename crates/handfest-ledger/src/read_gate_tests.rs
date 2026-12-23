@@ -1176,8 +1176,9 @@ mod linux {
             let read = || supplied.read(caller, || proof.take().unwrap_or(""));
             assert_storage_at_bound(read, "writer not established: ");
         };
-        // Misses until less than the grace remains, and then only proofs.
-        let late_proof = WRITER_WAIT - RECOVERY_GRACE * 4 / 5;
+        // Misses until much less than the grace remains, and then only proofs. A last pass that the
+        // machine delays must not find the journal abandoned for the whole grace.
+        let late_proof = WRITER_WAIT - RECOVERY_GRACE / 5;
         let started = Instant::now();
         let table_now = || [&own_lock, ""][usize::from(started.elapsed() < late_proof)];
         std::thread::scope(|scope| {
