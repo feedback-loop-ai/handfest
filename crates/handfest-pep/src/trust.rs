@@ -29,6 +29,35 @@ pub enum TrustMode {
     Pinned(TrustBinding),
 }
 
+/// A trust policy as the operator gave it: its exact bytes and the tenant it is applied for.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PolicyDocument {
+    pub bytes: Vec<u8>,
+    pub tenant: Option<String>,
+}
+
+impl PolicyDocument {
+    /// Decodes the bytes and binds the tenant.
+    pub fn bind(&self) -> Result<TrustBinding, TrustPolicyError> {
+        let tenant = self.tenant.as_deref().map(TenantId::parse).transpose()?;
+        TrustPolicy::from_json_bytes(&self.bytes)?.bind(tenant)
+    }
+}
+
+impl fmt::Debug for PolicyDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PolicyDocument").finish_non_exhaustive()
+    }
+}
+
+/// The operator's choice with the document it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustInputs {
+    pub mode: TrustMode,
+    /// Present exactly under [`TrustMode::Pinned`].
+    pub policy: Option<PolicyDocument>,
+}
+
 /// Refusal of the trust flags, before any ledger, listener, upstream or credential is touched.
 #[derive(Debug)]
 pub enum TrustConfigError {
@@ -113,11 +142,21 @@ impl std::error::Error for TrustConfigError {
 ///
 /// Call it before opening a ledger, so that a refusal leaves nothing behind.
 pub fn resolve_trust_mode(flags: &TrustFlags) -> Result<TrustMode, TrustConfigError> {
+    resolve_trust_inputs(flags).map(|inputs| inputs.mode)
+}
+
+/// [`resolve_trust_mode`] with the bytes and tenant that it bound. The file is read once.
+pub fn resolve_trust_inputs(flags: &TrustFlags) -> Result<TrustInputs, TrustConfigError> {
     let path = match (&flags.trust_policy, flags.unpinned) {
         (None, false) => return Err(TrustConfigError::ChoiceMissing),
         (Some(_), true) => return Err(TrustConfigError::ChoiceConflict),
         (None, true) if flags.tenant.is_some() => return Err(TrustConfigError::TenantWithUnpinned),
-        (None, true) => return Ok(TrustMode::Unpinned),
+        (None, true) => {
+            return Ok(TrustInputs {
+                mode: TrustMode::Unpinned,
+                policy: None,
+            })
+        }
         (Some(path), false) => path,
     };
     let tenant = flags
@@ -130,10 +169,16 @@ pub fn resolve_trust_mode(flags: &TrustFlags) -> Result<TrustMode, TrustConfigEr
         path: path.clone(),
         source,
     })?;
-    TrustPolicy::from_json_bytes(&bytes)
+    let binding = TrustPolicy::from_json_bytes(&bytes)
         .and_then(|policy| policy.bind(tenant))
-        .map(TrustMode::Pinned)
-        .map_err(TrustConfigError::Policy)
+        .map_err(TrustConfigError::Policy)?;
+    Ok(TrustInputs {
+        mode: TrustMode::Pinned(binding),
+        policy: Some(PolicyDocument {
+            bytes,
+            tenant: flags.tenant.clone(),
+        }),
+    })
 }
 
 fn load_policy_bytes(path: &Path) -> io::Result<Vec<u8>> {

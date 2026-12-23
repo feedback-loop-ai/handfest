@@ -12,15 +12,21 @@
 //! - [`CredentialSource`] and [`SecretString`] for fail-closed, redacted secret loading outside
 //!   agent-writable workspaces
 
+mod capture;
 mod chain;
 mod clock;
 mod engine;
 mod error;
 mod facts;
 mod record;
+mod replay;
 mod secret;
 mod trust;
 
+pub use capture::{
+    profiled_record, Capture, CaptureFailure, CaptureFault, CaptureSources, ChainEnvelopes,
+    DenialReporter, ProfiledDecisionSources,
+};
 pub use chain::{
     load_signed_mandates_files, load_signed_revocations_files, parse_signed_mandate_json,
     validate_verified_chain, verify_mandate_chain, verify_mandate_chain_with,
@@ -42,10 +48,18 @@ pub use record::{
     MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_DEPTH, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS,
     MAX_RECORD_SUMS, MAX_RECORD_USAGE,
 };
+pub use replay::{
+    replay_ledger, replay_receipt, AcceptedTrust, CheckState, EntryCause, ReplayFailure,
+    ReplayReport, ReplayResult, ReplayScope, ReplayedEntry, ReproducedReceipt, RunCause,
+    StatedTrust,
+};
 #[cfg(unix)]
 pub use secret::UNIX_O_NONBLOCK;
 pub use secret::{
     decode_credential_source, is_valid_env_var_name, validate_absolute_clean_path,
     CredentialSource, SecretError, SecretString,
 };
-pub use trust::{resolve_trust_mode, TrustConfigError, TrustFlags, TrustMode};
+pub use trust::{
+    resolve_trust_inputs, resolve_trust_mode, PolicyDocument, TrustConfigError, TrustFlags,
+    TrustInputs, TrustMode,
+};

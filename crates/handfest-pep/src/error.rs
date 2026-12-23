@@ -6,6 +6,7 @@ use handfest_anchors::AnchorError;
 use handfest_core::gate::ChainStructureError;
 use handfest_ledger::LedgerError;
 
+use crate::capture::CaptureFailure;
 use crate::secret::SecretError;
 
 /// Errors returned while verifying chains, constructing [`crate::GateEngine`], evaluating
@@ -18,6 +19,8 @@ pub enum PepError {
     Ledger(LedgerError),
     Secret(SecretError),
     Io(std::io::Error),
+    /// A permit that is in the ledger and has no record, so nothing may act on it.
+    Capture(CaptureFailure),
 }
 
 impl fmt::Display for PepError {
@@ -29,6 +32,7 @@ impl fmt::Display for PepError {
             Self::Ledger(err) => write!(f, "ledger error: {err}"),
             Self::Secret(err) => write!(f, "credential error: {err}"),
             Self::Io(err) => write!(f, "I/O error: {err}"),
+            Self::Capture(err) => write!(f, "{err}"),
         }
     }
 }
@@ -41,6 +45,7 @@ impl std::error::Error for PepError {
             Self::Ledger(err) => Some(err),
             Self::Secret(err) => Some(err),
             Self::Io(err) => Some(err),
+            Self::Capture(err) => Some(err),
             Self::InvalidChain(_) => None,
         }
     }

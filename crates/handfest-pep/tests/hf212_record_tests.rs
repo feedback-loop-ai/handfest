@@ -8,15 +8,19 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Barrier;
 
-use handfest_anchors::{SignedMandate, SignedRevocation};
+use handfest_anchors::{AnchorRegistry, Ed25519Keypair, SignedMandate, SignedRevocation};
 use handfest_core::ast::{Decimal, KeyId, MandateId, Scalar};
-use handfest_core::gate::{ActionRequest, QuotaSnapshot};
+use handfest_core::gate::{
+    authorize_v2_with_revocations, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedFacts,
+};
 use handfest_core::profile::ProfileDigest;
+use handfest_core::receipt::{ReceiptV2, VerdictV2};
 use handfest_pep::{
-    DecisionRecord, DirectoryRecords, GrantInputs, ProfiledRecordInputs, RecordDirError,
-    RecordError, RecordNames, RecordStore, RecordWriteError, RecordedInputs, RecordedItem,
-    RecordedObservation, RecordedState, RecordedTrust, Redactable, MAX_RECORD_BYTES,
-    MAX_RECORD_CHAIN, MAX_RECORD_FACTS, MAX_RECORD_REVOCATIONS, MAX_RECORD_SUMS, MAX_RECORD_USAGE,
+    replay_receipt, verify_mandate_chain, AcceptedTrust, DecisionRecord, DirectoryRecords,
+    EntryCause, GrantInputs, ProfiledRecordInputs, RecordDirError, RecordError, RecordNames,
+    RecordStore, RecordWriteError, RecordedInputs, RecordedItem, RecordedObservation,
+    RecordedState, RecordedTrust, Redactable, MAX_RECORD_BYTES, MAX_RECORD_CHAIN, MAX_RECORD_FACTS,
+    MAX_RECORD_REVOCATIONS, MAX_RECORD_SUMS, MAX_RECORD_USAGE,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -956,4 +960,81 @@ fn hf212_a_read_stops_one_byte_past_the_size_limit() {
     let bytes = store.read(&hash("large")).unwrap().unwrap();
     assert_eq!(bytes.len(), MAX_RECORD_BYTES + 1);
     assert_eq!(DecisionRecord::decode(&bytes), Err(RecordError::TooLarge));
+}
+
+// The records of two real decisions, which differ only in whether a zero was recorded.
+
+/// A signed grant with a sum limit, and the record and receipt of one permit under it.
+fn decided(usage: impl FnOnce(&mut QuotaSnapshot, MandateId)) -> (Vec<u8>, ReceiptV2) {
+    let [owner, agent] = [1, 2].map(|seed| Ed25519Keypair::from_secret_bytes([seed; 32]));
+    let words = format!(
+        "HANDFEST v1\nFROM org \"A\" (key: {})\nTO agent \"B\" (key: {})\nDELEGATION max 0 hops\nALLOW pay.transfer\nON account \"ops-*\"\nLIMIT 5 calls\n  AND 100.0 USD sum(resource.amount)\n",
+        owner.key_id(),
+        agent.key_id()
+    );
+    let signed = owner
+        .sign_mandate(&words, "local-ed25519", 1_000, 9_000)
+        .unwrap();
+    let chain = verify_mandate_chain(std::slice::from_ref(&signed)).unwrap();
+    let request = ActionRequest {
+        actor_key: agent.key_id(),
+        action: "pay.transfer".into(),
+        resource_kind: "account".into(),
+        resource_id: "ops-main".into(),
+    };
+    let amount = Scalar::Decimal(decimal("2.5"));
+    let mut prior = QuotaSnapshot::new();
+    usage(&mut prior, hash(&words));
+    let receipt = authorize_v2_with_revocations(
+        &chain,
+        &request,
+        &VerifiedFacts::new().with("resource.amount", amount.clone()),
+        &prior,
+        &RevocationSnapshot::new(),
+        5_000,
+        None,
+    );
+    assert_eq!(receipt.verdict(), VerdictV2::Permit);
+    let facts = BTreeMap::from([("resource.amount".to_string(), Redactable::Value(amount))]);
+    let record = DecisionRecord {
+        receipt_hash: receipt.receipt_hash(),
+        decided_at: 5_000,
+        previous_receipt_hash: None,
+        chain: vec![Redactable::Value(signed)],
+        request,
+        revocations: Vec::new(),
+        usage: prior,
+        inputs: RecordedInputs::Grant(GrantInputs {
+            facts,
+            trust: RecordedTrust::Unpinned,
+        }),
+    };
+    (record.encode().unwrap(), receipt)
+}
+
+#[test]
+fn hf212_absent_and_explicit_zero_records_reproduce_only_their_own_receipts() {
+    let decisions = [
+        decided(|_, _| {}),
+        decided(|usage, id| usage.set_calls(id, 0)),
+        decided(|usage, id| usage.set_sum(id, "USD", "resource.amount", Decimal::ZERO)),
+    ];
+    let accepted = AcceptedTrust::new(true, Vec::new());
+    let verifier = AnchorRegistry::default_registry();
+    for (at, (bytes, _)) in decisions.iter().enumerate() {
+        for (other, (_, receipt)) in decisions.iter().enumerate() {
+            // Named for the other receipt, so that only what is rebuilt can differ.
+            let mut record = DecisionRecord::decode(bytes).unwrap();
+            record.receipt_hash = receipt.receipt_hash();
+            let renamed = record.encode().unwrap();
+            let replayed = replay_receipt(&renamed, receipt, &verifier, &accepted);
+            let replayed = replayed.map(|_| ()).map_err(|failure| failure.cause());
+            if at == other {
+                assert_eq!(replayed, Ok(()));
+            } else {
+                assert_ne!(*bytes, decisions[other].0);
+                assert_eq!(replayed, Err(EntryCause::ReceiptDiffers), "{at} {other}");
+            }
+        }
+    }
 }

@@ -11,9 +11,11 @@ use handfest_core::receipt::ReceiptV2;
 use handfest_core::trust::{TrustBinding, TrustDenial, TrustRuling};
 use handfest_core::Verdict;
 use handfest_ledger::{
-    AtomicEvalRequest, LedgerError, ReceiptLedger, SqliteLedger, TrustPolicyLedger,
+    AtomicEvalRequest, DecisionReadsLedger, LedgerError, ReceiptLedger, SqliteLedger,
+    TrustPolicyLedger,
 };
 
+use crate::capture::Capture;
 use crate::chain::validate_verified_chain;
 use crate::clock::Clock;
 use crate::error::PepError;
@@ -42,6 +44,17 @@ struct InstalledTrust<L> {
     evaluate: fn(&mut L, AtomicEvalRequest<'_>, &TrustBinding) -> Result<TrustRuling, LedgerError>,
 }
 
+/// A capture together with the reading entry point of the ledger that it rules through.
+struct InstalledCapture<L> {
+    capture: Capture,
+    evaluate: fn(
+        &Capture,
+        &mut L,
+        AtomicEvalRequest<'_>,
+        Option<&TrustBinding>,
+    ) -> Result<TrustRuling, PepError>,
+}
+
 /// Transport-agnostic fail-closed authorization engine over a verified mandate chain,
 /// tamper-evident [`ReceiptLedger`], and [`Clock`].
 ///
@@ -58,6 +71,7 @@ pub struct GateEngine<C: Clock, L: ReceiptLedger = SqliteLedger> {
     clock: C,
     extra_revocations: RevocationSnapshot,
     trust: Option<InstalledTrust<L>>,
+    capture: Option<InstalledCapture<L>>,
 }
 
 impl<C: Clock, L: ReceiptLedger> fmt::Debug for GateEngine<C, L> {
@@ -92,6 +106,7 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
             clock,
             extra_revocations: RevocationSnapshot::new(),
             trust: None,
+            capture: None,
         })
     }
 
@@ -113,6 +128,23 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
         self.trust = Some(InstalledTrust {
             binding,
             evaluate: L::evaluate_and_record_with_trust,
+        });
+        self
+    }
+
+    /// Installs a capture, which then writes a record of every decision that this engine evaluates.
+    ///
+    /// A permit is then returned only once its record is durable, else as [`PepError::Capture`]. A
+    /// denial is returned unchanged. Denials before the evaluation have no record. The capture must
+    /// hold the envelopes of the installed chain, revocations and trust policy.
+    #[must_use]
+    pub fn with_capture(mut self, capture: Capture) -> Self
+    where
+        L: DecisionReadsLedger,
+    {
+        self.capture = Some(InstalledCapture {
+            capture,
+            evaluate: Capture::evaluate::<L>,
         });
         self
     }
@@ -178,7 +210,7 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
     /// Mutably borrows the underlying [`ReceiptLedger`].
     ///
     /// An evaluation called on the ledger itself passes by an installed trust policy: it establishes
-    /// no owner binding and no evidence requirement.
+    /// no owner binding and no evidence requirement. It passes by an installed capture as well.
     #[must_use]
     pub fn ledger_mut(&mut self) -> &mut L {
         &mut self.ledger
@@ -239,25 +271,31 @@ impl<C: Clock, L: ReceiptLedger> GateEngine<C, L> {
             };
             return Ok((decision, None));
         }
-        let (verdict, receipt, denial) = match &self.trust {
-            Some(trust) => {
-                let eval = AtomicEvalRequest {
-                    chain: &self.verified_chain,
-                    request,
-                    facts,
-                    extra_revocations: &self.extra_revocations,
-                    now,
-                };
+        let eval = AtomicEvalRequest {
+            chain: &self.verified_chain,
+            request,
+            facts,
+            extra_revocations: &self.extra_revocations,
+            now,
+        };
+        let (verdict, receipt, denial) = match (&self.capture, &self.trust) {
+            (Some(installed), trust) => {
+                let binding = trust.as_ref().map(|trust| &trust.binding);
+                let ruling =
+                    (installed.evaluate)(&installed.capture, &mut self.ledger, eval, binding)?;
+                (ruling.verdict, ruling.receipt, ruling.denial)
+            }
+            (None, Some(trust)) => {
                 let ruling = (trust.evaluate)(&mut self.ledger, eval, &trust.binding)?;
                 (ruling.verdict, ruling.receipt, ruling.denial)
             }
-            None => {
+            (None, None) => {
                 let (verdict, receipt) = self.ledger.evaluate_and_record_with_revocations(
-                    &self.verified_chain,
-                    request,
-                    facts,
-                    &self.extra_revocations,
-                    now,
+                    eval.chain,
+                    eval.request,
+                    eval.facts,
+                    eval.extra_revocations,
+                    eval.now,
                 )?;
                 (verdict, receipt, None)
             }
