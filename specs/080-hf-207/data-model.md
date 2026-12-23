@@ -39,7 +39,7 @@ A row is inserted with its entry and is never updated, replaced or deleted. A va
 
 ### Encodings
 
-`text(s)` is the length of `s` as 8 bytes, most significant first, then its bytes.
+`text(s)` is the length of `s` as 8 bytes, most significant first, then its bytes. `operation.rs` writes it with `write_str` of the receipt module, the actor with `write_key`, each count with `write_u64` and each typed value with `encode_scalar` of the evidence writer, whose decimal is `write_decimal`. It copies none of them.
 
 ```text
 identity_digest = SHA-256("HANDFEST-OPERATION-ID-v1\0" || text(identity))
@@ -53,7 +53,7 @@ commitment = HMAC-SHA-256(identity_key,
     || 00, or 01 || text(tenant)
     || text(action) || text(resource_kind) || text(resource_id)
     || u64(number of facts) || for each, in the byte order of names:
-           text(name) || type || value
+           text(name) || scalar(value)
     || 00, or 01 || 32 bytes of payload digest
     || u64(number of candidates) || for each, in selection order:
            u64(number of mandates) || 32 bytes for each, root first)
@@ -61,12 +61,14 @@ commitment = HMAC-SHA-256(identity_key,
 
 The encoding holds exactly the bound items of the spec. The identity enters only the key, so two requests under one identity are compared by those items alone, and equal requests under two identities have unrelated commitments.
 
+`scalar(value)` is a type byte and the value, as `encode_scalar` writes them.
+
 | Fact | Type byte | Value |
 | --- | --- | --- |
 | `Str` | `01` | `text` |
-| `Timestamp` | `02` | 8 bytes, two's complement |
-| `Decimal` | `03` | `text` of its canonical form |
-| `Int` | `04` | 8 bytes, two's complement |
+| `Int` | `02` | 8 bytes, two's complement |
+| `Timestamp` | `03` | 8 bytes, two's complement |
+| `Decimal` | `04` | `text` of its canonical form |
 | `Bool` | `05` | `00` or `01` |
 
 Every variable part is prefixed with its length or count, so two different inputs never share an encoding. A change of any rule takes a new version string.
@@ -89,6 +91,7 @@ An entry without an identity keeps `HANDFEST-LEDGER-ENTRY-v1\0` and its bytes. T
 | `Payload` | `Absent` or a 32-byte digest | No default |
 | `OperationRecord` | Position, receipt, reason | Built by the ledger from a verified history only. Gives no authority. `Debug` shows no reason text |
 | `DispatchAuthority` | The record and the payload | Private fields, no `Clone`, built by a committing permit or a fresh check |
+| Judged time | One `i64` | The one reading of the host's clock in the deciding transaction. Kept only as the timestamp of a recorded receipt; a fresh check keeps none |
 
 ### States
 

@@ -17,6 +17,9 @@ Existing, at the base:
 | `crates/handfest-core/src/select.rs` | `CandidateSet`, `select`, `judge_chain`, `Selection`, `SelectionError`, `actor_mismatch_reason` |
 | `crates/handfest-core/src/trust.rs` | `TrustBinding`, `TenantId`, `GateInputs`, `TrustDenial` |
 | `crates/handfest-core/src/gate.rs` | `ActionRequest`, `VerifiedFacts`, `QuotaSnapshot` |
+| `crates/handfest-core/src/receipt/codec.rs` | `write_u64`, `write_str`, `write_key` |
+| `crates/handfest-core/src/receipt/evidence.rs` | `encode_scalar`, which writes a decimal with `codec::write_decimal` |
+| `crates/handfest-pep/src/clock.rs` | `Clock` |
 | `crates/handfest-ledger/src/write.rs` | `SqliteLedger::write`, `record_ruling`, `append_decision`, `PendingWrite`, `resolve_pre_gate_denial_reason` |
 | `crates/handfest-ledger/src/write_select.rs` | `select_and_record_atomic`: the choice and the rewrite of a mismatch reason |
 | `crates/handfest-ledger/src/schema.rs` | `LedgerLayout`, `classify_layout`, `verify_schema_integrity`, `require_writable` |
@@ -39,7 +42,7 @@ New files (none exists at the base):
 | `crates/handfest-core/tests/operation_tests.rs` | Identity form, identity and commitment vectors, bound items, canaries |
 | `crates/handfest-ledger/src/operations.rs` | `OperationCall`, `Authorization`, `OperationRecord`, `DispatchAuthority`, errors, the two traits, compile-failure examples |
 | `crates/handfest-ledger/src/write_operation.rs` | The SQLite transactions of the identified call and the fresh check, a child module of `write.rs` |
-| `crates/handfest-ledger/src/write_operation_tests.rs` | Lock probe, injected faults, process death |
+| `crates/handfest-ledger/src/write_operation_tests.rs` | Lock probe, the clock cases of SC-018, injected faults, process death |
 | `crates/handfest-ledger/src/anchored_operation.rs` | The witnessed forms, a child module of `anchored.rs` |
 | `crates/handfest-ledger/src/operation_read.rs` | `SqliteLedger::find_operation`, a child module of `sqlite_read.rs` |
 | `crates/handfest-ledger/src/upgrade.rs` | `SqliteLedger::upgrade`, `UpgradeError` |
@@ -69,6 +72,8 @@ Edits to shared files, each kept to what is named here. Comment changes are in t
 | --- | --- |
 | core `lib.rs` | `pub mod operation;` |
 | core `trust.rs` | A `TrustBinding::tenant()` accessor, nothing else |
+| core `receipt/codec.rs` | `write_u64`, `write_str` and `write_key` become `pub(crate)`; no other line |
+| core `receipt/evidence.rs` | `encode_scalar` becomes `pub(crate)`; no other line |
 | ledger `lib.rs` | `mod` and `pub use` lines, the `AuditSnapshot` field and its comment. The file has 767 lines of 800, so no definition goes into it |
 | ledger `schema.rs` | The `operations` DDL, the `LedgerLayout::V2Operations` variant and its arms; its test module moves to `schema_tests.rs` (783 lines of 800) |
 | ledger `history.rs` | `operation_entry_hash`; `scan_v2_frames` reads the joined row on the upgraded layout |
@@ -81,27 +86,49 @@ Edits to shared files, each kept to what is named here. Comment changes are in t
 | ledger `transition.rs` | `require_v1` answers `already_transitioned` for the new layout |
 | ledger `sqlite_trust.rs` | The module comment |
 | ledger `sqlite.rs` | One comment on opening |
-| ledger `log_files.rs` | Test-only steps `OperationLookedUp` and `OperationInserted` |
+| ledger `log_files.rs` | Test-only steps `OperationVerified`, `OperationLookedUp` and `OperationInserted` |
 | pep `lib.rs` | Declare and export the module and the ledger types; the list in the crate document |
 | CLI `main.rs` | The `UpgradeLedger` command |
 | CLI `witness.rs` | `identified_operations` in the audit output when it is not zero |
 
-`engine.rs`, `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, the receipt module, `repair.rs`, `check.rs`, the proxies and the approver are not edited. No `Cargo.toml` changes.
+`engine.rs`, `gate.rs`, `gate/evaluation.rs`, `gate_errors.rs`, `repair.rs`, `check.rs`, the proxies and the approver are not edited. In the receipt module only the four visibilities above change, so no receipt, frame or digest changes. No `Cargo.toml` changes.
 
 ### The identified call
 
-`authorize_operation` computes the identity digest and the commitment before it opens anything. Then, inside the exclusive transaction of `SqliteLedger::write`:
+`authorize_operation` computes the identity digest and the commitment before it opens anything. It takes the host's clock as `&dyn Fn() -> i64` and does not call it there (FR-021). Then, inside the exclusive transaction of `SqliteLedger::write`:
 
 1. On a witnessed ledger, `check_before_write`, also for a call that turns out to be a replay.
 2. Require the upgraded layout, else `NotUpgraded`.
 3. Load and authenticate the stored revocations and add the host's.
 4. Verify the whole ledger with `reconcile_in_tx` (FR-018). A ledger that fails ends here.
-5. A request that names another actor than the candidate set: `choose`, record and hash it exactly as `select_and_record` does, and bind nothing. No identity is looked up.
+5. A request that names another actor than the candidate set: `load_tip`, **read the clock**, then `choose`, record and hash it exactly as `select_and_record` does, and bind nothing. No identity is looked up.
 6. Look up the row of `(actor key, identity digest)`.
-7. Found with another commitment: `Conflict`. Found with the same: read the frame and reason of its entry, already verified in this transaction, and return `Replayed`. Nothing is written.
-8. Not found: `load_tip`, usage, `choose`, append with the identified entry hash, apply the charges, insert the identity row, then the witness step for a permit, and commit.
+7. Found with another commitment: `Conflict`. Found with the same: read the frame and reason of its entry, already verified in this transaction, and return `Replayed`. Nothing is written and the clock is not read.
+8. Not found: `load_tip`, load usage, **read the clock**, then `choose`, append with the identified entry hash, apply the charges, insert the identity row, then the witness step for a permit, and commit.
 
 Verification comes before the lookup, so "no record" is never read from a ledger that lost a row. It costs time in proportion to the history and holds the exclusive lock for that time. On a witnessed ledger steps 1 and 4 both verify; the existing witness step stays unchanged. A rewrite that also recomputes every later entry hash passes step 4; only a retained checkpoint shows it (FR-013, SC-009). A call without an identity gains no step.
+
+### The one clock reading
+
+The identified call and the fresh check take a clock, never a number (FR-021, ruled by the operator). A call that judges reads it once, in one place of its transaction, just before the choice or judgment. That one value goes to `choose` or `judge_chain` and so decides every proof window, every effective time of a stored or extra revocation and every `context.time` condition, and it dates the receipt, the no match and the denial for another actor. A replay, a conflict and every refusal before the judgment end without a reading. `handfest-pep` passes `&|| clock.now_unix()` and reads nothing itself. The host's clock therefore runs while the ledger is locked: it must return promptly and must not use the ledger.
+
+The waits and checks before the reading (the lock, the witnessed checks, authentication, verification, lookup, usage) cannot make an expired grant permit. What follows it (the record, the witness anchoring, the commit, publication, the return and the host's work up to the provider call) is not covered, as for every decision today.
+
+### Values read before the lock
+
+Each value that the two calls use, checked for the same fault at the planning base.
+
+| Value | Read | Why a wait for the lock cannot give a stale judgment, or what remains |
+| --- | --- | --- |
+| Clock | Under the lock, after verification and lookup | Closed (SC-018) |
+| Request, facts, payload digest, identity, key | Host, before the call | None is a clock reading. A `context.time` condition is answered by the gate's time and never from a fact (core `predicate.rs`). Facts are as old as their observation, and the commitment binds them, so they cannot be observed later |
+| Candidate chains and their proofs | `CandidateSet`, before the call | Envelope verification takes no current time. The gate judges every validity window at the late reading |
+| Extra revocations | Host, before the call | Their effective times are judged at the late reading. One that the host learns of during the wait is not in the snapshot: record it in the ledger to have it read under the lock |
+| Trust policy and tenant | Host, before the call | No time in it. A changed policy applies from the next call |
+| Recorded permit (fresh check) | Host, before the call | Compared with the record read under the lock. A record never changes |
+| Layout, stored revocations, record, previous hash, usage, retained copies, checkpoint log | Under the lock | Current |
+
+The witnessed forms use the same one reading. `check_before_write`, which grows with the history, precedes it; anchoring a permit and publishing its record follow it, and the checkpoint takes the receipt's time. HF-203's profiled resource gate at `12d1066` reads its clock inside its transaction, after it has authenticated the stored revocations and read the previous entry, so its lock wait precedes the reading; its witnessed check runs after the judgment. That is HF-203's and is left to it. `decide_profiled` takes no ledger. The existing ledger calls read their clock before the lock and are not changed (FR-015): whether they should read it late is a separate story for the operator.
 
 ### The fresh check
 
@@ -111,9 +138,9 @@ Verification comes before the lookup, so "no record" is never read from a ledger
 2. No record: `NoRecord`. Another commitment: `Conflict`. A recorded denial: `RecordedDenial`. The record's receipt hash differs from that of the `recorded` argument: `OtherRecord`.
 3. Take the candidate whose mandate IDs equal the receipt's. The commitment binds the set, so its absence is an integrity error.
 4. Load the usage of that chain and subtract the receipt's own charges. A counter smaller than its charge is a `QuotaAccounting` error.
-5. Read the host's clock, then `judge_chain` with the trust policy, facts and revocations of this call. A permit gives `DispatchAuthority`; a denial gives `Refused` with its code, reason and trust cause. The receipt built here is dropped.
+5. Read the clock, once, then `judge_chain` with the trust policy, facts and revocations of this call. A permit gives `DispatchAuthority`; a denial gives `Refused` with its code, reason and trust cause. The receipt built here is dropped.
 
-The clock is read after the wait for the lock and after the verification, which together can take seconds. An expiry that passed meanwhile therefore refuses. Subtracting the charge means that a call or sum limit cannot refuse the operation that already holds it, since the stored total is within each limit.
+No refusal of steps 1 to 4 reads the clock. Subtracting the charge means that a call or sum limit cannot refuse the operation that already holds it, since the stored total is within each limit.
 
 ### The read by actor and identity
 
@@ -133,7 +160,7 @@ A ledger that lost the whole table is classified as version 2: identified calls 
 
 | Input or actor | Trust |
 | --- | --- |
-| Identity, actor key, facts, payload digest, key, candidates, revocations, policy, time | The host's. A model or requesting actor supplies none of them. A host may forward a client's identity inside that client's own actor scope |
+| Identity, actor key, facts, payload digest, key, candidates, revocations, policy, clock | The host's. A model or requesting actor supplies none of them. A host may forward a client's identity inside that client's own actor scope |
 | Payload | Handfest sees only its digest. The host computes it from the bytes that it will send |
 | Commitment key | Held by the host, passed on each call, never stored, printed or serialized. It is not wiped from memory: `handfest-core` forbids `unsafe` and takes no dependency for it |
 | Ledger file | Writable by the operator. A writer of the file is limited as today: audit, the witnessed scan and retained checkpoints show changes |
@@ -150,7 +177,8 @@ Each takes the safer answer; the other is in [research](research.md#alternatives
 * All facts are bound, so a moved live value gives a conflict.
 * A denial is final for its identity.
 * The commitment is keyed for each identity, so an auditor cannot recompute it from the inputs and equal requests do not show as equal.
-* The fresh check needs the recorded permit that the host holds, read from a replay or `find_operation`, and reads the host's clock itself.
+* The fresh check needs the recorded permit that the host holds, read from a replay or `find_operation`.
+* The identified call and the fresh check take a clock and read it under the lock. The operator ruled for this; the early clock is not an option. The host's clock runs while the ledger is locked, and a receipt's time can be later than the time of the request.
 * `DispatchAuthority` can be built only inside `handfest-ledger`. That is what keeps a replay from becoming authority (FR-009), and it means that a backend of another crate cannot implement `OperationLedger`. A new backend is added as a module of this crate.
 * No command takes an identity.
 * On a ledger that was not upgraded, `find_operation` answers `NotUpgraded` and not "no record".
@@ -164,7 +192,7 @@ Capture and commit the values of the base before the first product edit. Then co
 
 | Rule | How this design meets it |
 | --- | --- |
-| Seams and one home | New traits beside `ReceiptLedger` and `SelectionLedger`; `handfest-pep` depends only on them. The commitment encoding lives only in core `operation.rs`, the choice in one `choose`, the record step in `write.rs`, the entry hashes in `history.rs` |
+| Seams and one home | New traits beside `ReceiptLedger` and `SelectionLedger`; `handfest-pep` depends only on them. The commitment encoding lives only in core `operation.rs` and writes text, keys, counts and typed values with the writers of the receipt module; the choice is in one `choose`, the record step in `write.rs`, the entry hashes in `history.rs` |
 | Configuration over code | The verifier registry, witness and trust policy are chosen as today. No new setting |
 | Closed enums | `Authorization`, `Payload`, the errors and every `LedgerLayout` match list all variants without a wildcard |
 | YAGNI | No command takes an identity; no expiry, claim state, cross-ledger identity or new receipt field |
@@ -193,17 +221,18 @@ Commands are in the [quickstart](quickstart.md). Files named below are new unles
 | FR-007 | The record is read from the verified history and returned; nothing is chosen or written | SC-001 |
 | FR-008 | One row for each actor and identity, written for permits and denials only; refusals write no row | SC-001, SC-005 |
 | FR-009 | `Authorization` separates `Permitted`, `Denied` and `Replayed`; `DispatchAuthority` has private fields, no `Clone` and no public constructor | SC-006 |
-| FR-010 | `fresh_authority`, as above | SC-006 |
+| FR-010 | `fresh_authority`, as above | SC-006, SC-018 |
 | FR-011 | No provider code in any product crate; `find_operation` gives none, denied or permitted; the fixture shows the host steps | SC-007 |
 | FR-012 | No statement deletes or updates `operations`; no operation that does | SC-008 |
 | FR-013 | `operation_entry_hash`, the key and unique constraints, the checks of identity rows, `find_operation` | SC-009 |
 | FR-014 | `upgrade`, `V2Operations`, `NotUpgraded` | SC-010 |
-| FR-015 | Plain writes keep `entry_hash` and write no row; receipts are built by the same code | SC-011 |
+| FR-015 | Plain writes keep `entry_hash` and write no row; receipts are built by the same code; the receipt writers change visibility only | SC-011 |
 | FR-016 | Ledger `OperationLedger` and pep `authorize_operation`, over a `CandidateSet`; witnessed through `AnchoredLedger` | SC-012 |
 | FR-017 | `docs/reference/operations.md` and the changes in the sentence table | SC-013 |
 | FR-018 | Step 4 of both transactions, before the actor check and the lookup | SC-015 |
 | FR-019 | `hf207_scan_cost`, the delivery record and `operations.md` | SC-016 |
 | FR-020 | `find_operation` verifies in its snapshot before the lookup | SC-017 |
+| FR-021 | Both trait methods take `&dyn Fn() -> i64`; [one reading](#the-one-clock-reading) after verification and lookup; the witnessed checks precede it | SC-018 |
 
 ### Success criteria
 
@@ -214,20 +243,29 @@ Commands are in the [quickstart](quickstart.md). Files named below are new unles
 | SC-003 | `write_operation_tests.rs`: an error and a process abort at each step, at commit and after it, and at the witness stage and publish steps | The identity insert in the same transaction as entry and charges |
 | SC-004 | core and ledger tests: one changed item for each bound row of the spec table, one for each unbound row, another key; frozen vectors | Each item of the encoding in turn; the comparison of commitments |
 | SC-005 | Two actors, a mismatched actor, identities of 1, 128, 0 and 129 bytes and each other byte class; canaries in every `Debug`, `Display` and error | The actor in the lookup key; the byte check; a redaction |
-| SC-006 | `fresh_authority_tests.rs` for each listed cause; a clock supplied by the test that requires the held write lock and passes an expiry; compile-failure examples on `DispatchAuthority`, each beside one that compiles | The revocation load, the charge subtraction, the witness check, the late clock read; a public constructor or field |
+| SC-006 | `fresh_authority_tests.rs` for each listed cause; compile-failure examples on `DispatchAuthority`, each beside one that compiles. The late clock is SC-018 | The revocation load, the charge subtraction, the witness check; a public constructor or field |
 | SC-007 | `hf207_outbox_tests.rs`: a child process dies after each host step and restarts | The claim; the fresh check before it |
 | SC-008 | A retry after later decisions, revocations and expiry; a test that no product source holds a statement that changes, replaces or removes a row of `operations` | An added delete |
 | SC-009 | `operation_audit_tests.rs`: row removed, altered, added, copied and moved; recomputed hashes against a retained checkpoint. A second row for one actor and identity is refused by SQLite, and one forced in behind the schema fails the integrity check | Identity and commitment in the entry hash; the check for rows without an entry; the actor match; the unique constraint |
 | SC-010 | `upgrade_tests.rs` in both places, `upgrade_cli_tests.rs`, and the prior-program script; also a dropped table | The audit before the change; authentication; the single transaction |
-| SC-011 | `hf207_compat_tests.rs` with `hf207-base.json` on a plain and an upgraded ledger; all existing suites | Any change of plain output, hash or counter |
+| SC-011 | CLI `tests/hf207_compat_tests.rs` with `hf207-base.json`: the case captured at the base, and a case that upgrades only through the command. The base compiles this file, so it uses only the base's library interface and runs commands. The equality of an identified receipt and the unidentified one at its position is `identified_receipt_has_the_bytes_of_an_unidentified_one` in ledger `tests/operation_tests.rs`, which the base never compiles; all existing suites | Any change of plain output, hash or counter; the identity changing a receipt |
 | SC-012 | One and several chains, with and without policy and witness, against the existing paths; a profiled chain | The shared `choose` or record step replaced |
 | SC-013 | `check-hf207-documents.py` and its `--self-test` | Each statement of FR-017 |
 | SC-014 | Format, lint and test gates with default and all features, the embedded target check of core, branch coverage | Not a guard; the output is recorded |
 | SC-015 | `operation_audit_tests.rs`: one identity row removed, entry and charge kept; identified calls with that identity, another and another actor, fresh checks for that and an intact operation, every row compared; a plain call still decides | The verification in the identified call; the one in the fresh check; its place before the actor check |
 | SC-016 | `check-hf207-documents.py`: the measurement table with each size and the writer columns, and the statement of FR-019 | Each of the three on a copy |
 | SC-017 | The same altered ledger read by `find_operation` for that and an intact operation | The verification before the lookup |
+| SC-018 | [The clock cases](#clock-cases): `identified_call_reads_its_clock_after_the_lookup` and `no_judgment_reads_no_clock` in `write_operation_tests.rs`, `entry_points_leave_the_clock_to_the_ledger` in pep `tests/operation_tests.rs` | A reading before the transaction, before the verification or before the lookup; the witnessed check moved after the reading; a second reading; a reading on a replay; an entry point that reads first |
 
-Measurable checks, recorded in the delivery record: an identified decision adds exactly one row to `operations` and a replay none; the audit output of a ledger without identified entries is byte for byte unchanged; the times and writer effect of the [measurement](#measurement).
+#### Clock cases
+
+All are ordered by the lock and by visit steps of the test-only `faults` module. None sleeps or has a time limit.
+
+* `identified_call_reads_its_clock_after_the_lookup`. The clock opens a second connection without a busy wait and fails the case if it can take the write lock. It counts its readings. It gives T1, before the expiry, until a visit at `OperationLookedUp` has run, and T2, past the expiry, from then on. A grant good at T1 gives the recorded denial for the expiry, dated T2, after one reading, with no authority and no charge. Variants: a stored and an extra revocation that takes effect between T1 and T2; one chain, and several chains that are all faulted, which give the no match of HF-205; plain and witnessed. The fresh check of a permit made before refuses with the same causes. For a request of another actor the clock changes at `OperationVerified`, and the recorded denial carries T2.
+* `no_judgment_reads_no_clock`. With a clock that panics when read: a replay, a conflict, a ledger without the table, a ledger that fails verification, a stored revocation that does not authenticate, every refusal of the fresh check before its judgment, and, on a witnessed ledger with an unpublished checkpoint, an identified call with a new identity and a fresh check of a recorded permit. Those two fail when the witnessed check is moved after the reading.
+* `entry_points_leave_the_clock_to_the_ledger`. Through `authorize_operation` and `check_fresh_authority`, a replay and a conflict with a panicking clock, and a permit with a counting clock that is read once. An entry point that reads the clock before the ledger call panics on the replay.
+
+Measurable checks, recorded in the delivery record: a call that judges reads the clock once and a replay or conflict not at all; an identified decision adds exactly one row to `operations` and a replay none; the audit output of a ledger without identified entries is byte for byte unchanged; the times and writer effect of the [measurement](#measurement).
 
 A failure of a test outside the story is recorded with its output and owner. `hf903_http_tests` is HF-103's.
 
@@ -235,7 +273,7 @@ A failure of a test outside the story is recorded with its output and owner. `hf
 
 Line numbers are those of the planning base. "Incomplete" marks a list or contract that stays true in what it says and no longer says all.
 
-The table comes from searches of the tracked `.md` files outside the planning records, the plugin, packaging and script files, and the comments of `crates/*/src`, not from memory. The searched subjects were: the transaction (`transaction`, `exclusive`, `atomic`); generalizations (`every` or `each` with decision, ruling, permit, write or request); the witnessed path (`witnessed`, `checkpoint`); verification (`audit`, `verify`, `integrity`, `reconcil`, `authenticat`, `structural`); hashes and layouts (`entry hash`, `layout`, `schema`, `v2`, `upgrad`, `transition`); retries and copies (`retry`, `again`, `restor`, `new ledger`); command and entry-point names; line links into edited files.
+The table comes from searches of the tracked `.md` files outside the planning records, the plugin, packaging and script files, and the comments of `crates/*/src`, not from memory. The searched subjects were: the transaction (`transaction`, `exclusive`, `atomic`); generalizations (`every` or `each` with decision, ruling, permit, write or request); the witnessed path (`witnessed`, `checkpoint`); verification (`audit`, `verify`, `integrity`, `reconcil`, `authenticat`, `structural`); hashes and layouts (`entry hash`, `layout`, `schema`, `v2`, `upgrad`, `transition`); retries and copies (`retry`, `again`, `restor`, `new ledger`); time (`clock`, `decision time`, `now`); command and entry-point names; line links into edited files.
 
 | Where | Today | Fault | Change |
 | --- | --- | --- | --- |
@@ -256,6 +294,7 @@ The table comes from searches of the tracked `.md` files outside the planning re
 | `docs/reference/trust-policy.md:236` | "a program from before the version 2 ledger refuses it" | Incomplete: an earlier program also refuses an upgraded ledger | Add that case |
 | `docs/reference/trust-policy.md:240,244`, "Library use" | The ledger methods that rule under a policy, and those without one | Incomplete | Add the identified call and the fresh check to both |
 | `docs/reference/revocation-authentication.md:54` | The loader authenticates for "the decision, the early denial and `load_revocations`" | Incomplete | Add replay, fresh check and upgrade |
+| `docs/reference/verified-evidence.md:63` | "A caller that decides, denies early or loads revocations on a ledger with stored revocations must also attach an authenticator with `with_revocation_authenticator`" | Incomplete: a replay, a check for fresh authority and the library upgrade need one too | Add the replay and the fresh check to the list, and say that `SqliteLedger::upgrade` takes the authenticator as its argument. No marked example changes |
 | `docs/reference/revocation-authentication.md:56` | The structural operations | Incomplete | Add `find_operation` |
 | `docs/reference/revocation-authentication.md:223-231` | The operations and what each does with stored revocations | Incomplete | Add identified call, replay, fresh check, `upgrade-ledger` and `find_operation` |
 | `docs/reference/grant-selection-delivery.md:195` | "The lookup of an earlier result belongs in `write_select.rs` before the choice" | False: the lookup has its own transaction, which shares the choice | Say where it went |
@@ -316,6 +355,8 @@ Read and left, because they stay true or are dated records:
 * "The candidate set is not recorded" and what an auditor cannot see from the ledger alone (`decision-receipts.md:152-155`, `security-model.md` §4): a keyed commitment cannot be read back.
 * "The three proxies, `request`, `verify` and the approver take one chain" (`status.md`, `cli.md:303`).
 * The exclusive transaction in the diagrams (`ARCHITECTURE.md:31`, `security-model.md` §1), which draw the proxies.
+* Statements that the host or its clock supplies the decision time (`security-model.md` §4, `ARCHITECTURE.md` on `Clock`, `plugins/README.md:127`, the pep comments): the time still comes from the host's clock. The new calls only read it later.
+* `verified-evidence.md:37`, `quickstart.md:426`, `trust-policy.md:163` and `:242`, and the comments on the authentication duty (`sqlite.rs:48-51`, `ReceiptLedger`): they speak of enforcing or of deciding in general, and stay true.
 * The crate rows of `status.md` and `ARCHITECTURE.md`, which name no full list of entry points.
 * The error texts "witnessed writes are refused ..." (ledger `lib.rs`, `retained.rs`, CLI `repair.rs`): a replay or fresh check can now print them, what they say stays true, and no existing output changes. `operations.md` says so.
 * The HF-202 release note on the ledger format (`guides/domain-profiles.md:264`), the doc comment of `TransitionLedger` in CLI `main.rs`, messages about version 1 and pre-revocation ledgers, and the HF-903 cost table, which measures plain decisions.
@@ -338,19 +379,29 @@ New text: `docs/reference/cli.md` gains a section for `upgrade-ledger` with its 
 
 `trust.rs`, which gains an accessor, is not a row of the packet's digest list.
 
+## Corrections after the analysis
+
+| Finding | Corrected here | What the tasks carry |
+| --- | --- | --- |
+| The identified call judged at a time read before the lock | FR-021 and SC-018 in the spec; [the one reading](#the-one-clock-reading), [values read before the lock](#values-read-before-the-lock), both trait methods, the fault step `OperationVerified` and the [clock cases](#clock-cases) | The clock argument of both calls, the three named tests and their guard removals |
+| The compatibility file could not compile at the base | The SC-011 row | `hf207_compat_tests.rs` keeps the captured case and the upgrade-by-command case; the receipt equality goes to ledger `tests/operation_tests.rs` |
+| A sentence on the authenticator was missing | The `verified-evidence.md:63` row and [repos.yaml](repos.yaml) | The path on the document task |
+| The commitment would copy the receipt writers | Visibility widened to the crate, two more paths, and the type bytes of [the encoding](data-model.md#encodings) are now those of the reused writer | The two files on the core tasks; the closing check allows exactly the visibility lines in the receipt module |
+
 ## Recheck list
 
-Each row is checked on the tree that holds both changes, whichever merges first. HF-203 was read at `5fca98d` and HF-212 at `caa5b11`; neither had moved at this pass, and no HF-206 or HF-911 ref existed. No code of theirs is copied.
+Each row is checked on the tree that holds both changes, whichever merges first. HF-203 was read again at `12d1066` and HF-212 at `ee1a8c8`, which holds HF-203's commits too; no HF-206 or HF-911 ref existed. No code of theirs is copied.
 
 | Story | Recheck |
 | --- | --- |
-| HF-203: record step | Its `append_and_charge` in `write.rs` and the split of `record_ruling` and `append_decision` here are one step: keep one function that takes the entry hash. Its `rule_unpinned` there duplicates core `judge_chain` |
-| HF-203: gate and gate transactions | Its changes to `gate.rs`, `gate/evaluation.rs` and `trust.rs` apply to `judge_chain` in the fresh check. `write_resource.rs` takes no identity; a server that uses it gets no replay. A later identity there must leave observation times out of the commitment |
+| HF-203: record step | Its `append_and_charge` in `write.rs` and the split of `record_ruling` and `append_decision` here are one step: keep one function that takes the entry hash |
+| HF-203: accessor and comments | It adds a `pub(crate)` `TrustBinding::tenant()` in `trust.rs`: keep one accessor, public, for the ledger. It already rewords `sqlite_trust.rs:1` and the comment at `write.rs:76`: keep its words and add the identified call to the latter's list of transactions |
+| HF-203: gate and gate transactions | Its changes to `gate.rs`, `gate/evaluation.rs` and `trust.rs` apply to `judge_chain` in the identified call and the fresh check. `write_resource.rs` takes no identity; a server that uses it gets no replay. A later identity there must leave observation times out of the commitment. A shared step must not move the reading of FR-021 earlier or the witnessed checks of these calls later. Its witnessed check follows its clock reading: its owner decides whether that stays |
 | HF-203: shared files | `anchored.rs`, `write.rs` and `sqlite_trust.rs`; ledger `lib.rs` length (767 lines before either change) and exports; pep `lib.rs`; its document script beside this one; `ARCHITECTURE.md`, `security-model.md`, `status.md`, `trust-policy.md`, `decision-receipts.md` |
 | HF-212: decision path | `evaluate_in_transaction` there returns `(TrustRuling, DecisionReads)`. The identified call captures nothing, so a replay through HF-212 reports `no_record`. If it is wired later, a replayed operation captures nothing |
-| HF-212: reads | `replay_read.rs` reads through `reconcile`, so it gets the identified entry hash; show that it replays an upgraded ledger. Its `load_authenticated_records` in `revocations.rs` |
+| HF-212: reads | `replay_read.rs`, a child of `sqlite.rs`, reads through `reconcile`, so it gets the identified entry hash; show that it replays an upgraded ledger. `choose` uses the loader that the decision path then has, `load_authenticated_records` |
 | HF-212: shared files | `write.rs`, `anchored.rs`, `sqlite_trust.rs`, ledger `lib.rs` (length), pep `engine.rs` (not edited here), CLI `witness.rs` and `main.rs`, `cli.md`, `status.md`, `security-model.md`, `plugins/README.md`, `packaging/README.md`, `specs/architecture.md` |
-| HF-206 | Share one new layout and one `upgrade-ledger` if it needs a layout change. Its window denial is final for its identity. `fresh_authority` must say which window counts the operation's own charge before it subtracts it, and reads the time late. Its change of `load_quota_snapshot` applies there too |
+| HF-206 | Share one new layout and one `upgrade-ledger` if it needs a layout change. Its window denial is final for its identity. A window is judged at the one reading of FR-021, and usage that depends on the time is loaded for that reading, so the load then follows it. `fresh_authority` must say which window counts the operation's own charge before it subtracts it. Its change of `load_quota_snapshot` applies there too |
 | HF-103 | Owns `hf903_http_tests` and the other load-sensitive tests. The verification makes identified calls slower on a large ledger; no test here depends on a time limit |
 | HF-911 | This story changes no prompt code or statement about a prompt. Reread the merged documents |
 | HF-208 | The fresh check is one look at one moment. It is no recheck during a wait or a stream |

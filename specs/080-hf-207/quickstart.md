@@ -4,7 +4,7 @@
 
 ## Setup
 
-Rust as pinned by the repository, the dependencies already in the local Cargo cache, Python 3 and git. No network, no new dependency. Test data is synthetic, keys and ledgers are disposable and clocks are fixed. Scratch files go to `.brokkr/state/hf207`.
+Rust as pinned by the repository, the dependencies already in the local Cargo cache, Python 3 and git. No network, no new dependency. Test data is synthetic, keys and ledgers are disposable, and clocks are fixed or scripted by the test. Scratch files go to `.brokkr/state/hf207`.
 
 **Before the first product edit**, capture the values of the base and commit them:
 
@@ -30,6 +30,9 @@ cargo test -p handfest-core --test operation_tests --locked --offline
 cargo test -p handfest-ledger --test operation_tests --test fresh_authority_tests \
   --test operation_audit_tests --test upgrade_tests --locked --offline
 cargo test -p handfest-ledger --lib --locked --offline write::operation::
+cargo test -p handfest-ledger --lib --locked --offline identified_call_reads_its_clock_after_the_lookup
+cargo test -p handfest-ledger --lib --locked --offline no_judgment_reads_no_clock
+cargo test -p handfest-pep --test operation_tests --locked --offline entry_points_leave_the_clock_to_the_ledger
 cargo test -p handfest-ledger --lib --locked --offline upgrade::
 cargo test -p handfest-ledger --doc --locked --offline
 cargo test -p handfest-pep --test operation_tests --test hf207_outbox_tests --locked --offline
@@ -64,6 +67,9 @@ cargo run --release -p handfest-ledger --example hf207_scan_cost --locked --offl
 * The focused runs pass. Concurrency cases are ordered by barriers and observed lock state, with no sleep or time limit.
 * Each guard trial fails in the named case, and passes again with the guard restored.
 * The compile-failure examples fail to compile and their paired examples compile. Error codes of such examples are checked only on nightly, so the pair is what proves the reason.
+* The clock cases read the clock once under the held write lock. Each trial fails them: the reading moved before the transaction, before the verification or before the lookup; the witnessed check moved after it; and an entry point that reads the clock itself.
+* The receipt module differs from the base in four visibility keywords, and the frozen receipt and evidence vectors pass unchanged.
+* The base compiles `hf207_compat_tests.rs`.
 * The prior-program script reproduces `hf207-base.json` and shows that the base program refuses an upgraded ledger and leaves its bytes unchanged.
 * Lines and branches that this story adds or changes are covered; anything unreached has a written reason. If the pinned nightly or the tool is missing, the record says so and claims no number.
 * The measurement prints the times of a plain decision, an identified call, a replay and a fresh check at each ledger size, and the wait of a second writer. It goes into the delivery record. No time is a pass condition.

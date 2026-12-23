@@ -1,6 +1,6 @@
 # HF-207 research
 
-Facts come from the source at the planning base `7853add27e31511707a8bcc7044b64c310ae45e0`, and from `git show` of `refs/operator/hf-203` (`5fca98d`) and `refs/operator/hf-212` (`caa5b11`). No build or test ran. [Plan](plan.md) · [Spec](spec.md)
+Facts come from the source at the planning base `7853add27e31511707a8bcc7044b64c310ae45e0`, and from `git show` of `refs/operator/hf-203` (`12d1066`) and `refs/operator/hf-212` (`ee1a8c8`). No build or test ran. [Plan](plan.md) · [Spec](spec.md)
 
 ## Decision
 
@@ -22,7 +22,9 @@ The same facts give C its compatibility: a 0.1 program refuses the whole upgrade
 * The lookup key is the authenticated actor and an unkeyed digest of the identity. The commitment is HMAC-SHA-256 under a key derived from the host's key for that identity.
 * The identified call shares the choice and the record step with `select_and_record`, in a transaction of its own. The HF-205 plan expected the lookup inside `write_select.rs`. A sibling keeps the existing function's behavior and signature and gives the lookup, the verification and the replay their own place.
 * The verification comes before the actor check and the lookup, so no answer comes from a ledger that fails.
-* The fresh check writes nothing, needs the recorded permit and reads the clock after the verification.
+* The identified call and the fresh check take the host's clock and read it once under the lock, after the verification and the lookup and just before the choice (ruled by the operator). A replay, a conflict and a refusal do not read it.
+* The fresh check writes nothing and needs the recorded permit.
+* The commitment is written with the receipt module's writers for text, keys, counts and typed values, made visible inside the crate.
 * Authority is a type that only `handfest-ledger` can build.
 
 **Why the identity enters the MAC key.** With one key for all operations, equal requests have equal commitments. A reader of the ledger who knows the payload of one operation could then confirm that another carried the same payload, which FR-004 forbids. A key for each identity removes that, costs one more HMAC and leaves the encoding exactly the bound items.
@@ -62,6 +64,7 @@ Creating new ledgers with the table was compared with leaving them version 2. It
 | Bind only descriptive facts | A moved live value does not conflict | The host's marking would decide what is the same request |
 | Scope by tenant and actor, or one scope for the ledger | | The first charges twice when a tenant changes between attempts; the second lets one actor block another |
 | An HMAC crate | Less code | A new dependency. About twenty lines over `sha2`, pinned by RFC 4231 |
+| Writers of its own in `operation.rs`, as a recorded exception to the one-home rule | The receipt module stays untouched | A second copy of a canonical encoding. Widening four visibilities changes no byte |
 
 ### Replay, authority and retention
 
@@ -72,7 +75,9 @@ Creating new ledgers with the table was compared with leaving them version 2. It
 | No fresh check | No authority from an old record | A host that died before the handoff pays again under a new identity |
 | A claim in the ledger that gives authority once | The ledger stops a second claim | More state and it still cannot make the provider call happen once. The outbox needs a claim anyway |
 | The fresh check without the recorded permit | A simpler signature | FR-010 names a recorded permit. It also shows that the caller and the ledger mean the same record |
-| The time as a number, as other calls take it | One signature style | The wait for the lock and the verification would lie between the clock and the judgment, and a grant that expired meanwhile would give authority |
+| The time as a number, as other calls take it, for either call | One signature style | The wait for the lock and the verification would lie between the clock and the judgment, and a grant that expired meanwhile would give authority. The operator ruled this out |
+| Read the clock at the start of the transaction, or before the lookup | One place for both calls and replays | The verification, which grows with the history, would lie between the clock and the judgment |
+| The host supplies revocations and policy through calls made under the lock | A revocation outside the ledger that arrives during the wait is seen | More host code runs under the lock, for what a stored revocation already does. Rechecks during waits are HF-208 |
 | Each backend has its own authority type, as an associated type of the trait | A backend of another crate can be added | Every consumer of the trait carries a second type and a second public trait, for no backend that exists. It can be opened later, as a source change |
 | A public constructor for authority | The simplest way to open the trait | Any replayed record could be made into authority, against FR-009 |
 | Expiry of identities with a marker | Smaller ledger | A clock in the rule, for little space |

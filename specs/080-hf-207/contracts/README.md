@@ -38,7 +38,7 @@ pub enum Authorization {
 }
 
 pub trait OperationLedger: ReceiptLedger {
-    fn authorize_operation(&mut self, call: OperationCall<'_>, now: i64)
+    fn authorize_operation(&mut self, call: OperationCall<'_>, now: &dyn Fn() -> i64)
         -> Result<Authorization, OperationError>;
     fn fresh_authority(&mut self, call: OperationCall<'_>, recorded: &OperationRecord,
         now: &dyn Fn() -> i64) -> Result<DispatchAuthority, FreshAuthorityError>;
@@ -60,7 +60,9 @@ impl SqliteLedger {
 
 `SqliteLedger` implements both traits. `AnchoredLedger` implements `OperationLedger` only, over an inner ledger that implements `TransactionalOperationLedger`: it does not implement `TransactionalLedger`, the supertrait. This is the shape of the selection traits. `OperationRecord` has `position()`, `receipt()`, `reason()` and `is_permit()`. `DispatchAuthority` has `record()` and `payload()`. `AuditSnapshot` gains `identified_operations`.
 
-`OperationLedger` owes the contract of `ReceiptLedger` and this: one exclusive transaction for lookup, decision, identity and charges; the whole ledger verified in it before anything is recorded or returned; a record returned only as it was committed; authority only as `Authorization::Permitted` or a successful fresh check.
+`now` is the host's clock. `OperationCall` holds no time.
+
+`OperationLedger` owes the contract of `ReceiptLedger` and this: one exclusive transaction for lookup, decision, identity and charges; the whole ledger verified in it before anything is recorded or returned; `now` called exactly once by a call that judges, in that transaction, after the verification and the lookup and just before the choice or judgment, and not at all by a replay, a conflict or a refusal before the judgment; on a witnessed ledger, the checks before a write ahead of that call; a record returned only as it was committed; authority only as `Authorization::Permitted` or a successful fresh check.
 
 ### Library entry points, `handfest_pep`
 
@@ -73,7 +75,7 @@ pub fn check_fresh_authority<L: OperationLedger, C: Clock + ?Sized>(
     -> Result<DispatchAuthority, FreshAuthorityError>;
 ```
 
-The identified call reads the clock before the ledger call, as `authorize_candidates` does, and its receipt carries that time. The fresh check reads it inside the transaction, after the verification.
+Both pass `&|| clock.now_unix()` to the ledger and read nothing themselves. The receipt of an identified decision carries the time of the reading under the lock, which can be later than the time of the request. `authorize_candidates` and the other existing calls keep reading their clock before the ledger call.
 
 ### Command
 
@@ -126,6 +128,9 @@ The typed causes of FR-010 are the existing refusal codes: a revocation gives `R
 * Never treat a replay as permission. Get authority just before the claim.
 * Claim the handoff durably, with one claimant, before the provider call. Do not send a claimed operation again without proof from the provider or a person's decision.
 * Pass the trust policy and revocations to the fresh check as to the call. A host that passes no policy gets no policy check.
+* Give both calls a clock that returns promptly and does not use the ledger: it runs while the ledger is locked.
+* Record a revocation in the ledger so that a call that already waits sees it. Extra revocations, the policy and the facts are those the host read before the call.
+* A permit and a fresh check hold at the judged time, not at the time the call returns. Claim and send without delay, or ask again.
 * Finish or give up open operations before a key rotation of the actor.
 * After a restore or with a new ledger, compare the outbox with the ledger before any work, and do not call again for what was claimed or sent.
 * Where conditions rest on live state, check that state yourself. The fresh check judges the committed facts.
@@ -141,7 +146,7 @@ Handfest calls no provider and claims no exactly-once delivery.
 | Checkpoint logs and witnesses | Unchanged | Unchanged form; existing checkpoints verify |
 | Version 1 and 2 receipts and codecs | Unchanged | Unchanged. An identified decision's receipt has the bytes of an unidentified one at that position |
 | A 0.1 or earlier program | Unchanged | Refuses the whole ledger and writes nothing |
-| Rust API | Additions; `AuditSnapshot` gains a public field, so code that builds that struct literally must add it | |
+| Rust API | Additions; `AuditSnapshot` gains a public field, so code that builds that struct literally must add it. The receipt writers that the commitment reuses become visible inside `handfest-core` only | |
 
 **Migration.** Stop writers, copy the ledger with every file beside it, install all programs from one release, run `handfest upgrade-ledger`, then start. A program that was still running refuses at its next write. There is no way back; restoring the copy forgets every charge and identity made since.
 
