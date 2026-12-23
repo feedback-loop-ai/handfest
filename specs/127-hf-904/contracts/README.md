@@ -675,6 +675,7 @@ The guidance keeps `PATH` and the `HANDFEST_` settings out of `settings.local.js
 - The interpreter and shell that run the check.
 - Programs it is not given: the client, the MCP upstream command, and system libraries and modules.
 - A search path or environment that the client changes after it starts, including from other settings files.
+- Other environment settings that make the shell or a program load further files, such as `BASH_ENV` or `LD_PRELOAD`. The hook starts `python3 -I`, which ignores Python's own variables.
 
 The rule that every trusted executable lies outside every writable root still applies to all of these.
 
