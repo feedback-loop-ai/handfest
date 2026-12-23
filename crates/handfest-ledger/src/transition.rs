@@ -113,6 +113,8 @@ impl SqliteLedger {
         let mut ledger = Self::open_existing_unclassified(request.ledger)?;
         require_v1(ledger.classify()?, ledger.path())?;
         ledger.set_rollback_mode("delete")?;
+        #[cfg(test)]
+        faults::check(Step::JournalModeSet)?;
         let (conn, path) = ledger.connection_mut()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         require_v1(verify_schema_integrity(&tx)?, path)?;
@@ -123,6 +125,8 @@ impl SqliteLedger {
         let saved = verify_log(request, &v1.chain_hashes)?;
 
         rebuild(&tx, &v1)?;
+        #[cfg(test)]
+        faults::check(Step::LayoutRebuilt)?;
         let coverage = reconcile_in_tx(source)?.coverage;
         // Declared after `tx`: a failure removes the copies before the lock is released.
         let copies = Copies::make(request.log, &saved)?;
@@ -285,8 +289,14 @@ impl<'a> Copies<'a> {
             Ok(()) | Err(_) => {}
         }
         let mut file = create_with_log_access(&self.copying, open_log(self.log)?.as_ref())?;
+        #[cfg(test)]
+        faults::check(Step::CopyWrite)?;
         file.write_all(line)
-            .and_then(|()| file.sync_all())
+            .and_then(|()| {
+                #[cfg(test)]
+                faults::check_io(Step::CopySync)?;
+                file.sync_all()
+            })
             .map_err(|err| storage_error("write", &self.copying, &err))?;
         let target = published_path(self.log, line);
         #[cfg(test)]

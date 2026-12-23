@@ -7,12 +7,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, KeyId, MandateId, Scalar};
+use handfest_core::ast::{encode_lower_hex, ActorDecl, Decimal, KeyId, MandateId, Quota, Scalar};
 use handfest_core::base64::encode_standard;
 use handfest_core::cnl::parse_mandate;
 use handfest_core::gate::{
-    ActionRequest, RevocationSnapshot, VerifiedAnchorProof, VerifiedFacts, VerifiedMandate,
-    VerifiedRevocation,
+    authorize, ActionRequest, QuotaSnapshot, RevocationSnapshot, VerifiedAnchorProof,
+    VerifiedFacts, VerifiedMandate, VerifiedRevocation,
 };
 use handfest_core::receipt::{ReceiptV2, VerdictV2};
 use handfest_core::revocation::{RevocationAst, RevocationId, RevocationTarget};
@@ -25,7 +25,7 @@ use handfest_ledger::{
     RepairRefusal, SqliteLedger, TransitionRequest, WitnessAuditFailure, WitnessCoverage,
     WitnessError, WitnessPolicy, WitnessProof, WitnessRegistry,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 /// The clock of the frozen fixtures.
@@ -640,4 +640,188 @@ pub(crate) fn append(path: &Path, bytes: &[u8]) {
     let mut all = fs::read(path).unwrap_or_default();
     all.extend_from_slice(bytes);
     fs::write(path, all).expect("append");
+}
+
+/// Everything that audit reads from a ledger, in a read-only connection of its own.
+pub(crate) fn audited(path: &Path) -> Result<AuditSnapshot, LedgerError> {
+    SqliteLedger::open_read_only(path)?.audit_full_snapshot(None, true)
+}
+
+fn push_text(hasher: &mut Sha256, text: &str) {
+    hasher.update(u64::try_from(text.len()).expect("length").to_be_bytes());
+    hasher.update(text);
+}
+
+/// Recomputes the boundary hash from the stored boundary rows, and then every entry hash. Written
+/// from the contract, without the ledger's own functions.
+pub(crate) fn rehash_boundary(raw: &Connection) {
+    let bytes = |id: &str| *MandateId::parse(id).expect("hash").as_bytes();
+    let (count, tip): (i64, Option<String>) = raw
+        .query_row(
+            "SELECT v1_count, v1_tip_hash FROM coverage_boundary",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("boundary");
+    let mut hasher = Sha256::new();
+    hasher.update(b"HANDFEST-LEDGER-BOUNDARY-v1\0");
+    hasher.update(count.to_be_bytes());
+    match tip {
+        None => hasher.update([0]),
+        Some(tip) => {
+            hasher.update([1]);
+            hasher.update(bytes(&tip));
+        }
+    }
+    let mut stmt = raw
+        .prepare("SELECT mandate_id, calls FROM carried_calls ORDER BY mandate_id")
+        .expect("carried calls");
+    let calls: Vec<(String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .and_then(Iterator::collect)
+        .expect("carried calls");
+    hasher.update(u64::try_from(calls.len()).expect("length").to_be_bytes());
+    for (mandate_id, calls) in calls {
+        hasher.update(bytes(&mandate_id));
+        hasher.update(calls.to_be_bytes());
+    }
+    let mut stmt = raw
+        .prepare("SELECT mandate_id, unit, field, total FROM carried_sums ORDER BY 1, 2, 3")
+        .expect("carried sums");
+    let sums: Vec<[String; 4]> = stmt
+        .query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))
+        .and_then(Iterator::collect)
+        .expect("carried sums");
+    hasher.update(u64::try_from(sums.len()).expect("length").to_be_bytes());
+    for [mandate_id, unit, field, total] in sums {
+        hasher.update(bytes(&mandate_id));
+        push_text(&mut hasher, &unit);
+        push_text(&mut hasher, &field);
+        push_text(&mut hasher, &total);
+    }
+    let hash: [u8; 32] = hasher.finalize().into();
+    raw.execute(
+        "UPDATE coverage_boundary SET boundary_hash = ?1",
+        [format!("sha256:{}", encode_lower_hex(&hash))],
+    )
+    .expect("store boundary hash");
+    rehash_entries(raw);
+}
+
+/// Runs the test `child` of this binary in a process of its own and returns what it printed after
+/// `marker`.
+pub(crate) fn run_child(child: &str, path: &Path, marker: &str) -> String {
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", child, "--nocapture"])
+        .env("HF110_CHILD_LEDGER", path)
+        .output()
+        .expect("run child");
+    let text = String::from_utf8(output.stdout).expect("child output");
+    assert!(output.status.success(), "{text}");
+    let start = text.find(marker).expect("marker") + marker.len();
+    text[start..].lines().next().expect("line").to_string()
+}
+
+/// Puts a copy of a ledger in write-ahead-log mode at `target`, with frames that a killed writer
+/// left beside it. The rows are those of `source`.
+pub(crate) fn copy_with_frames(source: &Path, target: &Path) {
+    let dir = tempfile::tempdir().expect("directory");
+    let work = dir.path().join("work.sqlite");
+    fs::copy(source, &work).expect("copy ledger");
+    let conn = raw(&work);
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+        .expect("journal mode");
+    assert_eq!(mode, "wal");
+    conn.execute_batch("BEGIN; CREATE TABLE left_over (x); DROP TABLE left_over; COMMIT;")
+        .expect("write frames");
+    let wal = |path: &Path| PathBuf::from(format!("{}-wal", path.display()));
+    assert!(fs::metadata(wal(&work)).expect("frames").len() > 0);
+    fs::copy(&work, target).expect("copy ledger");
+    fs::copy(wal(&work), wal(target)).expect("copy frames");
+}
+
+/// Records one decision with the statements of the programs before HF-110: it reads and writes the
+/// old table names and keeps no charge.
+pub(crate) fn old_write(
+    conn: &mut Connection,
+    chain: &[VerifiedMandate],
+    facts: &VerifiedFacts,
+    now: i64,
+) -> Result<Verdict, rusqlite::Error> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let previous: Option<String> = tx
+        .query_row(
+            "SELECT receipt_hash FROM receipts ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let previous = previous.map(|hash| MandateId::parse(&hash).expect("v1 hash"));
+    let mut usage = QuotaSnapshot::new();
+    let id = |text: String| MandateId::parse(&text).expect("mandate ID");
+    let mut stmt = tx.prepare("SELECT mandate_id, calls FROM quota_calls")?;
+    for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?)))? {
+        let (mandate_id, calls) = row?;
+        usage.set_calls(id(mandate_id), u64::try_from(calls).expect("calls"));
+    }
+    drop(stmt);
+    let mut stmt = tx.prepare("SELECT mandate_id, unit, field, total FROM quota_sums")?;
+    let sums: Vec<[String; 4]> = stmt
+        .query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    for [mandate_id, unit, field, total] in sums {
+        usage.set_sum(id(mandate_id), unit, field, dec(&total));
+    }
+    let request = request();
+    let (verdict, receipt) = authorize(chain, &request, facts, &usage, now, previous);
+    let ids: Vec<String> = receipt.chain_ids.iter().map(ToString::to_string).collect();
+    let reason = match &verdict {
+        Verdict::Permit => None,
+        Verdict::Deny { reason } => Some(reason.clone()),
+    };
+    tx.execute(
+        "INSERT INTO receipts (prev_receipt_hash, receipt_hash, chain_ids_json, actor_key, action,
+             resource_kind, resource_id, timestamp, verdict, deny_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            previous.map(|hash| hash.to_string()),
+            receipt.receipt_hash.to_string(),
+            serde_json::to_string(&ids).expect("IDs"),
+            request.actor_key.to_string(),
+            request.action,
+            request.resource_kind,
+            request.resource_id,
+            now,
+            if reason.is_none() { "permit" } else { "deny" },
+            reason,
+        ],
+    )?;
+    if verdict == Verdict::Permit {
+        for hop in chain {
+            let mandate_id = hop.ast.mandate_id();
+            tx.execute(
+                "INSERT INTO quota_calls VALUES (?1, 1)
+                 ON CONFLICT(mandate_id) DO UPDATE SET calls = calls + 1",
+                [mandate_id.to_string()],
+            )?;
+            for limit in hop.ast.limits() {
+                let Quota::Sum { unit, field, .. } = limit else {
+                    continue;
+                };
+                let Some(Scalar::Decimal(amount)) = facts.get(field) else {
+                    panic!("a permit without the fact {field}");
+                };
+                let prior = usage.sum_for(&mandate_id, unit, field);
+                let total = prior.checked_add(amount).expect("v1 total");
+                tx.execute(
+                    "INSERT OR REPLACE INTO quota_sums VALUES (?1, ?2, ?3, ?4)",
+                    params![mandate_id.to_string(), unit, field, total.to_string()],
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(verdict)
 }

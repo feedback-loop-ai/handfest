@@ -322,12 +322,18 @@ pub(crate) mod faults {
         RetainDirectorySync,
         Remove,
         Release,
+        JournalModeSet,
+        LayoutRebuilt,
+        CopyWrite,
+        CopySync,
         CopyRename,
         CopyDirectorySync,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Fault {
+        /// Passes once and fails from then on.
+        FailLater,
         Fail,
         Abort,
     }
@@ -345,6 +351,11 @@ pub(crate) mod faults {
         ARMED.set(armed);
     }
 
+    /// Lets the first pass of the step succeed and makes every later one fail.
+    pub(crate) fn fail_after_first(step: Step) {
+        ARMED.set([Some((step, Fault::FailLater)), None, None]);
+    }
+
     pub(crate) fn abort_at(step: Step) {
         ARMED.set([Some((step, Fault::Abort)), None, None]);
     }
@@ -356,6 +367,10 @@ pub(crate) mod faults {
     pub(crate) fn check_io(step: Step) -> io::Result<()> {
         let armed = ARMED.get();
         match armed.iter().flatten().find(|(at, _)| *at == step) {
+            Some((_, Fault::FailLater)) => {
+                fail_at(&[step]);
+                Ok(())
+            }
             Some((_, Fault::Fail)) => Err(io::Error::other(format!("injected at {step:?}"))),
             Some((_, Fault::Abort)) => std::process::abort(),
             None => Ok(()),
