@@ -14,14 +14,12 @@ use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use handfest_core::gate::validate_proof_shape;
 
 use crate::protocol::{find_forbidden_mandate_char, validate_single_line_text};
+use crate::tmux::tmux_reply::{denied, interrupted, ReplyBuffer};
 pub use crate::tmux::{
     run_internal_popup_prompt, AutoPrompt, BoundedCommandOutcome, BoundedCommandRunner,
     DisplayDetector, InternalPopupOutcome, SystemDisplayDetector, TmuxPrompt,
     DEFAULT_TMUX_TIMEOUT_SECS,
 };
-
-/// Maximum bytes read from an interactive TTY response line before failing closed.
-const MAX_TTY_REPLY_BYTES: usize = 1024;
 
 /// Default desktop approval dialog timeout in seconds when no per-request timeout is supplied.
 pub const DEFAULT_DESKTOP_TIMEOUT_SECS: u64 = 60;
@@ -302,139 +300,55 @@ impl<R: BufRead, W: Write> ApprovalPrompt for TtyPrompt<R, W> {
 
 /// Reads and classifies a single bounded interactive TTY reply line, failing closed on EOF,
 /// embedded NUL / non-exact text, multi-line input, interrupts, and oversized replies.
-pub(crate) fn read_tty_approval_reply<R: BufRead>(
-    reader: &mut R,
-) -> Result<ApprovalOutcome, PromptError> {
-    match read_bounded_tty_reply(reader, MAX_TTY_REPLY_BYTES) {
-        Ok(TtyReadResult::Eof) => Ok(ApprovalOutcome::Denied {
-            reason: "operator closed prompt (EOF)".to_string(),
-        }),
-        Ok(TtyReadResult::Truncated) => Ok(ApprovalOutcome::Denied {
-            reason: "operator closed prompt before newline (EOF)".to_string(),
-        }),
-        Ok(TtyReadResult::AmbiguousMultiLine) => Ok(ApprovalOutcome::Denied {
-            reason: "ambiguous multi-line TTY input rejected".to_string(),
-        }),
-        Ok(TtyReadResult::Interrupted) => Ok(ApprovalOutcome::Denied {
-            reason: "operator interrupted prompt".to_string(),
-        }),
-        Ok(TtyReadResult::TooLong) => Ok(ApprovalOutcome::Denied {
-            reason: "operator input exceeded maximum reply length".to_string(),
-        }),
-        Ok(TtyReadResult::Line(reply)) => Ok(classify_tty_reply(&reply)),
+fn read_tty_approval_reply<R: BufRead>(reader: &mut R) -> Result<ApprovalOutcome, PromptError> {
+    let mut reply = ReplyBuffer::default();
+    loop {
+        let Some(chunk) = fill_tty(reader)? else {
+            return Ok(interrupted());
+        };
+        if chunk.is_empty() {
+            return Ok(reply.closed());
+        }
+        let length = chunk.len();
+        match reply.accept(chunk) {
+            None => reader.consume(length),
+            Some([]) => {
+                reader.consume(length);
+                return Ok(reply.classify_line());
+            }
+            Some(tail) => {
+                let unfinished = !tail.ends_with(b"\n");
+                reader.consume(length);
+                return drain_ambiguous_tail(reader, unfinished);
+            }
+        }
+    }
+}
+
+/// Fills the reader once. `None` reports an interrupted read.
+fn fill_tty<R: BufRead>(reader: &mut R) -> Result<Option<&[u8]>, PromptError> {
+    match reader.fill_buf() {
+        Ok(chunk) => Ok(Some(chunk)),
+        Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(None),
         Err(err) => Err(PromptError::Io(err.to_string())),
     }
 }
 
-enum TtyReadResult {
-    Eof,
-    Truncated,
-    AmbiguousMultiLine,
-    Interrupted,
-    TooLong,
-    Line(String),
-}
-
-fn read_bounded_tty_reply<R: BufRead>(
+/// Drains an unfinished trailing line through its `\n` (or EOF) so a truncated tail can never be
+/// read by a subsequent prompt call on the same reusable terminal.
+fn drain_ambiguous_tail<R: BufRead>(
     reader: &mut R,
-    max_bytes: usize,
-) -> io::Result<TtyReadResult> {
-    let mut buf = Vec::new();
-    let mut overflowed = false;
-    loop {
-        let chunk = match reader.fill_buf() {
-            Ok(chunk) => chunk,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {
-                return Ok(TtyReadResult::Interrupted);
-            }
-            Err(err) => return Err(err),
+    mut unfinished: bool,
+) -> Result<ApprovalOutcome, PromptError> {
+    while unfinished {
+        let Some(chunk) = fill_tty(reader)? else {
+            return Ok(interrupted());
         };
-        if chunk.is_empty() {
-            return if overflowed {
-                Ok(TtyReadResult::TooLong)
-            } else if buf.is_empty() {
-                Ok(TtyReadResult::Eof)
-            } else {
-                // Fail closed: require an explicit terminating `\n` (or `\r\n`).
-                Ok(TtyReadResult::Truncated)
-            };
-        }
-        if let Some(nl_pos) = chunk.iter().position(|&b| b == b'\n') {
-            let chunk_len = chunk.len();
-            let has_trailing = nl_pos + 1 < chunk_len;
-            if !overflowed && buf.len().saturating_add(nl_pos) <= max_bytes {
-                buf.extend_from_slice(&chunk[..nl_pos]);
-            } else {
-                overflowed = true;
-            }
-            // Inspect already-buffered trailing bytes and drain any unfinished trailing line
-            // through its terminating `\n` (or EOF) so a truncated tail can never be read by a
-            // subsequent prompt call.
-            if has_trailing {
-                let ended_with_nl = chunk[chunk_len - 1] == b'\n';
-                reader.consume(chunk_len);
-                if !ended_with_nl && drain_tty_until_newline(reader)? {
-                    return Ok(TtyReadResult::Interrupted);
-                }
-                return Ok(TtyReadResult::AmbiguousMultiLine);
-            }
-            reader.consume(nl_pos + 1);
-            return if overflowed {
-                Ok(TtyReadResult::TooLong)
-            } else {
-                Ok(TtyReadResult::Line(
-                    String::from_utf8_lossy(&buf).into_owned(),
-                ))
-            };
-        }
-        let chunk_len = chunk.len();
-        if !overflowed && buf.len().saturating_add(chunk_len) <= max_bytes {
-            buf.extend_from_slice(chunk);
-        } else {
-            overflowed = true;
-        }
-        reader.consume(chunk_len);
+        let length = chunk.len();
+        unfinished = length > 0 && !chunk.ends_with(b"\n");
+        reader.consume(length);
     }
-}
-
-fn drain_tty_until_newline<R: BufRead>(reader: &mut R) -> io::Result<bool> {
-    loop {
-        let chunk = match reader.fill_buf() {
-            Ok(chunk) => chunk,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => return Ok(true),
-            Err(err) => return Err(err),
-        };
-        if chunk.is_empty() {
-            return Ok(false);
-        }
-        let chunk_len = chunk.len();
-        let ended_with_nl = chunk[chunk_len - 1] == b'\n';
-        reader.consume(chunk_len);
-        if ended_with_nl {
-            return Ok(false);
-        }
-    }
-}
-
-fn classify_tty_reply(raw: &str) -> ApprovalOutcome {
-    let line = raw.strip_suffix('\r').unwrap_or(raw);
-    if line == "yes" {
-        return ApprovalOutcome::Approved;
-    }
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        ApprovalOutcome::Denied {
-            reason: "operator declined (default No)".to_string(),
-        }
-    } else if trimmed.eq_ignore_ascii_case("n") || trimmed.eq_ignore_ascii_case("no") {
-        ApprovalOutcome::Denied {
-            reason: "operator denied request".to_string(),
-        }
-    } else {
-        ApprovalOutcome::Denied {
-            reason: "operator did not confirm approval".to_string(),
-        }
-    }
+    Ok(denied("ambiguous multi-line TTY input rejected"))
 }
 
 /// Supported native desktop modal backends.
@@ -450,7 +364,11 @@ impl DesktopBackend {
     /// Selects the native desktop modal backend for the current OS target.
     #[must_use]
     pub const fn platform_default() -> Self {
-        if cfg!(target_os = "macos") {
+        Self::of_host(cfg!(target_os = "macos"))
+    }
+
+    const fn of_host(is_macos: bool) -> Self {
+        if is_macos {
             Self::Osascript
         } else {
             Self::Zenity
@@ -686,6 +604,103 @@ mod tests {
                 prompt.prompt(&view),
                 Ok(ApprovalOutcome::Denied { .. })
             ));
+        }
+    }
+
+    /// Reader that fails with one kind behind its bytes.
+    struct Interrupted<'a>(&'a [u8]);
+
+    impl io::Read for Interrupted<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("the prompt reads only through the buffer")
+        }
+    }
+
+    impl BufRead for Interrupted<'_> {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.0.is_empty() {
+                Err(io::Error::from(io::ErrorKind::Interrupted))
+            } else {
+                Ok(self.0)
+            }
+        }
+
+        fn consume(&mut self, count: usize) {
+            self.0 = &self.0[count..];
+        }
+    }
+
+    #[test]
+    fn tty_prompt_never_approves_an_unfinished_read() {
+        let view = build_view("1", 1_760_000_000, 1_760_003_600, "local-ed25519");
+        let denied = |reason: &str| {
+            Ok(ApprovalOutcome::Denied {
+                reason: reason.to_string(),
+            })
+        };
+        let interrupted = "operator interrupted prompt";
+        for unfinished in [b"".as_slice(), b"yes", b"yes\nyes"] {
+            let mut prompt = TtyPrompt::new(Interrupted(unfinished), Vec::new());
+            assert_eq!(prompt.prompt(&view), denied(interrupted), "{unfinished:?}");
+        }
+        // An exceeded reply stays exceeded, however its rest arrives.
+        let mut long = vec![b'y'; 3_000];
+        long.push(b'\n');
+        let reader = io::BufReader::with_capacity(700, Cursor::new(long));
+        let mut prompt = TtyPrompt::new(reader, Vec::new());
+        let exceeded = "operator input exceeded maximum reply length";
+        assert_eq!(prompt.prompt(&view), denied(exceeded));
+    }
+
+    #[test]
+    fn desktop_prompt_selects_its_backend_and_timeout() {
+        assert_eq!(DesktopBackend::of_host(true), DesktopBackend::Osascript);
+        assert_eq!(DesktopBackend::of_host(false), DesktopBackend::Zenity);
+        let host = DesktopBackend::of_host(cfg!(target_os = "macos"));
+        assert_eq!(DesktopPrompt::system().backend, host);
+        for (timeout, seconds) in [(0, 1), (1, 1), (1_000, 1), (1_001, 2), (2_000, 2)] {
+            let rounded = timeout_secs_ceil(Duration::from_millis(timeout));
+            assert_eq!(rounded, seconds, "{timeout} ms");
+        }
+    }
+
+    /// Dialog program that fails with one status and diagnostic.
+    struct FailedDialog(i32, &'static str);
+
+    impl CommandRunner for FailedDialog {
+        fn run(
+            &self,
+            program: &str,
+            _: &[&str],
+            _: &[u8],
+        ) -> Result<handfest_anchors::CommandOutput, AnchorError> {
+            Err(AnchorError::CommandFailed {
+                program: program.to_string(),
+                status: Some(self.0),
+                stderr: self.1.to_string(),
+            })
+        }
+    }
+
+    #[test]
+    fn osascript_prompt_tells_a_refusal_from_a_failure() {
+        let view = build_view("1", 1_760_000_000, 1_760_003_600, "local-ed25519");
+        for (status, diagnostic, is_refusal) in [
+            (1, "execution error: (-128)", true),
+            (1, "execution error: User canceled.", true),
+            (1, "execution error: (-1743)", false),
+            (2, "execution error: User canceled. (-128)", false),
+        ] {
+            let runner = FailedDialog(status, diagnostic);
+            let outcome = DesktopPrompt::with_backend(runner, DesktopBackend::Osascript)
+                .prompt_with_timeout(&view, Duration::from_secs(1));
+            if is_refusal {
+                let reason = "operator denied desktop prompt".to_string();
+                assert_eq!(outcome, Ok(ApprovalOutcome::Denied { reason }));
+            } else {
+                let is_failure = matches!(outcome, Err(PromptError::CommandFailed { .. }));
+                assert!(is_failure, "{diagnostic}: {outcome:?}");
+            }
         }
     }
 }
