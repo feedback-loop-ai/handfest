@@ -54,14 +54,37 @@ fn restored(refusal: &RepairRefusal) -> bool {
     matches!(refusal, RepairRefusal::LedgerRestoredOrAltered(_))
 }
 
-/// Writes are refused, the witnessed audit fails and neither changes anything.
+/// Requires an integrity error with exactly this text.
 #[track_caller]
-fn assert_blocked(site: &Site, policy: WitnessPolicy) {
+fn assert_integrity(error: &LedgerError, expected: &str) {
+    assert!(
+        matches!(error, LedgerError::Integrity(text) if text == expected),
+        "{error:?}, not {expected}"
+    );
+}
+
+/// What the witnessed audit says of a log that ends before the permit or revocation at `local`.
+fn uncovered(chain: &str, covered: u64, local: u64) -> String {
+    let (held, chain) = match chain {
+        "permit" => (format!("Permit at receipt_seq {local}"), "receipt_seq"),
+        _ => (format!("revocation_seq {local}"), "revocation_seq"),
+    };
+    format!("checkpoint sidecar tail-truncation detected: latest checkpoint covers {chain} {covered}, but ledger has {held}")
+}
+
+/// Writes are refused, the witnessed audit fails and neither changes anything. The audit asks for
+/// the repair unless the log has the fault `log_fault`, which comes first.
+#[track_caller]
+fn assert_blocked(site: &Site, policy: WitnessPolicy, log_fault: Option<&str>) {
     let before = site.state();
     for result in each_write(&mut site.writer(policy), "known") {
         assert!(is_repair_required(&result, site), "{result:?}");
     }
-    assert!(site.audit().is_err());
+    let error = site.audit().unwrap_err().error;
+    match log_fault {
+        Some(text) => assert_integrity(&error, text),
+        None => assert!(is_repair_required(&Err(error), site)),
+    }
     assert_eq!(site.state(), before);
 }
 
@@ -74,7 +97,12 @@ fn witnessed_writes_refused_until_repair() {
         }
         let records = site.log_lines();
         site.unpublish_last(marked);
-        assert_blocked(&site, WitnessPolicy::SyncStrict);
+        let fault = if revocation {
+            uncovered("revocation", 0, 1)
+        } else {
+            uncovered("permit", 1, 2)
+        };
+        assert_blocked(&site, WitnessPolicy::SyncStrict, Some(&fault));
         assert_eq!(site.repair(false).unwrap().status, RepairStatus::Published);
         assert_eq!(site.log_lines(), records);
         for result in each_write(&mut site.strict(), "known") {
@@ -94,8 +122,10 @@ fn opening_audit_and_next_write_do_not_recover() {
         let ledger = SqliteLedger::open_read_only(&site.ledger).unwrap();
         ledger.audit_snapshot(None).unwrap();
         audit_snapshot_with_checkpoint_path(&ledger, None, &site.log).unwrap();
-        permit(&mut site.strict(), 1).unwrap_err();
-        assert!(site.audit().is_err());
+        let refused = permit(&mut site.strict(), 1).map(|_| ());
+        assert!(is_repair_required(&refused, &site), "{refused:?}");
+        let error = site.audit().unwrap_err().error;
+        assert_integrity(&error, &uncovered("revocation", 0, 1));
         assert_eq!(site.state(), before);
     }
 }
@@ -107,7 +137,7 @@ fn repair_refuses_older_ledger_after_unpublished_revocation() {
     revoke(&mut site.strict(), "lost").unwrap();
     site.unpublish_last(true);
     site.restore_ledger(&older);
-    assert_blocked(&site, WitnessPolicy::SyncStrict);
+    assert_blocked(&site, WitnessPolicy::SyncStrict, None);
     assert_refused(&site, not_in_ledger);
 }
 
@@ -124,7 +154,8 @@ fn repair_refuses_older_ledger_after_unpublished_permit() {
             permit(&mut plain, 2).unwrap();
             permit(&mut plain, 3).unwrap();
         }
-        assert_blocked(&site, WitnessPolicy::SyncStrict);
+        let fault = later_writes.then(|| uncovered("permit", 1, 3));
+        assert_blocked(&site, WitnessPolicy::SyncStrict, fault.as_deref());
         assert_refused(&site, not_in_ledger);
     }
 }
@@ -149,7 +180,8 @@ fn repair_offers_no_choice_for_a_restored_batched_revocation() {
             permit(&mut site.plain(), 4).unwrap();
             permit(&mut site.plain(), 5).unwrap();
         }
-        assert_blocked(&site, policy);
+        let fault = retaken.then(|| uncovered("permit", 2, 4));
+        assert_blocked(&site, policy, fault.as_deref());
         assert_refused(&site, restored);
     }
 }
@@ -411,6 +443,37 @@ fn repair_twice_changes_nothing() {
     }
 }
 
+/// Requires each verifier's first fault beside a staged file: the log's own fault where the verifier
+/// checks for one, and the repair otherwise.
+#[track_caller]
+fn assert_verifiers_name_first_fault(site: &Site, holds: bool, has_log: bool) {
+    let results = site.verifiers(WitnessPolicy::SyncStrict);
+    let [_, Err(host), lenient, audit] = &results[..] else {
+        panic!("the host's own verifier passed: {results:?}");
+    };
+    if !has_log {
+        assert_integrity(host, "checkpoint sidecar is missing or empty while ledger requires a checkpoint under active policy");
+    } else if holds {
+        assert_integrity(host, &uncovered("permit", 1, 2));
+    } else {
+        assert!(matches!(host, LedgerError::RepairRequired { log } if *log == site.log));
+    }
+    let asks_for_repair = |result: &Result<usize, LedgerError>| match result {
+        Err(LedgerError::RepairRequired { log }) => *log == site.log,
+        _ => false,
+    };
+    assert!(asks_for_repair(lenient), "{lenient:?}");
+    if has_log {
+        assert!(asks_for_repair(audit), "{audit:?}");
+    } else {
+        let missing = format!("checkpoint sidecar '{}' not found", site.log.display());
+        assert!(
+            matches!(audit, Err(LedgerError::NotFound(text)) if *text == missing),
+            "{audit:?}"
+        );
+    }
+}
+
 /// What is at `.pending` and `.committed`, what audit calls it and whether it can look it up.
 type StagedCase<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, StagedKind, bool);
 
@@ -454,9 +517,7 @@ fn audit_reports_every_unpublished_state() {
                 if !has_log {
                     fs::remove_file(&site.log).unwrap();
                 }
-                for result in &site.verifiers(WitnessPolicy::SyncStrict)[1..] {
-                    assert!(result.is_err(), "{kind:?} {holds} {has_log}: {result:?}");
-                }
+                assert_verifiers_name_first_fault(&site, holds, has_log);
             }
             fs::write(&site.log, &log).unwrap();
             assert_eq!(site.state(), before);
@@ -510,7 +571,11 @@ fn batch_every_interrupted_write_refuses_all_writes_then_resumes() {
     permit(&mut site.writer(policy), 1).unwrap();
     assert_eq!(site.log_lines().len(), 1);
     site.unpublish_last(false);
-    assert_blocked(&site, policy);
+    let emptied = format!(
+        "checkpoint sidecar '{}' is empty (possible truncation)",
+        site.log.display()
+    );
+    assert_blocked(&site, policy, Some(&emptied));
     assert_eq!(site.repair(false).unwrap().status, RepairStatus::Published);
     let mut writer = site.writer(policy);
     permit(&mut writer, 2).unwrap();

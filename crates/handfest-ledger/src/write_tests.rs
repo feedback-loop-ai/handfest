@@ -15,6 +15,9 @@ use crate::{
     LedgerError, ReceiptLedger, SqliteLedger, UnpublishedState, WitnessError, WitnessPolicy,
 };
 
+/// The operating system's "permission denied".
+const EACCES: i32 = 13;
+
 const STEPS_BEFORE_COMMIT: [Step; 8] = [
     Step::RevocationsRead,
     Step::EntryInserted,
@@ -584,7 +587,15 @@ fn unwritable_log_refuses_before_commit() {
     for kind in [Kind::Permit, Kind::Revocation] {
         let before = site.state();
         let refused = kind.run(&site);
-        assert!(refused.is_err(), "{refused:?}");
+        let expected = format!(
+            "failed to open for append checkpoint sidecar '{}': {}",
+            site.log.display(),
+            std::io::Error::from_raw_os_error(EACCES)
+        );
+        assert!(
+            matches!(refused, Err(LedgerError::Storage(ref text)) if *text == expected),
+            "{refused:?}"
+        );
         assert_eq!(site.state(), before);
     }
     assert_eq!(fs::read(&site.log).unwrap(), log);
