@@ -7,10 +7,11 @@ HF-902 shows that signed envelopes and stored revocations use one definition for
 | P | Prepared revision, before any HF-902 test | `b836cce398c67d5d2e2fc6b8633655aa356f9b6e` |
 | T | First test commit | `c677b2a35d77a649e68ca2c73392c9519efe8aec` |
 | R | Repair test commit after the first review | `ad5e3f901442a5b2baa258012fc88ee735a7b2fe` |
-| L | Label repair test commit after the second review, the last change to any test file | `8dc3fa3e752282d26c08daa9a3487519978e0ce0` |
+| L | Label repair test commit after the second review | `8dc3fa3e752282d26c08daa9a3487519978e0ce0` |
+| S | Reader repair test commit after the third review, the last change to any test file | `d425119899daa10ee00ae1097e64912ddcb71a5d` |
 | H | Historical control, before HF-107 | `f49a673035cf1cc217d08e74ba1a41781357225f` |
 
-Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), then the [review repair](#review-repair) and the [label repair](#label-repair). After L the story takes one more merge of main, and beyond that only this file and the mark of T019 change. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. The second review read R. No independent review had run on L when this was written.
+Results below were observed at T unless a row says otherwise. Between T and R the story took two merges of main, described under [integration](#integration-with-main), then the [review repair](#review-repair) and the [label repair](#label-repair). After L it took [one more merge](#second-merge) and the [reader repair](#reader-repair). After S only this file changes. The gates and the cross-revision block are repeated on the final commit, whose SHA is in the run notes because a file cannot name its own commit. All dispositions are the implementer's. The second review read R, and the third read L with main merged. No independent review had run on S when this was written.
 
 Three existing tests outside this story failed under load during the work. Main has corrected all three. See [gate failures](#gate-failures-outside-this-story).
 
@@ -89,8 +90,8 @@ The two entries come from review `04a41978` at decision 164: A31 is adversarial 
 | Definitions | The same five functions in core `envelope.rs`, and the scheme rules `validate_lower_hex_exact` and `validate_lower_hex_bounded` beside them |
 | Ledger use | As for A31. Refused text gives one integrity message on write and on reload. |
 | Anchor use | As for A31. Each scheme decoder reports the core rule's refusal as `InvalidSignature` with its own message. |
-| Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. The refusal of misspelled labels after verification is in `hf902_postcondition_check_order`, `hf902_binding_check_order` and `hf902_attachment_check_order`. |
-| Revision | T, and L for the last three tests |
+| Tests | `hf902_labels_refuse_noncanonical`, `hf902_signature_syntax_classification`, `hf902_envelope_labels_refused`, `hf902_exact_length_signature_schemes`, `hf902_variable_length_signature_schemes`, `hf902_rows_refuse_noncanonical_labels`, `hf902_row_writes_refuse_signature_text`, `hf902_row_reloads_refuse_signature_text`. Loosening a core parser or guard failed the tests at each boundary that uses it. The refusal of misspelled labels and malformed signature text after verification is in `hf902_postcondition_check_order`, `hf902_binding_check_order` and `hf902_attachment_check_order`. |
+| Revision | T, and S for the tests that the repairs changed |
 | Disposition | As for A31 |
 | Limitation | As for A31. A row that loads is well formed, not authenticated. |
 
@@ -162,7 +163,7 @@ None of the five stories below is in P. If one merges before HF-902, recheck its
 | anchors `verified_evidence_tests` | 50 |
 | ledger `revocation_tests` | 16 |
 
-The new test files have 125 to 623 lines at L.
+The new test files have 125 to 660 lines at S.
 
 ### Gate failures outside this story
 
@@ -218,7 +219,7 @@ The scope block ended in `scope check passed` at T. After the merges it must com
 
 ## Coverage
 
-Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. The measurement was repeated at R and at L with the same tools: 1,139 passed each time, and every count below is the same. A dash means the function has no branch.
+Measured at T with `cargo-llvm-cov` 0.9.1 and branch instrumentation on nightly rustc `7189d39d9` (2026-10-22). All 1,139 tests in that run passed. The all-feature gate has four more because it also runs doctests. The measurement was repeated at R, L and S with the same tools: 1,139 passed at R and L, 1,141 at S with the two tests of HF-909, and every count below is the same. A dash means the function has no branch.
 
 | File | Function | Lines | Branches |
 | --- | --- | --- | --- |
@@ -363,9 +364,42 @@ The repair adds rows to three existing HF-902 tests and no new test. No assertio
 
 The first run of the new rows failed on unedited source. The review had built its trimming copy into this checkout's `target` directory, and Cargo took that library for current. After `cargo clean` of the workspace crates the same tests passed. Give every edited copy its own `CARGO_TARGET_DIR`, as the quickstart says.
 
+## Reader repair
+
+The third review read `e8a9b18f48c36f46b218983b83ce190454a9302f` and returned the story with medium as its highest severity. The text of its findings is not in this checkout. The gaps below are read from the edits and probes it left in `.brokkr/state/hf902` (`adv3`, `chief3` and `rev-correctness`). None shows a fault in shipping code. As in the two repairs before, the tests gave the refusals to some readers and not to others.
+
+| Gap | Seen by | Disposition |
+| --- | --- | --- |
+| Padded or uppercase signature text at the two attachment functions, at the postconditions of a result with an attachment, and through the registry. The tests gave those four functions only `0G`, and the registry nothing. | The review | Closed by tests |
+| Padded labels at the OpenPGP, ssh-sk P-256, FIDO2 and WebAuthn verifiers, on both acts. The tests gave them only `robot` and `LOCAL_KEY`. | The review | Closed by tests |
+| Labels and signature text through `verify_chain`, `verify_revocation` and `verify_revocations`, which select the verifier for a caller | This repair | Closed by tests |
+| Signature text at the ledger writers in front of the shared check: the `ReceiptLedger` trait, and the witness decorator without and with a policy | This repair | Closed by tests |
+| The two anchor test files each hold the envelope and signer helpers (`hf902-anchors-test-harness-duplicated`, low) | The first review | Open, as in the [review repair](#review-repair). The owner decides. |
+
+The tests no longer sample readers:
+
+* **Envelopes.** Every misspelled label and every malformed signature text goes to all seven schemes on both acts, along every path to that scheme: the verifier itself, the default registry, and `verify_chain` for a grant or `verify_revocation` and `verify_revocations` for a revocation.
+* **Evidence.** For both acts, authentication, attachment and the postconditions of an attached result each get every misspelled label and 11 malformed signature texts: empty, odd, padded in five ways, uppercase, non-hex and two with a multibyte letter. Each refusal is asserted with its class and its length or offset.
+* **Ledger writes.** Every malformed text goes to four writers. Each refusal leaves the rows unchanged and never reaches the witness.
+
+To find what was open, each reader in shipping code was edited to trim or to lowercase its input, one edit at a time. That gave 105 edits. With the tests of `e8a9b18`, 40 of them passed every all-feature test of the core, anchors, ledger and CLI packages. With the tests of S, all 105 fail. The [table](#reader-repair-controls) names them.
+
+| Check at S | Result |
+| --- | --- |
+| Format, Clippy with default and all features | Exit 0 |
+| Default-feature tests | 1,133 passed, 0 failed, 0 ignored |
+| All-feature tests | 1,145 passed, 0 failed, 0 ignored |
+| Inventory | 1,143 tests, all 1,117 from P among them |
+| Core without default features: tests, Clippy, `thumbv7em-none-eabihf` check | 229 passed, exit 0, exit 0 |
+| Hook suite | 34 passed |
+| [Cross-revision runs](#cross-revision-runs) | 12 invocations, each `1 passed` |
+| Scope against main `945ea94` | `scope check passed` |
+
+The repair adds rows to existing HF-902 tests and no new test. No assertion was removed or relaxed. `hf902_envelope_labels_refused` now lists all its mismatches in one assertion, so that one scheme does not hide another.
+
 ## Mutation controls
 
-Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. At L the 41 whose test is in the changed file ran again, each with the same observation, and the 16 of the [label repair](#label-repair-controls) joined them. The tables give the values at R, and at L for the last 16. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. For all 103, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
+Each control is one edit in a disposable copy. The 79 of the plan ran at T and again at R, where the eight of the [review repair](#review-repair-controls) joined them. At L the 41 whose test is in the changed file ran again, each with the same observation, and the 16 of the [label repair](#label-repair-controls) joined them. The tables give the values at R, and at L for the last 16. They differ from T only in the number of rows listed by four controls that the added rows also trip: 12, 28, 8 and 8 rows at T, 30, 44, 24 and 20 at R. The first of these is `validate_signature_hex` without digit check, whose entry shows the core test instead. At S all 103 ran again and failed as intended, and the 105 of the [reader repair](#reader-repair-controls) joined them. Because each envelope is now read along three or four paths, the anchor controls list more rows at S than the tables show, and four report another row first: the two that let core also accept `Human` or `LOCAL_KEY`, and the two that trim in the checked envelope views. For all 208, the named tests passed first (the restored pass of one control can serve as the first pass of the next), failed on the intended assertion with the edit, and passed again after the copy was restored and `diff -ru` was empty. None was a compile error or an empty selection. "Observed" is what the first named test reported, as found value for expected value, with long values cut.
 
 * The signature-first control of each scheme verifier failed on both label rows and on the `00` key row, for that scheme and act alone. The Ed25519 functions also serve `piv-ed25519`, so they list six rows.
 * Moving the actor-kind read between the two signer matches failed on the input whose proof matches the envelope key alone, on each act.
@@ -507,6 +541,60 @@ Each control is one edit in a disposable copy. The 79 of the plan ran at T and a
 | `authenticate_revocation_evidence` trims the actor kind before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidActorKind(" human"))` |
 | `authenticate_revocation_evidence` trims the assurance before the postconditions | anchors `hf902_binding_check_order` | `Ok(())` for `Err(InvalidAssurance(" local_key"))` |
 
+### Reader repair controls
+
+Each cell is one edit of that reader: its input is trimmed, or changed to lower case. "Open" means that no test caught the edit at `e8a9b18`. "Caught" means that a test already did. Every edit in the table fails at S. A dash means that there is no such control: the function does not read the field, or an earlier table has it.
+
+| Reader | Labels trimmed | Labels lowercased | Text trimmed | Text lowercased |
+| --- | --- | --- | --- | --- |
+| `verify_ed25519_for_scheme` | caught | caught | caught | caught |
+| `verify_revocation_ed25519_for_scheme` | caught | caught | caught | caught |
+| `verify_openpgp_ed25519` | open | caught | caught | caught |
+| `verify_revocation_openpgp_ed25519` | open | caught | caught | caught |
+| `verify_ssh_sk_ed25519` | caught | caught | caught | caught |
+| `verify_revocation_ssh_sk_ed25519` | caught | caught | caught | caught |
+| `verify_ssh_sk_p256` | open | caught | caught | caught |
+| `verify_revocation_ssh_sk_p256` | open | caught | caught | caught |
+| `verify_fido2_ed25519` | open | caught | caught | caught |
+| `verify_revocation_fido2_ed25519` | open | caught | caught | caught |
+| WebAuthn `verify` | open | caught | caught | caught |
+| WebAuthn `verify_revocation` | open | caught | caught | caught |
+| `AnchorRegistry::verify` | caught | caught | open | open |
+| `AnchorRegistry::verify_revocation` | caught | caught | open | open |
+| `verify_chain_with` | open | open | open | open |
+| `verify_revocation` | open | open | open | open |
+| `verify_revocations_with` | open | open | open | open |
+| `authenticate_mandate_evidence` | - | - | caught | caught |
+| `authenticate_revocation_evidence` | - | - | caught | caught |
+| `attach_mandate_evidence` | - | - | open | open |
+| `attach_revocation_evidence` | - | - | open | open |
+| `verify_attached_mandate_binding` | - | - | open | open |
+| `verify_attached_revocation_binding` | - | - | open | open |
+| `CheckedMandateEnvelopeView::new` | - | - | - | caught |
+| `CheckedRevocationEnvelopeView::new` | - | - | - | caught |
+| Core `parse_actor_kind` | caught | caught | - | - |
+| Core `parse_assurance` | caught | caught | - | - |
+| Anchors `parse_actor_kind` | caught | caught | - | - |
+| Anchors `parse_assurance` | caught | caught | - | - |
+| Ledger `parse_actor_kind` | caught | caught | - | - |
+| Ledger `parse_assurance` | caught | caught | - | - |
+| Ledger `validate_signature_hex` | - | - | - | caught |
+| `SqliteLedger::record_revocation_atomic` | - | - | caught | caught |
+| `ReceiptLedger::record_revocation` for `SqliteLedger` | - | - | open | open |
+| `TransactionalLedger::record_revocation_atomic` for `SqliteLedger` | - | - | open | open |
+| `AnchoredLedger::record_revocation` without a policy | - | - | open | open |
+| `AnchoredLedger::record_revocation` under a policy | - | - | open | open |
+
+| Readers | Failing tests |
+| --- | --- |
+| Scheme verifiers, registry, `verify_chain_with`, `verify_revocation` and `verify_revocations_with` | Labels: `hf902_envelope_labels_refused`. Text: `hf902_exact_length_signature_schemes` and `hf902_variable_length_signature_schemes`, each where the reader serves such a scheme. |
+| Authentication, attached postconditions and the two views | `hf902_binding_check_order` |
+| Attachment | `hf902_attachment_check_order` |
+| Label parsers | Core `hf902_labels_refuse_noncanonical`, anchors `hf902_envelope_labels_refused`, ledger `hf902_rows_refuse_noncanonical_labels` |
+| Ledger wrapper and writers | `hf902_row_writes_refuse_signature_text`, and for the wrapper also `hf902_row_reloads_refuse_signature_text` |
+
+With the registry trimming signature text, the padded valid Ed25519 signature verifies. With an attachment function trimming it, the evidence attaches: `Ok(true)` for `Err(EvidenceBinding(InvalidSignatureHex(OddLength { bytes: 129 })))`. With the witness decorator trimming it under a policy, the test reports `a refused write was anchored`.
+
 ## Limits
 
 * Loading a stored row does not authenticate it. Only a verifier call does. The inauthentic record in `hf902_inauthentic_row_loads_but_never_verifies` loads, reports all six evidence requirements as absent and fails verification.
@@ -515,6 +603,7 @@ Each control is one edit in a disposable copy. The 79 of the plan ran at T and a
 * P and T share the same shipping code, so their round trip shows stability, not agreement between two implementations.
 * The 20 pairs show encoding alone.
 * The check-order tests measure the listed steps. Where one step makes several checks, they do not claim to detect another step moved between them. The exception is an actor-kind read between the two signer matches.
+* The reader tests cover the core, anchors, ledger and CLI packages. The PEP, MCP, HTTP and exec functions only pass an envelope on to an anchor verifier. They have no refusal rows here, because the approved paths include no test file of those packages.
 * No shipped verifier accepts `crypto_wallet`, `substantial_eidas` or `qualified_qes`, so no valid stored record can carry them through `verify_stored_revocations_signatures`.
 * Every gate kept temporary files in memory. That says nothing about slow disks, where HF-910 records lock timeouts.
 
