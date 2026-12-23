@@ -2,9 +2,11 @@
   "description": "Design the change, compare alternatives and bind the contracts.",
   "charter": "charters/design.md",
   "models": [
+    "sonnet",
     "sol"
   ],
   "efforts": {
+    "sonnet": "high",
     "sol": "high"
   },
   "hands": {

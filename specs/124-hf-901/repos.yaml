@@ -1,0 +1,16 @@
+{
+  "feature": "124-hf-901",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-anchors/tests/ssh_sk_tests.rs",
+        "crates/handfest-cli/src/main_tests.rs",
+        "crates/handfest-cli/tests/cli_tests.rs",
+        "docs/research/hf-901-ssh-sk-ed25519-fixture-evidence.md"
+      ]
+    }
+  ]
+}

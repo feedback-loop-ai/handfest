@@ -1,0 +1,22 @@
+{
+  "feature": "063-hf-101",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "ARCHITECTURE.md",
+        "README.md",
+        "docs/guides/folder.md",
+        "docs/guides/quickstart.md",
+        "docs/product-brief.md",
+        "docs/reference/cli.md",
+        "docs/security-model.md",
+        "docs/status.md",
+        "packaging/README.md",
+        "specs/architecture.md"
+      ]
+    }
+  ]
+}

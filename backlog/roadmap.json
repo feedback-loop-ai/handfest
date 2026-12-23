@@ -1,0 +1,387 @@
+{
+  "milestones": {
+    "v0.1": {
+      "github": 1
+    },
+    "v0.2": {
+      "github": 2
+    }
+  },
+  "epics": {
+    "E01": {
+      "milestone": "v0.1",
+      "github": 21
+    },
+    "E02": {
+      "milestone": "v0.1",
+      "github": 22
+    },
+    "E03": {
+      "milestone": "v0.1",
+      "github": 23
+    },
+    "E04": {
+      "milestone": "v0.1",
+      "github": 24
+    },
+    "E05": {
+      "milestone": "v0.1",
+      "github": 25
+    },
+    "E06": {
+      "milestone": "v0.2",
+      "github": 26
+    },
+    "E07": {
+      "milestone": "v0.2",
+      "github": 27
+    },
+    "E08": {
+      "milestone": "v0.2",
+      "github": 28
+    },
+    "E09": {
+      "milestone": "v0.2",
+      "github": 29
+    },
+    "E10": {
+      "milestone": "v0.2",
+      "github": 30
+    }
+  },
+  "stories": {
+    "HF-101": {
+      "epic": "E01",
+      "priority": 99,
+      "spec": "063-hf-101",
+      "requires": {},
+      "integrate": [],
+      "github": 31
+    },
+    "HF-111": {
+      "epic": "E01",
+      "priority": 96,
+      "spec": "073-hf-111",
+      "requires": {
+        "HF-104": "shipped",
+        "HF-103": "shipped",
+        "HF-101": "shipped",
+        "HF-108": "shipped",
+        "HF-110": "shipped",
+        "HF-106": "shipped"
+      },
+      "integrate": [
+        "HF-903",
+        "HF-904",
+        "HF-908",
+        "HF-909"
+      ],
+      "github": 32
+    },
+    "HF-904": {
+      "epic": "E01",
+      "priority": 99,
+      "spec": "127-hf-904",
+      "requires": {},
+      "integrate": [],
+      "github": 33
+    },
+    "HF-906": {
+      "epic": "E01",
+      "priority": 99,
+      "spec": "129-hf-906",
+      "requires": {},
+      "integrate": [],
+      "github": 34
+    },
+    "HF-102": {
+      "epic": "E02",
+      "priority": 99,
+      "spec": "064-hf-102",
+      "requires": {},
+      "integrate": [],
+      "github": 35
+    },
+    "HF-103": {
+      "epic": "E02",
+      "priority": 98,
+      "spec": "065-hf-103",
+      "requires": {
+        "HF-907": "shipped"
+      },
+      "integrate": [],
+      "github": 36
+    },
+    "HF-104": {
+      "epic": "E02",
+      "priority": 97,
+      "spec": "066-hf-104",
+      "requires": {},
+      "integrate": [],
+      "github": 37
+    },
+    "HF-902": {
+      "epic": "E02",
+      "priority": 99,
+      "spec": "125-hf-902",
+      "requires": {
+        "HF-107": "shipped"
+      },
+      "integrate": [],
+      "github": 38
+    },
+    "HF-903": {
+      "epic": "E02",
+      "priority": 99,
+      "spec": "126-hf-903",
+      "requires": {
+        "HF-905": "shipped",
+        "HF-902": "shipped"
+      },
+      "integrate": [],
+      "github": 39
+    },
+    "HF-905": {
+      "epic": "E02",
+      "priority": 99,
+      "spec": "128-hf-905",
+      "requires": {
+        "HF-102": "shipped-flagged"
+      },
+      "integrate": [],
+      "github": 40
+    },
+    "HF-907": {
+      "epic": "E02",
+      "priority": 100,
+      "spec": "130-hf-907",
+      "requires": {},
+      "integrate": [],
+      "github": 41
+    },
+    "HF-105": {
+      "epic": "E03",
+      "priority": 99,
+      "spec": "067-hf-105",
+      "requires": {},
+      "integrate": [
+        "HF-901"
+      ],
+      "github": 42
+    },
+    "HF-106": {
+      "epic": "E03",
+      "priority": 97,
+      "spec": "068-hf-106",
+      "requires": {
+        "HF-105": "shipped"
+      },
+      "integrate": [
+        "HF-901"
+      ],
+      "github": 43
+    },
+    "HF-901": {
+      "epic": "E03",
+      "priority": 99,
+      "spec": "124-hf-901",
+      "requires": {},
+      "integrate": [],
+      "github": 44
+    },
+    "HF-107": {
+      "epic": "E04",
+      "priority": 98,
+      "spec": "069-hf-107",
+      "requires": {},
+      "integrate": [],
+      "github": 45
+    },
+    "HF-108": {
+      "epic": "E04",
+      "priority": 98,
+      "spec": "070-hf-108",
+      "requires": {
+        "HF-107": "shipped"
+      },
+      "integrate": [],
+      "github": 46
+    },
+    "HF-908": {
+      "epic": "E04",
+      "priority": 99,
+      "spec": "131-hf-908",
+      "requires": {
+        "HF-104": "shipped",
+        "HF-107": "shipped"
+      },
+      "integrate": [],
+      "github": 47
+    },
+    "HF-909": {
+      "epic": "E04",
+      "priority": 99,
+      "spec": "132-hf-909",
+      "requires": {
+        "HF-107": "shipped",
+        "HF-105": "shipped"
+      },
+      "integrate": [],
+      "github": 48
+    },
+    "HF-109": {
+      "epic": "E05",
+      "priority": 98,
+      "spec": "071-hf-109",
+      "requires": {},
+      "integrate": [],
+      "github": 49
+    },
+    "HF-110": {
+      "epic": "E05",
+      "priority": 98,
+      "spec": "072-hf-110",
+      "requires": {
+        "HF-905": "shipped",
+        "HF-109": "shipped"
+      },
+      "integrate": [],
+      "github": 50
+    },
+    "HF-201": {
+      "epic": "E06",
+      "priority": 89,
+      "spec": "074-hf-201",
+      "requires": {},
+      "integrate": [],
+      "github": 51
+    },
+    "HF-202": {
+      "epic": "E06",
+      "priority": 89,
+      "spec": "075-hf-202",
+      "requires": {
+        "HF-201": "shipped",
+        "HF-109": "shipped"
+      },
+      "integrate": [],
+      "github": 52
+    },
+    "HF-203": {
+      "epic": "E07",
+      "priority": 88,
+      "spec": "076-hf-203",
+      "requires": {
+        "HF-108": "shipped",
+        "HF-202": "shipped",
+        "HF-110": "shipped"
+      },
+      "integrate": [
+        "HF-903"
+      ],
+      "github": 53
+    },
+    "HF-204": {
+      "epic": "E07",
+      "priority": 87,
+      "spec": "077-hf-204",
+      "requires": {
+        "HF-203": "shipped"
+      },
+      "integrate": [],
+      "github": 54
+    },
+    "HF-208": {
+      "epic": "E07",
+      "priority": 88,
+      "spec": "081-hf-208",
+      "requires": {
+        "HF-203": "shipped"
+      },
+      "integrate": [],
+      "github": 55
+    },
+    "HF-205": {
+      "epic": "E08",
+      "priority": 89,
+      "spec": "078-hf-205",
+      "requires": {
+        "HF-108": "shipped",
+        "HF-110": "shipped"
+      },
+      "integrate": [
+        "HF-903"
+      ],
+      "github": 56
+    },
+    "HF-206": {
+      "epic": "E08",
+      "priority": 86,
+      "spec": "079-hf-206",
+      "requires": {
+        "HF-104": "shipped",
+        "HF-205": "shipped"
+      },
+      "integrate": [
+        "HF-908"
+      ],
+      "github": 57
+    },
+    "HF-207": {
+      "epic": "E08",
+      "priority": 89,
+      "spec": "080-hf-207",
+      "requires": {
+        "HF-205": "shipped"
+      },
+      "integrate": [],
+      "github": 58
+    },
+    "HF-209": {
+      "epic": "E09",
+      "priority": 86,
+      "spec": "082-hf-209",
+      "requires": {
+        "HF-204": "shipped",
+        "HF-208": "shipped"
+      },
+      "integrate": [],
+      "github": 59
+    },
+    "HF-210": {
+      "epic": "E09",
+      "priority": 86,
+      "spec": "083-hf-210",
+      "requires": {
+        "HF-207": "shipped",
+        "HF-208": "shipped"
+      },
+      "integrate": [],
+      "github": 60
+    },
+    "HF-211": {
+      "epic": "E09",
+      "priority": 85,
+      "spec": "084-hf-211",
+      "requires": {
+        "HF-203": "shipped"
+      },
+      "integrate": [],
+      "github": 61
+    },
+    "HF-212": {
+      "epic": "E10",
+      "priority": 85,
+      "spec": "085-hf-212",
+      "requires": {
+        "HF-108": "shipped",
+        "HF-202": "shipped",
+        "HF-110": "shipped"
+      },
+      "integrate": [
+        "HF-903"
+      ],
+      "github": 62
+    }
+  }
+}

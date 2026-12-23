@@ -1,8 +1,45 @@
 # Handfest Engineering Architecture
 
-Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
+Engineering overview of the 9-crate Rust workspace on `main` (`0be4a67`). The [product brief](docs/product-brief.md) lists supported capabilities, open limits and planned work. See [`specs/grammar.ebnf`](specs/grammar.ebnf) for the formal EBNF grammar, [`docs/paper/handfest-ricardian-mandates.pdf`](docs/paper/handfest-ricardian-mandates.pdf) for formal theorems and proofs, and [`docs/security-model.md`](docs/security-model.md) for the threat model.
 
 ---
+
+## From signed text to a decision
+
+Adapted from Figure 3 of [*Executable Ricardian Mandates*](docs/paper/handfest-ricardian-mandates.pdf) for the nine-crate workspace.
+
+```mermaid
+flowchart LR
+    subgraph WYSIWYS["1. Ricardian Bow-Tie (1:1 Bijection)"]
+        H["Human Reading: Canonical HANDFEST v1 English"]
+        M["Machine Reading: Typed Lattice HandfestAst"]
+        K{"MandateId = SHA-256(canonical text)"}
+        H -- "parse (strict)" --> M
+        M -- "render (unique)" --> H
+        H -- "SHA-256" --> K
+    end
+
+    subgraph SIGN["2. Out-of-Band Signing & Attenuation"]
+        APP["handfest-approver (auto: desktop / tmux, explicit: tty)"]
+        ANC["handfest-anchors (7 schemes to VerifiedAnchorProof)"]
+        LAT["Monotonic Narrowing (subsumes M0 >= M1, O((n_P + n_C)^2), no SMT)"]
+        APP --> ANC --> LAT
+    end
+
+    subgraph ENFORCE["3. Deterministic Enforcement (Outside Model)"]
+        PEP["3 PEPs via handfest-pep (mcp / exec / http)"]
+        LED["handfest-ledger (exclusive transaction: load quotas & revocations)"]
+        CORE["handfest-core::authorize (no_std, zero I/O, zero unsafe)"]
+        COMMIT["Commit receipt + ancestor quotas"]
+        UP["Dispatch to upstream ONLY on Permit"]
+        WIT["Optional CLI CheckpointWitness (AnchoredLedger + witness-ots)"]
+        PEP --> LED --> CORE --> COMMIT --> UP
+        COMMIT -. "CLI --witness ots" .-> WIT
+    end
+
+    H --> APP
+    LAT --> PEP
+```
 
 ## Workspace Overview (9 Crates, 5 Binaries)
 
@@ -10,7 +47,7 @@ Engineering overview of the 9-crate Rust workspace on `main` (`38cb248`). See [`
 | --- | --- | --- | --- |
 | [`crates/handfest-core`](crates/handfest-core) | `#![no_std]` lib | — | Mandate & revocation AST, 1:1 CNL parser/renderer, lossless `ExactJson` & `Decimal`, meet-semilattice narrowing (`subsumes`), pure `authorize()` gate, `ToolPolicyMap` schema |
 | [`crates/handfest-anchors`](crates/handfest-anchors) | lib | — | `AnchorVerifier`, `AnchorRegistry`, `MandateSigner`, domain-separated envelope & revocation signing/verification across 7 schemes |
-| [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (`BEGIN IMMEDIATE` atomic quotas + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
+| [`crates/handfest-ledger`](crates/handfest-ledger) | lib | — | `ReceiptLedger` trait, `SqliteLedger` (atomic quotas in an exclusive transaction + hash-chained receipts + revocations + offline audit), `CheckpointWitness`, `AnchoredLedger<L, W>`, optional `witness-ots` |
 | [`crates/handfest-pep`](crates/handfest-pep) | lib | — | Shared transport-agnostic PEP runtime: `GateEngine`, `Clock` (`SystemClock`/`FixedClock`/`RuntimeClock`), chain/revocation loaders, `CredentialSource` & `SecretString` |
 | [`crates/handfest-mcp`](crates/handfest-mcp) | lib + bin | `handfest-mcp` | Drop-in MCP stdio JSON-RPC 2.0 proxy with `tools/list` filtering, wire hardening, and fail-closed fd-bound `ChainReloader` hot-reload |
 | [`crates/handfest-exec`](crates/handfest-exec) | lib + bin | `handfest-exec` | Shell-free CLI wrapper (spawns executable directly with `.env_clear()`, buffers output until exit) with allowlisted `--flag` parsing (`CliPolicyMap`) and `Permit`-only credential injection |
@@ -84,7 +121,7 @@ flowchart TD
 
 ## 1. Pure Functional Core (`handfest-core`)
 
-`handfest-core` is strictly `#![no_std]` + `alloc` (only `sha2` and `serde`), with zero I/O, zero wall clock, zero RNG, and zero network access. Every authorization ruling replays byte-for-byte offline.
+`handfest-core` is strictly `#![no_std]` + `alloc` (only `sha2` and `serde`), with zero I/O, zero wall clock, zero RNG, and zero network access. Given the original inputs, every authorization ruling replays byte-for-byte offline. A stored receipt does not contain those inputs. [HF-212](backlog/stories/HF-212.md) proposes binding them to the decision.
 
 * **Canonical WYSIWYS bijection (`src/ast/`, `src/cnl.rs`, `src/revocation.rs`):** `HandfestAst` and `RevocationAst` encapsulate all fields behind validating constructors that forbid control characters, invalid identifiers, duplicate attributes, out-of-range timestamps, and negative quotas. Strict parsing (`parse_canonical`) accepts text iff `try_render_canonical(&ast) == input` byte-for-byte. `MandateId = SHA-256(render(ast))` locks both human and machine readings with zero second-preimage injection paths.
 * **Exact numbers & JSON (`src/ast/decimal.rs`, `src/json_num.rs`, `src/exact_json.rs`):** Fixed-scale 28-fractional-digit decimal arithmetic prevents IEEE 754 float rounding bypasses. `ExactJson` preserves raw number tokens, rejects duplicate object keys at every depth, and caps nesting at `DEFAULT_MAX_JSON_DEPTH = 128`.
@@ -109,13 +146,13 @@ Signatures cover length-prefixed envelope metadata plus canonical text under str
 | `fido2-ed25519` | `yubikey-fido2` | `Passkey` | Direct FIDO2/CTAP2 Ed25519 (`COSE alg = -8`), checks `UP` flag |
 | `openpgp-ed25519` | `yubikey-openpgp` | `Passkey` | OpenPGP smartcard (`gpg`) signing + pure-Rust Ed25519 verification |
 | `piv-ed25519` | `yubikey-piv` | `Passkey` | PKCS#11 PIV slot (default `02` / slot 9c) Ed25519 SPKI PEM signing + pure-Rust verification |
-| `webauthn-p256` | `webauthn-p256` | `Passkey` | Pure-Rust WebAuthn NIST P-256 (`p256.rs`) with `UP` + `UV` biometric check, strict `clientDataJSON` binding, and macOS Secure Enclave / Windows Hello helper bridges |
+| `webauthn-p256` | `biometric-webauthn` | `Passkey` | Pure-Rust WebAuthn NIST P-256 (`p256.rs`) verification with `UP` + `UV` flags and strict `clientDataJSON` binding. Signing goes through macOS Secure Enclave / Windows Hello bridges that run an operator-supplied helper. No helper ships, and the bridges are tested with a mocked helper only |
 
 ---
 
 ## 3. Atomic SQLite Ledger & Optional Witnessing (`handfest-ledger`)
 
-* **`SqliteLedger` (`BEGIN IMMEDIATE`):** Loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize()`, appends the hash-chained `DecisionReceipt`, and strictly on `Permit` increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). Pre-gate denials record a receipt without touching quotas.
+* **`SqliteLedger` (exclusive transactions):** Each decision runs in one exclusive SQLite transaction. It loads persisted revocations and chain-wide quota usage, runs `handfest_core::gate::authorize()`, appends the hash-chained `DecisionReceipt`, and strictly on `Permit` increments `quota_calls` for **every** `MandateId` in the chain and updates `quota_sums` for each chain mandate's declared `sum(...)` limits (anti-splitting). A verified revocation insert and each pre-gate denial use their own exclusive transactions. A pre-gate denial records a receipt without touching quotas.
 * **Hardening (`src/preflight.rs`, `src/audit.rs`):** Enforces `DELETE` rollback-journal mode via pre-open header inspection (with a per-process `(dev, ino)` registry so closing duplicate Unix fds never drops SQLite POSIX locks), compares whitespace-normalized `sqlite_master` DDL against the expected schema to block planted triggers or altered collations, runs full `PRAGMA integrity_check`, checks `sqlite_sequence` against receipt count (catching tail truncation), verifies receipt and revocation hash chains, reconciles `quota_calls` against persisted `Permit` rows, and returns an `AuditSnapshot` containing `stored_revocations`. The CLI audit layer (`handfest-cli`, which depends on `handfest-anchors`) then cryptographically re-verifies every stored revocation signature.
 * **External checkpoint witnessing (`src/witness.rs`, `src/anchored.rs`, `src/ots.rs`):**
   * `LedgerCheckpoint` contains strictly public digest/sequence metadata (`receipt_seq`, `receipt_hash`, `revocation_seq`, `revocation_tip_hash`, `timestamp`), hashed under `b"handfest-v1-checkpoint\0"` — zero private receipt or mandate fields leave the host.
@@ -172,4 +209,4 @@ sequenceDiagram
 ```
 
 * **`WysiwysPromptView`:** Recomputed inside the daemon; blocks control characters and Unicode Bidi overrides.
-* **Prompt modes (`--prompt`):** `auto` (default: on Linux checks `DISPLAY`/`WAYLAND_DISPLAY` per request -> `zenity --question --no-markup`, else finds an attached `tmux` client -> `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` with a private `0700` temp directory and `0600` display/result files, else fails closed; on macOS `auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS), plus explicit `desktop`, `tmux`, and `tty` (`/dev/tty`).
+* **Prompt modes (`--prompt`):** `auto` (default: on Linux checks `DISPLAY`/`WAYLAND_DISPLAY` per request -> `zenity --question --no-markup`, else finds an attached `tmux` client -> `tmux display-popup` invoking `handfest-approver --internal-popup-prompt` with a private `0700` temp directory and `0600` display/result files, else fails closed; on macOS `auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable — pass `--prompt tmux` or `--prompt tty` explicitly over SSH into macOS), plus explicit `desktop`, `tmux`, and `tty` (`/dev/tty`). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.

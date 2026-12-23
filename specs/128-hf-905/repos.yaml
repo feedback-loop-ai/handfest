@@ -1,0 +1,14 @@
+{
+  "feature": "128-hf-905",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-cli/tests/revocation_cli_tests.rs",
+        "crates/handfest-ledger/tests/revocation_tests.rs"
+      ]
+    }
+  ]
+}

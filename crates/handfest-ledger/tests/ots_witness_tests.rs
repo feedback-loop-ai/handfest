@@ -425,9 +425,9 @@ fn anchored_sqlite_ledger_with_ots_witness_and_default_registry() {
     );
     let ast = parse_mandate(&raw).unwrap();
     let _ = render_canonical(&ast);
-    let verified = vec![VerifiedMandate {
+    let verified = vec![VerifiedMandate::legacy(
         ast,
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key.clone(),
@@ -435,15 +435,15 @@ fn anchored_sqlite_ledger_with_ots_witness_and_default_registry() {
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
         },
-    }];
+    )];
     let req = ActionRequest {
         actor_key,
         action: "git.pr.merge".to_string(),
         resource_kind: "repo".to_string(),
         resource_id: "org/repo".to_string(),
     };
-    let rev = VerifiedRevocation {
-        ast: RevocationAst::new(
+    let rev = VerifiedRevocation::legacy(
+        RevocationAst::new(
             ActorDecl::new(
                 ActorKind::Human,
                 "alice".to_string(),
@@ -456,7 +456,7 @@ fn anchored_sqlite_ledger_with_ots_witness_and_default_registry() {
             Some("secret-revocation-reason".to_string()),
         )
         .unwrap(),
-        proof: VerifiedAnchorProof {
+        VerifiedAnchorProof {
             anchor_id: "local-ed25519".to_string(),
             assurance: AssuranceLevel::LocalKey,
             signer_key: root_key,
@@ -464,7 +464,7 @@ fn anchored_sqlite_ledger_with_ots_witness_and_default_registry() {
             valid_from: NOW,
             valid_until: NOW + 10_000,
         },
-    };
+    );
 
     let proof_1 = make_valid_ots_proof(0x01);
     let proof_2 = make_valid_ots_proof(0x02);

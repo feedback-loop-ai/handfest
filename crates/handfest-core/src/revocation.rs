@@ -1,5 +1,6 @@
 //! Canonical WYSIWYS `HANDFEST REVOKE v1` AST, parser/renderer, and pure chain revocation evaluator.
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -310,10 +311,11 @@ fn parse_optional_reason_line(
 }
 
 /// A revocation statement paired with its verified trust-anchor signature proof.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct VerifiedRevocation {
     pub ast: RevocationAst,
     pub proof: VerifiedAnchorProof,
+    pub(crate) evidence: Option<crate::evidence::RevocationEvidenceAttachment>,
 }
 
 /// Structured error returned when a [`VerifiedRevocation`] violates AST or proof binding invariants.
@@ -399,7 +401,23 @@ pub fn validate_verified_revocation(
     Ok(revocation_id)
 }
 
+/// Computes the inclusive eligibility cutoff for an admitted revocation envelope.
+///
+/// Both the statement's `EFFECTIVE` timestamp and the proof's `valid_from` start must have
+/// arrived (`now >= max(effective_at, valid_from)`). `proof.valid_until` constrains admission
+/// only and never expires an active revocation.
+fn eligibility_cutoff(revocation: &VerifiedRevocation) -> i64 {
+    revocation
+        .ast
+        .effective_at()
+        .max(revocation.proof.valid_from)
+}
+
 /// Pure snapshot of validated [`VerifiedRevocation`] statements indexed deterministically by [`RevocationId`].
+///
+/// Retains one admitted representative per canonical [`RevocationId`]: when multiple admitted
+/// envelopes share an ID, the envelope with the strictly earlier eligibility cutoff
+/// (`max(ast.effective_at(), proof.valid_from)`) wins, and equal cutoffs retain the incumbent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RevocationSnapshot {
     entries: BTreeMap<RevocationId, VerifiedRevocation>,
@@ -414,20 +432,45 @@ impl RevocationSnapshot {
         }
     }
 
+    fn select_admitted(&mut self, revocation_id: RevocationId, revocation: VerifiedRevocation) {
+        match self.entries.entry(revocation_id) {
+            Entry::Vacant(slot) => {
+                slot.insert(revocation);
+            }
+            Entry::Occupied(mut slot) => {
+                if eligibility_cutoff(&revocation) < eligibility_cutoff(slot.get()) {
+                    slot.insert(revocation);
+                }
+            }
+        }
+    }
+
     /// Validates and inserts a [`VerifiedRevocation`] into this snapshot, returning its [`RevocationId`].
+    ///
+    /// Validation always runs before consulting any existing entry for the same ID; a failed
+    /// insertion leaves the snapshot unchanged. When an admitted entry already exists for the
+    /// same [`RevocationId`], the incoming envelope replaces the incumbent only if its
+    /// eligibility cutoff `max(ast.effective_at(), proof.valid_from)` is strictly earlier; equal
+    /// cutoffs retain the incumbent. `proof.valid_until` constrains admission (strictly positive
+    /// window) and does not expire an active revocation.
     pub fn insert(
         &mut self,
         revocation: VerifiedRevocation,
     ) -> Result<RevocationId, RevocationProofError> {
         let revocation_id = validate_verified_revocation(&revocation)?;
-        self.entries.insert(revocation_id, revocation);
+        self.select_admitted(revocation_id, revocation);
         Ok(revocation_id)
     }
 
     /// Merges all already-validated revocations from `other` into `self`.
+    ///
+    /// Uses the same per-ID selection rule as [`Self::insert`]: an already-admitted envelope from
+    /// `other` replaces an incumbent with the same [`RevocationId`] only when its eligibility
+    /// cutoff `max(ast.effective_at(), proof.valid_from)` is strictly earlier, retaining the
+    /// incumbent on equal cutoffs.
     pub fn extend_from(&mut self, other: &Self) {
-        for (id, rev) in &other.entries {
-            self.entries.insert(*id, rev.clone());
+        for (&id, rev) in &other.entries {
+            self.select_admitted(id, rev.clone());
         }
     }
 
@@ -491,16 +534,61 @@ impl fmt::Display for DenyReason {
 
 impl core::error::Error for DenyReason {}
 
+/// Active revocation denial produced once `now` has already been validated.
+pub(crate) enum ActiveRevocationDeny {
+    MandateRevoked {
+        hop: usize,
+        mandate_id: MandateId,
+        revocation_id: RevocationId,
+    },
+    KeyRevoked {
+        hop: usize,
+        key_id: KeyId,
+        revocation_id: RevocationId,
+    },
+}
+
+impl ActiveRevocationDeny {
+    pub(crate) fn into_deny_reason(self) -> DenyReason {
+        match self {
+            Self::MandateRevoked {
+                hop,
+                mandate_id,
+                revocation_id,
+            } => DenyReason::MandateRevoked {
+                hop,
+                mandate_id,
+                revocation_id,
+            },
+            Self::KeyRevoked {
+                hop,
+                key_id,
+                revocation_id,
+            } => DenyReason::KeyRevoked {
+                hop,
+                key_id,
+                revocation_id,
+            },
+        }
+    }
+}
+
 /// Deterministically evaluates a mandate chain against `revocations` at UTC timestamp `now`.
 ///
 /// Enforces:
 /// - **Mandate revocation authority:** revoking hop `m_i` is authoritative iff `rev.by.key`
 ///   equals `m_j.from.key` for some `j <= i` (issuer or upstream ancestor) OR `m_i.to.key`
 ///   (self-renunciation by the grantee).
-/// - **Key revocation authority:** revoking `target_key` (first appearing at hop `i`) is
-///   authoritative iff `rev.by.key == target_key` (self-revocation) OR `rev.by.key == m_j.from.key`
-///   for some `j <= i` (upstream principal in the delegation chain).
-/// - **Effective timestamp:** a revocation applies iff `now >= rev.ast.effective_at()`.
+/// - **Key revocation authority:** check each occurrence of the target key at hop `i`.
+///   The key itself or any grantor through that hop can revoke it. In a cycle a revoker
+///   may acquire authority at a later occurrence, so an earlier non-match must not skip it.
+/// - **Eligibility cutoff:** a revocation applies iff
+///   `now >= max(rev.ast.effective_at(), rev.proof.valid_from)` (inclusive). `proof.valid_until`
+///   constrains admission only and passing it does not reinstate authority.
+/// - **Match ordering:** hops are evaluated root-first (`0..chain.len()`). At each hop, mandate
+///   target revocations are checked first, then `FROM` key revocations, then `TO` key
+///   revocations. Within each check, candidate revocations are scanned in ascending
+///   [`RevocationId`] order.
 /// - **Cascade:** revoking any hop `m_i` denies the entire chain `[m_0, ..., m_k]`.
 /// - **Unauthorized third-party revocations** are ignored (cannot DoS unrelated mandates).
 pub fn check_chain_revocations(
@@ -516,92 +604,175 @@ pub fn check_chain_revocations(
     }
     let chain_ids: alloc::vec::Vec<MandateId> =
         chain.iter().map(|vm| vm.ast.mandate_id()).collect();
-    check_chain_revocations_with_ids(chain, &chain_ids, revocations, now)
+    check_chain_revocations_observed(chain, &chain_ids, revocations, now, None)
+        .map_err(ActiveRevocationDeny::into_deny_reason)
 }
 
-pub(crate) fn check_chain_revocations_with_ids(
+pub(crate) fn check_chain_revocations_observed(
     chain: &[VerifiedMandate],
     chain_ids: &[MandateId],
     revocations: &RevocationSnapshot,
     now: i64,
-) -> Result<(), DenyReason> {
-    if !is_valid_timestamp(now) {
-        return Err(DenyReason::InvalidTimestamp(now));
-    }
-    if revocations.is_empty() {
+    mut observer: Option<&mut crate::receipt::evidence::EvidenceRecorder>,
+) -> Result<(), ActiveRevocationDeny> {
+    use crate::receipt::evidence::{RevocationRole, RevocationSubject};
+
+    debug_assert!(is_valid_timestamp(now));
+    if observer.is_none() && revocations.is_empty() {
         return Ok(());
     }
     debug_assert_eq!(chain.len(), chain_ids.len());
-    for (hop, (vm, mid)) in chain.iter().zip(chain_ids.iter()).enumerate() {
-        check_hop_mandate_revocations(chain, hop, *mid, revocations, now)?;
-        check_hop_key_revocations(chain, hop, vm.ast.from().key(), revocations, now)?;
-        check_hop_key_revocations(chain, hop, vm.ast.to().key(), revocations, now)?;
-    }
-    Ok(())
-}
-
-fn check_hop_mandate_revocations(
-    chain: &[VerifiedMandate],
-    hop: usize,
-    mandate_id: MandateId,
-    revocations: &RevocationSnapshot,
-    now: i64,
-) -> Result<(), DenyReason> {
-    for (&revocation_id, rev) in revocations.iter() {
-        if now < rev.ast.effective_at() || now < rev.proof.valid_from {
-            continue;
-        }
-        let RevocationTarget::Mandate(target_id) = rev.ast.target() else {
-            continue;
-        };
-        if *target_id != mandate_id {
-            continue;
-        }
-        let revoker = rev.ast.by().key();
-        let authorized = revoker == chain[hop].ast.to().key()
-            || chain[..=hop]
-                .iter()
-                .any(|upstream| upstream.ast.from().key() == revoker);
-        if authorized {
-            return Err(DenyReason::MandateRevoked {
+    for (hop, (vm, &mandate_id)) in chain.iter().zip(chain_ids.iter()).enumerate() {
+        if let Some(revocation_id) = find_active_hop_revocation(
+            chain,
+            HopRevocationCheck {
+                hop,
+                role: RevocationRole::Mandate,
+                subject: RevocationSubject::Mandate(mandate_id),
+                self_revoker: vm.ast.to().key(),
+            },
+            revocations,
+            now,
+            observer.as_deref_mut(),
+        ) {
+            return Err(ActiveRevocationDeny::MandateRevoked {
                 hop,
                 mandate_id,
                 revocation_id,
             });
         }
+        for (role, key) in [
+            (RevocationRole::IssuerKey, vm.ast.from().key()),
+            (RevocationRole::GranteeKey, vm.ast.to().key()),
+        ] {
+            if let Some(revocation_id) = find_active_hop_revocation(
+                chain,
+                HopRevocationCheck {
+                    hop,
+                    role,
+                    subject: RevocationSubject::Key(key),
+                    self_revoker: key,
+                },
+                revocations,
+                now,
+                observer.as_deref_mut(),
+            ) {
+                return Err(ActiveRevocationDeny::KeyRevoked {
+                    hop,
+                    key_id: key.clone(),
+                    revocation_id,
+                });
+            }
+        }
     }
     Ok(())
 }
 
-fn check_hop_key_revocations(
-    chain: &[VerifiedMandate],
+#[derive(Clone, Copy)]
+struct HopRevocationCheck<'a> {
     hop: usize,
-    candidate_key: &KeyId,
+    role: crate::receipt::evidence::RevocationRole,
+    subject: crate::receipt::evidence::RevocationSubject<'a>,
+    self_revoker: &'a KeyId,
+}
+
+fn matches_revocation_subject(
+    target: &RevocationTarget,
+    subject: crate::receipt::evidence::RevocationSubject<'_>,
+) -> bool {
+    use crate::receipt::evidence::RevocationSubject;
+
+    match (target, subject) {
+        (RevocationTarget::Mandate(target_id), RevocationSubject::Mandate(mandate_id)) => {
+            *target_id == mandate_id
+        }
+        (RevocationTarget::Key(target_key), RevocationSubject::Key(candidate_key)) => {
+            target_key == candidate_key
+        }
+        (RevocationTarget::Mandate(_), RevocationSubject::Key(_))
+        | (RevocationTarget::Key(_), RevocationSubject::Mandate(_)) => false,
+    }
+}
+
+fn observe_active_revocation_issuer<'a>(
+    check: HopRevocationCheck<'_>,
+    revocation_id: RevocationId,
+    rev: &'a VerifiedRevocation,
+    now: i64,
+    mut observer: Option<&mut crate::receipt::evidence::EvidenceRecorder>,
+) -> Option<&'a KeyId> {
+    let effective_at = rev.ast.effective_at();
+    if let Some(ev) = observer.as_deref_mut() {
+        ev.observe_revocation_effective_at(
+            check.hop,
+            check.role,
+            check.subject,
+            revocation_id,
+            effective_at,
+        );
+    }
+    if now < effective_at {
+        return None;
+    }
+    let valid_from = rev.proof.valid_from;
+    if let Some(ev) = observer.as_deref_mut() {
+        ev.observe_revocation_proof_valid_from(
+            check.hop,
+            check.role,
+            check.subject,
+            revocation_id,
+            valid_from,
+        );
+    }
+    if now < eligibility_cutoff(rev) {
+        return None;
+    }
+    let revoker = rev.ast.by().key();
+    if let Some(ev) = observer {
+        ev.observe_revocation_issuer(check.hop, check.role, check.subject, revocation_id, revoker);
+    }
+    Some(revoker)
+}
+
+fn find_active_hop_revocation(
+    chain: &[VerifiedMandate],
+    check: HopRevocationCheck<'_>,
     revocations: &RevocationSnapshot,
     now: i64,
-) -> Result<(), DenyReason> {
+    mut observer: Option<&mut crate::receipt::evidence::EvidenceRecorder>,
+) -> Option<RevocationId> {
+    let mut matched = false;
     for (&revocation_id, rev) in revocations.iter() {
-        if now < rev.ast.effective_at() || now < rev.proof.valid_from {
+        if !matches_revocation_subject(rev.ast.target(), check.subject) {
             continue;
         }
-        let RevocationTarget::Key(target_key) = rev.ast.target() else {
+        if !matched {
+            matched = true;
+            if let Some(ev) = observer.as_deref_mut() {
+                ev.observe_revocation_match(check.hop, check.role, check.subject, true);
+            }
+        }
+        let Some(revoker) = observe_active_revocation_issuer(
+            check,
+            revocation_id,
+            rev,
+            now,
+            observer.as_deref_mut(),
+        ) else {
             continue;
         };
-        if target_key != candidate_key {
-            continue;
-        }
-        let revoker = rev.ast.by().key();
-        let authorized = revoker == target_key
-            || chain[..=hop]
+        let authorized = revoker == check.self_revoker
+            || chain[..=check.hop]
                 .iter()
                 .any(|upstream| upstream.ast.from().key() == revoker);
         if authorized {
-            return Err(DenyReason::KeyRevoked {
-                hop,
-                key_id: target_key.clone(),
-                revocation_id,
-            });
+            return Some(revocation_id);
         }
     }
-    Ok(())
+    if !matched {
+        if let Some(ev) = observer {
+            ev.observe_revocation_match(check.hop, check.role, check.subject, false);
+        }
+    }
+    None
 }

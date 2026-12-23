@@ -6,7 +6,7 @@ This guide walks from a fresh checkout on `main` to an out-of-band WYSIWYS appro
 
 ## 1. Install Binaries
 
-Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.88+, `jq` and `python3` (Python 3.10+, standard library only — used for safe mandate string escaping and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
+Building from source works today on Linux and macOS (and inside Windows WSL2). Prerequisites: Rust 1.89+, `jq` and `python3` (Python 3.10+, standard library only — used for safe mandate string escaping and the Claude Code `PreToolUse` hook) on `PATH`, and `npx` for the live MCP server step in Section 5.
 
 ```bash
 # Install all 5 binaries into ~/.cargo/bin (omit --features witness-ots if you do not need OpenTimestamps)
@@ -18,7 +18,7 @@ cargo install --path crates/handfest-http --locked
 ```
 
 > [!NOTE]
-> Prebuilt release tarballs, Homebrew, APT, DNF, Nix, and AUR channels are *wired at the bench — ready for first tagged release* (see [`packaging/README.md`](../../packaging/README.md) and [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh), landing from the sibling packaging PR).
+> Build from source. The repository also holds definitions for release tarballs, Homebrew, APT, DNF, Nix, and AUR, but neither publication nor an installation from a published channel has been verified for any of them. See the [evidence needed for each channel](../../packaging/README.md#channel-status). [`scripts/bootstrap-bench.sh`](../../scripts/bootstrap-bench.sh) runs a disposable local setup from this checkout.
 
 ---
 
@@ -129,7 +129,13 @@ cat ~/.handfest/profile.json
 * **`tmux`:** Always uses `tmux display-popup` on the most recently active eligible attached `tmux` client (excluding read-only and control-mode clients; with multiple attached clients, this can differ from the requester's pane).
 * **`tty`:** Prompts directly on `/dev/tty`.
 
+> [!WARNING]
+> The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`. The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
+
 ### Run in the Foreground
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
+
 `handfest init` sets `~/.handfest` to `0700`, but with a typical umask (`022`) creates `~/.handfest/state` as `0755`. Set `~/.handfest/state` to `0700` before starting `handfest-approver` (its default `--socket-mode 0600` refuses to bind inside a group/world-accessible directory), and match the signer flag (`--key`, `--ssh-key`, `--fido2-cred`, `--gpg-key`, `--piv-pubkey`, or `--webauthn-p256`) to your chosen anchor:
 
 ```bash
@@ -177,7 +183,7 @@ systemctl --user status handfest-approver.service
 ```
 
 > [!NOTE]
-> * **Display environment:** If the service is already running when your desktop session starts (or after re-running `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`), run `systemctl --user restart handfest-approver.service` so the daemon picks up the updated environment. On a headless SSH host without `DISPLAY`/`WAYLAND_DISPLAY`, `--prompt auto` automatically uses an attached `tmux` client and fails closed if neither GUI nor `tmux` is available.
+> * **Display environment:** If the service is already running when your desktop session starts (or after re-running `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`), run `systemctl --user restart handfest-approver.service` so the daemon picks up the updated environment. On a headless SSH host without `DISPLAY`/`WAYLAND_DISPLAY`, `--prompt auto` automatically uses an attached `tmux` client and fails closed if neither GUI nor `tmux` is available. The popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 > * **Unlocking SSH-SK handles under `systemd --user`:** A background `systemd --user` service has no interactive terminal to prompt for an SSH key passphrase. For a passphrase-encrypted SSH-SK handle, either: (1) unlock it in your session's `ssh-agent` (`ssh-add "${SSH_SK_HANDLE}"`), run `systemctl --user import-environment SSH_AUTH_SOCK`, and restart `handfest-approver.service`; or (2) run a dedicated user `ssh-agent.service` listening on a fixed socket (for example `ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-agent.socket`), configure **`handfest-approver.service`** with `After=ssh-agent.service` and `Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket` (setting `Environment=` in `ssh-agent.service` alone does not configure the approver), and unlock the handle against that same socket (`SSH_AUTH_SOCK="${XDG_RUNTIME_DIR}/ssh-agent.socket" ssh-add "${SSH_SK_HANDLE}"`). Alternatively, enroll an unencrypted hardware-backed FIDO2 key handle (`ssh-keygen -t ed25519-sk -N "" -f ~/.ssh/id_ed25519_sk`, or `-t ecdsa-sk -N "" -f ~/.ssh/id_ecdsa_sk`), where signing security rests on physical YubiKey touch (and optional FIDO2 user-verification PIN) rather than a key-file passphrase.
 
 ---
@@ -213,7 +219,7 @@ handfest fmt draft.handfest
 ```
 
 ### 4.2 Request Out-of-Band Approval (`handfest request`) or Sign Directly (`handfest sign`)
-Request signing through the running `handfest-approver` daemon (your desktop dialog or `tmux` popup displays the canonical text, `MandateId`, and validity window for confirmation; the client independently re-verifies the returned signature). The daemon must be started with the signer flag matching your profile's `principal_key_id`:
+Request signing through the running `handfest-approver` daemon (your desktop dialog or `tmux` popup displays the canonical text, `MandateId`, and validity window for confirmation; the client independently re-verifies the returned signature). The daemon must be started with the signer flag matching your profile's `principal_key_id`. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)):
 
 ```bash
 handfest request \
@@ -623,9 +629,11 @@ handfest-approver \
 ```
 
 > [!NOTE]
-> On macOS, `--prompt auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable. If you SSH *into* a macOS machine, pass `--prompt tmux` or `--prompt tty` explicitly.
+> On macOS, `--prompt auto` always selects `desktop` (`osascript`) even over SSH and fails closed if no GUI session is reachable. If you SSH *into* a macOS machine, pass `--prompt tmux` or `--prompt tty` explicitly. The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). The standalone terminal prompt (`--prompt tty`) has an open input-handling defect (HF-911); give exactly one answer to each request and do not paste or type ahead.
 
 ### 6.2 Physical YubiKey on Linux Desktop
+
+The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)). This also applies when `auto` falls back to `tmux`.
 
 Use `systemd --user` with `--prompt auto` and import `DISPLAY`/`WAYLAND_DISPLAY` **before** enabling and starting the service so `handfest-approver` displays native `zenity` modals followed by physical YubiKey touch:
 
@@ -650,6 +658,9 @@ systemctl --user enable --now handfest-approver.service
 ### 6.3 Remote Linux Dev Box over SSH
 
 #### Mode 3a — SSH + `tmux` Popup (Approver on Remote Host)
+
+> [!WARNING]
+> This mode confirms in a `tmux` popup, and that confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)).
 
 When running harnesses (`agy`, Claude Code, Codex, Qoder, `dsh`) inside a `tmux` session on a remote Linux dev box, run `handfest-approver --prompt auto` under `systemd --user` on the remote host (without `DISPLAY`/`WAYLAND_DISPLAY`). First complete the remote prerequisites — install the Handfest binaries (Section 1), initialize `~/.handfest` with your remote principal signer (`handfest init`, Section 2), run `./plugins/install.sh` to render `~/.handfest/templates/handfest-approver.service`, copy that unit into `~/.config/systemd/user/handfest-approver.service`, and edit its `ExecStart` binary path and signer flag to match your remote `handfest init` signer (importing `SSH_AUTH_SOCK` if using a passphrase-encrypted SSH-SK handle, as noted in Section 3). On each `handfest request`, the daemon queries `tmux list-clients` (ignoring read-only and control-mode clients) and floats a `tmux display-popup` confirmation dialog on the **most recently active eligible attached `tmux` client** — note that when multiple `tmux` clients are attached simultaneously, that client can differ from the pane that invoked `handfest request`:
 
@@ -767,7 +778,14 @@ Keep your physical YubiKey, principal signing-key handle, and WYSIWYS approval m
 
 ### 6.4 Windows via WSL2
 
-Run Handfest's Linux binaries inside WSL2 (build from source and install into `~/.local/bin` today, or use Linux `apt`/`dnf`/`nix`/tarball packages once tagged).
+Run Handfest's Linux binaries inside WSL2. Build them from source and install them into `~/.local/bin` as shown below. The Linux package channels are unverified. Use one only when both of its conditions are recorded:
+
+| Channel | Published | Installed on a compatible WSL2 target |
+| --- | --- | --- |
+| Tarball | The Linux asset for your platform and its `SHA256SUMS` entry | Checksum verified and all five binaries installed |
+| APT | Deployed packages and signed Release metadata | Repository authenticated and package installed |
+| DNF | Deployed packages and a signed `repomd.xml` | Repository authenticated and package installed |
+| Nix | A flake revision with the real digests of the published assets | Installed from that revision |
 
 1. **Build and install Handfest's Linux binaries inside WSL2** (from the Handfest repository root; add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` / `~/.zshrc` so new WSL2 terminals find the binaries automatically):
    ```bash
@@ -808,7 +826,7 @@ Run Handfest's Linux binaries inside WSL2 (build from source and install into `~
      chmod 700 ~/.handfest/state
      ```
 4. **Start `handfest-approver` inside WSL2** with the required `--socket` and signer flags (each block below carries `SSH_SK_HANDLE` from your environment or derives it from `~/.handfest/profile.json` so a fresh WSL2 terminal after P-256 enrollment uses `$HOME/.ssh/id_ecdsa_sk` rather than falling back to Ed25519):
-   * **Recommended — inside an attached `tmux` session on stock Windows 11 WSL2** (WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even when `zenity` is not installed, so `--prompt auto` attempts `zenity` and fails closed instead of falling back to `tmux`; pass `--prompt tmux` explicitly):
+   * **Inside an attached `tmux` session on stock Windows 11 WSL2** (WSLg sets `DISPLAY`/`WAYLAND_DISPLAY` even when `zenity` is not installed, so `--prompt auto` attempts `zenity` and fails closed instead of falling back to `tmux`; pass `--prompt tmux` explicitly). The `tmux` popup confirmation has an open defect: ambiguous input can approve a request ([HF-907](../../backlog/stories/HF-907.md)):
      ```bash
      # WSL2 Terminal 1 (inside or alongside an attached tmux session):
      export PATH="$HOME/.local/bin:$PATH"
@@ -821,7 +839,7 @@ Run Handfest's Linux binaries inside WSL2 (build from source and install into `~
        --ssh-key "${SSH_SK_HANDLE}" \
        --prompt tmux
      ```
-   * **Alternative — WSLg desktop modal** (requires `zenity` installed inside WSL2 via `sudo apt install zenity`):
+   * **With the WSLg desktop modal** (requires `zenity` installed inside WSL2 via `sudo apt install zenity`):
      ```bash
      # WSL2 Terminal 1 (WSLg with zenity installed):
      export PATH="$HOME/.local/bin:$PATH"
