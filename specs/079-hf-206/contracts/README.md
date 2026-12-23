@@ -46,6 +46,8 @@ pub enum window::WindowError { MissingCharge { mandate_id, unit, field }, Overfl
 
 No gate, selection, trust, ledger or PEP signature changes. An embedder that wants a window limit permitted must feed `WindowTally` its own recorded receipts in order and call `supply` with the decision time it gives to the gate. A tally that saw nothing supplies zero, which is a statement that nothing was used; an embedder that cannot say that does not supply it.
 
+`decide_profiled` chooses its decision time only after the host has passed its usage in. A host there builds the tally for a time no later than the decision, for example the clock's reading before the call. An earlier time counts every charge that a later one counts, so it never grants more. A clock that goes back between the two readings is part of the [stated excess](../spec.md#clock-rules).
+
 **Backend contract** (`ReceiptLedger` and `SelectionLedger` documentation): a backend derives window usage from its recorded charges inside its deciding transaction, or does not supply it. The pure gate then refuses the limit.
 
 ### Refusals
@@ -82,6 +84,6 @@ A ledger error (`LedgerError::Integrity` or `QuotaAccounting`) is not a refusal:
 * **Earlier programs** refuse a windowed text at parse time. They neither drop the window nor charge. Their `audit` accepts a ledger that holds windowed permits, since frames and counters are as before.
 * **Mixed versions on one ledger.** An earlier writer cannot load a chain with a windowed mandate, and it charges no windowed mandate. It can keep writing for other chains. No rollback rule changes.
 * **Migration.** None. A version 2 ledger takes window limits at once. A transitioned version 1 ledger does too, unless its carried counters name the mandate, which no shipped program could have caused.
-* **Library source.** A match on `Quota` without a wildcard needs two more arms. A struct literal of `QuotaSnapshot` needs the `windows` member. No release tag exists. In the workspace only the profile example `walkthrough/review.rs` needs an edit; HF-212 has both kinds of site.
+* **Library source.** A match on `Quota` without a wildcard needs two more arms. A struct literal of `QuotaSnapshot` needs the `windows` member. No release tag exists. In the workspace two files need the arms: the profile example `walkthrough/review.rs` and the test oracle `crates/handfest-core/tests/common/profiled_oracle.rs`, which `profiled_receipt_v2_tests.rs` includes. The oracle's new arm names both variants and panics, since no oracle case holds a window limit; its existing arms and every assertion stay. HF-212 has both kinds of site.
 * **Cost.** Chains without a window limit behave as before. With one, a decision also passes over the receipts, as described in [research](../research.md#the-tradeoff).
 * **Dependencies.** None added; `Cargo.toml` and `Cargo.lock` do not change.

@@ -33,7 +33,7 @@ New files (none exists at the base):
 | `crates/handfest-core/tests/window_limit_tests.rs` | Text, rule, gate, evidence, profiles |
 | `crates/handfest-core/tests/window_delegation_tests.rs` | Delegation |
 | `crates/handfest-ledger/src/window.rs` | The derivation inside a transaction |
-| `crates/handfest-ledger/src/window_tests.rs` | Interleaving, contradictions, read counts |
+| `crates/handfest-ledger/src/window_tests.rs` | Interleaving, contradictions, unlinked chains, read counts |
 | `crates/handfest-ledger/src/window_cost_tests.rs` | The measurement |
 | `crates/handfest-ledger/tests/window_limit_tests.rs` | Clock rows, concurrency, restart, selection, replay |
 | `crates/handfest-cli/tests/window_limit_cli_tests.rs` | `fmt`, `sign`, `verify`, `check`, `audit` |
@@ -57,8 +57,10 @@ Edits to shared files, kept to what is named here:
 | core `profile/validation.rs` | Both sites read `Quota::sum_key`, so a windowed sum is checked and collected |
 | ledger `lib.rs` | `mod window;` and the contract documentation. The file has 767 lines, so no definition goes into it |
 | ledger `write.rs`, `write_select.rs` | One call after `load_quota_snapshot` |
+| ledger `sqlite.rs`, `select.rs`, core `select.rs`, pep `select.rs` | Documentation comments only, as in the [table below](#sentences-and-comments-that-become-false) |
+| `walkthrough/review.rs` (CLI example), core `tests/common/profiled_oracle.rs` | The two new arms of an exhaustive `Quota` match |
 
-Core `gate/evaluation.rs` and `gate_errors.rs`, the ledger layout, `sqlite.rs`, the PEP crate, the CLI commands, the proxies and the approver need no production edit: they use the parser, the renderer, the gate and the ledger.
+Core `gate/evaluation.rs` and `gate_errors.rs`, the ledger layout, the rest of the PEP crate, the CLI commands, the proxies and the approver need no edit: they use the parser, the renderer, the gate and the ledger.
 
 ### Requirements
 
@@ -69,7 +71,7 @@ Core `gate/evaluation.rs` and `gate_errors.rs`, the ledger layout, `sqlite.rs`, 
 | FR-003 | `WindowTally` in core, pure, with the closed edge and the counted time; the ledger calls it and nothing else counts |
 | FR-004 | The time stays the caller's argument. No new comparison refuses a time. The counted time and counting all newer charges give both guarantees |
 | FR-005 | `ledger/src/window.rs`, called inside `evaluate_in_transaction` and `select_and_record_atomic`. Trust-policy and witnessed writes go through them. No state outside the transaction |
-| FR-006 | A mandate in `carried_calls` gets no entry and the gate refuses it; a version 1 denial writes no carried call. The contradictions are typed `LedgerError`s. Both traits document the duty |
+| FR-006 | A mandate in `carried_calls` gets no entry and the gate refuses it; a version 1 denial writes no carried call. The contradictions are typed `LedgerError`s, for an unlinked chain too, whose history is read through each [head](data-model.md#derivation-in-the-sqlite-ledger-srcwindowrs-new) so that consistent history raises none. Both traits document the duty |
 | FR-007 | The table in [data model](data-model.md#delegation), with checked exact products |
 | FR-008 | A permit already charges every mandate of its chain; each mandate's window is judged on its own history |
 | FR-009 | Every line is judged as today, in canonical order, hops from the root. Reasons are those of the [contract](contracts/README.md#refusals); lifetime reasons keep their bytes |
@@ -102,27 +104,36 @@ Each finished group is committed, so that an attempt that ends at its time limit
 
 ### Sentences and comments that become false
 
-Searched at the base: `ARCHITECTURE.md`, `README.md`, `docs/security-model.md`, `docs/status.md`, `docs/house-rules.md`, `docs/reference/*.md`, `docs/guides/*.md`, `plugins/*/*.md`, `specs/architecture.md`, `specs/grammar.ebnf` and the comments of every `crates/*/src/*.rs`, for quota, usage, limit, budget, counter, spent, used up, clock, decision time, replay and lifetime. Each row is false or incomplete once a window limit exists. `check-hf206-documents.py` requires each corrected sentence and the absence of each old one.
+**Search.** Run at the base over every tracked file of `README.md`, `ARCHITECTURE.md`, `docs/` (guides, references, the security model, status, house rules), `plugins/`, `specs/*.md`, `specs/grammar.ebnf`, and every comment block of `crates/*/src` and `crates/*/examples`, with the lines of a block joined so that a wrapped sentence matches. Terms: quota, usage, LIMIT, limit, budget, counter, count, prior, total, spent, used up, exhaust, lifetime, clock, decision time, replay. Records of past deliveries (`specs/NNN-*`, `docs/reference/*-delivery.md`), the papers, research evidence and backlog stories are not rewritten, and the two [stale documents](#stale-documents) are left alone. The [quickstart](quickstart.md#search-again) repeats the search on the delivered tree.
+
+A row is a sentence that is false once a window limit exists, or that says what a caller, a backend or a reader gets and leaves window usage out of it. `check-hf206-documents.py` holds every row, source comments included with their comment markers removed: it requires each correction, and the absence of the old sentence wherever the correction replaces it.
 
 | # | Where | Sentence now | Correction |
 | ---: | --- | --- | --- |
 | 1 | `specs/grammar.ebnf`, rule `quota` | Only the two lifetime forms | The rule of the [contract](contracts/README.md#signed-text), with the canonical constraints |
 | 2 | core `select.rs`, `SelectionInputs` | "A mandate without an entry counts as unused." | Unused for a lifetime limit; a window limit without supplied usage is refused |
-| 3 | `decision-receipts.md`, evidence framing | "For scope 20 in an existing usage row, a missing sum slot encodes the absent tag ... Both priors act as arithmetic zero." | Say that this is so for a lifetime limit. For a window limit the entry holds the window value, zero included, and the absent tag means unknown and refuses |
+| 3 | `decision-receipts.md`, evidence framing | "For scope 20 in an existing usage row, a missing sum slot encodes the absent tag ... Both priors act as arithmetic zero. Scope 18 depends on the separately observed call count" | Say that this is so for a lifetime limit. For a window limit the entry of scope 18 or 20 holds the window value, zero included, and the absent tag means unknown and refuses |
 | 4 | `decision-receipts.md`, recorded inputs | "the prior usage, with absent rows and sums kept absent" | Add the window usage, presence included |
 | 5 | `specs/architecture.md`, invariant 3 | "`child.limit <= parent.limit`, with runtime usage incremented atomically" | Each parent limit is implied by one child limit, by the delegation rule |
 | 6 | `specs/architecture.md`, invariant 1 | "and prior quota counts enter as pure arguments" | Counts and window usage |
 | 7 | `ARCHITECTURE.md`, `SqliteLedger` | "It loads persisted revocations and chain-wide quota usage, runs ..." | It also derives window usage from its receipts in the same transaction |
 | 8 | `cli.md`, skipped chains | "a quota is used up" | A limit is used up, or its usage in a window is unknown |
 | 9 | `cli.md`, refused requests | "or a counter of any candidate cannot be read" | Add that the history of a windowed mandate contradicts its counters or cannot be decoded |
-| 10 | `security-model.md`, host inputs | "Whoever controls one of them can make an earlier chain ineligible." | Whoever controls the time can also make a full window free again |
-| 11 | ledger `lib.rs`, `ReceiptLedger` contract | "`evaluate_and_record` atomically loads prior quotas, evaluates via ..." | Add the duty to derive window usage in the deciding transaction or to supply none |
-| 12 | ledger `lib.rs`, `evaluate_and_record_with_revocations` | "loads prior quotas, merges `extra_revocations`" | Loads counters and window usage |
-| 13 | ledger `select.rs`, `SelectionLedger` contract | "read the usage of every mandate of every candidate" | Lifetime and window usage, under the same duty |
+| 10 | `security-model.md`, host inputs | "Whoever controls one of them can make an earlier chain ineligible." | Add that whoever controls the time can also make a full window free again |
+| 11 | `security-model.md`, skip rule | "an unreadable counter or a failed write refuses the whole request" | Add the history of a windowed mandate that contradicts its counters or cannot be decoded |
+| 12 | ledger `lib.rs`, `ReceiptLedger` contract | "`evaluate_and_record` atomically loads prior quotas, evaluates via ..." | Add the duty to derive window usage in the deciding transaction or to supply none |
+| 13 | ledger `lib.rs`, `evaluate_and_record_with_revocations` | "loads prior quotas, merges `extra_revocations`" | Loads counters and window usage |
+| 14 | ledger `sqlite.rs`, `evaluate_and_record` | "Atomically loads prior quotas, evaluates `chain` via ..." | Loads counters and window usage |
+| 15 | ledger `sqlite.rs`, `evaluate_and_record_with_revocations` | "loads prior quotas, evaluates `chain` via" | Loads counters and window usage |
+| 16 | ledger `select.rs`, `SelectionLedger` contract | "read the usage of every mandate of every candidate" | Lifetime and window usage, under the same duty |
+| 17 | core `gate.rs`, `MandateUsage` and its setters and getters | "Prior quota consumption recorded for a single mandate.", "Records prior call count", "Records prior sum consumption", "Returns prior calls consumed", "Returns prior sum consumed" | Each says lifetime: none of them holds or returns window usage |
+| 18 | pep `select.rs`, `authorize_candidates` | "Whoever controls one of them can make an earlier chain ineligible, and the next one is then charged." | Add that whoever controls the clock can also make a full window free again |
 
-The specification's link `write.rs#L48-L260` in `specs/architecture.md` is rechecked against the moved lines. `README.md`, the guides, `trust-policy.md` and the installed harness guidance hold no false sentence: quotas are still counted per mandate, delegation still does not reset them, and their `LIMIT 5 calls` examples keep their meaning. Records of past deliveries and the papers are not rewritten.
+The specification's link `write.rs#L48-L260` in `specs/architecture.md` is rechecked against the moved lines.
 
-**New statements that FR-014 requires** go to `docs/reference/windowed-limits.md`: spelling; sliding window, closed edge, counted time and the boundary example; both clock guarantees, the excess, every clock row and who controls `--now`; that a window limit alone bounds no total; delegation; refusal order; carried history and contradictions; that a summed amount is published in the receipt; how decision work grows and what a busy ledger does. `cli.md`, `decision-receipts.md`, `embedding-facts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md` link to it, each with the one fact its reader needs; `security-model.md` also lists the clock, the unverified read of stored receipts and the growth of work as limits.
+**Examined and kept**, because each stays true: "equal-or-tighter quotas" (`ARCHITECTURE.md`, `security-model.md`); "True prior consumption of every mandate of the chain" (core `gate/profiled.rs`, pep `facts.rs`) and "true prior usage" (`embedding-facts.md`), since window usage is part of it and `check-hf202-documents.py` holds the guide's sentence; "resets every quota counter" and "has the older quota counters" (`cli.md`), since receipts go with the counters; "quota verification" of `audit` (`cli.md`), which reconciles counters and never judged a limit; "Delegating doesn't reset the budget" (`README.md`); "Quotas follow the grant, not the tenant" (`trust-policy.md`); "Quotas are counted per mandate ID" (`domain-profiles.md`); and every `LIMIT 5 calls` example of the guides and installed harness guidance, which keeps its meaning.
+
+**New statements that FR-014 requires** go to `docs/reference/windowed-limits.md`: spelling; sliding window, closed edge, counted time and the boundary example; both clock guarantees, the excess, every clock row and who controls `--now`; that a window limit alone bounds no total; delegation; refusal order; carried history and contradictions; that a summed amount is published in the receipt; how decision work grows and what a busy ledger does. `cli.md`, `decision-receipts.md`, `embedding-facts.md`, `security-model.md`, `status.md`, `ARCHITECTURE.md` link to it, each with the one fact its reader needs: `cli.md` that `audit` judges no limit; `embedding-facts.md` that window usage is computed for a time no later than the decision; `security-model.md` also lists the clock, the unverified read of stored receipts and the growth of work as limits.
 
 ### Recheck list
 
@@ -131,8 +142,9 @@ The spec's [table](spec.md#integration-rechecks) applies. The concrete places on
 | Story | Recheck |
 | --- | --- |
 | HF-203 | `ledger/src/write.rs`: the call after `load_quota_snapshot`. Its `write_resource.rs` must call the same derivation, with the decision time it reads inside the transaction, which means loading usage after the clock. Its `append_and_charge` and record split must not offer a path that charges without the gate's window check. `gate/resource.rs` passes `QuotaSnapshot` through; its returned prior usage must include `windows`. Core `gate.rs` and `evaluation.rs` merge. Its documents must not call quotas lifetime only |
-| HF-212 | `pep/src/record/codec.rs` builds `MandateUsage` and `QuotaSnapshot` as literals, and `ledger/src/replay_read.rs` builds `QuotaSnapshot`: both stop building. `pep/src/replay` matches `Quota` without a wildcard in `reads_carried_sum`. Until its record carries window usage, or it recomputes it with `WindowTally`, a windowed decision is incomplete and never reproduced. Recheck `engine.rs`, ledger `lib.rs`, `write.rs` and the record path |
+| HF-212 | `pep/src/record/codec.rs` builds `MandateUsage` and `QuotaSnapshot` as literals, and `pep/src/capture.rs` and `ledger/src/replay_read.rs` build `QuotaSnapshot`: all three stop building. `pep/src/replay` matches `Quota` without a wildcard in `reads_carried_sum`. Until its record carries window usage, or it recomputes it with `WindowTally`, a windowed decision is incomplete and never reproduced. Recheck `engine.rs`, ledger `lib.rs`, `write.rs` and the record path |
 | HF-207 | The lookup of an operation identity goes before `load_quota_snapshot` and the derivation, in `write.rs` and `write_select.rs`. A returned permit appends nothing, uses no slot and is not judged again |
+| HF-203, HF-212 (both) | On the merged tree, compile all targets: any further exhaustive `Quota` match, test oracles included, needs the two arms |
 | HF-911 | No prompt code or statement changes here. Run the approver test of this story on the merged tree |
 | HF-208 | A recheck during a wait must not charge |
 | HF-210 | A profiled grant still needs an enforcement point that accepts it |
@@ -175,7 +187,7 @@ Commands are in the [quickstart](quickstart.md). Tests use fixed clocks and synt
 | SC-003 | `hf206_closed_edge` for calls and sums at 1 s and 366 d; `hf206_generated_sequences_keep_every_window` (a fixed generator, an independent count) | `>=` to `>`; drop the counted time |
 | SC-004 | `hf206_clock_rows`, `hf206_two_backwards_examples`, `hf206_far_ahead_permit_locks_then_leaves`, `hf206_offset_writers` in ledger `window_limit_tests` | Count by the permit's own time; count only charges up to the request's time |
 | SC-005 | `hf206_reads_history_after_taking_the_lock`; `hf206_concurrent_last_slot`, `hf206_siblings_share_one_slot` (two connections, a barrier); `hf206_every_write_path_agrees`, `hf206_reopened_ledger_refuses`, `hf206_layout_and_frame_unchanged` | Derive before the transaction; remove the call from `write_select.rs` |
-| SC-006 | `hf206_carried_mandate_is_unknown`, `hf206_gate_refuses_unsupplied_usage`, `hf206_contradicting_history_is_an_error` (count, total, missing charge, undecodable frame) | The `carried_calls` filter; read a missing entry as zero; each comparison |
+| SC-006 | `hf206_carried_mandate_is_unknown`, `hf206_gate_refuses_unsupplied_usage`, `hf206_contradicting_history_is_an_error` (count, total, missing charge, undecodable frame); `hf206_unlinked_chain_records_the_gate_denial` in ledger `window_tests` (a second windowed mandate that does not link, with history under its real parent, gets the pure gate's denial and no error; with that history contradicted, the typed error) | The `carried_calls` filter; read a missing entry as zero; each comparison; make only the first tracked mandate a head |
 | SC-007 | `hf206_delegation_rows`, `hf206_delegation_equals_exhaustive_search` in core `window_delegation_tests`; `hf206_full_ancestor_refuses_child` | The `+ 1` of `k`; accept a window child under a lifetime parent; accept an unrepresentable product |
 | SC-008 | `hf206_combined_limits_report_the_first_failure`; `hf206_lifetime_values_are_the_bases` in core `hf206_lifetime_vector_tests` | Sort window lines before lifetime lines; add the length suffix to a lifetime reason |
 | SC-009 | `hf206_replay_reproduces_every_frame` in ledger `window_limit_tests`; `hf206_window_usage_changes_the_digest` in core | Observe an absent value for a window entry |
@@ -183,6 +195,6 @@ Commands are in the [quickstart](quickstart.md). Tests use fixed clocks and synt
 | SC-011 | `hf206_no_window_reads_no_history`, `hf206_one_pass_decodes_only_naming_receipts` (test counters) in ledger `window_tests`; `hf206_decision_cost` in `window_cost_tests` records times | The early return; the `instr` filter |
 | SC-012 | `check-hf206-documents.py` and its `--self-test` | Each required statement in turn; restore an old sentence |
 | SC-013 | The gates, coverage and guard trials of the quickstart | Not a guard: the recorded commands and results |
-| SC-014 | `hf206_fmt_sign_verify_check_audit` (CLI), `hf206_approver_signs_the_canonical_window`, `hf206_mcp_enforces_and_lists_as_before`, `hf206_exec_enforces`, `hf206_http_enforces`, `hf206_profile_checks_windowed_sum_unit` (core, also a profiled decision) | `sum_key` ignores `WindowSum`; remove the derivation call, so that the first call of each proxy is refused |
+| SC-014 | `hf206_fmt_sign_verify_check_audit` (CLI, with `check --chain` of an unlinked windowed pair recording its denial), `hf206_approver_signs_the_canonical_window`, `hf206_mcp_enforces_and_lists_as_before`, `hf206_exec_enforces`, `hf206_http_enforces`, `hf206_profile_checks_windowed_sum_unit` (core, also a profiled decision) | `sum_key` ignores `WindowSum`; remove the derivation call, so that the first call of each proxy is refused |
 
 Measurable checks beside the tests: `git diff` of `Cargo.toml`, `Cargo.lock` and the frozen fixtures against the base is empty; the earlier document checks still pass; `cargo check` of core without default features passes; each production file stays within 800 lines.

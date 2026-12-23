@@ -70,6 +70,18 @@ done
 
 The test builds a ledger of `n` receipts, a stated share of them under a windowed mandate, and times one decision with a window limit and one without on the same file. It asserts verdicts and read counts and never a time. State in `docs/reference/windowed-limits.md` how the two times grew, and how close the largest comes to the 5 second lock wait.
 
+## Search again
+
+The [plan's table](plan.md#sentences-and-comments-that-become-false) was built at the base. Repeat the search on the delivered tree, judge every hit that the change added or left, and record a new row in the delivery record with its correction. A hit is a candidate and not a failure.
+
+```bash
+set -eu
+git grep -n -i -E 'quota|usage|limit|budget|counter|prior|spent|used up|exhaust|lifetime|clock|decision time|replay' -- \
+    README.md ARCHITECTURE.md docs plugins 'specs/*.md' specs/grammar.ebnf \
+    'crates/*/src' 'crates/*/examples' \
+    ':!specs/[0-9]*' ':!docs/paper*' ':!docs/research' ':!docs/reference/*-delivery.md'
+```
+
 ## Expected results
 
 Every command exits 0. A draft with `in any 60 minutes` signs as `in any 1 hour`. Under `5 calls in any 1 hour`, five permits at 10:00:00 refuse a request at 11:00:00 and permit one at 11:00:01. Base programs refuse every windowed text and accept the ledger. A decision over chains with no window limit reads no receipt history. `scripts/check-review-packet.py` is expected to fail for core `lib.rs` and `gate.rs`; the packet is not edited.

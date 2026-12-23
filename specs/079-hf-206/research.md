@@ -49,6 +49,8 @@ The smallest change would count in the ledger alone: select the permits by time 
 | Stop the pass at the first old time | Needs decision times that rise with ledger position, so it must refuse an earlier time; honest callers that waited for the lock are refused, and nothing checks the result against the counters | FR-004 forbids that refusal |
 | Stop once `quota_calls` permits are found | Shorter for a young grant | An added receipt beyond the counter goes unseen, and a long-unused grant still costs a long pass |
 | A cache in the process | No help for `check`, which runs once | A second source of truth, against FR-005 |
+| One filter condition for each chain, its first windowed mandate | One condition less to choose | A single chain need not be linked, so a second windowed mandate's history can be missed and reported as a contradiction |
+| Read no history for an unlinked chain | One condition always | A contradiction on such a request would be recorded as a denial and not raised, against the spec's failure cases; counters raise it today |
 | Count with each permit's own time | Keeps a mistyped far-future permit from using up a limit | Lets one extra bound through after a clock goes back |
 | Refuse a decision time earlier than the newest charge | Simple to explain | Refuses honest callers and does not stop a jump forward |
 
