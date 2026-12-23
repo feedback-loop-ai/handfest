@@ -1,6 +1,6 @@
 # Handfest product brief
 
-**Edition 2.** Product claims were checked against main revision `65d1e29ea7f966fb368411a5f3f1c38cc18cb41a`, the evidence revision. The edition number is independent of crate versions and release tags.
+**Edition 2.** Product claims were checked against the evidence revision. It is a commit of the HF-110 delivery, and a merge commit makes it main revision `ef40b0820e05ea21e29ae202374a70e7125e1d50`. The edition number is independent of crate versions and release tags.
 
 Handfest lets a principal sign a bounded permission for an AI agent and checks each request routed through it against that permission before the request reaches a tool. This brief says what works at the evidence revision, what you have to trust, what is missing and what is planned.
 

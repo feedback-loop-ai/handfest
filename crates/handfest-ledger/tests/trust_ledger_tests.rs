@@ -928,6 +928,26 @@ fn hf108_batch_checkpoint_due() {
     assert_checkpoints_due(BATCH, [0, 1]);
 }
 
+/// Without a log file the ledger itself keeps the checkpoint of an admitted permit. The next write
+/// and the audit need it.
+#[test]
+fn in_memory_checkpoint_of_an_admitted_permit_is_kept() {
+    let witness = common::MockWitness::default();
+    let mut ledger = AnchoredLedger::new(
+        SqliteLedger::open_in_memory().unwrap(),
+        witness.clone(),
+        WitnessPolicy::SyncStrict,
+    )
+    .unwrap();
+    for count in 1..=2 {
+        let ruling = common::rule_for_owner(&mut ledger, 60, common::ROOT).unwrap();
+        assert_eq!((ruling.verdict, ruling.denial), (Verdict::Permit, None));
+        assert_eq!(witness.calls(), count);
+        assert_eq!(ledger.checkpoint_count().unwrap(), count);
+        assert_eq!(ledger.verify_witness_checkpoints().unwrap(), count);
+    }
+}
+
 #[test]
 fn hf108_admitted_request_is_recorded_as_without_a_policy() {
     for route in EVERY_ROUTE {

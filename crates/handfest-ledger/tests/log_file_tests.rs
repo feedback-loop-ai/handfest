@@ -19,8 +19,8 @@ use handfest_ledger::{
 };
 
 use common::{
-    copy_fixture, each_write, every_second, file_digest, permit, published_copies, revoke, Site,
-    UnverifiedStandIn,
+    copy_fixture, each_write, every_second, file_digest, permit, published_copies, revoke,
+    rule_for_owner, Site, UnverifiedStandIn, ROOT,
 };
 
 /// Requires a filesystem on which the limits of these cases are the real ones.
@@ -76,6 +76,7 @@ fn one_byte_longer_refuses_before_commit() {
             let before = site.state();
             for result in [
                 permit(&mut site.writer(policy), 1).map(|_| ()),
+                rule_for_owner(&mut site.writer(policy), 1, ROOT).map(|_| ()),
                 revoke(&mut site.writer(policy), "first").map(|_| ()),
             ] {
                 assert!(
