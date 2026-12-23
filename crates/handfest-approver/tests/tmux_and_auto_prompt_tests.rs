@@ -446,19 +446,18 @@ fn tmux_internal_popup_binary_rejects_nul_and_missing_display() {
                 if remove_display {
                     fs::remove_file(args[sep + 4]).expect("remove display file");
                 }
-                let mut child = Command::new(args[sep + 1])
+                // The whole reply waits in the pipe before the popup starts, because a
+                // popup without its display file may exit before it reads anything.
+                let (reply_reader, mut reply_writer) = std::io::pipe().expect("reply pipe");
+                reply_writer.write_all(stdin_bytes).expect("preload stdin");
+                drop(reply_writer);
+                let child = Command::new(args[sep + 1])
                     .args(&args[sep + 2..])
-                    .stdin(Stdio::piped())
+                    .stdin(reply_reader)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
                     .expect("spawn handfest-approver --internal-popup-prompt");
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(stdin_bytes)
-                    .expect("write stdin");
                 let out = child.wait_with_output().expect("wait internal popup");
                 if remove_display {
                     assert!(
