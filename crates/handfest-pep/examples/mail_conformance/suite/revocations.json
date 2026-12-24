@@ -1,22 +1,22 @@
 {
   "alpha-root-later": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTARGET mandate sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nEFFECTIVE 2026-11-25T09:47:10Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:aa9d0c14799446fc1e9cc0fdca58e368805c7db21cc7671b6dcff0c7c21cb2ee)\nTARGET mandate sha256:b315b2b5832cd3570667465d800e07866a3ac8724a94464ac7c2ae3fd0714a49\nEFFECTIVE 2026-11-25T09:47:10Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
+    "signer_key": "ed25519:aa9d0c14799446fc1e9cc0fdca58e368805c7db21cc7671b6dcff0c7c21cb2ee",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "3dd1ff02ec4f71bd324107bf7065901a3d8767d4eb32138cb6baacc8887ece892f9a464623343a056c07dee70dea43dd520a5e8601d8bce2d35658e5cb9d470c"
+    "signature_hex": "5f6199339e2de6d39da6d92beb85a8a9976327c645398473c2a1649c1b678d4ae0baa3766ece2ebdc879cfe40411968dcf768501c0fe116a50683ad7f4f1c300"
   },
   "alpha-root-now": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c)\nTARGET mandate sha256:7ff0dece8c3f55c71e1ac251f2b440febf435d6b08d040c727d44aa244dcd3df\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:aa9d0c14799446fc1e9cc0fdca58e368805c7db21cc7671b6dcff0c7c21cb2ee)\nTARGET mandate sha256:b315b2b5832cd3570667465d800e07866a3ac8724a94464ac7c2ae3fd0714a49\nEFFECTIVE 2026-11-25T09:46:40Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:a5943bf3f769fd22ed1c5bb4883b33f7174019b5735be6a2acc284c30ecc582c",
+    "signer_key": "ed25519:aa9d0c14799446fc1e9cc0fdca58e368805c7db21cc7671b6dcff0c7c21cb2ee",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "8b1137d7ebb9358c7e9f02af082a1dde2ff6e8d8c4b66842a182c97f17329fa2028c4bd8d43ea755beaadf80795a0e02396ea801e51e28aa2821afce33a3600b"
+    "signature_hex": "c9b2488f03c052ff86de97f89fb6cf66acb0cb25c3799ba60814a8a195970833c83f9353b8822af7fd4a4d8d5ccc08cc401383a5a36c9ba5175f3c2988ebc700"
   }
 }

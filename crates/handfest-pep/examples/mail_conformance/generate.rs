@@ -128,11 +128,18 @@ fn grants() -> Vec<Grant> {
             Parent("narrow-root"),
             reads("mail.code.read, mail.headers.read"),
         ),
+        ("narrow-widened-list", Parent("narrow-root"), lists(code)),
         ("alpha-code-short", Parent("alpha-root"), reads(code)),
+        ("alpha-code-list-short", Parent("alpha-root"), lists(code)),
         (
             "alpha-code-one",
             Parent("alpha-root"),
             format!("{}\nLIMIT 1 call", reads(code)),
+        ),
+        (
+            "alpha-code-list-one",
+            Parent("alpha-root"),
+            format!("{}\nLIMIT 1 call", lists(code)),
         ),
         (
             "alpha-code-two",
@@ -146,7 +153,7 @@ fn grants() -> Vec<Grant> {
             name,
             from,
             terms,
-            valid_until: if name == "alpha-code-short" {
+            valid_until: if name.ends_with("-short") {
                 START + 30
             } else {
                 VALID_UNTIL

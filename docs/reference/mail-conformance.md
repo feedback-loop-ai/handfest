@@ -121,7 +121,7 @@ A point that is never reached, a skipped case or step, and an operation that a t
 | Group | Shows | Cases |
 | --- | --- | --- |
 | Parts | Each part under a grant for that part, and the other parts refused | `read.code`, `read.headers`, `read.body`, `read.preview`, `read.code-only`, `read.headers-only`, `read.body-only` |
-| Denials | Each beside a permitted control that differs in one respect | `deny.root-unowned`, `deny.root-other-owner`, `deny.actor`, `deny.mailbox`, `deny.widened-child`, `deny.envelope`, `deny.revoked`, `deny.expired`, `deny.calls`, `deny.ledger-fault` |
+| Denials | Each beside a permitted control that differs in one respect. `deny.root-unowned` to `deny.expired` in the order here deny a read, a list, a search, a wait and a subscription | `deny.root-unowned`, `deny.root-other-owner`, `deny.actor`, `deny.mailbox`, `deny.widened-child`, `deny.envelope`, `deny.revoked`, `deny.expired`, `deny.calls`, `deny.ledger-fault` |
 | Codes | What is no code, and the bounds of its length | `code.none`, `code.bounds`, `code.form` |
 | Lists and searches | Fields, pages, cursors, bounds, and a search for a hidden text | `list.code-only`, `list.headers`, `list.headers-only`, `list.body-only`, `list.other-field`, `list.other-folder`, `list.pages`, `list.cursor-foreign`, `list.bounds`, `list.unknown-folder`, `search.code`, `search.hidden-text`, `search.other-parts` |
 | Paired mailboxes | Two worlds with equal codes and facts and different hidden content, which must give equal bytes | `paired.reads.a`, `paired.reads.b`, `paired.lists.a`, `paired.lists.b`, `paired.waits.a`, `paired.waits.b` |

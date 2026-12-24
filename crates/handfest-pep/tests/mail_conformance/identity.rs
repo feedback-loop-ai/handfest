@@ -253,7 +253,7 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.names", 25, "bad_request", bad),
         ("id.alias", 5, unresolved, REFUSED),
         ("id.unknown", 4, unresolved, REFUSED),
-        ("id.other-tenant", 5, unresolved, REFUSED),
+        ("id.other-tenant", 9, unresolved, REFUSED),
     ] {
         for run in both(id) {
             assert_eq!(run.steps.len(), steps, "{id}");
@@ -266,8 +266,8 @@ fn accepted_spellings_decide_once_and_others_never() {
     // A grant that writes the address, or another spelling of the ID, permits nothing.
     for (id, denied) in [
         ("id.idn-ascii", 0..4),
-        ("id.grant-address", 1..2),
-        ("id.grant-other-id", 1..2),
+        ("id.grant-address", 2..7),
+        ("id.grant-other-id", 2..7),
     ] {
         for run in both(id) {
             assert_eq!(run.steps.len(), denied.end);

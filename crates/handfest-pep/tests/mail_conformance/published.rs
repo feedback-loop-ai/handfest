@@ -147,7 +147,7 @@ fn verify_all(dir: &Path) {
         assert_eq!(signer.to_string(), revocation.signer_key, "{name}");
         assert!(named.contains(&signer.to_string()), "{name}");
     }
-    assert_eq!((keys.len(), grants.len(), revocations.len()), (7, 20, 2));
+    assert_eq!((keys.len(), grants.len(), revocations.len()), (7, 23, 2));
 }
 
 /// What the page must say beside the cases, in words that it holds.

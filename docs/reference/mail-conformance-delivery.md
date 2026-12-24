@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Four independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd` and `359e8f84`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Six independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea` and `4a0c1324`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -252,12 +252,13 @@ Four independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68f
 | No wait, but only a subscription, was shown to stay after a withheld event | `wait.withheld` |
 | A list of references alone was asked without a term only, and the greatest lengths of an address were in no case | `list.code-only` and `id.lengths` |
 | **Only the grant for codes was asked for other parts in a list, a search, a wait and a subscription**, so a server that showed bodies or previews to a caller of headers passed | Every grant for one part now asks for each other part in every operation: `list.headers-only`, `list.body-only`, `wait.other-part` and new steps in `search.hidden-text`. The set of keys and grants is new, with one more grant, `alpha-body-list` |
+| **No list and no search was asked under authority that had ended or was never held**, so a server whose lists read a stopped clock passed | Every such denial, and the two grants that name the mailbox in another way, now also ask for a list, a search, a wait and a subscription, beside a permitted list. `deny.calls` adds the list and the search only: the wait gate accepts a registration under a used-up call limit and refuses its events. The set of keys and grants is new again, with three more grants for lists: one with a window, one with a limit of one call and a widened child |
 | No page said what happens to a wait on a folder that no mailbox has | The format page, and `wait.unknown-folder` |
 | The fixture listed the words of the parts twice | `Part::named` is their one home |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 120 cases with 671 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 120 cases with 731 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
