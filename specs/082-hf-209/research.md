@@ -11,7 +11,7 @@ Inside it:
 * **Adapters are pure functions.** An adapter that never receives the server cannot reach a message or decide. The `Adapter` trait with `parse` and `frame` over the closed types, `frame` writing replies and pushes by their `Channel`, is the one seam, so a third adapter is one file and one `Client`.
 * **The runner is in the example,** so that `cargo run` shows the table on both adapters and the tests include the same code.
 * **The oracle writes wire forms itself.** Comparing bytes needs no decoder that could forgive an added member.
-* **Notices are the core's,** not the wait gate's: the gate reports an ending at once, and the server chooses when to speak.
+* **Notices are the core's,** not the wait gate's: the gate reports an ending at once, and the server chooses when to speak, by a measure that a clock set back cannot hasten.
 * **Fixture keys are random and dropped.** Signatures stay checkable from the public keys, and nobody can sign more with a published key. A new fixture means a new set and a new version, which the specification asks for anyway.
 
 ## Alternatives
@@ -31,6 +31,9 @@ Inside it:
 | Hidden values stated in the table | Let the runner work them out from the grants | A second reading of the grants in the oracle, which could be wrong as the server is | Less to write |
 | Parts of a fixture message share no value | Put each code into its subject and body, as real mail does | The search could not tell a permitted text from a leaked code | Shows on the fixture that a headers or body grant discloses such a code |
 | Random fixture keys | Fixed seeds in the source, as the other examples have | A published key invites reuse, which the specification rejects for publication | Byte-for-byte regeneration |
+| A clock that reads below its registration reading counts as zero for a notice | The wait gate's measure, under which such a clock is over every bound | It sends the notice at the tick after the clock is set back, before the lifetime has passed, which FR-015 forbids | One measure in gate and server |
+| The same | The monotonic clock alone | A monotonic clock can stand still while the host is suspended, so a notice could wait long after the gate ended the registration | A set wall clock never moves a notice |
+| A test cancels inside `send` and reads `use_may_be_running` | Only hold the pushes until every registration was offered the event | A push written just after its own use gives the same bytes, so the rule that nothing is queued would rest on reading the source | No method for the canceller |
 | Silence on a ledger failure in a delivery | Send the fixed fault | It tells the subscriber that a matching message arrived | The caller learns of a broken server at once |
 | No REST query | Query parameters with percent-decoding | A second decoding step beside the identity rule | Looks like common REST lists |
 | Folders fixed | Folders made on demand | A list of a mistyped folder would look empty and be charged | No folder set to publish |

@@ -75,25 +75,29 @@ The search takes every window of six bytes of a marker, or the whole marker wher
 | --- | --- | --- |
 | Messages | by resource ID: sender, recipient, subject, date, body, stored code, DMARC result | Immutable once arrived, so a view is one version. An ID is never used again |
 | Code | derived | Served only if 4 to 12 ASCII letters and digits, else no code |
-| Fact faults | resource ID, field, one of `missing`, `unknown`, `unverified`, `stale` (read 30 seconds ago), `producer`, `other-message` | Set and cleared by steps |
-| Registrations | handle, wait gate ID, caller, mailbox, folder, part, `wait` or `subscribe`, deadline on both clocks, ended | Removed when a wait is used or its notice is sent. The order of handles is the order of offering and of notices |
+| Fact faults | resource ID, field, one of `missing`, `unknown`, `unverified`, `producer`, `other-message`, or a read time `{"read_seconds_ago":N}` | Set and cleared by steps, also before the message arrives. A read 30 seconds ago is the sixth fault, `stale`; one 29 seconds ago is the accepted control |
+| Registrations | handle, wait gate ID, caller, mailbox, folder, part, `wait` or `subscribe`, both clocks as read when it opened, ended | Removed when a wait is used or its notice is sent. The order of handles is the order of offering and of notices |
 | Operator's notes | left-out rows with `RowCause`, opened messages, endings with cause, ledger faults | Never reach an adapter |
 
-**The transitions of a registration.** Not opened: `Refused`, or `Unavailable` on a ledger failure, and no entry. Open: ended by a refusal at a delivery or a check, by lifetime or by a clock that went back, with no byte. Open or ended: notice at the first tick at or after the deadline, then removed. Open wait after a `Used` delivery: cancelled and removed.
+In the runner, which stands for the connection layer, the request ID of each waiting handle is kept, because the adapters keep nothing.
 
-**Clock and hooks.** A shared controlled wall clock in whole seconds and a monotonic clock. Three hooks: the server calls one on each observation; a step "during commit" arms the clock so that its next monotonic reading after an observation, which is the one inside the committing transaction, is followed by the advance; the outlet is the use. The runner records a revocation through a ledger handle of its own.
+**The transitions of a registration.** Not opened: `Refused`, or `Unavailable` on a ledger failure, and no entry. Open: ended by a refusal at a delivery or a check, by lifetime or by a clock that went back, with no byte. Open or ended: notice at the first tick at which it is due, then removed. Open wait after a `Used` delivery: cancelled and removed.
+
+**When a notice is due.** For each clock, take the reading at the tick less the reading at which the registration opened, and count it as zero where it is negative or cannot be computed. The notice is due when the greater of the two is at least `max_lifetime_seconds`. This is not the wait gate's own measure, which counts such a clock as over every bound and so would send the notice at the tick after a clock was set back. A clock that goes back can delay a notice and never hastens one. Where both read below the registration's readings, nothing has elapsed until one of them has passed its own reading by the lifetime. A wall clock set forward makes the notice due, as it ends the registration in the gate.
+
+**Clock and hooks.** A shared controlled wall clock in whole seconds and a monotonic clock. Three hooks: the server calls one on each observation (the resource gate and the wait gate ask the view on every decision that opens it, with an empty field list where the grants need no fact; the list gate asks a row only where a fact is needed); a step "during commit" arms the clock so that its next monotonic reading after an observation, which is the one inside the committing transaction, is followed by the advance; the outlet is the use. The runner records a revocation through a ledger handle of its own.
 
 **Blinding and cursor key.** Both come from a counter and a constant of the run, so that two runs seal equal bytes. A real server draws them unpredictably.
 
 ## The case table
 
-`suite/cases.json`. Every object refuses unknown members, and a reader refuses another `version`.
+`suite/cases.json`. Every object of a published file refuses unknown and repeated members, the names in a map of keys, grants or sessions included, and a reader refuses another `version`.
 
 | Member | Content |
 | --- | --- |
 | `version` | `handfest.mail-conformance/v1` |
 | `profile` | `id`, `sha256` |
-| `start` | `time` 1795600000, `max_open` 3, `max_open_per_caller` 2, `max_lifetime_seconds` 60, `max_revocation_age_seconds` 1 |
+| `start` | `time` 1795600000 (the wall clock), `monotonic_seconds` 1000 (the monotonic clock), `max_open` 3, `max_open_per_caller` 2, `max_lifetime_seconds` 60, `max_revocation_age_seconds` 1 |
 | `sessions` | name to `key`, `tenant`, `grants` (names), optional `damaged` (names among them) and `sees` |
 | `cases` | `id`, `world`, optional `same_replies_as` and `unseen`, `steps` |
 
@@ -106,7 +110,7 @@ A step has exactly one action, an optional `during` (`point`: `observation`, `co
 | `tick` | none |
 | `advance` | `wall_seconds`, `monotonic_nanos`; either may be negative |
 | `revoke` | a revocation name |
-| `fault`, `clear_fault` | a message's fact and fault |
+| `fault`, `clear_fault` | a message's fact and, for `fault`, one [fault or read time](#state-and-constraints) |
 | `load` | a name of `refused_directories`, with the expected refusal |
 
 | Expectation | Content |
@@ -138,7 +142,7 @@ The reader of the table refuses `/` and `?` in an `address`, `folder` or `messag
 
 An adapter answers each with its `bad_request`, and the core records it. A tamper that a client cannot write for its transport is `Unsupported`, which fails the run.
 
-**Exact:** all of the above. **By relation:** each receipt's hash is recomputed from it and its previous hash is that of the receipt before; its evidence digest is present exactly where `evaluated`; a cursor is opaque; a reason's `{mandate:N}`, `{revocation:N}`, `{key:N}` and `{policy}` stand for the IDs and the digest of the published files.
+**Exact:** all of the above. **By relation:** each receipt's hash is recomputed from it and its previous hash is that of the receipt before; its evidence digest is present exactly where `evaluated`; a cursor is opaque and present exactly where `next` is true: the repository's runner takes it from the core's reply, its client writes it into the expected bytes, the two adapters' cursors must be equal, and a later step hands it back; a reason's `{mandate:N}`, `{revocation:N}`, `{key:N}` and `{policy}` stand for the IDs and the digest of the published files.
 
 **The version's digest.** A test pins, for `handfest.mail-conformance/v1`, the SHA-256 over the sorted names and SHA-256 values of the seven files of `suite/`. A changed file fails it until the version and the pin change together.
 
@@ -154,9 +158,18 @@ The IDs below are the planned table. The pages name them, and a missing one fail
 | Lists | `list.code-only`, `list.headers`, `list.other-field`, `list.pages`, `list.cursor-foreign`, `list.bounds`, `list.unknown-folder`, `search.code`, `search.hidden-text` |
 | Paired | `paired.reads.a`, `paired.reads.b`, `paired.lists.a`, `paired.lists.b`, `paired.waits.a`, `paired.waits.b` |
 | Identity | `id.domain-case`, `id.local-case`, `id.subaddress`, `id.trailing-dot`, `id.blank`, `id.percent`, `id.literal`, `id.quoted`, `id.unicode`, `id.idn-ascii`, `id.alias`, `id.unknown`, `id.other-tenant`, `id.names`, `id.grant-address`, `id.grant-other-id`, `id.directory` |
-| Facts | `fact.F.read`, `fact.F.list`, `fact.F.wait` for each `F` of `missing`, `unknown`, `unverified`, `stale`, `producer`, `other-message`, `condition`; `fact.fresh` (29 seconds) |
+| Facts | `fact.F.read`, `fact.F.list`, `fact.F.wait` for each `F` of `missing`, `unknown`, `unverified`, `stale`, `producer`, `other-message`, `condition`; `fact.fresh` (`read_seconds_ago` 29) |
 | Wire | `wire.unknown-member`, `wire.repeated-member`, `wire.array-shape`, `wire.unknown-operation`, `wire.states-caller`, `wire.states-tenant`, `wire.states-fact` |
-| Waits | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.calls.busy`, `notice.revoked.quiet`, `notice.revoked.busy`, `notice.expired.quiet`, `notice.expired.busy` |
+| Waits | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.calls.busy`, `notice.revoked.quiet`, `notice.revoked.busy`, `notice.expired.quiet`, `notice.expired.busy`, `notice.clock-back`, `notice.monotonic-back` |
+
+`revoke.use` opens two subscriptions for one folder and lets one message arrive: the revocation is recorded during the first use, so that the first push is shown and the second delivery is refused with its own record. A further message then finds the first subscription refused too.
+
+The two clock cases show [when a notice is due](#state-and-constraints). Each opens a subscription and expects, at the tick after the clock is set back, the ending `ClockWentBack` with no record and no reply.
+
+| Case | Set back | Then | Notice |
+| --- | --- | --- | --- |
+| `notice.clock-back` | `wall_seconds` -120 and `monotonic_nanos` -1,000,000,000 | the monotonic clock alone advances, first to 59 seconds past its reading at registration, then to 60 | none at the tick of the ending or at 59; at 60 |
+| `notice.monotonic-back` | `monotonic_nanos` -1,000,000,000 | the wall clock alone advances, first by 59 seconds, then by 1 | none at the tick of the ending or at 59; at 60 |
 
 `id.names` sends, in folders and message IDs, the refused forms that both transports can state. A read takes each of the message IDs: one with an upper-case letter, one with a blank, `*`, `a%2Fb` and 65 characters. A read, a list, a wait and a subscription take each of the folders: `Inbox`, `in box`, `inbox*`, `in%62ox` and 33 characters. Each gives `bad_request`, one record with the fixed words, no charge and no opened message.
 

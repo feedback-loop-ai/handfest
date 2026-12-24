@@ -6,9 +6,11 @@ Add one example to `handfest-pep`, `examples/mail_conformance`. It holds a synth
 
 No statement of this story says that Swarmail supports, has agreed or passes any of it. No Swarmail build was run or contacted.
 
-This phase has no Cargo toolchain, so nothing below is a build or test result. Source was read at `45bc33ed`, and the nine `check-hf*-documents.py` scripts passed there. No requirement defect was found. The design needs no operator decision under the commission's stop rule.
+This phase has no Cargo toolchain, so nothing below is a build or test result. Source was read at `45bc33ed` and again at `08acaa72`, and the nine `check-hf2*-documents.py` scripts passed at both. No requirement defect was found. The design needs no operator decision under the commission's stop rule.
 
-The analysis at `3934f940` returned six design findings. This revision corrects them: published grants all verify and the runner damages the presented one; a fourth tamper states an unknown operation; the adapter seam is `parse` and `frame` everywhere; IDs with `/` and `*` have named proofs; every fixture value carries a marker and the table states what each session sees; and each claim of SC-003 and SC-006 has a guard. The task list is to be regenerated from these files.
+The analysis at `3934f940` returned six design findings. This revision corrects them: published grants all verify and the runner damages the presented one; a fourth tamper states an unknown operation; the adapter seam is `parse` and `frame` everywhere; IDs with `/` and `*` have named proofs; every fixture value carries a marker and the table states what each session sees; and each claim of SC-003 and SC-006 has a guard.
+
+The analysis at `2c7d4d50` returned two more design findings. This revision corrects them: [the time of a notice](data-model.md#state-and-constraints) is defined for a clock that goes back, with two cases; and a test proves that a push is written inside the use. Rechecking the artifacts for this revision also found that no step could state a fact 29 seconds old, that the expected bytes of a page named no source for its cursor and that the diff command of the quickstart matched no library file. All three are corrected. The task list is to be regenerated from these files.
 
 ### Current behavior (existing files)
 
@@ -31,7 +33,7 @@ The specification's [clarifications](spec.md#clarifications) give the choices fo
 3. **Identity.** One module, `identity.rs`, is the only maker of a mailbox ID from an address. The core calls it for every operation, so both adapters get it. [Data](data-model.md#the-directory-and-the-identity-rule).
 4. **Adapters.** `rest.rs` and `mcp.rs` are stateless functions from wire bytes to `Option<Operation>` and from a `Reply` to wire bytes. They are never given the server, so they hold no state and no decision. [Interfaces](contracts/README.md#adapters).
 5. **Cases.** `suite/cases.json`, version `handfest.mail-conformance/v1`. [Data](data-model.md#the-case-table).
-6. **Facts.** The store's view states `message.from.domain` as `mail.store` and `message.auth.dmarc` as `mail.authenticator`, for the resource of the question. A fault step changes one of them in one of six ways.
+6. **Facts.** The store's view states `message.from.domain` as `mail.store` and `message.auth.dmarc` as `mail.authenticator`, for the resource of the question. A fault step changes one of them in one of five named ways, or states how long ago it was read, which gives the sixth fault, `stale`, and its accepted control.
 7. **Waits.** `events.rs` keeps, beside the wait gate, one entry for each registration: caller, watched folder, part, kind and the deadline for its notice. [Data](data-model.md#state-and-constraints).
 8. **Agreement.** The runner compares each adapter's bytes with the bytes that the table's expected reply must have, and then the two traces with each other: operations, replies, receipts, reasons, left-out rows, opened messages and endings.
 9. **Mapping.** `docs/reference/mail-conformance-mapping.md`, checked against the table. [Planned rows](data-model.md#the-mapping).
@@ -45,6 +47,7 @@ The specification leaves these to design. Each takes the safer side; [research](
 * **The REST routes use no query.** Lists, waits and subscriptions take a JSON body, so no percent-decoding exists anywhere. A path with a query is badly formed.
 * **A subscription or wait that opens sends nothing.** The closed set has no acknowledgement. The request is answered by its event, or by the notice that it ended.
 * **The server's folders are a fixed set.** A list of another folder is refused as unavailable. A registration on one opens and never gets an event, as the wait gate judges a registration without opening anything.
+* **A clock that goes back does not hasten a notice.** The gate ends every registration at once; the server still waits until the lifetime has passed on a clock that did not go back, or until a set-back clock has passed its registration reading by the lifetime.
 * **A published fixture key is drawn at random and never written.** `generate` signs a whole new set and drops the keys. The table names no key, so it holds for every set.
 * **A reason that quotes a generated ID is stated as a template,** such as `{mandate:alpha-code}`, which the runner fills from the published files.
 
@@ -75,7 +78,9 @@ The `suite/` files are published fixtures that `generate` and hand edits make an
 
 **The three gates** are `ResourceGate` for reads, `ListGate` for lists and searches and a `WaitGate` over its own `ResourceGate`, under one definition, one policy and one ledger file, each with its own handle and the revocation authenticator. The wait gate has `ServerRevocations::StoredOnly` and a maximum revocation age of one second.
 
-**Events.** `arrive` stores the message and, in registration order, offers it to each open registration of its folder whose part the message carries, each with `deliver`. The use calls `Outlet::send` with the reply, so the push is written inside the use and nothing is queued. After a `Used` outcome a wait is cancelled and forgotten. Endings are noted for the operator and send nothing. `tick` calls `check`, notes its endings and then sends `Ended` for each entry whose deadline is reached, by the gate's own measure: the greater elapsed time of two clocks. The core reads the clocks for a deadline after `register` has returned, so it is never earlier than the gate's.
+**Events.** `arrive` stores the message and, in registration order, offers it to each open registration of its folder whose part the message carries, each with `deliver`. The use calls `Outlet::send` with the reply, so the push is written inside the use and nothing is queued. After a `Used` outcome a wait is cancelled and forgotten. Endings are noted for the operator and send nothing. `tick` calls `check`, notes its endings and then sends `Ended` for each entry whose notice [is due](data-model.md#state-and-constraints): by the greater elapsed time of two clocks, a clock that reads below its registration reading counting as zero. The core reads those two readings after `register` has returned, so they are never earlier than the gate's.
+
+**Proof that nothing is queued.** `Canceller` reports `use_may_be_running` only from the last judgment until the delivery returns ([table](../../crates/handfest-pep/src/wait/table.rs)). `Server::canceller(handle)` gives an operator the canceller and the registration's ID, and a test's `Outlet` cancels its own registration while `send` runs: the answer must be true, for a wait and for a subscription. A push written after `deliver` returns gets false. The test alone calls this method, so the example target states the expected dead-code lint for it with its reason.
 
 **Errors.** `DirectoryError` (`DuplicateAddress`, `DuplicateMailbox`, `AddressForm`, `MailboxForm`), `FixtureError` (unreadable file, malformed member, unknown version, profile digest, signature, unknown name) and `RunError` (`Mismatch`, `Disagreement`, `Unsupported`, `NotRun`, setup). No error type holds message content.
 
@@ -134,6 +139,8 @@ New entries, none replacing another: a row in the status matrix and in the guide
 | HF-103 | The same three documents. `tests/mail_conformance/` uses controlled clocks and no thread; recheck it under its changes. `hf903_http_tests` stays its own. |
 | HF-204, HF-207 | Both in review. Recheck quoted wording, `ListGate`, `ListView` and `RowCause` texts on the landed tree; the table states `RowCause` texts exactly. |
 
+This story edits nothing in `ARCHITECTURE.md`, the embedding guide or the domain profile guide, where HF-210 or HF-103 may also write. On a tree that holds both, repeat the search of the table above over those three. The quickstart's diff command compares with this story's planning base, so on a merged tree it is read against that tree's base instead.
+
 ## House rules
 
 * **Tests with every change.** `fmt`, `clippy` with `-D warnings` and `test`, default and all features.
@@ -156,7 +163,7 @@ Commands are in the [quickstart](quickstart.md). Each success criterion has a te
 | SC-004 | `a_code_reader_cannot_tell_no_code_from_no_message` | Remove the code form check; then move each length bound by one | One reply, one uncharged record; 4 and 12 served, 3 and 13 not |
 | SC-005 | `accepted_spellings_decide_once_and_others_never`; `an_ambiguous_directory_is_refused`; `an_id_of_a_refused_form_is_refused` (identity unit test); `a_slash_is_refused_by_both_transports` | Lower the local part; follow an alias; remove the duplicate check; one trial each for allowing `/` and `*` in an ID | Equal receipts; zero opens and charges |
 | SC-006 | `each_fact_fault_is_named_on_read_list_and_wait`; `a_claim_changes_nothing`; `an_unknown_member_or_operation_is_refused_at_every_level` | Answer a missing fact with a default; one trial each for accepting an unknown member in the REST body and in the MCP `arguments`, which is how a stated caller, tenant or fact would enter; take an unknown tool as `mail_list` | Six codes on three paths; each claim gives `bad_request` and one uncharged record |
-| SC-007 | `each_row_of_waits_and_pushes`; `a_notice_never_comes_early` | Send the notice when the ending is found; queue the push until after the use | Record, charge, reply, registration state; age at 1 s used, 1 s and 1 ns withheld |
+| SC-007 | `each_row_of_waits_and_pushes`; `a_notice_never_comes_early`; `a_push_is_written_inside_its_use` | One trial each: send the notice when the ending is found; take the gate's measure for a notice, a negative clock being over every bound; write the push after `deliver` returns; hold every push until all registrations were offered the event | Record, charge, reply, registration state; age at 1 s used, 1 s and 1 ns withheld; no notice at the tick after a clock is set back; `use_may_be_running` true inside `send` |
 | SC-008 | `a_skipped_unsupported_missing_or_unversioned_case_fails` | Remove the completeness count | Each of the five mutations returns its `RunError` or load error |
 | SC-009 | `published_files_stand_alone` | Skip one signature check; drop one name from `keys.json` | Every signature verifies from the files alone |
 | SC-010 | `scripts/check-hf209-documents.py --self-test` | Built in: each statement removed and each false sentence restored | Every trial fails |

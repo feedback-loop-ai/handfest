@@ -22,8 +22,14 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 
-git diff --exit-code 1aa0cb7d273bb5d7e416e6f4efdb95a5c234e435 -- Cargo.toml Cargo.lock deny.toml 'crates/*/Cargo.toml' 'crates/*/src' docs/examples crates/handfest-pep/examples/resource_server crates/handfest-pep/examples/list_server crates/handfest-pep/examples/wait_server
+git diff --exit-code 1aa0cb7d273bb5d7e416e6f4efdb95a5c234e435 -- Cargo.toml Cargo.lock deny.toml clippy.toml \
+  ':(glob)crates/*/Cargo.toml' ':(glob)crates/*/src/**' ':(glob)crates/*/tests/**' \
+  ':(exclude)crates/handfest-pep/tests/mail_conformance' docs/examples \
+  crates/handfest-pep/examples/resource_server crates/handfest-pep/examples/list_server \
+  crates/handfest-pep/examples/wait_server crates/handfest-pep/examples/run_broker
+
 cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --all-targets
+cargo +nightly-2026-10-22 llvm-cov --branch -p handfest-pep --all-targets --all-features
 ```
 
 For each row of the [verification table](plan.md#verification), run a guard trial on a copy outside this checkout with its own `CARGO_TARGET_DIR`, remove one guard so that the copy still compiles, require a failure, and delete both.
@@ -42,7 +48,7 @@ The gate keeps temporary files in memory, so delete each trial before the next.
 * Every command passes. The example prints one line for each case and adapter, with no message content.
 * The runner reports as many runs as cases times two, and every step of each.
 * No test sleeps, starts a timer or opens a socket. No existing test, assertion or timeout changes.
-* The diff command prints nothing.
-* Coverage counts only the files this story adds, each unreached line or arm with a written reason.
+* The diff command prints nothing. Keep the `:(glob)` form: without it a pattern such as `crates/*/src` matches no file and the check cannot fail.
+* Coverage counts only the files this story adds, with a run of the example included, each unreached line or arm with a written reason. The report must name every code file under `examples/mail_conformance`; one that leaves them out measures nothing.
 * A failure of a test outside the story is recorded with its output and owner. `hf903_http_tests` belongs to HF-103.
 * None of this shows anything about a Swarmail build.
