@@ -1,5 +1,6 @@
 //! The example server that lists: what a narrowed grant shows of its mailbox (HF-204).
 
+use handfest_core::ast::KeyId;
 use handfest_core::gate::{CursorKey, ListPage, RowCause};
 use handfest_core::receipt::EvidenceBlinding;
 use handfest_ledger::SqliteLedger;
@@ -101,6 +102,24 @@ fn a_request_for_bodies_is_refused_before_the_mailbox_is_opened() {
     assert_eq!(site.ask(&request(&["code"], 2)), refused);
     assert_eq!(site.server.opened(), 0);
     assert_eq!(site.recorded(), 3);
+}
+
+#[test]
+fn the_wider_grant_of_the_assistant_shows_headers_and_bodies_of_every_message() {
+    let mut site = Site::new(mailbox(), 10);
+    site.session.caller.actor_key = KeyId::parse(&site.session.grants[1].signer_key).unwrap();
+    site.session.grants.truncate(1);
+    let page = site.page(&request(&["headers", "body"], 100));
+    let mut messages = mailbox();
+    messages.sort_by(|one, two| two.date.cmp(&one.date));
+    let shown = page.rows.iter().map(|row| (&row.id, &row.fields));
+    let expected = messages.into_iter().map(|row| {
+        let fields = vec![("headers".into(), row.headers), ("body".into(), row.body)];
+        (row.id, fields)
+    });
+    let expected: Vec<(String, Vec<(String, String)>)> = expected.collect();
+    assert!(shown.eq(expected.iter().map(|(id, fields)| (id, fields))));
+    assert_eq!(expected.len(), 5);
 }
 
 #[test]
