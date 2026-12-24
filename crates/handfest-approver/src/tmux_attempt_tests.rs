@@ -932,7 +932,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
 
 fn prepare_below(base: &Path) -> Result<PathBuf, PromptError> {
     let clock = Clock::default();
-    let limit = clock.now().plus(Duration::from_secs(5)).unwrap();
+    let limit = clock.now().plus(Duration::from_secs(60)).unwrap();
     let attempt = Attempt::begin(&clock, limit).unwrap();
     let paths = attempt.prepare(
         base.to_path_buf(),

@@ -476,14 +476,29 @@ impl Pipes {
         }
     }
 
+    /// Decides on the clock of the case, with one second.
     fn decide(&mut self, clock: Clock, adapter: Arc<dyn DescriptorAdapter>) -> DirectReport {
+        self.decide_within(Duration::from_secs(1), clock, adapter)
+    }
+
+    /// Decides in real time. No time limit is under test: this one only ends a case that hangs.
+    fn decide_at_leisure(&mut self, clock: Clock) -> DirectReport {
+        self.decide_within(Duration::from_secs(60), clock, Arc::new(SystemDescriptors))
+    }
+
+    fn decide_within(
+        &mut self,
+        budget: Duration,
+        clock: Clock,
+        adapter: Arc<dyn DescriptorAdapter>,
+    ) -> DirectReport {
         let access = StreamAccess {
             reserved: self.slot.acquire().unwrap(),
             adapter,
             open: self.open.take().unwrap(),
             policy: HostPolicy { is_dedicated: true },
         };
-        let run = DirectRun::begin(clock, Duration::from_secs(1)).unwrap();
+        let run = DirectRun::begin(clock, budget).unwrap();
         run.decide(access, &self.paths.display, &self.paths.result)
     }
 
@@ -619,7 +634,7 @@ fn popup_direct_request_survives_a_lost_owner_without_a_decision() {
             assert!(!is_due, "fixture panic");
         });
         let mut pipes = Pipes::answering(b"yes\n");
-        let report = pipes.decide(clock, Arc::new(SystemDescriptors));
+        let report = pipes.decide_at_leisure(clock);
         assert_eq!(report.outcome, failed(expected));
         let unverified = "popup stream restoration is unverified".to_string();
         let restored = if thread == FILES {
@@ -875,7 +890,7 @@ fn popup_direct_request_checks_its_limits_and_paths() {
     let answer = |result: PathBuf| {
         let mut pipes = Pipes::answering(b"yes\n");
         pipes.paths.result = result;
-        let report = pipes.decide(Clock::default(), Arc::new(SystemDescriptors));
+        let report = pipes.decide_at_leisure(Clock::default());
         report.into_result()
     };
     for (result, detail) in [("/", "no usable file name"), ("/absent/x", "No such file")] {

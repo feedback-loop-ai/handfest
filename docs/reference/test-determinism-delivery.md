@@ -324,6 +324,7 @@ A third review found that the cutoff of the worker still depended on scheduling,
 | `daemon::approver_daemon_asks_on_its_controlling_terminal` | A neighbour opened a terminal and closed it to children in a second call. A child that started in between kept the descriptor, and the daemon found one number less than its trial counts on. The cause is that of I-04 | On Linux the terminal is closed to children by the call that opens it, here and in the three other helpers that used two calls | Nothing about the product changed |
 | `send_upstream_fails_closed_when_pending_overflow_reaches_cap` | It hung if a full queue blocked | The same limit of 20 s as its neighbour | A send that blocks |
 | `a_new_wait_for_the_lock_has_its_whole_time`, new | No library test held that a second wait for the lock owes nothing to the first | The rule is asked at given times | A wait whose start is kept |
+| `popup_direct_request_checks_its_limits_and_paths`, `popup_direct_request_survives_a_lost_owner_without_a_decision` | Each asks for a decision that does not depend on time, with 1 s on the clock of the system. A stall of 1 s gave a timeout in its place. `main` does the same | A limit of 60 s, which only ends a case that hangs. The preparation in `tmux_attempt_tests.rs` had 5 s and has the same limit now | Nothing about the product changed |
 
 After these changes 400 runs of the whole managed program, 20 at once, had 0 failures.
 
