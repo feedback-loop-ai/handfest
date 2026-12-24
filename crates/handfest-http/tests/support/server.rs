@@ -53,8 +53,16 @@ impl System {
 #[cfg(target_os = "linux")]
 impl Watch for System {
     /// Matches the descriptors of the child against its listening TCP sockets.
+    ///
+    /// A new process holds copies of the sockets of this one until its program has started. The
+    /// kernel closes them before it replaces the name that the process has from the thread that
+    /// started it, so nothing follows from a look at a child that still has that name.
     fn sample(&mut self, child: &Child) -> Sample {
         let process = std::path::PathBuf::from(format!("/proc/{}", child.id()));
+        let name = std::fs::read(process.join("comm")).ok();
+        if name.is_none() || name == std::fs::read("/proc/thread-self/comm").ok() {
+            return Sample::Stale;
+        }
         let Ok(entries) = std::fs::read_dir(process.join("fd")) else {
             return Sample::Stale;
         };
@@ -384,13 +392,14 @@ mod controls {
         command
             .env("PROGRAM", std::env::current_exe().unwrap())
             .env("CASE", format!("{module}::a_listening_child"))
-            .env("LISTEN", "yes");
+            .env("LISTEN", "listener");
         command
     }
 
     #[test]
     fn a_listening_child() {
-        if std::env::var_os("LISTEN").is_some() {
+        if let Some(name) = std::env::var_os("LISTEN") {
+            std::fs::write("/proc/self/comm", name.as_encoded_bytes()).unwrap();
             let _listener = TcpListener::bind("127.0.0.1:0").unwrap();
             thread::sleep(2 * HANG);
         }
@@ -505,6 +514,20 @@ mod controls {
         let mut watch = Scripted::default();
         let followed = Followed::new(shell("exec sleep 120"), &mut watch, SHORT, false);
         assert!(matches!(&followed.result, Ok(Launch::Expired { stderr }) if stderr.is_empty()));
+        assert_eq!(followed.paid, 0);
+        followed.assert_killed();
+    }
+
+    #[test]
+    fn a_listener_of_a_child_that_has_the_name_of_its_starter_is_not_its_own() {
+        // Such a child has not started its program, and what it holds belongs to this process.
+        let mut command = listening();
+        let name = std::fs::read_to_string("/proc/thread-self/comm").unwrap();
+        command.env("LISTEN", name.trim_end());
+        // Long enough for a wrong look: the child listens well before the end of its bound.
+        let mut watch = Scripted::default();
+        let followed = Followed::new(command, &mut watch, 10 * SHORT, false);
+        assert!(matches!(followed.result, Ok(Launch::Expired { .. })));
         assert_eq!(followed.paid, 0);
         followed.assert_killed();
     }
