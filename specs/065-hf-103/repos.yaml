@@ -54,6 +54,10 @@
         "crates/handfest-mcp/tests/round12_tests.rs",
         "crates/handfest-mcp/tests/round7_tests.rs",
         "crates/handfest-mcp/tests/session_transport_tests.rs",
+        "crates/handfest-mcp/tests/transition_required_tests.rs",
+        "crates/handfest-mcp/tests/domain_profile_refusal_tests.rs",
+        "crates/handfest-mcp/tests/trust_mcp_tests.rs",
+        "crates/handfest-mcp/tests/hf212_capture_tests.rs",
         "docs/security-model.md",
         "docs/reference/test-determinism-delivery.md"
       ]

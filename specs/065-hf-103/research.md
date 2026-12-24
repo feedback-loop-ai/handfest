@@ -76,6 +76,16 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 | The first upstream line only | A fixture that ends its input after an early reply is left to chance |
 | **Chosen:** an answer of the upstream is held until the client's end of input is in the channel, or 100 ms, once for all client frames read since the last hold | The order in the channel decides, not the time. Membership starts from what the session reports, so a fixture that asserts nothing about a lost reply is found too. Tests of a silent upstream report as well and are listed as expected |
 
+### Start of the upstream (S-22) and the cancellation limit (S-23)
+
+| Option | Tradeoff |
+| --- | --- |
+| A longer grace for the upstream after the end of input | A product time changed for a test |
+| Accept a missing start file | The controls would no longer show that an accepted run starts the upstream |
+| **Chosen (S-22):** the fixture waits for the file with its input open | The proxy does not end while its client is there, so no budget covers the start |
+| Hold the input of the limit case open until the limit error arrives | Without effect: the reused id is answered first when the last cancellation is queued |
+| **Chosen (S-23):** send the last two frames after the upstream has received all earlier ones | Nothing is pending, so the outcome does not depend on the speed of the writer |
+
 ### Expiry of the managed popup (S-21)
 
 | Option | Tradeoff |
