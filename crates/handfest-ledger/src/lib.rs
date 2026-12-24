@@ -23,6 +23,7 @@ mod reconcile;
 mod repair;
 mod resource;
 mod retained;
+mod revocation_read;
 mod revocations;
 mod schema;
 mod select;
@@ -82,6 +83,7 @@ pub use resource::{
     Recorded, ResourceCall, ResourceLedger, Screening, TransactionalResourceLedger, UnverifiedCall,
 };
 pub use retained::{LostRecord, RetainedCopyFault};
+pub use revocation_read::StoredRevocationReader;
 pub use revocations::StoredRevocation;
 pub use schema::{json_file_name, printed_command, quote_path, JsonFileName};
 pub use select::{AtomicSelectRequest, SelectError, SelectionLedger, TransactionalSelectionLedger};
@@ -410,7 +412,8 @@ pub trait ReceiptLedger {
     ) -> Result<RevocationId, LedgerError>;
 
     /// Loads, integrity-verifies and authenticates all persisted revocations as a
-    /// [`RevocationSnapshot`].
+    /// [`RevocationSnapshot`]. It takes no lock that excludes readers, because every ledger is also a
+    /// [`StoredRevocationReader`].
     fn load_revocations(&self) -> Result<RevocationSnapshot, LedgerError>;
 
     /// Loads and integrity-verifies all persisted [`StoredRevocation`] records in canonical order.
