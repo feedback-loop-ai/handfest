@@ -69,8 +69,16 @@ The existing `Clock::controlled` and `Clock::watched` and the existing `CallerFl
 
 - Public API, CLI, protocol, error text, deadlines and order: unchanged. No migration.
 - Existing `tests/common` helpers keep their names and signatures; the new helpers are separate files.
-- Moved cases keep their test names, under `tmux::outcome_tests` or the ledger's `read_gate` test modules, and run once. I-22, I-23 and possibly I-25 move from integration targets to the ledger library tests. One test is renamed (I-01); the record maps the old name to the new.
+- Moved cases keep their test names, under `tmux::outcome_tests`, the ledger's `read_gate` test modules or the MCP `session` test module, and run once. I-22, I-23 and possibly I-25 move from integration targets to the ledger library tests, and the drain test S-20 from `round10_tests` to `session_tests`. One test is renamed (I-01); the record maps the old name to the new.
 - Platforms: the `/proc` address is Linux; other hosts are unverified.
+
+### Upstream marker: `round12_tests`, `mcp_tests` and `mcp_bin_tests`
+
+Input: a shell stub as the upstream and a marker path. The stub writes the marker when it runs (I-18: after it has read the request), then does what its test needs: says nothing, or writes one line that is not JSON (S-18), and stays until its input ends or it is killed. Output: the time from the trigger to the end of the process, and its status and streams. Refusals: no marker within its hang bound fails as "upstream did not start"; the process still running after the step's limit fails and is killed and reaped. The product's error output stays `runtime_error` with its message (S-18).
+
+## Errors
+
+No product error changes. Fixtures assert exact variants: `ProxyError::Io` with `BrokenPipe` (S-20), the `runtime_error` code with the upstream JSON message (S-18), `ProxyError::UpstreamEof` and the typed client, daemon, prompt and ledger errors that the tests assert today. A fixture failure names the step that passed its bound.
 
 ## Trust boundaries
 

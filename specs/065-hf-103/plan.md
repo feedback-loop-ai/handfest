@@ -1,8 +1,8 @@
 # Plan: HF-103, deterministic timing-sensitive tests
 
-Base `53731fd`, spec as corrected at `2cebb00`. Companion files: [research](research.md), [states](data-model.md), [interfaces](contracts/README.md), [quickstart](quickstart.md), [paths](repos.yaml).
+Base `53731fd`, spec as corrected at `4c564b8`. Companion files: [research](research.md), [states](data-model.md), [interfaces](contracts/README.md), [quickstart](quickstart.md), [paths](repos.yaml).
 
-**No Rust was built or run for this plan.** The design sandbox has no `cargo`. Causes below come from the source, `git log`, the delivery records and small kernel, Python and SQLite probes (`.brokkr/state/hf103/logs/probe-*.txt`); the seven `scripts/check-hf2*-documents.py` checks pass at the base. Each cause is a hypothesis until its controlled schedule reproduces it. Reproducing it is the first task of every item. An item whose schedule does not reproduce it is left unchanged and reported.
+**No Rust was built or run for this plan.** The design sandbox has no `cargo`. This revision follows the spec's definition of a lost reply and adds S-18 to S-20. Causes below come from the source, `git log`, the delivery records and small kernel, Python and SQLite probes (`.brokkr/state/hf103/logs/probe-*.txt`); the seven `scripts/check-hf2*-documents.py` checks pass at the base. Each cause is a hypothesis until its controlled schedule reproduces it. Reproducing it is the first task of every item. An item whose schedule does not reproduce it is left unchanged and reported.
 
 ## Approach
 
@@ -24,6 +24,10 @@ No production behavior, deadline, message, order or public interface changes. Th
 
 A bound that only stops a hung test is a **hang bound**. The product does not judge it, and it is at least 10 s where it covers a process or a disk.
 
+### Existing and new files
+
+[`repos.yaml`](repos.yaml) lists every path. Five are new: `crates/handfest-http/tests/support/server.rs`, `crates/handfest-ledger/src/read_rounds_tests.rs`, `crates/handfest-ledger/tests/support/contention.rs`, `crates/handfest-mcp/tests/support/held_client.rs`, `docs/reference/test-determinism-delivery.md`. All others exist at the base; `docs/security-model.md` is the only existing document edited. No state, schema or format changes, so nothing migrates.
+
 ### Work packages
 
 One owner per item: P1 approver on a controlled clock, P2 approver sockets and peers, P3 HTTP, P4 MCP, P5 ledger, P6 record, documents and HF-203 recheck (I-27). Each finished package is committed; a coding attempt ends after 7,200 s.
@@ -40,7 +44,7 @@ One owner per item: P1 approver on a controlled clock, P2 approver sockets and p
 | I-04 `bound_socket_enforces_permissions_symlink_safety_and_stale_cleanup`, P2, repaired | A neighbouring test forks while the listener is open; the child holds it until `exec` (strace record in the brief). The product refuses correctly | The stale file is made with `socket` and `bind` and no `listen` (`rustix::net`, already a dev-dependency). `connect` is refused although a descriptor is open (probe) | A child that keeps every descriptor open across the check | Stale-socket removal |
 | I-05 `client_enforces_overall_request_deadline_against_slow_drip_peer`, P2, repaired | 200 ms upper limit on an 80 ms deadline; a finite drip races the deadline | The peer drips without end until the client hangs up (hang bound); asserts the timeout error and that the peer was still sending when the client returned. The bound is asserted exactly in a new controlled-`DeadlineClock` case in `client.rs` | 300 ms sleep in the client before its first read | Overall deadline (fresh timeout per read) |
 | I-06 `client_shared_deadline_bounds_silent_peer_write_plus_read`, P2, repaired | 200 ms upper limit; the peer's 250 ms sleep races the client | The peer holds the connection until the client has returned; asserts the error and "still held". Exact shared remainder in the same controlled case | 300 ms sleep in the client before its read | Deadline on the read |
-| I-07 `deadline_stream_writer_and_reader_share_single_overall_budget`, P2, repaired | Raw `read` returned `Interrupted`; upper limits 160 and 200 ms. Both product callers, `client.rs` and `daemon.rs`, read through `FrameReader`, which retries `Interrupted` in both of its loops (checked). See [the source](#source-of-the-interrupted-read) | Recording stream and controlled `DeadlineClock`: read timeout exactly 40 ms after 60 ms of 100, write timeout exactly 60 ms, then `TimedOut` once the clock passes. Reads go through `FrameReader`. The real stalled-peer write keeps its error-kind assertion under a hang bound | A stream wrapper that returns one `Interrupted` first; `SIGSTOP`/`SIGCONT` for the old form | Shared deadline (read gets the full budget) |
+| I-07 `deadline_stream_writer_and_reader_share_single_overall_budget`, P2, repaired | Raw `read` returned `Interrupted`, from a source that [is not established](#source-of-the-interrupted-read); upper limits 160 and 200 ms. Both product callers, `client.rs` and `daemon.rs`, read through `FrameReader`, which retries `Interrupted` in both of its loops (checked). See [the source](#source-of-the-interrupted-read) | Recording stream and controlled `DeadlineClock`: read timeout exactly 40 ms after 60 ms of 100, write timeout exactly 60 ms, then `TimedOut` once the clock passes. Reads go through `FrameReader`. The real stalled-peer write keeps its error-kind assertion under a hang bound | A stream wrapper that returns one `Interrupted` first; `SIGSTOP`/`SIGCONT` for the old form | Shared deadline (read gets the full budget) |
 | I-08 `tmux_internal_popup_binary_rejects_nul_and_missing_display`, P2, already repaired | Write to a child that had ended. `0451828` fills the pipe before the child exists | Already observed: `preloaded()`. No change | Child ends before the write, on the parent of `0451828` | Missing-display refusal |
 | I-09 `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup`, P1, repaired (move) | 800 ms upper limit; 1.84 s recorded. A 120 ms budget must also survive until the popup call | Same name in `tmux_outcome_tests.rs`: the runner records the timeout it receives (exactly 120 ms on a frozen clock), moves the clock past the limit and reports `TimedOut`; exact errors and call counts for both hung steps. The public override keeps a case in the integration file: `prompt_with_timeout(Duration::ZERO)` refuses with `tmux list-clients timed out` and no runner call | 1 s sleep in the hung step | Per-call timeout replaced by the default |
 | I-10 `tmux_caller_returns_by_cutoff_with_held_owner` (`tmux_attempt_tests.rs`), P1, repaired | Shared setup unwraps `prepare` under a real 120 ms budget (`Option::unwrap()` on `None`); 100 ms allowance on the bound | Clock frozen during setup, armed after `hold_owner`: each later caller sample advances 5 ms. Asserts the clock at return is at most limit + `CLEANUP_GRACE` + one step while the owner is still held; a hang bound releases it | 200 ms sleep in `prepare` | Cutoff on the wait |
@@ -77,30 +81,34 @@ With no reply given, the second test fails on "reply was not consumed": a hang b
 
 ### Cause of the missing MCP replies
 
-**Ends that return `Ok`.** From `session.rs` and `transport.rs`, `McpProxy::run` returns `Ok` only after the client's input ended: `check_client_eof` with nothing outstanding; `RecvOutcome::Timeout`, whose deadline only `check_client_eof` sets; and a disconnected channel with no active request, which needs the client reader to have ended. After that end one 500 ms deadline covers the whole backlog: queued requests, receipt syncs and the upstream reply. The recorded failures passed `res.expect` (I-15, I-17) or exit status 0 (I-16) and then failed on the count. So they took an `Ok` end, where a reply can be missing only after client EOF. All three fixtures end input at once. This argument covers the `Ok` ends only.
+The spec's Terms divide every missing reply in two. A **lost reply** stops the work with `security-hold`. **Delivery left uncertain** is listed and reported: the session ends with a typed error for a named cause.
 
-**Ends that return an error** can leave requests unanswered while client input is still open. So client EOF is not the only way to lose a reply (FR-007). The binary then writes a `runtime_error` line to stderr and exits with failure.
+**Recorded failures.** From `session.rs` and `transport.rs`, `McpProxy::run` returns `Ok` only after the client's input ended: `check_client_eof` with nothing outstanding; `RecvOutcome::Timeout`, whose deadline only `check_client_eof` sets; and a disconnected channel with no active request, which needs the client reader to have ended. After that end one 500 ms deadline (`DEFAULT_SHUTDOWN_TIMEOUT`, `proxy.rs`) covers the whole backlog: queued requests, receipt syncs and the upstream reply. The recorded failures passed `res.expect` (I-15, I-17) or exit status 0 (I-16) and then failed on the count. So they took an `Ok` end, and all three fixtures end input at once. By reading, a reply later than that limit after EOF explains them. The trace below has to confirm it.
 
-| Error end | What the client is sent | Permitted and charged call left without its reply |
-| --- | --- | --- |
-| A write to the upstream fails (`poll_writer_error`, `take_writer_error`), also in the liveness check of `dispatch_to_upstream` after the permit committed | Nothing | Yes |
-| The upstream read fails with an I/O error (`fail_upstream_line_read`) | Nothing | Yes |
-| A client frame over the size limit; more than 1,024 queued client frames or unanswered cancellations | One error with a `null` id | Yes |
-| The pending upstream queue over its limit, or upstream stdin already closed | Nothing | Yes |
-| The client input fails with an I/O error | Nothing | Yes |
-| Upstream EOF, protocol violation, frame error, or more than 1,024 interleaved messages | One error with the active id, else for EOF the first queued id | No. The active call gets the error; queued requests get nothing and had no permit |
-| A ledger error, a capture fault that stops the program, or another gate error | An error for the failing request, or nothing for another gate error | No. The failing call had no permit; queued requests get nothing |
+**Every way found, by reading, for a reply to go missing while the client has not ended its input** (FR-007):
 
-A client output that fails is a client that no longer listens and is outside this list.
+| Way | What the client is sent | Permitted and charged call left without its reply | Class, with the cause that the spec names |
+| --- | --- | --- | --- |
+| A write to the upstream fails (`poll_writer_error`, `take_writer_error`), also in the liveness check of `ensure_upstream_alive` after the permit committed. A reply already received and not yet handled is dropped | Nothing | Yes | Uncertain: failed stream to the upstream |
+| The upstream read fails with an I/O error (`fail_upstream_line_read`) | Nothing | Yes | Uncertain: failed stream from the upstream |
+| The client input fails with an I/O error (`on_client_read`) | Nothing | Yes | Uncertain: failed client input |
+| Upstream end of input, a protocol violation, a frame error or an oversized upstream line. Replies still buffered for cancelled requests are dropped | One error with the active id, else for end of input the first queued id | The active call gets the error. A cancelled call can be left without its reply | Uncertain: upstream closes or breaks the protocol |
+| A client frame over the size limit; more than 1,024 queued client frames, unanswered cancellations or interleaved upstream messages; the pending upstream queue over its limit | One error, or nothing for the pending queue | Yes, except where the error carries its id | Uncertain: exceeded frame or queue limit |
+| Upstream stdin already closed when a frame is sent | Nothing | Yes | Uncertain: failed stream to the upstream |
+| A ledger error, a capture fault that stops the program, or another gate error | An error for the failing request, or nothing for another gate error | The failing call had no permit. Queued requests had none | Uncertain: failed ledger or gate |
+| The client output fails | Nothing more | Yes | Uncertain: the client no longer listens |
+| The session goes on, or returns `Ok`, and an owed reply or refusal does not arrive | - | - | **Lost.** No such path was found by reading |
 
-**Stop rule.** Before any fixture changes, P4 records on a disposable copy an event trace of I-15 to I-17: each request read, response written, EOF, deadline and the session's result.
+The binary writes a `runtime_error` line to stderr for each error end and exits with failure. A stored receipt and charge stay stored. A permit records the authorization before the upstream operation finishes ([044](../044-mcp-invocation/spec.md)), and the [paper, Gates](../../docs/paper/handfest-ricardian-mandates.tex) says that a later writer or flush failure leaves upstream delivery uncertain with the receipt and the charge already stored. The specification states that this reading of the commission is its own and that no operator has ruled on it; the record repeats the table so that one can.
 
-- **Stop with `security-hold`, fixture unchanged:** client input is open, a reply that the upstream sent or a refusal that the proxy owes does not reach the client, and the session goes on or returns `Ok`. The same applies to an error end that no row of the table explains, or that the fixture did not provoke: the upstream stubs of I-15 to I-17 do not fail and their frames are far below every limit, so any error end there stops the work.
-- **Reported only:** an error end of the table. It approves nothing. The charge is what the product documents: a permit records the authorization before the upstream operation finishes ([044](../044-mcp-invocation/spec.md)), and a later writer failure leaves delivery uncertain with the receipt and the charge already stored ([paper, Gates](../../docs/paper/handfest-ricardian-mandates.tex)). Nothing is hidden: the receipt stays in the ledger, and the session ends with a typed error, so no request is dropped while the client goes on being served. No test of this story fails on one of these ends. The record names them for the operator.
+**Trace and stop rule.** Before any fixture changes, P4 records on a disposable copy an event trace of I-15 to I-17: each request read, response written, EOF, deadline and the session's result.
+
+- **Stop with `security-hold`, fixture unchanged:** a lost reply. That includes an error end that no row explains, and, as the spec's Terms require of a test of this story, an end with an error that the fixture did not provoke. The upstream stubs of I-15 to I-17 do not fail and their frames are far below every limit, so **any** error end there stops the work.
+- **List and go on:** delivery left uncertain elsewhere. The record lists each end with what it leaves unanswered. No test is changed so that such an end lets it pass.
 
 ### Schedule E
 
-On a disposable copy: `DEFAULT_SHUTDOWN_TIMEOUT` set to zero and each upstream line delayed 100 ms in the transport's upstream reader. Any fixture that ends client input while a reply is owed then fails on every run; one that keeps input open is unaffected. It finds the whole family (S-14) and is the old-fails, new-passes proof for it. The brief's 700 ms delayed final reply is also run for I-15 to I-17.
+On a disposable copy: `DEFAULT_SHUTDOWN_TIMEOUT` set to zero and each upstream line delayed 100 ms in the transport's upstream reader. Any fixture that ends client input while a reply is owed then fails on every run; one that keeps input open is unaffected. It finds the family that takes the default limit (S-14) and is the old-fails, new-passes proof for it. It does not reach a fixture that sets its own limit with `with_shutdown_timeout`; each of those is listed in the search findings (S-11, S-20, and the kept rows). The brief's 700 ms delayed final reply is also run for I-15 to I-17.
 
 ### Ledger fixtures
 
@@ -125,13 +133,19 @@ The test changes only if the unchanged test fails under the declared load on dis
 
 ### Source of the interrupted read
 
-The test binary of the approver library installs no signal handler: `Dismissal::register` is reached only from the program's roles, and tests pass `Dismissal::default()`. A kernel probe shows that a socket read with a timeout is not interrupted by `SIGCHLD` or `SIGWINCH` at default action, and is interrupted by `SIGSTOP` then `SIGCONT` with no handler. So the reading points outside the program, not to a neighbouring test. P2 confirms this before editing: the old test program, repeated under `strace -f -e trace=recvfrom,read -e signal=all`. A handled signal from a neighbour would be recorded as the source and its sender examined.
+What the source shows for the test program of the approver library, in which I-07 runs:
+
+- It has no signal handler. `Dismissal::register` lives in `tmux_managed_cleanup.rs`, which `main.rs` compiles and the library does not (`tmux.rs` lists no such module).
+- No test in it signals the test process. `tmux_tests.rs` kills the process ID that its own script recorded, `tmux_retirement.rs` sends signal 0, and no code calls a `setuid` or `setgid` function.
+- `SIGCHLD` and `SIGWINCH` at default action do not interrupt a socket read with a timeout, and `SIGSTOP` then `SIGCONT` does, with no handler (kernel probe, `logs/probe-eintr.txt`).
+
+So no neighbouring test is found to be the source, which contradicts the suspicion in the commission; a wake-up from outside the program (job control, a freezer or a tracer) fits but is not observed. P2 checks this before editing: the old test program, repeated under `strace -f -e trace=recvfrom,read -e signal=all`. If a signal from a test shows, its sender is named and examined. If nothing shows, the source is recorded as not established. In both cases the product is safe: its two callers, `client.rs` and `daemon.rs`, read through `FrameReader`, whose `read_frame_line` and `drain_oversized_line` retry `Interrupted`, and `DeadlineStreamReader::read` sets the remaining time again on each attempt.
 
 ### Search findings (FR-014)
 
 Searched: all files under `crates/*/tests` and all in-crate test modules for `sleep`, `recv_timeout`, `elapsed`, `from_millis`, `try_wait`, counted attempts, finite client input and short budgets; delivery records for named failures. A finding is repaired if it failed, or if one of these applies, whether or not it has been seen failing:
 
-- (a) a real budget under 2 s that the product judges and that must not expire;
+- (a) a real budget under 2 s that the product judges and that must not expire, while it covers file system work, a process, an injected delay or a step that the test takes on another thread;
 - (b) a single upper limit on elapsed time, also as a least count of steps within a time, with under 1 s to spare, where a fixture can observe the state or control the clock that the limit stands for;
 - (c) a delay standing for an event, where a late schedule turns the test red;
 - (d) writers or readers queued behind a run of syncing transactions that the fixture does not hold to three or fewer.
@@ -154,23 +168,34 @@ A finding is kept only when none applies, and its row says why. An elapsed limit
 | S-12 `must not wait` limits of 500 ms in `read_gate_tests` and `journal_of_a_writer_killed_after_its_commit_hides_nothing` | P5 | (b). The call makes no pause on its `Timing` |
 | S-13 `readers_wait_for_the_publication_…`, `readers_beside_a_repair_…`, the failed-commit case: shared `Readers` helper | P5 | Same window as I-21 |
 | S-14 other MCP fixtures that end input while a reply is owed: in `mcp_tests`, `denial_receipt_tests`, `case_collision_tests`, `round7_tests`, `round10_tests`, `round11_tests`, `session_transport_tests`, `mcp_bin_tests`, `hot_reload_tests`, `hf903_mcp_tests` | P4 | Same cause as I-15. A text search names up to 56 functions, helpers and local refusals among them (`logs/mcp-reply-before-eof-candidates.txt`); Schedule E decides the set. [Held client](contracts/README.md#held-client-crateshandfest-mcptestssupportheld_clientrs). Each repaired test must fail under one of a few guard removals (forwarding, `tools/list` filtering, upstream frame refusal, id spelling, cancellation id check, denial receipt), or its own |
-| S-15 `subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error` | P4 | As I-18: the 5 s limit includes process start. Time from a marker written by the running upstream |
+| S-15 `subprocess_kills_blocked_upstream_without_hanging_on_client_eof_and_error` | P4 | As I-18: the 5 s limit includes process start. Time from a marker written by the running upstream; the fixture writes nothing and keeps the input open until the marker exists, since the oversized frame ends the proxy at once |
 | S-16 `reader_polls_often_enough_to_meet_short_gaps_between_writers` (`read_gate_tests`): at least 10 attempts in 200 ms | P5 | (b). A controlled `Timing` for `begin_with`: each pause advances the clock by the span that the gate asked for, and the writer is released after 200 ms of that clock; still at least 10 attempts. Schedule: each attempt delayed 30 ms. Guard: `POLL_INTERVAL` raised to 100 ms |
+| S-18 `handfest_mcp_emits_structured_json_for_ledger_spawn_and_runtime_errors` (`round12_tests.rs`) | P4 | The cause of I-18: a 5 s limit that starts before the process does, and covers chain verification, a file-backed ledger open and the start of a second `handfest-mcp` as upstream. The upstream becomes a shell stub that writes a marker, then one line that is not JSON, and stays until its input ends; the same 5 s start at the marker, whose own hang bound is 10 s. The `runtime_error` code and message assertions stay. `cfg(unix)`; other hosts keep the present form, unverified. Schedule: the proxy starts 6 s late. Guard: a malformed upstream line is ignored instead of refused |
+| S-20 `round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer` | P4 | (a). Its own 80 ms drain limit must outlast the test thread's release of the writer, and Schedule E does not reach it. It moves to `session_tests.rs`, where [the held order is controlled](#the-drain-test-s-20). Schedule: 200 ms sleep before the release. Guard: the writer-failure event ends the session with `Ok` |
 | S-17 `auto_prompt_spends_detection_time_from_its_own_deadline`: a real 500 ms budget with a 60 ms detection, and `< slow + 200 ms` | P1 | (a), (b). `run_on` a stepping controlled clock; the detector advances it 60 ms. Late case (40 ms): timed out and nothing launched. In time (500 ms): discovery receives exactly 440 ms. The elapsed limit becomes: the clock reads start + 60 ms at return, so nothing waited. Desktop case unchanged. Schedule: 450 ms sleep after detection. Guard: the limit is taken after detection |
+
+| Failed once, cause to establish | Owner | What decides |
+| --- | --- | --- |
+| S-19 `concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly` (`hardening_and_denial_tests.rs`) | P5 | `p256-conformance.md` records it failing on disk and, in 1 of 6 runs, with syncs delayed by 300 ms beside its whole program; both before HF-910. Of its eight openers the first writes and syncs, the others wait for the lock. The same program runs under the same delay and load on the base and on `89f3662`, the last revision before HF-910. **Already repaired** if the old one fails and the base passes there and in the repetitions; the test is not changed. A lock wait on the base goes through the evidence gate of the [ledger fixtures](#ledger-fixtures) and returns to this plan, since a change would touch its subject. If neither fails, the cause is not established and the item is reported open |
+
+### The drain test (S-20)
+
+Through the public `run`, nothing lets a fixture see that the writer's failure was published before the product's drain limit passed. The moved case, with its name, keeps the premise and drives the same steps as `post_eof_armed_deadline_timeout_surfaces_broken_pipe` beside it: `on_client_read` with a `ping`, then with end of input; `check_client_eof` arms the deadline, which is asserted; the writer fails with `BrokenPipe` and the fixture waits until its drop shows that the failure was published; `recv_event(None)` returns `UpstreamWriteFailed`, and `handle_recv_outcome` must give `Finish(Err(Io(BrokenPipe)))`. No limit can expire. The existing case covers the other branch, the expired deadline. **For review (FR-016):** the assertion moves from a `run` call to the session's own steps, with the same error variant and kind.
 
 | Kept, with reason | Owner |
 | --- | --- |
 | Polls of observed state with short steps under `PATIENCE`/`LIMIT`/`CASE_LIMIT` hang bounds | P1 |
 | Real expiry that any load satisfies: popup 1 s with open input; daemon 20 ms under an 80 ms prompt; 50 ms silent client; anchors stall trial; ledger busy cases and the gate's busy commit (the 5 s wait itself) | P2 |
-| Real-deadline tests with at least 1 s to spare: `tmux_ownership` `< LIMIT/2`; managed binary `< AMPLE_MS/3`; ledger `< 6 s` and `< 10 s`; MCP session `< 2 s` and `< 5 s`; approver requests of 1 to 5 s; MCP trust and window fixtures with their own 60 s bound | P2 |
+| Three approver requests with 1 s (`socket_and_client_tests`: the invalid draft and the two missing sockets): the draft is refused before any connect, and the other two budgets cover only the client's own connect worker, none of what rule (a) names. A 1 s wait there for a peer thread to accept a connected stream is a hang bound over one thread wake-up | P2 |
+| Real-deadline tests with at least 1 s to spare: `tmux_ownership` `< LIMIT/2`; managed binary `< AMPLE_MS/3`; ledger `< 6 s` and `< 10 s`; MCP session `< 2 s` and `< 5 s`; approver requests of 2 to 5 s; MCP trust and window fixtures with their own 60 s bound | P2 |
 | `tmux_native_tests` `budget + 400 ms`: the only deadline check against a real popup. The built program reads its own clock, so no fixture can control it without changing the program | P2 |
 | `blocked_handles_take_the_lock_soon_after_it_is_free` (`read_beside_writer_tests`, `< 40 ms`): the real delay of the two product waits is its subject, and controlling their sleeps would stop measuring it. It takes the fastest of five rounds, so it fails only if all five are late. The read gate's interval is also checked without real time (S-16). It runs in the I-25 program: its result is recorded under its own name and never counts for or against I-25, and a failure under a declared load makes it a repair that returns to this plan | P5 |
-| Negative observations that lateness cannot turn red: daemon, `case_collision`, `witness_rollback` 80 ms; `sqlite_tests` 50 ms; handle registry 500 ms; `cli_tests` FIFO writer 2 s | P2 |
+| Negative observations that lateness cannot turn red: daemon, `case_collision`, `witness_rollback` 80 ms; `sqlite_tests` 50 ms; handle registry 500 ms | P2 |
 | Delays that only decide how much is exercised, or that precede a release which a lower bound follows: attempt 600 ms; exec 20 to 300 ms; managed binary 300 ms; daemon prompt 40 ms; `write_tests` 200 ms; `read_beside_writer_tests` 300, 600 and 700 ms; `read_gate_tests` sleeps of the recovery grace between lookups | P1, P5 |
-| Hang bounds of 2 s or more over memory-only work (MCP barriers and `recv_timeout`, `handfest-pep` secret and trust readers, anchors rendezvous of 3 and 5 s): no product budget | P4 |
+| Hang bounds of 2 s or more over memory, thread and pipe work (MCP barriers and `recv_timeout`, the in-process approver peers, the `cli_tests` wait for a FIFO writer after the program has ended, the ledger preflight FIFO probes, `handfest-pep` secret and trust readers, anchors rendezvous of 3 and 5 s): no product budget, and no process start or disk sync inside | P4 |
+| MCP fixtures that set a drain limit and expect it to pass (80 and 120 ms in `session_transport_tests`), and the `session_tests` limits of 20 and 50 ms, which only a deadline that the test observed or waited out can reach: lateness cannot turn them red. Their upper elapsed limits are S-11 | P4 |
 | `round12_tests` compares two measurements, minimum of three: a ratio | P4 |
 | Races of two to four single ledger calls (`four_writer_races`, `hf205`, `hf206`, transition, repair, run-broker claims): each waits behind at most three | P5 |
-| `concurrent_multi_thread_open_on_fresh_database_…`: of its eight openers only the first writes and syncs; the others take the lock and write nothing. If it fails under the declared load it becomes a repair and returns to this plan | P5 |
 | Injected clocks, no real wait: `handfest-pep` wait-gate tests | P6 |
 
 ## House rules
@@ -218,11 +243,11 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | FR-004 | Address read from the child's own socket | Eight-copy rounds |
 | FR-005 | One readiness decision, `Listening`, `Exited` or `Expired`; the payment closure runs only on `Listening` and is counted; upstream hit once; `cli_args` kept | [Controls](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs) |
 | FR-006 | Bounded upstream: stop flag, fresh nonblocking accept after stop, worker result on success and unwind | Controls: no connection, queued connection, panicking worker |
-| FR-007 | [MCP cause](#cause-of-the-missing-mcp-replies): `Ok` ends, error ends, stop rule and event trace | Trace and error ends in the record |
+| FR-007 | [MCP cause](#cause-of-the-missing-mcp-replies): each way for a reply to go missing, classed as lost or uncertain; stop rule and event trace | Trace and classed list in the record |
 | FR-008 | I-15 to I-17, S-14: held input; ids, order, counts, bytes, reasons, hashes, quota, diagnostics kept; output read to end | Schedule E; an injected extra frame fails |
-| FR-009 | I-14, I-19 already repaired; 64-frame backlog, FIFO order, terminal error, zero receipts untouched | Proofs on the two commits |
-| FR-010 | I-18, I-20, S-15 time one step; 500 ms and dedicated EOF tests untouched | Delayed-start and sync-delay schedules |
-| FR-011 | I-21 to I-26, S-02: evidence gate; no busy accepted; 5 s unchanged; HF-910 FR-012 assertions kept (journal check moved) | Reproductions with sync times |
+| FR-009 | I-14, I-19 already repaired; S-01 and S-20 act on observed states; 64-frame backlog, FIFO order, terminal error, zero receipts untouched | Proofs on the two commits |
+| FR-010 | I-18, I-20, S-15, S-18 time one step; 500 ms and dedicated EOF tests untouched | Delayed-start and sync-delay schedules |
+| FR-011 | I-21 to I-26, S-02, S-19: evidence gate; no busy accepted; 5 s unchanged; HF-910 FR-012 assertions kept (journal check moved) | Reproductions with sync times |
 | FR-012 | One owner per child and thread; first cleanup result checked, the owner keeps the child and recovers, real wait status recorded | Forced first-cleanup failure control |
 | FR-013 | Helper timestamps each completed status check; a failed check is an error; a stale sample leads to a second scan within the same budget | Three controls in [contracts](contracts/README.md#child-server-helper-crateshandfest-httptestssupportserverrs) |
 | FR-014 | [Search findings](#search-findings-fr-014) | Search and Schedule E repeated on the delivered tree |
@@ -241,9 +266,9 @@ P6 writes `docs/reference/test-determinism-delivery.md`: per item the cause as r
 | SC-002 | The six popup outcomes exact in every repetition; HF-907 focused tests pass |
 | SC-003 | Four proofs for I-11 to I-13; eight-copy rounds |
 | SC-004 | HTTP 200 `{"relayed":true}`, one hit; early-exit, expiry, payment-count and zero-unreaped controls |
-| SC-005 | A final reply delayed past 500 ms is lost on each old fixture and received on each new one; causes recorded |
-| SC-006 | Four proofs for I-15 to I-18, I-20, S-01, S-14, S-15; dedicated EOF tests unchanged |
-| SC-007 | Cause and disposition for I-21 to I-26 on disk and memory; busy past 5 s still reported. I-25 may be reported not met. S-02, S-12, S-13 and S-16 take the same proofs |
+| SC-005 | A final reply delayed past 500 ms is missed by each old fixture and received by each new one; causes and the classed list recorded |
+| SC-006 | Four proofs for I-15 to I-18, I-20, S-01, S-14, S-15, S-18, S-20; dedicated EOF tests unchanged |
+| SC-007 | Cause and disposition for I-21 to I-26 on disk and memory; busy past 5 s still reported. I-25 may be reported not met. S-02, S-12, S-13 and S-16 take the same proofs; S-19 takes its row's disposition and may be reported open |
 | SC-008 | One owner per row; ignored and serialized counts not higher |
 | SC-009 | fmt, Clippy, three plus three workspace runs, line counts |
 | SC-010 | Failure record, stale table, recheck list; no tracked text on how a corrected prompt defect could be used |
@@ -277,6 +302,7 @@ Searched `docs`, `specs`, `scripts` and source comments for `HF-103`, the invent
 | `docs/reference/wait-gate-delivery.md:94`, `revocation-field-encoding.md:189`, `specs/130-hf-907` quickstart and tasks (C12) | Name the popup test by its old name | Dated records, not edited; the new record maps old to new name |
 | `docs/reference/revocation-field-encoding.md:197`; `terminal-prompt-`, `run-broker-`, `resource-gate-`, `wait-gate-`, `grant-selection-`, `windowed-limits-`, `decision-replay-delivery.md`; `docs/research/hf-110-evidence.md` | HF-103 is queued; these tests are load-sensitive or for HF-103 to judge | True when written; some are pinned by document checks; the new record answers them |
 | `docs/reference/windowed-limits-`, `run-broker-`, `decision-replay-delivery.md`, `revocation-authentication.md`, `p256-conformance.md`, `p256-dependency-decision.md`, `docs/research/hf-110-evidence.md` | Name moved ledger tests under their old files | Dated records, one pinned by `check-hf211-documents.py`; not edited. The new record maps old to new place |
+| `docs/research/hf-110-evidence.md`, the list of base test names | Names the drain test (S-20) under `round10_tests`, and the moved ledger tests under their old targets | A dated record of its base; not edited. The new record maps old to new place |
 | `docs/product-brief.md` lines 19, 20, 324, 325, 333 | Line links into `daemon_tests.rs`, `session_transport_tests.rs` and `witness_tests.rs` | Lines can move with the edits. HF-111 refreshes |
 | `specs/133-hf-910` | The back-to-back test stays unchanged | Superseded only if I-25 changes; recorded |
 | `docs/product-brief.md` lines on HF-103, HF-907, HF-911 | HF-103 proposed or waiting | HF-111 refreshes |
@@ -303,6 +329,4 @@ A failure in one of these unedited targets is recorded; if it has a cause of the
 
 ## Open items
 
-No requirement defect is open. Both conflicts that the earlier design returned are resolved in the spec (FR-002, FR-022). I-25 may end open by the spec's own rule.
-
-**One reading to confirm in review.** The specification says that a reply lost while the client still listens stops the work. This design reads "lost" as owed and not delivered by a session that goes on or ends cleanly, and reports the error ends of the [MCP table](#cause-of-the-missing-mcp-replies) without stopping. Those ends are documented behavior of the base, which no test change touches. If the operator counts them as lost replies, the hold concerns the product on `main` and is the operator's to place.
+No requirement defect is open, and no choice waits for the operator. Three results can end open by rule: I-25, S-19 and the source of the interrupted read. The class of each error end in the [MCP table](#cause-of-the-missing-mcp-replies) follows the specification, which says that no operator has ruled on that reading; an operator who counts one of them as a lost reply places a hold on behavior of `main` that this change does not touch.

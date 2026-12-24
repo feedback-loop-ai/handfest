@@ -18,6 +18,8 @@ No Rust target was built or run: the sandbox has no toolchain. What was run, wit
 | Text search for MCP tests that end client input and expect a reply | Up to 56 functions, helpers and local refusals among them | S-14 |
 | `python3 -I scripts/check-hf2*-documents.py` | Seven pass at the base | Regression check for FR-021 |
 
+For the revision that follows the spec's definition of a lost reply, only source and records were read: the error ends of `session.rs`, `transport.rs` and `proxy.rs`; the signal handlers that the approver library compiles (none); the explicit drain limits of the MCP fixtures; and the recorded failures of `p256-conformance.md`.
+
 From history and records: `bf5bb3f`, `6aa4083` and `0451828` repaired I-14, I-19 and I-08. `e4b2960` changed the popup deadline test and left its budget race. `p256-conformance.md` reproduced ledger failures with delayed syncs before HF-910; those runs do not show the present state.
 
 ## Alternatives
@@ -68,6 +70,15 @@ A controlled clock already reaches `CallerFlow`, `DirectRun`, `Attempt` and `Str
 
 Schedule E (window zero, upstream lines delayed) was chosen over delaying each fake upstream: it is one disturbance for the whole family, including the binary tests, and needs no edit of a fixture.
 
+### Drain test (S-20)
+
+| Option | Tradeoff |
+| --- | --- |
+| A longer or unlimited drain limit on the `run` call | A longer timeout as the cure |
+| Deliver the client's end of input only after the writer failed | The failure is then before the end of input, which is another case |
+| A new production hook or clock | A seam where the session's own steps already let a test hold the order |
+| **Chosen:** move to the session's unit tests and receive the event without a deadline | Exact and without time; it no longer goes through `run`, whose loop the neighbouring cases cover |
+
 ### Ledger
 
 | Option | Tradeoff |
@@ -85,4 +96,8 @@ The override is not a longer timeout: the wait stays 5 s, and the fixture states
 
 ### Source of a lost MCP reply
 
-A product defect would be a reply missing while the client still listens. Reading `session.rs` shows none behind the recorded failures, which all took an `Ok` end. It does show error ends that leave a permitted and charged call unanswered while input is open. They are documented (paper, Gates) and are reported, not repaired; the [plan](plan.md#cause-of-the-missing-mcp-replies) lists them with the stop rule, and requires a trace before any fixture changes.
+A product defect is a lost reply in the sense of the specification. Reading `session.rs` shows none behind the recorded failures, which all took an `Ok` end. It does show error ends that leave a permitted and charged call unanswered while input is open. They leave delivery uncertain, and are listed, not repaired; the [plan](plan.md#cause-of-the-missing-mcp-replies) holds the list and the stop rule, and requires a trace before any fixture changes.
+
+### Source of a lost reply: what decides the class
+
+The specification, not this design, separates a lost reply from delivery left uncertain. The design's part is the list of ways in the [plan](plan.md#cause-of-the-missing-mcp-replies) and the trace that checks the three recorded failures before a fixture changes. The simpler reading, that every reply missing with input open stops the work, would hold this story on documented behavior of `main` that it does not touch; the specification rejects it and says that no operator has ruled.

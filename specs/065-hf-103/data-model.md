@@ -18,7 +18,9 @@ No stored data, schema, format or migration changes. The model is the state that
 | Ledger reader clock | `at start`, `first pause` (start + `HOLD`), `writer returned`, `running` | Once running it follows the system clock, so a reader waits at most 5 s more |
 | Ledger round | `read held`, `write pending` (waiting at `BEGIN EXCLUSIVE`; new reads refused), `reader refused` (a pause seen), `released`, `second write`, `both met` | `released` follows only `reader refused`. At most two writes a round: the second at the reader's next gate entry (I-22, I-23) or straight after the first (I-25). A failed side ends the other at the hang bound |
 | `AutoPrompt` clock | `limit taken`, `detection advances`, `discovery` or `expired` | Only the detector advances it. A read after return equals start plus the detection |
-| Proxy session end | `Ok` (after client EOF only) or a typed error | A reply owed and not delivered by a session that goes on or ends `Ok`, with input open, stops the work |
+| Proxy session end | `Ok` (after client EOF only) or a typed error | With input open, a missing owed reply is *lost* (the session goes on, ends `Ok`, ends for no named cause, or ends with an error that the fixture did not provoke): the work stops. Otherwise delivery is *left uncertain* and is listed |
+| Drain test (S-20) | `request`, `end of input`, `deadline armed`, `writer failure published`, `event received`, `step` | The event is received without a deadline, so no limit can expire |
+| Timed `round12` and `S-15` child | `spawned`, `upstream marker`, `trigger`, `ended` | The fixture writes nothing before the marker; the marker wait has its own hang bound |
 
 ## Proof record
 

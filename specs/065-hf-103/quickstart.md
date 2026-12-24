@@ -67,11 +67,19 @@ series mcp-denial 8 1 50 900 -p handfest-mcp --test denial_receipt_tests
 series approver-lib 8 1 50 900 -p handfest-approver --lib
 series http-hf903 32 0 50 900 -p handfest-http --test hf903_http_tests
 series run-broker 8 1 50 900 -p handfest-pep --test run_broker_tests
+series mcp-round12 8 1 50 900 -p handfest-mcp --test round12_tests
+series mcp-lib 8 1 50 900 -p handfest-mcp --lib
 
 # Sync-delay schedule, on a test program built beforehand (path printed by `--no-run`):
 #   timeout 600 strace -f -T -o "$logs/sync.txt" -e trace=fdatasync,fsync \
 #     -e inject=fdatasync,fsync:delay_exit=200000 <ledger_tests-program> audit_snapshot_stays_consistent
 # Sync times without injection, for the evidence gate: the same command without `-e inject`.
+
+# S-19: the same ledger program on the last revision before HF-910, in a disposable copy
+# with its own target directory, then under the sync-delay command above with 300000.
+#   old=$(mktemp -d); git archive 89f3662 | tar -x -C "$old"
+#   (cd "$old" && CARGO_TARGET_DIR="$old/target" timeout 1800 cargo test --locked --offline \
+#      -p handfest-ledger --test hardening_and_denial_tests --no-run)
 
 # Workspace, three times each, beside L1.
 series workspace 8 1 3 3000 --workspace --no-fail-fast
