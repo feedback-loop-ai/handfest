@@ -91,7 +91,7 @@ Two errors share a line with their success, so the line count does not show them
 
 ## Guard trials
 
-Each trial removed one guard on a clone of `c5a3a08` outside the checkout, with a target directory of its own. The copy still compiled, the named case failed, and the copies were deleted. Each ran `cargo test --offline --locked -p handfest-pep --test hf210` with the named case, or the beginning of its name, as the filter. The assertion is the first panic in the output. All 111 failed as required.
+Each trial removed or changed one guard on a clone outside the checkout, with a target directory of its own. The first 111 rows ran at `c5a3a08`, and the last 11 at `2adef6a`, which has the same code and tests. The copy still compiled, the named case failed, and the copies were deleted. Each ran `cargo test --offline --locked -p handfest-pep --test hf210` with the named case, or the beginning of its name, as the filter. The assertion is the first panic in the output. All 122 failed as required. Every case of the target has at least one, except the two that only run a host in a process of its own for another case.
 
 `outbox_modes` runs its host in a process with umask 0. Its first form passed a trial with wider modes, because the umask of the machine took them away.
 
@@ -208,6 +208,17 @@ Each trial removed one guard on a clone of `c5a3a08` outside the checkout, with 
 | One message of a refused draft | `draft.rs` | `leak_cases::every_draft_refusal_is_a_fixed_text` | `leak_cases.rs:375` |
 | The message of an unknown outcome, as accepted | `outcome.rs` | `leak_cases::every_outcome_and_failure_is_a_fixed_text` | `leak_cases.rs:411` |
 | Any fault of the rename taken as another attempt | `outbox.rs` | `retry_cases::a_file_in_the_way_of_an_intent_is_a_fault` | `retry_cases.rs:88` |
+| The signature check, called directly | `approval.rs` | `approval_cases::only_the_senders_signature_of_the_exact_text_counts` | `approval_cases.rs:118` |
+| The refusal of a kept draft that no longer checks, reported as unknown | `host.rs` | `change_cases::a_change_between_two_runs_keeps_the_earlier_charge` | `change_cases.rs:161` |
+| The contents in the handoff | `host.rs` | `dispatch_cases::one_send_one_permit_one_charge` | `dispatch_cases.rs:44` |
+| The contents of a parcel | `codec.rs` | `draft_cases::a_parcel_is_read_from_its_bytes` | `draft_cases.rs:222` |
+| The drawn identity, replaced by a fixed one | `host.rs` | `draft_cases::two_drafts_of_one_proposal_differ` | `draft_cases.rs:632` |
+| One directory for one identity | `outbox.rs` | `retry_cases::two_admissions_one_intent` | `retry_cases.rs:52` |
+| Any entry of the outbox read as an intent | `outbox.rs` | `retry_cases::an_unfinished_directory_is_no_intent` | `retry_cases.rs:101` |
+| The intent step before the call, reported after it | `host.rs` | `retry_cases::intent_is_durable_before_the_first_call` | `retry_cases.rs:287` |
+| The name of a missing intent | `host.rs` | `retry_cases::a_dispatch_without_an_intent_is_named` | `retry_cases.rs:300` |
+| The end of the checks: one more check after the comparison | `host.rs` | `revoke_cases::after_the_check_it_is_too_late` | `revoke_cases.rs:151` |
+| The approval pins no profile: it pins an unknown one | `approval.rs` | `dispatch_cases::the_resource_gate_refuses_the_approval` | `dispatch_cases.rs:106` |
 
 The document check removes each of its 70 statements and restores each of its 3 corrected sentences in a copy, one at a time, and each time it fails.
 
