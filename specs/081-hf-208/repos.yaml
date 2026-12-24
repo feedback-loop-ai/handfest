@@ -39,6 +39,7 @@
         "crates/handfest-pep/examples/wait_server/item-queue-v1.json",
         "crates/handfest-cli/tests/wait_gate_ledger_tests.rs",
         "scripts/check-hf208-documents.py",
+        "docs/reference/windowed-limits-delivery.md",
         "docs/guides/embedding-facts.md",
         "docs/guides/README.md",
         "docs/guides/domain-profiles.md",
