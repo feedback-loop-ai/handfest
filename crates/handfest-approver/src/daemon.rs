@@ -462,13 +462,16 @@ fn sanitize_wire_message(raw: &str, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     use handfest_anchors::Ed25519Keypair;
 
     use super::*;
     use crate::prompt::PromptError;
+    use crate::protocol::{decode_sign_response, ERR_TIMEOUT};
     use crate::socket::near_max_instant;
 
     struct FixedClock(Instant);
@@ -476,6 +479,25 @@ mod tests {
     impl DeadlineClock for FixedClock {
         fn now(&self) -> Instant {
             self.0
+        }
+    }
+
+    /// Clock of a peer that sends one byte every 25 ms. Each sample after the first comes 25 ms
+    /// later, when the next byte has arrived.
+    struct DrippingPeer {
+        started: Instant,
+        samples: Cell<u32>,
+        peer: UnixStream,
+    }
+
+    impl DeadlineClock for DrippingPeer {
+        fn now(&self) -> Instant {
+            let sample = self.samples.replace(self.samples.get() + 1);
+            assert!(sample < 100, "no deadline ends this request");
+            if sample > 0 {
+                (&self.peer).write_all(b"x").unwrap();
+            }
+            self.started + Duration::from_millis(25) * sample
         }
     }
 
@@ -528,6 +550,29 @@ mod tests {
             ),
             "expected InvalidInput clock-overflow error, got {err:?}"
         );
+    }
+
+    #[test]
+    fn handle_stream_ends_a_dripping_request_at_exactly_its_timeout() {
+        let kp = Ed25519Keypair::from_secret_bytes([0x63; 32]);
+        let timeout = Duration::from_millis(80);
+        let mut daemon =
+            ApproverDaemon::new(kp, RejectingPrompt, "local-ed25519", timeout).unwrap();
+        let (server_stream, peer) = UnixStream::pair().unwrap();
+        let clock = DrippingPeer {
+            started: Instant::now(),
+            samples: Cell::new(0),
+            peer,
+        };
+        daemon
+            .handle_stream_with_clock(&server_stream, &clock)
+            .unwrap();
+        // The start, reads at 25, 50 and 75 ms, and the refusal of the one at 100 ms.
+        assert_eq!(clock.samples.get(), 5);
+        let mut reader = FrameReader::new(BufReader::new(&clock.peer));
+        let line = reader.read_frame_line(MAX_RESPONSE_FRAME_BYTES).unwrap();
+        let response = decode_sign_response(&line.expect("a response")).unwrap();
+        assert!(matches!(response, SignResponse::Error { code, .. } if code == ERR_TIMEOUT));
     }
 
     #[test]

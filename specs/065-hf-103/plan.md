@@ -157,7 +157,7 @@ The same file has three starts without a confirmed admission (state `W` or a clo
 
 ### Ledger fixtures
 
-- **Reader clock** (I-21, S-12, S-13). While the fixture holds the writer, the reader's clock stands at its start; at the first pause, which the fixture observes, it moves to start + `HOLD`; after the writer has returned it runs with the system clock from there. The assertion `HOLD <= waited < WRITER_WAIT` is made on that clock. Busy cases keep the system clock.
+- **Reader clock** (I-21, S-12, S-13). While the fixture holds the writer, the reader's clock stands at its start; at the first pause it moves to start + `HOLD`; after the writer has returned it runs with the system clock from there. The fixture observes the second pause, which shows that the reader looked again at `HOLD` and waits on. The assertion `waited < WRITER_WAIT` is made on that clock. Busy cases run on a stepped clock.
 - **Where the rounds live.** I-22, I-23 and, under its rule, I-25 move to `handfest-ledger/src/read_rounds_tests.rs`. Only the read gate's test override can show that a reader has met a writer: a refused attempt leaves no trace that an integration target can see, and a reader that only announces its call can make its first attempt after both writes. The moved cases call the same public functions. The mandate and request builders that they share with their old files move to `tests/support/contention.rs`, which both sides include.
 - **One round.**
   1. A raw connection holds a read transaction.

@@ -17,6 +17,10 @@ use tempfile::tempdir;
     reason = "shared test utilities used selectively across integration test binaries"
 )]
 mod common;
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 use common::{sign_text, write_pr_chain_fixtures};

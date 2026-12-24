@@ -28,6 +28,10 @@ mod profiled_rows;
 mod profiled_trust;
 use profiled_rows::Row;
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 

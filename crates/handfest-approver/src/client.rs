@@ -4,6 +4,7 @@ use std::fmt;
 use std::io::{self, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{
@@ -174,6 +175,13 @@ impl Drop for ConnectWorkerSlot {
     }
 }
 
+/// Waits for the connect worker. A test build notes the span on the waiting thread.
+fn await_worker<T>(worker: &Receiver<T>, span: Duration) -> Result<T, RecvTimeoutError> {
+    #[cfg(test)]
+    tests::WORKER_WAITS.with_borrow_mut(|waits| waits.push(span));
+    worker.recv_timeout(span)
+}
+
 fn connect_with_deadline<S, C, F>(
     deadline: Option<Instant>,
     clock: &C,
@@ -206,13 +214,13 @@ where
     // Recompute remaining budget after thread creation so spawn/scheduling delay
     // cannot extend the wait past `deadline`.
     let remaining = remaining_until(deadline, clock.now(), "connect")?;
-    match rx.recv_timeout(remaining) {
+    match await_worker(&rx, remaining) {
         Ok(result) => result,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+        Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             "timed out connecting to approver socket",
         )),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(
+        Err(RecvTimeoutError::Disconnected) => Err(io::Error::other(
             "connect worker terminated before returning a result",
         )),
     }
@@ -349,13 +357,20 @@ fn verify_returned_mandate<V: AnchorVerifier + ?Sized>(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Mutex};
 
     use handfest_core::ast::KeyId;
 
     use super::*;
     use crate::protocol::ERR_TIMEOUT;
+
+    thread_local! {
+        /// Spans that this thread waited for a connect worker.
+        pub(super) static WORKER_WAITS: RefCell<Vec<Duration>> = const { RefCell::new(Vec::new()) };
+    }
 
     #[derive(Clone)]
     struct VirtualClock {
@@ -746,6 +761,8 @@ mod tests {
         let _ = release_tx.send(());
         assert_eq!(timeout_err.kind(), io::ErrorKind::TimedOut);
         assert_eq!(ended, Err(std::sync::mpsc::TryRecvError::Empty));
+        let waits = WORKER_WAITS.take();
+        assert_eq!(waits, [Duration::from_millis(50)], "exactly what is left");
 
         // 4. Connect completing before deadline returns its Ok/Err result.
         let future = clock.now().checked_add(Duration::from_secs(1)).unwrap();
@@ -765,5 +782,24 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(disconnected.kind(), io::ErrorKind::Other);
+    }
+
+    #[test]
+    fn request_signature_gives_the_connect_no_more_than_its_timeout() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("peer.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let timeout = Duration::from_millis(80);
+        // On a slow host the timeout can pass before the wait begins. Such a call shows nothing.
+        let started = Instant::now();
+        let waits = loop {
+            request_signature(&path, &sample_request(), Some(timeout)).unwrap_err();
+            let waits = WORKER_WAITS.take();
+            if !waits.is_empty() || started.elapsed() > Duration::from_secs(20) {
+                break waits;
+            }
+        };
+        drop(listener);
+        assert!(matches!(waits[..], [wait] if wait <= timeout), "{waits:?}");
     }
 }

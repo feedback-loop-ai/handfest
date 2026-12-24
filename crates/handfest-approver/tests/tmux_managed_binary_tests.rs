@@ -320,6 +320,9 @@ fn tmux_managed_binary_reports_expiry_without_a_diagnostic() {
         for decision in ["result.txt", "confirmed.v1"] {
             assert!(!job.attempt.entries().contains(&decision.to_string()));
         }
+        assert_eq!(job.terminal.settings(), job.before);
+        let lifetime = job.attempt.record("foreground.lock");
+        assert!(is_free(&lifetime), "the exit ended the lock");
     }
 }
 

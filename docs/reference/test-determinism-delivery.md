@@ -147,6 +147,21 @@ The workspace tests ran three times with default features and three times with a
 
 With the client's input open, every reply arrived. In each old fixture a reply was lost only after the client had closed its input, when the 500 ms limit ended the session with `Ok(())` and three to five replies still owed. No operator has ruled on whether such an end counts as a lost reply. The new fixtures keep the input open until they have what they expect. With a limit of zero, only the test that owns the default limit fails, and the only report is the expected one of I-18. This was repeated on the joined tree: each of the 194 MCP tests alone, 193 passed, the owner of the default limit failed as it must, and one report came, from I-18.
 
+### Ways for a reply to go missing while the client still listens
+
+Found by reading, before any fixture changed. **Lost** would have stopped the work. **Uncertain** means that the session ends with an error for a named cause, and that the receipt and the charge stay stored. No operator has ruled on this division, and this table is here so that one can.
+
+| Way | What the client is sent | A permitted call without its reply | Class |
+| --- | --- | --- | --- |
+| A write to the upstream fails, or its input is already closed. A reply that was received and not yet handled is dropped | Nothing | Yes | Uncertain |
+| Reading from the upstream fails | Nothing | Yes | Uncertain |
+| Reading from the client fails | Nothing | Yes | Uncertain |
+| The upstream ends, breaks the protocol or sends an invalid or too long line | One error, with the active ID, or at the end of the output the first queued ID | A cancelled call can be left without one | Uncertain |
+| A frame of the client is too long, or a queue reaches its limit | One error, or nothing for the queue to the upstream | Yes, unless the error carries its ID | Uncertain |
+| The ledger, the gate or the capture of a decision fails | An error for the failing request, or nothing for another fault of the gate | The failing call had no permit | Uncertain |
+| Writing to the client fails | Nothing more | Yes | Uncertain |
+| The session goes on or ends with `Ok`, and an owed reply does not arrive | - | - | **Lost.** None was found, by reading or in a run |
+
 ## Prompt outcomes
 
 Each case with a real child ran ten times alone beside eight busy loops on its eight CPUs. The times include the start of the test program.
@@ -166,7 +181,7 @@ Three traced runs of the old approver library showed only `SIGCHLD` and `SIGPIPE
 
 ## Changed and moved tests
 
-At the join there are 2,776 test functions on `main` and 2,797 here. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
+At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added three. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
 
 | Test | Was in | Is in |
 | --- | --- | --- |
@@ -179,9 +194,46 @@ At the join there are 2,776 test functions on `main` and 2,797 here. None is ign
 | `opens_and_audits_during_back_to_back_transactions_stay_consistent` | `read_beside_writer_tests.rs` | `read_rounds_tests.rs` |
 | `round10_post_eof_drain_surfaces_broken_pipe_from_upstream_writer` | `round10_tests.rs` | `session_tests.rs` of the MCP crate |
 
-- A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for.
-- No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, eight ledger writers at once, and more than three writes in a row without a meeting point.
-- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate and the lock wait of its writable handles have an override that exists only in test builds.
+- A snapshot limit of 10 s became a hang bound of 60 s for each round. Limits on elapsed time in the read gate became "makes no pause", and attempts are counted in 200 ms of a controlled clock. A limit on elapsed time elsewhere became the same bound on a controlled clock, or the state that it stood for. [Each old limit](#old-limits-on-elapsed-time) is listed below. In five places the new state did not stand for the limit, which [the landing review](#landing-review) found.
+- No longer exercised: a reader that must find a gap in 30 or 40 unbroken writes, a second write that contends with a read in I-22 and I-23, eight ledger writers at once, and more than three writes in a row without a meeting point.
+- Production code: the prompt is split so that a test can give it a clock, and the ledger's read gate, the lock wait of its writable handles and the clock of a single command have an override that exists only in test builds. The wait of the client for its connect worker has a function of its own, which notes the span in test builds.
+
+### A check that moved against the text of HF-907
+
+This is reported for the operator, who has not ruled on it. HF-907 asks in its SC-006 that cases with a short budget show that the answer was written, flushed and parsed, and position 12 of its table of findings asks that the case of 15 ms with a real child fails on a timeout without input. That child reads the system clock, so the host decides whether it reaches the answer. The case with the real child keeps its checked write, and no longer fails when the child times out before it reads. That the answer was read is now shown by `popup_direct_waiting_yes_with_under_25ms_left_times_out` on a controlled clock. The behavior that HF-907 delivered is unchanged.
+
+### Old limits on elapsed time
+
+| Old limit | Was in | Is now | Fails without |
+| --- | --- | --- | --- |
+| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 50 ms left | The limit of the wait |
+| 200 ms for a dripping and for a silent peer, 80 ms budget | `socket_and_client` | The peer is still there. On a controlled clock each read gets exactly what is left, and the public call waits at most its timeout | The overall deadline |
+| 250 ms for a full backlog | `socket_and_client` | The backlog is still full, and the noted wait | The limit of the wait |
+| 200 ms for a refused timeout | `socket_and_client` | No connection reached the listener | The check of the timeout |
+| 160 and 200 ms for one budget of write and read | `socket_tests.rs` | Exactly 40 ms after 60 of 100 on a controlled clock | One shared deadline |
+| 1,000 and 500 ms for a command and for a held pipe | `tmux_tests.rs` | The process is gone and its script had not ended. The public runner stops at exactly its timeout on a controlled clock | The deadline, the kill, the wait for the reap |
+| 800 ms for a hung list and a hung popup | `tmux_and_auto_prompt` | The runner receives exactly 120 ms, then the limit passes on a controlled clock | The limit that is passed on |
+| 200 ms above the detection of a display | `tmux_outcome_tests.rs` | The clock reads exactly the 60 ms of the detection | The deadline taken before the detection |
+| Limits of held owners and streams | `tmux_attempt_tests.rs`, `tmux_ownership_tests.rs` | The same limit on a controlled clock, while the owner is still held | The cutoff |
+| "Does not wait" below 500 ms | `read_gate_tests.rs`, `read_gate_v2_tests.rs` | The call makes no pause | The check before the wait |
+| 5 to 6 s for one wait | `read_gate_tests.rs`, `read_gate_v2_tests.rs` | Exactly 5 s on a stepped clock, also for the public open and audit | The limit of the wait |
+| 5 to 6 s for one wait beside a process | `read_beside_writer` | 5 to 10 s. This is wider, and only tells one wait from two. The row above holds the exact value | The limit of the wait |
+| At least 400 ms beside a writer | `read_gate_v2_tests.rs` | The reader looks again when its clock stands at 400 ms, and still waits | The wait |
+| 500 ms before a pipe is refused | `reloader.rs` | The writer of the pipe still runs | The check of the file type |
+| 250 ms for a frame beside a full queue | `transport_tests.rs` | The call returns while the queue is still held | The overflow queue |
+| 1 s for a chatty upstream, 80 ms limit | `session_transport` | It ends within 2 s although the upstream goes on, and the armed deadline is exactly the limit after the end of the input | The deadline, or its length |
+| 5 s for the end beside a silent upstream | `mcp`, `mcp_bin` | The same 5 s, from a point when the upstream runs, for the program and both its outputs | The deadline, or the kill of the upstream |
+
+### What still overlaps in the ledger fixtures
+
+| Fixture | Asserted in every run | Left to scheduling |
+| --- | --- | --- |
+| I-22, 20 rounds; I-23, 15 rounds | In each round a waiting write has refused a read, which pauses and then succeeds. The second write comes between two audits | Further contention of reads and the first write |
+| I-25 | The same refusal in each round, and then a second write straight after the first while the reader audits | Which audits meet the second write |
+| I-24 | Both handles are open, and both evaluations start at a barrier | Which one waits |
+| I-26 | Four calls, two of each leaf, start together in each of two waves | The order of the four |
+| S-02 | Each step of the three writers starts at a barrier | Which reads meet a write |
+| I-21, S-13 | The readers wait beside a writer that is held in the middle of its operation | Nothing |
 
 ## Resources of the fixtures
 
@@ -214,7 +266,7 @@ The search was repeated for what `main` added since the plan. Its 40 new test fi
 
 | Entry | Answer |
 | --- | --- |
-| `popup-ambiguous-input-approval`, High | Corrected by HF-907. Its tests are unchanged and pass in the approver series |
+| `popup-ambiguous-input-approval`, High | Corrected by HF-907. The tests of ambiguous input are unchanged and pass in the approver series. One check of the case of 15 ms [moved](#a-check-that-moved-against-the-text-of-hf-907) |
 | `popup-split-input-proof`, Medium | The case with two writes to a real child stays. The order of events is held by scripts on a controlled clock |
 | `upstream-shutdown-drain`, Medium | A last accept after the stop. Control: `an_upstream_serves_a_connection_that_waited_at_its_end` |
 | `probe-peer-unbounded-accept`, Medium | Every accept is bounded. Control: `an_accept_without_a_peer_ends` |
@@ -226,6 +278,24 @@ The search was repeated for what `main` added since the plan. Its 40 new test fi
 | `upstream-unwind-worker-result`, Medium | Control: `a_failure_of_an_upstream_fails_its_test` |
 | `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,990 lines |
 | `delivery-proof-record`, Low | This record |
+
+## Landing review
+
+A review before the merge compared the repaired tests with those of `main` on the same broken product. The product code had no fault. Five faults that the old tests found went unnoticed. Each has a check of its own now, which fails on that fault again.
+
+| Item | Fault that passed | Check now |
+| --- | --- | --- |
+| I-18, S-15 | The proxy leaves its upstream running. The fixture gave the end of the error output, which the upstream holds open, 60 s more | The program and both its outputs share the 5 s |
+| S-08, S-11, I-05, I-06 | The client waits 5 s for a connect with 50 ms left, or 30 times the timeout of the public call | The span of the wait is noted: exactly the 50 ms that are left, and in the public call at most its timeout |
+| S-09 | The daemon reads for 20 times its timeout | `handle_stream_ends_a_dripping_request_at_exactly_its_timeout`: with 80 ms and a byte every 25 ms on a controlled clock, three reads and then the refusal |
+| S-10 | The public runner waits for 20 times its timeout | `system_bounded_runner_waits_exactly_its_timeout`: on a controlled clock the wait stops at 52 ms |
+| S-11 | The session arms 15 times its shutdown timeout. The assertion that the upstream still emits could not fail and is gone | The armed deadline is exactly the timeout after the end of the input, and does not move |
+
+Three more checks were made as strict as they had been. The expired real job must leave the terminal settings and its lock as they were (S-21). A reader beside a held writer must look a second time and wait on, where a lower limit was true by construction (I-21, S-13). The helper's unused parts are named as such in each program that includes it.
+
+After these changes the seven programs of the approver and of MCP that they touch most (`handfest_approver` and `handfest_mcp` libraries, `socket_and_client`, `tmux_managed_binary`, `session_transport`, `mcp_bin`, `mcp`) ran 50 times each and the ledger library 20 times, in memory, 14 programs at once and three ledger programs at once, at a host load of about 100: 0 failed.
+
+The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests.
 
 ## For the release rehearsal
 

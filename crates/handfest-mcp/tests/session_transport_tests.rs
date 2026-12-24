@@ -21,6 +21,10 @@ use serde_json::{json, Value};
 mod common;
 use common::{mem_pipe, mem_pipe_timeout, step_pipe, PipeWriter, WaitOnNthWrite};
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 
@@ -172,6 +176,14 @@ fn at_max_cancelled_in_flight_1024_tools_list_is_not_evicted() {
 
     // The upstream stays open until the proxy has ended, so that the client's end comes first.
     drop(client_in_w);
+    let ended_by = std::time::Instant::now() + hang;
+    while !proxy_thread.is_finished() {
+        assert!(
+            std::time::Instant::now() < ended_by,
+            "the proxy never ended"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
     proxy_thread.join().unwrap().unwrap();
     drop(up_out_w);
     drain_up.join().unwrap();
@@ -1324,8 +1336,6 @@ fn queued_cancellation_trapped_behind_request_under_backpressure_delivers_when_w
 
 struct ContinuousNotificationReader {
     start_rx: Option<mpsc::Receiver<()>>,
-    /// Whether this upstream has ended its output.
-    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pos: usize,
 }
@@ -1338,7 +1348,6 @@ impl Read for ContinuousNotificationReader {
             let _ = rx.recv();
         }
         if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
-            self.ended.store(true, std::sync::atomic::Ordering::SeqCst);
             return Ok(0);
         }
         let mut written = 0;
@@ -1406,10 +1415,8 @@ fn shutdown_deadline_fires_even_while_chatty_upstream_continuously_emits_notific
 
     let (start_tx, start_rx) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
-    let upstream_ended = Arc::new(AtomicBool::new(false));
     let up_out_r = BufReader::new(ContinuousNotificationReader {
         start_rx: Some(start_rx),
-        ended: Arc::clone(&upstream_ended),
         stop: Arc::clone(&stop),
         pos: 0,
     });
@@ -1442,12 +1449,11 @@ fn shutdown_deadline_fires_even_while_chatty_upstream_continuously_emits_notific
         .recv_timeout(Duration::from_secs(2))
         .expect("chatty upstream defeated shutdown timeout (proxy hung)");
     proxy_thread.join().unwrap();
-    // The upstream still emits: only the deadline can have ended the session.
-    let still_emitting = !upstream_ended.load(Ordering::SeqCst);
+    // The upstream emits until here, so only the deadline can have ended the session. How long the
+    // deadline is, `post_eof_armed_deadline_timeout_returns_ok_when_writer_has_no_error` shows.
     stop.store(true, Ordering::SeqCst);
 
     res.expect("shutdown deadline must terminate chatty-upstream session cleanly");
-    assert!(still_emitting, "the upstream ended before the session did");
 }
 
 struct GatedRespNotifEofReader {

@@ -1,6 +1,10 @@
 //! Capture by `handfest-mcp` (HF-212), over the HF-108 case table. All keys are synthetic.
 #![cfg(unix)]
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 #[expect(

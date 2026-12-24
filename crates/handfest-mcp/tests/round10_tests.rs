@@ -17,6 +17,10 @@ use handfest_mcp::{
 };
 use serde_json::{json, Value};
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 

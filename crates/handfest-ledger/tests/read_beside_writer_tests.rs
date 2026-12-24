@@ -50,7 +50,8 @@ const SPILLED_WRITE: &str = "PRAGMA cache_size = 5; BEGIN IMMEDIATE; \
     INSERT INTO quota_calls SELECT printf('uncommitted-%0100d', i), 1 FROM n;";
 
 const BOUND: Duration = Duration::from_secs(5);
-/// Tells one wait from two on a loaded machine. The unit tests of the read gate show the exact bound.
+/// Tells one wait from two on a loaded machine. `read_gate_v2_tests` shows for the same public open
+/// and audit that they wait for exactly 5 s.
 const BOUND_CEILING: Duration = Duration::from_secs(10);
 
 fn ts(s: &str) -> i64 {

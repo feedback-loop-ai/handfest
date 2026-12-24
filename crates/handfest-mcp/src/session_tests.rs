@@ -388,8 +388,15 @@ fn post_eof_armed_deadline_timeout_returns_ok_when_writer_has_no_error() {
     proxy
         .on_client_read(Ok(None), &mut state, &mut transport, &mut client_out)
         .expect("client EOF recorded");
+    let before = Instant::now();
     assert!(!proxy.check_client_eof(&mut state, &transport));
-    assert!(state.shutdown_deadline.is_some());
+    let after = Instant::now();
+    // Exactly the timeout from the end of the input, and a later check does not move it.
+    let limit = Duration::from_millis(20);
+    let deadline = state.shutdown_deadline.expect("an armed deadline");
+    assert!((before + limit..=after + limit).contains(&deadline));
+    assert!(!proxy.check_client_eof(&mut state, &transport));
+    assert_eq!(state.shutdown_deadline, Some(deadline));
 
     let outcome = transport.recv_event(state.shutdown_deadline);
     assert!(matches!(outcome, RecvOutcome::Timeout));

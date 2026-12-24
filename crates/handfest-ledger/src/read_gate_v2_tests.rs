@@ -59,7 +59,7 @@ struct HeldClock {
 /// One reader's view of that clock.
 struct HeldReader {
     clock: Arc<HeldClock>,
-    first_pause: Cell<Option<mpsc::Sender<()>>>,
+    second_pause: Cell<Option<mpsc::Sender<()>>>,
     has_paused: Cell<bool>,
 }
 
@@ -73,9 +73,10 @@ impl Watch for HeldReader {
     }
 
     fn pause(&self, span: Duration) {
-        self.has_paused.set(true);
-        if let Some(observer) = self.first_pause.take() {
-            let _ = observer.send(());
+        if self.has_paused.replace(true) {
+            if let Some(observer) = self.second_pause.take() {
+                let _ = observer.send(());
+            }
         }
         std::thread::sleep(span);
     }
@@ -127,7 +128,8 @@ impl Readers {
         }
     }
 
-    /// Readers on a held clock, once each of them has made its first pause.
+    /// Readers on a held clock, once each of them has made its second pause: it looked again when it
+    /// had waited for [`HOLD`], and waits on.
     #[track_caller]
     fn waiting(ledger: &Path, open: Option<SqliteLedger<UnverifiedStandIn>>) -> Self {
         let clock = Arc::new(HeldClock {
@@ -136,14 +138,14 @@ impl Readers {
         });
         let (mut threads, mut pauses) = (Vec::new(), Vec::new());
         for read in reads(ledger, open) {
-            let (first_pause, paused) = mpsc::channel();
+            let (second_pause, paused) = mpsc::channel();
             let clock = Arc::clone(&clock);
             pauses.push(paused);
             threads.push(std::thread::spawn(move || {
                 let start = clock.start;
                 let watch = Rc::new(HeldReader {
                     clock,
-                    first_pause: Cell::new(Some(first_pause)),
+                    second_pause: Cell::new(Some(second_pause)),
                     has_paused: Cell::new(false),
                 });
                 let _installed = install(Rc::clone(&watch) as Rc<dyn Watch>);
@@ -154,7 +156,7 @@ impl Readers {
         let clock = Some(clock);
         let readers = Self { threads, clock };
         for paused in pauses {
-            // A reader that ends without a pause drops its sender, which ends this at once.
+            // A reader that ends earlier drops its sender, which ends this at once.
             let paused = paused.recv_timeout(HANG);
             assert_eq!(paused, Ok(()), "the reader must wait");
         }
@@ -182,7 +184,8 @@ impl Readers {
     fn assert_all_read(self, expected: (LedgerFormat, usize)) {
         for (reading, waited) in self.results() {
             assert_eq!(reading.unwrap(), expected);
-            assert!(waited >= HOLD && waited < WRITER_WAIT, "{waited:?}");
+            // That it waited longer than `HOLD` its second pause has shown.
+            assert!(waited < WRITER_WAIT, "{waited:?}");
         }
     }
 

@@ -15,15 +15,6 @@ use std::time::{Duration, Instant};
 const HANG: Duration = Duration::from_secs(60);
 const TURN: Duration = Duration::from_millis(2);
 
-// The targets that include this file use different parts of it, and expect no dead code.
-const _: () = {
-    let _ = held::<Vec<u8>>;
-    let _ = HeldOutput::into_bytes;
-    let _ = HeldChild::frame;
-    let _ = converse;
-    let _ = run_beside_started_upstream;
-};
-
 #[derive(Default)]
 struct Seen {
     output: Vec<u8>,
@@ -52,10 +43,14 @@ impl Exchange {
 
     /// Waits for `done`, at most [`HANG`].
     fn wait(&self, done: impl Fn(&Seen) -> bool) {
+        self.wait_within(HANG, done);
+    }
+
+    fn wait_within(&self, limit: Duration, done: impl Fn(&Seen) -> bool) {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let waited = self
             .changed
-            .wait_timeout_while(seen, HANG, |seen| !done(seen));
+            .wait_timeout_while(seen, limit, |seen| !done(seen));
         drop(waited);
     }
 }
@@ -209,7 +204,8 @@ impl HeldChild {
         text.lines().nth(expected - 1).map(String::from)
     }
 
-    /// Gives the child `limit` from now to end by itself, and then its output.
+    /// Gives the child `limit` from now to end by itself, and then its output. An upstream that the
+    /// child leaves behind holds the error output open, so both outputs end in the same `limit`.
     pub(crate) fn ended_within(mut self, limit: Duration) -> Output {
         let deadline = Instant::now() + limit;
         let status = loop {
@@ -219,14 +215,15 @@ impl HeldChild {
             assert!(Instant::now() < deadline, "still running after {limit:?}");
             thread::sleep(TURN);
         };
-        self.exchange.wait(|seen| seen.closed);
+        let left = || deadline.saturating_duration_since(Instant::now());
+        self.exchange.wait_within(left(), |seen| seen.closed);
         let (mut stdout, mut closed) = (Vec::new(), false);
         self.exchange.change(|seen| {
             closed = seen.closed;
             stdout = std::mem::take(&mut seen.output);
         });
         assert!(closed, "the output did not end with the program");
-        let stderr = self.errors.recv_timeout(HANG);
+        let stderr = self.errors.recv_timeout(left());
         Output {
             status,
             stdout,

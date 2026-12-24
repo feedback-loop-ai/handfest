@@ -14,6 +14,10 @@ const LEDGER_NAMES: [&str; 2] = ["ledger.sqlite", "two\nlines.sqlite"];
 /// The two layouts that a writer refuses.
 const FIXTURES: [&str; 2] = ["v1_calls.sqlite", "calls.sqlite"];
 
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 

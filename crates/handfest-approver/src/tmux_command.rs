@@ -42,6 +42,22 @@ pub(crate) mod seal {
     pub struct Crate;
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Clock that a test gives the single commands of its own thread.
+    pub(crate) static SINGLE_COMMANDS: std::cell::RefCell<Option<Clock>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Clock of a command that belongs to no attempt.
+fn single_command_clock() -> Clock {
+    #[cfg(test)]
+    if let Some(clock) = SINGLE_COMMANDS.with_borrow(Clone::clone) {
+        return clock;
+    }
+    Clock::default()
+}
+
 impl BoundedCommandRunner for SystemCommandRunner {
     fn run_bounded(
         &self,
@@ -53,7 +69,7 @@ impl BoundedCommandRunner for SystemCommandRunner {
         if let Some(scope) = scope::current() {
             return scope.run_system(program, args, timeout);
         }
-        system_command(program, args, Clock::default(), timeout).run()
+        system_command(program, args, single_command_clock(), timeout).run()
     }
 
     fn is_system(&self, _: seal::Crate) -> bool {

@@ -9,6 +9,10 @@ mod trust_cases;
 )]
 mod common;
 #[cfg(unix)]
+#[expect(
+    dead_code,
+    reason = "every suite uses its own part of the shared module"
+)]
 #[path = "support/held_client.rs"]
 mod held_client;
 

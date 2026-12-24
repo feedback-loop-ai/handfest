@@ -21,6 +21,7 @@ use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, Termios};
 #[cfg(target_os = "linux")]
 use super::attempt_tests::raced;
 use super::caller::{parse_tmux_client_list, resolve_popup_bin};
+use super::tmux_command::SINGLE_COMMANDS;
 use super::tmux_deadline::{reply_pair, Clock, Expired, PopupPaths, Role, Tick, Waited};
 use super::tmux_lifetime::{
     observe_binding, KernelBinding, ServerState, StateLock, LIFETIME_FILE, STATE_FILE,
@@ -393,6 +394,24 @@ fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
     let args = ["-c", "exec sleep 30"];
     let outcome = SystemCommandRunner.run_bounded("/bin/sh", &args, Duration::from_millis(50));
     assert!(matches!(outcome, BoundedCommandOutcome::TimedOut));
+}
+
+#[test]
+fn system_bounded_runner_waits_exactly_its_timeout() {
+    // Every pause moves this clock, never past the limit of the wait.
+    let clock = Clock::controlled(1_000, true);
+    let (ticks, (sampled, samples)) = (clock.clone(), mpsc::channel());
+    let watched = clock.watched(move |_| {
+        let _ = sampled.send(ticks.now());
+    });
+    SINGLE_COMMANDS.set(Some(watched));
+    let args = ["-c", "exec sleep 30"];
+    let outcome = SystemCommandRunner.run_bounded("/bin/sh", &args, Duration::from_millis(52));
+    SINGLE_COMMANDS.set(None);
+    assert!(matches!(outcome, BoundedCommandOutcome::TimedOut));
+    // A whole pause takes 5 ms, so only a wait that ends there stops at 1,052 ms.
+    let limit = Tick::from_ns(1_052_000_000);
+    assert!(samples.try_iter().any(|sample| sample == limit));
 }
 
 #[test]
