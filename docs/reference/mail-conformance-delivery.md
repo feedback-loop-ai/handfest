@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Eleven independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566` and `923fedd1`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Twelve independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe68fd`, `359e8f84`, `3bfd21ea`, `4a0c1324`, `f0816d63`, `b4ac85cd`, `705c33ab`, `cf10c566`, `923fedd1` and `911cf557`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -277,6 +277,12 @@ Eleven independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe6
 | The list lacked a domain with a capital letter and one with a blank at its end, although the data model named them | `fact.senders.list` |
 | Every other result of the check lacked the word `pass`, so a server that looks for that word, or ignores its case, passed | `fact.dmarc` and `fact.senders.list` |
 | No body was empty, so a server that takes an empty text for a missing part passed | `read.preview` |
+| No case listed or watched a folder that exists and holds nothing, so a server that refuses one, and so tells an empty folder from one with a message without a code, passed | `list.empty-folder` |
+| References alone were never asked with a cursor, so a server that refuses them only without one passed | `list.cursor-foreign` |
+| Both revocations were of a root, so a server that looks at the first grant of a chain alone passed | `deny.revoked-child` and `idle.revoked-child`. The four signed files are a new set with two more revocations |
+| No good cursor was given back after a revocation, so a server that skips that check for a cursor passed | `list.cursor-revoked` |
+| No list grant was used on another folder of its own mailbox | `list.other-folder` |
+| An empty term was asked with a cursor only, and headers were read in one mailbox only, so a server that finds nothing for an empty term and one that writes the same recipient everywhere passed | `list.code-only` and `read.headers` |
 | 103 small changes of the server were made by a script, one at a time, and run against the table. Of those that compile, three showed that no accepted address had a local part of one letter, a digit in it or a label of one letter | `id.near` |
 | No case had a grant that does not verify while the ledger fails, so a server that answers `refused` and reports nothing passed | Two more steps in `deny.ledger-fault` and two in `wait.ledger-fault` |
 | **No two callers waited for different parts when one message arrived**, so a server that sends each of them the text of the first passed. Waits for headers and for a body were only ever refused | `push.parts` and `wait.parts` |
@@ -289,7 +295,7 @@ Eleven independent reviews of the joined tree, at `426e28ce`, `bd9d1da2`, `32fe6
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 144 cases with 993 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 148 cases with 1,026 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 

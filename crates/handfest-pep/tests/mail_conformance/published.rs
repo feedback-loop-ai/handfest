@@ -147,7 +147,7 @@ fn verify_all(dir: &Path) {
         assert_eq!(signer.to_string(), revocation.signer_key, "{name}");
         assert!(named.contains(&signer.to_string()), "{name}");
     }
-    assert_eq!((keys.len(), grants.len(), revocations.len()), (7, 23, 2));
+    assert_eq!((keys.len(), grants.len(), revocations.len()), (7, 23, 4));
 }
 
 /// What the page must say beside the cases, in words that it holds.
@@ -343,8 +343,8 @@ fn each_value_has_a_marker_that_no_other_value_holds() {
         (first, message)
     });
     let every: BTreeMap<_, Marked> = every.collect();
-    // The four worlds, and the fifty-four messages that arrive.
-    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 54);
+    // The four worlds, and the fifty-six messages that arrive.
+    assert_eq!(every.len(), 12 + 6 + 11 + 4 + 56);
     let mut owners = BTreeMap::<String, String>::new();
     let mut values = BTreeMap::<String, String>::new();
     let mut shared = 0;

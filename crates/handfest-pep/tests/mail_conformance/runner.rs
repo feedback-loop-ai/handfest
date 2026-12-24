@@ -22,7 +22,7 @@ const MAPPING: &str = include_str!("../../../../docs/reference/mail-conformance-
 /// Stands for `handfest.mail-conformance/v1`. A change of any published file takes a new version
 /// and a new digest.
 const VERSION_DIGEST: &str =
-    "sha256:ca2a107eb0f1c40335bebc9f162cd6d440f8efc3a2471cd25f598a40ef991e96";
+    "sha256:b50fb7626cd67bb608c9ddc95eaa428359179e91de35bb1b3bfd13794cf9098a";
 
 /// The client of a transport that has no subscriptions.
 struct WithoutSubscriptions;
@@ -156,7 +156,7 @@ fn a_skipped_unsupported_missing_or_unversioned_case_fails() {
     assert!(matches!(error, RunError::Unsupported(_)), "{error}");
 
     // A case that a page names and the table does not have.
-    for (page, least) in [(PAGE, 144), (MAPPING, 60)] {
+    for (page, least) in [(PAGE, 148), (MAPPING, 60)] {
         assert!(named_cases(page).len() >= least);
         assert_eq!(absent(page, suite()), Vec::<&str>::new());
         let without = changed(|table| {
@@ -344,7 +344,7 @@ fn fixtures_that_do_not_hold_together_are_not_used() {
     let words = load("grants.json", "max 1 hop", "max 2 hops");
     assert_eq!(words, Some(Signature("address-root".into())));
     let words = load("revocations.json", "EFFECTIVE", "effective");
-    assert_eq!(words, Some(Signature("alpha-root-later".into())));
+    assert_eq!(words, Some(Signature("alpha-code-list-now".into())));
     let unnamed = load("keys.json", &key("stranger"), &key("reader"));
     assert_eq!(unnamed, Some(UnknownKey("stranger-root".into())));
     // The keys are read first, so that a revocation by nobody needs grants that are all named.

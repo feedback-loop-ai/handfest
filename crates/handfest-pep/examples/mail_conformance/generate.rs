@@ -162,8 +162,14 @@ fn grants() -> Vec<Grant> {
         .collect()
 }
 
-/// Revocations of `alpha-root` by its owner, with the time from which each counts.
-const REVOCATIONS: [(&str, i64); 2] = [("alpha-root-later", START + 30), ("alpha-root-now", START)];
+/// Each revocation with the grant that it ends, the signer of that grant and the time from which it
+/// counts.
+const REVOCATIONS: [(&str, &str, &str, i64); 4] = [
+    ("alpha-code-list-now", "alpha-code-list", "assistant", START),
+    ("alpha-code-now", "alpha-code", "assistant", START),
+    ("alpha-root-later", "alpha-root", "owner-alpha", START + 30),
+    ("alpha-root-now", "alpha-root", "owner-alpha", START),
+];
 
 /// Writes `keys.json`, `grants.json`, `revocations.json` and `policy.json` of a new set into `dir`.
 /// Nothing is written if `random` fails.
@@ -176,7 +182,7 @@ pub(crate) fn generate(dir: &Path, random: &mut impl Read) -> Result<(), Box<dyn
     let public = public.map(|(name, key)| (*name, key.key_id().to_string()));
     let public: BTreeMap<_, _> = public.collect();
     let grants = sign_grants(&keys)?;
-    let revocations = sign_revocations(&keys["owner-alpha"], &grants["alpha-root"])?;
+    let revocations = sign_revocations(&keys, &grants)?;
     write(dir, "keys.json", &public)?;
     write(dir, "grants.json", &grants)?;
     write(dir, "revocations.json", &revocations)?;
@@ -224,17 +230,23 @@ fn sign_grants(keys: &Keys) -> Result<BTreeMap<&'static str, SignedMandate>, Box
 }
 
 fn sign_revocations(
-    owner: &Ed25519Keypair,
-    root: &SignedMandate,
+    keys: &Keys,
+    grants: &BTreeMap<&'static str, SignedMandate>,
 ) -> Result<BTreeMap<&'static str, SignedRevocation>, Box<dyn Error>> {
-    let by = ActorDecl::new(ActorKind::Org, "owner-alpha", owner.key_id(), [].into())?;
-    let target = RevocationTarget::Mandate(MandateId::sha256(root.canonical_words.as_bytes()));
     let mut signed = BTreeMap::new();
-    for (name, effective_at) in REVOCATIONS {
-        let ast = RevocationAst::new(by.clone(), target.clone(), effective_at, None)?;
+    for (name, grant, signer, effective_at) in REVOCATIONS {
+        let key = &keys[signer];
+        let kind = if signer == "assistant" {
+            ActorKind::Agent
+        } else {
+            ActorKind::Org
+        };
+        let by = ActorDecl::new(kind, signer, key.key_id(), [].into())?;
+        let words = grants[grant].canonical_words.as_bytes();
+        let target = RevocationTarget::Mandate(MandateId::sha256(words));
+        let ast = RevocationAst::new(by, target, effective_at, None)?;
         let words = render_canonical_revocation(&ast);
-        let envelope =
-            sign_revocation_with(owner, &words, "local-ed25519", VALID_FROM, VALID_UNTIL)?;
+        let envelope = sign_revocation_with(key, &words, "local-ed25519", VALID_FROM, VALID_UNTIL)?;
         signed.insert(name, envelope);
     }
     Ok(signed)
