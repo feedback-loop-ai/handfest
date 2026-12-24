@@ -34,7 +34,7 @@ A message states `id`, `folder` (in a world; one that arrives gets it from its s
 
 The fact `message.from.domain` is what follows `@` in `sender`, and `message.auth.dmarc` is `dmarc`.
 
-A search term is compared byte for byte. A row matches if one of the asked `code`, `headers`, `body` and `preview` values contains it.
+A search term is compared byte for byte. A row matches if one of the asked `code`, `headers`, `body` and `preview` values contains it. A term never matches `ref`.
 
 ## Start and sessions
 

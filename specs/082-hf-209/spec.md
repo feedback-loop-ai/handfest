@@ -170,7 +170,8 @@ Every event is one delivery of HF-208's wait gate on a registration that watches
 | --- | --- | --- | --- | --- |
 | Condition not met, or a fact not usable | A denial | Nothing | Nothing | Stays |
 | Revocation recorded before the commit, or during the observation | A denial | Nothing | Nothing | Ends |
-| Grant or proof window passed | A denial | Nothing | Nothing | Ends |
+| Grant or proof window passed before the commit | A denial | Nothing | Nothing | Ends |
+| Grant or proof window passed between the commit and the use | The permit | As the receipt says | Nothing | Ends |
 | Call limit used up | A denial | Nothing | Nothing | Ends |
 | Reading of the revocations too old at the use | The permit | As the receipt says | Nothing | Stays |
 | Revocation recorded during the use | The permit | As the receipt says | That event, and no later one | Ends at the next event or tick |

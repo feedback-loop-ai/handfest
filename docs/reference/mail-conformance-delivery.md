@@ -230,7 +230,7 @@ The diff command of the quickstart, read against `5aae241c`, still prints nothin
 
 ## What the review changed
 
-Two independent reviews of the joined tree, at `426e28ce` and at `bd9d1da2`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+Three independent reviews of the joined tree, at `426e28ce`, at `bd9d1da2` and at `32fe68fd`, led to the repairs below. The first found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
 
 | Finding | Repair |
 | --- | --- |
@@ -240,10 +240,13 @@ Two independent reviews of the joined tree, at `426e28ce` and at `bd9d1da2`, led
 | No case let the window of a grant pass between the decision and the use | `push.expired-in-use`. Its first form also made the reading of the revocations too old, which alone withheld the push. A second review noticed that. The window now passes one second after the commit, at a reading of exactly the highest age, and a test requires that the last judgment withheld the push |
 | Nothing required that an answered wait gives its place back to the wait gate | `wait.place-freed`, with three waits in a row at two places for each caller |
 | The refusal of references alone was tested with one reference | `list.code-only` also asks for two |
+| **No case pushed anything but a code**, so a server that pushed the code to a subscriber for headers passed | `push.headers`, `push.body` and `push.preview` |
+| No case showed that a search compares exact bytes | `search.code` also asks in lower case |
+| The operator then changed the server and the adapters in 152 small ways, one at a time. 140 of these built, and 13 went unnoticed. Eight of the 13 showed five gaps: searches of headers, text and references; a search over two fields; a code of an accepted length with a hyphen or a blank; an ending that a new registration finds; and three characters of the address form | `search.other-parts`, `code.form`, `wait.end-found-late` and one more accepted address in `identity.rs` |
 | No page named the tenant of the policy, or that a call limit on a shared grant shows its use by others | Both are named |
 | Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
 
-The table now holds 107 cases with 594 steps. It had not been published before, so its version is still `v1`, with a new digest.
+The table now holds 113 cases with 618 steps. It had not been published before, so its version is still `v1`, with a new digest.
 
 Guards that were removed on a copy of the repaired tree, each with exit 101:
 
@@ -253,6 +256,7 @@ Guards that were removed on a copy of the repaired tree, each with exit 101:
 | Its exception for an empty list of fields, which the gate refuses | `every_case_runs_on_both_adapters_and_they_agree`, 2 more |
 | The release of an answered wait's place, `events.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `wait.place-freed` |
 | The refusal of two references, `server.rs` | The same test, at `list.code-only` |
+| 13 small changes that had gone unnoticed, one at a time | Eight now fail. The other five change nothing that can be seen: the server's own limit for the age of a fact, which the definition sets again at 30 seconds; one second for a clock that went back; the number of the first handle and the step between two; and `registration.ended` |
 | One word of the format page | `the_format_page_defines_every_word_of_the_table` |
 | The withholding by a failed last judgment, in the library's `wait/table.rs` | `every_case_runs_on_both_adapters_and_they_agree`, at `push.expired-in-use` alone |
 

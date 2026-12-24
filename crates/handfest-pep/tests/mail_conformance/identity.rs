@@ -82,7 +82,7 @@ fn every_other_form_of_an_address_is_refused_and_not_repaired() {
     let long = format!("{label}.{label}.{label}.{}", "a".repeat(61));
     for accepted in [
         format!("{}@example.org", "a".repeat(64)),
-        "a.b_c-9@example.org".into(),
+        "az.b_c-09@example.org".into(),
         format!("a@{label}.org"),
         format!("a@{long}"),
         "a@1.2".into(),
