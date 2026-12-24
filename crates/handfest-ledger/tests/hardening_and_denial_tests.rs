@@ -741,7 +741,9 @@ fn verify_integrity_rejects_malformed_stored_actor_key() {
 fn concurrent_multi_thread_open_on_fresh_database_initializes_schema_cleanly() {
     use std::sync::{Arc, Barrier};
 
-    let dir = TempDir::new().unwrap();
+    // In shared memory where the system has it: seven openers wait for the first one to write, and
+    // one stalled sync of a disk can take the 5 seconds that a writer waits for the lock.
+    let dir = TempDir::new_in("/dev/shm").unwrap_or_else(|_| TempDir::new().unwrap());
     let (vm, req, facts) = sum_and_calls_mandate();
 
     for round in 0..5 {
