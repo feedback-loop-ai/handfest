@@ -152,7 +152,7 @@ The IDs below are the planned table. The pages name them, and a missing one fail
 
 | Group | Cases |
 | --- | --- |
-| Parts | `read.code`, `read.headers`, `read.body`, `read.preview`, `read.code-only`, `read.headers-only`, `read.body-only` |
+| Parts | `read.code`, `read.headers`, `read.body`, `read.preview`, `read.code-only`, `read.headers-only`, `read.body-only`, `read.elsewhere` |
 | Denials, each with its control | `deny.root-unowned`, `deny.root-other-owner`, `deny.actor`, `deny.mailbox`, `deny.widened-child`, `deny.envelope`, `deny.revoked`, `deny.expired`, `deny.calls`, `deny.ledger-fault` |
 | Codes | `code.none` (unknown message, no code, link, stretch of text, 3, 13), `code.bounds` (4, 12), `code.form` (a hyphen, a blank and a letter outside ASCII at an accepted length) |
 | Lists | `list.code-only`, `list.headers`, `list.headers-only`, `list.body-only`, `list.other-field`, `list.other-folder`, `list.pages`, `list.cursor-foreign`, `list.bounds`, `list.unknown-folder`, `search.code`, `search.hidden-text`, `search.other-parts` |
