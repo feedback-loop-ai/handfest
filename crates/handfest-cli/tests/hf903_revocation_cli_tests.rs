@@ -24,6 +24,13 @@ use handfest_core::ActorKind;
 use handfest_ledger::SqliteLedger;
 use serde_json::Value;
 
+#[cfg(all(feature = "witness-ots", unix))]
+use program::write_program;
+
+#[cfg(all(feature = "witness-ots", unix))]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 const NOW: i64 = 1_795_600_000;
 const BEFORE: i64 = NOW - 500;
 const START: i64 = NOW - 1_000;
@@ -604,7 +611,6 @@ mod witnessed {
     use handfest_ledger::{
         canonical_checkpoint_sidecar_path, AnchoredLedger, OtsWitness, ReceiptLedger, WitnessPolicy,
     };
-    use std::os::unix::fs::PermissionsExt;
 
     /// Stamps and verifies the digest it is given; it contacts nothing.
     const OTS: &str = r#"#!/bin/sh
@@ -631,8 +637,7 @@ esac
             let bin = f.path("bin");
             fs::create_dir(&bin).unwrap();
             let program = bin.join("ots");
-            fs::write(&program, OTS).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&program, OTS);
             let inherited = std::env::var("PATH").unwrap();
             Self {
                 search_path: format!("{}:{inherited}", bin.display()),

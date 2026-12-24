@@ -426,19 +426,30 @@ fn connect_with_deadline_bounds_blocking_connect_and_handles_edge_cases() {
     assert_eq!(disconnected.kind(), io::ErrorKind::Other);
 }
 
-/// Load can only lengthen a wait, so the shortest of several shows how long the product waits.
+/// Load can only lengthen a call, so one short one shows what the product does.
 #[test]
-fn a_wait_for_the_connect_worker_takes_no_longer_than_its_span() {
+fn a_blocked_connect_is_left_at_the_deadline_in_real_time() {
     const SPAN: Duration = Duration::from_millis(50);
-    let (_worker, answers) = std::sync::mpsc::sync_channel::<()>(1);
-    let waits = (0..20).map(|_| {
+    let is_left_in_time = |_| {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (ended, has_ended) = std::sync::mpsc::channel::<()>();
         let started = Instant::now();
-        let ended = await_worker(&answers, SPAN);
-        assert_eq!(ended, Err(RecvTimeoutError::Timeout));
-        started.elapsed()
-    });
-    let mut waits = waits.inspect(|wait| assert!(*wait >= SPAN, "{wait:?}"));
-    assert!(waits.any(|wait| wait < Duration::from_millis(250)));
+        let deadline = started.checked_add(SPAN);
+        let outcome =
+            connect_with_deadline::<u32, _, _>(deadline, &SystemDeadlineClock, move || {
+                let _ended = ended;
+                let _ = released.recv_timeout(Duration::from_secs(10));
+                Ok(99)
+            });
+        let elapsed = started.elapsed();
+        // The worker gives its place back before the next call.
+        drop(release);
+        let _ = has_ended.recv();
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(elapsed >= SPAN, "{elapsed:?}");
+        elapsed < Duration::from_millis(250)
+    };
+    assert!((0..20).any(is_left_in_time), "every connect was left late");
 }
 
 #[test]

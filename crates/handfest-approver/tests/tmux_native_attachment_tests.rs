@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use handfest_approver::prompt::{ApprovalOutcome, PromptError};
 
 use native::{
-    approver_bin, denied, eventually, on_both_routes, open_terminal, write_script, Client, Route,
+    approver_bin, denied, eventually, on_both_routes, open_terminal, write_program, Client, Route,
     Server, Verdict, AMPLE, OPERATOR,
 };
 
@@ -156,7 +156,7 @@ fn lingering_bin(server: &Server) -> PathBuf {
         "#!/bin/sh\nD=${{0%/*}}\n'{}' \"$@\"\nstatus=$?\n: > \"$D/return.reached\"\nread -r _ < \"$D/return\"\nexit \"$status\"\n",
         approver_bin().display()
     );
-    write_script(&path, &text);
+    write_program(&path, &text);
     path
 }
 

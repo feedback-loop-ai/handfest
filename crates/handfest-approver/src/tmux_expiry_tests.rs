@@ -41,9 +41,9 @@ fn tmux_waiting_job_acknowledges_a_late_refusal() {
     let path = family.attempt.ownership().join("server.state");
     let state = File::options().read(true).write(true).open(path).unwrap();
     state.write_all_at(b"W", 0).unwrap();
-    let seen = clock.samples();
+    let seen = clock.samples(None);
     let refusing = std::thread::spawn(move || {
-        eventually("waiting job", || clock.samples() >= seen + 20);
+        eventually("waiting job", || clock.samples(None) >= seen + 20);
         flock(&state, FlockOperation::LockExclusive).unwrap();
         let mut recorded = [0; 1];
         state.read_exact_at(&mut recorded, 0).unwrap();

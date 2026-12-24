@@ -711,7 +711,7 @@ mod ownership_tests;
 mod terminal_tests;
 #[cfg(all(test, unix))]
 #[path = "tmux_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(all(test, unix))]
 #[path = "tty_exchange_ending_tests.rs"]
 mod tty_exchange_ending_tests;

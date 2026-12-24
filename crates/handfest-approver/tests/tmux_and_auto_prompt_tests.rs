@@ -611,6 +611,48 @@ fn denial(reason: &str) -> Result<ApprovalOutcome, PromptError> {
     })
 }
 
+/// Real time that a prompt with 120ms takes when its last command never returns.
+fn beside_hung_command(
+    mut steps: Vec<RunnerHook>,
+    expected: impl FnOnce(&Result<ApprovalOutcome, PromptError>) -> bool,
+) -> Duration {
+    let (release, released) = mpsc::channel::<()>();
+    steps.push(Box::new(move |_, _| {
+        let _ = released.recv_timeout(Duration::from_secs(10));
+        Ok(CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }));
+    let view = sample_view(&Ed25519Keypair::from_secret_bytes([0x47; 32]));
+    let mut prompt = TmuxPrompt::new(ScriptedRunner::new(steps));
+    let started = Instant::now();
+    let outcome = prompt.prompt_with_timeout(&view, Duration::from_millis(120));
+    let elapsed = started.elapsed();
+    drop(release);
+    assert!(expected(&outcome), "{outcome:?}");
+    elapsed
+}
+
+/// Load can only lengthen a prompt, so one short one shows what the product does.
+#[test]
+fn tmux_prompt_leaves_a_hung_command_at_the_deadline_in_real_time() {
+    const LIMIT: Duration = Duration::from_millis(800);
+    let hung_list = |_| {
+        beside_hung_command(Vec::new(), |outcome| {
+            matches!(outcome, Err(PromptError::CommandFailed { program, detail })
+                if program == "tmux" && detail.contains("timed out"))
+        }) < LIMIT
+    };
+    assert!((0..20).any(hung_list));
+    let hung_popup = |_| {
+        let steps = vec![list_clients_step("0\t0\t100\t/dev/pts/1\n")];
+        let expired = denial("tmux approval prompt timed out");
+        beside_hung_command(steps, |outcome| *outcome == expired) < LIMIT
+    };
+    assert!((0..20).any(hung_popup));
+}
+
 #[test]
 fn tmux_internal_popup_binary_rejects_nul_and_missing_display() {
     let test = "tmux_internal_popup_binary_rejects_nul_and_missing_display";

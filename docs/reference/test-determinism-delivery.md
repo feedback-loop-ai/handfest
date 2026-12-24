@@ -36,7 +36,7 @@ Each schedule and each guard removal ran in a disposable copy, in most cases onc
 | Items | Old test under its schedule | New test under it | Guard removed |
 | --- | --- | --- | --- |
 | I-01 to I-07, I-09, I-10, S-03 to S-11, S-17, S-21, S-24, S-25 | Fails | Passes | Fails. S-09's silent case and S-24 were blind in their old form |
-| S-26 | Passes with delays of 300 ms and 2,000 ms | Not changed | Not needed: the cause that the plan supposed did not show, so the test is unchanged |
+| S-26 | Passes with delays of 300 ms and 2,000 ms at the place that the plan names. Fails with 30 ms between the reap of the client and its stamp | Passes with 30 ms and with 300 ms there | Changed after [the fourth review](#fourth-review-second-reviewer), which found the place |
 | I-08 | Fails on the parent of `0451828` | No change needed | Fails |
 | I-11, I-12, I-13 | Fails | Passes | Fails, also for each removed part of the shared helper |
 | I-14 | Fails on the parent of `bf5bb3f` when the reader queues its line 400 ms late | No change needed. Passes | Fails: `poll_upstream_eof failed to detect UpstreamWriteFailed behind notification` |
@@ -181,12 +181,15 @@ Three traced runs of the old approver library showed only `SIGCHLD` and `SIGPIPE
 
 ## Changed and moved tests
 
-At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added five. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
+At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added six. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
 
 | Test | Was in | Is in |
 | --- | --- | --- |
 | `tmux_internal_popup_binary_times_out_when_yes_arrives_with_less_than_25ms_remaining` | `tmux_and_auto_prompt_tests.rs` | Same file, as `tmux_internal_popup_binary_with_a_waiting_yes_and_15ms_times_out_without_a_result`. Its check that the reply was read is now in `popup_direct_waiting_yes_with_under_25ms_left_times_out` |
 | The outcome "tmux approval prompt timed out" in `tmux_internal_popup_binary_enforces_timeout` (S-24) | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_uses_typed_cleanup_and_transport_evidence` in `tmux_outcome_tests.rs`. The case with the real program keeps its exit status, its silence and the missing result |
+| The expiry at the question in `tmux_managed_binary_reports_expiry_without_a_diagnostic`, with the state `Z`, the entries and the registration (S-21) | `tmux_managed_binary_tests.rs` | `tmux_managed_expiry_at_the_question_restores_and_leaves_nothing` in `tmux_expiry_tests.rs`, in the unit tests of the same program, on a clock that only the test moves. The case with the real program keeps its exit status, its silence, the terminal settings and the lock |
+| The 2,000 ms start of `tmux_preclaim_retirement_still_acknowledges` (S-21) | `tmux_managed_binary_tests.rs` | `tmux_waiting_job_acknowledges_a_late_refusal` in `tmux_expiry_tests.rs` |
+| The last section of `tmux_timely_cancellation_is_not_expiry` | `tmux_exec_tests.rs` | `tmux_managed_expiry_at_the_question_restores_and_leaves_nothing` |
 | `tmux_prompt_skips_control_and_readonly_clients_and_selects_most_recent` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
 | `tmux_prompt_enforces_caller_side_deadline_on_hung_list_clients_and_popup` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
 | `tmux_prompt_passes_millisecond_timeout_never_exceeding_remaining_budget` | `tmux_and_auto_prompt_tests.rs` | `tmux_outcome_tests.rs` |
@@ -207,13 +210,13 @@ This is reported for the operator, who has not ruled on it. HF-907 asks in its S
 
 | Old limit | Was in | Is now | Fails without |
 | --- | --- | --- | --- |
-| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 50 ms left. A second case takes the shortest of 20 waits for a silent worker with a limit of 50 ms, which must be below the 250 ms of the old check. Load can only lengthen a wait, and one short one is enough | The limit of the wait |
-| 200 ms for a dripping and for a silent peer, 80 ms budget | `socket_and_client` | The peer is still there. On a controlled clock each read gets exactly what is left, and the public call waits at most its timeout | The overall deadline |
+| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 50 ms left. A second case leaves a blocked connect at a real deadline of 50 ms, and one of up to 20 such calls must end below the 250 ms of the old check. Load can only lengthen a call, so one short one is enough | The limit of the wait, or a pause behind it |
+| 200 ms for a dripping and for a silent peer, 80 ms budget | `socket_and_client` | The peer is still there. On a controlled clock each read gets exactly what is left. In real time one of up to 20 public calls beside a silent peer must end below the old 200 ms | The overall deadline, or a longer wait in the socket |
 | 250 ms for a full backlog | `socket_and_client` | The backlog is still full, and the noted wait | The limit of the wait |
 | 200 ms for a refused timeout | `socket_and_client` | No connection reached the listener | The check of the timeout |
-| 160 and 200 ms for one budget of write and read | `socket_tests.rs` | Exactly 40 ms after 60 of 100 on a controlled clock | One shared deadline |
-| 1,000 and 500 ms for a command and for a held pipe | `tmux_tests.rs` | The process is gone and its script had not ended. The public runner stops at exactly its timeout on a controlled clock | The deadline, the kill, the wait for the reap |
-| 800 ms for a hung list and a hung popup | `tmux_and_auto_prompt` | The runner receives exactly 120 ms, then the limit passes on a controlled clock | The limit that is passed on |
+| 160 and 200 ms for one budget of write and read | `socket_tests.rs` | Exactly 40 ms after 60 of 100 on a controlled clock. In real time one of up to 20 stalled reads and writes must end below the old limits | One shared deadline, or a longer wait in the socket |
+| 1,000 and 500 ms for a command and for a held pipe | `tmux_tests.rs` | The process is gone and its script had not ended. The public runner stops at exactly its timeout on a controlled clock, and in real time one of up to 20 runs must end below the old limits | The deadline, the kill, the wait for the reap, or a pause behind them |
+| 800 ms for a hung list and a hung popup | `tmux_and_auto_prompt` | The runner receives exactly 120 ms, then the limit passes on a controlled clock. In real time one of up to 20 prompts must end below the old 800 ms | The limit that is passed on, or a pause behind it |
 | 200 ms above the detection of a display | `tmux_outcome_tests.rs` | The clock reads exactly the 60 ms of the detection | The deadline taken before the detection |
 | Limits of held owners and streams | `tmux_attempt_tests.rs`, `tmux_ownership_tests.rs` | The same limit on a controlled clock, while the owner is still held | The cutoff |
 | "Does not wait" below 500 ms | `read_gate_tests.rs`, `read_gate_v2_tests.rs` | The call makes no pause | The check before the wait |
@@ -257,7 +260,7 @@ Read for every added or edited fixture. The HTTP owner kills and reaps its child
 | S-02, S-12, S-13, S-16, S-19, S-28 | Ledger | Repaired |
 | S-03 to S-10, S-17, S-21, S-24, S-25, S-27 | Approver | Repaired. S-03 moved |
 | S-11 | Approver for the client, MCP for the rest | Repaired |
-| S-26 | Approver | Unchanged: it passes with delays of 300 ms and 2,000 ms at the place that the plan names |
+| S-26 | Approver | Repaired after [the fourth review](#fourth-review-second-reviewer) |
 
 Cause, observed state and guard removal of each are in the [plan](../../specs/065-hf-103/plan.md#inventory) and in the table of schedules above. The waits that stay, with their reasons, are in the [plan](../../specs/065-hf-103/plan.md#search-findings-fr-014).
 
@@ -328,7 +331,32 @@ A third review found that the cutoff of the worker still depended on scheduling,
 
 After these changes 400 runs of the whole managed program, 20 at once, had 0 failures.
 
-The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests.
+The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests. The reviews behind those runs added six more.
+
+### Fourth review
+
+A fourth review found that two old limits had no equal in real time, and three neighbours had the same gap. No library code changed.
+
+| Item | Cause | Repair | Fault that the check finds |
+| --- | --- | --- | --- |
+| Blocked connect, silent peer, stalled read and write, command that never ends, held pipe, hung listing and popup | The exact cases run on a controlled clock or time an inner function. A product that waited longer in real time passed as long as it ended within the 10 s that end a hanging case | Each public call is made up to 20 times in real time, and one must end below the old limit. `tmux_prompt_leaves_a_hung_command_at_the_deadline_in_real_time` is new | 1 s behind the deadline of the connect, of the command or of the prompt; 20 times the read or write timeout of a socket. Each fails |
+| Moves of S-21 | Only the plan named them | They are in [the table of moved tests](#changed-and-moved-tests) | Nothing about the product changed |
+
+**What this form does not see.** A fault that delays only some calls passes, because one call in time is enough. This holds for every row above and for the worker of `tmux_first_revocation_reaches_managed_cleanup`, where the old check would have failed in some of its runs: with a worker that is 300 ms late in about half of the jobs, the test of `main` failed in 21 of 40 runs and this one in none. A limit for every call is what made these tests depend on the load of the machine.
+
+### Fourth review, second reviewer
+
+The second reviewer of the same tree ran the whole library program of the approver 60 times, ten at once at a load of 137 to 192. Two runs failed, of `main` 50 of 60. No library code changed.
+
+| Item | Cause | Repair | Old test under the schedule | New test under it |
+| --- | --- | --- | --- | --- |
+| S-26: `tmux_failed_submission_terminates_a_live_client_at_once`, `tmux_wrapped_system_runner_keeps_its_possible_jobs` and the other cases of `Timeline` | The product reaps the client and then takes the time. The test saw the client gone and moved the clock before that | The test clock counts the samples of each thread, and the clock moves only after two more samples of the caller. Where the time passes by itself, each step waits for them too | 30 ms between the reap and the stamp: 4 of 4 runs fail in the first. 300 ms: 4 of 4 fail in both | Neither test fails, in 4 runs with each delay |
+| `bind_cleans_up_socket_on_first_post_bind_metadata_error_but_preserves_foreign_file` | The cause of I-04: a child of a neighbouring test holds a copy of the closed listener until its `exec`, and the product rightly keeps a socket on which somebody answers | The case has a process of its own | Beside six neighbours whose children wait 60 ms before `exec`: 1 of 300 runs of the socket tests that bind or run a program | 0 of 300 |
+| `run_trusted_id_command_clears_env_and_passes_dash_u` | The same with a written program: the system does not run a file that such a child still has open for writing (`Text file busy`) | Another process writes the program and has ended before it is run | 4 of the same 300 runs | 0 of 300 |
+| 13 other places in the tests of the approver and of the command line that write a program and run it, found by a search for `#!/bin/sh` | The same. None was seen to fail | The same helper, `tests/support/program.rs` | Not measured | Not measured |
+| The input that is held open for the in-process MCP fixtures | After 60 s without the replies it ended the input and said nothing, so a proxy that answers only when its client has gone would pass | It remembers that it gave up, and the test fails | A reply that comes only after the end is accepted | It is refused |
+
+With 300 ms after every reap, `system_bounded_runner_times_out_when_descendant_holds_pipes_open` fails, as it must: a runner that is so late in every one of 20 runs is above the old limit. The fixtures of `tmux_command_tests.rs` that run a program they wrote are in processes of their own, one case at a time, and stay as they are.
 
 ## For the release rehearsal
 

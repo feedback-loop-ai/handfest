@@ -24,6 +24,10 @@ use rustix::fs::{fcntl_getfl, fcntl_setfl, Mode, OFlags};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcsetwinsize, Winsize};
 
+#[path = "support/program.rs"]
+mod program;
+pub(crate) use program::write_program;
+
 pub(crate) type Verdict = Result<ApprovalOutcome, PromptError>;
 
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
@@ -97,7 +101,7 @@ fn start_case(test: &str, label: &str) -> Output {
         .map(|directory| directory.join("tmux"))
         .find(|path| path.is_file())
         .expect("tmux is installed");
-    write_script(&directory.join("bin/tmux"), SHIM);
+    write_program(&directory.join("bin/tmux"), SHIM);
     let mut path = OsString::from(directory.join("bin"));
     path.push(":");
     path.push(&search);
@@ -120,11 +124,6 @@ fn start_case(test: &str, label: &str) -> Output {
         .stdin(Stdio::null())
         .output()
         .unwrap()
-}
-
-pub(crate) fn write_script(path: &Path, text: &str) {
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Full name of a test of the calling module inside its test binary.

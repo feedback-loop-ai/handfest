@@ -11,6 +11,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use program::write_program;
+
+#[cfg(unix)]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
+
 const ED25519_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01];
 
 #[derive(Debug, Deserialize)]
@@ -178,8 +185,6 @@ fn sha1_digest(data: &[u8]) -> [u8; 20] {
 
 #[cfg(unix)]
 fn write_fake_gpg_fixture(dir: &Path, kp: &Ed25519Keypair) -> (PathBuf, String, String) {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut body = Vec::with_capacity(51);
     body.push(4);
     body.extend_from_slice(&1_700_000_000u32.to_be_bytes());
@@ -207,15 +212,13 @@ fn write_fake_gpg_fixture(dir: &Path, kp: &Ed25519Keypair) -> (PathBuf, String, 
     fs::write(&pkt_path, &pkt).unwrap();
 
     let gpg_script = bin_dir.join("gpg");
-    fs::write(
+    write_program(
         &gpg_script,
-        format!(
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = \"--batch\" ] && [ \"$2\" = \"--export\" ] && [ \"$3\" = \"{fpr}\" ]; then\n  cat \"{}\"\n  exit 0\nfi\necho \"unexpected gpg args: $*\" >&2\nexit 1\n",
             pkt_path.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&gpg_script, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let expected = openpgp_ed25519_key_id(&kp.public_key_bytes()).to_string();
     (bin_dir, fpr, expected)

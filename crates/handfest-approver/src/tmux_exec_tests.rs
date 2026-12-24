@@ -895,8 +895,8 @@ fn tmux_activation_expiry_returns_timeout() {
     let waiting =
         std::thread::spawn(move || Channel::new(far).await_activation(&env, &mut || Ok(())));
     clock.set_ns(limit.ns() - 1);
-    let seen = clock.samples();
-    eventually("further samples", || clock.samples() > seen + 20);
+    let seen = clock.samples(None);
+    eventually("further samples", || clock.samples(None) > seen + 20);
     assert!(!waiting.is_finished());
     clock.set_ns(limit.ns());
     assert_eq!(waiting.join().unwrap(), Err(RoleFailure::Expired));

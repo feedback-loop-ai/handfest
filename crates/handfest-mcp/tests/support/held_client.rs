@@ -21,6 +21,8 @@ struct Seen {
     /// No further output comes: the writer is gone.
     closed: bool,
     reader_ended: bool,
+    /// The input ended because the replies did not come in time.
+    gave_up: bool,
 }
 
 impl Seen {
@@ -67,8 +69,9 @@ impl Read for HeldInput {
         let read = self.script.read(buf)?;
         if read == 0 {
             let expected = self.expected;
-            self.exchange
-                .wait(|seen| seen.closed || seen.frames() >= expected);
+            let is_done = |seen: &Seen| seen.closed || seen.frames() >= expected;
+            self.exchange.wait(is_done);
+            self.exchange.change(|seen| seen.gave_up |= !is_done(seen));
         }
         Ok(read)
     }
@@ -109,13 +112,14 @@ impl HeldOutput {
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.exchange.change(|seen| seen.closed = true);
         self.exchange.wait(|seen| seen.reader_ended);
-        let (mut output, mut ended, mut frames) = (Vec::new(), false, 0);
+        let (mut output, mut ended, mut gave_up, mut frames) = (Vec::new(), false, false, 0);
         self.exchange.change(|seen| {
-            (ended, frames) = (seen.reader_ended, seen.frames());
+            (ended, gave_up, frames) = (seen.reader_ended, seen.gave_up, seen.frames());
             output = std::mem::take(&mut seen.output);
         });
         assert!(ended, "the client's reader did not end");
         let text = String::from_utf8_lossy(&output);
+        assert!(!gave_up, "no replies while the input was open: {text}");
         assert!(
             frames >= self.expected,
             "{frames} of {} frames: {text}",

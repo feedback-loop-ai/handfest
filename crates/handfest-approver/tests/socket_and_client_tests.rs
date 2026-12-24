@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, BufReader, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -544,18 +544,30 @@ fn client_shared_deadline_bounds_silent_peer_write_plus_read() {
         anchor_id: None,
     };
 
+    // Load can only lengthen a call, so one short one shows how long the client waits.
     let sock = dir_path.join("silent_peer.sock");
     let listener = UnixListener::bind(&sock).unwrap();
-    let (returned, client_return) = std::sync::mpsc::channel::<()>();
-    let server = thread::spawn(move || {
-        let (_stream, _) = listener.accept().unwrap();
-        // Holds the connection open without reading or responding until the client is back.
-        client_return.recv_timeout(PATIENCE).is_ok()
-    });
+    let mut calls = 0..20;
+    let is_in_time =
+        calls.any(|_| beside_silent_peer(&listener, &sock, &req) < Duration::from_millis(200));
+    assert!(is_in_time, "every call outlived the shared 80ms budget");
+}
 
-    let err = request_signature(&sock, &req, Some(Duration::from_millis(80))).unwrap_err();
-    let _ = returned.send(());
-    let was_held = server.join().unwrap();
+/// Real time that a request with 80ms takes beside a peer that neither reads nor responds.
+fn beside_silent_peer(listener: &UnixListener, sock: &Path, req: &SignRequest) -> Duration {
+    let (returned, client_return) = std::sync::mpsc::channel::<()>();
+    let (elapsed, err, was_held) = thread::scope(|scope| {
+        let server = scope.spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            // Holds the connection open until the client is back.
+            client_return.recv_timeout(PATIENCE).is_ok()
+        });
+        let started = Instant::now();
+        let err = request_signature(sock, req, Some(Duration::from_millis(80))).unwrap_err();
+        let elapsed = started.elapsed();
+        let _ = returned.send(());
+        (elapsed, err, server.join().unwrap())
+    });
     assert!(was_held, "the client must leave a peer that still holds");
     match err {
         ClientError::Protocol(ref perr) => {
@@ -568,6 +580,7 @@ fn client_shared_deadline_bounds_silent_peer_write_plus_read() {
         }
         other => panic!("expected timeout protocol error, got {other:?}"),
     }
+    elapsed
 }
 
 #[test]

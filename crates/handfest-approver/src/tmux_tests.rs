@@ -54,7 +54,7 @@ pub(super) fn private_directory(path: &Path) {
 /// parent starts this test binary again with the exact name and requires the completion marker.
 /// `body` receives a private directory in which it can place a fake `tmux`.
 /// `test` is the full name inside the library.
-pub(super) fn isolated_in(test: &str, label: &str, body: impl FnOnce(PathBuf)) {
+pub(crate) fn isolated_in(test: &str, label: &str, body: impl FnOnce(PathBuf)) {
     let marker = format!("hf907 case complete: {test}/{label}");
     match std::env::var(CASE_VARIABLE) {
         Ok(selected) if selected == label => {
@@ -391,9 +391,19 @@ fn system_bounded_runner_kills_and_reaps_timed_out_subprocess() {
         "timed-out child process must be killed and reaped before returning"
     );
     // The public runner measures its timeout on the real clock.
-    let args = ["-c", "exec sleep 30"];
-    let outcome = SystemCommandRunner.run_bounded("/bin/sh", &args, Duration::from_millis(50));
+    let (timeout, limit) = (Duration::from_millis(150), Duration::from_millis(1_000));
+    assert!((0..20).any(|_| expired_run("exec sleep 30", timeout) < limit));
+}
+
+/// Real time that the public runner takes for a script that outlives its timeout. Load can only
+/// lengthen a run, so one short one shows what the product does.
+fn expired_run(script: &str, timeout: Duration) -> Duration {
+    let started = Instant::now();
+    let outcome = SystemCommandRunner.run_bounded("/bin/sh", &["-c", script], timeout);
+    let elapsed = started.elapsed();
     assert!(matches!(outcome, BoundedCommandOutcome::TimedOut));
+    assert!(elapsed >= timeout, "{elapsed:?}");
+    elapsed
 }
 
 #[test]
@@ -442,6 +452,9 @@ fn system_bounded_runner_times_out_when_descendant_holds_pipes_open() {
         assert!(released.elapsed() < Duration::from_secs(10), "still runs");
         std::thread::sleep(Duration::from_millis(1));
     }
+    // The same on the real clock.
+    let (timeout, limit) = (Duration::from_millis(100), Duration::from_millis(500));
+    assert!((0..20).any(|_| expired_run("sleep 5 & exit 0", timeout) < limit));
 }
 
 /// Clock of a case that holds one step of an owner. It stands still until the fixture has seen that

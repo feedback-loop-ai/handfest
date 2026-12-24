@@ -643,8 +643,8 @@ mod tests {
         // Enough samples at one tick show that recovery waits there. The first fix its end.
         for now in [attempt.limit.ns(), end.ns() - 1] {
             clock.set_ns(now);
-            let seen = clock.samples();
-            eventually("wait for the capture", || clock.samples() > seen + 20);
+            let seen = clock.samples(None);
+            eventually("wait for the capture", || clock.samples(None) > seen + 20);
         }
         clock.set_ns(end.ns());
         eventually("end of recovery", || child.running.is_finished());

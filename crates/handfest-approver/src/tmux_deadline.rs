@@ -70,8 +70,8 @@ impl std::fmt::Debug for Watcher {
 #[derive(Debug, Clone)]
 struct Controlled {
     now: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// How often the clock was read. It shows that a waiting thread took its next sample.
-    samples: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// How often each thread read the clock. It shows that a waiting thread took its next sample.
+    samples: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<thread::ThreadId, u64>>>,
     stepping: bool,
 }
 
@@ -84,9 +84,8 @@ impl Clock {
         #[cfg(test)]
         if let Some(controlled) = &self.controlled {
             let now = controlled.now.load(std::sync::atomic::Ordering::SeqCst);
-            controlled
-                .samples
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut samples = controlled.samples.lock().unwrap();
+            *samples.entry(thread::current().id()).or_default() += 1;
             return Tick(now);
         }
         system_tick()
@@ -141,9 +140,14 @@ impl Clock {
         }
     }
 
-    pub(crate) fn samples(&self) -> u64 {
+    /// Finished samples of `thread`, or of all threads together.
+    pub(crate) fn samples(&self, thread: Option<thread::ThreadId>) -> u64 {
         let controlled = self.controlled.as_ref().expect("controlled clock");
-        controlled.samples.load(std::sync::atomic::Ordering::SeqCst)
+        let samples = controlled.samples.lock().unwrap();
+        match thread {
+            Some(thread) => samples.get(&thread).copied().unwrap_or_default(),
+            None => samples.values().sum(),
+        }
     }
 
     /// Moves the clock forward to `ns`. It never goes back.

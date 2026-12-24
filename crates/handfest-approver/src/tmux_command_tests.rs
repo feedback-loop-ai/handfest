@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use handfest_anchors::{AnchorError, CommandOutput, CommandRunner, SystemCommandRunner};
@@ -398,6 +399,7 @@ struct Timeline<'a> {
     fake: &'a Fake,
     clock: Clock,
     returned: &'a AtomicBool,
+    caller: ThreadId,
 }
 
 impl Timeline<'_> {
@@ -409,6 +411,19 @@ impl Timeline<'_> {
     fn still_waiting(&self) {
         std::thread::sleep(Duration::from_millis(5));
         assert!(!self.returned.load(Ordering::SeqCst), "returned too early");
+    }
+
+    /// Waits until the caller has stamped whatever it just did, or is back.
+    ///
+    /// The effect becomes visible just before its stamp, which the caller takes. Two more samples
+    /// of the caller show that the stamp is taken and that it has seen the present time. Samples of
+    /// other threads show nothing about it.
+    fn await_stamp(&self) {
+        let samples = || self.clock.samples(Some(self.caller));
+        let seen = samples();
+        eventually("stamp of the caller", || {
+            samples() >= seen + 2 || self.returned.load(Ordering::SeqCst)
+        });
     }
 
     /// Lets production observe one end of the client at exactly `at`. A broken end reports an error
@@ -439,21 +454,18 @@ impl Timeline<'_> {
             "stdout" => eventually("stdout end", || !holds_descriptor(&stdout)),
             _ => eventually("stderr end", || !holds_descriptor(&stderr)),
         }
-        // The effect becomes visible just before its stamp. Later samples show that it is taken.
-        let seen = self.clock.samples();
-        eventually("stamp", || {
-            self.clock.samples() >= seen + 20 || self.returned.load(Ordering::SeqCst)
-        });
+        self.await_stamp();
     }
 
-    /// Lets the controlled time pass from `from` on until the caller is back.
+    /// Lets the controlled time pass from `from` on until the caller is back. The caller sees each
+    /// step, so a caller that is held up loses no time.
     fn pass_from(&self, from: u64) {
         let mut offset = from;
         while !self.returned.load(Ordering::SeqCst) {
             assert!(offset < from + 9_000, "never returned");
             self.at(offset);
             offset += 1;
-            std::thread::sleep(Duration::from_millis(1));
+            self.await_stamp();
         }
     }
 
@@ -498,6 +510,7 @@ fn run_as(
         fake,
         clock: clock.clone(),
         returned: &returned,
+        caller: std::thread::current().id(),
     };
     std::thread::scope(|scope| {
         let driver = scope.spawn(move || drive(&timeline));
@@ -1184,6 +1197,7 @@ fn tmux_failed_submission_terminates_a_live_client_at_once() {
                 fake.await_unreaped_exit();
                 fake.round.resume();
                 eventually("termination", || fake.is_reaped());
+                timeline.await_stamp();
                 timeline.still_waiting();
                 timeline.at(350);
                 timeline.await_return();

@@ -17,6 +17,10 @@ use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
 use rustix::termios::{tcflow, tcgetattr, tcsetattr, Action, LocalModes, OptionalActions};
 use rustix::time::{clock_gettime, ClockId};
 
+#[cfg(target_os = "linux")]
+#[path = "support/program.rs"]
+mod program;
+
 const PATIENCE: Duration = Duration::from_secs(20);
 const AMPLE_MS: u64 = 15_000;
 const QUESTION: &str = "[yes/N]: ";
@@ -431,7 +435,8 @@ fn revocation_ends_the_worker_in_time() -> bool {
 
 #[test]
 fn tmux_first_revocation_reaches_managed_cleanup() {
-    // Load can only delay a worker, so one that ends in time shows what the product does.
+    // Load can only delay a worker, so one that ends in time shows that the product does not hold it
+    // back every time. A product that is late in some jobs only is not found here.
     let is_in_time = (0..10).any(|_| revocation_ends_the_worker_in_time());
     assert!(is_in_time, "every worker ended after its cutoff");
 
@@ -727,8 +732,7 @@ mod daemon {
                 ("tmux", "#!/bin/sh\necho 'no server' >&2\nexit 3\n"),
             ] {
                 let path = root.join(program);
-                fs::write(&path, script).unwrap();
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+                super::program::write_program(&path, script);
             }
             Self {
                 signer: key.key_id(),

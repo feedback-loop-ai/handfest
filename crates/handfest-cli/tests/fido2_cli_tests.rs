@@ -1,6 +1,5 @@
 use std::fs;
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -12,6 +11,13 @@ use handfest_core::ast::parse_rfc3339_utc;
 use handfest_core::cnl::{parse_mandate, render_canonical};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+
+#[cfg(unix)]
+use program::write_program;
+
+#[cfg(unix)]
+#[path = "../../handfest-approver/tests/support/program.rs"]
+mod program;
 
 fn b64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -41,12 +47,6 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
     out
-}
-
-#[cfg(unix)]
-fn write_executable(path: &Path, content: &str) {
-    fs::write(path, content).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[cfg(unix)]
@@ -104,7 +104,7 @@ fn install_fake_fido2_tools(spec: &FakeToolSpec<'_>) {
              printf '%s: vendor=0x1050, product=0x0407 (Yubico YubiKey)\\n' '{}'\n",
             spec.device_path
         );
-        write_executable(&spec.bin_dir.join("fido2-token"), &token_script);
+        write_program(&spec.bin_dir.join("fido2-token"), &token_script);
     }
 
     let assert_script = format!(
@@ -124,7 +124,7 @@ fn install_fake_fido2_tools(spec: &FakeToolSpec<'_>) {
          printf '%s\\n%s\\n%s\\n%s\\n' '{cdh_b64}' '{}' '{cbor_auth_b64}' '{sig_b64}'\n",
         spec.device_path, spec.rp_id, spec.cred_id_b64, spec.rp_id
     );
-    write_executable(&spec.bin_dir.join("fido2-assert"), &assert_script);
+    write_program(&spec.bin_dir.join("fido2-assert"), &assert_script);
 }
 
 #[cfg(unix)]
