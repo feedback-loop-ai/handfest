@@ -22,7 +22,12 @@ mod proposal;
 mod review;
 
 mod approval_cases;
+mod change_cases;
+mod dispatch_cases;
 mod draft_cases;
+mod fake_provider;
+mod leak_cases;
+mod provider_cases;
 mod retry_cases;
 mod review_cases;
 mod world;

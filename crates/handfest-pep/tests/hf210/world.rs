@@ -1,25 +1,30 @@
 //! What the cases share: disposable keys, the configured parties, a trust policy, a fixed time and
 //! one disposable host on files of its own.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::thread;
 
 use handfest_anchors::{AnchorRevocationAuthenticator, Ed25519Keypair, SignedMandate};
+use handfest_core::ast::encode_lower_hex;
+use handfest_core::gate::RevocationSnapshot;
 use handfest_core::operation::OperationId;
 use handfest_core::trust::{TrustBinding, TrustPolicy};
 use handfest_core::ActorKind;
 use handfest_ledger::SqliteLedger;
+use handfest_pep::Clock;
 use tempfile::TempDir;
 
 use crate::approval::{approval_text, Parties};
 use crate::codec::Parcel;
 use crate::draft_cases::Message;
-use crate::host::{Host, SourceUnavailable, TrustSource};
+use crate::fake_provider::FakeProvider;
+use crate::host::{Host, SourceUnavailable, Step, TrustSource};
 use crate::outbox::Outbox;
-use crate::outcome::AdmitError;
+use crate::outcome::{AdmitError, HostFailure, Outcome};
 
 pub(crate) const NOW: i64 = 1_795_600_000;
 /// Every approval is valid in `[START, END)` unless a case says otherwise.
@@ -75,19 +80,36 @@ pub(crate) fn approve(parcel: &Parcel) -> SignedMandate {
 /// The host's sources, which a case can change or make unreadable at any moment.
 pub(crate) struct Trust {
     pub(crate) policy: RefCell<Option<Vec<u8>>>,
+    pub(crate) revocations: RefCell<Option<RevocationSnapshot>>,
 }
 
 impl TrustSource for &Trust {
     fn policy(&self) -> Result<Vec<u8>, SourceUnavailable> {
         self.policy.borrow().clone().ok_or(SourceUnavailable)
     }
+
+    fn revocations(&self) -> Result<RevocationSnapshot, SourceUnavailable> {
+        self.revocations.borrow().clone().ok_or(SourceUnavailable)
+    }
 }
+
+/// The host's clock, which stands still until a case sets it.
+pub(crate) struct Time(pub(crate) Cell<i64>);
+
+impl Clock for &Time {
+    fn now_unix(&self) -> i64 {
+        self.0.get()
+    }
+}
+
+pub(crate) type Ledger = SqliteLedger<AnchorRevocationAuthenticator>;
 
 /// One disposable host. Dropping it checks that no approval has more than one permit.
 pub(crate) struct World {
     owned: Option<TempDir>,
     pub(crate) root: PathBuf,
     pub(crate) trust: Trust,
+    pub(crate) time: Time,
 }
 
 impl World {
@@ -110,7 +132,9 @@ impl World {
             root: root.to_path_buf(),
             trust: Trust {
                 policy: RefCell::new(Some(policy_bytes(SENDER, "[]"))),
+                revocations: RefCell::new(Some(RevocationSnapshot::new())),
             },
+            time: Time(Cell::new(NOW)),
         }
     }
 
@@ -130,9 +154,16 @@ impl World {
         self.root.join("ledger.sqlite")
     }
 
-    pub(crate) fn host(&self) -> Host<&Trust> {
+    pub(crate) fn ledger(&self) -> Ledger {
+        let ledger = SqliteLedger::open_existing(self.ledger_file()).unwrap();
+        ledger.with_revocation_authenticator(AnchorRevocationAuthenticator::default_registry())
+    }
+
+    pub(crate) fn host(&self) -> Host<Ledger, &Time, &Trust> {
         Host {
             parties: parties(),
+            ledger: self.ledger(),
+            clock: &self.time,
             source: &self.trust,
             outbox: self.outbox(),
             key_file: self.key_file(),
@@ -151,6 +182,41 @@ impl World {
     /// Admits the message under the approval of its sender.
     pub(crate) fn admitted(&self, message: &Message) -> OperationId {
         self.admit(message, &approve(&message.parcel())).unwrap()
+    }
+
+    /// Dispatches on a host that was just started.
+    pub(crate) fn dispatch(
+        &self,
+        operation: &OperationId,
+        provider: &mut FakeProvider,
+        observe: impl FnMut(Step),
+    ) -> Result<Outcome, HostFailure> {
+        self.host().dispatch(operation, provider, observe)
+    }
+
+    /// Runs a dispatch that stops right after `last`, as a host does that is ended there.
+    pub(crate) fn stop_after(
+        &self,
+        operation: &OperationId,
+        provider: &mut FakeProvider,
+        last: Step,
+    ) {
+        let run = AssertUnwindSafe(|| {
+            self.dispatch(operation, provider, |step| {
+                // This unwinds without the message that a panic prints.
+                if step == last {
+                    resume_unwind(Box::new(last));
+                }
+            })
+        });
+        let stopped = catch_unwind(run).expect_err("the host ran on");
+        assert_eq!(stopped.downcast_ref(), Some(&last));
+    }
+
+    /// Where the intent of an identity stands.
+    pub(crate) fn intent_dir(&self, operation: &OperationId) -> PathBuf {
+        self.outbox_dir()
+            .join(encode_lower_hex(&operation.digest()))
     }
 
     /// Every byte of the outbox and the ledger, by path.
