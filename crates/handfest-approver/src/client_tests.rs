@@ -388,13 +388,13 @@ fn connect_with_deadline_bounds_blocking_connect_and_handles_edge_cases() {
     .unwrap_err();
     assert_eq!(expired_err.kind(), io::ErrorKind::TimedOut);
 
-    // 3. Blocking connect_op times out while it is still blocked. Its own bound ends it after
-    // 4 s, so a wait that is 14 times too long, or that has a floor of 5 s, gets its result.
+    // 3. Blocking connect_op times out while it is still blocked. Its own bound only ends a
+    // wait without a deadline.
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let (ended_tx, ended_rx) = std::sync::mpsc::channel();
-    let deadline = clock.now().checked_add(Duration::from_millis(300)).unwrap();
+    let deadline = clock.now().checked_add(Duration::from_millis(50)).unwrap();
     let timeout_err = connect_with_deadline::<u32, _, _>(Some(deadline), &clock, move || {
-        let _ = release_rx.recv_timeout(Duration::from_secs(4));
+        let _ = release_rx.recv_timeout(Duration::from_secs(10));
         let _ = ended_tx.send(());
         Ok(99)
     })
@@ -404,7 +404,7 @@ fn connect_with_deadline_bounds_blocking_connect_and_handles_edge_cases() {
     assert_eq!(timeout_err.kind(), io::ErrorKind::TimedOut);
     assert_eq!(ended, Err(std::sync::mpsc::TryRecvError::Empty));
     let waits = WORKER_WAITS.take();
-    assert_eq!(waits, [Duration::from_millis(300)], "exactly what is left");
+    assert_eq!(waits, [Duration::from_millis(50)], "exactly what is left");
 
     // 4. Connect completing before deadline returns its Ok/Err result.
     let future = clock.now().checked_add(Duration::from_secs(1)).unwrap();
@@ -424,6 +424,21 @@ fn connect_with_deadline_bounds_blocking_connect_and_handles_edge_cases() {
     })
     .unwrap_err();
     assert_eq!(disconnected.kind(), io::ErrorKind::Other);
+}
+
+/// Load can only lengthen a wait, so the shortest of several shows how long the product waits.
+#[test]
+fn a_wait_for_the_connect_worker_takes_no_longer_than_its_span() {
+    const SPAN: Duration = Duration::from_millis(50);
+    let (_worker, answers) = std::sync::mpsc::sync_channel::<()>(1);
+    let waits = (0..20).map(|_| {
+        let started = Instant::now();
+        let ended = await_worker(&answers, SPAN);
+        assert_eq!(ended, Err(RecvTimeoutError::Timeout));
+        started.elapsed()
+    });
+    let mut waits = waits.inspect(|wait| assert!(*wait >= SPAN, "{wait:?}"));
+    assert!(waits.any(|wait| wait < Duration::from_millis(250)));
 }
 
 #[test]

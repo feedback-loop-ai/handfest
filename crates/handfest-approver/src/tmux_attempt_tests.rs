@@ -854,17 +854,25 @@ fn tmux_expired_attempt_keeps_its_timeout() {
     assert_eq!(trial.attempt.conclude(), timed_out());
 }
 
-/// Holds the owner of `attempt` until the returned end drops. A caller that waits without a limit
-/// gets its answer after 20 s, and then fails its case instead of hanging.
+/// Holds the owner of `attempt` until [`release`] or for 20 s. A step that waits for the owner
+/// without a limit then goes on, and fails its case instead of hanging.
 fn held(attempt: &Attempt) -> mpsc::Sender<()> {
     let (release, released) = mpsc::channel();
     let (holds, held) = mpsc::channel();
     attempt.hold_owner(held);
     std::thread::spawn(move || {
         let _ = released.recv_timeout(Duration::from_secs(20));
+        drop(released);
         drop(holds);
     });
     release
+}
+
+/// Lets the owner go, which must still be held: no step before this waited for it.
+#[track_caller]
+fn release(hold: &mpsc::Sender<()>, step: &str) {
+    let still_held = hold.send(()).is_ok();
+    assert!(still_held, "{step}: something waited for the held owner");
 }
 
 #[test]
@@ -879,7 +887,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
     let base = private_tempdir();
     let paced = still();
     let attempt = Attempt::begin(&paced.clock, start.plus(BUDGET).unwrap()).unwrap();
-    let release = held(&attempt);
+    let hold = held(&attempt);
     paced.starter()();
     let paths = attempt.prepare(
         base.path().to_path_buf(),
@@ -891,7 +899,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
     paced.require_return_by(bound, "allocation");
     // The owner is still held, so a drop that joined it would never return.
     drop(attempt);
-    drop(release);
+    release(&hold, "allocation");
     eventually("disposal of the late preparation", || {
         fs::read_dir(base.path()).unwrap().next().is_none()
     });
@@ -900,7 +908,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
         let paced = still();
         let trial = trial_on(paced.clock.clone(), BUDGET, ServerState::Admitted);
         Job::of(&trial.display).finish(b"approved\n");
-        let release = held(&trial.attempt);
+        let hold = held(&trial.attempt);
         paced.starter()();
         let is_unanswered = match step {
             "evaluate" => trial.attempt.evaluate().is_none(),
@@ -913,7 +921,7 @@ fn tmux_caller_returns_by_cutoff_with_held_owner() {
         paced.require_return_by(bound, step);
         assert!(!trial.outer().exists(), "{step}: nothing published");
         assert_eq!(free_slots(trial.pool), 1, "{step}: charged while pending");
-        drop(release);
+        release(&hold, step);
         let base = trial.base;
         drop(trial.attempt);
         eventually("late disposal", || {

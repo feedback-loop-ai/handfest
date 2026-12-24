@@ -133,7 +133,7 @@ Each run is a whole test program. A run counts only if its load ran before and a
 | Ledger: library and `read_beside_writer`, after the repair of I-25, three ledger programs at once | L1, disk, and again in memory | 50 and 50 each | 0. On disk the probe saw 3,106 syncs, median 22 ms, longest 7,371 ms |
 | `window_limit` of the ledger | L1, in memory | 50 | 0 |
 
-The approver, MCP and HTTP rows ran at the join `516aef1f`, and the repeated approver program at `f6c453f7`. The ledger rows after the change ran at `0f4ffe24`, and the last two rows at `91bf0e7b`, whose tests and code are those of the delivered revision. The commits between them touch no file of the other programs. A probe measured one small sync every half second beside the 25 programs of that last series: 6,698 syncs, median 6 ms, 95% at most 126 ms, longest 22.3 s. Another project built and tested on part of the same CPUs during that series, so its load was above L1.
+The approver, MCP and HTTP rows ran at the join `516aef1f`, and the repeated approver program at `f6c453f7`. The ledger rows after the change ran at `0f4ffe24`, and the last two rows at `91bf0e7b`. All of these series ran before the changes of [the landing review](#landing-review), which touched tests, test hooks and the split of `client.rs`; the runs after them are given there. The commits between them touch no file of the other programs. A probe measured one small sync every half second beside the 25 programs of that last series: 6,698 syncs, median 6 ms, 95% at most 126 ms, longest 22.3 s. Another project built and tested on part of the same CPUs during that series, so its load was above L1.
 
 A second form of I-13 was seen once, in the GitHub checks of another story on the base: `hf212_http_serves_on_after_a_denial_without_a_record` ended with `Connection reset by peer`. The old helper found its port with a listener that it closed again. The child of a neighbouring test holds a copy of that listener between `fork` and `exec`, the start loop connected to the copy and took it for the server, and the next request was reset. With a child that waits 60 ms before `exec`, the old helper failed in 6 of 6 runs with the same message, and the new one passed 6 of 6 with six such children beside the start. I-04 has the same cause and failed once on the same base.
 
@@ -181,7 +181,7 @@ Three traced runs of the old approver library showed only `SIGCHLD` and `SIGPIPE
 
 ## Changed and moved tests
 
-At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added three. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
+At the join there are 2,776 test functions on `main` and 2,797 here, and [the landing review](#landing-review) added five. None is ignored in either. `--test-threads=1` stands in the same four places. One test was renamed, seven moved under their names, and 21 are new, 14 of them controls of the HTTP helper that run in each program that includes it.
 
 | Test | Was in | Is in |
 | --- | --- | --- |
@@ -207,7 +207,7 @@ This is reported for the operator, who has not ruled on it. HF-907 asks in its S
 
 | Old limit | Was in | Is now | Fails without |
 | --- | --- | --- | --- |
-| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 300 ms left. Its own bound of 4 s, which was 10 s, gives a result to a wait that is far too long | The limit of the wait |
+| 250 ms for a blocked connect | `client.rs` | The connect is still blocked, and the noted wait is exactly the 50 ms left. A second case takes the shortest of 20 waits for a silent worker with a limit of 50 ms, which must be below the 250 ms of the old check. Load can only lengthen a wait, and one short one is enough | The limit of the wait |
 | 200 ms for a dripping and for a silent peer, 80 ms budget | `socket_and_client` | The peer is still there. On a controlled clock each read gets exactly what is left, and the public call waits at most its timeout | The overall deadline |
 | 250 ms for a full backlog | `socket_and_client` | The backlog is still full, and the noted wait | The limit of the wait |
 | 200 ms for a refused timeout | `socket_and_client` | No connection reached the listener | The check of the timeout |
@@ -277,7 +277,7 @@ The search was repeated for what `main` added since the plan. Its 40 new test fi
 | `observer-fifo-writer-lifetime`, Medium | No FIFO writer was added |
 | `observer-exit-evidence`, Medium | The time counts from the end of a status check, and a failed check is an error. Control: `a_failed_status_check_is_an_error` |
 | `upstream-unwind-worker-result`, Medium | Control: `a_failure_of_an_upstream_fails_its_test` |
-| `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,990 lines |
+| `http-startup-test-file-size`, Low | The helper has its own file. The largest edited test file has 1,994 lines |
 | `delivery-proof-record`, Low | This record |
 
 ## Landing review
@@ -287,7 +287,7 @@ A review before the merge compared the repaired tests with those of `main` on th
 | Item | Fault that passed | Check now |
 | --- | --- | --- |
 | I-18, S-15 | The proxy leaves its upstream running. The fixture gave the end of the error output, which the upstream holds open, 60 s more | The program and both its outputs share the 5 s |
-| S-08, S-11, I-05, I-06 | The client waits 5 s for a connect with 50 ms left, or 30 times the timeout of the public call | The span of the wait is noted: exactly the 300 ms that are left, and in the public call at most its timeout. The blocked connect ends after 4 s, so a wait that is itself 14 times too long, or never below 5 s, gets a result and fails |
+| S-08, S-11, I-05, I-06 | The client waits 5 s for a connect with 50 ms left, or 30 times the timeout of the public call | The span of the wait is noted: exactly the 50 ms that are left, and in the public call at most its timeout. `a_wait_for_the_connect_worker_takes_no_longer_than_its_span` measures the wait itself, and fails for one that is six times too long or never below 1 s |
 | S-09 | The daemon reads for 20 times its timeout | `handle_stream_ends_a_dripping_request_at_exactly_its_timeout`: with 80 ms and a byte every 25 ms on a controlled clock, three reads and then the refusal |
 | S-10 | The public runner waits for 20 times its timeout | `system_bounded_runner_waits_exactly_its_timeout`: on a controlled clock the wait stops at 52 ms |
 | S-11 | The session arms 15 times its shutdown timeout. The assertion that the upstream still emits could not fail and is gone | The armed deadline is exactly the timeout after the end of the input, and does not move |
@@ -300,7 +300,7 @@ A second review found one more pair of tests that scheduling decides, which this
 
 | Test | Was | Is now |
 | --- | --- | --- |
-| `tmux_first_revocation_reaches_managed_cleanup` | One job checked the cutoff of the worker and the diagnostic | The first job keeps the cutoff, the status and the cleanup, and accepts either of the two exact diagnostics. A new job, and those for the changed byte and the retired tree, hold recovery back until the foreground has closed its channel, and require the exact cancellation |
+| `tmux_first_revocation_reaches_managed_cleanup` | One job checked the cutoff of the worker and the diagnostic | A job keeps the cutoff, the status and the cleanup, and accepts either of the two exact diagnostics. [The cutoff](#third-review) no longer depends on when the test looks. A new job, and those for the changed byte and the retired tree, hold recovery back until the foreground has closed its channel, and require the exact cancellation |
 | The stopped worker in `tmux_managed_cleanup_requires_reap_and_restoration` | The order was open | The same order, and the exact cancellation |
 | `tmux_managed_cleanup_is_withheld_while_recovery_is_stopped` | The foreground had 250 ms to notice | The test waits until it has noticed |
 
@@ -310,9 +310,22 @@ The same review found two repaired tests that had lost a fault which `main` find
 | --- | --- | --- | --- |
 | I-22, I-23 | `audit_snapshot` reads its count through the gate and its summary in a second transaction that does not pass the gate | Unnoticed. Only I-25 found it, and on one CPU in 4 of 40 runs | The ledger tells a test build when an audit begins to read. The second write runs at the second gate entry or at the second reading, whichever comes first. Both tests fail in 10 of 10 runs on eight, on two and on one CPU, for this form and for the gated one |
 | `hf212_mcp_ends_when_the_record_of_a_permit_cannot_be_written`, S-15 | The proxy ends only after more than 60 s | A wait that timed out counted as the end | The helper gives no reply only if the output is closed, and fails otherwise |
-| `tmux_caller_returns_by_cutoff_with_held_owner` | The caller waits for a held owner without a limit | The test hung | The hold ends after 20 s, and the case fails |
+| `tmux_caller_returns_by_cutoff_with_held_owner` | The caller, or the drop of the attempt, waits for a held owner without a limit | The test hung | The hold ends after 20 s. The caller is then late, and a drop that waited finds the hold gone, so the case fails |
 
 The witness of the order is the only socket of the foreground, read from `/proc`. On a host without it the order stays open. With 200 ms of sleep between the two observations of the foreground the program fails before this change and passes now, and 600 runs of it, 40 at a time, had 0 failures. The tests of `client.rs` are in `client_tests.rs` now, unchanged but for the case above.
+
+### Third review
+
+A third review found that the cutoff of the worker still depended on scheduling, and one more inherited descriptor. In 1,040 runs of the whole managed program, 20 at once at a load of 109 to 187, the first failed twice and the second once.
+
+| Item | Cause | Repair | Fault that the check finds |
+| --- | --- | --- | --- |
+| `tmux_first_revocation_reaches_managed_cleanup` | The test read its own clock when it saw the lock of the worker free. If it woke 250 ms late, it called a worker late that was not. `main` does the same | The time is the one that the kernel noted when the job recorded its cleanup, which follows the end of the worker. Load can only delay that, so one of up to ten jobs has to be in time | A worker that is ended 300 ms late fails all ten. With the review's delay of 260 ms in the test itself, which failed 10 of 10 runs before, it passes |
+| `daemon::approver_daemon_asks_on_its_controlling_terminal` | A neighbour opened a terminal and closed it to children in a second call. A child that started in between kept the descriptor, and the daemon found one number less than its trial counts on. The cause is that of I-04 | On Linux the terminal is closed to children by the call that opens it, here and in the three other helpers that used two calls | Nothing about the product changed |
+| `send_upstream_fails_closed_when_pending_overflow_reaches_cap` | It hung if a full queue blocked | The same limit of 20 s as its neighbour | A send that blocks |
+| `a_new_wait_for_the_lock_has_its_whole_time`, new | No library test held that a second wait for the lock owes nothing to the first | The rule is asked at given times | A wait whose start is kept |
+
+After these changes 400 runs of the whole managed program, 20 at once, had 0 failures.
 
 The numbers of tests in [the workspace runs](#repetition-series) count the lines in which a program announces its tests. Two ledger tests start their own program again for one test each, so 2,902 and 2,928 stand for 2,900 and 2,926 different tests.
 

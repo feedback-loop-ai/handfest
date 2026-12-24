@@ -294,13 +294,19 @@ fn send_upstream_fails_closed_when_pending_overflow_reaches_cap() {
         .recv_timeout(Duration::from_secs(2))
         .expect("writer blocked");
 
-    for _ in 0..(MAX_QUEUED_CLIENT_FRAMES * 2) {
-        transport
-            .send_upstream(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string())
-            .unwrap();
-    }
-    let overflow = transport
-        .send_upstream(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string());
+    // The writer stays gated, so a call that waited for a free slot would never return.
+    let (sent_tx, sent_rx) = mpsc::sync_channel(1);
+    let sender = thread::spawn(move || {
+        let frame = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        for _ in 0..(MAX_QUEUED_CLIENT_FRAMES * 2) {
+            transport.send_upstream(frame.to_string()).unwrap();
+        }
+        let overflow = transport.send_upstream(frame.to_string());
+        let _ = sent_tx.send((transport, overflow));
+    });
+    let sent = sent_rx.recv_timeout(Duration::from_secs(20));
+    let (_transport, overflow) = sent.expect("send_upstream blocked when writer queue was full");
+    sender.join().unwrap();
     assert!(matches!(
         overflow,
         Err(ProxyError::UpstreamProtocol(ref msg))
