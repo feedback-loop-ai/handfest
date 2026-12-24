@@ -1,0 +1,46 @@
+{
+  "feature": "065-hf-103",
+  "route": "delivery",
+  "repos": [
+    {
+      "name": "handfest",
+      "base": "main",
+      "paths": [
+        "crates/handfest-approver/src/client.rs",
+        "crates/handfest-approver/src/socket_tests.rs",
+        "crates/handfest-approver/src/tmux_attempt_tests.rs",
+        "crates/handfest-approver/src/tmux_outcome_tests.rs",
+        "crates/handfest-approver/src/tmux_ownership_tests.rs",
+        "crates/handfest-approver/src/tmux_terminal_tests.rs",
+        "crates/handfest-approver/src/tmux_tests.rs",
+        "crates/handfest-approver/tests/daemon_tests.rs",
+        "crates/handfest-approver/tests/socket_and_client_tests.rs",
+        "crates/handfest-approver/tests/tmux_and_auto_prompt_tests.rs",
+        "crates/handfest-http/tests/support/server.rs",
+        "crates/handfest-http/tests/domain_profile_refusal_tests.rs",
+        "crates/handfest-http/tests/hf212_capture_tests.rs",
+        "crates/handfest-http/tests/hf903_http_tests.rs",
+        "crates/handfest-http/tests/proxy_e2e_tests.rs",
+        "crates/handfest-http/tests/trust_http_tests.rs",
+        "crates/handfest-ledger/src/read_gate.rs",
+        "crates/handfest-ledger/src/read_gate_tests.rs",
+        "crates/handfest-ledger/src/read_gate_v2_tests.rs",
+        "crates/handfest-ledger/tests/hardening_and_denial_tests.rs",
+        "crates/handfest-ledger/tests/ledger_tests.rs",
+        "crates/handfest-ledger/tests/read_beside_writer_tests.rs",
+        "crates/handfest-ledger/tests/trust_ledger_tests.rs",
+        "crates/handfest-ledger/tests/witness_tests.rs",
+        "crates/handfest-mcp/src/reloader.rs",
+        "crates/handfest-mcp/src/transport_tests.rs",
+        "crates/handfest-mcp/tests/common/mod.rs",
+        "crates/handfest-mcp/tests/denial_receipt_tests.rs",
+        "crates/handfest-mcp/tests/hot_reload_tests.rs",
+        "crates/handfest-mcp/tests/mcp_bin_tests.rs",
+        "crates/handfest-mcp/tests/mcp_tests.rs",
+        "crates/handfest-mcp/tests/session_transport_tests.rs",
+        "docs/security-model.md",
+        "docs/reference/test-determinism-delivery.md"
+      ]
+    }
+  ]
+}
