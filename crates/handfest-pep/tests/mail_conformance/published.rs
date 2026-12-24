@@ -27,6 +27,7 @@ pub(crate) const FILES: [&str; 7] = [
     "revocations.json",
 ];
 
+const FORMAT: &str = include_str!("../../../../docs/reference/mail-conformance-format.md");
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 fn file(name: &str) -> String {
@@ -265,6 +266,59 @@ fn published_files_stand_alone() {
             !is_whole || count == defined.len(),
             "an unused name of {kind}"
         );
+    }
+}
+
+/// Adds every member name of `value`, and every word of a closed set that stands as a text.
+fn format_words(value: &Value, words: &mut BTreeSet<String>) {
+    let mut first = |text: &Value| {
+        let text = text.as_str().and_then(|text| text.split(' ').next());
+        words.extend(text.map(str::to_string));
+    };
+    for closed in [
+        "action", "tamper", "fault", "reply", "cause", "refusal", "point",
+    ] {
+        first(&value[closed]);
+    }
+    if value["action"] == "conformance.refused" {
+        first(&value["reason"]);
+    }
+    match value {
+        Value::Object(members) => {
+            for (name, value) in members {
+                words.insert(name.clone());
+                format_words(value, words);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| format_words(item, words)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_format_page_defines_every_word_of_the_table() {
+    let mut words = BTreeSet::new();
+    let table = json("cases.json");
+    format_words(&table["start"], &mut words);
+    for session in table["sessions"].as_object().unwrap().values() {
+        format_words(session, &mut words);
+    }
+    format_words(&table["cases"], &mut words);
+    let is_word = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
+    let pages = [FORMAT, PAGE].map(|page| {
+        let quoted = page.split('`').skip(1).step_by(2);
+        quoted.flat_map(|text| text.split(|c| !is_word(c)))
+    });
+    let defined: BTreeSet<_> = pages.into_iter().flatten().collect();
+    let undefined = words.iter().filter(|word| !defined.contains(word.as_str()));
+    assert_eq!(undefined.collect::<Vec<_>>(), Vec::<&String>::new());
+    for word in [
+        "unknown_operation",
+        "read_seconds_ago",
+        "other-message",
+        "row_fact",
+    ] {
+        assert!(words.contains(word), "{word} is looked for");
     }
 }
 

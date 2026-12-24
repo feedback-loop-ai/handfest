@@ -42,6 +42,7 @@ A reply is a status and a body: 200 for data, a page, an event and an ended wait
 | --- | --- | --- | --- |
 | No operation: wrong shape, unknown or repeated member, a stated caller, tenant or fact | `record_denial`: action `conformance.refused`, kind and ID `unresolved`, reason `bad_request` | none | `bad_request` |
 | Address, folder or message ID not of the accepted form | the same | none | `bad_request` |
+| A list that asks for `ref` and nothing else, whoever asks. It would show a code reader the messages without a code | the same | none | `bad_request` |
 | Address not resolved in the caller's tenant, aliases included | the same words, reason `resource_unavailable` | none | `refused` |
 | Envelope, tenant, grants, proof, actor, revocation, vocabulary, scope, policy, list request, cursor, call limit | the gate's denial | none | `refused` |
 | Unknown message or folder, or no such part or code | the gate's `resource_unavailable` | none | `refused` |

@@ -36,7 +36,7 @@ A folder is `mailbox/<mailbox ID>/<folder>` and a message is `mailbox/<mailbox I
 
 A request names a mailbox by address, and the server turns it into a mailbox ID. Grants, policy and receipts name only the ID.
 
-* An address is `local@domain` in ASCII. The local part is 1 to 64 lower-case letters, digits, `.`, `_` or `-`, with no leading, trailing or double dot. The domain has at least two labels of letters, digits and inner hyphens.
+* An address is `local@domain` in ASCII. The local part is 1 to 64 lower-case letters, digits, `.`, `_` or `-`, with no leading, trailing or double dot. The domain has at least two labels of letters, digits and inner hyphens, each of 1 to 63 characters, and at most 253 characters in all.
 * **The one change is to lower the ASCII letters of the domain.** Everything else is refused and never repaired: an upper-case local part, a subaddress, a trailing dot, a blank, a percent-encoding, a domain literal, a quoted local part and any byte outside ASCII. A label in `xn--` form is ordinary ASCII and is not decoded.
 * The address is looked up in the server's directory within the caller's tenant. An alias, an unknown address and another tenant's address are not resolved. All three get the reply of a mailbox that no grant covers.
 * Mailbox IDs, folders and message IDs are 1 to 64 (a folder 1 to 32) of `a-z`, `0-9` and `-`, compared byte for byte. So none can hold `/` or `*`.
@@ -55,6 +55,7 @@ A request names a mailbox by address, and the server turns it into a mailbox ID.
 | Read of headers, body or preview | The fixed refusal, whether or not the message exists |
 | List or search | The message ID and the code, only for messages that carry a code and meet the grant's conditions. The term is matched against the code alone. No total |
 | List or search that also asks for another field | The refusal of the whole call |
+| List that asks for the reference alone | `bad_request`, for every caller and before any grant is looked at. Such a list would show the messages that have no code |
 | Cursor | A position. It holds the reference and resource ID of the last returned row |
 | Wait or push | The message ID and the code, only for an event that passes every check |
 
@@ -76,7 +77,8 @@ Each event is one delivery of the [wait gate](../guides/embedding-facts.md#10-re
 | --- | --- | --- | --- | --- |
 | Condition not met, or a fact not usable | A denial | Nothing | Nothing | Stays |
 | Revocation recorded before the commit or during the observation | A denial | Nothing | Nothing | Ends |
-| Window of the grant or proof passed | A denial | Nothing | Nothing | Ends |
+| Window of the grant or proof passed before the commit | A denial | Nothing | Nothing | Ends |
+| Window of the grant or proof passed between the commit and the use | The permit | As the receipt says | Nothing | Ends |
 | Call limit used up | A denial | Nothing | Nothing | Ends |
 | Reading of the revocations older than one second at the use | The permit | As the receipt says | Nothing | Stays |
 | Revocation recorded during the use | The permit | As the receipt says | That event, and no later one | Ends at the next event or tick |
@@ -98,7 +100,7 @@ Version `handfest.mail-conformance/v1`. A test pins one digest over the names an
 | `mailboxes.json` | The directory, its aliases, the folders, the messages of each world and the directories to refuse |
 | `cases.json` | The start values, the sessions and the cases |
 
-A reader refuses an unknown or repeated member and another version. A session states a key, a tenant, its grants, optionally `damaged` grants, and what it `sees`. A case states its world, its steps, the message IDs that stay `unseen`, and in `same_replies_as` the case whose bytes it must repeat.
+**[The format page](mail-conformance-format.md) defines every member and word of these files:** the served values, the operations, the changed wire forms, the faults, the points inside a step, the order of what is compared, and the causes. A reader refuses an unknown or repeated member and another version. A session states a key, a tenant, its grants, optionally `damaged` grants, and what it `sees`. A case states its world, its steps, the message IDs that stay `unseen`, and in `same_replies_as` the case whose bytes it must repeat.
 
 **What each session sees is stated in the table and not worked out by the server.** Everything is hidden from a session except the parts in `sees` of the messages of that mailbox that `unseen` does not name. Each value of each message carries a marker of its own, so one search over all bytes finds a leak.
 
@@ -126,7 +128,7 @@ A point that is never reached, a skipped case or step, and an operation that a t
 | Identity | Accepted and refused spellings, and refused directories | `id.domain-case`, `id.local-case`, `id.subaddress`, `id.trailing-dot`, `id.blank`, `id.percent`, `id.literal`, `id.quoted`, `id.unicode`, `id.idn-ascii`, `id.alias`, `id.unknown`, `id.other-tenant`, `id.names`, `id.grant-address`, `id.grant-other-id`, `id.directory` |
 | Facts | Six faults and a false condition on a read, in a list and in a wait | `fact.missing.read`, `fact.missing.list`, `fact.missing.wait`, `fact.unknown.read`, `fact.unknown.list`, `fact.unknown.wait`, `fact.unverified.read`, `fact.unverified.list`, `fact.unverified.wait`, `fact.stale.read`, `fact.stale.list`, `fact.stale.wait`, `fact.producer.read`, `fact.producer.list`, `fact.producer.wait`, `fact.other-message.read`, `fact.other-message.list`, `fact.other-message.wait`, `fact.condition.read`, `fact.condition.list`, `fact.condition.wait`, `fact.fresh` |
 | Wire form | Requests that no operation has, and requests that state a caller, a tenant or a fact | `wire.unknown-member`, `wire.repeated-member`, `wire.array-shape`, `wire.unknown-operation`, `wire.states-caller`, `wire.states-tenant`, `wire.states-fact` |
-| Waits and pushes | Each row of the table above, and the notices | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.revoked.quiet`, `notice.expired.quiet`, `notice.calls.busy`, `notice.revoked.busy`, `notice.expired.busy`, `notice.clock-back`, `notice.monotonic-back` |
+| Waits and pushes | Each row of the table above, and the notices | `wait.event`, `wait.no-code`, `wait.refused`, `wait.not-opened`, `wait.ledger-fault`, `push.two`, `push.expired`, `push.expired-in-use`, `push.calls`, `revoke.before-event`, `revoke.observation`, `revoke.use`, `revoke.later`, `age.at-limit`, `age.over`, `idle.revoked`, `idle.expired`, `notice.lapse`, `notice.calls.quiet`, `notice.revoked.quiet`, `notice.expired.quiet`, `notice.calls.busy`, `notice.revoked.busy`, `notice.expired.busy`, `notice.clock-back`, `notice.monotonic-back` |
 
 ## Checking your own server
 
@@ -155,6 +157,8 @@ Nothing checks these, and the suite does not show that a server keeps them.
 * Write a push inside the gate's use, and queue nothing after it.
 * Tick at least once in each maximum revocation age.
 * Never tell a caller why or when its wait ended, or that an event was withheld.
+* Set the bound on all open registrations well above what your callers use together, or give tenants wait gates of their own.
+* Refuse a list that asks for references alone.
 * Bound the notices that wait for their time.
 * Draw the blinding values and the cursor key unpredictably. The runner uses fixed ones.
 * Keep the [duties to the gates](../guides/embedding-facts.md).
@@ -165,6 +169,7 @@ Nothing checks these, and the suite does not show that a server keeps them.
 * A caller learns its own message IDs, and from a cursor the mailbox ID.
 * A folder with more than 1,000 candidates refuses the list, which shows that there are that many.
 * A wait that ended frees its place among the caller's registrations before the caller is told. A caller at the highest number could notice this by registering again, and learn that something ended it, an event after a used-up limit among the causes.
+* **The bound on all open registrations is shared by all callers.** Near it, a caller whose registration is refused, and later accepted, can learn that someone else waited and that this wait ended, in another mailbox or tenant too. A bound for each tenant is not something that the wait gate has.
 * A revoked or expired caller is not told at once. Its wait stays silent until the lifetime ends.
 * A permit whose use is withheld spends a call for an event that the caller was allowed to see and did not get.
 * **Notices that wait for their time take memory.** Their number is bounded only by how often a caller's registrations end within one lifetime.

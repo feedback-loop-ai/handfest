@@ -1,0 +1,149 @@
+# Mail conformance suite: the format of the files
+
+This page says what every member and word of the [mail conformance suite](mail-conformance.md) means, so that a runner can be written from the published files and these two pages alone. The version is `handfest.mail-conformance/v1`.
+
+All JSON objects refuse unknown and repeated members. Every value is synthetic.
+
+## What is served of a message
+
+A message states `id`, `folder` (in a world; one that arrives gets it from its step), `sender_name`, `sender`, `recipient_name`, `subject`, `date`, `body`, `dmarc` and optionally `code`. Its recipient address is that of its mailbox.
+
+| Part or field | Value |
+| --- | --- |
+| `code` | `code`, if it is 4 to 12 ASCII letters and digits. Otherwise the message has no code |
+| `headers` | Four lines, joined by one line feed and with none at the end: `From: <sender_name> <<sender>>`, `To: <recipient_name> <<recipient address>>`, `Subject: <subject>`, `Date: <date>`. The inner pair of `<` and `>` around each address is written |
+| `body` | `body` |
+| `preview` | The first 32 characters of `body` |
+| `ref` | `id`. A list alone has this field |
+
+The fact `message.from.domain` is what follows `@` in `sender`, and `message.auth.dmarc` is `dmarc`.
+
+A search term is compared byte for byte. A row matches if one of the asked `code`, `headers`, `body` and `preview` values contains it.
+
+## Start and sessions
+
+`start` holds the wall clock in Unix seconds (`time`), the monotonic clock (`monotonic_seconds`) and the bounds of the wait gate: `max_open` registrations for all callers together, `max_open_per_caller`, `max_lifetime_seconds` and `max_revocation_age_seconds`. Each case starts with a new server, a new ledger and these clocks.
+
+A session is one authenticated caller: `key` (a name in `keys.json`), `tenant`, and `grants` in the order of the chain, the root first. The [suite page](mail-conformance.md#checking-your-own-server) says how to change a `damaged` grant. `sees` names the one `mailbox` and the `parts` (`code`, `headers`, `body`) of which this caller may see anything.
+
+A case has an `id`, the `world` of `mailboxes.json` whose messages the server holds at the start, its `steps`, and optionally `unseen` and `same_replies_as`. The [suite page](mail-conformance.md#the-files) explains these two.
+
+## Requests
+
+`operation` has one member, which names it.
+
+| Operation | Members |
+| --- | --- |
+| `read` | `address`, `folder`, `message`, `part` |
+| `list` | `address`, `folder`, `fields`, `limit`, optional `term` and `cursor`. The cursor is `{"of": NAME}`, the one that the request NAME got, or `{"text": TEXT}`, sent as written |
+| `wait`, `subscribe` | `address`, `folder`, `part` |
+
+A request states its `session`, its `operation`, and optionally `name` and `tamper`. `name` is how later steps refer to it. No address, folder or message ID of the table holds `/` or `?`.
+
+`tamper` changes how the request is written on the wire. The answer to every such request is `bad_request`.
+
+| Tamper | Change of the object that holds the members of the request |
+| --- | --- |
+| `{"add": {"name": N, "value": V}}` | One more member N with the text V. A request that has no such object, like a REST read, gets one with that member alone |
+| `{"repeat": N}` | The member N is written twice with the same value |
+| `"array"` | An array of the values stands in place of the object, in the order of the table above |
+| `"unknown_operation"` | None. The request names an operation that the server does not have. The clients here ask for `purge` and `mail_purge` |
+
+In the object, REST leaves out what its path already states, and MCP has every member.
+
+## Other actions
+
+| Action | Meaning |
+| --- | --- |
+| `arrive` | `message` is stored in `folder` of the mailbox ID `mailbox`, and is then offered as one event to each open registration of that folder whose part it carries |
+| `tick` | The server checks its registrations, and then sends each notice that is due |
+| `advance` | The clocks move by `wall_seconds` and `monotonic_nanos`. Either can be negative |
+| `revoke` | The revocation of that name is recorded in the ledger |
+| `fault` | The fact source changes its answer for the fact `fact` of the message `resource`, also before that message arrives |
+| `clear_fault` | The change is taken back |
+| `load` | A new directory is loaded from the entry `directory` of `refused_directories`. It must be refused for the reason `refusal` |
+
+| Fault | What the fact source answers |
+| --- | --- |
+| `missing` | Nothing for this fact |
+| `unknown` | The fact is stated as unknown |
+| `unverified` | The fact is stated as unverified |
+| `producer` | The right value, stated by the producer of the other fact |
+| `other-message` | The right value, stated for another resource ID |
+| `{"read_seconds_ago": N}` | The right value, read N seconds before now |
+
+| Refusal | The directory has |
+| --- | --- |
+| `AddressForm` | An address outside the form, or with an upper-case letter |
+| `MailboxForm` | A mailbox ID outside its form |
+| `DuplicateAddress` | One address twice, in one tenant or in two |
+| `DuplicateMailbox` | One mailbox ID twice |
+
+`during` does one `revoke` or `advance`, once, at a `point` inside the action.
+
+| Point | When |
+| --- | --- |
+| `observation` | While the fact source is asked, after it has read its values |
+| `commit` | Inside the committing transaction, right after the monotonic clock was read there. The ledger is locked, so only `advance` is possible |
+| `use` | Inside the use of the permit, right after the push was written |
+
+With `ledger_fault` the ledger can be neither read nor written during this one step, and is whole again afterwards.
+
+## Expectations
+
+An expectation that is absent means that there is none. **Every list is compared in its order.**
+
+| Member | Content |
+| --- | --- |
+| `replies` | What was sent during the step: `to` names the request, and `reply` is one of the seven below |
+| `records` | The receipts that the ledger gained |
+| `left_out` | The rows that a list left out by its decision, by `resource`, with the `cause` |
+| `opened` | The resource ID of each message of which something was read for a decision |
+| `endings` | The registrations that ended, `of` which request, with the `cause` |
+
+**The order.** An event is offered to the registrations in the order in which they opened, and each offer is finished before the next one starts. Replies, records, `opened` and `endings` follow that order. Notices are sent in the same order. A list opens and leaves out rows in the order of their resource IDs.
+
+**What counts as opened.** A read or an event opens the message only if it carries the asked part. A list opens each row of which it asks a field, also one that then proves to have no code. A row that fails a condition is not opened.
+
+| Reply | Meaning |
+| --- | --- |
+| `data` | The answer to a read: `message`, `part` and `value` |
+| `page` | The answer to a list: `rows`, each with `message` and the asked fields in the order asked, and `next`, whether there is a cursor |
+| `event` | One event of a wait or a subscription, with the members of `data` |
+| `ended` | The notice that a wait or subscription ended |
+| `refused`, `bad_request`, `unavailable` | The three fixed refusals |
+
+| Record member | Content |
+| --- | --- |
+| `verdict` | `permit` or `deny` |
+| `code`, `reason` | For a denial alone: Handfest's refusal code and the recorded reason. The names in braces are filled in as the [suite page](mail-conformance.md#the-files) states |
+| `actor` | The name of the key of the session |
+| `action`, `kind`, `resource` | What was asked. A wait is registered on the folder with a `/` at the end |
+| `grants` | The names of the chain in its order, or none where it did not verify |
+| `time` | The wall clock at the decision |
+| `charged` | The grants that were charged one call each. Their order says nothing |
+| `evaluated` | Whether the receipt holds an evidence digest |
+
+**A request that never reaches a gate** has a record all the same, with the action `conformance.refused`, the kind and the resource `unresolved`, no grants and no charge. None of the request's own words are in it.
+
+| Reason | When | Reply |
+| --- | --- | --- |
+| `bad_request` | The request has no accepted form, a name in it has none, or a list asks for `ref` and nothing else | `bad_request` |
+| `resource_unavailable` | The address is not resolved in the caller's tenant | `refused` |
+
+These are checked in this order, and before the grants. Every other reason and code comes from a gate.
+
+| Cause of a row left out | Meaning |
+| --- | --- |
+| `row_unreadable` | The row does not have one of the asked fields |
+| `row_condition` | A condition of the grant is false. `action=` names the read action |
+| `row_fact` | A fact cannot be used. The words after it name the action and what is wrong |
+
+| Cause of an ending | Meaning |
+| --- | --- |
+| `Refused CODE` | A refusal with that code, whose denial is in the ledger |
+| `Unrecorded CODE` | The same without a denial. It came after the permit was committed, so the permit is the last record |
+| `Lapsed` | The lifetime has passed |
+| `ClockWentBack` | A clock read less than before |
+
+A registration that is refused for want of a place gets `refused` and leaves no record.

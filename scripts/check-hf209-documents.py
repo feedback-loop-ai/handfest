@@ -18,6 +18,8 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = "docs/reference/mail-conformance.md"
+FORMAT = "docs/reference/mail-conformance-format.md"
+GUIDE = "docs/guides/embedding-facts.md"
 MAPPING = "docs/reference/mail-conformance-mapping.md"
 RECORD = "docs/reference/mail-conformance-delivery.md"
 STATUS = "docs/status.md"
@@ -57,6 +59,17 @@ REQUIRED = [
     Statement(PAGE, "limit: time", "**Response time and its variation are not hidden.**"),
     Statement(PAGE, "limit: large folder", "A folder with more than 1,000 candidates refuses the list"),
     Statement(PAGE, "limit: freed place", "A wait that ended frees its place among the caller's registrations before the caller is told."),
+    Statement(PAGE, "limit: shared bound", "**The bound on all open registrations is shared by all callers.**"),
+    Statement(PAGE, "references alone", "| List that asks for the reference alone | `bad_request`, for every caller and before any grant is looked at."),
+    Statement(PAGE, "duty: references alone", "Refuse a list that asks for references alone."),
+    Statement(PAGE, "window in the use", "| Window of the grant or proof passed between the commit and the use | The permit | As the receipt says | Nothing | Ends |"),
+    Statement(PAGE, "format page", "**[The format page](mail-conformance-format.md) defines every member and word of these files:**"),
+    Statement(FORMAT, "references alone", "or a list asks for `ref` and nothing else"),
+    Statement(FORMAT, "order", "An event is offered to the registrations in the order in which they opened"),
+    Statement(FORMAT, "opened", "A list opens each row of which it asks a field, also one that then proves to have no code."),
+    Statement(FORMAT, "tampers", "The answer to every such request is `bad_request`."),
+    Statement(GUIDE, "references alone", "**Refuse a request whose rows would show too much by being there.**"),
+    Statement(SECURITY, "shared bound", "The bound on all open registrations is shared, so near it a caller can learn that a wait of someone else ended"),
     Statement(PAGE, "limit: silence", "A revoked or expired caller is not told at once."),
     Statement(PAGE, "limit: withheld", "A permit whose use is withheld spends a call"),
     Statement(PAGE, "limit: memory", "**Notices that wait for their time take memory.**"),
@@ -74,6 +87,7 @@ REQUIRED = [
     Statement(RECORD, "guard trials", "## Guard trials"),
     Statement(RECORD, "copies", "All copies and their target directories were deleted."),
     Statement(RECORD, "assumptions", "## Assumptions"),
+    Statement(RECORD, "review", "**A caller with a grant for codes could list references alone and so learned which messages have no code.**"),
     Statement(RECORD, "unproved", "## What stays unproved"),
     Statement(RECORD, "buffering", "**Any delay that the buffering of a real transport adds after a push was written inside its use.**"),
     Statement(RECORD, "decisions", "## Decisions left to an operator"),

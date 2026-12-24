@@ -489,6 +489,7 @@ The gate cannot check any of these. [The duties to the resource gate](#your-duti
 * **Give one value of a summed field in every answer for a row.** A row with two different values is left out.
 * **Take a question for no access and no use of the row.** Change nothing and record no access for it.
 * **Report a row that you cannot read as unknown.** Do not fail the call for it.
+* **Refuse a request whose rows would show too much by being there.** The gate judges the fields that a call reads and no others. A list of references alone therefore returns every row whose reference the caller may read, also those that lack the field, or hold it out of the caller's reach, for which the grant was meant. If that these rows exist is confidential, refuse such a request before the gate.
 * **Give rows IDs that show no sequence.**
 * **Name as the row-count field only a fact that is one for every row.**
 * **Keep or log the call record for the operator.** It holds row IDs and facts. It is the only place that says why a row was left out.

@@ -347,9 +347,18 @@ impl<C: Clock + Clone, M: MonotonicClock + Clone> Server<C, M> {
     }
 }
 
-/// The one form of the address, if every name of the operation has an accepted form.
+/// The one form of the address, if every name of the operation has an accepted form and a list asks
+/// for more than references.
+///
+/// A list gate judges the asked fields alone. Rows of references alone would therefore show a caller
+/// of codes the messages that have none.
 fn well_formed(operation: &Operation) -> Option<String> {
     let (address, folder) = match operation {
+        Operation::List { fields, .. }
+            if !fields.is_empty() && fields.iter().all(|field| *field == Field::Ref) =>
+        {
+            return None;
+        }
         Operation::Read {
             address,
             folder,

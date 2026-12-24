@@ -31,7 +31,7 @@ The tests are in `crates/handfest-pep/tests/mail_conformance`.
 | SC-011 | **Met but for lint** | Lint fails on one function that this story did not write: see [below](#lint-fails-outside-this-story) |
 | SC-012 | Met | [Guard trials](#guard-trials) and [failures outside this story](#a-test-outside-this-story-that-failed) |
 
-The table holds 105 cases with 581 steps, and each ran on both adapters.
+The table then held 105 cases with 581 steps, and each ran on both adapters. [The review](#what-the-review-changed) found that SC-003 and SC-004 were not met at that revision. They are met since.
 
 ## Gates
 
@@ -178,6 +178,7 @@ These choices change what an embedder or its callers see. The safer one was take
 | Profile | A new `mail.access.v1`. The three earlier mail definitions stay as they are | Extend one of them, which changes its digest |
 | Order of a list | By opaque reference, under `mail.ref.read` | By date, newest first, which shows a code reader when mail arrived. By code, after which a headers reader could not list. One list gate for each field |
 | Reason of a refusal | In the operator's record alone | Return it, which helps an agent ask for the right grant and tells it that a message exists |
+| List of references alone | Refused for every caller, before any grant is looked at | Judge each row for the code as well, which would need a list gate that reads a field nobody asked for |
 | Message without a code | Same reply and record as no message, uncharged | A charged "no such part", which shows that the message exists |
 | Name of a mailbox | The server's own ID | The address, which signers read more easily and which passes old grants to its next holder |
 | Spelling of an address | The domain's case is lowered, and all else is refused | Lower the local part, follow an alias with one target, or cut a subaddress |
@@ -226,4 +227,28 @@ The story was then joined with `main` at `5aae241c`, which holds HF-204 in its f
 
 The diff command of the quickstart, read against `5aae241c`, still prints nothing: no library source, manifest, lock file, existing test or other example differs. The guard trials and the coverage above were not repeated here.
 
-No gate behaved otherwise than the plan states, and no security gap was found. No finding of medium or higher severity is known to be open in this story's files.
+## What the review changed
+
+An independent review of the joined tree at `426e28ce` found a disclosure in the example server and in its table. No library source was wrong. The operator repaired it and wrote this part.
+
+| Finding | Repair |
+| --- | --- |
+| **A caller with a grant for codes could list references alone and so learned which messages have no code.** The table stated that page as the right answer, and the search for hidden values left those messages out | The server refuses such a list before a gate, whoever asks. `list.code-only` and `paired.lists.a` and `.b` ask for it. The search now hides every message that has no part which the session may see, whatever the case states. The [embedding guide](../guides/embedding-facts.md#your-duties-to-the-list-gate) names the trap for every user of the list gate |
+| A runner could not be written from the pages alone | [The format page](mail-conformance-format.md). A test requires that the pages define every member and every word of a closed set that the table uses |
+| The bound on open registrations is shared by all callers and shows when a wait of someone else ended | Named in the suite page and in the security model, with a duty |
+| No case let the window of a grant pass between the decision and the use | `push.expired-in-use` |
+| Without `!registration.ended` in `events.rs` all tests pass | Not changed. The wait gate knows no such registration any more and refuses without a record, so the condition saves a call and guards nothing that can be seen |
+
+The table now holds 106 cases with 586 steps. It had not been published before, so its version is still `v1`, with a new digest.
+
+Guards that were removed on a copy of the repaired tree, each with exit 101:
+
+| Guard removed | Failing tests |
+| --- | --- |
+| The refusal of references alone, `server.rs` | `every_case_runs_on_both_adapters_and_they_agree`, `paired_worlds_give_equal_bytes_and_no_marker`, 4 more |
+| Its exception for an empty list of fields, which the gate refuses | `every_case_runs_on_both_adapters_and_they_agree`, 2 more |
+| One word of the format page | `the_format_page_defines_every_word_of_the_table` |
+
+Coverage was not measured again.
+
+No gate behaved otherwise than the plan states. No finding of medium or higher severity is known to be open in this story's files.

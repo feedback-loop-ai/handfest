@@ -132,8 +132,14 @@ fn hidden(messages: &Messages, id: &str, session: &str) -> BTreeSet<String> {
     let mut hidden = BTreeSet::new();
     let stored = messages.worlds[&case.world].iter();
     for (mailbox, message) in stored.chain(&messages.arrivals[id]) {
-        let sees =
-            sees.filter(|sees| sees.mailbox == *mailbox && !case.unseen.contains(&message.id));
+        // A message without any part that the session may see is hidden as a whole, whatever the
+        // case states.
+        let sees = sees.filter(|sees| {
+            let mut values = message.values().into_iter();
+            let has_part =
+                values.any(|(part, _)| part.is_some_and(|part| sees.parts.contains(&part)));
+            has_part && sees.mailbox == *mailbox && !case.unseen.contains(&message.id)
+        });
         if sees.is_none() {
             hidden.insert(message.id.to_ascii_uppercase());
         }
@@ -202,7 +208,7 @@ fn no_case_shows_a_hidden_value() {
             files += 1;
         }
     }
-    assert!(files >= 210);
+    assert!(files >= 212);
     let file = both("read.code")[0].ledger_dir.path().join("ledger.sqlite");
     let action = BTreeSet::from(["mail.code.read".to_string()]);
     assert!(
@@ -237,7 +243,7 @@ fn no_case_shows_a_hidden_value() {
 #[test]
 fn paired_worlds_give_equal_bytes_and_no_marker() {
     let messages = messages();
-    for (group, replies) in [("reads", 10), ("lists", 6), ("waits", 4)] {
+    for (group, replies) in [("reads", 10), ("lists", 7), ("waits", 4)] {
         let [a, b] = ["a", "b"].map(|world| both(&format!("paired.{group}.{world}")));
         for (a, b) in a.iter().zip(b) {
             shows_nothing_hidden(&messages, a);
