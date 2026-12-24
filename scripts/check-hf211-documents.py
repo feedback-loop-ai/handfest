@@ -4,7 +4,7 @@
 Each statement must occur in its document, whatever the line breaks. The introduction of the status page
 is held only by the words that name HF-211, so that another story can add to it. --self-test removes each
 statement and restores the false one, one at a time in a temporary copy, and requires a failure for each.
-It also requires that no line of a section in HELD is left out there.
+A line that is added to a section in HELD later is not held.
 """
 
 import argparse
@@ -65,7 +65,7 @@ REQUIRED = [
     Statement(GUIDE, "chosen by nothing", "**Nothing in a request, its grants included, chooses the pair.**"),
     # The delivery record.
     Statement(RECORD, "scope", "every result below is of an example whose store is in memory."),
-    Statement(RECORD, "measured revision", "| Last change to code and tests, gates, coverage and guard removals measured here | `385e240247f8b28cac0d148966e11c1abc69caf8` |"),
+    Statement(RECORD, "measured revision", "| Last change to code and tests before the story was joined, and gates, coverage and guard removals measured here | `385e240247f8b28cac0d148966e11c1abc69caf8` |"),
     Statement(RECORD, "guard removals", "## Guard removals"),
     Statement(RECORD, "guards: result", "Each copy compiled and the named test failed. All 51 copies are deleted."),
     Statement(RECORD, "guards: held queue", "**A held queue or run refuses at once** has no row."),
@@ -78,7 +78,7 @@ REQUIRED = [
     Statement(INDEX, "row", "[Let a Worker Host Do Less Than You](run-broker.md)"),
 ]
 
-# Sections in which every line is held: each paragraph, each point and each row of a table but its head.
+# Sections in which every line was held when the story ended: each paragraph, each point and each row of a table but its head.
 HELD = {
     (GUIDE, "## 4. The order, and what a failure leaves"): [
         "The broker decides through the [resource gate](embedding-facts.md#9-enforce-on-your-own-resource). Its own change comes last.",

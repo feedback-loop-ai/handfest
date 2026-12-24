@@ -7,9 +7,9 @@ HF-211 adds a synthetic run broker that decides each operation of a worker host 
 | Revision | Full SHA |
 | --- | --- |
 | Planning base | `0c6879fb957f544b66edcb10811ffd7184ab5341` |
-| Last change to code and tests, gates, coverage and guard removals measured here | `385e240247f8b28cac0d148966e11c1abc69caf8` |
+| Last change to code and tests before the story was joined, and gates, coverage and guard removals measured here | `385e240247f8b28cac0d148966e11c1abc69caf8` |
 
-Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story after the measured revision change documents, task marks and the document check only.
+Every result was observed on 24 December 2026 by the implementer, with synthetic data, disposable keys and no network. The commits of the story on its own base after the measured revision change documents, task marks and the document check only. Two rows and one test were [added when it was joined](#joined-with-hf-206-and-hf-212). Coverage was not measured again.
 
 ## What ran here, against the synthetic fixture
 
@@ -91,7 +91,7 @@ No test was ignored, and no test of this story and none in `hf903_http_tests` fa
 
 Each passed in the two other default runs and with all features. This story changes nothing in either crate. An earlier default run, at `e80e215`, had two other failures in `mcp_tests` of `handfest-mcp`, `pending_request_observes_cancellation_and_client_eof_on_silent_upstream` and `tools_call_permit_forwards_verbatim_relays_response_and_persists_receipt`. Both passed in all four runs here. Their output was not kept. Whether the waits of these four tests hold under load is for HF-103 to judge.
 
-The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`.
+The example permits two claims, refuses the third as `profile_calls_exhausted`, permits an append, and refuses a cancel as `profile_action_not_allowed` and an enqueue as `unmapped_operation`. No test binds what the example prints.
 
 These ran in the checkout with the documents of the story in place, each with exit 0:
 
@@ -173,7 +173,7 @@ Each row changed one thing in its own copy of the measured revision, with its ow
 
 **A held queue or run refuses at once** has no row. A broker that waits for the lock makes `two_claims_at_once_take_the_one_entry_once` and `a_run_is_held_from_before_its_observation_until_after_its_change` wait for ever instead of failing. This was seen on a copy, which was stopped after 240 seconds with every other test of the target passed. Only a time limit could turn that into a failure, and the tests have none on purpose.
 
-For SC-010 the guard removals are the `--self-test` of the document check. It removes each required statement once. It also fails where a line of the failure order, of the proposed contract or of this record, except the table above, is in no required statement. For SC-012 they are the deletion of the copies.
+For SC-010 the guard removals are the `--self-test` of the document check. It removes each required statement once. Every line that the failure order, the proposed contract and this record had when the story ended is such a statement, except the table above. A line that is added later is not held. For SC-012 they are the deletion of the copies.
 
 The rule that a table goes only with the gates of its own definition is a duty of the contract. The example has one table, so no code here can break it, and SC-010 holds the statement.
 
