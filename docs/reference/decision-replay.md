@@ -18,7 +18,7 @@ With `--capture <DIR>`, a Handfest program keeps the inputs of each decision tha
 
 ## Records
 
-A record is one file, `<64 hex digits of the receipt hash>.json`, in canonical JSON with `"schema":"handfest.decision-record/v1"`. It holds the signed grants, the request, the facts, the evaluation time, the signed revocations that can apply, the prior usage that the decision read, the previous receipt hash, and the trust choice with the exact policy bytes and tenant. A profiled record holds the definition, the observations and the blinding value instead of facts and policy.
+A record is one file, `<64 hex digits of the receipt hash>.json`, in canonical JSON with `"schema":"handfest.decision-record/v1"`. It holds the signed grants, the request, the facts, the evaluation time, the signed revocations that can apply, the prior usage that the decision read, with what still counted for each [limit over a period](windowed-limits.md), the previous receipt hash, and the trust choice with the exact policy bytes and tenant. A profiled record holds the definition, the observations and the blinding value instead of facts and policy.
 
 A changed format gets a new version. A program that does not know a version reports `unsupported_version` and judges nothing.
 
@@ -88,7 +88,9 @@ A run takes the most severe result: `mismatch`, `unreadable`, `unsupported_versi
 
 A run with no entry states its own cause: `nothing_replayed`, `ledger_audit_failed`, `ledger_unreadable` or `records_unreadable`. No report holds a fact, a reason, a policy or the text of an error. For the detail of a ledger that fails, run `handfest audit` on the same copy.
 
-The report also states three checks and the trust choice of each reproduced entry, with its tenant. `checkpoint` is always `not_checked`: use `handfest audit --verify-witness`. Sums carried over from a version 1 ledger cannot be rebuilt from receipts. `carried_unreconstructed_sums` counts them, and `totals` then says `carried_unreconstructed`.
+The report also states three checks and the trust choice of each reproduced entry, with its tenant. `checkpoint` is always `not_checked`: use `handfest audit --verify-witness`. **For a limit over a period** replay counts again, from the receipts before the decision and at its time, and the record must state the same. A grant with permits of version 1 has no such count, and the record must then state none. Each such decision reads all earlier receipts in memory, so replaying a whole ledger of them takes work that grows with the square of its length. `--receipt` replays one.
+
+Sums carried over from a version 1 ledger cannot be rebuilt from receipts. `carried_unreconstructed_sums` counts them, and `totals` then says `carried_unreconstructed`.
 
 ## What a reproduced decision proves
 

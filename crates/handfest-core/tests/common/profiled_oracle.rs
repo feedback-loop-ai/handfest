@@ -232,6 +232,9 @@ fn signed_checks(case: &Case, hop: usize, last: usize) -> Vec<OracleObservation>
                 }
                 reads
             }
+            Quota::WindowCalls { .. } | Quota::WindowSum { .. } => {
+                panic!("no oracle case holds a limit over a period of time")
+            }
         });
     }
     checks

@@ -142,8 +142,9 @@ impl CandidateSet {
 /// Everything that [`select`] decides from, beside the candidates.
 ///
 /// `usage` holds the prior usage of every mandate of every candidate. A mandate without an entry
-/// counts as unused. `trust` is the operator's policy. `None` establishes no owner binding and no
-/// evidence requirement.
+/// counts as unused for a lifetime limit. A limit over a period whose usage is not supplied is
+/// refused. `trust` is the operator's policy. `None` establishes no owner binding and no evidence
+/// requirement.
 #[derive(Clone, Copy)]
 pub struct SelectionInputs<'a> {
     pub request: &'a ActionRequest,

@@ -345,7 +345,8 @@ impl<A> SqliteLedger<A> {
 /// Enforcing operations. Each authenticates every stored revocation, on the rows its own
 /// transaction read, and refuses with [`LedgerError::RevocationAuthentication`] if one fails.
 impl<A: RevocationAuthenticator> SqliteLedger<A> {
-    /// Atomically loads prior quotas, evaluates `chain` via `handfest_core::gate::authorize_v2_with_reason`,
+    /// Atomically loads the quota counters and the usage of limits over a period, evaluates `chain`
+    /// via `handfest_core::gate::authorize_v2_with_reason`,
     /// persists the hash-chained `ReceiptV2`, and on `Permit` increments quotas across
     /// every `MandateId` in `chain`.
     ///
@@ -367,7 +368,8 @@ impl<A: RevocationAuthenticator> SqliteLedger<A> {
     }
 
     /// Atomically loads persisted revocations (verifying integrity and signatures), merges
-    /// `extra_revocations`, loads prior quotas, evaluates `chain` via
+    /// `extra_revocations`, loads the quota counters and the usage of limits over a period,
+    /// evaluates `chain` via
     /// `handfest_core::gate::authorize_v2_with_reason`, persists the hash-chained
     /// `ReceiptV2`, and on `Permit` increments quotas across every `MandateId` in `chain`.
     ///

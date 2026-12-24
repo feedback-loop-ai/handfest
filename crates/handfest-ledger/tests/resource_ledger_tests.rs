@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use handfest_core::envelope::RawEnvelopeFields;
 use handfest_core::gate::{
-    ActionRequest, RefusalCause, RefusedResource, ResourceQuestion, ResourceRuling,
-    RevocationSnapshot, RuntimeChainError, VerifiedMandate, VerifiedRevocation,
+    authorize_resource, ActionRequest, RefusalCause, RefusedResource, ResourceQuestion,
+    ResourceRuling, ResourceState, RevocationSnapshot, RuntimeChainError, VerifiedMandate,
+    VerifiedRevocation,
 };
 use handfest_core::profile::{ProfileFacts, ProfileRegistry};
 use handfest_core::receipt::{EvidenceBlinding, EvidenceState, ReceiptV2, RefusalCode, VerdictV2};
@@ -49,7 +50,10 @@ struct Call {
 
 impl Call {
     fn permitted() -> Self {
-        let mail = MailCall::permitted();
+        Self::from(MailCall::permitted())
+    }
+
+    fn from(mail: MailCall) -> Self {
         Self {
             facts: mail.facts(NOW),
             chain: mail.chain,
@@ -220,6 +224,72 @@ fn a_permit_is_checkpointed_where_the_writer_keeps_its_checkpoints_in_memory() {
     assert_eq!(writer.verify_witness_checkpoints().unwrap(), 2);
     assert_eq!(site.witness.calls(), 2);
     assert_eq!(recorded(&site), (3, vec![2, 2]));
+}
+
+/// The gate counts in the transaction that charges, at the time that it decides on, and returns what
+/// it counted, so that its receipt can be made again.
+#[test]
+fn hf206_the_gate_holds_a_limit_over_a_period() {
+    fn decide(ledger: &mut impl ResourceLedger, mail: &MailCall, now: i64) -> Option<String> {
+        let mut call = Call::from(MailCall::limited("2 calls in any 1 hour"));
+        assert_eq!(call.chain, mail.chain);
+        (call.now, call.facts) = (now, mail.facts(now));
+        let recorded = call.decide(ledger).unwrap();
+        let receipt = match &recorded.outcome {
+            ResourceRuling::Permit(receipt) => receipt,
+            ResourceRuling::Refused(refused) => &refused.receipt,
+        };
+        let state = ResourceState {
+            usage: &recorded.usage,
+            revocations: &recorded.revocations,
+            prev_receipt_hash: receipt.prev_receipt_hash(),
+            now,
+        };
+        let again = call.ask(|asked| authorize_resource(&asked.question, &call.facts, &state));
+        assert_eq!(again.unwrap(), recorded.outcome);
+        match recorded.outcome {
+            ResourceRuling::Permit(_) => None,
+            ResourceRuling::Refused(refused) => Some(refused.refusal.reason),
+        }
+    }
+    let mail = MailCall::limited("2 calls in any 1 hour");
+    let full = "profile_calls_exhausted".to_string();
+    let expected = [(0, None), (10, None), (3_600, Some(full)), (3_601, None)];
+    for is_witnessed in [false, true] {
+        let site = Site::new();
+        for (after, reason) in &expected {
+            let decided = if is_witnessed {
+                decide(&mut site.strict(), &mail, NOW + after)
+            } else {
+                decide(&mut site.plain(), &mail, NOW + after)
+            };
+            assert_eq!(decided, *reason, "after {after} s");
+        }
+        assert_eq!(recorded(&site), (4, vec![3, 3]));
+        common::audited(&site.ledger).unwrap();
+    }
+}
+
+/// A counter that does not agree with the receipts is an error and not a refusal, so nothing is
+/// recorded.
+#[test]
+fn hf206_the_gate_decides_nothing_on_a_contradicting_history() {
+    let mail = MailCall::limited("2 calls in any 1 hour");
+    let site = Site::new();
+    let call = Call::from(mail);
+    let first = call.decide(&mut site.plain()).unwrap();
+    assert!(matches!(first.outcome, ResourceRuling::Permit(_)));
+    let changed = raw(&site.ledger).execute("UPDATE quota_calls SET calls = 2", []);
+    assert_eq!(changed.unwrap(), 2);
+    let before = recorded(&site);
+    match call.decide(&mut site.plain()) {
+        Err(LedgerError::QuotaAccounting(text)) => {
+            assert!(text.ends_with("do not number its call counter"), "{text}");
+        }
+        Err(other) => panic!("another error: {other}"),
+        Ok(_) => panic!("a decision on a contradicting history"),
+    }
+    assert_eq!(recorded(&site), before);
 }
 
 #[test]
