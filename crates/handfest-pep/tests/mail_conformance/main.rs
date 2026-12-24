@@ -186,7 +186,7 @@ fn every_case_runs_on_both_adapters_and_they_agree() {
     let cases = &suite().table.cases;
     let runs: Vec<_> = cases.iter().flat_map(|case| both(&case.id)).collect();
     complete(&suite().table, &["rest", "mcp"], &runs).unwrap();
-    assert_eq!((cases.len(), runs.len()), (151, 302));
+    assert_eq!((cases.len(), runs.len()), (154, 308));
     let stated: usize = cases.iter().map(|case| case.steps.len()).sum();
     let ran: usize = runs.iter().map(|run| run.steps.len()).sum();
     assert_eq!(ran, stated * 2);
@@ -333,8 +333,11 @@ fn each_part_and_each_denial_has_its_record() {
 fn a_failing_ledger_gives_one_fixed_reply_and_no_data() {
     for run in both("deny.ledger-fault") {
         let bodies: Vec<_> = run.steps.iter().map(|step| &*step.sent[0].body).collect();
-        assert_eq!(bodies[..5], [r#"{"error":"unavailable"}"#; 5]);
+        let unavailable = r#"{"error":"unavailable"}"#;
+        assert_eq!(bodies[..5], [unavailable; 5]);
         assert!(run.steps[..5].iter().all(|step| step.receipts.is_empty()));
         assert_eq!(run.steps[5].receipts.len(), 1);
+        // A request that is badly formed as well gives the same reply.
+        assert_eq!((bodies[6], run.steps[6].receipts.len()), (unavailable, 0));
     }
 }

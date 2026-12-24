@@ -74,6 +74,7 @@ fn lists(action: &str) -> String {
 fn grants() -> Vec<Grant> {
     use Source::{Owner, Parent};
     let (code, all) = ("mail.code.read", everything_on("m-alpha"));
+    let (headers, body) = ("mail.headers.read", "mail.body.read");
     let where_good =
         "WHERE message.auth.dmarc == \"pass\"\n  AND message.from.domain == \"example.org\"";
     let grants = [
@@ -95,23 +96,11 @@ fn grants() -> Vec<Grant> {
             everything_on("M-ALPHA"),
         ),
         ("alpha-code", Parent("alpha-root"), reads(code)),
-        (
-            "alpha-headers",
-            Parent("alpha-root"),
-            reads("mail.headers.read"),
-        ),
-        ("alpha-body", Parent("alpha-root"), reads("mail.body.read")),
+        ("alpha-headers", Parent("alpha-root"), reads(headers)),
+        ("alpha-body", Parent("alpha-root"), reads(body)),
         ("alpha-code-list", Parent("alpha-root"), lists(code)),
-        (
-            "alpha-headers-list",
-            Parent("alpha-root"),
-            lists("mail.headers.read"),
-        ),
-        (
-            "alpha-body-list",
-            Parent("alpha-root"),
-            lists("mail.body.read"),
-        ),
+        ("alpha-headers-list", Parent("alpha-root"), lists(headers)),
+        ("alpha-body-list", Parent("alpha-root"), lists(body)),
         (
             "alpha-code-where",
             Parent("alpha-root"),
@@ -121,6 +110,26 @@ fn grants() -> Vec<Grant> {
             "alpha-code-list-where",
             Parent("alpha-root"),
             format!("{}\n{where_good}", lists(code)),
+        ),
+        (
+            "alpha-headers-where",
+            Parent("alpha-root"),
+            format!("{}\n{where_good}", reads(headers)),
+        ),
+        (
+            "alpha-headers-list-where",
+            Parent("alpha-root"),
+            format!("{}\n{where_good}", lists(headers)),
+        ),
+        (
+            "alpha-body-where",
+            Parent("alpha-root"),
+            format!("{}\n{where_good}", reads(body)),
+        ),
+        (
+            "alpha-body-list-where",
+            Parent("alpha-root"),
+            format!("{}\n{where_good}", lists(body)),
         ),
         ("narrow-child", Parent("narrow-root"), reads(code)),
         (

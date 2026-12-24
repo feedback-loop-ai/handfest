@@ -1,42 +1,42 @@
 {
   "alpha-code-list-now": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:038276a09effbc7674a05048f43ae0caa3432b2684dbb71e71f89534a59a0625)\nTARGET mandate sha256:8e08e6b701af6760a966519b3edaaf458261e1842732baff5bbb369d50fef6ae\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:aeea91855bb9988ca5b7ee8550143fd82789d3c1418ba33954726c3fbb589a66)\nTARGET mandate sha256:9d86065d67c4ec41b0c83ac3e64711504a0c48385fd646ab5f066315e41cd616\nEFFECTIVE 2026-11-25T09:46:40Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:038276a09effbc7674a05048f43ae0caa3432b2684dbb71e71f89534a59a0625",
+    "signer_key": "ed25519:aeea91855bb9988ca5b7ee8550143fd82789d3c1418ba33954726c3fbb589a66",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "6649be718a67ee1475bca09e4fc7c825511f02cf359839a0b3b1e7dd22e1ded9bfd58df9f1c81fe1f6ef3877900e7f8ae5a941c06be1fcda749a264524c49905"
+    "signature_hex": "0a8dcf65be940b2bfc416dbbd4048c7b854b5d27cdbfa13e5bb0a3b618a0e9017b3ac3782e981d07fcaa28379ed7be656c26de5d6b6c807346373059ec37f007"
   },
   "alpha-code-now": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:038276a09effbc7674a05048f43ae0caa3432b2684dbb71e71f89534a59a0625)\nTARGET mandate sha256:bb04e9b1c8e0dff4062141902af9cae5853c33c8c267c8e166af17ddd95d21d1\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY agent \"assistant\" (key: ed25519:aeea91855bb9988ca5b7ee8550143fd82789d3c1418ba33954726c3fbb589a66)\nTARGET mandate sha256:59c482540997be08d7e439ff443bffeccc7766bcbffa7c5192d3a6db97f1b315\nEFFECTIVE 2026-11-25T09:46:40Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "agent",
-    "signer_key": "ed25519:038276a09effbc7674a05048f43ae0caa3432b2684dbb71e71f89534a59a0625",
+    "signer_key": "ed25519:aeea91855bb9988ca5b7ee8550143fd82789d3c1418ba33954726c3fbb589a66",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "ba343ad3dc73cd3fbcaf617d0ff8c30ef2ea68b30609bccb0f4dff0227c1999ad579233f7f04f5cb13b3825e88ddd19716bfc849c3a85aa8ed0e69eb74920302"
+    "signature_hex": "6e33bc1094baa3c473c2619d2cebb2d4a1def65bbaec711cdb1dba97c78814d6dfafb3cd3afe3ac4bc5c01076022f7bb82812d262984de1e7cc3bb8181854408"
   },
   "alpha-root-later": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:0a344332436aa6320cfb77a008a245673fb494a8e2276b4d98b09cbd7589b650)\nTARGET mandate sha256:5d030c18b6658572c638ed90bd7b3efa334e87c00d15357984836af5a34b0f38\nEFFECTIVE 2026-11-25T09:47:10Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:eca48bea2b0b0717939ce7ea4c75045dd42b6ae82a7a5b5d505d9f57d009e4c9)\nTARGET mandate sha256:4e2bbefbdb12cb32e83de0d6fd8cc0dcdad5bdf571fb6ee3ecaebeab6351a6ff\nEFFECTIVE 2026-11-25T09:47:10Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:0a344332436aa6320cfb77a008a245673fb494a8e2276b4d98b09cbd7589b650",
+    "signer_key": "ed25519:eca48bea2b0b0717939ce7ea4c75045dd42b6ae82a7a5b5d505d9f57d009e4c9",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "1562bd85d7e3bea1a2dc0c5a545973bc51203b58a6c097fed64c03d1decd7d2260222f1531cb8534d306d1e6411e0cd5fb935fc97527416510c0916d955de60f"
+    "signature_hex": "229471b2cfe026c79ab64667d4789434bc5df18ef16490461200635e39da6146542fc2bc15610c2253a4d3f3476af4b27e7d9a85b969fa0b340a2384e4464a04"
   },
   "alpha-root-now": {
-    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:0a344332436aa6320cfb77a008a245673fb494a8e2276b4d98b09cbd7589b650)\nTARGET mandate sha256:5d030c18b6658572c638ed90bd7b3efa334e87c00d15357984836af5a34b0f38\nEFFECTIVE 2026-11-25T09:46:40Z\n",
+    "canonical_words": "HANDFEST REVOKE v1\nBY org \"owner-alpha\" (key: ed25519:eca48bea2b0b0717939ce7ea4c75045dd42b6ae82a7a5b5d505d9f57d009e4c9)\nTARGET mandate sha256:4e2bbefbdb12cb32e83de0d6fd8cc0dcdad5bdf571fb6ee3ecaebeab6351a6ff\nEFFECTIVE 2026-11-25T09:46:40Z\n",
     "anchor_id": "local-ed25519",
     "assurance": "local_key",
     "actor_kind": "org",
-    "signer_key": "ed25519:0a344332436aa6320cfb77a008a245673fb494a8e2276b4d98b09cbd7589b650",
+    "signer_key": "ed25519:eca48bea2b0b0717939ce7ea4c75045dd42b6ae82a7a5b5d505d9f57d009e4c9",
     "valid_from": 1700000000,
     "valid_until": 4000000000,
-    "signature_hex": "5624b5ff65136c61cfc0f47bf4770372c1de805e6bc4e11f874e1f45eae020c6bfe7da25f5f1055f66ea3c1f4f3a145bf4efb45fd546c6eaed5aa9c0c754ce08"
+    "signature_hex": "40690f6e97e5d9e7a16d5a7729106210731b3f3781c1d7a3c876b41584c0afa92db38d0b72d5c8a7d77c14bcf996ef93ed127ab7aa403c30408e27a75ef7140e"
   }
 }

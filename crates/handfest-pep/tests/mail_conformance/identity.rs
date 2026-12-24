@@ -225,9 +225,10 @@ fn is_refused_early(step: &Trace, reason: &str, body: &str) {
 #[test]
 fn accepted_spellings_decide_once_and_others_never() {
     for run in both("id.domain-case") {
-        // Three spellings, each in a read and in a list.
-        assert_eq!(run.steps.len(), 6);
-        for (number, step) in run.steps.iter().enumerate() {
+        // Three spellings, each in a read and in a list. Then a wait and a subscription, which
+        // one message answers.
+        assert_eq!((run.steps.len(), run.steps[8].sent.len()), (9, 2));
+        for (number, step) in run.steps[..6].iter().enumerate() {
             let first = &run.steps[number % 2];
             let (receipt, code, _, charged) = told(&step.receipts[0]);
             assert_eq!((code, charged), (None, 2));
@@ -256,6 +257,7 @@ fn accepted_spellings_decide_once_and_others_never() {
         ("id.alias", 5, unresolved, REFUSED),
         ("id.unknown", 4, unresolved, REFUSED),
         ("id.unknown-names", 12, "bad_request", bad),
+        ("id.form-first", 4, "bad_request", bad),
         ("id.near", 23, unresolved, REFUSED),
         ("id.other-tenant", 9, unresolved, REFUSED),
     ] {

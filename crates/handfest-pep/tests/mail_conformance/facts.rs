@@ -38,12 +38,12 @@ fn each_fact_fault_is_named_on_read_list_and_wait() {
             }
         }
         for run in both(&format!("fact.{fault}.wait")) {
-            for step in [&run.steps[2], &run.steps[4]] {
+            for step in [&run.steps[2], &run.steps[5]] {
                 let (_, found, why, charged) = told(&step.receipts[0]);
                 assert_eq!((found, &why, charged), (Some(code), &reason, 0), "{fault}");
                 assert!(step.sent.is_empty() && step.endings.is_empty(), "{fault}");
             }
-            assert_eq!(run.steps[5].sent.len(), 1, "{fault}: a good event is shown");
+            assert_eq!(run.steps[7].sent.len(), 1, "{fault}: a good event is shown");
         }
     }
     for run in both("fact.condition.read") {
@@ -55,6 +55,13 @@ fn each_fact_fault_is_named_on_read_list_and_wait() {
     }
     for run in both("fact.condition.list") {
         assert_eq!(run.steps[0].left_out.len(), 2);
+    }
+    for run in both("fact.condition.parts") {
+        // Two messages fail the condition, for headers, for the body and for a preview.
+        let refused = [0, 1, 3, 4, 6, 7].map(|step: usize| &run.steps[step]);
+        assert!(refused.iter().all(|step| step.sent[0].body == REFUSED));
+        assert!(run.steps[9..12].iter().all(|step| step.left_out.len() == 2));
+        assert_eq!((run.steps[14].sent.len(), run.steps[15].sent.len()), (0, 2));
     }
     for run in both("fact.condition.wait") {
         assert_eq!((run.steps[1].sent.len(), run.steps[2].sent.len()), (0, 1));

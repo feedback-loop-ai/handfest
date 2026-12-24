@@ -135,7 +135,8 @@ fn each_row_of_waits_and_pushes() {
         is_row(run, 1, &[PERMIT], 0, &[]);
         let cause = [("push".into(), "StaleStoredRevocations".into())];
         assert_eq!(run.steps[1].withheld, cause);
-        is_row(run, 2, &[PERMIT], 1, &[]);
+        is_row(run, 2, &[], 0, &[]);
+        is_row(run, 3, &[PERMIT], 1, &[]);
     }
     // The window passes in the second between the commit and the use, at a reading that is not too old.
     for run in both("push.expired-in-use") {
@@ -149,7 +150,13 @@ fn each_row_of_waits_and_pushes() {
             cause.starts_with("Judgment(") && cause.contains("InvalidProof"),
             "{cause}"
         );
-        assert!(run.steps[3].receipts.is_empty() && run.steps[3].sent.is_empty());
+        // Neither the next message nor a tick tells of it. The notice comes with the lifetime.
+        let after = &run.steps[3..];
+        assert!(after.iter().all(|step| step.receipts.is_empty()));
+        assert_eq!(
+            after.iter().map(|step| step.sent.len()).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 0, 1]
+        );
     }
     // A revocation during the use of the first of two: that event, and no later one for either.
     for run in both("revoke.use") {
