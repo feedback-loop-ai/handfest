@@ -568,6 +568,70 @@ mod tests {
         assert_eq!(r_vals.as_slice(), &[Some(Duration::from_millis(20))]);
     }
 
+    /// Peer that sends one byte every 25ms and never ends its line.
+    struct DrippingStream(DeterministicMockStream);
+
+    impl Read for DrippingStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let reads = self.0.recorded_read_timeouts.lock().unwrap().len();
+            assert!(reads < 100, "no deadline ends this request");
+            self.0.clock.advance(Duration::from_millis(25));
+            buf[0] = b'x';
+            Ok(1)
+        }
+    }
+
+    impl Write for DrippingStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ClientIoStream for DrippingStream {
+        fn set_read_timeout(&mut self, dur: Option<Duration>) -> io::Result<()> {
+            self.0.set_read_timeout(dur)
+        }
+
+        fn set_write_timeout(&mut self, dur: Option<Duration>) -> io::Result<()> {
+            self.0.set_write_timeout(dur)
+        }
+    }
+
+    #[test]
+    fn request_signature_gives_every_read_of_a_dripping_peer_only_what_is_left() {
+        let clock = VirtualClock::new();
+        let started = clock.now();
+        let read_timeouts = Arc::new(Mutex::new(Vec::new()));
+        let (stream_clock, reads) = (clock.clone(), Arc::clone(&read_timeouts));
+        let write_takes = Duration::from_millis(10);
+        let err = request_signature_with_clock(
+            Path::new("/tmp/virtual.sock"),
+            &sample_request(),
+            Some(Duration::from_millis(80)),
+            &clock,
+            move |_, _| {
+                let writes = Arc::default();
+                let peer =
+                    DeterministicMockStream::new(stream_clock, write_takes, writes, reads, None);
+                Ok(DrippingStream(peer))
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ClientError::Protocol(ProtocolError::Io(ref io_err))
+                if io_err.kind() == io::ErrorKind::TimedOut
+        ));
+        // The write and three bytes took 85ms. No read starts behind the 80ms.
+        let left = [70, 45, 20].map(|ms| Some(Duration::from_millis(ms)));
+        assert_eq!(*read_timeouts.lock().unwrap(), left);
+        assert_eq!(clock.now().duration_since(started).as_millis(), 85);
+    }
+
     #[test]
     fn request_signature_rejects_timeouts_exceeding_max_timeout() {
         let req = sample_request();
@@ -667,22 +731,21 @@ mod tests {
         .unwrap_err();
         assert_eq!(expired_err.kind(), io::ErrorKind::TimedOut);
 
-        // 3. Blocking connect_op times out within remaining budget.
+        // 3. Blocking connect_op times out while it is still blocked. Its own bound only ends a
+        // wait without a deadline.
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (ended_tx, ended_rx) = std::sync::mpsc::channel();
         let deadline = clock.now().checked_add(Duration::from_millis(50)).unwrap();
-        let started = Instant::now();
         let timeout_err = connect_with_deadline::<u32, _, _>(Some(deadline), &clock, move || {
-            let _ = release_rx.recv();
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+            let _ = ended_tx.send(());
             Ok(99)
         })
         .unwrap_err();
-        let elapsed = started.elapsed();
+        let ended = ended_rx.try_recv();
         let _ = release_tx.send(());
         assert_eq!(timeout_err.kind(), io::ErrorKind::TimedOut);
-        assert!(
-            elapsed < Duration::from_millis(250),
-            "blocking connect must time out within 50ms budget, elapsed {elapsed:?}"
-        );
+        assert_eq!(ended, Err(std::sync::mpsc::TryRecvError::Empty));
 
         // 4. Connect completing before deadline returns its Ok/Err result.
         let future = clock.now().checked_add(Duration::from_secs(1)).unwrap();

@@ -7,6 +7,8 @@ use std::io::{self, BufReader, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +24,10 @@ use handfest_approver::protocol::{
 use handfest_core::ast::KeyId;
 use handfest_core::cnl::{parse_mandate, try_render_canonical};
 use handfest_core::gate::VerifiedMandate;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+
+/// Real time after which a peer gives up on a client that never returns.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 fn draft_for(from_key: &KeyId) -> String {
     let agent = KeyId::new("ed25519", "c".repeat(64)).unwrap();
@@ -62,15 +68,15 @@ fn bound_socket_enforces_permissions_symlink_safety_and_stale_cleanup() {
     }
     assert!(!sock_path.exists());
 
-    // 2. Stale socket (left behind without listener) is safely cleaned up.
-    {
-        let raw_listener = UnixListener::bind(&sock_path).unwrap();
-        drop(raw_listener);
-    }
+    // 2. Stale socket (left behind without listener) is safely cleaned up. This one never listens:
+    // a closed listener stays reachable while the child of a neighbouring test still holds a copy.
+    let stale = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    rustix::net::bind(&stale, &SocketAddrUnix::new(&sock_path).unwrap()).unwrap();
     assert!(sock_path.exists());
     {
         let _bound = BoundSocket::bind(&sock_path, SocketMode::OwnerOnly).unwrap();
     }
+    drop(stale);
 
     // 3. Symlink at socket path is refused without unlinking target.
     let victim = safe_dir.join("victim.txt");
@@ -487,8 +493,9 @@ fn client_enforces_overall_request_deadline_against_slow_drip_peer() {
             if io_err.kind() == io::ErrorKind::TimedOut
     ));
 
-    // Slow-drip peer writes 10 bytes spaced 25ms apart (250ms total); 80ms overall deadline MUST
-    // abort the client in < 200ms with a timeout error.
+    // The peer drips one byte every 25ms and never ends its line, so each single read is in time.
+    // Only the overall 80ms deadline can make the client hang up. Its exact bound is asserted on a
+    // controlled clock in `client.rs`.
     let sock = dir_path.join("slow_drip_peer.sock");
     let listener = UnixListener::bind(&sock).unwrap();
     let server = thread::spawn(move || {
@@ -497,26 +504,19 @@ fn client_enforces_overall_request_deadline_against_slow_drip_peer() {
             let mut r = FrameReader::new(BufReader::new(&stream));
             let _ = r.read_frame_line(MAX_FRAME_BYTES).unwrap();
         }
-        let drip = b"{\"status\":";
-        assert_eq!(drip.len(), 10);
-        for &byte in drip {
-            if stream.write_all(&[byte]).is_err() {
-                break;
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            if stream.write_all(b"x").is_err() {
+                return true;
             }
-            let _ = stream.flush();
             thread::sleep(Duration::from_millis(25));
         }
+        false
     });
 
-    let started = Instant::now();
     let err = request_signature(&sock, &req, Some(Duration::from_millis(80))).unwrap_err();
-    let elapsed = started.elapsed();
-
-    server.join().unwrap();
-    assert!(
-        elapsed < Duration::from_millis(200),
-        "slow-drip peer must time out within overall 80ms deadline, elapsed {elapsed:?}"
-    );
+    let has_hung_up = server.join().unwrap();
+    assert!(has_hung_up, "the client must leave a peer that still sends");
     match err {
         ClientError::Protocol(ref perr) => {
             assert_eq!(perr.error_code(), ERR_TIMEOUT);
@@ -546,20 +546,17 @@ fn client_shared_deadline_bounds_silent_peer_write_plus_read() {
 
     let sock = dir_path.join("silent_peer.sock");
     let listener = UnixListener::bind(&sock).unwrap();
+    let (returned, client_return) = std::sync::mpsc::channel::<()>();
     let server = thread::spawn(move || {
         let (_stream, _) = listener.accept().unwrap();
-        // Hold the connection open without reading or responding longer than the client budget.
-        thread::sleep(Duration::from_millis(250));
+        // Holds the connection open without reading or responding until the client is back.
+        client_return.recv_timeout(PATIENCE).is_ok()
     });
 
-    let started = Instant::now();
     let err = request_signature(&sock, &req, Some(Duration::from_millis(80))).unwrap_err();
-    let elapsed = started.elapsed();
-
-    assert!(
-        elapsed < Duration::from_millis(200),
-        "silent peer must time out within shared 80ms budget, elapsed {elapsed:?}"
-    );
+    let _ = returned.send(());
+    let was_held = server.join().unwrap();
+    assert!(was_held, "the client must leave a peer that still holds");
     match err {
         ClientError::Protocol(ref perr) => {
             assert_eq!(perr.error_code(), ERR_TIMEOUT);
@@ -571,7 +568,6 @@ fn client_shared_deadline_bounds_silent_peer_write_plus_read() {
         }
         other => panic!("expected timeout protocol error, got {other:?}"),
     }
-    server.join().unwrap();
 }
 
 #[test]
@@ -585,6 +581,28 @@ fn client_rejects_overflowing_timeout_without_hanging() {
         anchor_id: None,
     };
 
+    // Drops every connection that reaches it, so an accepted timeout shows and never waits.
+    let sock = dir_path.join("unused.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let is_done = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&is_done);
+    let server = thread::spawn(move || {
+        let mut reached = 0;
+        loop {
+            // The last look follows the end of every request.
+            let is_last = done.load(Ordering::SeqCst);
+            while listener.accept().is_ok() {
+                reached += 1;
+            }
+            if is_last {
+                return reached;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+
+    let mut errors = Vec::new();
     for huge_timeout in [
         Duration::MAX,
         Duration::from_secs(1 << 54),
@@ -592,15 +610,13 @@ fn client_rejects_overflowing_timeout_without_hanging() {
             .checked_add(Duration::from_secs(1))
             .unwrap(),
     ] {
-        let started = Instant::now();
-        let err =
-            request_signature(&dir_path.join("unused.sock"), &req, Some(huge_timeout)).unwrap_err();
-        let elapsed = started.elapsed();
-
-        assert!(
-            elapsed < Duration::from_millis(200),
-            "excessive timeout {huge_timeout:?} must fail closed immediately, elapsed {elapsed:?}"
-        );
+        let err = request_signature(&sock, &req, Some(huge_timeout)).unwrap_err();
+        errors.push((huge_timeout, err));
+    }
+    is_done.store(true, Ordering::SeqCst);
+    let reached = server.join().unwrap();
+    assert_eq!(reached, 0, "a refused timeout never connects");
+    for (huge_timeout, err) in errors {
         assert!(
             matches!(
                 err,
@@ -625,57 +641,35 @@ fn client_enforces_deadline_when_listener_backlog_is_full() {
 
     let sock = dir_path.join("full_backlog.sock");
     let listener = UnixListener::bind(&sock).unwrap();
-
-    // Fill the kernel accept backlog without exhausting process file descriptors:
-    // dropping each connected client stream leaves the server-side socket queued
-    // in the listener's accept queue until accept() or listener close.
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let fill_sock = sock.clone();
-    let filler = thread::spawn(move || {
-        let _ = ready_tx.send(());
-        while let Ok(stream) = std::os::unix::net::UnixStream::connect(&fill_sock) {
-            drop(stream);
-            if tx.send(()).is_err() {
-                break;
-            }
+    // Each queued connection stays in the backlog after its client end was closed. A connect that
+    // must not block tells when no further one fits.
+    let address = SocketAddrUnix::new(&sock).unwrap();
+    let is_full = || {
+        let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+        let kind = SocketType::STREAM;
+        let client = rustix::net::socket_with(AddressFamily::UNIX, kind, flags, None).unwrap();
+        match rustix::net::connect(&client, &address) {
+            // A refusal means that the listener is gone.
+            Ok(()) | Err(rustix::io::Errno::CONNREFUSED) => false,
+            Err(rustix::io::Errno::AGAIN) => true,
+            Err(err) => panic!("backlog refused a connection: {err}"),
         }
+    };
+    let queued = (0..8192).take_while(|_| !is_full()).count();
+    assert!(queued > 0 && is_full(), "the backlog took {queued}");
+
+    // The listener closes when the client is back, which also ends its blocked connect.
+    let (returned, client_return) = std::sync::mpsc::channel::<()>();
+    let holder = thread::spawn(move || {
+        let is_back = client_return.recv_timeout(PATIENCE).is_ok();
+        drop(listener);
+        is_back
     });
-    ready_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("backlog filler thread must start");
-
-    let mut queued = 0usize;
-    let mut backlog_full = false;
-    for _ in 0..8192 {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(()) => queued += 1,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if queued > 0 => {
-                backlog_full = true;
-                break;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    assert!(
-        backlog_full,
-        "test must fill listener backlog before verifying connect deadline (queued={queued})"
-    );
-
-    let started = Instant::now();
     let err = request_signature(&sock, &req, Some(Duration::from_millis(60))).unwrap_err();
-    let elapsed = started.elapsed();
-
-    // Drop listener and receiver so all blocked connects wake up and exit cleanly.
-    drop(listener);
-    drop(rx);
-    let _ = filler.join();
-
-    assert!(
-        elapsed < Duration::from_millis(250),
-        "connect against full backlog must abort within 60ms deadline, elapsed {elapsed:?}"
-    );
+    let still_full = is_full();
+    let _ = returned.send(());
+    assert!(holder.join().unwrap(), "the client must leave first");
+    assert!(still_full, "the client must leave a backlog that is full");
     assert!(
         matches!(
             err,

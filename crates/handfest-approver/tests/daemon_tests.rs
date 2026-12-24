@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use handfest_anchors::{
     AnchorError, AnchorRegistry, AnchorVerifier, AssuranceLevel, Ed25519Keypair, MandateSigner,
@@ -299,9 +299,9 @@ fn invalid_requests_are_rejected_before_prompting_or_signing() {
         ),
     ];
 
-    for (payload, expected_code) in raw_cases {
+    let require_refusal = |payload: &[u8], expected_code: &str| {
         let mut stream = UnixStream::connect(&sock_path).unwrap();
-        stream.write_all(&payload).unwrap();
+        stream.write_all(payload).unwrap();
         stream.flush().unwrap();
         let mut reader = FrameReader::new(BufReader::new(&stream));
         let line = reader
@@ -313,12 +313,15 @@ fn invalid_requests_are_rejected_before_prompting_or_signing() {
             SignResponse::Error { code, .. } => assert_eq!(code, expected_code),
             other => panic!("expected Error({expected_code}), got {other:?}"),
         }
+    };
+    for (payload, expected_code) in raw_cases {
+        require_refusal(&payload, expected_code);
     }
 
-    {
-        let _silent = UnixStream::connect(&sock_path).unwrap();
-    }
-    thread::sleep(Duration::from_millis(30));
+    // A client that sends nothing gets no answer and does not stop the daemon. Connections are
+    // served in order, so the next answer shows that the silent one is behind it.
+    drop(UnixStream::connect(&sock_path).unwrap());
+    require_refusal(b"{\"mandate_text\":\"x\"}\r\n", ERR_INVALID_REQUEST);
 
     stop.store(true, Ordering::Release);
     let daemon = handle.join().unwrap();
@@ -544,20 +547,16 @@ fn slow_drip_client_exceeds_overall_deadline_and_timeout_is_forwarded_to_prompt(
         daemon
     });
 
-    // Drip 1 byte every 25ms: each individual read is < 80ms, so only overall deadline enforcement stops it.
+    // Drip 1 byte every 25ms without ever ending the line: each individual read is < 80ms, so only
+    // overall deadline enforcement stops it. The daemon closes while the client still sends.
+    let patience = Duration::from_secs(10);
     let mut stream = UnixStream::connect(&sock_path).unwrap();
-    let drip = thread::spawn(move || {
-        let payload = b"{\"mandate_text\":\"slow\"}\n";
-        for &byte in payload {
-            if stream.write_all(&[byte]).is_err() {
-                break;
-            }
-            let _ = stream.flush();
-            thread::sleep(Duration::from_millis(25));
-        }
-        stream
-    });
-    let stream = drip.join().unwrap();
+    stream.set_read_timeout(Some(patience)).unwrap();
+    let started = Instant::now();
+    while stream.write_all(b"x").is_ok() {
+        assert!(started.elapsed() < patience, "the daemon never closed");
+        thread::sleep(Duration::from_millis(25));
+    }
     let mut reader = FrameReader::new(BufReader::new(&stream));
     let line = reader
         .read_frame_line(MAX_FRAME_BYTES)

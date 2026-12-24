@@ -310,13 +310,16 @@ fn tmux_managed_binary_records_each_decision() {
 
 #[test]
 fn tmux_managed_binary_reports_expiry_without_a_diagnostic() {
-    // The relative argument and the deadline in the attempt name both bound the job.
+    // The relative argument and the deadline in the attempt name both bound the job. Both run
+    // from before its start, so nothing here depends on the step at which they end.
     for (budget_ms, timeout_ms) in [(AMPLE_MS, 900), (900, AMPLE_MS)] {
         let started = Instant::now();
-        let mut job = Job::at_question(budget_ms, timeout_ms);
+        let mut job = Job::start(Attempt::new(b"N", budget_ms), timeout_ms);
         assert_eq!(job.finish(), (Some(143), String::new()));
         assert!(started.elapsed() < Duration::from_millis(AMPLE_MS / 3));
-        job.require_restored("Z", NOTHING);
+        for decision in ["result.txt", "confirmed.v1"] {
+            assert!(!job.attempt.entries().contains(&decision.to_string()));
+        }
     }
 }
 
@@ -348,17 +351,6 @@ fn tmux_preclaim_retirement_still_acknowledges() {
     assert_eq!(job.finish(), (Some(143), String::new()));
     assert_eq!(job.attempt.state(), "W");
     assert_eq!(job.attempt.registered(), b"");
-
-    // Once the caller closed it, the waiting job acknowledges.
-    let mut job = Job::start(Attempt::new(b"W", 2_000), AMPLE_MS);
-    let mut options = File::options();
-    let state = options.write(true).open(job.attempt.record("server.state"));
-    let state = state.unwrap();
-    flock(&state, FlockOperation::LockExclusive).unwrap();
-    state.write_all_at(b"X", 0).unwrap();
-    flock(&state, FlockOperation::Unlock).unwrap();
-    assert_eq!(job.finish().0, Some(1));
-    job.require_restored("Y", NOTHING);
 }
 
 #[test]

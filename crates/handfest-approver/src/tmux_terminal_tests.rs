@@ -395,14 +395,11 @@ fn popup_observation_releases_input_and_restores_terminal() {
     let terminal = Terminal::open(|_| {});
     let before = terminal.settings();
     let (input, output) = (terminal.duplicate(), terminal.duplicate());
-    let talk = Talk::start(
-        new_slot(),
-        system(),
-        input,
-        output,
-        Duration::from_millis(80),
-    );
+    let clock = Clock::controlled(1_000, false);
+    let budget = Duration::from_millis(80);
+    let talk = Talk::start_on(clock.clone(), new_slot(), system(), input, output, budget);
     assert!(talk.at_question());
+    clock.advance_to(1_080_000_000);
     let finished = talk.finish();
     assert_eq!(finished, (PopupDecision::TimedOut, Settled::Verified));
     assert_eq!(terminal.settings(), before);

@@ -6,15 +6,17 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
 
 use super::terminal_tests::{new_slot, Recorded, LIMIT};
-use super::tests::{available, isolated_in, preloaded, private_pipe, private_tempdir, Terminal};
+use super::tests::{
+    available, isolated_in, preloaded, private_pipe, private_tempdir, Paced, Terminal,
+};
 use super::tmux_control::CLEANUP_GRACE;
-use super::tmux_deadline::Clock;
+use super::tmux_deadline::{Clock, Tick};
 use super::tmux_modes::{DescriptorAdapter, SystemDescriptors};
 use super::tmux_namespace::Fault;
 use super::tmux_stage::Rollback;
@@ -53,17 +55,25 @@ impl Paths {
         open: OpenStreams,
         timeout: Duration,
     ) -> DirectReport {
+        self.run_on(Clock::default(), slot, adapter, open, timeout)
+    }
+
+    fn run_on(
+        &self,
+        clock: Clock,
+        slot: &'static StreamSlot,
+        adapter: Arc<dyn DescriptorAdapter>,
+        open: OpenStreams,
+        timeout: Duration,
+    ) -> DirectReport {
         let access = StreamAccess {
             reserved: slot.acquire().unwrap(),
             adapter,
             open,
             policy: HostPolicy { is_dedicated: true },
         };
-        DirectRun::begin(Clock::default(), timeout).unwrap().decide(
-            access,
-            &self.display,
-            &self.result,
-        )
+        let run = DirectRun::begin(clock, timeout).unwrap();
+        run.decide(access, &self.display, &self.result)
     }
 }
 
@@ -208,9 +218,13 @@ fn restore_during_unwind() {
     require_closed_entry();
 }
 
+/// Reports that the held step is reached.
+type Start = dyn Fn() + Send + Sync;
+
 /// Adapter that stalls the restoration of the status flags.
 struct SlowRestore {
     calls: Mutex<usize>,
+    is_held: Box<Start>,
     release: Mutex<mpsc::Receiver<()>>,
 }
 
@@ -222,18 +236,41 @@ impl DescriptorAdapter for SlowRestore {
             *calls
         };
         if index == 3 {
+            (self.is_held)();
             let _ = self.release.lock().unwrap().recv();
         }
         SystemDescriptors.set_flags(fd, flags)
     }
 }
 
+/// Clock that starts when the stream owner reaches `step`. A full capture pipe has no event of its
+/// own: many samples of the owner on the still clock show that it waits for room.
+fn paced_behind(step: &'static str, start_ms: u64) -> Paced {
+    let (seen, starts) = (AtomicUsize::new(0), Arc::<OnceLock<Box<Start>>>::default());
+    let when_waiting = Arc::clone(&starts);
+    let paced = Paced::at(start_ms, move |clock, name| {
+        if name != STREAMS {
+            return;
+        }
+        let seen = seen.fetch_add(1, Ordering::SeqCst);
+        if step == "restore" {
+            // The quiet interval behind the answer passes well before the limit.
+            let passed = u64::try_from(seen.min(20)).unwrap() * 5;
+            clock.advance_to((start_ms + passed) * 1_000_000);
+        } else if step == "render" && seen == 50 {
+            when_waiting.get().unwrap()();
+        }
+    });
+    assert!(starts.set(Box::new(paced.starter())).is_ok());
+    paced
+}
+
 #[test]
 fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
     const BUDGET: Duration = Duration::from_millis(150);
-    /// Scheduling allowance of the measurement, not of the implementation.
-    const SLACK: Duration = Duration::from_millis(100);
-    let bound = BUDGET + CLEANUP_GRACE + SLACK;
+    const START_MS: u64 = 1_000;
+    let start = Tick::from_ns(START_MS * 1_000_000);
+    let bound = start.plus(BUDGET + CLEANUP_GRACE).unwrap();
     let in_use = "internal popup prompt process input is already in use";
 
     for step in ["acquisition", "render", "restore"] {
@@ -246,10 +283,13 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
         let (drain, output) = private_pipe();
         let mut adapter: Arc<dyn DescriptorAdapter> = Arc::new(SystemDescriptors);
         let mut open = streams(answers, output.try_clone().unwrap());
+        let paced = paced_behind(step, START_MS);
+        let is_held = paced.starter();
         match step {
             "acquisition" => {
                 let ready = open;
                 open = Box::new(move || {
+                    is_held();
                     let _ = held.recv();
                     ready()
                 });
@@ -264,13 +304,13 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
             _ => {
                 adapter = Arc::new(SlowRestore {
                     calls: Mutex::new(0),
+                    is_held: Box::new(is_held),
                     release: Mutex::new(held),
                 });
             }
         }
-        let started = Instant::now();
-        let report = paths.run(slot, adapter, open, BUDGET);
-        assert!(started.elapsed() < bound, "{step}: {:?}", started.elapsed());
+        let report = paths.run_on(paced.clock.clone(), slot, adapter, open, BUDGET);
+        paced.require_return_by(bound, step);
         assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut), "{step}");
         assert_eq!(report.cleanup, Some(Rollback::Complete), "{step}");
         assert!(!paths.result.exists(), "{step}");
@@ -296,20 +336,24 @@ fn tmux_direct_request_returns_by_cutoff_with_held_streams() {
     // A stalled private display read ends the same way and never reaches the streams.
     let paths = Paths::new();
     let slot = new_slot();
-    let run = DirectRun::begin(Clock::default(), BUDGET).unwrap();
+    let paced = Paced::at(START_MS, |_, _| {});
+    let run = DirectRun::begin(paced.clock.clone(), BUDGET).unwrap();
     let (release, held) = mpsc::channel::<()>();
-    drop(run.files.request(&Clock::default(), move |_| held.recv()));
+    let is_held = paced.starter();
+    drop(run.files.request(&paced.clock, move |_| {
+        is_held();
+        held.recv()
+    }));
     let access = StreamAccess {
         reserved: slot.acquire().unwrap(),
         adapter: Arc::new(SystemDescriptors),
         open: Box::new(|| panic!("streams stay untouched")),
         policy: HostPolicy { is_dedicated: true },
     };
-    let started = Instant::now();
     let report = run.decide(access, &paths.display, &paths.result);
     assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut));
     assert_eq!(report.streams, Some(Settled::Verified), "never used");
-    assert!(started.elapsed() < bound);
+    paced.require_return_by(bound, "display read");
     assert!(slot.acquire().is_ok());
     drop(release);
 }
@@ -481,6 +525,39 @@ fn expiring(thread: &'static str, due: usize) -> (Clock, Arc<AtomicUsize>) {
         }
     });
     (watched, late)
+}
+
+#[test]
+fn popup_direct_waiting_yes_with_under_25ms_left_times_out() {
+    // The owner reads the whole reply in time. The quiet interval behind it no longer fits.
+    let limit = Tick::from_ns(2_000_000_000);
+    let left = Duration::from_millis(24);
+    let (answers, _open_writer) = preloaded(b"yes\n");
+    let retained = answers.try_clone().unwrap();
+    let waiting = rustix::io::ioctl_fionread(&retained);
+    assert_eq!(waiting, Ok(4), "the whole reply waits");
+    let source = Clock::controlled(1_000, false);
+    let (moved, unread) = (source.clone(), answers.try_clone().unwrap());
+    let made = Instant::now();
+    let clock = source.watched(move |_| {
+        if rustix::io::ioctl_fionread(&unread) == Ok(0) {
+            moved.advance_to(limit.ns() - u64::try_from(left.as_nanos()).unwrap());
+        } else if made.elapsed() > LIMIT {
+            // Without this a reply that nobody reads would keep the case running.
+            moved.advance_to(limit.ns());
+        }
+    });
+    let (_drain, output) = private_pipe();
+    let mut pipes = Pipes::answering(b"");
+    pipes.open = Some(streams(answers, output));
+    let report = pipes.decide(clock, Arc::new(SystemDescriptors));
+    let unread = rustix::io::ioctl_fionread(&retained);
+    assert_eq!(unread, Ok(0), "the reply was not consumed");
+    assert_eq!(report.outcome, Ok(InternalPopupOutcome::TimedOut));
+    assert_eq!(source.now().until(limit), left, "decided before the limit");
+    assert!(!pipes.has_result(), "no result file");
+    assert_eq!(report.cleanup, Some(Rollback::Complete));
+    assert_eq!(report.streams, Some(Settled::Verified));
 }
 
 #[test]
@@ -759,6 +836,7 @@ fn popup_refusal_waits_one_cleanup_interval_for_its_restoration() {
     let (release, held) = mpsc::channel::<()>();
     let adapter = Arc::new(RefusedSettings {
         restore: SlowRestore {
+            is_held: Box::new(|| {}),
             calls: Mutex::new(0),
             release: Mutex::new(held),
         },
